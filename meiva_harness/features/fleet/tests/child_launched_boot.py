@@ -3,7 +3,7 @@ def launched_imports_share_boot() -> None:
     import inspect
     import os
 
-    os.environ["MEIVA_AGENT_ID"] = "7123"
+    os.environ["MEIVA_AGENT_ID"] = "01900000-0000-7000-8000-000000007123"
     os.environ["TZ"] = "UTC"
     import meiva
     from meiva.agents import spawn

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from uuid import UUID
 
 from base.packages.text_budget import Unit, measure
 
@@ -27,7 +28,8 @@ _REMOTE_FOOTER = "Ancestors on other hosts (not readable from here): {rows}."
 
 @dataclass(frozen=True)
 class Ancestor:
-    agent_id: int
+    uuid: UUID
+    alias: int | None
     label: str | None
     host: str | None
 
@@ -107,9 +109,13 @@ def _clip_blocks(entry: EntryBlocks, cap: int) -> tuple[str, list[str]]:
     return "\n\n".join(texts), warnings
 
 
+def _ref(row: Ancestor) -> str:
+    return str(row.uuid) if row.alias is None else f"#{row.alias} {row.uuid}"
+
+
 def _section(entry: EntryBlocks, text: str) -> str:
     label = f" ({entry.ancestor.label})" if entry.ancestor.label else ""
-    return f"## ancestor #{entry.ancestor.agent_id}{label} — {entry.entry_path}\n\n{text}"
+    return f"## ancestor {_ref(entry.ancestor)}{label} — {entry.entry_path}\n\n{text}"
 
 
 # meiva:note
@@ -148,7 +154,7 @@ def render_inherited(
     if cutoff:
         body += "\n\n" + _TOTAL_TRUNCATION.format(budget=caps.total_chars)
     if remote:
-        rows = ", ".join(f"#{row.agent_id} ({row.host or 'unknown host'})" for row in remote)
+        rows = ", ".join(f"{_ref(row)} ({row.host or 'unknown host'})" for row in remote)
         body += "\n\n---\n" + _REMOTE_FOOTER.format(rows=rows)
     return InheritedContent(
         text=f"{_FRAMING.format(depth=depth)}\n\n{body}",

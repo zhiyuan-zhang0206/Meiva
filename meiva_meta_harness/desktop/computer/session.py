@@ -13,6 +13,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import UUID
 
 from base.clock import Timers
 from base.host.boundary.fields import optional_float_field
@@ -68,7 +69,7 @@ class ScreenSession:
         self._timers = timers
         self._lease_s = lease_s
         self._queue_timeout_s = queue_timeout_s
-        self._holder: int | None = None
+        self._holder: UUID | None = None
         self._holder_ttl_s: float = lease_s
         self._generation: int = 0
         # meiva:note
@@ -78,7 +79,7 @@ class ScreenSession:
         self._state_lock = asyncio.Lock()
 
     @property
-    def holder(self) -> int | None:
+    def holder(self) -> UUID | None:
         """Current holder, for diagnostics (no lock — best effort)."""
         return self._holder
 
@@ -94,12 +95,12 @@ class ScreenSession:
     def lease_until(self) -> float:
         return self._lease_until
 
-    def remaining_seconds(self, agent_id: int) -> float | None:
+    def remaining_seconds(self, agent_id: UUID) -> float | None:
         if self._holder != agent_id:
             return None
         return max(0.0, self._lease_until - self._timers.monotonic())
 
-    def _take(self, agent_id: int, now: float, *, ttl_s: float | None = None) -> None:
+    def _take(self, agent_id: UUID, now: float, *, ttl_s: float | None = None) -> None:
         """Become the holder (caller holds the state lock)."""
         effective_ttl = self._lease_s if ttl_s is None else ttl_s
         self._holder = agent_id
@@ -109,7 +110,7 @@ class ScreenSession:
 
     def _step(
         self,
-        agent_id: int,
+        agent_id: UUID,
         fut: asyncio.Future[bool],
         priority: str,
         now: float,
@@ -149,7 +150,7 @@ class ScreenSession:
         return None, queued
 
     async def acquire(
-        self, agent_id: int, priority: str = "normal", *, ttl_s: float | None = None
+        self, agent_id: UUID, priority: str = "normal", *, ttl_s: float | None = None
     ) -> bool:
         """Become the holder (or confirm we are), waiting FIFO up to the queue
         timeout. `priority="high"` jumps the queue (FIFO among highs — a P0
@@ -202,7 +203,7 @@ class ScreenSession:
                 del self._waiters[i]
                 return
 
-    async def touch(self, agent_id: int, *, ttl_s: float | None = None) -> None:
+    async def touch(self, agent_id: UUID, *, ttl_s: float | None = None) -> None:
         """Renew the holder's lease (a no-op for non-holders)."""
         async with self._state_lock:
             if self._holder == agent_id:
@@ -211,7 +212,7 @@ class ScreenSession:
                 self._lease_until = self._timers.monotonic() + effective_ttl
                 self._generation += 1
 
-    async def release(self, agent_id: int | None = None) -> int | None:
+    async def release(self, agent_id: UUID | None = None) -> UUID | None:
         """Release the screen. agent_id None = user kick (any holder).
         Returns the released holder, or None when nobody was released."""
         async with self._state_lock:
@@ -252,9 +253,9 @@ class TargetSessionState:
     ocr_cache: OcrCache
     pointer: tuple[float, float] | None = None
     scale: float | None = None
-    mouse_holder: int | None = None
+    mouse_holder: UUID | None = None
 
-    def lease_snapshot(self, agent_id: int, *, now: datetime) -> dict[str, object]:
+    def lease_snapshot(self, agent_id: UUID, *, now: datetime) -> dict[str, object]:
         rem = self.screen.remaining_seconds(agent_id)
         remaining_s = 0.0 if rem is None else rem
         return {
@@ -266,7 +267,7 @@ class TargetSessionState:
     def attach_in_band_lease_reminder(
         self,
         result: dict[str, object],
-        agent_id: int | None,
+        agent_id: UUID | None,
         *,
         target_uri: str,
         now: datetime,
@@ -289,7 +290,7 @@ class TargetSessionState:
         )
 
     async def acquire_implicit(
-        self, agent_id: int | None, *, priority_name: str, target_uri: str
+        self, agent_id: UUID | None, *, priority_name: str, target_uri: str
     ) -> tuple[bool, str | None]:
         if agent_id is None:
             return False, None
@@ -318,7 +319,7 @@ class TargetSessionState:
         elif tool == "drag":
             self.pointer = (_float_field(args, "end_x"), _float_field(args, "end_y"))
 
-    def track_mouse_hold(self, tool: str, agent_id: int | None, result: dict[str, object]) -> None:
+    def track_mouse_hold(self, tool: str, agent_id: UUID | None, result: dict[str, object]) -> None:
         if result.get("auto_released"):
             self.mouse_holder = None
         if tool == "mouse_down" and agent_id is not None:
@@ -347,7 +348,7 @@ class TargetSessionState:
         helper: DesktopHelper,
         tool: str,
         tool_args: dict[str, object],
-        agent_id: int | None,
+        agent_id: UUID | None,
         *,
         stamp: str,
         home: Path,
@@ -359,7 +360,7 @@ class TargetSessionState:
                 helper,
                 tool,
                 tool_args,
-                agent_id or 0,
+                agent_id,
                 pointer=self.pointer,
                 scale=self.scale,
                 ocr_cache=self.ocr_cache,
@@ -380,7 +381,7 @@ class TargetSessionState:
         get_helper: Callable[[], DesktopHelper],
         tool: str,
         tool_args: dict[str, object],
-        agent_id: int | None,
+        agent_id: UUID | None,
         *,
         stamp: str,
         home: Path,
@@ -404,12 +405,12 @@ class TargetSessionState:
 
     async def release_session(
         self,
-        agent_id: int | None,
+        agent_id: UUID | None,
         *,
         force: bool,
         helper: DesktopHelper | None,
         target_uri: str,
-    ) -> tuple[int | None, dict[str, object], str, str | None]:
+    ) -> tuple[UUID | None, dict[str, object], str, str | None]:
         released = await self.screen.release(None if force else agent_id)
         outcome, error = (
             ("ok", None) if released is not None else ("error", "not the screen holder")
@@ -457,14 +458,14 @@ class TargetSessionRegistry:
     def default_lease_s(self) -> float:
         return self._config.computer_use_lease_s
 
-    def holders_snapshot(self) -> dict[str, int | None]:
+    def holders_snapshot(self) -> dict[str, UUID | None]:
         return {uri: st.screen.holder for uri, st in self._states.items()}
 
 
 async def acquire_target_control(
     state: TargetSessionState,
     *,
-    agent_id: int | None,
+    agent_id: UUID | None,
     args: dict[str, object],
     target_kind: str,
     target_uri: str,
@@ -502,7 +503,7 @@ async def acquire_target_control(
                 return "error", f"{type(exc).__name__}: {exc}", None
         body: dict[str, object] = {
             "acquired": True,
-            "holder": agent_id,
+            "holder": str(agent_id),
             "host": target_uri,
             **state.lease_snapshot(agent_id, now=now_fn()),
         }
@@ -512,7 +513,7 @@ async def acquire_target_control(
 async def release_target_control(
     state: TargetSessionState,
     *,
-    agent_id: int | None,
+    agent_id: UUID | None,
     args: dict[str, object],
     target_kind: str,
     target_uri: str,
@@ -569,9 +570,9 @@ class LocalTargetMixin:
         self._targets.state_for("local").scale = value
 
     @property
-    def _mouse_holder(self) -> int | None:
+    def _mouse_holder(self) -> UUID | None:
         return self._targets.state_for("local").mouse_holder
 
     @_mouse_holder.setter
-    def _mouse_holder(self, value: int | None) -> None:
+    def _mouse_holder(self, value: UUID | None) -> None:
         self._targets.state_for("local").mouse_holder = value

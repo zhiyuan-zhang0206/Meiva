@@ -42,6 +42,7 @@ from base.lm.decision_types import (
 from base.lm.provider_keys import MissingProviderKeyError, ProviderKeys
 from base.log.tests.log_records import LogRecords
 from base.packages.skills.tree import Skill
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.agent.messages import InboundTimes, inbound_message
 from meiva_harness.input_composer.recall.skill_recall import recall_skills
 from meiva_harness.lm.catalog import ModelCatalog
@@ -415,7 +416,7 @@ async def test_recall_skills_scores_colon_and_long_subskills_over_gemini_server(
         agent=AgentSlices.resolve({"skill_recall_model": MODEL}, default_reader=defaults()),
         catalog=catalog,
         keys=inert_keys(catalog),
-        agent_id=7683,
+        agent_id=agent_uuid(7683),
         created_at=datetime(2026, 11, 16, tzinfo=UTC),
         inputs=TimestampPolicy.off(),
     )

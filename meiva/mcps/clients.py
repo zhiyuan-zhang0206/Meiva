@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Mapping
 from pathlib import Path
+from uuid import UUID
 
 from base.clock import Timers
 from base.paths import mcp_daemon_shared_socket
@@ -53,7 +54,7 @@ class McpClients:
     # meiva:note
     # The daemon calls the tools make (`meiva.mcps._tools.ToolSource.remote`): each dials the daemon on its first request, so a context that never calls an MCP tool holds no socket.
     def list_tools(
-        self, server: str, *, timeout_seconds: float, agent_id: int | None
+        self, server: str, *, timeout_seconds: float, agent_id: UUID | None
     ) -> list[ToolInfo]:
         return self.remote().list_tools(server, timeout_seconds=timeout_seconds, agent_id=agent_id)
 
@@ -64,7 +65,7 @@ class McpClients:
         args: Mapping[str, object],
         *,
         timeout_seconds: float,
-        agent_id: int | None,
+        agent_id: UUID | None,
     ) -> dict[str, object]:
         return self.remote().call_tool(
             server,

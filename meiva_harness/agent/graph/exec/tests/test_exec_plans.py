@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from base.agents.messages.inbound import InterruptReason
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.agent.graph.exec._child_boundary import ParentFacts, plan_child_launch
 from meiva_harness.agent.graph.exec._dispatch import (
     SYSTEM_HALT_NOTE,
@@ -214,12 +215,12 @@ def test_the_child_environment_names_the_envelopes_and_the_agent(tmp_path: Path)
 
     launch = plan_child_launch(
         parent,
-        424242,
+        agent_uuid(424242),
         tmp_path / "request",
         tmp_path / "result",
     )
 
-    assert launch.env["MEIVA_AGENT_ID"] == "424242"
+    assert launch.env["MEIVA_AGENT_ID"] == str(agent_uuid(424242))
     assert launch.env["MEIVA_PROCESS_PROFILE"] == "agent"
     assert launch.env["MEIVA_EXEC_REQUEST_FILE"] == str(tmp_path / "request")
     assert launch.env["MEIVA_EXEC_RESULT_FILE"] == str(tmp_path / "result")

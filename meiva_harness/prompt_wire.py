@@ -35,7 +35,7 @@ async def serve_prompt(
             request.source,
             history=request.history,
             prompted=set(request.prompted),
-            agent_id=facts.alias,
+            agent_id=facts.agent,
             harness=facts.harness,
             settings=ComposerSettings(settings, catalog, ProviderKeys(credentials.delivered())),
             home=facts.meiva_home,
@@ -44,7 +44,7 @@ async def serve_prompt(
             inputs=inputs,
         )
         return PromptResult(
-            version=2,
+            version=3,
             type="prompt_result",
             notes=() if result is None else (result.note.text,),
             identifiers=() if result is None else tuple(sorted(result.identifiers)),
@@ -57,7 +57,7 @@ async def serve_prompt(
             agent=settings,
             catalog=catalog,
             clock_factory=lambda: clock,
-            identity=AgentIdentity(facts.alias, owns_loop=True),
+            identity=AgentIdentity(facts.agent, owns_loop=True, workspace=facts.workspace),
             machine=MachineFacts.of(name=facts.node),
             meiva_home=facts.meiva_home,
             host_home=facts.host_home,
@@ -70,6 +70,7 @@ async def serve_prompt(
     )
     notes = external_startup(
         agent=facts.agent,
+        alias=facts.alias,
         label=facts.label,
         machine=facts.node,
         runtime=RuntimeSelection(facts.harness.value, facts.model, facts.effort),
@@ -82,5 +83,5 @@ async def serve_prompt(
         context=context,
     )
     return PromptResult(
-        version=2, type="prompt_result", notes=tuple(note.text for note in notes), identifiers=()
+        version=3, type="prompt_result", notes=tuple(note.text for note in notes), identifiers=()
     )

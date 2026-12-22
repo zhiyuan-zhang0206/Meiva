@@ -18,6 +18,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import UUID
 
 import meiva_meta_harness.desktop.computer.ocr as ocr_mod
 from meiva_meta_harness.desktop.computer.ocr import OcrItem
@@ -46,7 +47,7 @@ class GapRead:
     error: str | None
 
 
-def read_screen(helper: ScreenHelper, agent_id: int, *, stamp: str, home: Path) -> GapRead:
+def read_screen(helper: ScreenHelper, agent_id: UUID | None, *, stamp: str, home: Path) -> GapRead:
     """Capture the screen and OCR it; an OCR failure is reported, not raised."""
     path, _size, scale, _pixels = capture_screen(helper, agent_id, stamp=stamp, home=home)
     try:

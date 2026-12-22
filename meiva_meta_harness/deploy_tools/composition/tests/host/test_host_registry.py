@@ -195,7 +195,6 @@ def test_offline_birth_writes_only_host_db(tmp_path: Path) -> None:
     active = provision(
         birth_writer(request, config),
         config,
-        numbers=fixture_numbers(request.home / "state"),
         home=request.home,
         user_home=request.home,
     ).local_agents
@@ -241,7 +240,7 @@ async def test_managed_birth_writes_only_host_db(
     assert state is not None
     writes = birth_writer(request, state.config)
     numbers = fixture_numbers(request.home / "state")
-    _ = provision(writes, state.config, numbers=numbers, home=request.home, user_home=request.home)
+    _ = provision(writes, state.config, home=request.home, user_home=request.home)
     registered: list[AgentConfig] = []
 
     async def register(entry: AgentConfig) -> None:
@@ -271,7 +270,6 @@ async def test_managed_birth_writes_only_host_db(
     resumed_agents = provision(
         writes,
         resumed.config,
-        numbers=numbers,
         home=request.home,
         user_home=request.home,
     ).local_agents
@@ -291,7 +289,7 @@ async def test_managed_birth_commits_registry_and_number_together(
     assert state is not None
     writes = birth_writer(request, state.config)
     numbers = fixture_numbers(request.home / "state")
-    _ = provision(writes, state.config, numbers=numbers, home=request.home, user_home=request.home)
+    _ = provision(writes, state.config, home=request.home, user_home=request.home)
     registered: list[AgentConfig] = []
 
     async def register(entry: AgentConfig) -> None:

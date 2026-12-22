@@ -33,6 +33,7 @@ from base.paths import meiva_home
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import EMPTY
+from meiva.support.context.tests.agents import fixture_identity
 from meiva_harness.agent.graph.hooks.framework import framework_hooks
 from meiva_harness.agent.graph.hooks.skill_recall import SkillRecallHook
 from meiva_harness.agent.graph.hooks.tests.hook_test_support import (
@@ -137,6 +138,7 @@ def _runtime(
 ) -> Runtime[MeivaContext]:
     return Runtime(
         context=MeivaContext(
+            identity=fixture_identity(1),
             meiva_home=meiva_home(),
             agent=fixture_slices(
                 {

@@ -96,7 +96,6 @@ def meiva_harness_checkpoint_seal(
     if value is None:
         return None
     seal = CheckpointSeal.model_validate(value)
-    _ = incarnation.require_agent(seal.agent_id)
     if any(receipt.request.turn != seal.turn for receipt in seal.stop_receipts):
         raise ValueError("Meiva Harness checkpoint includes a stop receipt for another turn")
     if seal.first_stop is not None and seal.first_stop.turn != seal.turn:

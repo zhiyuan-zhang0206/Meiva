@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
+from uuid import UUID
 
 from base.agents.messages.envelope import sender_class
 from base.agents.messages.timestamp_policy import TimestampPolicy
@@ -38,7 +39,7 @@ async def external_skill_recall(
     *,
     history: tuple[str, ...],
     prompted: set[str],
-    agent_id: int | None,
+    agent_id: UUID | None,
     harness: Harness,
     settings: ComposerSettings,
     home: Path,

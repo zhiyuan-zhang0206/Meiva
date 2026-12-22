@@ -40,9 +40,9 @@ from loguru import logger
 from mcp import ClientSession
 from mcp.types import CallToolResult, ListToolsResult
 
+from base.api_contracts.identity import parse_agent_uuid
 from base.daemon.shutdown import shutdown_event
 from base.host.boundary.fields import (
-    typed_optional_int_field,
     typed_optional_object_field,
     typed_optional_str_field,
 )
@@ -366,7 +366,8 @@ async def _handle_call_tool(
     # The direct-dial sessions carry the calling agent's identity to their
     # respective daemons (page affinity + governance/audit).
     if not isinstance(session, (ClientSession, SerialSession)):
-        session.client_agent_id = typed_optional_int_field(req, "agent_id")
+        raw_agent = typed_optional_str_field(req, "agent_id")
+        session.client_agent_id = None if raw_agent is None else parse_agent_uuid(raw_agent)
     try:
         result = await session.call_tool(tool, args)
     except Exception as e:

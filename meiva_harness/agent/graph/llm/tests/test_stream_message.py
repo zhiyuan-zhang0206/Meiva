@@ -10,6 +10,7 @@ from langchain_core.messages import AIMessageChunk, HumanMessage
 
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, fixture_slices
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.turn_progress import TurnProgress
 from meiva_harness.agent.graph._callbacks import StreamObserver
 from meiva_harness.agent.graph.llm._stream import stream_llm
@@ -94,7 +95,7 @@ async def test_stream_llm_delivers_chunks_to_the_observer(
     model_catalog: ModelCatalog,
 ) -> None:
     progress = TurnProgress()
-    handler = StreamObserver(1, progress)
+    handler = StreamObserver(agent_uuid(1), progress)
     model = ScriptedModel(scripts=[[AIMessageChunk(content="streamed text"), end_turn_chunk("!")]])
     chunks: list[AIMessageChunk] = []
 
@@ -108,6 +109,6 @@ async def test_stream_llm_delivers_chunks_to_the_observer(
         monotonic=time.monotonic,
     )
 
-    assert progress.snapshot(1) is not None
+    assert progress.snapshot(agent_uuid(1)) is not None
     assert handler.llm_latency_ms is not None
     assert "".join(str(chunk.content) for chunk in chunks) == "streamed text!"

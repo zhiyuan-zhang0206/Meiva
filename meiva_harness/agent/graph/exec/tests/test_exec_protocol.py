@@ -28,6 +28,7 @@ from base.cluster.tests.machine_identity import machine_identity as machine_iden
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.log.tests.log_records import LogRecords
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.tests.fixtures.pin_agent import exec_context
 from meiva_harness.agent.execution.protocol import (
     MAX_ENVELOPE_BYTES,
@@ -139,7 +140,7 @@ def _make_state_dump() -> dict[str, object]:
 
 def test_request_envelope_round_trip(tmp_path: Path) -> None:
     state = _make_state_dump()
-    path = make_request_path(tmp_path, agent_id=7, request_id=UUID(int=1))
+    path = make_request_path(tmp_path, agent_id=agent_uuid(7), request_id=UUID(int=1))
     write_request(
         path,
         code="print('hi')",
@@ -150,7 +151,7 @@ def test_request_envelope_round_trip(tmp_path: Path) -> None:
     )
     payload, _ = read_request_deferring_report(path)
     assert payload.code == "print('hi')"
-    assert payload.agent_id == 7
+    assert payload.agent_id == agent_uuid(7)
     assert payload.timeout_s == 300.0
     # The snapshot stays raw until materialized — the decode
     # is exactly what the child defers.
@@ -163,7 +164,7 @@ def test_request_envelope_transfers_emit_size_and_serialize_time(
     tmp_path: Path, loguru_records: LogRecords
 ) -> None:
     """Request writes and reads log the final envelope size and their own serialization cost."""
-    path = make_request_path(tmp_path, agent_id=7, request_id=UUID(int=1))
+    path = make_request_path(tmp_path, agent_id=agent_uuid(7), request_id=UUID(int=1))
     write_request(
         path,
         code="print('hi')",
@@ -206,7 +207,7 @@ def test_request_envelope_without_state(tmp_path: Path) -> None:
 
 def test_request_envelope_carries_the_launch_block(tmp_path: Path) -> None:
     launch = ExecLaunch(machine="node-a", settings={"llm_model": "m"})
-    path = make_request_path(tmp_path, agent_id=7, request_id=UUID(int=1))
+    path = make_request_path(tmp_path, agent_id=agent_uuid(7), request_id=UUID(int=1))
     write_request(
         path,
         code="x = 1",
@@ -219,7 +220,7 @@ def test_request_envelope_carries_the_launch_block(tmp_path: Path) -> None:
 
 
 def test_request_envelope_without_a_launch_block_is_refused(tmp_path: Path) -> None:
-    path = make_request_path(tmp_path, agent_id=7, request_id=UUID(int=1))
+    path = make_request_path(tmp_path, agent_id=agent_uuid(7), request_id=UUID(int=1))
     write_request(
         path,
         code="x = 1",
@@ -236,7 +237,7 @@ def test_request_envelope_without_a_launch_block_is_refused(tmp_path: Path) -> N
 
 
 def test_request_envelope_rejects_version_drift(tmp_path: Path) -> None:
-    path = make_request_path(tmp_path, agent_id=7, request_id=UUID(int=1))
+    path = make_request_path(tmp_path, agent_id=agent_uuid(7), request_id=UUID(int=1))
     write_request(
         path,
         code="x = 1",
@@ -253,7 +254,7 @@ def test_request_envelope_rejects_version_drift(tmp_path: Path) -> None:
 
 
 def test_request_envelope_rejects_unknown_and_orphan_fields(tmp_path: Path) -> None:
-    path = make_request_path(tmp_path, agent_id=7, request_id=UUID(int=1))
+    path = make_request_path(tmp_path, agent_id=agent_uuid(7), request_id=UUID(int=1))
     write_request(
         path,
         code="x = 1",
@@ -309,7 +310,7 @@ def test_result_envelope_round_trip(tmp_path: Path) -> None:
         state_update={"messages": [HumanMessage(content="note")]},
         sdk_calls=[{"method": "files.read", "count": 3}],
     )
-    path = make_result_path(tmp_path, agent_id=7, result_id=UUID(int=1))
+    path = make_result_path(tmp_path, agent_id=agent_uuid(7), result_id=UUID(int=1))
     write_result(path, payload)
     back = read_result(path)
     assert back.kind == "crashed"
@@ -321,7 +322,7 @@ def test_result_envelope_round_trip(tmp_path: Path) -> None:
 
 
 def test_result_envelope_minimal(tmp_path: Path) -> None:
-    path = make_result_path(tmp_path, agent_id=7, result_id=UUID(int=1))
+    path = make_result_path(tmp_path, agent_id=agent_uuid(7), result_id=UUID(int=1))
     write_result(path, ResultPayload(kind="done"))
     back = read_result(path)
     assert back.kind == "done"
@@ -329,7 +330,7 @@ def test_result_envelope_minimal(tmp_path: Path) -> None:
 
 
 def test_result_envelope_requires_sdk_calls(tmp_path: Path) -> None:
-    path = make_result_path(tmp_path, agent_id=7, result_id=UUID(int=1))
+    path = make_result_path(tmp_path, agent_id=agent_uuid(7), result_id=UUID(int=1))
     write_result(path, ResultPayload(kind="done"))
     raw = _load_json(path.read_text(encoding="utf-8"))
     del raw["sdk_calls"]
@@ -340,7 +341,7 @@ def test_result_envelope_requires_sdk_calls(tmp_path: Path) -> None:
 
 
 def test_result_envelope_rejects_unknown_kind(tmp_path: Path) -> None:
-    path = make_result_path(tmp_path, agent_id=7, result_id=UUID(int=1))
+    path = make_result_path(tmp_path, agent_id=agent_uuid(7), result_id=UUID(int=1))
     write_result(path, ResultPayload(kind="done"))
     raw = _load_json(path.read_text(encoding="utf-8"))
     raw["kind"] = "exploded"
@@ -350,7 +351,7 @@ def test_result_envelope_rejects_unknown_kind(tmp_path: Path) -> None:
 
 
 def test_result_envelope_rejects_version_drift(tmp_path: Path) -> None:
-    path = make_result_path(tmp_path, agent_id=7, result_id=UUID(int=1))
+    path = make_result_path(tmp_path, agent_id=agent_uuid(7), result_id=UUID(int=1))
     write_result(path, ResultPayload(kind="done"))
     raw = _load_json(path.read_text(encoding="utf-8"))
     raw["v"] = RESULT_VERSION + 99
@@ -360,7 +361,7 @@ def test_result_envelope_rejects_version_drift(tmp_path: Path) -> None:
 
 
 def test_result_envelope_rejects_unknown_fields_and_malformed_sdk_calls(tmp_path: Path) -> None:
-    path = make_result_path(tmp_path, agent_id=7, result_id=UUID(int=1))
+    path = make_result_path(tmp_path, agent_id=agent_uuid(7), result_id=UUID(int=1))
     write_result(path, ResultPayload(kind="done"))
     original = _load_json(path.read_text(encoding="utf-8"))
     raw = _load_json(json.dumps(original))
@@ -377,7 +378,7 @@ def test_result_envelope_rejects_unknown_fields_and_malformed_sdk_calls(tmp_path
 
 
 def test_the_stdlib_result_writer_round_trips_through_read_result(tmp_path: Path) -> None:
-    path = make_result_path(tmp_path, agent_id=7, result_id=UUID(int=1))
+    path = make_result_path(tmp_path, agent_id=agent_uuid(7), result_id=UUID(int=1))
     write_result_stdlib(
         path,
         ResultPayload(
@@ -404,7 +405,7 @@ def test_the_stdlib_result_writer_round_trips_through_read_result(tmp_path: Path
 
 
 def test_envelope_files_are_owner_only(tmp_path: Path) -> None:
-    request = make_request_path(tmp_path, agent_id=7, request_id=UUID(int=1))
+    request = make_request_path(tmp_path, agent_id=agent_uuid(7), request_id=UUID(int=1))
     write_request(
         request,
         code="x = 1",
@@ -413,7 +414,7 @@ def test_envelope_files_are_owner_only(tmp_path: Path) -> None:
         state=None,
         launch=exec_launch(),
     )
-    result = make_result_path(tmp_path, agent_id=7, result_id=UUID(int=2))
+    result = make_result_path(tmp_path, agent_id=agent_uuid(7), result_id=UUID(int=2))
     write_result(result, ResultPayload(kind="done"))
     for path in (request, result):
         mode = stat.S_IMODE(path.stat().st_mode)
@@ -424,14 +425,14 @@ def test_envelope_files_are_owner_only(tmp_path: Path) -> None:
 
 def test_envelope_paths_are_named_by_their_call_identity(tmp_path: Path) -> None:
     request_id, result_id = UUID(int=1), UUID(int=2)
-    request = make_request_path(tmp_path, agent_id=7, request_id=request_id)
-    result = make_result_path(tmp_path, agent_id=7, result_id=result_id)
-    assert request == tmp_path / "7" / f"req-{request_id.hex}.json"
-    assert result == tmp_path / "7" / f"res-{result_id.hex}.json"
+    request = make_request_path(tmp_path, agent_id=agent_uuid(7), request_id=request_id)
+    result = make_result_path(tmp_path, agent_id=agent_uuid(7), result_id=result_id)
+    assert request == tmp_path / str(agent_uuid(7)) / f"req-{request_id.hex}.json"
+    assert result == tmp_path / str(agent_uuid(7)) / f"res-{result_id.hex}.json"
 
 
 def test_pruning_judges_age_against_the_instant_it_is_given(tmp_path: Path) -> None:
-    agent_dir = make_result_path(tmp_path, agent_id=7, result_id=UUID(int=1)).parent
+    agent_dir = make_result_path(tmp_path, agent_id=agent_uuid(7), result_id=UUID(int=1)).parent
     recent = agent_dir / "res-recent.json"
     recent.write_text("{}", encoding="utf-8")
     edge = _NOW.timestamp() - STALE_FILE_AGE_S
@@ -440,7 +441,7 @@ def test_pruning_judges_age_against_the_instant_it_is_given(tmp_path: Path) -> N
     gone.write_text("{}", encoding="utf-8")
     os.utime(gone, (edge - 1, edge - 1))
 
-    prune_stale(tmp_path, 7, now=_NOW)
+    prune_stale(tmp_path, agent_uuid(7), now=_NOW)
 
     assert recent.exists()
     assert not gone.exists()
@@ -448,12 +449,12 @@ def test_pruning_judges_age_against_the_instant_it_is_given(tmp_path: Path) -> N
 
 def test_result_write_fails_on_unknown_kind(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="unknown result kind"):
-        result_path = make_result_path(tmp_path, agent_id=7, result_id=UUID(int=1))
+        result_path = make_result_path(tmp_path, agent_id=agent_uuid(7), result_id=UUID(int=1))
         write_result(result_path, ResultPayload(kind="nope"))  # type: ignore[arg-type]
 
 
 def test_stale_request_evidence_retained_while_result_is_pruned(tmp_path: Path) -> None:
-    path = make_request_path(tmp_path, agent_id=7, request_id=UUID(int=1))
+    path = make_request_path(tmp_path, agent_id=agent_uuid(7), request_id=UUID(int=1))
     old_request = path.parent / "req-dead.json"
     old_request.write_text("{}", encoding="utf-8")
     old_gate = path.parent / "req-dead.job-ready.json"
@@ -464,7 +465,7 @@ def test_stale_request_evidence_retained_while_result_is_pruned(tmp_path: Path) 
 
     for old in (old_request, old_gate, old_result):
         os.utime(old, (old_time, old_time))
-    prune_stale(tmp_path, 7, now=_NOW)
+    prune_stale(tmp_path, agent_uuid(7), now=_NOW)
     assert old_request.exists()
     assert old_gate.exists()
     assert not old_result.exists()
@@ -473,7 +474,7 @@ def test_stale_request_evidence_retained_while_result_is_pruned(tmp_path: Path) 
 
 def test_failed_envelope_write_leaves_nothing_at_the_destination(tmp_path: Path) -> None:
     """A write failing before the rename never materializes at `path` (D-3)."""
-    path = make_request_path(tmp_path, agent_id=7, request_id=UUID(int=1))
+    path = make_request_path(tmp_path, agent_id=agent_uuid(7), request_id=UUID(int=1))
     path.mkdir()
 
     with pytest.raises(OSError):
@@ -494,7 +495,7 @@ def test_envelope_write_commits_the_full_bytes_and_a_second_write_replaces_them(
     tmp_path: Path,
 ) -> None:
     """The committed file is complete, owner-only, and leaves no scratch behind."""
-    path = make_request_path(tmp_path, agent_id=7, request_id=UUID(int=1))
+    path = make_request_path(tmp_path, agent_id=agent_uuid(7), request_id=UUID(int=1))
     write_request(
         path,
         code="x = 1",
@@ -532,7 +533,7 @@ def test_envelope_write_commits_the_full_bytes_and_a_second_write_replaces_them(
 def test_exec_rejects_invalid_context_on_write_and_read(
     tmp_path: Path, context: dict[str, object]
 ) -> None:
-    path = make_request_path(tmp_path, agent_id=7, request_id=UUID(int=1))
+    path = make_request_path(tmp_path, agent_id=agent_uuid(7), request_id=UUID(int=1))
     with pytest.raises(ValueError, match="validation error"):
         write_request(
             path, code="pass", context=context, timeout_s=1, state=None, launch=exec_launch()
@@ -555,7 +556,7 @@ def test_exec_rejects_invalid_context_on_write_and_read(
 def test_orphaned_write_temp_files_are_swept(tmp_path: Path) -> None:
     """A crashed writer's scratch file is swept by a later allocation."""
 
-    path = make_request_path(tmp_path, agent_id=7, request_id=UUID(int=1))
+    path = make_request_path(tmp_path, agent_id=agent_uuid(7), request_id=UUID(int=1))
     agent_dir = path.parent
     orphan = agent_dir / ".req-dead.json.deadbeef.tmp"
     orphan.write_text("partial")
@@ -565,14 +566,14 @@ def test_orphaned_write_temp_files_are_swept(tmp_path: Path) -> None:
     os.utime(orphan, (old_time, old_time))
     os.utime(live, (_NOW.timestamp(), _NOW.timestamp()))
 
-    prune_stale(tmp_path, 7, now=_NOW)
+    prune_stale(tmp_path, agent_uuid(7), now=_NOW)
 
     assert not orphan.exists()
     assert live.exists()
 
 
 def test_size_ceiling_enforced(tmp_path: Path) -> None:
-    path = make_request_path(tmp_path, agent_id=7, request_id=UUID(int=1))
+    path = make_request_path(tmp_path, agent_id=agent_uuid(7), request_id=UUID(int=1))
     write_request(
         path,
         code="x = 1",
@@ -587,7 +588,7 @@ def test_size_ceiling_enforced(tmp_path: Path) -> None:
 
 
 def test_envelope_write_ceiling_is_enforced(tmp_path: Path) -> None:
-    path = make_result_path(tmp_path, agent_id=7, result_id=UUID(int=1))
+    path = make_result_path(tmp_path, agent_id=agent_uuid(7), result_id=UUID(int=1))
     with pytest.raises(ValueError, match=r"ceiling.*compact the conversation"):
         write_result(path, ResultPayload(kind="crashed", exc_msg="x" * MAX_ENVELOPE_BYTES))
     assert not path.exists()

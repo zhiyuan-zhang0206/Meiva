@@ -7,6 +7,7 @@ this turn. The node never retries a graph or code execution.
 from __future__ import annotations
 
 import contextlib
+from uuid import UUID
 
 from base.api_contracts.harness.model.model_catalog import resolve_setting
 from base.host.env.agent_slices import AgentSlices
@@ -23,7 +24,7 @@ _NEVER_RETRIED = (FatalLLMStreamError, FatalProviderError, CompactionFailedError
 
 # meiva:note
 # The retry bounds of one agent: its lm config, with the try cap resolved for its model.
-def retry_policy(agent: AgentSlices, catalog: ModelCatalog, agent_id: int) -> RetryPolicy:
+def retry_policy(agent: AgentSlices, catalog: ModelCatalog, agent_id: UUID) -> RetryPolicy:
     return RetryPolicy(
         agent_id=agent_id,
         max_attempts=resolve_setting(

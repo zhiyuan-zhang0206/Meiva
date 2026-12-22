@@ -55,7 +55,7 @@ def parse_command(raw: bytes) -> ArpCommand:
 
 
 def dump_command(command: ArpCommand) -> bytes:
-    return dump_frame(_CommandLine(version=2, command=command))
+    return dump_frame(_CommandLine(version=3, command=command))
 
 
 class _EventLine(HarnessWire):
@@ -68,7 +68,7 @@ def parse_event(raw: bytes) -> ArpEvent:
 
 
 def dump_event(event: ArpEvent) -> bytes:
-    return dump_frame(_EventLine(version=2, event=event))
+    return dump_frame(_EventLine(version=3, event=event))
 
 
 def dump_frame(frame: BaseModel) -> bytes:

@@ -16,7 +16,7 @@ from base.host.env.agent_slices import SETTING_DOMAINS, agent_default_reader
 
 MODEL = "claude-haiku-4-5-20251001"
 AGENT = UUID("01900000-0000-7000-8000-000000000001")
-THREAD = 42
+THREAD = "42"
 
 
 def _json_value(value: object) -> JsonValue:
@@ -70,7 +70,7 @@ def make_launch_spec(
         credentials_path = str(file)
         credentials_uid = os.geteuid()
     spec: dict[str, object] = {
-        "version": 2,
+        "version": 3,
         "agent": str(AGENT),
         "thread_id": THREAD,
         "workspace": str(workspace),

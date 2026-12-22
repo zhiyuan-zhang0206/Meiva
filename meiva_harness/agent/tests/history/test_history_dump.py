@@ -48,8 +48,8 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_slices import HistoryDump, setting_default
 from base.host.env.tests.configuration import defaults, fixture_slices
-from base.paths import workspace_dir
 from meiva.support.context import MeivaContext
+from meiva.support.context.tests.agents import agent_uuid, fixture_identity, fixture_workspace
 from meiva_harness.agent.graph.hooks.compact import (
     auto_compact_for_llm,
     compose_summary_message,
@@ -109,7 +109,7 @@ def meiva_test_home(tmp_path: Path) -> Path:
 # The workspace of agent 1 under that home, with no dumps in it: the auto-compact tests run as agent 1 and write where the production code writes.
 @pytest.fixture
 def agent_workspace(meiva_test_home: Path) -> Path:
-    workspace = workspace_dir(1, home=meiva_test_home)
+    workspace = fixture_workspace(1)
     _clear(workspace / "message-history")
     return workspace
 
@@ -189,6 +189,7 @@ def _runtime_with_llm(
 ) -> Runtime[MeivaContext]:
     return Runtime(
         context=MeivaContext(
+            identity=fixture_identity(1),
             meiva_home=home,
             user_home=home.parent,
             llm=llm,
@@ -234,6 +235,7 @@ def _make_runtime(
     timestamps_enabled: bool | None = None,
 ) -> Runtime[MeivaContext]:
     ctx = MeivaContext(
+        identity=fixture_identity(1),
         meiva_home=home,
         user_home=home.parent,
         llm=llm if llm is not None else _fake_llm("synthetic summary"),
@@ -472,6 +474,7 @@ async def test_auto_compact_proceeds_when_dump_fails(meiva_test_home: Path, agen
 # ── `meiva.self.compact`: note injection position ──
 
 
+@pytest.mark.usefixtures("agent_workspace")
 def test_an_agents_own_compaction_parks_dump_note_after_summary(
     meiva_test_home: Path,
 ):
@@ -498,7 +501,7 @@ def test_an_agents_own_compaction_parks_dump_note_after_summary(
         state,
         runtime.context,
         "agent-written summary",
-        agent_id=tid,
+        agent_id=agent_uuid(tid),
         compact_kind="compact_summary",
     )
 
@@ -537,7 +540,7 @@ def test_an_agents_own_compaction_has_no_note_when_disabled(
         state,
         runtime.context,
         "agent-written summary",
-        agent_id=tid,
+        agent_id=agent_uuid(tid),
         compact_kind="compact_summary",
     )
 

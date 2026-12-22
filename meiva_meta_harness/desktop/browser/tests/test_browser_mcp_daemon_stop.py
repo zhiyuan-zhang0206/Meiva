@@ -20,6 +20,7 @@ import pytest
 
 from base.clock.tests.fakes import system_clock
 from base.paths import chrome_mcp_socket
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser.tests.test_browser_mcp_daemon_tab_groups import WedgedChrome
 
 
@@ -419,12 +420,14 @@ def test_stopping_the_daemon_drops_in_flight_tab_groupings(
                 "method": "call_tool",
                 "tool": "new_page",
                 "args": {"url": "https://a.example/"},
-                "agent_id": 7,
+                "agent_id": str(agent_uuid(7)),
             }
             writer.write(json.dumps(request).encode() + b"\n")
             await writer.drain()
             await asyncio.wait_for(reader.readline(), timeout=5)
-            in_flight = [t for t in asyncio.all_tasks() if t.get_name() == "tab-group-agent-7"]
+            in_flight = [
+                t for t in asyncio.all_tasks() if t.get_name() == f"tab-group-agent-{agent_uuid(7)}"
+            ]
             assert len(in_flight) == 1 and not in_flight[0].done()
             stop.set()
             await asyncio.wait_for(task, timeout=5)

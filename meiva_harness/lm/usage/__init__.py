@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
+from uuid import UUID
 
 from langchain_core.messages import AIMessage
 from loguru import logger
@@ -61,7 +62,7 @@ class UsageOptions:
     decode_ms: float | None = None
     priced_at: datetime | None = None
     source: str | None = None
-    for_agent_id: int | None = None
+    for_agent_id: UUID | None = None
     attribution: str | None = None
     stamp_message: bool = False
 
@@ -157,7 +158,7 @@ def _accountable(msg: AIMessage) -> bool:
     return isinstance(msg, AIMessage) and message_addl_kwargs(msg).get("meiva_usage") is None
 
 
-def _attribution(for_agent_id: int | None) -> str:
+def _attribution(for_agent_id: UUID | None) -> str:
     if for_agent_id is not None:
         return "caller"
     return "process" if ambient_agent_id() is not None else "unattributed"
@@ -214,7 +215,7 @@ class _UsageEvent:
     decode_ms: float | None = None
     priced_at: datetime | None = None
     source: str | None = None
-    for_agent_id: int | None = None
+    for_agent_id: UUID | None = None
     requested_model: str | None = None
     cache_write_5m: int = 0
     cache_write_1h: int = 0

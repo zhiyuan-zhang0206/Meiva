@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
 from typing import Literal, Never
+from uuid import UUID
 
 from base.log import logger
 from base.native_process.runtime_incarnation import (
@@ -199,7 +200,7 @@ class HostedServiceResources:
 class MeivaHarnessTurn:
     def __init__(
         self,
-        agent_id: int,
+        agent_id: UUID,
         turn: int,
         poll_stop: Callable[[Literal["restart"] | None], Awaitable[StopRequest | None]],
         *,
@@ -265,7 +266,6 @@ class MeivaHarnessTurn:
     def checkpoint(self, *, final: bool, publish_deferrals: bool = False) -> dict[str, object]:
         verdicts = self._checkpoint_verdicts(publish_deferrals=publish_deferrals)
         return CheckpointSeal(
-            agent_id=self.agent_id,
             turn=self.turn,
             final=final,
             verdicts=verdicts,

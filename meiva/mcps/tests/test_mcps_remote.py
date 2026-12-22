@@ -32,6 +32,7 @@ from meiva.mcps.tests.stub_daemon import (
     ok_line,
 )
 from meiva.mcps.tests.stub_daemon import stub_daemon as stub_daemon
+from meiva.support.context.tests.agents import agent_uuid
 
 Start = Callable[[Respond], StubDaemon]
 
@@ -110,11 +111,16 @@ def test_list_tools_roundtrip(stub_daemon: Start) -> None:
     )
     client = remote_mod.RemoteMCPClient(daemon.path, timers=SYSTEM_TIMERS)
 
-    tools = client.list_tools("srv", timeout_seconds=5.0, agent_id=7)
+    tools = client.list_tools("srv", timeout_seconds=5.0, agent_id=agent_uuid(7))
 
     assert tools == [{"name": "t1", "description": "d1", "input_schema": {"type": "object"}}]
     [request] = daemon.requests
-    assert request == {"id": 1, "method": "list_tools", "params": {"server": "srv"}, "agent_id": 7}
+    assert request == {
+        "id": 1,
+        "method": "list_tools",
+        "params": {"server": "srv"},
+        "agent_id": str(agent_uuid(7)),
+    }
 
 
 def test_call_tool_roundtrip(stub_daemon: Start) -> None:

@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from itertools import groupby
 from pathlib import Path
 from typing import Self
+from uuid import UUID
 
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
@@ -70,12 +71,12 @@ def _response(text: str) -> AIMessageChunk:
     )
 
 
-def make_model(model: str, *, agent_id: int | None = None) -> ScriptedHarnessModel:
+def make_model(model: str, *, agent_id: UUID | None = None) -> ScriptedHarnessModel:
     _ = model, agent_id
     return ScriptedHarnessModel(responses=[_response("Meiva harness reply")])
 
 
-def make_steered_model(model: str, *, agent_id: int | None = None) -> ScriptedHarnessModel:
+def make_steered_model(model: str, *, agent_id: UUID | None = None) -> ScriptedHarnessModel:
     _ = model, agent_id
     gate = os.environ.get("MEIVA_HARNESS_TEST_GATE")
     return ScriptedHarnessModel(
@@ -85,7 +86,7 @@ def make_steered_model(model: str, *, agent_id: int | None = None) -> ScriptedHa
     )
 
 
-def make_multi_model(model: str, *, agent_id: int | None = None) -> ScriptedHarnessModel:
+def make_multi_model(model: str, *, agent_id: UUID | None = None) -> ScriptedHarnessModel:
     _ = model, agent_id
     gate = os.environ.get("MEIVA_HARNESS_TEST_GATE")
     return ScriptedHarnessModel(
@@ -95,7 +96,7 @@ def make_multi_model(model: str, *, agent_id: int | None = None) -> ScriptedHarn
     )
 
 
-def make_slow_model(model: str, *, agent_id: int | None = None) -> ScriptedHarnessModel:
+def make_slow_model(model: str, *, agent_id: UUID | None = None) -> ScriptedHarnessModel:
     _ = model, agent_id
     return ScriptedHarnessModel(responses=[_response("Too late")], first_delay_s=30.0)
 
@@ -124,7 +125,7 @@ def _execute_code(code: str) -> AIMessageChunk:
     )
 
 
-def make_sdk_members_model(model: str, *, agent_id: int | None = None) -> ScriptedHarnessModel:
+def make_sdk_members_model(model: str, *, agent_id: UUID | None = None) -> ScriptedHarnessModel:
     _ = model, agent_id
     return ScriptedHarnessModel(
         responses=[_execute_code(_SDK_MEMBERS_CODE), _response("Members listed")]
@@ -170,7 +171,7 @@ def _compacted_model(step: AIMessageChunk) -> CompactedModel:
     return CompactedModel(responses=[_response(BEFORE_COMPACTION), step])
 
 
-def make_self_compacting_model(model: str, *, agent_id: int | None = None) -> CompactedModel:
+def make_self_compacting_model(model: str, *, agent_id: UUID | None = None) -> CompactedModel:
     _ = model, agent_id
     code = f"import meiva\nmeiva.self.compact({COMPACT_SUMMARY!r})"
     return _compacted_model(_execute_code(code))
@@ -179,7 +180,7 @@ def make_self_compacting_model(model: str, *, agent_id: int | None = None) -> Co
 # meiva:note
 # Its step reports more input tokens than any context window holds, so the harness compacts
 # before the next call.
-def make_auto_compacted_model(model: str, *, agent_id: int | None = None) -> CompactedModel:
+def make_auto_compacted_model(model: str, *, agent_id: UUID | None = None) -> CompactedModel:
     _ = model, agent_id
     full = {"input_tokens": 100_000_000, "output_tokens": 1, "total_tokens": 100_000_001}
     step = _execute_code("print('worked')").model_copy(update={"usage_metadata": full})
@@ -218,7 +219,7 @@ def _probe_host_sdk() -> None:
     assert mcps.computer_use.__name__ == "meiva.mcps.computer_use"
 
 
-def make_sdk_probe_model(model: str, *, agent_id: int | None = None) -> ScriptedHarnessModel:
+def make_sdk_probe_model(model: str, *, agent_id: UUID | None = None) -> ScriptedHarnessModel:
     _ = model, agent_id
     return SdkProbeModel(responses=[_response("Meiva harness reply")])
 
@@ -242,7 +243,7 @@ class TwoStepGatedModel(ScriptedHarnessModel):
         return self._generate(messages, stop, None, **kwargs)
 
 
-def make_two_step_gated_model(model: str, *, agent_id: int | None = None) -> ScriptedHarnessModel:
+def make_two_step_gated_model(model: str, *, agent_id: UUID | None = None) -> ScriptedHarnessModel:
     _ = model, agent_id
     return TwoStepGatedModel(responses=[_response("First reply"), _response("Merged reply")])
 
@@ -268,7 +269,7 @@ def _code_step(call_id: str, code: str) -> AIMessageChunk:
     )
 
 
-def make_working_model(model: str, *, agent_id: int | None = None) -> ScriptedHarnessModel:
+def make_working_model(model: str, *, agent_id: UUID | None = None) -> ScriptedHarnessModel:
     """One turn that works and ends with a hidden reply, then one that reads that reply back."""
     _ = model, agent_id
     hidden = _response("ignored").model_copy(
@@ -283,3 +284,32 @@ def make_working_model(model: str, *, agent_id: int | None = None) -> ScriptedHa
             _response("Read it back"),
         ]
     )
+
+
+_IDENTITY_PROBE = """
+from pathlib import Path
+import meiva
+out = meiva.shell.run('printf %s "$MEIVA_AGENT_ID"', cwd=".")[0]
+Path("identity.txt").write_text(f"{meiva.self.AGENT_ID} {meiva.self.ALIAS} {out}")
+meiva.memory.PERSONAL_PATH.mkdir(exist_ok=True)
+(meiva.memory.PERSONAL_PATH / "probe.md").write_text("kept")
+print(Path("identity.txt").read_text(), "|", (meiva.memory.PERSONAL_PATH / "probe.md").resolve())
+"""
+
+
+def make_identity_probe_model(model: str, *, agent_id: UUID | None = None) -> ScriptedHarnessModel:
+    _ = model, agent_id
+    call = AIMessageChunk(
+        content="",
+        tool_call_chunks=[
+            {
+                "name": "execute_code",
+                "args": json.dumps({"code": _IDENTITY_PROBE}),
+                "id": "call_identity",
+                "index": 0,
+            }
+        ],
+        response_metadata={"model_provider": "anthropic", "stop_reason": "tool_use"},
+        usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+    )
+    return ScriptedHarnessModel(responses=[call, _response("Meiva harness reply")])

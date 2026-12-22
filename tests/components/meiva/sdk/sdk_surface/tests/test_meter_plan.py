@@ -16,6 +16,7 @@ from meiva.sdk_surface.pure.plans.metering.meter_plan import (
     member_kind,
 )
 from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import agent_uuid
 
 _EXTERNAL = CallerIdentity(kind="external_agent", subject="codex", instance="a1")
 
@@ -49,8 +50,11 @@ def test_an_unbound_caller_under_an_external_profile_is_stamped_with_its_source(
 
 
 def test_an_agent_process_is_stamped_with_its_agent() -> None:
-    own = AgentIdentity(agent_id=7, owns_loop=True, actor="agent:7")
-    assert call_identity(own, None) == {"agent_id": 7, "source": "agent:7"}
+    own = AgentIdentity(agent_id=agent_uuid(7), owns_loop=True, actor="agent:7")
+    assert call_identity(own, None) == {
+        "agent_id": agent_uuid(7),
+        "source": f"agent:{agent_uuid(7)}",
+    }
 
 
 def test_a_process_with_a_principal_but_no_agent_is_stamped_with_the_principal() -> None:

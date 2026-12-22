@@ -15,6 +15,7 @@ from meiva import boot
 from meiva.sdk_surface.installation import Installation, Loading, slot
 from meiva.sdk_surface.pure.plans.load_plan import LoadStep
 from meiva.sdk_surface.tests.installation_holder import held_installation
+from meiva.support.context.tests.agents import agent_uuid
 from tests.components.meiva.sdk.tests.bootstrap.probe_runner import run_probe
 
 
@@ -61,7 +62,7 @@ def test_a_missing_name_on_an_installed_process_loads_nothing() -> None:
 def test_a_launched_context_takes_the_system_zone_and_the_stated_node() -> None:
     launched = boot.launched_context(
         env={
-            "MEIVA_AGENT_ID": "7",
+            "MEIVA_AGENT_ID": str(agent_uuid(7)),
             "MEIVA_MACHINE_NAME": "node-a",
             "TZ": "Asia/Tokyo",
         }
@@ -82,7 +83,7 @@ def test_a_launched_context_carries_the_homes_and_a_plain_generator(unit_home: P
     host_home = unit_home / "node"
     meiva_home = unit_home / "data"
     env = {
-        "MEIVA_AGENT_ID": "7",
+        "MEIVA_AGENT_ID": str(agent_uuid(7)),
         "MEIVA_NODE_HOME": str(host_home),
         "MEIVA_HOME": str(meiva_home),
     }

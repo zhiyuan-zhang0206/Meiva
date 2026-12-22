@@ -14,7 +14,9 @@ import types
 from collections.abc import Mapping
 from contextlib import suppress
 from pathlib import Path
+from uuid import UUID
 
+from base.api_contracts.identity import parse_agent_uuid
 from base.host.env.agent_env import (
     AGENT_ID_ENV,
     CHROME_MCP_SOCKET_ENV,
@@ -117,18 +119,15 @@ def _direct_desktop_socket(name: str, environ: Mapping[str, str] | None = None) 
     return None
 
 
-def _codeact_agent_id(environ: Mapping[str, str] | None = None) -> int | None:
+def _codeact_agent_id(environ: Mapping[str, str] | None = None) -> UUID | None:
     env = os.environ if environ is None else environ
     raw = env.get(AGENT_ID_ENV)
     if raw:
-        with suppress(ValueError):
-            return int(raw)
+        return parse_agent_uuid(raw)
     host = attachment_transport.host_client()
     if host is not None:
         with suppress(OSError, ValueError, RuntimeError):
-            alias = host.identity().alias
-            if alias is not None:
-                return int(alias)
+            return host.identity().agent
     return None
 
 

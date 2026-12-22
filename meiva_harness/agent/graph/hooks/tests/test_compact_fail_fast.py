@@ -10,6 +10,7 @@ from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.agent.graph.hooks import compact
 from meiva_harness.agent.graph.hooks.tests.scripted_model import ScriptedModel
 from meiva_harness.lm.catalog import ModelCatalog
@@ -39,7 +40,7 @@ async def test_compaction_programming_error_stops_once_without_history_change(
             messages,
             llm,
             slices=fixture_slices(default_reader=defaults()),
-            agent_id=228,
+            agent_id=agent_uuid(228),
             catalog=model_catalog,
             now=lambda: datetime(2026, 8, 17, tzinfo=UTC),
             inputs=TimestampPolicy.off(),
@@ -69,7 +70,7 @@ async def test_compaction_keeps_explicit_empty_and_short_summary_recovery(
         messages,
         llm,
         slices,
-        agent_id=228,
+        agent_id=agent_uuid(228),
         catalog=build_model_catalog(home=meiva_home()),
         now=lambda: datetime(2026, 8, 17, tzinfo=UTC),
         inputs=TimestampPolicy.off(),

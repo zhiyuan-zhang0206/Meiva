@@ -102,7 +102,7 @@ _FACT_TEMPLATES: dict[ProcessKind, dict[str, str]] = {
         "MEIVA_MACHINE_NAME": "mini",
         "TZ": "UTC",
     },
-    ProcessKind.AGENT_SHELL: {"MEIVA_AGENT_ID": "42"},
+    ProcessKind.AGENT_SHELL: {"MEIVA_AGENT_ID": "01900000-0000-7000-8000-000000000042"},
     ProcessKind.WEB: {"MEIVA_NODE_GATEWAY_URL": "http://127.0.0.1:8280"},
     ProcessKind.SIDECAR: {},
     ProcessKind.PERMISSIONS_HELPER: {
@@ -430,11 +430,11 @@ def test_exec_child_envelope_facts_are_added_through_the_owner(tmp_path: Path) -
         ProcessKind.EXEC_CHILD,
         base,
         {
-            "MEIVA_AGENT_ID": "424242",
+            "MEIVA_AGENT_ID": "01900000-0000-7000-8000-000000424242",
             "MEIVA_HOST_SDK_SOCKET": str(tmp_path / "sdk.sock"),
         },
     )
-    assert extended["MEIVA_AGENT_ID"] == "424242"
+    assert extended["MEIVA_AGENT_ID"] == "01900000-0000-7000-8000-000000424242"
     assert extended["MEIVA_HOST_SDK_SOCKET"] == str(tmp_path / "sdk.sock")
-    with pytest.raises(ValueError, match="must be an integer"):
-        with_launch_facts(ProcessKind.EXEC_CHILD, base, {"MEIVA_AGENT_ID": "not-an-int"})
+    with pytest.raises(ValueError, match="must be a UUID"):
+        with_launch_facts(ProcessKind.EXEC_CHILD, base, {"MEIVA_AGENT_ID": "424242"})

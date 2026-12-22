@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from typing import Literal, TypedDict
+from uuid import UUID
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
@@ -92,7 +93,7 @@ def _unwrap_invocation_result(
 # the graph task WAS the turn task.
 async def run_invocation_with_stall_guard(
     graph: AgentGraph,
-    agent_id: int,
+    agent_id: UUID,
     ctx: MeivaContext,
     config: RunnableConfig,
     input_update: dict[str, object],
@@ -142,7 +143,7 @@ async def run_invocation_with_stall_guard(
 
 
 async def _monitor_invocation(
-    agent_id: int,
+    agent_id: UUID,
     ctx: MeivaContext,
     service: HostedServiceResources,
     scope: HostedTurnResources,
@@ -198,7 +199,7 @@ async def _monitor_invocation(
 # `TurnStallTimeoutError` when it unwound cancelled, and retains the straggler via `retain_task`
 # before raising `HostRestartRequiredError` when it refused to unwind.
 async def _abort_stalled_invocation(
-    agent_id: int,
+    agent_id: UUID,
     service: HostedServiceResources,
     scope: HostedTurnResources,
     invoke_task: asyncio.Task[dict[str, object]],
@@ -249,7 +250,7 @@ async def _abort_stalled_invocation(
         raise TurnStallTimeoutError(agent_id) from None
 
 
-def _log_stall_abort(agent_id: int, age_s: float) -> None:
+def _log_stall_abort(agent_id: UUID, age_s: float) -> None:
     logger.error(
         "hosted turn for agent {agent_id} made no progress for "
         "{no_progress_s:.0f}s — aborting the invocation; the next wake "

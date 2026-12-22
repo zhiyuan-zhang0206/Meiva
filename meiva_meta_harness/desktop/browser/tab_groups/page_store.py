@@ -5,7 +5,9 @@ import math
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Protocol
+from uuid import UUID
 
+from base.api_contracts.identity import parse_agent_uuid
 from base.host.atomic_io import write_text_atomic
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -24,7 +26,7 @@ def dump_records(records: Mapping[str, PageRecord]) -> str:
         "version": LEDGER_VERSION,
         "pages": {
             target_id: {
-                "owner": record.owner,
+                "owner": str(record.owner),
                 "expires_at": record.expires_at,
                 "grouped": record.grouped,
                 "url": record.url,
@@ -38,10 +40,11 @@ def dump_records(records: Mapping[str, PageRecord]) -> str:
 def _parse_record(target_id: str, entry: object) -> PageRecord:
     if not target_id or not is_object_dict(entry) or frozenset(entry) != _RECORD_KEYS:
         raise ValueError(f"malformed ledger entry for {target_id!r}")
-    owner, expires_at = entry.get("owner"), entry.get("expires_at")
+    raw_owner, expires_at = entry.get("owner"), entry.get("expires_at")
     grouped, url = entry.get("grouped"), entry.get("url")
-    if isinstance(owner, bool) or not isinstance(owner, int) or owner < 0:
-        raise ValueError(f"malformed owner for {target_id!r}")
+    if not isinstance(raw_owner, str):
+        raise TypeError(f"malformed owner for {target_id!r}")
+    owner = parse_agent_uuid(raw_owner)
     if (
         isinstance(expires_at, bool)
         or not isinstance(expires_at, int | float)
@@ -127,16 +130,16 @@ class FileRecordStore:
 # presentation state, not authority: it never says a page may be closed (only the page
 # ledger does), so an unreadable file reads as no selections and a failed save is a WARNING.
 class SelectionStore(Protocol):
-    def load(self) -> dict[int, str]: ...
+    def load(self) -> dict[UUID, str]: ...
 
-    def save(self, selected: dict[int, str]) -> None: ...
+    def save(self, selected: dict[UUID, str]) -> None: ...
 
 
 def selection_path(home: Path) -> Path:
     return run_dir(home) / "browser-selected-pages.json"
 
 
-def dump_selection(selected: dict[int, str]) -> str:
+def dump_selection(selected: dict[UUID, str]) -> str:
     payload = {
         "version": SELECTION_VERSION,
         "selected": {str(agent_id): target_id for agent_id, target_id in sorted(selected.items())},
@@ -146,20 +149,20 @@ def dump_selection(selected: dict[int, str]) -> str:
 
 # meiva:note
 # Raises ValueError/TypeError for anything not exactly the shape `dump_selection` writes.
-def parse_selection(text: str) -> dict[int, str]:
+def parse_selection(text: str) -> dict[UUID, str]:
     raw = object_of(json.loads, text)
     if not is_object_dict(raw) or raw.get("version") != SELECTION_VERSION:
         raise ValueError("not a version-1 page selection file")
     selected = raw.get("selected")
     if not is_object_dict(selected):
         raise ValueError("'selected' must be an object")
-    parsed: dict[int, str] = {}
+    parsed: dict[UUID, str] = {}
     for agent, target_id in selected.items():
-        if not agent.isascii() or not agent.isdigit() or not isinstance(target_id, str):
+        if not isinstance(target_id, str):
             raise TypeError(f"malformed selection entry for {agent!r}")
         if not target_id:
             raise ValueError(f"empty target id for agent {agent!r}")
-        parsed[int(agent)] = target_id
+        parsed[parse_agent_uuid(agent)] = target_id
     return parsed
 
 
@@ -167,7 +170,7 @@ class FileSelectionStore:
     def __init__(self, path: Path) -> None:
         self._path = path
 
-    def load(self) -> dict[int, str]:
+    def load(self) -> dict[UUID, str]:
         try:
             return parse_selection(self._path.read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -182,7 +185,7 @@ class FileSelectionStore:
             )
             return {}
 
-    def save(self, selected: dict[int, str]) -> None:
+    def save(self, selected: dict[UUID, str]) -> None:
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             write_text_atomic(self._path, dump_selection(selected), mode=0o600)

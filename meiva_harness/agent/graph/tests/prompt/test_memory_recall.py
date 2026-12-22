@@ -32,6 +32,7 @@ from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home
 from meiva.support.context import MeivaContext
 from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.host_sdk import HostSDKRefusal, HostSDKRequest
 from meiva.support.tests.host_sdk.host_sdk_stub import host_sdk_stub
 from meiva_harness.agent.messages import InboundTimes, inbound_message
@@ -139,7 +140,9 @@ def _clock() -> Clock:
 
 def _context(agent_id: int | None = None, *, environ: Mapping[str, str]) -> MeivaContext:
     return MeivaContext(
-        identity=AgentIdentity(agent_id=agent_id, owns_loop=True) if agent_id is not None else None,
+        identity=AgentIdentity(agent_id=agent_uuid(agent_id), owns_loop=True)
+        if agent_id is not None
+        else None,
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=_clock,
         environ=environ,

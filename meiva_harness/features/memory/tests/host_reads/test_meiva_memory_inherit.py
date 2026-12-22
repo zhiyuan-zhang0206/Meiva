@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import replace
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -17,9 +18,10 @@ from base.host.env.tests.configuration import defaults
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home
 from base.paths.home import resolve_meiva_home
-from meiva.support.context import MeivaContext
-from meiva.support.context.identity import AgentIdentity
+from meiva.support.context import HostedContext, MeivaContext
+from meiva.support.context.tests.agents import agent_uuid, fixture_identity
 from meiva.support.host_sdk import HostSDKRefusal
+from meiva.support.tests.host_sdk.host_sdk_stub import host_sdk_stub
 from meiva_harness.features.memory.inheritance import inherit
 from meiva_harness.features.memory.inheritance.inherited_blocks import (
     Ancestor,
@@ -35,21 +37,44 @@ from meiva_harness.messages.kwargs import read_meiva_kwargs
 pytestmark = pytest.mark.usefixtures("unit_home")
 
 
+@dataclass
+class Chain:
+    rows: tuple[BornAncestor, ...] = ()
+
+
+@pytest.fixture
+def host() -> Chain:
+    return Chain()
+
+
+def _hosted(host: Chain, machine_identity: MachineIdentityReader) -> HostedContext:
+    here = machine_identity.name()
+
+    def ancestors() -> tuple[tuple[BornAncestor, Path | None], ...]:
+        return tuple(
+            (row, meiva_home() / "workspaces" / str(row.alias) if row.host == here else None)
+            for row in host.rows
+        )
+
+    return HostedContext(here, meiva_home() / "shared", ancestors)
+
+
 def _context(
-    host: HostReads | None,
+    host: Chain | None,
     machine_identity: MachineIdentityReader,
     agent_id: int | None = 1,
     timestamps_enabled: bool = True,
     **pins: Any,
 ) -> MeivaContext:
     return MeivaContext(
-        identity=AgentIdentity(agent_id=agent_id, owns_loop=True) if agent_id is not None else None,
+        identity=fixture_identity(agent_id) if agent_id is not None else None,
         agent=AgentSlices.resolve(
             pins, default_reader=defaults(general__message_timestamps=timestamps_enabled)
         ),
         clock_factory=system_clock,
         machine=machine_identity,
-        environ=host.environ if host is not None else {},
+        environ={},
+        hosted_context=None if host is None else _hosted(host, machine_identity),
         meiva_home=resolve_meiva_home(),
     )
 
@@ -79,15 +104,17 @@ def _write_entry(agent_id: int, slug: str, body: str) -> Path:
 
 
 def _row(agent_id: int, host: str, label: str | None = None, depth: int = 1) -> BornAncestor:
-    return BornAncestor(agent_id=agent_id, label=label, host=host, depth=depth)
+    return BornAncestor(
+        uuid=agent_uuid(agent_id), alias=agent_id, label=label, host=host, depth=depth
+    )
 
 
-def _chain(host: HostReads, *rows: BornAncestor) -> None:
-    host.chain = rows
+def _chain(host: Chain, *rows: BornAncestor) -> None:
+    host.rows = rows
 
 
 def _entries(*texts: str, agent_id: int = 7, label: str | None = None) -> list[EntryBlocks]:
-    ancestor = Ancestor(agent_id=agent_id, label=label, host="here")
+    ancestor = Ancestor(agent_uuid(agent_id), agent_id, label=label, host="here")
     return [
         EntryBlocks(
             ancestor=ancestor,
@@ -119,18 +146,18 @@ def test_extract_inherit_body_normalizes_crlf_and_strips_blank() -> None:
 
 def test_depth_slices_the_chain_and_remote_ancestors_are_set_apart() -> None:
     chain = [
-        Ancestor(1, "Parent", "here"),
-        Ancestor(2, None, "elsewhere"),
-        Ancestor(3, None, "here"),
+        Ancestor(agent_uuid(1), 1, "Parent", "here"),
+        Ancestor(agent_uuid(2), 2, None, "elsewhere"),
+        Ancestor(agent_uuid(3), 3, None, "here"),
     ]
 
     shallow = split_ancestors(chain, depth=1, this_host="here")
-    assert [row.agent_id for row in shallow.local] == [1]
+    assert [row.alias for row in shallow.local] == [1]
     assert shallow.remote == ()
 
     deep = split_ancestors(chain, depth=3, this_host="here")
-    assert [row.agent_id for row in deep.local] == [1, 3]
-    assert [row.agent_id for row in deep.remote] == [2]
+    assert [row.alias for row in deep.local] == [1, 3]
+    assert [row.alias for row in deep.remote] == [2]
 
 
 _NO_CAPS = SizeCaps(block_chars=0, total_chars=0)
@@ -138,12 +165,14 @@ _NO_CAPS = SizeCaps(block_chars=0, total_chars=0)
 
 def test_nothing_declared_renders_nothing() -> None:
     assert render_inherited([], [], depth=1, caps=_NO_CAPS) is None
-    empty = EntryBlocks(Ancestor(7, None, "here"), "/e.md", ())
+    empty = EntryBlocks(Ancestor(agent_uuid(7), 7, None, "here"), "/e.md", ())
     assert render_inherited([empty], [], depth=1, caps=_NO_CAPS) is None
 
 
 def test_a_section_names_the_ancestor_and_joins_one_entrys_fences() -> None:
-    entry = EntryBlocks(Ancestor(7, "Parent", "here"), "/rules.md", ("block one", "block two"))
+    entry = EntryBlocks(
+        Ancestor(agent_uuid(7), 7, "Parent", "here"), "/rules.md", ("block one", "block two")
+    )
 
     rendered = render_inherited([entry], [], depth=2, caps=_NO_CAPS)
 
@@ -151,14 +180,20 @@ def test_a_section_names_the_ancestor_and_joins_one_entrys_fences() -> None:
     assert rendered.text.startswith(
         "Memory your ancestors chose to share with descendants (depth 2,"
     )
-    assert "## ancestor #7 (Parent) — /rules.md\n\nblock one\n\nblock two" in rendered.text
+    assert (
+        "## ancestor #7 01900000-0000-7000-8000-000000000007 (Parent) — /rules.md\n\nblock one\n\nblock two"
+        in rendered.text
+    )
     assert (rendered.block_count, rendered.section_count, rendered.warnings) == (2, 1, ())
 
 
 def test_remote_ancestors_are_named_in_the_footer() -> None:
     rendered = render_inherited(
         _entries("local block"),
-        [Ancestor(9, None, "test-elsewhere"), Ancestor(10, None, None)],
+        [
+            Ancestor(agent_uuid(9), 9, None, "test-elsewhere"),
+            Ancestor(agent_uuid(10), 10, None, None),
+        ],
         depth=2,
         caps=_NO_CAPS,
     )
@@ -166,7 +201,7 @@ def test_remote_ancestors_are_named_in_the_footer() -> None:
     assert rendered is not None
     assert rendered.text.endswith(
         "---\nAncestors on other hosts (not readable from here): "
-        "#9 (test-elsewhere), #10 (unknown host)."
+        f"#9 {agent_uuid(9)} (test-elsewhere), #10 {agent_uuid(10)} (unknown host)."
     )
 
 
@@ -222,17 +257,15 @@ def test_guardrails_can_be_disabled() -> None:
 
 
 def test_a_layer_that_is_off_reads_nothing(
-    host: HostReads, machine_identity: MachineIdentityReader
+    host: Chain, machine_identity: MachineIdentityReader
 ) -> None:
     _chain(host, _row(600301, machine_identity.name()))
     off = _context(host, machine_identity, memory_inherit_depth=0)
     assert inherit.inherited_memory_note(off) is None
 
-    assert host.received == []
-
 
 def test_an_empty_chain_and_a_local_ancestor_without_a_store_yield_no_note(
-    host: HostReads, machine_identity: MachineIdentityReader
+    host: Chain, machine_identity: MachineIdentityReader
 ) -> None:
     ctx = _context(host, machine_identity)
 
@@ -245,7 +278,7 @@ def test_an_empty_chain_and_a_local_ancestor_without_a_store_yield_no_note(
 
 @pytest.mark.parametrize("timestamps_enabled", [False, True])
 def test_direct_parent_inherit_md_is_injected_and_personal_notes_stay_private(
-    host: HostReads, machine_identity: MachineIdentityReader, timestamps_enabled: bool
+    host: Chain, machine_identity: MachineIdentityReader, timestamps_enabled: bool
 ) -> None:
     _write_entry(600311, "MEMORY", "- [Private](private.md) - private\n")
     _write_entry(600311, "private", "private personal note that must never be inherited\n")
@@ -272,7 +305,7 @@ def test_direct_parent_inherit_md_is_injected_and_personal_notes_stay_private(
     )
     assert "verify facts that conflict with current evidence" in content
     assert (
-        f"## ancestor #600311 (Parent) — {meiva_home()}/workspaces/600311/memory/INHERIT.md"
+        f"## ancestor #600311 {agent_uuid(600311)} (Parent) — {meiva_home()}/workspaces/600311/memory/INHERIT.md"
         in content
     )
     assert "Report in Chinese." in content
@@ -281,7 +314,7 @@ def test_direct_parent_inherit_md_is_injected_and_personal_notes_stay_private(
 
 
 def test_blocks_render_nearest_ancestor_first(
-    host: HostReads, machine_identity: MachineIdentityReader
+    host: Chain, machine_identity: MachineIdentityReader
 ) -> None:
     here = machine_identity.name()
     _write_inherit(600321, "parent block one\n\nparent block two")
@@ -294,16 +327,19 @@ def test_blocks_render_nearest_ancestor_first(
     content = _note_text(note)
     assert content.index("#600321") < content.index("#600322")
     assert (
-        f"## ancestor #600321 (Parent) — {meiva_home()}/workspaces/600321/memory/INHERIT.md"
+        f"## ancestor #600321 {agent_uuid(600321)} (Parent) — {meiva_home()}/workspaces/600321/memory/INHERIT.md"
         in content
     )
-    assert f"## ancestor #600322 — {meiva_home()}/workspaces/600322/memory/INHERIT.md" in content
+    assert (
+        f"## ancestor #600322 {agent_uuid(600322)} — {meiva_home()}/workspaces/600322/memory/INHERIT.md"
+        in content
+    )
     assert "parent block one\n\nparent block two" in content
     assert "grandparent block" in content
 
 
 def test_remote_ancestors_are_skipped_and_footered(
-    host: HostReads, machine_identity: MachineIdentityReader
+    host: Chain, machine_identity: MachineIdentityReader
 ) -> None:
     _write_inherit(600341, "local block")
     _chain(
@@ -318,22 +354,55 @@ def test_remote_ancestors_are_skipped_and_footered(
     assert note is not None
     content = _note_text(note)
     assert "local block" in content
-    assert "Ancestors on other hosts (not readable from here): #600342 (test-elsewhere)." in content
+    assert (
+        f"Ancestors on other hosts (not readable from here): #600342 {agent_uuid(600342)} (test-elsewhere)."
+        in content
+    )
 
     _chain(host, _row(600343, "test-elsewhere"))
     assert inherit.inherited_memory_note(ctx) is None
 
 
-def test_a_refused_chain_read_degrades_and_is_not_cached(
-    host: HostReads, machine_identity: MachineIdentityReader
+def test_a_process_the_host_did_not_launch_reads_no_chain(
+    machine_identity: MachineIdentityReader,
 ) -> None:
-    host.chain = HostSDKRefusal(reason="unavailable")
-    ctx = _context(host, machine_identity)
+    assert inherit.inherited_memory_note(_context(None, machine_identity)) is None
+
+
+@pytest.fixture
+def reads() -> Iterator[HostReads]:
+    host_reads = HostReads()
+    with host_sdk_stub(host_reads.answer) as stub:
+        host_reads.stub = stub
+        yield host_reads
+
+
+def test_without_hosted_context_the_chain_is_read_at_each_establishment(
+    reads: HostReads, machine_identity: MachineIdentityReader
+) -> None:
+    entry = _write_inherit(600351, "fresh block")
+    reads.chain = (_row(600351, machine_identity.name()),)
+    reads.workspaces = {agent_uuid(600351): str(entry.parent.parent)}
+    ctx = replace(_context(None, machine_identity), environ=reads.environ)
+
+    first = inherit.inherited_memory_note(ctx)
+    assert first is not None
+    assert "fresh block" in _note_text(first)
+    assert inherit.inherited_memory_note(ctx) is not None
+
+    assert reads.received == [ReadBornChain(), ReadBornChain()]
+
+
+def test_a_refused_chain_read_degrades_and_is_not_cached(
+    reads: HostReads, machine_identity: MachineIdentityReader
+) -> None:
+    reads.chain = HostSDKRefusal(reason="unavailable")
+    ctx = replace(_context(None, machine_identity), environ=reads.environ)
 
     assert inherit.inherited_memory_note(ctx) is None
     assert inherit.inherited_memory_note(ctx) is None
 
-    assert len(host.received) == 2
+    assert len(reads.received) == 2
 
 
 def test_an_unreachable_host_degrades(
@@ -345,26 +414,7 @@ def test_an_unreachable_host_degrades(
     assert inherit.inherited_memory_note(unreachable) is None
 
 
-def test_a_process_the_host_did_not_launch_reads_no_chain(
-    machine_identity: MachineIdentityReader,
-) -> None:
-    assert inherit.inherited_memory_note(_context(None, machine_identity)) is None
-
-
-def test_chain_is_read_at_each_establishment(
-    host: HostReads, machine_identity: MachineIdentityReader
-) -> None:
-    _write_inherit(600351, "fresh block")
-    _chain(host, _row(600351, machine_identity.name()))
-    ctx = _context(host, machine_identity)
-
-    assert inherit.inherited_memory_note(ctx) is not None
-    assert inherit.inherited_memory_note(ctx) is not None
-
-    assert host.received == [ReadBornChain(), ReadBornChain()]
-
-
-def test_content_is_deterministic(host: HostReads, machine_identity: MachineIdentityReader) -> None:
+def test_content_is_deterministic(host: Chain, machine_identity: MachineIdentityReader) -> None:
     _write_inherit(600361, "stable block")
     _chain(host, _row(600361, machine_identity.name()))
     clock = clock_at(datetime(2026, 4, 30, 12, 0, 0, tzinfo=UTC))
@@ -381,7 +431,7 @@ def test_content_is_deterministic(host: HostReads, machine_identity: MachineIden
 # The shared agent host binds no agent to its logger, so the truncation warning names the agent whose
 # note was clipped itself: the ancestor's path says whose entry, the agent id says whose context.
 def test_the_size_caps_come_from_the_agents_slices(
-    host: HostReads, machine_identity: MachineIdentityReader, loguru_records: LogRecords
+    host: Chain, machine_identity: MachineIdentityReader, loguru_records: LogRecords
 ) -> None:
     entry = _write_inherit(600371, "x" * 200)
     _chain(host, _row(600371, machine_identity.name()))
@@ -393,4 +443,4 @@ def test_the_size_caps_come_from_the_agents_slices(
     assert note is not None
     assert f"[truncated at 50 chars — full entry: {entry}]" in _note_text(note)
     (warned,) = loguru_records.extras(level="WARNING", message="truncated to 50")
-    assert warned["agent_id"] == 1
+    assert warned["agent_id"] == agent_uuid(1)

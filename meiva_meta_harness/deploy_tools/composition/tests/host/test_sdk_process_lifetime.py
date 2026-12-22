@@ -298,7 +298,7 @@ async def test_a_nested_harness_process_spawns_and_schedules_and_an_outsider_can
     home = request.home
     writes = birth_writer(request, state.config)
     numbers = fixture_numbers(home / "state")
-    _ = provision(writes, state.config, numbers=numbers, home=home, user_home=home)
+    _ = provision(writes, state.config, home=home, user_home=home)
 
     async def noop_register(_entry: AgentConfig) -> None:
         return None

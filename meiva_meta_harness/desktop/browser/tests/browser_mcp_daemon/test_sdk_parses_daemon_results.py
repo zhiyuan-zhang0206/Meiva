@@ -15,6 +15,7 @@ from mcp import types
 from base.host.env.agent_env import AGENT_ID_ENV, CHROME_MCP_SOCKET_ENV, MEIVA_HOME_ENV
 from meiva import mcps
 from meiva.mcps import MCPCallError
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser.mcp_daemon import handle_client
 from meiva_meta_harness.desktop.browser.tests.test_browser_mcp_daemon import (
     FakeUpstream,
@@ -37,7 +38,11 @@ async def served_chrome(upstream: FakeUpstream) -> AsyncGenerator[Any]:
         server = await asyncio.start_unix_server(
             lambda r, w: handle_client(r, w, [daemon]), path=sock
         )
-        env = {CHROME_MCP_SOCKET_ENV: str(sock), MEIVA_HOME_ENV: home, AGENT_ID_ENV: "7"}
+        env = {
+            CHROME_MCP_SOCKET_ENV: str(sock),
+            MEIVA_HOME_ENV: home,
+            AGENT_ID_ENV: str(agent_uuid(7)),
+        }
         try:
             yield mcps.direct_desktop_proxy("chrome", env)
         finally:

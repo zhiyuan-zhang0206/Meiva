@@ -13,6 +13,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
+from uuid import UUID
 
 import pytest
 
@@ -20,6 +21,7 @@ from base.clock import Clock, ClockConfig
 from base.clock.tests.fakes import system_clock
 from base.clock.tests.manual_timers import ManualTimers
 from base.paths import meiva_home
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.host.permissions_helper.client import UserAbortError
 from meiva_meta_harness.host.permissions_helper.wire import (
     AxWindowInfo,
@@ -44,6 +46,8 @@ from ..screen import DesktopHelper
 from .slices import AuditLog, FakeDesktopHelper, FakeOcr, computer_use_config
 from .slices import audit_log as audit_log
 
+_AGENT = agent_uuid(7)
+
 
 def computer_daemon(
     *,
@@ -66,14 +70,14 @@ def _req(
     *,
     tool: str | None = None,
     args: dict[str, Any] | None = None,
-    agent_id: int | None = 7,
+    agent_id: UUID | None = _AGENT,
 ) -> WireRequest:
     return {
         "id": 1,
         "method": method,
         "tool": tool,
         "args": args or {},
-        "agent_id": agent_id,
+        "agent_id": None if agent_id is None else str(agent_id),
     }
 
 
@@ -169,7 +173,7 @@ async def call(
     daemon: ComputerMcpDaemon,
     tool: str,
     args: dict[str, Any] | None = None,
-    agent_id: int | None = 7,
+    agent_id: UUID | None = _AGENT,
 ) -> Response:
     return await daemon._dispatch(_req("call_tool", tool=tool, args=args, agent_id=agent_id))
 
@@ -178,7 +182,7 @@ async def ok_result(
     daemon: ComputerMcpDaemon,
     tool: str,
     args: dict[str, Any] | None = None,
-    agent_id: int | None = 7,
+    agent_id: UUID | None = _AGENT,
 ) -> dict[str, Any]:
     """A successful call's semantic payload (the JSON text block of the
     CallToolResult dump, parsed back) — asserts ok so pyright narrows the
@@ -294,8 +298,8 @@ async def test_snapshot_file_name_carries_the_daemon_clocks_stamp(
     timers.advance(1.0)
     second = await ok_result(d, "snapshot", {})
 
-    assert Path(first["path"]).name == "agent-7-20260304T050607123456.png"
-    assert Path(second["path"]).name == "agent-7-20260304T050608123456.png"
+    assert Path(first["path"]).name == f"agent-{agent_uuid(7)}-20260304T050607123456.png"
+    assert Path(second["path"]).name == f"agent-{agent_uuid(7)}-20260304T050608123456.png"
 
 
 # meiva:note

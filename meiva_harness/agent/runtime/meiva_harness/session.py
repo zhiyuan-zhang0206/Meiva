@@ -37,13 +37,13 @@ class TurnCheckpoints:
 
     def session(
         self,
-        agent_id: int,
+        thread_id: str,
         ctx: MeivaContext,
         timing: StallTiming,
         *,
         stops: MeivaHarnessStopAuthority | None = None,
     ) -> MeivaRuntimeSession:
-        return MeivaRuntimeSession(self, agent_id, ctx, timing, stops)
+        return MeivaRuntimeSession(self, thread_id, ctx, timing, stops)
 
 
 @dataclass
@@ -58,13 +58,14 @@ class MeivaRuntimeSession:
     def __init__(
         self,
         checkpoints: TurnCheckpoints,
-        agent_id: int,
+        thread_id: str,
         ctx: MeivaContext,
         timing: StallTiming,
         stops: MeivaHarnessStopAuthority | None,
     ) -> None:
         self._checkpoints = checkpoints
-        self._agent_id = agent_id
+        self._thread_id = thread_id
+        self._agent_id = ctx.require_agent_id()
         self._ctx = ctx
         self._timing = timing
         self._stops = stops
@@ -75,7 +76,7 @@ class MeivaRuntimeSession:
         self._next_submission = asyncio.Event()
         self._reconcile_lock = asyncio.Lock()
         self._hooks = checkpoints.hooks
-        self._config = self._hooks.configure(agent_id, ctx)
+        self._config = self._hooks.configure(thread_id, ctx)
 
     async def start(self) -> None:
         self._open()

@@ -22,6 +22,7 @@ from base.host.boundary.json_values import is_object_list
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.tests.langgraph_views import command_update
 from meiva.support.context import MeivaContext
+from meiva.support.context.tests.agents import agent_uuid, fixture_identity
 from meiva.support.turn_progress import TurnProgress
 from meiva_harness.agent.graph._callbacks import StreamObserver
 from meiva_harness.agent.graph.llm.goto import LlmGoto
@@ -107,7 +108,7 @@ class ScriptedModel(BaseChatModel):
 
 
 def StubHandler() -> StreamObserver:  # noqa: N802
-    return StreamObserver(agent_id=1, turn_progress=TurnProgress())
+    return StreamObserver(agent_id=agent_uuid(1), turn_progress=TurnProgress())
 
 
 # meiva:note
@@ -132,6 +133,7 @@ def llm_runtime(
 ) -> Runtime[MeivaContext]:
     return Runtime(
         context=MeivaContext(
+            identity=fixture_identity(1),
             llm=llm,
             agent=fixture_slices(pins, default_reader=defaults()),
             catalog=model_catalog,

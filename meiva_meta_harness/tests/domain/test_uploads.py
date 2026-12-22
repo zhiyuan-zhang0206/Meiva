@@ -1,4 +1,4 @@
-"""meiva_meta_harness.domain.upload_delivery.paths — url <-> path mapping + traversal-safe resolution.
+"""meiva_meta_harness.domain.upload_delivery.paths — traversal-safe resolution.
 
 Pure unit (no DB / no gateway). The traversal guard is security-critical: a
 crafted image reference must never resolve outside the agent's upload dir.
@@ -12,37 +12,6 @@ import pytest
 
 from base.agents.messages.inbound_images import image_mime_for
 from meiva_meta_harness.domain.upload_delivery import paths
-
-
-class TestUploadDirectories:
-    # meiva:note
-    # A staging directory left group-readable is repaired before files are read or written.
-    def test_staging_dir_is_owner_only(self, tmp_path: Path) -> None:
-        staging = tmp_path / "uploads"
-        directory = staging / "7"
-        directory.mkdir(parents=True)
-        directory.chmod(0o755)
-
-        assert paths.agent_upload_dir(7, root=staging) == directory
-        assert directory.stat().st_mode & 0o777 == 0o700
-
-    def test_staging_dir_is_per_agent_below_the_root(self, tmp_path: Path) -> None:
-        assert paths.agent_upload_dir(7, root=tmp_path, create=False) == tmp_path / "7"
-
-    def test_delivered_copy_lands_in_the_agent_workspace(self, tmp_path: Path) -> None:
-        assert paths.delivered_upload_dir(7, home=tmp_path, name="uploads") == (
-            tmp_path / "workspaces" / "7" / "uploads"
-        )
-
-    def test_delivered_copy_honours_the_configured_name(self, tmp_path: Path) -> None:
-        assert paths.delivered_upload_dir(7, home=tmp_path, name="inbox") == (
-            tmp_path / "workspaces" / "7" / "inbox"
-        )
-
-    def test_delivered_copy_is_created_owner_only(self, tmp_path: Path) -> None:
-        directory = paths.delivered_upload_dir(7, home=tmp_path, name="uploads")
-        assert directory.is_dir()
-        assert directory.stat().st_mode & 0o777 == 0o700
 
 
 class TestResolveUploadPath:

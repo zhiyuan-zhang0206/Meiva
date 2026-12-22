@@ -161,8 +161,8 @@ assert Path(meiva.__file__).resolve().is_relative_to(Path(os.environ['MEIVA_PYTH
 meiva.help()
 for namespace in (meiva.self, meiva.agents, meiva.ui, meiva.files, meiva.schedules):
     meiva.help(namespace)
-assert meiva.self.AGENT_ID == 42
-assert str(meiva.self.AGENT_UUID) == '0190a000-0000-7000-8000-000000000001'
+assert meiva.self.ALIAS == 42
+assert str(meiva.self.AGENT_ID) == '0190a000-0000-7000-8000-000000000001'
 assert meiva.files.workspace() == Path.cwd()
 assert not meiva.agents.list_agents(limit=20).agents
 assert meiva.agents.get_status(43).status == 'idling'

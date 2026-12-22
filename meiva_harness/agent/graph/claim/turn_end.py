@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Hashable
 from dataclasses import replace
+from uuid import UUID
 
 from langgraph.types import Command
 
@@ -51,7 +52,7 @@ def _ends_turn[G: Hashable](command: Command[G]) -> bool:
 # this costs two attribute reads per claim pass. The declaration is spent here: the turn
 # ended with it, or the halt it belonged to has just been emitted.
 def settle_turn_end[G: Hashable](
-    state: _state.AgentState, command: Command[G], agent_id: int
+    state: _state.AgentState, command: Command[G], agent_id: UUID
 ) -> Command[G]:
     held = state.turn_end_held_seconds
     ending = _ends_turn(command)

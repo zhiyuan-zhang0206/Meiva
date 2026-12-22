@@ -8,6 +8,7 @@ from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
+from uuid import UUID
 
 from mcp.types import CallToolResult, ListToolsResult, Tool
 
@@ -20,7 +21,6 @@ from base.host.remote_hosts import (
     parse_target_selector,
     resolve_target,
 )
-from base.paths import workspace_path
 
 from .remote_pages import REMOTE_TOOLS, public_page_schema, require_remote_tool
 
@@ -66,11 +66,12 @@ class RoutedBrowserSession:
         local_request: LocalRequest,
         ssh_browser_factory: SshBrowserFactory,
     ) -> None:
-        self.client_agent_id: int | None = None
+        self.client_agent_id: UUID | None = None
+        self.client_workspace: Callable[[], Path] | None = None
         self._routes = routes
         self._local = local_request
         self._ssh_browser_factory = ssh_browser_factory
-        self._ssh: dict[tuple[str, int], SshBrowserSession] = {}
+        self._ssh: dict[tuple[str, UUID], SshBrowserSession] = {}
         self._lock = asyncio.Lock()
         self._lifetime = AsyncExitStack()
         self._tasks = asyncio.TaskGroup()
@@ -145,10 +146,10 @@ class RoutedBrowserSession:
         target = resolve_target(host, ssh_aliases=hosts, cluster_machines=())
         if target.kind == "local":
             return await self._call_local(name, arguments, agent_id)
-        if agent_id is None or agent_id <= 0:
+        if agent_id is None or self.client_workspace is None:
             raise ValueError("Remote Chrome requires a Meiva agent identity")
         require_remote_tool(name, arguments)
-        workspace = workspace_path(self._routes.home, agent_id)
+        workspace = await asyncio.to_thread(self.client_workspace)
         config = hosts[target.name]
         key = (target.name, agent_id)
         session = self._ssh.get(key)
@@ -168,11 +169,11 @@ class RoutedBrowserSession:
         self,
         name: str,
         args: dict[str, object],
-        agent_id: int | None,
+        agent_id: UUID | None,
     ) -> CallToolResult:
         request: dict[str, object] = {"method": "call_tool", "tool": name, "args": args}
         if agent_id is not None:
-            request["agent_id"] = agent_id
+            request["agent_id"] = str(agent_id)
         return CallToolResult.model_validate(await self._local_request(request))
 
 

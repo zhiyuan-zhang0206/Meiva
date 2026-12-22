@@ -1,7 +1,6 @@
 """base/paths/__init__.py unit tests — MEIVA_HOME resolution + path helpers + first-access mkdir."""
 
 from collections.abc import Callable
-from functools import partial
 from pathlib import Path
 
 import pytest
@@ -33,8 +32,6 @@ def test_workspace_paths_derive_from_the_workspaces_root(unit_home: Path):
     root = paths.workspaces_root(home=unit_home)
     assert root == unit_home / "workspaces"
     assert paths.workspaces_path(unit_home) == root
-    assert paths.workspace_path(unit_home, 7) == root / "7"
-    assert paths.workspace_dir(7, home=unit_home) == root / "7"
 
 
 def test_user_home_is_bare_home():
@@ -72,7 +69,6 @@ _DERIVED = [
     (paths.memory_dir, "vault/memory"),
     (paths.vault_dir, "vault"),
     (paths.workspaces_root, "workspaces"),
-    (partial(paths.workspace_dir, 7), "workspaces/7"),
     (paths.harness_sessions_dir, "harness/sessions"),
 ]
 
@@ -103,7 +99,7 @@ def test_a_helper_called_without_a_home_is_refused(
 
 # meiva:note
 # The home handed in is created owner-only like `meiva_home()` creates the ambient one, the helpers
-# that create their directory still do, the pure workspace path does not, and the ambient home is
+# that create their directory still do, and the ambient home is
 # not read: its mode stays what the test set, where `meiva_home()` would have repaired it to 0700.
 def test_an_explicit_home_is_created_owner_only_and_the_ambient_home_is_not_read(
     unit_home: Path, tmp_path_factory: pytest.TempPathFactory
@@ -111,12 +107,10 @@ def test_an_explicit_home_is_created_owner_only_and_the_ambient_home_is_not_read
     other = tmp_path_factory.mktemp("elsewhere") / "home"
     unit_home.chmod(0o755)
 
-    paths.workspace_dir(7, home=other)
-    assert paths.workspace_path(other, 8) == other / "workspaces" / "8"
+    paths.logs_dir(home=other)
 
     assert other.stat().st_mode & 0o777 == 0o700
-    assert (other / "workspaces" / "7").is_dir()
-    assert not (other / "workspaces" / "8").exists()
+    assert (other / "logs").is_dir()
     assert unit_home.stat().st_mode & 0o777 == 0o755
     assert list(unit_home.iterdir()) == []
 

@@ -25,6 +25,7 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.env.tests.configuration import setting_bool
 from base.packages.composer_commands import CommandCatalog
 from base.paths import meiva_home
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.history.timeline import build_timeline_items
 from meiva_harness.input_composer.chat_inbound import build_chat_inbound
 from meiva_harness.messages.kwargs import read_meiva_kwargs
@@ -49,7 +50,7 @@ def _blocks(msg: HumanMessage) -> list[dict[str, object]]:
 def _inbound(content: str, payload: dict[str, object] | None = None) -> ClaimedInbound:
     return ClaimedInbound(
         id=1,
-        agent_id=7,
+        agent_id=agent_uuid(7),
         content=content,
         kind="chat",
         source="user",
@@ -106,8 +107,8 @@ def test_a_delivered_image_is_inlined_from_its_workspace_copy(tmp_path: Path) ->
     data_uri = str_field(image_url, "url")
     assert base64.standard_b64decode(data_uri.removeprefix("data:image/png;base64,")) == raw
     assert msg.additional_kwargs["meiva_image_urls"] == [
-        f"/api/agents/7/uploads/{batch_id}/0",
-        f"/api/agents/7/uploads/{batch_id}/1",
+        f"/api/agents/{agent_uuid(7)}/uploads/{batch_id}/0",
+        f"/api/agents/{agent_uuid(7)}/uploads/{batch_id}/1",
     ]
 
 
@@ -184,7 +185,7 @@ def test_upload_note_inbound_carries_meiva_upload_files() -> None:
     batch_id = "a" * 32
     row = ClaimedInbound(
         id=9,
-        agent_id=7,
+        agent_id=agent_uuid(7),
         content="- shot.png (image/png, 812 B): /home/workspaces/7/uploads/20260419-142305/shot.png",
         kind="chat",
         source="system:upload",
@@ -216,7 +217,7 @@ def test_upload_note_inbound_carries_meiva_upload_files() -> None:
             "name": "shot.png",
             "size": 812,
             "content_type": "image/png",
-            "url": f"/api/agents/7/uploads/{batch_id}/0",
+            "url": f"/api/agents/{agent_uuid(7)}/uploads/{batch_id}/0",
         }
     ]
 
@@ -238,7 +239,7 @@ def test_claim_measures_and_forwards_image_dimensions_into_timeline_items(tmp_pa
     batch_id = "e" * 32
     row = ClaimedInbound(
         id=11,
-        agent_id=7,
+        agent_id=agent_uuid(7),
         content="Check dimensions",
         kind="chat",
         source="user",

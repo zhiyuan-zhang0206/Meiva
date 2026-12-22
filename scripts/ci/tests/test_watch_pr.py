@@ -38,7 +38,7 @@ class _FakeMeiva:
         write_failures: int = 0,
         send_error: Exception | None = None,
     ) -> None:
-        self.wakes: list[tuple[int, str]] = []
+        self.wakes: list[tuple[str, str]] = []
         self.send_calls = 0
         self.send_failures = send_failures
         self.write_calls = 0
@@ -49,7 +49,7 @@ class _FakeMeiva:
 
         class _Agents:
             @staticmethod
-            def send_message(agent_id: int, content: str) -> None:
+            def send_message(agent_id: str, content: str) -> None:
                 fake.send_calls += 1
                 fake.verdict_written_at_send.append((files_root / _VERDICT_NAME).exists())
                 if fake.send_error is not None:
@@ -59,6 +59,10 @@ class _FakeMeiva:
                 fake.wakes.append((agent_id, content))
 
         class _Files:
+            @staticmethod
+            def resolve(path: str) -> Path:
+                return files_root / path
+
             @staticmethod
             def write(path: str, content: str) -> None:
                 fake.write_calls += 1
@@ -84,7 +88,7 @@ def _run_watcher(
     utility_root: Path | None = None,
     workflow_presence: bool = False,
     on_atexit: Callable[..., None] | None = None,
-) -> tuple[list[tuple[int, str]], list[Any], _FakeMeiva]:
+) -> tuple[list[tuple[str, str]], list[Any], _FakeMeiva]:
     polled: list[Any] = []
     timers = ManualTimers()
     clock = Clock(
@@ -121,23 +125,15 @@ def _run_watcher(
     fake_meiva = fake if fake is not None else _FakeMeiva(tmp_path)
     monkeypatch.chdir(tmp_path)
 
-    meiva_home = tmp_path / "meiva-home"
-
     def _ignore_atexit(*_args: object, **_kwargs: object) -> None:
         return None
-
-    def workspace_for_test(_agent_id: int, *, home: Path) -> Path:
-        # meiva:note
-        # The template must hand the workspace lookup the home its entry resolved, not read the environment again below it.
-        assert home == meiva_home
-        return tmp_path
 
     code = _TEMPLATE.read_text()
     substitutions = (
         ('REPO_ROOT = ""', f'REPO_ROOT = "{tmp_path}"'),
         ('PR_NUMBER = ""', 'PR_NUMBER = "1234"'),
         ('CI_UTILS = ""', f'CI_UTILS = "{utility_root if utility_root is not None else tmp_path}"'),
-        ("WATCHER_ID = 0", "WATCHER_ID = 42"),
+        ('WATCHER_ID = ""', 'WATCHER_ID = "42"'),
         ("import atexit\n", ""),
         ("import meiva\n", ""),
         ("from base.clock import SYSTEM_TIMERS, Clock, ClockConfig\n", ""),
@@ -146,8 +142,6 @@ def _run_watcher(
             "clock = injected_clock\n",
         ),
         ("from base.host.system.hostport import Host\n", ""),
-        ("from base.paths import workspace_dir\n", ""),
-        ("from base.paths.home import resolve_meiva_home\n", ""),
         (
             "from scripts.ci.pull_requests.status import CIStatus, check_ci, repo_has_workflows  # noqa: E402\n",
             "",
@@ -167,8 +161,6 @@ def _run_watcher(
                 "meiva": fake_meiva,
                 "injected_clock": clock,
                 "Host": types.SimpleNamespace(system=system_host),
-                "workspace_dir": workspace_for_test,
-                "resolve_meiva_home": lambda: meiva_home,
                 "CIStatus": CIStatus,
                 "check_ci": _check_ci,
                 "repo_has_workflows": repo_has_workflows,
@@ -195,7 +187,7 @@ def test_attach_window_does_not_wake_as_no_checks(
     assert len(polled) == 4
     assert len(wakes) == 1
     agent_id, message = wakes[0]
-    assert agent_id == 42
+    assert agent_id == "42"
     assert "all_passed" in message
 
 

@@ -21,7 +21,6 @@ from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 from .config import AgentConfig, HostConfig, reject_protected_state, require_external_directory
 from .history.resume import ResumeEvidenceError, verify_startup_session
-from .host_db.agent_numbers import AgentNumbers
 
 _log = logging.getLogger(__name__)
 
@@ -38,7 +37,6 @@ def provision(
     writes: HostLocalWrites,
     config: HostConfig,
     *,
-    numbers: AgentNumbers,
     home: Path,
     user_home: Path,
     prepare_agent: Callable[[AgentConfig], None] | None = None,
@@ -66,7 +64,6 @@ def provision(
             writes,
             entry,
             config,
-            numbers=numbers,
             home=home,
             user_home=user_home,
             other_workspaces=other_workspaces,
@@ -164,7 +161,6 @@ def _open_local_placement(
     entry: AgentConfig,
     config: HostConfig,
     *,
-    numbers: AgentNumbers,
     home: Path,
     user_home: Path,
     other_workspaces: tuple[Path, ...],
@@ -185,7 +181,6 @@ def _open_local_placement(
     with _agent_snapshot(writes, entry.agent) as conn:
         already_active = conn is not None
         try:
-            _verify_agent_number(entry, numbers.number(entry.agent))
             ownership = _selected_client(conn, entry)
             if ownership is None:
                 verify_startup_session(
@@ -255,13 +250,6 @@ def _selected_client(
     if conn is not None and bridge_home(conn):
         return "attached"
     return None
-
-
-def _verify_agent_number(entry: AgentConfig, number: int | None) -> None:
-    if entry.meiva_harness is None or number is None:
-        return
-    if number != entry.meiva_harness.thread_id:
-        raise ResumeEvidenceError("Meiva Harness thread differs from the Agent number")
 
 
 @contextmanager

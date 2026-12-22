@@ -10,6 +10,7 @@ Browser-specific usage and statistics rows live in
 from datetime import datetime, timedelta
 from hashlib import sha256
 from typing import Annotated, Literal, Self
+from uuid import UUID
 
 from pydantic import (
     AwareDatetime,
@@ -248,8 +249,8 @@ class ComputerDaemonStatus(_ComputerWire):
     """The computer-mcp daemon's `status` method result."""
 
     local_available: bool
-    holder: int | None
-    holders: dict[str, int | None]
+    holder: Annotated[UUID, Field(strict=False)] | None
+    holders: dict[str, Annotated[UUID, Field(strict=False)] | None]
 
 
 class RemoteBridgeHealth(_ComputerWire):

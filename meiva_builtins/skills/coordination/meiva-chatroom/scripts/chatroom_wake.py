@@ -15,14 +15,14 @@ _RELEASE_SCRIPT = (
 ROOM_SCRIPT = f'"$HOME/{_RELEASE_SCRIPT}"'
 REPLY_COMMAND = f'"$MEIVA_PYTHON" ~/{_RELEASE_SCRIPT}'
 
-Sender = Callable[[int, str], None]
+Sender = Callable[[str, str], None]
 
 
 @dataclass(frozen=True)
 class PostPlan:
     seq: int
     title: str
-    host_agent: int
+    host_agent: str
     host_machine: str
     room_path: str
     wakes: tuple[cs.Wake, ...]
@@ -49,7 +49,7 @@ class PostPlan:
         return cls(
             seq=cj.as_int(raw["seq"]),
             title=cj.as_str(raw["title"]),
-            host_agent=cj.as_int(raw["host_agent"]),
+            host_agent=cj.as_str(raw["host_agent"]),
             host_machine=cj.as_str(raw["host_machine"]),
             room_path=cj.as_str(raw["room_path"]),
             wakes=tuple(_wake_from_json(cj.as_object(w)) for w in cj.as_list(raw["wakes"])),
@@ -58,7 +58,7 @@ class PostPlan:
 
 def _wake_from_json(raw: dict[str, object]) -> cs.Wake:
     entries = tuple(ss.entry_from_json(cj.as_object(e)) for e in cj.as_list(raw["entries"]))
-    return cs.Wake(cj.as_int(raw["target"]), entries)
+    return cs.Wake(cj.as_str(raw["target"]), entries)
 
 
 def render_wake(plan: PostPlan, wake: cs.Wake) -> str:
@@ -86,8 +86,8 @@ def missed_range(wake: cs.Wake) -> list[int]:
     return [wake.entries[0].seq, wake.entries[-1].seq]
 
 
-def deliver(plan: PostPlan, send: Sender) -> dict[int, str]:
-    failed: dict[int, str] = {}
+def deliver(plan: PostPlan, send: Sender) -> dict[str, str]:
+    failed: dict[str, str] = {}
     for wake in plan.wakes:
         try:
             send(wake.target, render_wake(plan, wake))

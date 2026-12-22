@@ -29,7 +29,7 @@ class MeivaHarnessConfig:
     """Everything the host resolved once for one Agent's Meiva Harness processes."""
 
     agent: UUID
-    thread_id: int
+    thread_id: str
     workspace: Path
     user_home: Path
     meiva_home: Path
@@ -51,7 +51,7 @@ class MeivaHarnessConfig:
 
     def launch_spec(self, *, host_sdk_socket: Path | None) -> HarnessLaunchSpec:
         return HarnessLaunchSpec(
-            version=2,
+            version=3,
             agent=self.agent,
             thread_id=self.thread_id,
             workspace=self.workspace,

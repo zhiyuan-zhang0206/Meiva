@@ -28,7 +28,8 @@ from base.native_process.runtime_incarnation import StopKind
 from base.packages.composer_commands import CommandCatalog
 from base.paths import meiva_home, resolve_meiva_home
 from base.tests.langgraph_views import command_update, update_messages
-from meiva.support.context import AgentIdentity, MeivaContext
+from meiva.support.context import MeivaContext
+from meiva.support.context.tests.agents import agent_uuid, fixture_identity
 from meiva.support.turn_resources import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva_harness.agent.graph._init_context import init_context_node
@@ -56,7 +57,9 @@ _TID = 7
 
 
 def _chat(row_id: int, tid: int, content: str) -> ClaimedInbound:
-    return ClaimedInbound(id=row_id, agent_id=tid, content=content, kind="chat", source="user")
+    return ClaimedInbound(
+        id=row_id, agent_id=agent_uuid(tid), content=content, kind="chat", source="user"
+    )
 
 
 # meiva:note
@@ -64,7 +67,7 @@ def _chat(row_id: int, tid: int, content: str) -> ClaimedInbound:
 def _interrupt_note(row_id: int, tid: int) -> ClaimedInbound:
     return ClaimedInbound(
         id=row_id,
-        agent_id=tid,
+        agent_id=agent_uuid(tid),
         content="Your running turn was interrupted by user.",
         kind="system_note",
         source="user",
@@ -86,7 +89,7 @@ def _runtime(
     ctx = MeivaContext(
         meiva_home=resolve_meiva_home(),
         environ=os.environ,
-        identity=AgentIdentity(agent_id=_TID, owns_loop=True),
+        identity=fixture_identity(_TID),
         user_home=Path.home(),
         hosted_resources=hosted_resources,
         llm=cast(BaseChatModel, model),

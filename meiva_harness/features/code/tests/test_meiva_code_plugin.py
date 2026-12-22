@@ -14,9 +14,9 @@ import pytest
 
 import meiva
 from base.host.env.tests.configuration import SettingValues
-from base.paths import meiva_home
 from meiva.sdk_surface import install, process_context
 from meiva.support.context.extensions import ExtensionRegistry
+from meiva.support.context.tests.agents import fixture_workspace
 from meiva.tests.fixtures.pin_agent import pin_agent
 from meiva.tests.fixtures.scripted_chat_model import Script, ScriptedModels, scripted
 from meiva_harness.agent.state import BaseAgentState, CompactState, build_agent_state
@@ -165,16 +165,12 @@ def test_get_cwd_outside_turn_raises():
 
 
 # meiva:note
-# In a bootstrapped process the default cwd is the agent's own workspace dir (already created),
-# under the home the bound context carries - a directory that is not the process's own home.
-def test_default_cwd_is_workspace_when_bootstrapped(unit_home: Path, tmp_path: Path):
+# In a bootstrapped process the default cwd is the workspace registered on the agent's identity.
+def test_default_cwd_is_workspace_when_bootstrapped():
     from meiva.files import default_cwd
 
-    carried = tmp_path / "carried-home"
-    pin_agent(5, owns_loop=True, meiva_home=carried)
-    assert unit_home != carried
-    assert default_cwd() == str(carried / "workspaces" / "5")
-    assert (carried / "workspaces" / "5").is_dir()
+    pin_agent(5, owns_loop=True)
+    assert default_cwd() == str(fixture_workspace(5))
 
 
 def test_default_cwd_home_without_bootstrap():
@@ -725,8 +721,6 @@ def test_read_wrap_oversized_agents_md_truncates_and_archives(
     (head + tail) with the full text archived to the workspace .exec_output/
     directory — same logic as exec output overflow; the archive path rides in the
     note so the agent can read / grep the complete content."""
-    from base.paths import workspace_dir
-
     repo = tmp_path / "repo"
     repo.mkdir()
     make_git_repo(repo)
@@ -737,7 +731,7 @@ def test_read_wrap_oversized_agents_md_truncates_and_archives(
     install.uninstall()
     install_code_surface(model_catalog, authority_with(setting_values, context_file_max_chars=500))
     pin_agent(123)
-    overflow = workspace_dir(123, home=meiva_home()) / ".exec_output"
+    overflow = fixture_workspace(123) / ".exec_output"
 
     process_context.set_state(make_state_with_cwd(str(repo)))
     process_context.set_state_update({})

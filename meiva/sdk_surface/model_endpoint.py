@@ -31,7 +31,7 @@ class ModelEndpoint:
             return request_harness(
                 self.executable,
                 self.environment,
-                ModelsRequest(version=2, type="models", meiva_home=self.home),
+                ModelsRequest(version=3, type="models", meiva_home=self.home),
                 ModelCatalogView,
                 command="--models",
                 timeout=15,

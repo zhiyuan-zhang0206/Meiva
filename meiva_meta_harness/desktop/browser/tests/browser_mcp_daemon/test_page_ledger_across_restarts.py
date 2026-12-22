@@ -13,8 +13,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser import page_lifecycle
 from meiva_meta_harness.desktop.browser.mcp_daemon import ChromeMcpDaemon, text_of
 from meiva_meta_harness.desktop.browser.page_lifecycle import FileRecordStore
@@ -68,7 +70,7 @@ class Rig:
         return daemon, up
 
 
-async def open_page(d: ChromeMcpDaemon, agent_id: int, url: str, **args: str) -> None:
+async def open_page(d: ChromeMcpDaemon, agent_id: UUID, url: str, **args: str) -> None:
     result = await d.call_tool_for_agent("new_page", {"url": url, **args}, agent_id)
     assert not result.is_error
 
@@ -92,7 +94,7 @@ def _messages(records: list[dict[str, Any]], level: str) -> list[str]:
 async def test_a_page_created_before_a_daemon_restart_is_swept_after_its_deadline() -> None:
     rig = Rig()
     d1, _ = rig.start()
-    await open_page(d1, 7, "https://a.example/")
+    await open_page(d1, agent_uuid(7), "https://a.example/")
     assert len(rig.store.records) == 1
 
     # meiva:note
@@ -112,33 +114,33 @@ async def test_a_page_created_before_a_daemon_restart_is_swept_after_its_deadlin
 async def test_release_after_a_daemon_restart_closes_every_page_of_that_agent_only() -> None:
     rig = Rig()
     d1, _ = rig.start()
-    await open_page(d1, 7, "https://a1.example/")
-    await open_page(d1, 7, "https://a2.example/")
-    await open_page(d1, 8, "https://b.example/")
+    await open_page(d1, agent_uuid(7), "https://a1.example/")
+    await open_page(d1, agent_uuid(7), "https://a2.example/")
+    await open_page(d1, agent_uuid(8), "https://b.example/")
     user_tab = rig.browser.add_tab("https://user.example/")
 
     d2, _ = rig.start()
     # meiva:note
     # no page ids to report
-    assert await page_lifecycle.release_agent_page(d2, 7) is None
-    assert d2.pages.get_agent_page(7) is None
+    assert await page_lifecycle.release_agent_page(d2, agent_uuid(7)) is None
+    assert d2.pages.get_agent_page(agent_uuid(7)) is None
 
     assert _open_urls(rig) == {"about:blank", "https://b.example/", "https://user.example/"}
     assert user_tab in rig.browser.targets
-    assert [r.owner for r in rig.store.records.values()] == [8]
+    assert [r.owner for r in rig.store.records.values()] == [agent_uuid(8)]
 
 
 async def test_renew_after_a_daemon_restart_moves_the_recorded_deadline() -> None:
     rig = Rig()
     d1, _ = rig.start()
-    await open_page(d1, 7, "https://a.example/")
+    await open_page(d1, agent_uuid(7), "https://a.example/")
 
     d2, _ = rig.start()
     # meiva:note
     # records the URL the page shows
     await _sweep(d2)
-    d2.pages.set_agent_page(7, rig.browser.page_id_of("https://a.example/"))
-    result = await d2.call_tool_for_agent("renew_page", {"ttl": 2 * TTL}, 7)
+    d2.pages.set_agent_page(agent_uuid(7), rig.browser.page_id_of("https://a.example/"))
+    result = await d2.call_tool_for_agent("renew_page", {"ttl": 2 * TTL}, agent_uuid(7))
     assert not result.is_error, text_of(result)
 
     rig.wall.advance(TTL + 1)
@@ -150,13 +152,13 @@ async def test_renew_after_a_daemon_restart_moves_the_recorded_deadline() -> Non
 async def test_renew_after_a_restart_refuses_an_ambiguous_page_instead_of_guessing() -> None:
     rig = Rig()
     d1, _ = rig.start()
-    await open_page(d1, 7, "https://same.example/")
-    await open_page(d1, 7, "https://same.example/")
+    await open_page(d1, agent_uuid(7), "https://same.example/")
+    await open_page(d1, agent_uuid(7), "https://same.example/")
 
     d2, up2 = rig.start()
     await _sweep(d2)
-    d2.pages.set_agent_page(7, 2)
-    result = await d2.call_tool_for_agent("renew_page", {"ttl": 60}, 7)
+    d2.pages.set_agent_page(agent_uuid(7), 2)
+    result = await d2.call_tool_for_agent("renew_page", {"ttl": 60}, agent_uuid(7))
     assert result.is_error and "no page TTL" in text_of(result)
     assert up2.pages[2] == "https://same.example/"
 
@@ -164,20 +166,22 @@ async def test_renew_after_a_restart_refuses_an_ambiguous_page_instead_of_guessi
 async def test_renew_after_a_restart_refuses_a_page_the_agent_does_not_own() -> None:
     rig = Rig()
     d1, _ = rig.start()
-    await open_page(d1, 8, "https://b.example/")
+    await open_page(d1, agent_uuid(8), "https://b.example/")
     rig.browser.add_tab("https://user.example/")
 
     d2, _ = rig.start()
     await _sweep(d2)
     for url in ("https://b.example/", "https://user.example/"):
-        d2.pages.set_agent_page(7, rig.browser.page_id_of(url))
-        assert (await d2.call_tool_for_agent("renew_page", {"ttl": 60}, 7)).is_error, url
+        d2.pages.set_agent_page(agent_uuid(7), rig.browser.page_id_of(url))
+        assert (await d2.call_tool_for_agent("renew_page", {"ttl": 60}, agent_uuid(7))).is_error, (
+            url
+        )
 
 
 async def test_a_record_of_a_page_chrome_no_longer_has_is_dropped() -> None:
     rig = Rig()
     d1, _ = rig.start()
-    await open_page(d1, 7, "https://a.example/")
+    await open_page(d1, agent_uuid(7), "https://a.example/")
     (target,) = rig.store.records
     # meiva:note
     # the user closed the tab by hand while the daemon was down
@@ -195,16 +199,32 @@ async def test_a_record_of_a_page_chrome_no_longer_has_is_dropped() -> None:
 async def test_an_isolated_context_page_is_recorded_expires_and_is_released() -> None:
     rig = Rig()
     d, up = rig.start()
-    await open_page(d, 7, "https://discord.com/app", isolatedContext="reg-7")
-    await open_page(d, 8, "https://other.example/", isolatedContext="reg-8")
-    assert up.isolated_contexts == {2: "reg-7", 3: "reg-8"}
+    await open_page(
+        d,
+        agent_uuid(7),
+        "https://discord.com/app",
+        isolatedContext=f"reg-{agent_uuid(7)}",
+    )
+    await open_page(
+        d,
+        agent_uuid(8),
+        "https://other.example/",
+        isolatedContext=f"reg-{agent_uuid(8)}",
+    )
+    assert up.isolated_contexts == {
+        2: f"reg-{agent_uuid(7)}",
+        3: f"reg-{agent_uuid(8)}",
+    }
     # meiva:note
     # never grouped
     assert rig.browser.titles == {}
     records = rig.store.records
-    assert sorted((r.owner, r.grouped) for r in records.values()) == [(7, False), (8, False)]
+    assert sorted((r.owner, r.grouped) for r in records.values()) == [
+        (agent_uuid(7), False),
+        (agent_uuid(8), False),
+    ]
 
-    await page_lifecycle.release_agent_page(d, 8)
+    await page_lifecycle.release_agent_page(d, agent_uuid(8))
     assert "https://other.example/" not in _open_urls(rig)
     rig.wall.advance(TTL + 1)
     assert await _sweep(d) == 1
@@ -215,7 +235,7 @@ async def test_a_page_whose_grouping_failed_has_a_record_and_is_closed_at_its_de
     rig = Rig()
     rig.browser.grouping_fails = True
     d, _ = rig.start()
-    await open_page(d, 7, "https://a.example/")
+    await open_page(d, agent_uuid(7), "https://a.example/")
     (record,) = rig.store.records.values()
     assert not record.grouped and rig.browser.titles == {}
 
@@ -227,7 +247,7 @@ async def test_a_page_whose_grouping_failed_has_a_record_and_is_closed_at_its_de
 async def test_the_background_grouping_marks_the_record_grouped() -> None:
     rig = Rig()
     d, _ = rig.start()
-    await open_page(d, 7, "https://a.example/")
+    await open_page(d, agent_uuid(7), "https://a.example/")
     (record,) = rig.store.records.values()
     assert record.grouped
 
@@ -239,7 +259,7 @@ async def test_the_background_grouping_marks_the_record_grouped() -> None:
 async def test_a_grouped_page_the_user_dragged_out_of_its_group_is_never_closed() -> None:
     rig = Rig()
     d1, _ = rig.start()
-    await open_page(d1, 7, "https://mine.example/")
+    await open_page(d1, agent_uuid(7), "https://mine.example/")
     (target,) = rig.store.records
     rig.browser.titles[target] = "Work"
 
@@ -247,7 +267,7 @@ async def test_a_grouped_page_the_user_dragged_out_of_its_group_is_never_closed(
     rig.wall.advance(10 * TTL)
     for _ in range(3):
         await _sweep(d2)
-        await page_lifecycle.release_agent_page(d2, 7)
+        await page_lifecycle.release_agent_page(d2, agent_uuid(7))
     assert target in rig.browser.targets and rig.browser.closed == []
     assert rig.store.records == {}
 
@@ -255,7 +275,7 @@ async def test_a_grouped_page_the_user_dragged_out_of_its_group_is_never_closed(
 async def test_a_page_taken_between_the_reconciliation_and_the_close_stays_open() -> None:
     rig = Rig()
     d, _ = rig.start()
-    await open_page(d, 7, "https://mine.example/")
+    await open_page(d, agent_uuid(7), "https://mine.example/")
     (target,) = rig.store.records
     rig.wall.advance(TTL + 1)
     reads_before = rig.browser.state_reads
@@ -277,7 +297,7 @@ async def test_the_browsers_last_page_is_not_closed_even_if_it_became_the_last_a
 ):
     rig = Rig()
     d, _ = rig.start()
-    await open_page(d, 7, "https://mine.example/")
+    await open_page(d, agent_uuid(7), "https://mine.example/")
     rig.wall.advance(TTL + 1)
     reads_before = rig.browser.state_reads
 
@@ -300,7 +320,7 @@ async def test_a_grouped_page_without_a_record_is_never_closed(
     loguru_records: list[dict[str, Any]],
 ) -> None:
     rig = Rig()
-    stray = rig.browser.add_tab("https://stray.example/", title="Meiva #9")
+    stray = rig.browser.add_tab("https://stray.example/", title=f"Meiva #{agent_uuid(9)}")
     d, _ = rig.start()
     rig.wall.advance(100 * TTL)
     for _ in range(4):
@@ -314,7 +334,7 @@ async def test_a_corrupt_ledger_file_reads_as_empty_and_records_nothing(
 ) -> None:
     path = tmp_path / "browser-pages.json"
     rig = Rig()
-    rig.browser.add_tab("https://old.example/", title="Meiva #9")
+    rig.browser.add_tab("https://old.example/", title=f"Meiva #{agent_uuid(9)}")
     for garbage in (
         "{not json",
         "[]",
@@ -350,7 +370,7 @@ def _daemon_on_file(rig: Rig, store: FileRecordStore) -> ChromeMcpDaemon:
 async def test_a_chrome_restart_leaves_restored_tabs_unrecorded_and_open() -> None:
     rig = Rig()
     d1, _ = rig.start()
-    await open_page(d1, 7, "https://a.example/")
+    await open_page(d1, agent_uuid(7), "https://a.example/")
     # meiva:note
     # the record learns the URL
     await _sweep(d1)
@@ -376,7 +396,7 @@ async def test_a_close_that_leaves_the_target_open_keeps_the_record_and_logs_spa
 ) -> None:
     rig = Rig()
     d, _ = rig.start()
-    await open_page(d, 7, "https://a.example/")
+    await open_page(d, agent_uuid(7), "https://a.example/")
     (target,) = rig.store.records
     # meiva:note
     # e.g. a beforeunload prompt
@@ -403,7 +423,7 @@ async def test_a_close_that_leaves_the_target_open_keeps_the_record_and_logs_spa
 async def test_a_page_whose_last_tab_cannot_be_ungrouped_is_not_closed() -> None:
     rig = Rig()
     d, _ = rig.start()
-    await open_page(d, 7, "https://a.example/")
+    await open_page(d, agent_uuid(7), "https://a.example/")
     rig.wall.advance(TTL + 1)
     rig.browser.ungroup_error = TimeoutError("worker wedged")
 
@@ -417,12 +437,12 @@ async def test_an_unreadable_chrome_closes_nothing_and_keeps_the_records(
 ) -> None:
     rig = Rig()
     d, _ = rig.start()
-    await open_page(d, 7, "https://a.example/")
+    await open_page(d, agent_uuid(7), "https://a.example/")
     rig.wall.advance(TTL + 1)
     rig.browser.read_error = TimeoutError("extension wedged")
 
     assert await _sweep(d) == 0
-    assert await page_lifecycle.release_agent_page(d, 7) is None
+    assert await page_lifecycle.release_agent_page(d, agent_uuid(7)) is None
     assert rig.browser.closed == [] and len(rig.store.records) == 1
     assert any("could not read Chrome's tabs" in m for m in _messages(loguru_records, "WARNING"))
     rig.browser.read_error = None
@@ -432,7 +452,7 @@ async def test_an_unreadable_chrome_closes_nothing_and_keeps_the_records(
 async def test_a_close_chrome_refuses_keeps_the_record_and_is_retried() -> None:
     rig = Rig()
     d, _ = rig.start()
-    await open_page(d, 7, "https://a.example/")
+    await open_page(d, agent_uuid(7), "https://a.example/")
     rig.wall.advance(TTL + 1)
     rig.browser.close_error = RuntimeError("Chrome said no")
 
@@ -445,11 +465,11 @@ async def test_the_last_page_of_the_browser_is_never_closed() -> None:
     rig = Rig()
     rig.browser = FakeBrowser(blank_tab=False)
     d, _ = rig.start()
-    await open_page(d, 7, "https://only.example/")
+    await open_page(d, agent_uuid(7), "https://only.example/")
     rig.wall.advance(TTL + 1)
 
     assert await _sweep(d) == 0
-    assert await page_lifecycle.release_agent_page(d, 7) is None
+    assert await page_lifecycle.release_agent_page(d, agent_uuid(7)) is None
     assert _open_urls(rig) == {"https://only.example/"}
     rig.browser.add_tab("https://another.example/")
     assert await _sweep(d) == 1
@@ -458,22 +478,22 @@ async def test_the_last_page_of_the_browser_is_never_closed() -> None:
 async def test_user_tabs_and_stale_records_naming_them_are_never_closed_in_any_path() -> None:
     rig = Rig()
     d1, _ = rig.start()
-    await open_page(d1, 7, "https://mine.example/")
+    await open_page(d1, agent_uuid(7), "https://mine.example/")
     plain = rig.browser.add_tab("https://plain.example/")
     in_work = rig.browser.add_tab("https://work.example/", title="Work")
     bad_title = rig.browser.add_tab("https://bad.example/", title="Meiva #07")
-    stray = rig.browser.add_tab("https://stray.example/", title="Meiva #7")
+    stray = rig.browser.add_tab("https://stray.example/", title=f"Meiva #{agent_uuid(7)}")
     # meiva:note
     # grouped records naming tabs that are not in their owner's group: the user's, not ours
-    stale = {t: PageRecord(7, 0.0, grouped=True) for t in (plain, in_work, bad_title)}
+    stale = {t: PageRecord(agent_uuid(7), 0.0, grouped=True) for t in (plain, in_work, bad_title)}
     rig.store = MemoryStore({**rig.store.records, **stale})
 
     d2, _ = rig.start()
     rig.wall.advance(10 * TTL)
     for _ in range(3):
         await _sweep(d2)
-        await page_lifecycle.release_agent_page(d2, 7)
-        await page_lifecycle.release_agent_page(d2, 9)
+        await page_lifecycle.release_agent_page(d2, agent_uuid(7))
+        await page_lifecycle.release_agent_page(d2, agent_uuid(9))
 
     assert {plain, in_work, bad_title, stray} <= set(rig.browser.targets)
     # meiva:note
@@ -490,16 +510,16 @@ async def test_the_ledger_file_is_written_on_create_group_renew_and_close(tmp_pa
     path = tmp_path / "run" / "browser-pages.json"
     rig = Rig()
     d = _daemon_on_file(rig, FileRecordStore(path))
-    await open_page(d, 7, "https://a.example/")
+    await open_page(d, agent_uuid(7), "https://a.example/")
     assert path.exists() and oct(path.stat().st_mode & 0o777) == "0o600"
     (record,) = FileRecordStore(path).load().values()
-    assert record.grouped and record.owner == 7
+    assert record.grouped and record.owner == agent_uuid(7)
 
-    await d.call_tool_for_agent("renew_page", {"ttl": 100}, 7)
+    await d.call_tool_for_agent("renew_page", {"ttl": 100}, agent_uuid(7))
     (record,) = FileRecordStore(path).load().values()
     assert record.expires_at == rig.wall.moment.timestamp() + 100
 
-    await d.call_tool_for_agent("close_page", {"pageId": 2}, 7)
+    await d.call_tool_for_agent("close_page", {"pageId": 2}, agent_uuid(7))
     assert FileRecordStore(path).load() == {}
 
 
@@ -508,12 +528,12 @@ async def test_an_entry_with_a_bad_field_rejects_the_whole_file(tmp_path: Path) 
     head = '{"version": 1, "pages": {'
     for entry in (
         '"T1": {"owner": true, "expires_at": 1, "grouped": true, "url": ""}',
-        '"T1": {"owner": 7, "expires_at": "soon", "grouped": true, "url": ""}',
-        '"T1": {"owner": 7, "expires_at": NaN, "grouped": true, "url": ""}',
+        '"T1": {"owner": "01900000-0000-7000-8000-000000000007", "expires_at": "soon", "grouped": true, "url": ""}',
+        '"T1": {"owner": "01900000-0000-7000-8000-000000000007", "expires_at": NaN, "grouped": true, "url": ""}',
         '"T1": {"owner": -1, "expires_at": 1, "grouped": true, "url": ""}',
-        '"": {"owner": 7, "expires_at": 1, "grouped": true, "url": ""}',
-        '"T1": {"owner": 7, "expires_at": 1}',
-        '"T1": {"owner": 7, "expires_at": 1, "grouped": true, "url": "", "adopted": true}',
+        '"": {"owner": "01900000-0000-7000-8000-000000000007", "expires_at": 1, "grouped": true, "url": ""}',
+        '"T1": {"owner": "01900000-0000-7000-8000-000000000007", "expires_at": 1}',
+        '"T1": {"owner": "01900000-0000-7000-8000-000000000007", "expires_at": 1, "grouped": true, "url": "", "adopted": true}',
     ):
         path.write_text(head + entry + "}}", encoding="utf-8")
         assert FileRecordStore(path).load() == {}
@@ -544,33 +564,43 @@ async def test_a_new_page_raced_by_another_new_tab_gets_no_record_grouped_or_iso
         store=rig.store,
         clock=rig.wall.clock(),
     )
-    await open_page(d, 7, "https://a.example/")
-    await open_page(d, 7, "https://iso.example/", isolatedContext="reg-7")
+    await open_page(d, agent_uuid(7), "https://a.example/")
+    await open_page(
+        d,
+        agent_uuid(7),
+        "https://iso.example/",
+        isolatedContext=f"reg-{agent_uuid(7)}",
+    )
     assert rig.store.records == {} and d.pages.records == {}
     # meiva:note
     # the pages were created and selected
-    assert d.pages.get_agent_page(7) == up.selected
+    assert d.pages.get_agent_page(agent_uuid(7)) == up.selected
 
 
 async def test_an_ungrouped_page_the_user_filed_into_their_own_group_is_never_closed() -> None:
     rig = Rig()
     d, _ = rig.start()
-    await open_page(d, 7, "https://discord.com/app", isolatedContext="reg-7")
+    await open_page(
+        d,
+        agent_uuid(7),
+        "https://discord.com/app",
+        isolatedContext=f"reg-{agent_uuid(7)}",
+    )
     (target,) = rig.store.records
     rig.browser.titles[target] = "Work"
     rig.wall.advance(10 * TTL)
 
     for _ in range(3):
         assert await _sweep(d) == 0
-    await page_lifecycle.release_agent_page(d, 7)
+    await page_lifecycle.release_agent_page(d, agent_uuid(7))
     assert target in rig.browser.targets and rig.store.records == {}
 
 
 async def test_an_unreadable_recheck_ends_the_whole_pass_after_one_failed_read() -> None:
     rig = Rig()
     d, _ = rig.start()
-    await open_page(d, 7, "https://a.example/")
-    await open_page(d, 7, "https://b.example/")
+    await open_page(d, agent_uuid(7), "https://a.example/")
+    await open_page(d, agent_uuid(7), "https://b.example/")
     rig.wall.advance(TTL + 1)
     reads_before = rig.browser.state_reads
 

@@ -388,7 +388,7 @@ async def _start_peer_node(
     numbers = fixture_numbers(home / "state")
     if include_parent:
         numbers.learn(AGENT, CROSS_PARENT_ALIAS)
-    provisioned = provision(writes, state.config, numbers=numbers, home=home, user_home=home)
+    provisioned = provision(writes, state.config, home=home, user_home=home)
     active.update(provisioned.local_agents)
     roster: dict[UUID, Harness] = {
         entry.agent: entry.harness for entry in state.config.agents if entry.agent in active

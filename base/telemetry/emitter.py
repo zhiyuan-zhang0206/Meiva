@@ -16,6 +16,7 @@ import json
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import TypedDict, get_args
+from uuid import UUID
 
 from base.api_contracts.agent_contract import Category, Level
 from base.log import logger
@@ -44,7 +45,7 @@ _LOG_LEVELS: Mapping[str, str] = {
 
 
 class ProcessState(TypedDict):
-    agent_id: int | None
+    agent_id: UUID | None
     now: Callable[[], datetime] | None
 
 
@@ -61,9 +62,9 @@ def emit(
     event_name: str,
     *,
     level: Level = "info",
-    agent_id: int | None = None,
+    agent_id: UUID | None = None,
     source: str = "system",
-    target_agent_id: int | None = None,
+    target_agent_id: int | UUID | None = None,
     attributes: Mapping[str, object] | None = None,
 ) -> None:
     if category not in _CATEGORIES:
@@ -83,7 +84,7 @@ def emit(
     if agent_id is not None:
         extra["agent_id"] = str(agent_id)
     if target_agent_id is not None:
-        extra["target_agent_id"] = target_agent_id
+        extra["target_agent_id"] = str(target_agent_id)
     body = json.dumps(fields, default=str, ensure_ascii=False, sort_keys=True)
     logger.bind(**extra).opt(depth=1).log(log_level, "{} {}", event_name, body)
 
@@ -138,9 +139,9 @@ def process_now() -> datetime:
 # meiva:note
 # The agent this process runs for, bound once by the exec child for its agent; None in a process
 # that owns no agent. Usage rows of a call that names no agent are attributed to it.
-def bind_process_agent(agent_id: int) -> None:
+def bind_process_agent(agent_id: UUID) -> None:
     process_state["agent_id"] = agent_id
 
 
-def ambient_agent_id() -> int | None:
+def ambient_agent_id() -> UUID | None:
     return process_state["agent_id"]

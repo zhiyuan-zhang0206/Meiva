@@ -27,40 +27,8 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
     CLUSTER,
     OTHER_AGENT,
 )
-from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 from .host_fixture import agent_numbers, fixture_host
-
-
-@pytest.mark.parametrize("state", ["local", "cold", "wrong_number"])
-def test_meiva_harness_thread_must_be_its_agent_number(tmp_path: Path, state: str) -> None:
-    home = tmp_path.resolve()
-    writes = fixture_host(home)
-    agent = OTHER_AGENT if state == "cold" else AGENT
-    number = 43 if state == "wrong_number" else 42
-    config = HostConfig(
-        node="mini",
-        cluster=CLUSTER,
-        meiva_harness_executable=home / "bin" / "meiva-agent-runtime",
-        agents=[
-            AgentConfig(
-                agent=agent,
-                host_node="mini",
-                workspace=home,
-                activate=True,
-                harness=Harness.MEIVA,
-                model="claude-haiku-4-5-20251001",
-                meiva_harness=MeivaHarnessProfile(thread_id=42, delivery="prefix"),
-            )
-        ],
-        port=1,
-    )
-    numbers = agent_numbers(writes, (agent, number))
-    result = provision(writes, config, numbers=numbers, home=home, user_home=home)
-    assert result.local_agents == ({agent} if state != "wrong_number" else set())
-    if state == "cold":
-        with AGENT_DB.read(home / str(agent) / "agent.db", timeout_s=0) as conn:
-            assert conn.execute("PRAGMA user_version").fetchone() == (AGENT_DB.version,)
 
 
 def test_second_provision_writes_nothing(tmp_path: Path) -> None:
@@ -72,8 +40,8 @@ def test_second_provision_writes_nothing(tmp_path: Path) -> None:
         agents=[],
         port=1,
     )
-    numbers = agent_numbers(writes, (AGENT, 42))
-    first = provision(writes, config, numbers=numbers, home=home, user_home=home)
+    _ = agent_numbers(writes, (AGENT, 42))
+    first = provision(writes, config, home=home, user_home=home)
     database = writes.node.host_db
 
     def snapshot() -> tuple[int, int, int]:
@@ -82,7 +50,7 @@ def test_second_provision_writes_nothing(tmp_path: Path) -> None:
         return stat.st_mtime_ns, stat.st_size, wal.stat().st_size if wal.exists() else 0
 
     before = snapshot()
-    assert provision(writes, config, numbers=numbers, home=home, user_home=home) == first
+    assert provision(writes, config, home=home, user_home=home) == first
     assert snapshot() == before
 
 
@@ -123,9 +91,7 @@ def test_ensure_existing_agent_dbs_and_provision_fail_closed_on_undeclared_v3(
         port=1,
     )
     with pytest.raises(SchemaVersionError, match="version 3, expected 8"):
-        _ = provision(
-            writes, config, numbers=agent_numbers(writes, (AGENT, 42)), home=home, user_home=home
-        )
+        _ = provision(writes, config, home=home, user_home=home)
     assert database.read_bytes() == before
 
 
@@ -181,8 +147,8 @@ def test_bridge_home_provisions_private_workspace_and_record_free_stays_without(
         ],
         port=1,
     )
-    numbers = agent_numbers(writes)
-    first = provision(writes, config, numbers=numbers, home=home, user_home=home)
+    _ = agent_numbers(writes)
+    first = provision(writes, config, home=home, user_home=home)
     assert first.local_agents == frozenset({AGENT, OTHER_AGENT})
     assert first.attached_agents == frozenset({AGENT})
     assert first.record_free_agents == frozenset({OTHER_AGENT})
@@ -191,7 +157,7 @@ def test_bridge_home_provisions_private_workspace_and_record_free_stays_without(
     assert stat.S_IMODE(bridge_ws.stat().st_mode) == 0o700
     assert not record_free_ws.exists()
 
-    second = provision(writes, config, numbers=numbers, home=home, user_home=home)
+    second = provision(writes, config, home=home, user_home=home)
     assert second.workspaces == first.workspaces
 
 
@@ -235,7 +201,7 @@ def test_bridge_home_rejects_unsafe_workspace_and_stays_inactive(tmp_path: Path,
         ],
         port=1,
     )
-    result = provision(writes, config, numbers=agent_numbers(writes), home=home, user_home=home)
+    result = provision(writes, config, home=home, user_home=home)
     assert AGENT not in result.local_agents
     assert AGENT not in result.attached_agents
     assert AGENT not in result.workspaces

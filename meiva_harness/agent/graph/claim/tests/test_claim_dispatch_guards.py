@@ -11,6 +11,7 @@ from base.agents.messages.inbound import ClaimedInbound
 from base.api_contracts.agent_contract import Harness
 from base.host.boundary.json_values import is_object_list
 from base.tests.langgraph_views import command_update
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.agent.graph.claim.node import claim_node, settle_claimed_batch
 from meiva_harness.agent.graph.claim.tests.claim_support import (
     make_runtime,
@@ -25,7 +26,7 @@ _TID = 7
 def _row(row_id: int, content: str, kind: str, source: str, **payload: object) -> ClaimedInbound:
     return ClaimedInbound(
         id=row_id,
-        agent_id=_TID,
+        agent_id=agent_uuid(_TID),
         content=content,
         kind=kind,
         source=source,
@@ -57,7 +58,7 @@ async def test_claim_unknown_kind_raises(kind: str) -> None:
     batch = [_row(99, "x", kind, "system")]
 
     with pytest.raises(ValueError, match="Unknown inbound kind"):
-        await settle_claimed_batch(runtime.context, AgentState(), _TID, batch)
+        await settle_claimed_batch(runtime.context, AgentState(), agent_uuid(_TID), batch)
 
 
 @pytest.mark.parametrize("harness_name", ["claude_code", "codex", "antigravity"])
@@ -67,7 +68,7 @@ async def test_claim_rejects_external_harness(harness_name: str) -> None:
     initial_state = AgentState(messages=[SystemMessage(content="sys")])
 
     with pytest.raises(RuntimeError, match="Meiva Harness turns"):
-        _ = await settle_claimed_batch(ext_ctx, initial_state, _TID, [])
+        _ = await settle_claimed_batch(ext_ctx, initial_state, agent_uuid(_TID), [])
     with pytest.raises(RuntimeError, match="Meiva Harness turns"):
         _ = await claim_node(initial_state, Runtime(context=ext_ctx), thread_config(_TID))
 

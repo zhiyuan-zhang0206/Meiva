@@ -190,7 +190,7 @@ def setup_bridge_app(
     )
     numbers = agent_numbers(writes, (AGENT, 405))
     entries = {entry.agent: entry for entry in state.config.agents}
-    provisioned = provision(writes, state.config, numbers=numbers, home=home, user_home=user_home)
+    provisioned = provision(writes, state.config, home=home, user_home=user_home)
     active.update(provisioned.local_agents)
     roster: dict[UUID, Harness] = {AGENT: Harness.CLAUDE_CODE, **(extra_roster or {})}
     registered: list[AgentConfig] = []

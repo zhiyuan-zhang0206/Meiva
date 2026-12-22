@@ -16,6 +16,7 @@ import pytest
 
 from base.host.env.port_table import FIXED_PORTS
 from base.paths import chrome_mcp_socket
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.lifecycle import release_browser_pages
 
 
@@ -47,24 +48,24 @@ async def test_the_release_request_reaches_the_service_of_the_given_home(
     received: list[dict[str, Any]] = []
     server, sock = await _serve(browser_home, {"id": 1, "ok": True}, received)
     try:
-        await release_browser_pages(7, home=browser_home)
+        await release_browser_pages(agent_uuid(7), home=browser_home)
     finally:
         server.close()
         await server.wait_closed()
         with contextlib.suppress(OSError):
             sock.unlink()
-    assert received == [{"id": 1, "method": "release_agent_page", "agent_id": 7}]
+    assert received == [{"id": 1, "method": "release_agent_page", "agent_id": str(agent_uuid(7))}]
 
 
 async def test_a_home_without_a_service_is_a_silent_no_op(browser_home: Path) -> None:
-    await release_browser_pages(7, home=browser_home)
+    await release_browser_pages(agent_uuid(7), home=browser_home)
 
 
 async def test_a_refusing_service_is_not_an_error(browser_home: Path) -> None:
     received: list[dict[str, Any]] = []
     server, sock = await _serve(browser_home, {"id": 1, "ok": False}, received)
     try:
-        await release_browser_pages(7, home=browser_home)
+        await release_browser_pages(agent_uuid(7), home=browser_home)
     finally:
         server.close()
         await server.wait_closed()

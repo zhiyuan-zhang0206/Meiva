@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from enum import StrEnum
+from uuid import UUID
 
 from meiva_meta_harness.host.permissions_helper.wire import AxActResult
 
@@ -175,7 +176,7 @@ def _attempt(helper: DesktopHelper, table: AxIdTable, request: AxRequest) -> AxA
 def ax_act_tool(
     helper: DesktopHelper,
     args: dict[str, object],
-    _agent_id: int,
+    _agent_id: UUID | None,
     scale: float | None,
     session: AxSession,
 ) -> dict[str, object]:

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser import page_lifecycle
 from meiva_meta_harness.desktop.browser.tests.browser_mcp_daemon.test_page_ledger_across_restarts import (
     Rig,
@@ -17,18 +18,18 @@ def _warnings(records: list[dict[str, Any]]) -> list[str]:
 async def test_close_page_after_a_daemon_restart_ungroups_the_last_tab_first() -> None:
     rig = Rig()
     d1, _ = rig.start()
-    await open_page(d1, 7, "https://a.example/")
+    await open_page(d1, agent_uuid(7), "https://a.example/")
     (target,) = rig.store.records
-    await open_page(d1, 7, "https://b.example/")
+    await open_page(d1, agent_uuid(7), "https://b.example/")
     await d1.call_tool_for_agent(
-        "close_page", {"pageId": rig.browser.page_id_of("https://b.example/")}, 7
+        "close_page", {"pageId": rig.browser.page_id_of("https://b.example/")}, agent_uuid(7)
     )
     assert rig.selection.selected == {}
     rig.browser.released.clear()
 
     d2, up2 = rig.start()
     page_id = rig.browser.page_id_of("https://a.example/")
-    result = await d2.call_tool_for_agent("close_page", {"pageId": page_id}, 7)
+    result = await d2.call_tool_for_agent("close_page", {"pageId": page_id}, agent_uuid(7))
 
     assert not result.is_error
     assert rig.browser.released == [target]
@@ -42,12 +43,12 @@ async def test_close_page_of_a_tab_that_cannot_be_told_apart_still_closes_and_sa
 ) -> None:
     rig = Rig()
     d1, _ = rig.start()
-    await open_page(d1, 7, "https://same.example/")
-    await open_page(d1, 7, "https://same.example/")
+    await open_page(d1, agent_uuid(7), "https://same.example/")
+    await open_page(d1, agent_uuid(7), "https://same.example/")
 
     d2, up2 = rig.start()
     page_id = max(up2.pages)
-    result = await d2.call_tool_for_agent("close_page", {"pageId": page_id}, 7)
+    result = await d2.call_tool_for_agent("close_page", {"pageId": page_id}, agent_uuid(7))
 
     assert not result.is_error and page_id not in up2.pages
     assert rig.browser.released == []
@@ -58,16 +59,16 @@ async def test_a_ledger_close_ungroups_a_page_whose_grouping_landed_after_the_la
     rig = Rig()
     rig.browser.grouping_fails = True
     d, _ = rig.start()
-    await open_page(d, 7, "https://a.example/")
+    await open_page(d, agent_uuid(7), "https://a.example/")
     (target,) = rig.store.records
     assert rig.store.records[target].grouped is False
 
     def grouping_lands(read: int) -> None:
         if read == 2:
-            rig.browser.titles[target] = "Meiva #7"
+            rig.browser.titles[target] = f"Meiva #{agent_uuid(7)}"
 
     rig.browser.on_state_read = grouping_lands
-    await page_lifecycle.release_agent_page(d, 7)
+    await page_lifecycle.release_agent_page(d, agent_uuid(7))
 
     assert rig.browser.closed == [target]
     assert rig.browser.saved_groups == []

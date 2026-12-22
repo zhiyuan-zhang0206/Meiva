@@ -53,7 +53,12 @@ def stateless_request() -> dict[str, object]:
                 "code": "pass",
                 "agent_id": None,
                 "context": {
-                    "identity": {"agent_id": None, "owns_loop": True, "actor": None},
+                    "identity": {
+                        "agent_id": None,
+                        "owns_loop": True,
+                        "actor": None,
+                        "workspace": None,
+                    },
                 },
                 "timeout_s": 1.0,
                 "launch": {"machine": "probe-node", "settings": {}},

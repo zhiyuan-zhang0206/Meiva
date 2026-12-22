@@ -21,6 +21,7 @@ import socket
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AsyncExitStack, suppress
 from pathlib import Path
+from uuid import UUID
 
 from mcp.types import CallToolResult, ListToolsResult, Tool
 
@@ -72,7 +73,7 @@ class BrowserLineSession:
         # Set by the daemon before each call (mirrors ComputerLineSession):
         # the calling agent's id, carried on every request so the service keys
         # page affinity per agent instead of per connection.
-        self.client_agent_id: int | None = None
+        self.client_agent_id: UUID | None = None
 
     async def close(self) -> None:
         """Close the current socket; the service reads this as the connection
@@ -155,7 +156,7 @@ class BrowserLineSession:
     async def call_tool(self, name: str, args: Mapping[str, object]) -> CallToolResult:
         payload: dict[str, object] = {"method": "call_tool", "tool": name, "args": args}
         if self.client_agent_id is not None:
-            payload["agent_id"] = self.client_agent_id
+            payload["agent_id"] = str(self.client_agent_id)
         return CallToolResult.model_validate(await self._request(payload))
 
 
@@ -294,14 +295,14 @@ class DirectBrowserClient:
         socket_path: Path,
         *,
         timeout_seconds: float = 60.0,
-        agent_id_resolver: Callable[[], int | None] | None = None,
+        agent_id_resolver: Callable[[], UUID | None] | None = None,
     ) -> None:
         self.socket_path = socket_path
         self.timeout_seconds = timeout_seconds
         self._agent_id_resolver = agent_id_resolver
 
     def list_tools(
-        self, server: str, *, timeout_seconds: float, agent_id: int | None
+        self, server: str, *, timeout_seconds: float, agent_id: UUID | None
     ) -> list[ToolInfo]:
         del server, agent_id
         raw = _sync_browser_request(
@@ -337,7 +338,7 @@ class DirectBrowserClient:
         args: Mapping[str, object],
         *,
         timeout_seconds: float,
-        agent_id: int | None,
+        agent_id: UUID | None,
     ) -> dict[str, object]:
         del server
         effective_agent_id = (
@@ -347,7 +348,7 @@ class DirectBrowserClient:
         )
         payload: dict[str, object] = {"method": "call_tool", "tool": tool, "args": dict(args)}
         if effective_agent_id is not None:
-            payload["agent_id"] = effective_agent_id
+            payload["agent_id"] = str(effective_agent_id)
         raw = _sync_browser_request(self.socket_path, payload, timeout_seconds=timeout_seconds)
         if not is_object_dict(raw):
             raise MCPCallError("browser-mcp daemon returned a non-object tool result")

@@ -365,7 +365,15 @@ async def serve_host(
             system_timezone=process.system_timezone,
         )
         delivery_service, provider_roster, quiesce, recover_startup = host_delivery(
-            writes, process, home, local.active - client_owned, harness, sdk, watch, usage
+            writes,
+            process,
+            home,
+            local.active - client_owned,
+            harness,
+            sdk,
+            watch,
+            usage,
+            local.numbers.number,
         )
         provider_roster.update(
             {entry.agent: entry.harness for entry in config.agents if entry.agent in client_owned}
@@ -406,7 +414,7 @@ def _bind_external_services(
     shared_memory: Path,
 ) -> None:
     sdk.register_external_bridge(bridge)
-    harness.standing_context = standing_context(harness.store.entries, bridge, shared_memory)
+    harness.standing_context = standing_context(bridge, shared_memory)
 
 
 def _bridge_model_persister(

@@ -25,6 +25,7 @@ from base.lm.decision_types import (
     Question,
 )
 from base.log.tests.log_records import LogRecords
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.agent.messages import InboundTimes, inbound_message
 from meiva_harness.input_composer.recall.skill_recall import (
     SkillRecall,
@@ -104,7 +105,7 @@ async def _gate(model_catalog: ModelCatalog, binding: _Binding, **pins: object) 
         agent=fixture_slices(pins, default_reader=defaults()),
         catalog=catalog,
         keys=inert_keys(catalog),
-        agent_id=7798,
+        agent_id=agent_uuid(7798),
         now=_stepping_clock(),
     )
 
@@ -136,7 +137,7 @@ async def test_a_decided_gate_records_its_outcome_latency_and_work(
     latency = event["latency_ms"]
     assert isinstance(latency, float) and latency > 0
     assert "reason" not in event
-    assert event["agent_id"] == 7798
+    assert event["agent_id"] == agent_uuid(7798)
     assert loguru_records.messages("WARNING") == []
 
 
@@ -154,7 +155,7 @@ async def test_a_failed_gate_fails_open_and_records_the_innermost_cause_at_warni
     latency = event["latency_ms"]
     assert isinstance(latency, float) and latency > 0
     assert "work" not in event
-    assert event["agent_id"] == 7798
+    assert event["agent_id"] == agent_uuid(7798)
     assert loguru_records.extras(event="skill_recall", level="WARNING") == [event]
 
 
@@ -204,7 +205,7 @@ async def test_the_gate_and_the_recall_pass_send_the_six_second_default_timeout(
         agent=fixture_slices({}, default_reader=defaults()),
         catalog=catalog,
         keys=inert_keys(catalog),
-        agent_id=7798,
+        agent_id=agent_uuid(7798),
         created_at=_AT,
         inputs=TimestampPolicy.off(),
     )

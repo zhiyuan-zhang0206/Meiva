@@ -7,8 +7,8 @@ from uuid import UUID
 
 from pydantic import model_validator
 
-from base.api_contracts.harness.results import CommittedTurn, InboxId, InputKey, TurnRef
-from base.api_contracts.harness.version import HarnessVersion, HarnessWire
+from base.api_contracts.harness.results import CommittedTurn, InputKey, TurnRef
+from base.api_contracts.harness.version import HarnessVersion, HarnessWire, Nonempty
 
 RECORD_BATCH_LIMIT = 64
 
@@ -17,7 +17,7 @@ class RecordRequest(HarnessWire):
     version: HarnessVersion
     type: Literal["read_records"]
     agent: UUID
-    thread_id: InboxId
+    thread_id: Nonempty
     meiva_home: Path
     input_keys: tuple[InputKey, ...]
     turn_refs: tuple[TurnRef, ...]
@@ -41,7 +41,7 @@ class RecordBatch(HarnessWire):
     version: HarnessVersion
     type: Literal["record_batch"]
     agent: UUID
-    thread_id: InboxId
+    thread_id: Nonempty
     turns: tuple[CommittedTurn, ...]
     consumed_without_final: tuple[InputKey, ...]
     missing_input_keys: tuple[InputKey, ...]

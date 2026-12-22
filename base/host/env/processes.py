@@ -20,6 +20,7 @@ from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final
+from uuid import UUID
 
 from base.host.env import process_lifecycle as _process_lifecycle
 from base.host.env.agent_env import (
@@ -204,6 +205,7 @@ class FactKind(StrEnum):
     PATH = "path"
     PATH_LIST = "path_list"
     INTEGER = "integer"
+    UUID = "uuid"
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,7 +224,7 @@ _INTEGER_FACT = FactKind.INTEGER
 _PATH_FACT = FactKind.PATH
 _PATH_LIST_FACT = FactKind.PATH_LIST
 _TOOL_FACTS = (
-    LaunchFact(AGENT_ID_ENV, _INTEGER_FACT, required=False),
+    LaunchFact(AGENT_ID_ENV, FactKind.UUID, required=False),
     LaunchFact(HOST_SDK_SOCKET_ENV, _PATH_FACT, required=False),
     LaunchFact(CHROME_MCP_SOCKET_ENV, _PATH_FACT, required=False),
     LaunchFact(COMPUTER_MCP_SOCKET_ENV, _PATH_FACT, required=False),
@@ -348,7 +350,7 @@ PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] =
             os_keys=_BASE | frozenset({"VIRTUAL_ENV"}),
             path_mode=PathMode.UNCHANGED,
             launch_facts=(
-                LaunchFact(AGENT_ID_ENV, _INTEGER_FACT, required=False),
+                LaunchFact(AGENT_ID_ENV, FactKind.UUID, required=False),
                 LaunchFact("MEIVA_PROCESS_PROFILE"),
                 LaunchFact("MEIVA_EXEC_REQUEST_FILE", _PATH_FACT),
                 LaunchFact("MEIVA_EXEC_RESULT_FILE", _PATH_FACT),
@@ -481,6 +483,18 @@ def _require_absolute(name: str, path: Path) -> Path:
     return path
 
 
+def _unmet_scalar(kind: FactKind, value: str) -> str | None:
+    """What ``value`` should have been, or None when it fits the scalar ``kind``."""
+    if kind in (FactKind.INTEGER, FactKind.OPTIONAL_PORT):
+        return None if value.isascii() and value.isdigit() else "an integer"
+    if kind is FactKind.UUID:
+        try:
+            _ = UUID(value)
+        except ValueError:
+            return "a UUID"
+    return None
+
+
 def _normalized_fact(fact: LaunchFact, raw: object) -> str:
     if not isinstance(raw, str):
         raise TypeError(f"launch fact {fact.name} must be a string")
@@ -498,10 +512,8 @@ def _normalized_fact(fact: LaunchFact, raw: object) -> str:
             raise ValueError(
                 f"launch fact {fact.name} must be a list of absolute paths, got {raw!r}"
             )
-    elif fact.fact_kind in (FactKind.INTEGER, FactKind.OPTIONAL_PORT) and not (
-        value.isascii() and value.isdigit()
-    ):
-        raise ValueError(f"launch fact {fact.name} must be an integer, got {raw!r}")
+    elif expected := _unmet_scalar(fact.fact_kind, value):
+        raise ValueError(f"launch fact {fact.name} must be {expected}, got {raw!r}")
     return value
 
 

@@ -3,7 +3,7 @@
 #
 # Two reference watchers wake the launching agent with a single send at their trigger point: ``watch_idle.py`` (meiva-goal) and ``gather_files.py`` (meiva-dynamic-workflow). The send is made once; the SDK's own bounded same-key retries are the only retry. A send that still fails is not silent: the one-shot watchers log it and exit 2 (the exit notice reaches the launcher). These tests pin the single send, its operation key, and the exit-2 contract against a real host SDK listener on a Unix socket: the SDK client dials it through its real transport, the stub answers (or refuses) the sends, and every assertion reads what reached it.
 #
-# The handoff-dir tests below (2026-09-28 fix, an earlier PR follow-up P2-1) lock `codebase_sweep_lite.py`, `deep_research_lite.py` (`meiva-dynamic-workflow/scripts/`), `codebase_sweep_orchestrator.py`, `deep_research_orchestrator.py`, and `orchestrator_template.py` (`meiva-dynamic-workflow/references/`, alongside `gather_files.py` above) to `base.paths.workspace_dir` instead of a hardcoded `Path.home() / ".meiva/workspaces"` that never read `MEIVA_HOME` at all. On a non-default home cluster (a worktree cluster, home `~/.meiva-<dir>`) that silently wrote scratch/handoff state into the WRONG cluster's workspace tree.
+# The handoff-dir tests below lock `codebase_sweep_lite.py`, `deep_research_lite.py` (`meiva-dynamic-workflow/scripts/`), `codebase_sweep_orchestrator.py`, `deep_research_orchestrator.py`, and `orchestrator_template.py` (`meiva-dynamic-workflow/references/`, alongside `gather_files.py` above) to the registered agent workspace instead of a hardcoded `Path.home() / ".meiva/workspaces"` that never read `MEIVA_HOME` at all. On a non-default home cluster (a worktree cluster, home `~/.meiva-<dir>`) that silently wrote scratch/handoff state into the WRONG cluster's workspace tree.
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from uuid import UUID
 import pytest
 
 import meiva
-from base.paths import workspace_dir
+from meiva.support.context.tests.agents import fixture_workspace
 from meiva.support.host_sdk import (
     CallerIdentity,
     HostSDKRefusal,
@@ -99,9 +99,9 @@ def refusing_launcher(sdk_environment: object) -> Iterator[HostSDKStub]:
         yield host
 
 
-def _one_send_to_the_launcher(host: HostSDKStub) -> SendToAgent:
+def _one_send_to_the_launcher(host: HostSDKStub, target: int | UUID) -> SendToAgent:
     [sent] = [request for request in host.requests if isinstance(request, SendToAgent)]
-    assert sent.target == _LAUNCHER  # meiva.self.AGENT_ID — the launching agent
+    assert sent.target == target  # the launching agent
     assert sent.operation_key
     return sent
 
@@ -110,7 +110,7 @@ def test_watch_idle_sends_the_reminder_once(launcher: HostSDKStub) -> None:
     """The idle reminder reaches the launching agent with one keyed send."""
     watch_idle._notify(7)
 
-    sent = _one_send_to_the_launcher(launcher)
+    sent = _one_send_to_the_launcher(launcher, _LAUNCHER_UUID)
     assert sent.operation_key == watch_idle.WAKE_OPERATION_KEY
     assert "target agent 7 idled" in sent.content
 
@@ -124,7 +124,7 @@ def test_watch_idle_failed_send_exits_2_without_a_retry_window(
         watch_idle._notify(7)
 
     assert excinfo.value.code == 2
-    _ = _one_send_to_the_launcher(refusing_launcher)
+    _ = _one_send_to_the_launcher(refusing_launcher, _LAUNCHER_UUID)
     out = capsys.readouterr().out
     assert "wake delivery failed" in out
     assert "refused the operation: unavailable" in out
@@ -141,7 +141,7 @@ def _checkpoint(tmp_path: Path) -> Any:
 def test_gather_files_sends_the_checkpoint_once(launcher: HostSDKStub, tmp_path: Path) -> None:
     gather_files.watch(_checkpoint(tmp_path), 0)
 
-    sent = _one_send_to_the_launcher(launcher)
+    sent = _one_send_to_the_launcher(launcher, _LAUNCHER)
     assert sent.operation_key == gather_files.WAKE_OPERATION_KEY
     assert "checkpoint reached" in sent.content and "(2/2)" in sent.content
 
@@ -153,7 +153,7 @@ def test_gather_files_failed_send_exits_2_without_a_retry_window(
         gather_files.watch(_checkpoint(tmp_path), 0)
 
     assert excinfo.value.code == 2
-    _ = _one_send_to_the_launcher(refusing_launcher)
+    _ = _one_send_to_the_launcher(refusing_launcher, _LAUNCHER)
     out = capsys.readouterr().out
     assert "wake delivery failed" in out
     assert "refused the operation: unavailable" in out
@@ -195,7 +195,7 @@ def _exec_prefix_through(path: Path, target: str, namespace: dict[str, Any]) -> 
 
 
 @pytest.fixture
-def agent_home(sdk_environment: object, unit_home: Path) -> int:
+def agent_home(sdk_environment: object, unit_home: Path) -> UUID:
     """The SDK root of a test home, with this process pinned as agent 1: the reference scripts
     do a top-level `import meiva` and read only `meiva.self.AGENT_ID`. The context is repinned over
     the test's home, so the Meiva home it carries is `unit_home`."""
@@ -211,7 +211,7 @@ def agent_home(sdk_environment: object, unit_home: Path) -> int:
     ],
 )
 def test_lite_script_handoff_dir_uses_workspace_dir(
-    agent_home: int, unit_home: Path, filename: str, target: str, suffix: str
+    agent_home: UUID, filename: str, target: str, suffix: str
 ) -> None:
     """Importing a lite script only defines functions at module top level
     (unlike the full orchestrators below), so a full exec is safe here."""
@@ -222,7 +222,7 @@ def test_lite_script_handoff_dir_uses_workspace_dir(
         ),
         namespace,
     )
-    assert namespace[target] == workspace_dir(agent_home, home=unit_home) / suffix
+    assert namespace[target] == fixture_workspace(1) / suffix
 
 
 @pytest.mark.parametrize(
@@ -233,18 +233,16 @@ def test_lite_script_handoff_dir_uses_workspace_dir(
     ],
 )
 def test_full_orchestrator_handoff_dir_uses_workspace_dir(
-    agent_home: int, unit_home: Path, filename: str, target: str, task_var: str
+    agent_home: UUID, filename: str, target: str, task_var: str
 ) -> None:
     namespace: dict[str, Any] = {"__name__": f"{filename}_under_test"}
     _exec_prefix_through(_DYNAMIC_WORKFLOW_REFERENCES / filename, target, namespace)
-    assert namespace[target] == workspace_dir(agent_home, home=unit_home) / namespace[task_var]
+    assert namespace[target] == fixture_workspace(1) / namespace[task_var]
 
 
-def test_orchestrator_template_handoff_dir_uses_workspace_dir(
-    agent_home: int, unit_home: Path
-) -> None:
+def test_orchestrator_template_handoff_dir_uses_workspace_dir(agent_home: UUID) -> None:
     namespace: dict[str, Any] = {"__name__": "orchestrator_template_under_test"}
     _exec_prefix_through(
         _DYNAMIC_WORKFLOW_REFERENCES / "orchestrator_template.py", "handoff", namespace
     )
-    assert namespace["handoff"] == workspace_dir(agent_home, home=unit_home) / "task_handoff"
+    assert namespace["handoff"] == fixture_workspace(1) / "task_handoff"

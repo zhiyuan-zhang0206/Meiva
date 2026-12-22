@@ -12,6 +12,7 @@ import httpx
 import pytest
 
 from base.clock import SYSTEM_TIMERS
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser.tab_groups.grouping import AgentTabGroups, ExtensionWorker
 from meiva_meta_harness.desktop.browser.tab_groups.tests.test_grouping import (
     SHIPPED_WORKER,
@@ -73,15 +74,15 @@ async def test_tab_state_reads_page_targets_and_the_agent_each_grouped_tab_belon
 ) -> None:
     model = GroupedModel(
         [
-            {"targetId": "T1", "title": "Meiva #7"},
-            {"targetId": "T2", "title": "Meiva #1"},
+            {"targetId": "T1", "title": f"Meiva #{agent_uuid(7)}"},
+            {"targetId": "T2", "title": f"Meiva #{agent_uuid(405)}"},
             {"targetId": "T3", "title": "Work"},
-            {"targetId": "T4", "title": "Meiva #07"},
+            {"targetId": "T4", "title": f"Meiva #{agent_uuid(7).hex}"},
             {"targetId": "T5", "title": None},
             {"targetId": "T6", "title": "M #7"},
             # meiva:note
             # a target /json/list no longer lists
-            {"targetId": "GONE", "title": "Meiva #7"},
+            {"targetId": "GONE", "title": f"Meiva #{agent_uuid(7)}"},
         ]
     )
     chrome = await chrome_factory(model.handlers())
@@ -102,7 +103,7 @@ async def test_tab_state_reads_page_targets_and_the_agent_each_grouped_tab_belon
         state = await _groups(chrome, tasks).tab_state()
 
     assert state.pages == {f"T{n}": url for n, url in zip(range(1, 8), _urls(), strict=True)}
-    assert dict(state.agent_groups) == {"T1": 7, "T2": 405}
+    assert dict(state.agent_groups) == {"T1": agent_uuid(7), "T2": agent_uuid(405)}
 
 
 def _urls() -> list[str]:
@@ -111,7 +112,11 @@ def _urls() -> list[str]:
 
 @pytest.mark.parametrize(
     "grouped",
-    [RuntimeError("worker exploded"), [{"targetId": 5, "title": "Meiva #7"}], {"not": "a list"}],
+    [
+        RuntimeError("worker exploded"),
+        [{"targetId": 5, "title": f"Meiva #{agent_uuid(7)}"}],
+        {"not": "a list"},
+    ],
 )
 async def test_tab_state_raises_when_the_extension_cannot_be_read(
     chrome_factory: Callable[[dict[str, Any]], Awaitable[FakeChrome]],

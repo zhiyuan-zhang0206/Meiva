@@ -12,10 +12,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from base.clock import SYSTEM_TIMERS
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser.tab_groups.grouping import (
     EXTENSION_DIR,
     AgentTabGroups,
@@ -47,7 +49,7 @@ def _groups(chrome: FakeChrome, tasks: asyncio.TaskGroup) -> AgentTabGroups:
 # meiva:note
 # The daemon names its background grouping tasks, so a test can wait for the one it
 # started without reaching into the facade's bookkeeping.
-async def _settle(agent_id: int) -> None:
+async def _settle(agent_id: UUID) -> None:
     pending = [t for t in asyncio.all_tasks() if t.get_name() == f"tab-group-agent-{agent_id}"]
     await asyncio.gather(*pending)
 
@@ -69,7 +71,7 @@ async def chrome_factory() -> AsyncIterator[Callable[[dict[str, Any]], Awaitable
 
 # meiva:note
 # The policy the shipped worker must keep, in source form: a browser-wide lookup
-# for `Meiva #<digits>` titles that renames its keeper in place, a keeper chosen
+# for `Meiva #<uuid>` titles that renames its keeper in place, a keeper chosen
 # deterministically from Chrome's state rather than answer order, keeping the
 # keeper anchored in its window, the same convergence on Chrome start and
 # extension update, and no touch of a group this stack did not name.
@@ -78,7 +80,7 @@ def test_worker_converges_one_group_per_agent_across_the_browser() -> None:
     source = next(EXTENSION_DIR.glob("group-*.js")).read_text()
     assert "chrome.tabGroups.query({})" in source
     assert "meivaAgentTitle(group.title) === title" in source
-    assert "/^Meiva #(0|[1-9][0-9]*)$/" in source
+    assert "/^Meiva #([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/" in source
     assert "return match ? `Meiva #${match[1]}` : null;" in source
     assert "chrome.tabGroups.update(keeper.id, { title })" in source
     assert "query({ title, windowId })" not in source
@@ -99,7 +101,7 @@ async def test_a_merged_duplicate_is_reported_with_agent_window_and_group_ids(
         loaded=True,
         worker=SHIPPED_WORKER,
         report={
-            "title": "Meiva #7",
+            "title": f"Meiva #{agent_uuid(7)}",
             "windowId": 737373,
             "groups": [515151, 626262],
             "kept": 515151,
@@ -112,12 +114,18 @@ async def test_a_merged_duplicate_is_reported_with_agent_window_and_group_ids(
 
     async with asyncio.TaskGroup() as tasks:
         groups = _groups(chrome, tasks)
-        await groups.group_new_page(7, frozenset({"T1"}))
-        await _settle(7)
+        await groups.group_new_page(agent_uuid(7), frozenset({"T1"}))
+        await _settle(agent_uuid(7))
 
     messages = _warnings(loguru_records)
     assert len(messages) == 1, messages
-    for needle in ("agent 7", "737373", "515151", "626262", "Meiva #7"):
+    for needle in (
+        f"agent {agent_uuid(7)}",
+        "737373",
+        "515151",
+        "626262",
+        f"Meiva #{agent_uuid(7)}",
+    ):
         assert needle in messages[0], messages[0]
 
 
@@ -131,8 +139,8 @@ async def test_a_single_group_is_the_normal_path_and_says_nothing(
 
     async with asyncio.TaskGroup() as tasks:
         groups = _groups(chrome, tasks)
-        await groups.group_new_page(7, frozenset({"T1"}))
-        await _settle(7)
+        await groups.group_new_page(agent_uuid(7), frozenset({"T1"}))
+        await _settle(agent_uuid(7))
         await groups.converge_all()
 
     assert _warnings(loguru_records) == []
@@ -147,7 +155,7 @@ async def test_converge_all_reports_every_merged_duplicate_of_every_agent(
         worker=SHIPPED_WORKER,
         converge=[
             {
-                "title": "Meiva #7",
+                "title": f"Meiva #{agent_uuid(7)}",
                 "windowId": 737373,
                 "groups": [515151, 626262],
                 "kept": 515151,
@@ -155,7 +163,7 @@ async def test_converge_all_reports_every_merged_duplicate_of_every_agent(
                 "moved": 3,
             },
             {
-                "title": "Meiva #8",
+                "title": f"Meiva #{agent_uuid(8)}",
                 "windowId": 747474,
                 "groups": [717171],
                 "kept": 717171,
@@ -172,7 +180,7 @@ async def test_converge_all_reports_every_merged_duplicate_of_every_agent(
 
     messages = _warnings(loguru_records)
     assert len(messages) == 1, messages
-    for needle in ("Meiva #7", "737373", "515151", "626262"):
+    for needle in (f"Meiva #{agent_uuid(7)}", "737373", "515151", "626262"):
         assert needle in messages[0], messages[0]
 
 
@@ -201,18 +209,23 @@ async def test_a_malformed_report_warns_and_keeps_the_page(
     model = ChromeModel(
         loaded=True,
         worker=SHIPPED_WORKER,
-        report={"title": "Meiva #7", "windowId": "not a window", "groups": [1], "kept": 1},
+        report={
+            "title": f"Meiva #{agent_uuid(7)}",
+            "windowId": "not a window",
+            "groups": [1],
+            "kept": 1,
+        },
     )
     chrome = await chrome_factory(model.handlers())
     chrome.listings.append([_page("T1"), _page("T2")])
 
     async with asyncio.TaskGroup() as tasks:
         groups = _groups(chrome, tasks)
-        await groups.group_new_page(7, frozenset({"T1"}))
-        await _settle(7)
+        await groups.group_new_page(agent_uuid(7), frozenset({"T1"}))
+        await _settle(agent_uuid(7))
 
     messages = _warnings(loguru_records)
-    assert len(messages) == 1 and "could not file agent 7" in messages[0], messages
+    assert len(messages) == 1 and f"could not file agent {agent_uuid(7)}" in messages[0], messages
 
 
 # meiva:note
@@ -265,8 +278,8 @@ async def test_release_target_wakes_an_idled_out_worker_to_ungroup_the_last_tab(
     chrome.listings.append([_page("T1"), _page("T2")])
     async with asyncio.TaskGroup() as tasks:
         groups = _groups(chrome, tasks)
-        await groups.group_new_page(42, frozenset({"T1"}))
-        await _settle(42)
+        await groups.group_new_page(agent_uuid(42), frozenset({"T1"}))
+        await _settle(agent_uuid(42))
         model.expressions.clear()
         loaded_before = chrome.ws.methods().count("Extensions.loadUnpacked")
         model.worker = None
@@ -291,13 +304,13 @@ async def test_release_target_serializes_behind_in_flight_grouping(
     chrome.listings.append([_page("T1"), _page("T2")])
     async with asyncio.TaskGroup() as tasks:
         groups = _groups(chrome, tasks)
-        await groups.group_new_page(42, frozenset({"T1"}))
+        await groups.group_new_page(agent_uuid(42), frozenset({"T1"}))
         await asyncio.sleep(0)
         await groups.release_target("T2")
-        await _settle(42)
+        await _settle(agent_uuid(42))
 
     calls = [e for e in model.expressions if e.startswith(("meivaGroup(", "meivaUngroupLast("))]
-    assert calls == ['meivaGroup("T2", "Meiva #42")', 'meivaUngroupLast("T2")']
+    assert calls == [f'meivaGroup("T2", "Meiva #{agent_uuid(42)}")', 'meivaUngroupLast("T2")']
     assert _warnings(loguru_records) == []
 
 
@@ -331,18 +344,18 @@ async def test_a_close_waits_for_a_grouping_slower_than_the_ungroup_budget(
     async with asyncio.TaskGroup() as tasks:
         worker = ExtensionWorker(chrome.port, timers=SYSTEM_TIMERS)
         groups = AgentTabGroups(chrome.port, tasks, worker=worker, ungroup_timeout_s=0.1)
-        await groups.group_new_page(42, frozenset({"T1"}))
+        await groups.group_new_page(agent_uuid(42), frozenset({"T1"}))
         await asyncio.sleep(0)
         await groups.release_target("T2")
-        await groups.group_new_page(42, frozenset({"T1", "T2"}))
+        await groups.group_new_page(agent_uuid(42), frozenset({"T1", "T2"}))
         await asyncio.sleep(0)
         assert await groups.close_target("T3") is True
 
     calls = [e for e in model.expressions if e.startswith(("meivaGroup(", "meivaUngroupLast("))]
     assert calls == [
-        'meivaGroup("T2", "Meiva #42")',
+        f'meivaGroup("T2", "Meiva #{agent_uuid(42)}")',
         'meivaUngroupLast("T2")',
-        'meivaGroup("T3", "Meiva #42")',
+        f'meivaGroup("T3", "Meiva #{agent_uuid(42)}")',
         'meivaUngroupLast("T3")',
     ]
     assert _warnings(loguru_records) == []

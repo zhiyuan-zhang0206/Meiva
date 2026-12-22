@@ -110,7 +110,7 @@ def launch_checkpoint(
         f"EXPECTED_FILES = {json.dumps(expected_files)}",
     )
     code = code.replace("REQUIRED_COUNT = 0", f"REQUIRED_COUNT = {required_count}")
-    code = code.replace("ORCHESTRATOR_ID = 0", f"ORCHESTRATOR_ID = {ORCH}")
+    code = code.replace('ORCHESTRATOR_ID = ""', f'ORCHESTRATOR_ID = "{ORCH}"')
     script = Path(f"gather-{wave_name}.py").resolve()
     meiva.files.write(str(script), code)
     meiva.shell.run_background(

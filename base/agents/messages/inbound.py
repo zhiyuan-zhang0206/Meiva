@@ -11,8 +11,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from typing import NamedTuple
+from uuid import UUID
 
-from base.host.boundary.json_values import is_object_dict
 from base.native_process.runtime_incarnation import InterruptReason as InterruptReason
 
 BROWSER_SEND_ID_KEY = "browser_send_id"
@@ -68,7 +68,7 @@ class InboundPeer:
 # build their own system notes; pending question replies use the `reply` source.
 class ClaimedInbound(NamedTuple):
     id: int
-    agent_id: int
+    agent_id: UUID
     content: str
     kind: str
     source: str
@@ -80,38 +80,3 @@ class ClaimedInbound(NamedTuple):
     durable_lifecycle: bool = False
     peer: InboundPeer | None = None
     attachment_notice: str | None = None
-
-    # meiva:note
-    # The eight `RETURNING` columns of a claim, matched by type rather than trusted: a row of
-    # another shape fails here, naming the class, instead of carrying an unchecked value into the
-    # envelope the claim node builds from it. `payload` is jsonb, which psycopg hands back as a
-    # `dict` of whatever the writer put there, so it goes through `is_object_dict`.
-    @classmethod
-    def from_row(cls, row: tuple[object, ...]) -> "ClaimedInbound":
-        match row[:8]:
-            case (
-                int() as id_,
-                int() as agent_id,
-                str() as content,
-                str() as kind,
-                str() as source,
-                object() as raw_payload,
-                object() as raw_created,
-                object() as raw_claimed,
-            ) if (
-                (raw_payload is None or is_object_dict(raw_payload))
-                and (raw_created is None or isinstance(raw_created, datetime))
-                and (raw_claimed is None or isinstance(raw_claimed, datetime))
-            ):
-                return cls(
-                    id_,
-                    agent_id,
-                    content,
-                    kind,
-                    source,
-                    raw_payload,
-                    raw_created,
-                    raw_claimed,
-                )
-            case _:
-                raise TypeError("a claimed inbound row has columns of unexpected types")

@@ -13,6 +13,7 @@ from meiva import agents
 from meiva.sdk_surface import process_context
 from meiva.support.context import MeivaContext
 from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.host_sdk import (
     HostSDKError,
     HostSDKRequest,
@@ -45,7 +46,7 @@ def _exec_host(*, drop: int = 0) -> Generator[tuple[HostSDKStub, MeivaContext]]:
         return SendDelivered()
 
     with host_sdk_stub(answer) as stub:
-        identity = AgentIdentity(agent_id=41, owns_loop=True)
+        identity = AgentIdentity(agent_id=agent_uuid(41), owns_loop=True)
         yield stub, MeivaContext(identity=identity, environ=stub.environ)
 
 

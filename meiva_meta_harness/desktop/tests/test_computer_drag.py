@@ -13,6 +13,7 @@ import pytest
 
 from base.clock.tests.fakes import system_clock
 from base.paths import meiva_home
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.host.permissions_helper.client import PermissionsHelperClient
 
 from ..computer.config import ComputerUseConfig
@@ -112,7 +113,7 @@ async def test_drag_converts_both_endpoints_and_tracks_release_point(
             "method": "call_tool",
             "tool": "drag",
             "args": {**ARGS, "task_id": 42},
-            "agent_id": 7,
+            "agent_id": str(agent_uuid(7)),
         }
     )
     assert response["ok"] is True
@@ -131,7 +132,13 @@ async def test_drag_converts_both_endpoints_and_tracks_release_point(
     }
     assert daemon._pointer == (500, 600)
     await daemon._dispatch(
-        {"id": 3, "method": "call_tool", "tool": "scroll", "args": {"dy": 5}, "agent_id": 7}
+        {
+            "id": 3,
+            "method": "call_tool",
+            "tool": "scroll",
+            "args": {"dy": 5},
+            "agent_id": str(agent_uuid(7)),
+        }
     )
     scroll = next(req for req in requests if req["method"] == "scroll")
     assert (scroll["x"], scroll["y"]) == (-12, 34)
@@ -162,11 +169,11 @@ async def test_drag_renews_screen_and_records_task_session_and_coordinates(
             "method": "call_tool",
             "tool": "drag",
             "args": {**ARGS, "task_id": 42},
-            "agent_id": 7,
+            "agent_id": str(agent_uuid(7)),
         }
     )
     assert response["ok"] is True
-    assert daemon._screen.holder == 7
+    assert daemon._screen.holder == agent_uuid(7)
     action = next(event for event in events if event.event_name == "computer_action")
     assert action.attributes["coords"] == "-100,200->500,600"
     assert action.attributes["task_id"] == 42
@@ -185,7 +192,7 @@ async def test_drag_rejects_nonfinite_or_nonnumeric_coordinates(
             "method": "call_tool",
             "tool": "drag",
             "args": {**ARGS, key: invalid},
-            "agent_id": 7,
+            "agent_id": str(agent_uuid(7)),
         }
     )
     assert response["ok"] is False
@@ -204,7 +211,7 @@ async def test_drag_requires_every_endpoint_coordinate(desktop: Desktop, key: st
             "method": "call_tool",
             "tool": "drag",
             "args": {name: value for name, value in ARGS.items() if name != key},
-            "agent_id": 7,
+            "agent_id": str(agent_uuid(7)),
         }
     )
     assert response["ok"] is False
@@ -218,7 +225,13 @@ async def test_drag_permission_refusal_and_busy_screen_do_not_change_pointer(
     daemon, requests, events = desktop
     requests.error = "Accessibility grant missing"
     response = await daemon._dispatch(
-        {"id": 1, "method": "call_tool", "tool": "drag", "args": ARGS, "agent_id": 7}
+        {
+            "id": 1,
+            "method": "call_tool",
+            "tool": "drag",
+            "args": ARGS,
+            "agent_id": str(agent_uuid(7)),
+        }
     )
     assert response["ok"] is False
     assert "Accessibility grant missing" in response["error"]
@@ -226,7 +239,13 @@ async def test_drag_permission_refusal_and_busy_screen_do_not_change_pointer(
     assert events[-1].attributes["outcome"] == "error"
     requests.clear()
     response = await daemon._dispatch(
-        {"id": 2, "method": "call_tool", "tool": "drag", "args": ARGS, "agent_id": 8}
+        {
+            "id": 2,
+            "method": "call_tool",
+            "tool": "drag",
+            "args": ARGS,
+            "agent_id": str(agent_uuid(8)),
+        }
     )
     assert response["ok"] is False
     assert "screen busy" in response["error"]

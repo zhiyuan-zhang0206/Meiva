@@ -13,10 +13,9 @@ from base.host.env.lifecycle import run_bounded
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import PROCESS_RECIPES, ProcessHomes, process_environment
 from base.host.system.hostport import process_account
-from base.paths.home import user_home
 from base.paths.scratch import SYSTEM_SCRATCH
-from meiva.files import agent_workspace
-from meiva.sdk_surface import agent_identity, attachment_transport, process_context
+from meiva.files import workspace_base
+from meiva.sdk_surface import attachment_transport, process_context
 from meiva.sdk_surface.validation import coerce_str, coerce_typed
 from meiva.support.host_sdk import ShellNotifyPolicy
 
@@ -104,9 +103,7 @@ def run(
 
             cwd = str(_cwd.get())
         else:
-            aid = agent_identity.agent_id()
-            # agent_id() is None until a bootstrap establishes it.
-            cwd = str(user_home() if aid is None else agent_workspace(aid))
+            cwd = str(workspace_base())
     environ = attachment_transport.host_process_environ()
     _, _, account_home = process_account()
     child_environ = process_environment(

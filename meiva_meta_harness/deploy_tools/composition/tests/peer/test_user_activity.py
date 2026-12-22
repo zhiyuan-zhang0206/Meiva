@@ -112,7 +112,7 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
     request, parent, state, now = _managed_worker_fixture(tmp_path)
     writes = birth_writer(request, state.config)
     numbers = fixture_numbers(request.home / "state", (parent.agent, 42))
-    _ = provision(writes, state.config, numbers=numbers, home=request.home, user_home=request.home)
+    _ = provision(writes, state.config, home=request.home, user_home=request.home)
     roster = {parent.agent: parent.harness}
     identities: dict[UUID, WorkerIdentity] = {}
 
@@ -263,7 +263,7 @@ async def test_user_live_agents_reports_running_and_idling_status(tmp_path: Path
     request, parent, state, _now = _managed_worker_fixture(tmp_path)
     writes = birth_writer(request, state.config)
     numbers = fixture_numbers(request.home / "state", (parent.agent, 42))
-    _ = provision(writes, state.config, numbers=numbers, home=request.home, user_home=request.home)
+    _ = provision(writes, state.config, home=request.home, user_home=request.home)
     roster = {parent.agent: parent.harness}
     turns = RecordedTurns()
     activity = UserActivity(
@@ -300,8 +300,8 @@ async def test_user_live_agents_reports_running_and_idling_status(tmp_path: Path
 async def test_live_rows_carry_the_user_label_over_the_birth_label(tmp_path: Path) -> None:
     request, parent, state, _now = _managed_worker_fixture(tmp_path)
     writes = birth_writer(request, state.config)
-    numbers = fixture_numbers(request.home / "state", (parent.agent, 42))
-    _ = provision(writes, state.config, numbers=numbers, home=request.home, user_home=request.home)
+    _ = fixture_numbers(request.home / "state", (parent.agent, 42))
+    _ = provision(writes, state.config, home=request.home, user_home=request.home)
     births = {parent.agent: "Born"}.get
     activity = UserActivity(
         writes,
@@ -340,8 +340,8 @@ async def test_a_live_row_starts_hidden_when_its_agent_was_born_hidden(
 ) -> None:
     request, parent, state, _now = _managed_worker_fixture(tmp_path)
     writes = birth_writer(request, state.config)
-    numbers = fixture_numbers(request.home / "state", (parent.agent, 42))
-    _ = provision(writes, state.config, numbers=numbers, home=request.home, user_home=request.home)
+    _ = fixture_numbers(request.home / "state", (parent.agent, 42))
+    _ = provision(writes, state.config, home=request.home, user_home=request.home)
     activity = UserActivity(
         writes,
         {parent.agent: parent.harness},
@@ -549,7 +549,7 @@ async def test_birth_selection_allows_all_configured_harnesses_without_permits(
     assert state is not None
     writes = birth_writer(request, state.config)
     numbers = fixture_numbers(request.home / "state", (parent.agent, 42))
-    _ = provision(writes, state.config, numbers=numbers, home=request.home, user_home=request.home)
+    _ = provision(writes, state.config, home=request.home, user_home=request.home)
     registered: list[AgentConfig] = []
 
     async def register(entry: AgentConfig) -> None:
@@ -597,7 +597,7 @@ async def test_birth_supports_grandchild_and_external_caller(
     assert state is not None
     writes = birth_writer(request, state.config)
     numbers = fixture_numbers(request.home / "state", (parent.agent, 42))
-    _ = provision(writes, state.config, numbers=numbers, home=request.home, user_home=request.home)
+    _ = provision(writes, state.config, home=request.home, user_home=request.home)
     ids = iter(
         (
             _BIRTH_AGENT,
@@ -691,9 +691,7 @@ async def test_live_sdk_process_spawns_new_model_without_static_parent_grant(
     assert state is not None
     writes = birth_writer(request, state.config)
     numbers = fixture_numbers(request.home / "state", (parent.agent, 42))
-    provisioned = provision(
-        writes, state.config, numbers=numbers, home=request.home, user_home=request.home
-    )
+    provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
     registered: asyncio.Queue[AgentConfig] = asyncio.Queue()
     service = ManagedBirthService(
         state,
@@ -744,7 +742,7 @@ async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
     request, parent, state, now = _managed_worker_fixture(tmp_path)
     writes = birth_writer(request, state.config)
     numbers = fixture_numbers(request.home / "state", (parent.agent, 42))
-    _ = provision(writes, state.config, numbers=numbers, home=request.home, user_home=request.home)
+    _ = provision(writes, state.config, home=request.home, user_home=request.home)
     roster = {parent.agent: Harness.ANTIGRAVITY}
     identities: dict[UUID, WorkerIdentity] = {}
     shells = HostShells(writes, request.home, lambda: now)
@@ -873,7 +871,7 @@ async def test_stored_bridge_background_feeds_user_activity_and_roster(tmp_path:
     request, parent, state, now = _managed_worker_fixture(tmp_path)
     writes = birth_writer(request, state.config)
     numbers = fixture_numbers(request.home / "state", (parent.agent, 42))
-    _ = provision(writes, state.config, numbers=numbers, home=request.home, user_home=request.home)
+    _ = provision(writes, state.config, home=request.home, user_home=request.home)
     binding = BridgeBinding(
         agent_uuid=parent.agent,
         binding_id="c" * 32,

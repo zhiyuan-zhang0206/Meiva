@@ -7,6 +7,7 @@ from langchain_core.exceptions import ModelConnectionError
 from langchain_core.messages import AIMessage, AIMessageChunk
 
 from base.host.env.tests.configuration import defaults, fixture_slices
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.agent.graph.llm._retry import retry_policy, retry_wait
 from meiva_harness.agent.graph.llm._stream import consume_llm
 from meiva_harness.agent.graph.llm.tests.llm_support import ScriptedModel, StubHandler
@@ -62,7 +63,7 @@ async def test_builtin_timeout_does_not_borrow_owned_stall_authority(
         await consume_llm(model, [], chunks=[], handler=handler, agent=agent, catalog=model_catalog)
 
     assert raised.value is error
-    policy = retry_policy(agent, model_catalog, 7)
+    policy = retry_policy(agent, model_catalog, agent_uuid(7))
     assert retry_wait(error, 1, policy=policy, jitter_seconds=0.0) is None
     assert model.scripts == []
 

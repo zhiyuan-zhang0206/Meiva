@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import time
 from collections.abc import AsyncGenerator, Sequence
+from uuid import UUID
 
 from langchain_core.messages import BaseMessage
 
@@ -11,13 +12,13 @@ from base.log import logger
 from meiva.support.turn_progress import TurnProgress
 from meiva.support.turn_resources import MeivaHarnessTurn
 
-_NODE_EXIT_AGGREGATE: dict[int, list[dict[str, str | float]]] = {}
+_NODE_EXIT_AGGREGATE: dict[UUID, list[dict[str, str | float]]] = {}
 
 _NODE_EXIT_AGGREGATE_CAP = 32
 
 
 # meiva:link meiva_harness/agent/graph/docs/node-lifecycle.md
-def flush_node_exit_aggregate(agent_id: int) -> None:
+def flush_node_exit_aggregate(agent_id: UUID) -> None:
     entries = _NODE_EXIT_AGGREGATE.pop(agent_id, [])
     if not entries:
         return
@@ -32,7 +33,7 @@ def flush_node_exit_aggregate(agent_id: int) -> None:
 
 # meiva:link meiva_harness/agent/graph/docs/node-lifecycle.md
 def _accumulate_node_exit(
-    agent_id: int,
+    agent_id: UUID,
     node_name: str,
     outcome: str,
     duration_seconds: float,
@@ -59,7 +60,7 @@ async def node_lifecycle(
     node_name: str,
     *,
     messages: Sequence[BaseMessage],
-    agent_id: int,
+    agent_id: UUID,
     turn_progress: TurnProgress,
     meiva_harness_turn: MeivaHarnessTurn | None = None,
     context_version: int = 0,

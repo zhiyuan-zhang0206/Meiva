@@ -7,6 +7,7 @@ import shutil
 from collections.abc import Awaitable, Callable
 from contextlib import ExitStack
 from pathlib import Path
+from uuid import UUID
 
 from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult, ImageContent, TextContent
@@ -27,7 +28,7 @@ _UPLOAD_RETENTION_S = 600
 _MAX_UPLOADS = 32
 _IMAGE_SUFFIXES = {"image/png": ".png", "image/jpeg": ".jpeg", "image/webp": ".webp"}
 
-type InvokeTool = Callable[[str, dict[str, object], int], Awaitable[CallToolResult]]
+type InvokeTool = Callable[[str, dict[str, object], UUID], Awaitable[CallToolResult]]
 
 
 def _verify_text_budget(result: CallToolResult) -> None:
@@ -101,7 +102,7 @@ class BrowserStaging:
         tool: str,
         args: dict[str, object],
         inputs: dict[str, object],
-        agent_id: int,
+        agent_id: UUID,
     ) -> dict[str, object]:
         if self._closed:
             raise RuntimeError("Remote Chrome staging is closed")
@@ -119,7 +120,7 @@ class BrowserStaging:
         tool: str,
         args: dict[str, object],
         inputs: dict[str, object],
-        agent_id: int,
+        agent_id: UUID,
     ) -> dict[str, object]:
         if len(self._uploads) + self._pending >= _MAX_UPLOADS:
             raise ValueError("Remote Chrome upload staging is full")

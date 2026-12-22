@@ -28,6 +28,7 @@ from base.lm.decision_types import (
 )
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.agent.messages import InboundTimes, inbound_message
 from meiva_harness.input_composer.recall.skill_recall import recall_skills
 from meiva_harness.lm.providers.registry import build_model_catalog
@@ -97,7 +98,7 @@ async def test_liquid_provider_parallel_batches_over_128_skills_and_bills_each_b
         agent=fixture_slices({"skill_recall_model": _LIQUID_MODEL}, default_reader=defaults()),
         catalog=catalog,
         keys=inert_keys(catalog),
-        agent_id=600373,
+        agent_id=agent_uuid(600373),
         created_at=_AT,
         inputs=TimestampPolicy.off(),
     )
@@ -163,7 +164,7 @@ async def test_default_provider_token_capacity_safely_skips_recall_without_http(
         agent=fixture_slices({}, default_reader=defaults()),
         catalog=catalog,
         keys=inert_keys(catalog),
-        agent_id=600373,
+        agent_id=agent_uuid(600373),
         created_at=_AT,
         inputs=TimestampPolicy.off(),
     )
@@ -171,7 +172,7 @@ async def test_default_provider_token_capacity_safely_skips_recall_without_http(
     assert builds == []
     assert requests == []
     skips = loguru_records.extras(event="skill_recall", level="WARNING")
-    assert [skip["agent_id"] for skip in skips] == ([600373] if count else [])
+    assert [skip["agent_id"] for skip in skips] == ([agent_uuid(600373)] if count else [])
 
 
 async def test_parallel_batches_run_concurrently_in_fixed_order_and_merge_scores() -> None:
@@ -249,7 +250,7 @@ async def test_parallel_batches_run_concurrently_in_fixed_order_and_merge_scores
         agent=fixture_slices({"skill_recall_max": 2}, default_reader=defaults()),
         catalog=catalog,
         keys=inert_keys(catalog),
-        agent_id=600373,
+        agent_id=agent_uuid(600373),
         created_at=_AT,
         inputs=TimestampPolicy.off(),
     )
@@ -320,7 +321,7 @@ async def test_a_failing_batch_cancels_siblings_and_skips_cleanly(
         agent=fixture_slices({}, default_reader=defaults()),
         catalog=catalog,
         keys=inert_keys(catalog),
-        agent_id=600373,
+        agent_id=agent_uuid(600373),
         created_at=_AT,
         inputs=TimestampPolicy.off(),
     )
@@ -384,7 +385,7 @@ async def test_multi_batch_over_max_request_tokens_makes_zero_http_and_returns_n
         agent=fixture_slices({}, default_reader=defaults()),
         catalog=catalog,
         keys=inert_keys(catalog),
-        agent_id=600373,
+        agent_id=agent_uuid(600373),
         created_at=_AT,
         inputs=TimestampPolicy.off(),
     )
@@ -393,7 +394,7 @@ async def test_multi_batch_over_max_request_tokens_makes_zero_http_and_returns_n
     assert builds == []
     assert requests == []
     skips = loguru_records.extras(event="skill_recall", level="WARNING")
-    assert [skip["agent_id"] for skip in skips] == [600373]
+    assert [skip["agent_id"] for skip in skips] == [agent_uuid(600373)]
     assert any("request limit" in msg for msg in loguru_records.messages("WARNING"))
 
 
@@ -457,7 +458,7 @@ async def test_external_cancellation_propagates_and_cancels_all_parallel_batches
             agent=fixture_slices({}, default_reader=defaults()),
             catalog=catalog,
             keys=inert_keys(catalog),
-            agent_id=600373,
+            agent_id=agent_uuid(600373),
             created_at=_AT,
             inputs=TimestampPolicy.off(),
         )
@@ -532,7 +533,7 @@ async def test_concurrent_decision_error_does_not_mask_runtime_error_and_preserv
             agent=fixture_slices({}, default_reader=defaults()),
             catalog=catalog,
             keys=inert_keys(catalog),
-            agent_id=600373,
+            agent_id=agent_uuid(600373),
             created_at=_AT,
             inputs=TimestampPolicy.off(),
         )

@@ -19,12 +19,14 @@ from collections.abc import AsyncIterator
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 import websockets.asyncio.server
 from websockets.asyncio.server import ServerConnection
 
 from base.clock import SYSTEM_TIMERS
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser.tab_groups import grouping
 from meiva_meta_harness.desktop.browser.tab_groups.grouping import (
     EXTENSION_DIR,
@@ -87,7 +89,7 @@ class ChromeModel:
         # merge it wants to see reported, or the failure `converge_all` must degrade.
         # meiva:link meiva_meta_harness/desktop/browser/docs/tab-groups.md
         self.report = report or {
-            "title": "Meiva #7",
+            "title": f"Meiva #{agent_uuid(7)}",
             "windowId": 1,
             "groups": [11],
             "kept": 11,
@@ -326,7 +328,7 @@ async def _daemon_task_group() -> AsyncIterator[None]:
 
 async def _group(
     groups: AgentTabGroups,
-    agent_id: int,
+    agent_id: UUID,
     before: frozenset[str] | None,
 ) -> None:
     """`group_new_page`, then wait for the background grouping it started."""
@@ -342,8 +344,8 @@ def _warnings(records: list[dict[str, Any]]) -> list[str]:
 
 
 def test_group_title_identifies_the_agent_and_only_the_agent() -> None:
-    assert group_title(405) == "Meiva #1"
-    assert len({group_title(i) for i in range(1, 50)}) == 49  # unique per agent id
+    assert group_title(agent_uuid(405)) == f"Meiva #{agent_uuid(405)}"
+    assert len({group_title(agent_uuid(i)) for i in range(1, 50)}) == 49  # unique per agent id
 
 
 # ── The extension that ships with the package ───────────────────────────────
@@ -442,7 +444,7 @@ async def test_group_new_page_files_the_new_target_into_the_agent_group(
     chrome = await FakeChrome.start(_chrome_handlers())
     chrome.listings.append([_page("T1"), _page("T2")])
 
-    await _group(chrome.groups(), 7, frozenset({"T1"}))
+    await _group(chrome.groups(), agent_uuid(7), frozenset({"T1"}))
 
     ws = chrome.ws
     assert ws.methods() == [
@@ -458,7 +460,7 @@ async def test_group_new_page_files_the_new_target_into_the_agent_group(
     evaluate = ws.sent[5]
     assert evaluate["sessionId"] == "S1"
     assert evaluate["params"] == {
-        "expression": 'meivaGroup("T2", "Meiva #7")',
+        "expression": f'meivaGroup("T2", "Meiva #{agent_uuid(7)}")',
         "awaitPromise": True,
         "returnByValue": True,
     }
@@ -473,11 +475,13 @@ async def test_waits_for_the_worker_script_to_run_after_a_fresh_load(
     model = ChromeModel(script_delay=3)
     chrome = await FakeChrome.start(model.handlers())
     chrome.listings.append([_page("T1"), _page("T2")])
-    await _group(chrome.groups(), 7, frozenset({"T1"}))
+    await _group(chrome.groups(), agent_uuid(7), frozenset({"T1"}))
     evaluations = [
         r["params"]["expression"] for r in chrome.ws.sent if r["method"] == "Runtime.evaluate"
     ]
-    assert evaluations == ["typeof meivaGroup"] * 4 + ['meivaGroup("T2", "Meiva #7")']
+    assert evaluations == ["typeof meivaGroup"] * 4 + [
+        f'meivaGroup("T2", "Meiva #{agent_uuid(7)}")'
+    ]
     assert _warnings(loguru_records) == []
 
 
@@ -486,7 +490,7 @@ async def test_a_worker_that_never_defines_the_function_warns(
 ) -> None:
     chrome = await FakeChrome.start(ChromeModel(script_delay=10**6).handlers())
     chrome.listings.append([_page("T1"), _page("T2")])
-    await _group(chrome.groups(worker_wait_s=0.0), 7, frozenset({"T1"}))
+    await _group(chrome.groups(worker_wait_s=0.0), agent_uuid(7), frozenset({"T1"}))
     messages = _warnings(loguru_records)
     assert len(messages) == 1 and "did not define meivaGroup" in messages[0]
 
@@ -497,7 +501,7 @@ async def test_a_live_worker_is_used_without_reloading_the_extension() -> None:
     model = ChromeModel(loaded=True, worker=SHIPPED_WORKER)
     chrome = await FakeChrome.start(model.handlers())
     chrome.listings.append([_page("T1"), _page("T2")])
-    await _group(chrome.groups(), 7, frozenset({"T1"}))
+    await _group(chrome.groups(), agent_uuid(7), frozenset({"T1"}))
     assert "Extensions.loadUnpacked" not in chrome.ws.methods()
     assert chrome.ws.methods()[-1] == "Runtime.evaluate"
 
@@ -523,7 +527,7 @@ async def test_extension_is_loaded_again_when_it_is_not_serving(
 ) -> None:
     chrome = await FakeChrome.start(model.handlers())
     chrome.listings.append([_page("T1"), _page("T2")])
-    await _group(chrome.groups(), 7, frozenset({"T1"}))
+    await _group(chrome.groups(), agent_uuid(7), frozenset({"T1"}))
     assert chrome.ws.methods().count("Extensions.loadUnpacked") == 1, why
     assert chrome.ws.methods()[-1] == "Runtime.evaluate"
     assert model.worker == SHIPPED_WORKER
@@ -537,11 +541,11 @@ async def test_reconnect_needs_no_memory_of_an_earlier_load() -> None:
     chrome = await FakeChrome.start(model.handlers())
     for _ in range(2):
         chrome.listings.append([_page("T1"), _page("T2")])
-        await _group(chrome.groups(), 7, frozenset({"T1"}))
+        await _group(chrome.groups(), agent_uuid(7), frozenset({"T1"}))
     assert chrome.ws.methods().count("Extensions.loadUnpacked") == 1
     model.loaded, model.worker = False, None  # Chrome restarted
     chrome.listings.append([_page("T1"), _page("T2")])
-    await _group(chrome.groups(), 7, frozenset({"T1"}))
+    await _group(chrome.groups(), agent_uuid(7), frozenset({"T1"}))
     assert chrome.ws.methods().count("Extensions.loadUnpacked") == 2
 
 
@@ -553,7 +557,7 @@ async def test_a_copy_of_the_extension_at_another_path_is_not_ours() -> None:
     }
     chrome = await FakeChrome.start(handlers)
     chrome.listings.append([_page("T1"), _page("T2")])
-    await _group(chrome.groups(), 7, frozenset({"T1"}))
+    await _group(chrome.groups(), agent_uuid(7), frozenset({"T1"}))
     assert chrome.ws.methods().count("Extensions.loadUnpacked") == 1
 
 
@@ -580,7 +584,7 @@ async def test_stale_tab_group_extensions_from_other_paths_are_uninstalled(
     chrome = await FakeChrome.start(handlers)
     chrome.listings.append([_page("T1"), _page("T2")])
 
-    await _group(chrome.groups(extension_dir=staged), 7, frozenset({"T1"}))
+    await _group(chrome.groups(extension_dir=staged), agent_uuid(7), frozenset({"T1"}))
 
     assert model.uninstalled == ["OLD1", "OLD2"]
     assert (staged / SHIPPED_WORKER).is_file()
@@ -591,7 +595,7 @@ async def test_group_new_page_skips_when_the_snapshot_failed(
 ) -> None:
     """A failed snapshot was already reported; nothing to diff against."""
     chrome = await FakeChrome.start(_chrome_handlers())
-    await _group(chrome.groups(), 7, None)
+    await _group(chrome.groups(), agent_uuid(7), None)
     assert chrome.ws.sent == [] and chrome.http_urls == []
     assert _warnings(loguru_records) == []
 
@@ -614,11 +618,11 @@ async def test_ambiguous_diff_warns_and_groups_nothing(
 ) -> None:
     chrome = await FakeChrome.start(_chrome_handlers())
     chrome.listings.append(after)
-    await _group(chrome.groups(), 7, frozenset({"T1"}))
+    await _group(chrome.groups(), agent_uuid(7), frozenset({"T1"}))
     assert chrome.ws.sent == []  # never guesses which tab is the agent's
     messages = _warnings(loguru_records)
     assert len(messages) == 1
-    assert expected in messages[0] and "agent 7" in messages[0]
+    assert expected in messages[0] and f"agent {agent_uuid(7)}" in messages[0]
 
 
 def _evaluate_throws(params: dict[str, Any]) -> dict[str, Any]:
@@ -664,11 +668,13 @@ async def test_cdp_failure_warns_with_cause_and_never_raises(
     chrome = await FakeChrome.start(handlers)
     chrome.listings.append([_page("T1"), _page("T2")])
 
-    await _group(chrome.groups(worker_wait_s=0.0), 7, frozenset({"T1"}))  # must not raise
+    await _group(
+        chrome.groups(worker_wait_s=0.0), agent_uuid(7), frozenset({"T1"})
+    )  # must not raise
 
     messages = _warnings(loguru_records)
     assert len(messages) == 1
-    assert needle in messages[0] and "Meiva #7" in messages[0]
+    assert needle in messages[0] and f"Meiva #{agent_uuid(7)}" in messages[0]
     assert "still open" in messages[0]  # tells the reader the page itself is fine
 
 
@@ -677,7 +683,7 @@ async def test_chrome_unreachable_warns_and_never_raises(
 ) -> None:
     chrome = await FakeChrome.start(_chrome_handlers())
     chrome.listings.append(OSError("connection refused"))
-    await _group(chrome.groups(), 7, frozenset({"T1"}))
+    await _group(chrome.groups(), agent_uuid(7), frozenset({"T1"}))
     assert len(_warnings(loguru_records)) == 1
 
 
@@ -687,7 +693,7 @@ async def test_a_wedged_chrome_is_bounded(
     chrome = await FakeChrome.start({}, wedged_http=True)
     groups = chrome.groups(listing_timeout_s=0.05)
     assert await groups.snapshot() is None
-    await _group(groups, 7, frozenset())
+    await _group(groups, agent_uuid(7), frozenset())
     assert len(_warnings(loguru_records)) == 2
 
 
@@ -713,7 +719,7 @@ async def test_group_new_page_returns_before_the_grouping_runs(
     chrome.listings.append([_page("T1"), _page("T2")])
     groups = chrome.groups()
 
-    await groups.group_new_page(7, frozenset({"T1"}))
+    await groups.group_new_page(agent_uuid(7), frozenset({"T1"}))
 
     assert chrome.ws.sent == []  # nothing but the listing has happened yet
     assert len(groups._filing) == 1
@@ -730,7 +736,7 @@ async def test_a_wedged_chrome_costs_the_caller_nothing(
     chrome.listings.append([_page("T1"), _page("T2")])
     groups = chrome.groups()
 
-    await asyncio.wait_for(groups.group_new_page(7, frozenset({"T1"})), timeout=1.0)
+    await asyncio.wait_for(groups.group_new_page(agent_uuid(7), frozenset({"T1"})), timeout=1.0)
     await asyncio.wait_for(
         chrome.ws_entered.wait(), timeout=1.0
     )  # grouping is stuck in the background
@@ -748,7 +754,7 @@ async def test_a_grouping_that_outlives_its_budget_warns(
 ) -> None:
     chrome = await FakeChrome.start(_chrome_handlers(), wedged_ws=True)
     chrome.listings.append([_page("T1"), _page("T2")])
-    await _group(chrome.groups(group_timeout_s=0.05), 7, frozenset({"T1"}))
+    await _group(chrome.groups(group_timeout_s=0.05), agent_uuid(7), frozenset({"T1"}))
     assert len(_warnings(loguru_records)) == 1
 
 
@@ -761,12 +767,14 @@ async def test_cancelling_and_failing_groupings_leave_no_unretrieved_exception()
         chrome = await FakeChrome.start(broken)
         chrome.listings.append([_page("T1"), _page("T2")])
         failing = chrome.groups()
-        await _group(failing, 7, frozenset({"T1"}))  # fails inside the task, reported by it
+        await _group(
+            failing, agent_uuid(7), frozenset({"T1"})
+        )  # fails inside the task, reported by it
 
         chrome.wedged_ws = True
         chrome.listings.append([_page("T1"), _page("T2")])
         cancelled = chrome.groups()
-        await cancelled.group_new_page(8, frozenset({"T1"}))
+        await cancelled.group_new_page(agent_uuid(8), frozenset({"T1"}))
         cancelled.cancel_pending()
         await asyncio.gather(*cancelled._filing.values(), return_exceptions=True)
 
@@ -792,9 +800,9 @@ async def test_back_to_back_pages_of_one_agent_make_one_group() -> None:
     )
     groups = chrome.groups()
 
-    await groups.group_new_page(7, frozenset({"T1"}))
-    await groups.group_new_page(7, frozenset({"T1", "T2"}))
+    await groups.group_new_page(agent_uuid(7), frozenset({"T1"}))
+    await groups.group_new_page(agent_uuid(7), frozenset({"T1", "T2"}))
     assert len(groups._filing) == 2  # both in flight together
     await asyncio.gather(*groups._filing.values())
 
-    assert created == ["Meiva #7"]
+    assert created == [f"Meiva #{agent_uuid(7)}"]

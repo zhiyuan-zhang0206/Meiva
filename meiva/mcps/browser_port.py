@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from typing import Protocol
+from uuid import UUID
 
 from mcp.types import CallToolResult, ListToolsResult
 
 
 class BrowserSession(Protocol):
-    client_agent_id: int | None
+    client_agent_id: UUID | None
 
     async def start(self) -> None: ...
     async def list_tools(self) -> ListToolsResult: ...

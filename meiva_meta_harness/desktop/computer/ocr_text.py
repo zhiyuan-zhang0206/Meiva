@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import TypedDict
+from uuid import UUID
 
 import meiva_meta_harness.desktop.computer.ocr as ocr_mod
 from base.host.boundary.fields import int_field
@@ -104,7 +105,7 @@ def match_ocr_boxes(items: list[OcrItem], query: str, mode: str) -> list[OcrMatc
 def find_text_tool(
     helper: DesktopHelper,
     args: dict[str, object],
-    agent_id: int,
+    agent_id: UUID | None,
     ocr_cache: OcrCache | None,
     *,
     stamp: str,
@@ -144,7 +145,7 @@ def find_text_tool(
 def click_text_tool(
     helper: DesktopHelper,
     args: dict[str, object],
-    agent_id: int,
+    agent_id: UUID | None,
     ocr_cache: OcrCache | None,
     *,
     stamp: str,

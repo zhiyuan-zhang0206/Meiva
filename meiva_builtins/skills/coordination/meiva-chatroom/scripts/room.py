@@ -32,7 +32,7 @@ class Args(argparse.Namespace):
     command: str
     room: str
     title: str
-    host_agent: int
+    host_agent: str
     host_label: str
     members: list[str]
     host_machine: str | None
@@ -41,9 +41,9 @@ class Args(argparse.Namespace):
     from_start: bool
     sender: str
     label: str | None
-    mention: list[int]
+    mention: list[str]
     mention_all: bool
-    caller: int | None
+    caller: str | None
     plan_only: bool
     text: str | None
     stdin: bool
@@ -63,7 +63,7 @@ class RunResult:
 @dataclass(frozen=True)
 class World:
     local_machine: Callable[[], str]
-    caller_id: Callable[[], int | None]
+    caller_id: Callable[[], str | None]
     now: Callable[[], datetime]
     read_stdin: Callable[[], str]
     run_ssh: Callable[[list[str], str], RunResult]
@@ -93,7 +93,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     init = sub.add_parser("init", parents=[room], help="create a room")
     _ = init.add_argument("--title", required=True)
-    _ = init.add_argument("--host-agent", type=int, required=True)
+    _ = init.add_argument("--host-agent", type=parse_agent, required=True)
     _ = init.add_argument("--host-label", default="Host")
     _ = init.add_argument(
         "--member", dest="members", action="append", default=[], metavar="ID:LABEL"
@@ -108,9 +108,11 @@ def build_parser() -> argparse.ArgumentParser:
     post = sub.add_parser("post", parents=[room], help="append a message and wake the mentioned")
     _ = post.add_argument("--from", dest="sender", required=True, metavar="AGENT_ID|user")
     _ = post.add_argument("--label")
-    _ = post.add_argument("--mention", type=int, action="append", default=[], metavar="ID")
+    _ = post.add_argument("--mention", type=parse_agent, action="append", default=[], metavar="ID")
     _ = post.add_argument("--mention-all", action="store_true")
-    _ = post.add_argument("--caller", type=int, help="agent running this command (never woken)")
+    _ = post.add_argument(
+        "--caller", type=parse_agent, help="agent running this command (never woken)"
+    )
     _ = post.add_argument("--plan-only", action="store_true", help="print the wake plan as JSON")
     body = post.add_mutually_exclusive_group(required=True)
     _ = body.add_argument("--text")
@@ -130,25 +132,31 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def parse_member(raw: str) -> tuple[int, str]:
+def parse_agent(raw: str) -> str:
+    if str(uuid.UUID(raw)) != raw:
+        raise ValueError(f"an agent id is a canonical UUID, got {raw!r}")
+    return raw
+
+
+def parse_member(raw: str) -> tuple[str, str]:
     agent, _, label = raw.partition(":")
-    if not agent.isdecimal() or not label.strip():
+    if not label.strip():
         raise ValueError(f"--member expects <agent_id>:<label>, got {raw!r}")
-    return int(agent), label.strip()
+    return parse_agent(agent), label.strip()
 
 
-def parse_ack(raw: str) -> tuple[int, int]:
+def parse_ack(raw: str) -> tuple[str, int]:
     agent, _, seq = raw.partition(":")
-    if not agent.isdecimal() or not seq.isdecimal():
+    if not seq.isdecimal():
         raise ValueError(f"--ack expects <agent_id>:<seq>, got {raw!r}")
-    return int(agent), int(seq)
+    return parse_agent(agent), int(seq)
 
 
 def _stamp(world: World) -> str:
     return world.now().strftime("%Y-%m-%d %H:%M")
 
 
-def _caller(args: Args, world: World) -> int | None:
+def _caller(args: Args, world: World) -> str | None:
     return args.caller if args.caller is not None else world.caller_id()
 
 
@@ -215,7 +223,7 @@ def _post_local(args: Args, files: cf.RoomFiles, world: World) -> str:
 
 
 def _remote_init(args: Args, machine: str) -> list[str]:
-    cmd = ["--title", args.title, "--host-agent", str(args.host_agent)]
+    cmd = ["--title", args.title, "--host-agent", args.host_agent]
     cmd += ["--host-label", args.host_label, "--host-machine", args.host_machine or machine]
     for member in args.members:
         cmd += ["--member", member]
@@ -226,10 +234,10 @@ def _remote_post(args: Args, world: World) -> list[str]:
     cmd = ["--from", args.sender, "--stdin", "--plan-only"]
     cmd += ["--label", args.label] if args.label else []
     for mention in args.mention:
-        cmd += ["--mention", str(mention)]
+        cmd += ["--mention", mention]
     cmd += ["--mention-all"] if args.mention_all else []
     caller = _caller(args, world)
-    return cmd + (["--caller", str(caller)] if caller is not None else [])
+    return cmd + (["--caller", caller] if caller is not None else [])
 
 
 def _remote_read(args: Args) -> list[str]:
@@ -281,7 +289,7 @@ def finish_post(plan_json: str, args: Args, world: World) -> tuple[str, int]:
     return json.dumps(receipt) + "\n", 1 if failed else 0
 
 
-def ack_args(args: Args, delivered: dict[int, int]) -> Args:
+def ack_args(args: Args, delivered: dict[str, int]) -> Args:
     ack = Args()
     ack.command = "ack-cursors"
     ack.room = args.room
@@ -347,16 +355,16 @@ def _meiva_machine() -> str:
         return socket.gethostname()
 
 
-def _meiva_caller() -> int | None:
+def _meiva_caller() -> str | None:
     try:
         import meiva
 
-        return meiva.self.AGENT_ID
+        return str(meiva.self.AGENT_ID)
     except (ImportError, AttributeError):
         return None
 
 
-def _meiva_send(agent_id: int, content: str) -> None:
+def _meiva_send(agent_id: str, content: str) -> None:
     import meiva
 
     meiva.agents.send_message(agent_id, content, operation_key=f"chatroom-{uuid.uuid4()}")

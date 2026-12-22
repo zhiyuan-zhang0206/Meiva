@@ -3,8 +3,6 @@
 import os
 from pathlib import Path
 
-import pytest
-
 from base import paths
 from base.daemon import health
 from base.daemon.endpoints import ServiceEndpoints
@@ -24,29 +22,6 @@ def test_daemon_pidfile_uses_run_directory_only(tmp_path: Path) -> None:
     current.parent.mkdir(parents=True)
     current.write_text(str(os.getpid()))
     assert health.recorded_pid(current) == os.getpid()
-
-
-def test_workspace_dir_creates_per_agent_dir(unit_home: Path) -> None:
-    p = paths.workspace_dir(42, home=unit_home)
-    assert p == unit_home / "workspaces" / "42"
-    assert p.is_dir()
-
-
-def test_workspace_dir_idempotent_and_per_agent(unit_home: Path) -> None:
-    first = paths.workspace_dir(42, home=unit_home)
-    assert paths.workspace_dir(42, home=unit_home) == first
-    other = paths.workspace_dir(7, home=unit_home)
-    assert other == unit_home / "workspaces" / "7"
-    assert other != first
-
-
-def test_workspace_dir_none_fails_fast(unit_home: Path) -> None:
-    """A None agent_id must explode, not silently create a `workspaces/None`
-    directory — callers that legitimately have no agent id (pre-bootstrap) are
-    expected to branch to Path.home() themselves before calling this."""
-    with pytest.raises(ValueError, match="workspace_dir"):
-        paths.workspace_dir(None, home=unit_home)
-    assert not (unit_home / "workspaces" / "None").exists()
 
 
 # ── prod_service_checkout_error (01:13 worktree accident) ──

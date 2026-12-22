@@ -13,6 +13,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from uuid import UUID
 
 from base.log.redaction import REDACTED
 from base.paths import logs_dir
@@ -29,7 +30,7 @@ def test_a_process_writes_secret_named_fields_masked_to_its_own_file(tmp_path: P
         [sys.executable, str(_CHILD), str(tmp_path)], check=True, timeout=120
     )
 
-    written = (logs_dir(home=tmp_path) / "agent-7.log").read_text()
+    written = (logs_dir(home=tmp_path) / f"agent-{UUID(int=7)}.log").read_text()
     records = [json.loads(line)["record"] for line in written.splitlines()]
 
     assert "fixture-value-mapping" not in written

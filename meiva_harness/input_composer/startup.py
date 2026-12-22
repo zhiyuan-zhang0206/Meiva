@@ -46,6 +46,7 @@ def _note(text: str, tag: NoteTag, *, now: datetime, inputs: TimestampPolicy) ->
 def external_startup(
     *,
     agent: UUID,
+    alias: int | None,
     label: str | None,
     machine: str,
     runtime: RuntimeSelection,
@@ -77,7 +78,12 @@ def external_startup(
             RANK_AGENT_ID,
             _note(
                 agent_id_text(
-                    agent, label=label, machine=machine, workspace=facts, runtime=runtime
+                    agent,
+                    alias=alias,
+                    label=label,
+                    machine=machine,
+                    workspace=facts,
+                    runtime=runtime,
                 ),
                 NoteTag.AGENT_ID,
                 now=now,

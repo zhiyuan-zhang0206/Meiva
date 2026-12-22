@@ -29,6 +29,7 @@ from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home
 from base.tests.langgraph_views import command_update
 from meiva.support.context import MeivaContext
+from meiva.support.context.tests.agents import fixture_identity
 from meiva.support.turn_resources import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva_harness.agent.graph import llm_node
@@ -157,6 +158,7 @@ def make_runtime(
     if llm is None:
         llm = ScriptedModel()
     ctx = MeivaContext(
+        identity=fixture_identity(1),
         hosted_resources=resources,
         llm=llm,
         agent=AgentSlices.resolve(

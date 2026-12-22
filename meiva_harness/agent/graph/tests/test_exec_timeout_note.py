@@ -15,6 +15,7 @@ from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home
 from meiva.support.context import MeivaContext
 from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.input_composer.prompt.context_notes import exec_timeout_note
 from meiva_harness.lm.providers.registry import build_model_catalog
 
@@ -24,7 +25,9 @@ def _context(
 ) -> MeivaContext:
     pins = {} if exec_timeout_seconds is None else {"exec_timeout_seconds": exec_timeout_seconds}
     return MeivaContext(
-        identity=AgentIdentity(agent_id=agent_id, owns_loop=True) if agent_id is not None else None,
+        identity=AgentIdentity(agent_id=agent_uuid(agent_id), owns_loop=True)
+        if agent_id is not None
+        else None,
         agent=fixture_slices(pins, default_reader=defaults()),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=system_clock,

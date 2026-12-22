@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
@@ -41,7 +42,7 @@ def _stored_image_dimensions(item: StoredUploadFile) -> ImageDimensions | None:
 
 
 def inbound_image_dimensions(
-    agent_id: int, payload: Mapping[str, object] | None
+    agent_id: UUID, payload: Mapping[str, object] | None
 ) -> list[ImageDimensions | None] | None:
     del agent_id
     dims = [_stored_image_dimensions(item) for item in inbound_image_uploads(payload)]
@@ -62,7 +63,7 @@ class StoredUploadFile(BaseModel):
     width: int | None = Field(default=None, gt=0)
     height: int | None = Field(default=None, gt=0)
 
-    def url(self, agent_id: int) -> str:
+    def url(self, agent_id: UUID) -> str:
         return f"/api/agents/{agent_id}/uploads/{self.batch_id}/{self.ordinal}"
 
 
@@ -89,7 +90,7 @@ def _validate_stored_file(raw: object) -> StoredUploadFile | None:
         return None
 
 
-def _parse_upload_file(agent_id: int, raw: object) -> TimelineUploadFile | None:
+def _parse_upload_file(agent_id: UUID, raw: object) -> TimelineUploadFile | None:
     item = _validate_stored_file(raw)
     if item is None:
         return None
@@ -104,7 +105,7 @@ def _parse_upload_file(agent_id: int, raw: object) -> TimelineUploadFile | None:
 
 
 def inbound_upload_files(
-    agent_id: int, payload: Mapping[str, object] | None
+    agent_id: UUID, payload: Mapping[str, object] | None
 ) -> list[TimelineUploadFile] | None:
     raw_files = payload.get("upload_files") if payload else None
     if not is_object_list(raw_files):

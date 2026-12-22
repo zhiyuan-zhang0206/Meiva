@@ -6,7 +6,7 @@ serves it. `agent_id` rides on every request so the daemon can gate, quota, and
 audit per agent — the bridge stamps it from the calling agent's identity.
 
   Request:  {"id": 1, "method": "ping"}
-            {"id": 2, "method": "call_tool", "tool": "click", "args": {...}, "agent_id": 42}
+            {"id": 2, "method": "call_tool", "tool": "click", "args": {...}, "agent_id": "<agent uuid>"}
   Response: {"id": 1, "ok": true,  "result": "pong"}
             {"id": 2, "ok": true,  "result": {"content": [{"type": "text", "text": "..."}], "isError": false}}
             {"id": 2, "ok": false, "error": "message"}

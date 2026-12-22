@@ -9,6 +9,7 @@ import pytest
 
 from base.api_contracts.host.status import RemoteBridgeHealth
 from base.paths import computer_mcp_socket
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.cli.commands.agents.computer import cmd_computer_list, cmd_computer_release
 from meiva_meta_harness.host.tests.short_tmp import short_tmp as short_tmp
 
@@ -153,8 +154,8 @@ def test_computer_list_reads_the_daemon_status_contract(
             _ = conn.makefile("rb").readline()
             result = {
                 "local_available": True,
-                "holder": 101,
-                "holders": {"local": 101},
+                "holder": str(agent_uuid(101)),
+                "holders": {"local": str(agent_uuid(101))},
             }
             conn.sendall((json.dumps({"id": 1, "ok": True, "result": result}) + "\n").encode())
 
@@ -179,7 +180,7 @@ def test_computer_list_reads_the_daemon_status_contract(
             "target": "local",
             "os": "macos",
             "status": "online",
-            "held_by": "agent:101",
+            "held_by": f"agent:{agent_uuid(101)}",
             "notes": "local desktop (macbook)",
             "browser_status": "offline",
         }

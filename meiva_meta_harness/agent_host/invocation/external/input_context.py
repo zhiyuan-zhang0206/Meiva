@@ -95,7 +95,7 @@ async def compose_external_context(
     ):
         return notes
     query = RecallPrompt(
-        version=2,
+        version=3,
         type="recall",
         facts=_facts(request, config, host_name, now, inputs),
         text=raw,
@@ -141,7 +141,7 @@ async def compose_external_window(
             settings.executable,
             settings.environment,
             RenderPrompt(
-                version=2,
+                version=3,
                 type="render_prompt",
                 facts=_facts(request, config, host_name, now, inputs),
             ),
@@ -150,9 +150,12 @@ async def compose_external_window(
             timeout=15,
         )
         return [framing, *result.notes]
-    label = None if request.sender_lookup is None else request.sender_lookup(request.agent)[0]
+    label, alias = (
+        (None, None) if request.sender_lookup is None else request.sender_lookup(request.agent)
+    )
     facts = agent_id_text(
         request.agent,
+        alias=alias,
         label=label or config.label,
         machine=host_name,
         workspace=Workspace(str(config.workspace), None, None),

@@ -10,6 +10,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import psutil
 import pytest
@@ -24,6 +25,7 @@ from meiva.mcps.config import MCPError
 from meiva.mcps.oauth import FileTokenStorage
 from meiva.mcps.policy import DaemonConfig
 from meiva.mcps.tests.line_streams import short_dir as short_dir
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.entrypoints.mcp_server_entry import BrowserRequest
 from meiva_meta_harness.entrypoints.tests.mcp_server.daemon_support import (
     CDP_PORT,
@@ -447,7 +449,7 @@ async def test_headless_daemon_can_mount_injected_browser_without_local_socket(
     )
 
     class Browser:
-        client_agent_id: int | None = None
+        client_agent_id: UUID | None = None
 
         async def start(self) -> None:
             return None
@@ -536,7 +538,7 @@ async def test_the_computer_service_hears_which_agent_called(
                     "id": 1,
                     "method": "call_tool",
                     "params": {"server": "computer_use", "tool": "click", "args": {"x": 1}},
-                    "agent_id": 42,
+                    "agent_id": str(agent_uuid(42)),
                 }
             )
             response = await peer.receive(timeout=30)
@@ -544,7 +546,7 @@ async def test_the_computer_service_hears_which_agent_called(
         server.close()
         await server.wait_closed()
     assert response["ok"] is True
-    assert [(r["tool"], r["agent_id"]) for r in received] == [("click", 42)]
+    assert [(r["tool"], r["agent_id"]) for r in received] == [("click", str(agent_uuid(42)))]
 
 
 # meiva:note

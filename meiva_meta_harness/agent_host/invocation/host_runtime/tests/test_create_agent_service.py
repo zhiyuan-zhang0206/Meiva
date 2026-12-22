@@ -185,7 +185,7 @@ async def test_create_agent_service_routes_remote_and_rejects_unknown_or_disable
 def _meiva_catalog() -> ModelCatalogView:
     efforts = ("low", "medium", "high")
     return ModelCatalogView(
-        version=2,
+        version=3,
         type="model_catalog",
         models={
             "claude-current": ModelSpec(

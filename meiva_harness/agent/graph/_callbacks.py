@@ -40,6 +40,7 @@ import json
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import TypeGuard
+from uuid import UUID
 
 from langchain_core.messages import AIMessageChunk
 from langchain_core.messages.tool import ToolCallChunk
@@ -64,7 +65,7 @@ class StreamObserver:
 
     def __init__(
         self,
-        agent_id: int,
+        agent_id: UUID,
         turn_progress: TurnProgress,
         *,
         now_utc: Callable[[], datetime] | None = None,

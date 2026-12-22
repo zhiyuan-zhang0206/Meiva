@@ -37,6 +37,7 @@ from meiva.sdk_surface.pure.plans.metering.recorder_plan import is_recorder
 from meiva.sdk_surface.tests.installation_holder import held_installation
 from meiva.support.context import MeivaContext
 from meiva.support.context.clients import ClientSet
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.sdk.tally import SdkCallTally
 from meiva.tests.fixtures.pin_agent import pin_agent
 
@@ -389,8 +390,8 @@ def test_the_installations_external_profile_is_stamped_on_sdk_events(
     with held_installation(installation):
         assert wrapped() == "ok"
     [without, with_profile] = emitted_events
-    assert (without.agent_id, without.source) == (42, "agent:42")
-    assert (with_profile.agent_id, with_profile.source) == (42, "external_agent:codex")
+    assert (without.agent_id, without.source) == (agent_uuid(42), f"agent:{agent_uuid(42)}")
+    assert (with_profile.agent_id, with_profile.source) == (agent_uuid(42), "external_agent:codex")
 
 
 async def test_awaited_calls_retain_their_entry_identity(
@@ -427,8 +428,8 @@ async def test_awaited_calls_retain_their_entry_identity(
     assert first_tally.snapshot() == {"probe.held": 1}
     assert second_tally.snapshot() == {"probe.next": 1}
     assert [(event.attributes["fn"], event.agent_id, event.source) for event in emitted_events] == [
-        ("probe.next", 42, "agent:42"),
-        ("probe.held", 41, "agent:41"),
+        ("probe.next", agent_uuid(42), f"agent:{agent_uuid(42)}"),
+        ("probe.held", agent_uuid(41), f"agent:{agent_uuid(41)}"),
     ]
 
 

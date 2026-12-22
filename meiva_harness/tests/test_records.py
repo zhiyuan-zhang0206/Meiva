@@ -73,7 +73,7 @@ def test_record_reader_distinguishes_unsealed_consumption_from_absence(tmp_path:
         record_consumed_inputs(conn, (_record("first", 1),))
     batch = read_records(
         RecordRequest(
-            version=2,
+            version=3,
             type="read_records",
             agent=AGENT,
             thread_id=THREAD,

@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 import meiva
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.context.identity import AgentIdentity
 from meiva.support.host_sdk import HostSDKRefusal, HostSDKRequest, HostSDKResult
 from meiva.support.tests.host_sdk.host_sdk_stub import host_sdk_stub
@@ -83,7 +84,7 @@ def test_a_declarative_payload_entry_binds_schedule_provenance(tmp_path: Path) -
     environment = {
         **data_plane_environment(),
         "MEIVA_SCHEDULE_ID": "41",
-        "MEIVA_AGENT_ID": "17",
+        "MEIVA_AGENT_ID": str(agent_uuid(17)),
     }
 
     with fresh_schedule_entry(
@@ -93,7 +94,7 @@ def test_a_declarative_payload_entry_binds_schedule_provenance(tmp_path: Path) -
     ):
         identity = meiva.context.identity
         assert identity is not None
-        assert identity.agent_id == 17
+        assert identity.agent_id == agent_uuid(17)
         assert identity.actor == "schedule:41"
         assert identity.owns_loop is False
 
@@ -116,14 +117,16 @@ def test_a_machine_schedule_binds_schedule_provenance_without_owning_the_loop(
 
 def test_an_agent_only_launch_binds_the_shared_script_identity(tmp_path: Path) -> None:
     image = _repo_with_commits(tmp_path, 1)
-    environment = {**data_plane_environment(), "MEIVA_AGENT_ID": "17"}
+    environment = {**data_plane_environment(), "MEIVA_AGENT_ID": str(agent_uuid(17))}
 
     with fresh_schedule_entry(
         image=image,
         home=tmp_path / "home",
         environment=environment,
     ):
-        assert meiva.context.identity == AgentIdentity(agent_id=17, owns_loop=False, actor=None)
+        assert meiva.context.identity == AgentIdentity(
+            agent_id=agent_uuid(17), owns_loop=False, actor=None
+        )
 
 
 @pytest.mark.parametrize(
@@ -131,7 +134,7 @@ def test_an_agent_only_launch_binds_the_shared_script_identity(tmp_path: Path) -
     [
         ({"MEIVA_SCHEDULE_ID": "0"}, "schedule_id must be positive"),
         ({"MEIVA_SCHEDULE_ID": "soon"}, "MEIVA_SCHEDULE_ID must be an integer"),
-        ({"MEIVA_AGENT_ID": "seven"}, "MEIVA_AGENT_ID must be an integer"),
+        ({"MEIVA_AGENT_ID": "seven"}, "MEIVA_AGENT_ID must be the Agent's UUID"),
     ],
 )
 def test_a_fresh_entry_rejects_a_malformed_identity_environment(

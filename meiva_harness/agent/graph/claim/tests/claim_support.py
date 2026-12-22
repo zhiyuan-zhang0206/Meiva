@@ -23,7 +23,7 @@ from base.packages.composer_commands import CommandCatalog
 from base.paths import meiva_home, resolve_meiva_home
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import EMPTY, ExtensionRegistry
-from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import agent_uuid, fixture_identity
 from meiva_harness.agent.graph.hooks.tests.scripted_model import asks_for_summary, closing_chunk
 from meiva_harness.agent.graph.interrupt.tests.meiva_harness_host import as_meiva_harness_host
 from meiva_harness.lm.providers.registry import build_model_catalog
@@ -106,8 +106,6 @@ def make_runtime(
     inbox: list[ClaimedInbound] | None = None,
 ) -> Runtime[MeivaContext]:
     retained = meiva.context
-    if agent_id is None and inbox:
-        agent_id = inbox[0].agent_id
     ctx = MeivaContext(
         meiva_home=resolve_meiva_home(),
         environ=os.environ,
@@ -115,7 +113,7 @@ def make_runtime(
         clients=retained.clients,
         machine=retained.machine,
         original_incarnation=retained.original_incarnation,
-        identity=AgentIdentity(agent_id=agent_id, owns_loop=True) if agent_id is not None else None,
+        identity=fixture_identity(1 if agent_id is None else agent_id),
         llm=llm if llm is not None else make_fake_llm(),
         agent=fixture_slices(
             default_reader=defaults(
@@ -166,7 +164,11 @@ def queue_inbound(
     rows: list[ClaimedInbound], tid: int, content: str, kind: str, source: str = "system"
 ) -> int:
     row_id = len(rows) + 1
-    rows.append(ClaimedInbound(id=row_id, agent_id=tid, content=content, kind=kind, source=source))
+    rows.append(
+        ClaimedInbound(
+            id=row_id, agent_id=agent_uuid(tid), content=content, kind=kind, source=source
+        )
+    )
     return row_id
 
 

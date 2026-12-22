@@ -14,6 +14,7 @@ import pytest
 from base.clock.tests.fakes import system_clock
 from base.paths import meiva_home
 from base.telemetry.tests.capture.event_capture import capturing_events
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.host.permissions_helper.client import PermissionsHelperClient
 
 from ..computer.config import ComputerUseConfig
@@ -180,7 +181,13 @@ class Desktop:
 
     async def call(self, tool: str, args: dict[str, Any]) -> Response:
         return await self.daemon._dispatch(
-            {"id": 1, "method": "call_tool", "tool": tool, "args": args, "agent_id": 7}
+            {
+                "id": 1,
+                "method": "call_tool",
+                "tool": tool,
+                "args": args,
+                "agent_id": str(agent_uuid(7)),
+            }
         )
 
     def action(self, method: str) -> dict[str, Any]:
@@ -253,7 +260,7 @@ async def test_click_wire_coordinates_options_audit_and_session(
         "modifiers": ["shift", "cmd"],
         "duration_ms": 25,
     }
-    assert desktop.daemon._screen.holder == 7
+    assert desktop.daemon._screen.holder == agent_uuid(7)
     action = next(event for event in desktop.events if event.event_name == "computer_action")
     assert action.attributes["coords"] == "-20,40" and action.attributes["task_id"] == 42
 

@@ -54,7 +54,7 @@ from meiva_harness.storage.schema import MEIVA_HARNESS_DB
 _THREAD = "7"
 _CONFIG: RunnableConfig = {"configurable": {"thread_id": _THREAD, "checkpoint_ns": ""}}
 _METADATA: CheckpointMetadata = {"source": "loop", "step": 1, "parents": {}}
-_ORIGINAL = RuntimeIncarnation(7, UUID(int=1), UUID(int=2))
+_ORIGINAL = RuntimeIncarnation(UUID(int=1), UUID(int=2))
 _CHILD_EXIT = 73
 
 
@@ -206,7 +206,7 @@ async def test_checkpoint_receipt_and_staged_pending_writes_roll_back_together(
     first = _empty_v4_checkpoint()
     parent = await saver.aput(graph_config, first, _METADATA, {})
     stage = with_final_checkpoint_writes(parent)
-    seal = CheckpointSeal(agent_id=7, turn=1, final=True, verdicts=())
+    seal = CheckpointSeal(turn=1, final=True, verdicts=())
     value = seal.model_dump(mode="json")
     last = _empty_v4_checkpoint()
     last["channel_values"][MEIVA_HARNESS_CHECKPOINT_CHANNEL] = value
@@ -241,7 +241,7 @@ async def test_final_settlement_requires_staged_writes(tmp_path: Path) -> None:
     first = _empty_v4_checkpoint()
     parent = await saver.aput(graph_config, first, _METADATA, {})
     stage = with_final_checkpoint_writes(parent)
-    seal = CheckpointSeal(agent_id=7, turn=1, final=True, verdicts=())
+    seal = CheckpointSeal(turn=1, final=True, verdicts=())
     value = seal.model_dump(mode="json")
     last = _empty_v4_checkpoint()
     last["channel_values"][MEIVA_HARNESS_CHECKPOINT_CHANNEL] = value
@@ -261,7 +261,7 @@ async def test_stall_settlement_accepts_no_staged_writes(tmp_path: Path) -> None
     first = _empty_v4_checkpoint()
     parent = await saver.aput(graph_config, first, _METADATA, {})
     stage = meiva_harness_checkpoint_config(parent, stall_settlement=True)
-    seal = CheckpointSeal(agent_id=7, turn=1, final=True, verdicts=())
+    seal = CheckpointSeal(turn=1, final=True, verdicts=())
     value = seal.model_dump(mode="json")
     last = _empty_v4_checkpoint()
     last["channel_values"][MEIVA_HARNESS_CHECKPOINT_CHANNEL] = value
@@ -286,13 +286,13 @@ async def test_rejected_parent_checkpoint_writer(tmp_path: Path) -> None:
     assert latest is not None and latest.checkpoint["id"] == first["id"]
 
 
-async def test_checkpoint_seal_requires_matching_process_identity(tmp_path: Path) -> None:
+async def test_checkpoint_seal_requires_a_process_identity(tmp_path: Path) -> None:
     database = tmp_path / "agent.db"
     _setup(database)
     saver = _saver(database)
 
-    def checkpoint(agent_id: int) -> Checkpoint:
-        seal = CheckpointSeal(agent_id=agent_id, turn=1, final=False, verdicts=())
+    def checkpoint() -> Checkpoint:
+        seal = CheckpointSeal(turn=1, final=False, verdicts=())
         checkpoint = _empty_v4_checkpoint()
         checkpoint["channel_values"][MEIVA_HARNESS_CHECKPOINT_CHANNEL] = seal.model_dump(
             mode="json"
@@ -301,10 +301,7 @@ async def test_checkpoint_seal_requires_matching_process_identity(tmp_path: Path
 
     versions: ChannelVersions = {MEIVA_HARNESS_CHECKPOINT_CHANNEL: "1"}
     with pytest.raises(ValueError, match="no process identity"):
-        _ = await saver.aput(_CONFIG, checkpoint(7), _METADATA, versions)
-    bound = bind_checkpoint_incarnation(_CONFIG, _ORIGINAL)
-    with pytest.raises(RuntimeError, match="different agent"):
-        _ = await saver.aput(bound, checkpoint(8), _METADATA, versions)
+        _ = await saver.aput(_CONFIG, checkpoint(), _METADATA, versions)
 
 
 async def test_checkpoint_seal_rejects_a_stop_for_another_turn(tmp_path: Path) -> None:
@@ -331,20 +328,14 @@ async def test_checkpoint_seal_rejects_a_stop_for_another_turn(tmp_path: Path) -
     with pytest.raises(ValueError, match="another turn"):
         _ = await saver.aput(
             bound,
-            checkpoint(
-                CheckpointSeal(
-                    agent_id=7, turn=1, final=False, verdicts=(), stop_receipts=(receipt,)
-                )
-            ),
+            checkpoint(CheckpointSeal(turn=1, final=False, verdicts=(), stop_receipts=(receipt,))),
             _METADATA,
             versions,
         )
     with pytest.raises(ValueError, match="another turn"):
         _ = await saver.aput(
             bound,
-            checkpoint(
-                CheckpointSeal(agent_id=7, turn=1, final=False, verdicts=(), first_stop=request)
-            ),
+            checkpoint(CheckpointSeal(turn=1, final=False, verdicts=(), first_stop=request)),
             _METADATA,
             versions,
         )

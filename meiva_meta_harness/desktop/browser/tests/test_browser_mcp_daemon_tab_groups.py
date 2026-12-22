@@ -7,11 +7,13 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser import page_lifecycle
 from meiva_meta_harness.desktop.browser.mcp_daemon import ChromeMcpDaemon, serve_with_upstream
 from meiva_meta_harness.desktop.browser.tab_groups.grouping import AgentTabGroups, ExtensionWorker
@@ -38,7 +40,7 @@ class RecordingGroups(FakeBrowser):
 
     async def group_new_page(
         self,
-        agent_id: int,
+        agent_id: UUID,
         before: frozenset[str] | None,
         *,
         on_grouped: Callable[[str], None] | None = None,
@@ -72,47 +74,53 @@ def _grouped_daemon() -> tuple[ChromeMcpDaemon, FakeUpstream, RecordingGroups]:
 
 async def test_explicit_new_page_is_grouped_around_the_upstream_call() -> None:
     d, up, groups = _grouped_daemon()
-    result = await d.call_tool_for_agent("new_page", {"url": "https://a.example/"}, 7)
+    result = await d.call_tool_for_agent("new_page", {"url": "https://a.example/"}, agent_uuid(7))
     assert not result.is_error
-    assert groups.events == [("snapshot", 1), ("group", (7, frozenset({"T1"})))]
+    assert groups.events == [("snapshot", 1), ("group", (agent_uuid(7), frozenset({"T1"})))]
     assert [c[0] for c in up.calls] == ["new_page"]
 
 
 async def test_first_navigate_auto_created_page_is_grouped() -> None:
     d, up, groups = _grouped_daemon()
-    result = await d.call_tool_for_agent("navigate_page", {"url": "https://a.example/"}, 7)
+    result = await d.call_tool_for_agent(
+        "navigate_page", {"url": "https://a.example/"}, agent_uuid(7)
+    )
     assert not result.is_error
     assert up.pages == {1: "https://a.example/"}
-    assert groups.grouped() == [7]
+    assert groups.grouped() == [agent_uuid(7)]
     assert d.pages.record_for_page(1) is not None
 
 
 async def test_one_agent_many_pages_and_two_agents_are_told_apart_by_agent_id() -> None:
     d, _up, groups = _grouped_daemon()
-    await d.call_tool_for_agent("new_page", {"url": "a"}, 7)
-    await d.call_tool_for_agent("new_page", {"url": "b"}, 8)
-    await d.call_tool_for_agent("new_page", {"url": "c"}, 7)
-    assert groups.grouped() == [7, 8, 7]
+    await d.call_tool_for_agent("new_page", {"url": "a"}, agent_uuid(7))
+    await d.call_tool_for_agent("new_page", {"url": "b"}, agent_uuid(8))
+    await d.call_tool_for_agent("new_page", {"url": "c"}, agent_uuid(7))
+    assert groups.grouped() == [agent_uuid(7), agent_uuid(8), agent_uuid(7)]
 
 
 async def test_only_pages_the_stack_creates_are_grouped() -> None:
     d, up, groups = _grouped_daemon()
     up.pages[99] = "https://user.example/tab"
     up.next_id = 100
-    await d.call_tool_for_agent("select_page", {"pageId": 99}, 7)
-    await d.call_tool_for_agent("take_snapshot", {}, 7)
-    await d.call_tool_for_agent("navigate_page", {"url": "https://user.example/other"}, 7)
-    await d.call_tool_for_agent("list_pages", {}, 7)
+    await d.call_tool_for_agent("select_page", {"pageId": 99}, agent_uuid(7))
+    await d.call_tool_for_agent("take_snapshot", {}, agent_uuid(7))
+    await d.call_tool_for_agent(
+        "navigate_page", {"url": "https://user.example/other"}, agent_uuid(7)
+    )
+    await d.call_tool_for_agent("list_pages", {}, agent_uuid(7))
     assert groups.events == []
 
 
 async def test_isolated_context_page_is_left_out_of_grouping() -> None:
     d, up, groups = _grouped_daemon()
     result = await d.call_tool_for_agent(
-        "new_page", {"url": "https://discord.com/app", "isolatedContext": "reg-7"}, 7
+        "new_page",
+        {"url": "https://discord.com/app", "isolatedContext": f"reg-{agent_uuid(7)}"},
+        agent_uuid(7),
     )
     assert not result.is_error
-    assert up.isolated_contexts == {1: "reg-7"}
+    assert up.isolated_contexts == {1: f"reg-{agent_uuid(7)}"}
     assert groups.grouped() == []
     # meiva:note
     # recorded at creation, never grouped: it is closed at its deadline on the record alone
@@ -129,7 +137,9 @@ async def test_a_failed_new_page_is_not_grouped() -> None:
 
     groups = RecordingGroups()
     d = new_daemon(Failing(), tab_groups=groups)
-    result = await d.call_tool_for_agent("new_page", {"url": "https://nope.invalid/"}, 7)
+    result = await d.call_tool_for_agent(
+        "new_page", {"url": "https://nope.invalid/"}, agent_uuid(7)
+    )
     assert result.is_error
     assert groups.grouped() == []
     assert d.pages.records == {}
@@ -162,13 +172,15 @@ async def test_grouping_failure_leaves_the_page_created_and_selected_without_a_t
         ),
     )
 
-    explicit = await d.call_tool_for_agent("new_page", {"url": "https://a.example/"}, 7)
-    auto = await d.call_tool_for_agent("navigate_page", {"url": "https://b.example/"}, 8)
+    explicit = await d.call_tool_for_agent("new_page", {"url": "https://a.example/"}, agent_uuid(7))
+    auto = await d.call_tool_for_agent(
+        "navigate_page", {"url": "https://b.example/"}, agent_uuid(8)
+    )
 
     assert not explicit.is_error and not auto.is_error
     assert text_of(explicit) == "  1: https://a.example/ [selected]"
-    assert d.pages.get_agent_page(7) == 1
-    assert d.pages.get_agent_page(8) == 2
+    assert d.pages.get_agent_page(agent_uuid(7)) == 1
+    assert d.pages.get_agent_page(agent_uuid(8)) == 2
     assert d.pages.records == {}
     warnings = [r for r in loguru_records if r["level"].name == "WARNING"]
     assert warnings, "a grouping failure must leave a trace"
@@ -233,13 +245,18 @@ async def test_a_stuck_grouping_neither_delays_new_page_nor_holds_the_daemon_loc
         try:
             started = time.monotonic()
             created = await asyncio.wait_for(
-                d.call_tool_for_agent("new_page", {"url": "https://a.example/"}, 7), timeout=3
+                d.call_tool_for_agent("new_page", {"url": "https://a.example/"}, agent_uuid(7)),
+                timeout=3,
             )
-            other = await asyncio.wait_for(d.call_tool_for_agent("list_pages", {}, 8), timeout=1)
+            other = await asyncio.wait_for(
+                d.call_tool_for_agent("list_pages", {}, agent_uuid(8)), timeout=1
+            )
             assert not created.is_error and not other.is_error
             assert time.monotonic() - started < 3
             assert chrome.listings == 2
-            stuck = [t for t in asyncio.all_tasks() if t.get_name() == "tab-group-agent-7"]
+            stuck = [
+                t for t in asyncio.all_tasks() if t.get_name() == f"tab-group-agent-{agent_uuid(7)}"
+            ]
             assert len(stuck) == 1 and not stuck[0].done()
         finally:
             groups.cancel_pending()
@@ -251,16 +268,16 @@ async def _agent_with_one_page(
     up = FakeUpstream()
     chrome = groups or RecordingGroups()
     d = new_daemon(up, tab_groups=chrome)
-    await d.call_tool_for_agent("new_page", {"url": "http://localhost:9/dev"}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "http://localhost:9/dev"}, agent_uuid(7))
     up.calls.clear()
     return d, up, chrome
 
 
 async def test_release_closes_every_page_of_the_agent_by_target_not_through_close_page() -> None:
     d, up, chrome = await _agent_with_one_page()
-    await d.call_tool_for_agent("new_page", {"url": "http://localhost:9/dev-2"}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "http://localhost:9/dev-2"}, agent_uuid(7))
     up.calls.clear()
-    assert await page_lifecycle.release_agent_page(d, 7) == 2
+    assert await page_lifecycle.release_agent_page(d, agent_uuid(7)) == 2
     assert len(chrome.closed) == 2
     assert [name for name, _args, _sel in up.calls] == []
 
@@ -313,9 +330,9 @@ async def test_close_page_ungroups_the_last_tab_before_the_upstream_closes_it() 
 
     groups = RecordingGroups(order=order)
     d = new_daemon(OrderedUpstream(), tab_groups=groups)
-    await d.call_tool_for_agent("new_page", {"url": "https://a.example/"}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "https://a.example/"}, agent_uuid(7))
 
-    result = await d.call_tool_for_agent("close_page", {"pageId": 1}, 7)
+    result = await d.call_tool_for_agent("close_page", {"pageId": 1}, agent_uuid(7))
 
     assert not result.is_error
     assert order == ["release:T2", "close_page"], order
@@ -331,11 +348,11 @@ async def test_release_of_an_agents_pages_closes_each_through_the_target_door() 
     groups = RecordingGroups(order=order)
     up = FakeUpstream()
     d = new_daemon(up, tab_groups=groups)
-    await d.call_tool_for_agent("new_page", {"url": "https://a.example/"}, 7)
-    await d.call_tool_for_agent("new_page", {"url": "https://b.example/"}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "https://a.example/"}, agent_uuid(7))
+    await d.call_tool_for_agent("new_page", {"url": "https://b.example/"}, agent_uuid(7))
     up.calls.clear()
 
-    await page_lifecycle.release_agent_page(d, 7)
+    await page_lifecycle.release_agent_page(d, agent_uuid(7))
 
     assert order == ["close_target:T2", "close_target:T3"], order
     assert up.calls == []
@@ -391,17 +408,19 @@ async def test_remote_tabs_stay_with_the_agent_who_opened_them() -> None:
     upstream = FakeUpstream()
     daemon = new_daemon(upstream)
     first = await daemon.call_tool_for_agent(
-        "new_page", {"url": "https://first.test"}, 70, remote=True
+        "new_page", {"url": "https://first.test"}, agent_uuid(70), remote=True
     )
     second = await daemon.call_tool_for_agent(
-        "new_page", {"url": "https://second.test"}, 71, remote=True
+        "new_page", {"url": "https://second.test"}, agent_uuid(71), remote=True
     )
     assert "first.test" in text_of(first)
     assert "first.test" not in text_of(second)
     with pytest.raises(ValueError, match="does not belong"):
-        await daemon.call_tool_for_agent("close_page", {"pageId": 1}, 71, remote=True)
+        await daemon.call_tool_for_agent("close_page", {"pageId": 1}, agent_uuid(71), remote=True)
     with pytest.raises(ValueError, match="does not belong"):
-        await daemon.call_tool_for_agent("take_snapshot", {"pageId": 2}, 70, remote=True)
-    snapshot = await daemon.call_tool_for_agent("take_snapshot", {}, 70, remote=True)
+        await daemon.call_tool_for_agent(
+            "take_snapshot", {"pageId": 2}, agent_uuid(70), remote=True
+        )
+    snapshot = await daemon.call_tool_for_agent("take_snapshot", {}, agent_uuid(70), remote=True)
     assert text_of(snapshot) == "ran take_snapshot on page 1"
     assert upstream.pages == {1: "https://first.test", 2: "https://second.test"}

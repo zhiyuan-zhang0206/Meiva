@@ -28,7 +28,7 @@
 # numbers. The pure decisions are in ``tab_groups/page_ledger`` (read its header
 # for the rules); this module reads Chrome, closes targets and writes the file.
 #
-# The record is the one basis for closing. The ``Meiva #<id>`` tab group is the
+# The record is the one basis for closing. The ``Meiva #<uuid>`` tab group is the
 # check that the user has not taken the page: a grouped page that left its owner's
 # group is not closed and loses its record. A page in an agent group with no
 # record is never closed (the group worker files tabs by URL on a layout restore,
@@ -65,10 +65,12 @@ from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Protocol
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from mcp import types
 
 from base import telemetry
+from base.api_contracts.identity import parse_agent_uuid
 from base.log import logger
 from meiva_meta_harness.desktop.browser.protocol import Response, WireRequest
 from meiva_meta_harness.desktop.browser.tab_groups.page_ledger import (
@@ -324,7 +326,7 @@ async def _close(daemon: PageDaemon, page: ExpiredPage) -> bool:
 # daemon restart. The returned id is the closed current page (or the last closed page
 # this process knew the id of), or None. When Chrome's tabs cannot be read nothing is
 # closed and the affinity stays; the expiry sweep owns what is left.
-async def release_agent_page(daemon: PageDaemon, agent_id: int) -> int | None:
+async def release_agent_page(daemon: PageDaemon, agent_id: UUID) -> int | None:
     async with daemon._lock:
         current_id = daemon.pages.get_agent_page(agent_id)
         refreshed = await _reconciled(daemon)
@@ -357,8 +359,8 @@ async def handle_release_agent_page(
     never alias another agent's slot.
     """
     agent_id = req.get("agent_id")
-    if isinstance(agent_id, int) and not isinstance(agent_id, bool):
-        page_id = await release_agent_page(daemon, agent_id)
+    if isinstance(agent_id, str):
+        page_id = await release_agent_page(daemon, parse_agent_uuid(agent_id))
         return {"id": req_id, "ok": True, "result": {"page_id": page_id}}
     return {
         "id": req_id,
@@ -373,7 +375,7 @@ async def handle_release_agent_page(
 # the new upstream's listing, and re-selected only when both name exactly one tab with that
 # URL. Anything else (the tab is gone, an ambiguous URL, a listing that cannot be read)
 # drops the selection and the agent starts page-less, as before. Callers hold the serial lock.
-async def restored_page(daemon: PageDaemon, agent_id: int) -> int | None:
+async def restored_page(daemon: PageDaemon, agent_id: UUID) -> int | None:
     pages = daemon.pages
     if agent_id in pages.affinity:
         return pages.affinity[agent_id]
@@ -394,7 +396,7 @@ async def _chrome_urls(daemon: PageDaemon, what: str) -> dict[str, str] | None:
         return None
 
 
-async def _restore_selection(daemon: PageDaemon, agent_id: int, target_id: str) -> int | None:
+async def _restore_selection(daemon: PageDaemon, agent_id: UUID, target_id: str) -> int | None:
     listing = await daemon._call("list_pages", {})
     urls = await _chrome_urls(daemon, f"restore agent {agent_id}'s selected page")
     page_id = (
@@ -443,7 +445,7 @@ async def target_of_page(daemon: PageDaemon, page_id: int) -> str | None:
 # Chrome's tabs, ``result``'s listing first. A page that cannot be identified leaves
 # nothing saved: no stale target outlives its page. Never fails the call it follows.
 async def remember_selection(
-    daemon: PageDaemon, agent_id: int, page_id: int | None, result: types.CallToolResult
+    daemon: PageDaemon, agent_id: UUID, page_id: int | None, result: types.CallToolResult
 ) -> None:
     if page_id is None:
         return
@@ -497,7 +499,7 @@ def _tool_error(text: str) -> types.CallToolResult:
 # A page this process created or already matched is known. After a daemon
 # restart the upstream's page numbers are new: the page is then matched by URL
 # against the agent's own recorded pages, and only an unambiguous match counts.
-async def _target_of_page(daemon: PageDaemon, agent_id: int, page_id: int) -> str | None:
+async def _target_of_page(daemon: PageDaemon, agent_id: UUID, page_id: int) -> str | None:
     known = daemon.pages.page_targets.get(page_id)
     if known is not None:
         return known
@@ -533,7 +535,7 @@ async def _target_of_page(daemon: PageDaemon, agent_id: int, page_id: int) -> st
 # Runs under the serial lock, so a renewal and the expiry sweep can never
 # interleave — a successful renewal proves the deadline had not passed.
 async def renew_agent_page(
-    daemon: PageDaemon, agent_id: int, args: dict[str, object]
+    daemon: PageDaemon, agent_id: UUID, args: dict[str, object]
 ) -> types.CallToolResult:
     unknown = set(args) - {"ttl"}
     if unknown:
@@ -621,7 +623,7 @@ async def reap_expired_pages(daemon: PageDaemon) -> int:
                     "page_id": page_id,
                     "target_id": page.target_id,
                     "url": page.url,
-                    "agent_id": page.owner,
+                    "agent_id": str(page.owner),
                 },
             )
             closed += 1

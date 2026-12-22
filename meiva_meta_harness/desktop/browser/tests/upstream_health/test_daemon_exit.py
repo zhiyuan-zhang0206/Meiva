@@ -17,6 +17,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import REQUEST_TIMEOUT
 
 from base.clock.tests.fakes import system_clock
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser.mcp_daemon import serve_with_upstream
 from meiva_meta_harness.desktop.browser.mcp_upstream import UpstreamCallTimeoutError
 from meiva_meta_harness.desktop.browser.tests.test_browser_mcp_daemon import (
@@ -45,16 +46,16 @@ class SlowThenFineUpstream(FakeUpstream):
 async def test_a_slow_call_costs_its_agent_the_call_and_nobody_the_browser() -> None:
     up = SlowThenFineUpstream()
     d = new_daemon(up)
-    await d.call_tool_for_agent("new_page", {"url": "https://a.example/"}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "https://a.example/"}, agent_uuid(7))
 
     with pytest.raises(UpstreamCallTimeoutError):
-        await d.call_tool_for_agent("take_snapshot", {}, 7)
+        await d.call_tool_for_agent("take_snapshot", {}, agent_uuid(7))
 
     assert not d.dead.is_set()
     # meiva:note
     # the page stays selected
-    assert d.pages.get_agent_page(7) == 1
-    assert not (await d.call_tool_for_agent("take_snapshot", {}, 7)).is_error
+    assert d.pages.get_agent_page(agent_uuid(7)) == 1
+    assert not (await d.call_tool_for_agent("take_snapshot", {}, agent_uuid(7))).is_error
 
 
 class StubSession:
@@ -142,7 +143,7 @@ class AlwaysSlowUpstream(FakeUpstream):
 async def test_repeated_call_timeouts_fail_alone_without_ending_the_generation() -> None:
     up = AlwaysSlowUpstream()
     d = new_daemon(up)
-    agents = [7, 8, 9, 10]
+    agents = [agent_uuid(n) for n in (7, 8, 9, 10)]
     for agent in agents:
         await d.call_tool_for_agent("new_page", {"url": f"https://{agent}.example/"}, agent)
 

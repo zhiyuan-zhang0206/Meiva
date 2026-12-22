@@ -7,6 +7,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from uuid import UUID
 
 import pytest
 
@@ -27,6 +28,7 @@ type SearchReply = tuple[MemoryHit, ...] | HostSDKRefusal
 @dataclass
 class HostReads:
     chain: tuple[BornAncestor, ...] | HostSDKRefusal = ()
+    workspaces: dict[UUID, str] = field(default_factory=dict[UUID, str])
     # Answered in order; the last answer repeats once the others are used.
     searches: list[SearchReply] = field(default_factory=lambda: [()])
     hold: threading.Event | None = None
@@ -49,7 +51,7 @@ class HostReads:
         if isinstance(request, ReadBornChain):
             if isinstance(self.chain, HostSDKRefusal):
                 return self.chain
-            return BornChainRead(ancestors=self.chain)
+            return BornChainRead(ancestors=self.chain, workspaces=self.workspaces)
         assert isinstance(request, SearchMemory), request
         if self.hold is not None:
             self.hold.wait(timeout=5)

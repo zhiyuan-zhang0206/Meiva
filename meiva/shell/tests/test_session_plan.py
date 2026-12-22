@@ -16,6 +16,7 @@ from meiva.shell.session_plan import (
     validate_name,
     validate_ttl,
 )
+from meiva.support.context.tests.agents import agent_uuid
 
 PREFIX = "meiva-agent-7-shell-"
 
@@ -86,24 +87,24 @@ def _host() -> SessionHost:
 
 
 def test_a_session_inside_the_checkout_activates_its_venv() -> None:
-    env = session_environment(_host(), activate_venv=True, agent_id=41)
+    env = session_environment(_host(), activate_venv=True, agent_id=agent_uuid(41))
     assert env["VIRTUAL_ENV"] == "/checkout/.venv"
 
 
 def test_a_session_outside_the_checkout_keeps_its_interpreter_but_not_activation() -> None:
     host = _host()
-    env = session_environment(host, activate_venv=False, agent_id=41)
+    env = session_environment(host, activate_venv=False, agent_id=agent_uuid(41))
     assert "VIRTUAL_ENV" not in env
     assert env["MEIVA_PYTHON_EXECUTABLE"] == "/checkout/.venv/bin/python"
     assert host.launch_facts["VIRTUAL_ENV"] == "/checkout/.venv"
 
 
-def test_a_numbered_session_exports_its_owner_alias() -> None:
-    env = session_environment(_host(), activate_venv=True, agent_id=41)
-    assert env["MEIVA_AGENT_ID"] == "41"
+def test_a_session_exports_its_owner_uuid() -> None:
+    env = session_environment(_host(), activate_venv=True, agent_id=agent_uuid(41))
+    assert env["MEIVA_AGENT_ID"] == str(agent_uuid(41))
 
 
-def test_a_uuid_only_session_drops_an_inherited_alias() -> None:
+def test_a_uuid_only_session_drops_an_inherited_owner() -> None:
     host = SessionHost(checkout=Path("/checkout"), launch_facts={"MEIVA_AGENT_ID": "41"})
     env = session_environment(host, activate_venv=True, agent_id=None)
     assert "MEIVA_AGENT_ID" not in env

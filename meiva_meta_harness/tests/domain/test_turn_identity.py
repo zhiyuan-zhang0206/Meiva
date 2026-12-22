@@ -4,22 +4,14 @@ import asyncio
 from dataclasses import replace
 from uuid import uuid4
 
-import pytest
-
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from meiva.support.context import MeivaContext
-
-
-def test_wrong_agent_incarnation_is_rejected() -> None:
-    incarnation = RuntimeIncarnation(7, uuid4(), uuid4())
-    with pytest.raises(RuntimeError, match="different agent"):
-        incarnation.require_agent(8)
-    assert incarnation.require_agent(7) is incarnation
+from meiva.support.context.tests.agents import fixture_identity
 
 
 async def test_context_branches_keep_the_incarnation_after_parent_replacement() -> None:
-    incarnation = RuntimeIncarnation(7, uuid4(), uuid4())
-    original = MeivaContext(original_incarnation=incarnation)
+    incarnation = RuntimeIncarnation(uuid4(), uuid4())
+    original = MeivaContext(identity=fixture_identity(1), original_incarnation=incarnation)
     child_ready, release_child = asyncio.Event(), asyncio.Event()
 
     async def copied(context: MeivaContext) -> None:

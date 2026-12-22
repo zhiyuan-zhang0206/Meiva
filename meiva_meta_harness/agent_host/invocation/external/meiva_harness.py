@@ -76,6 +76,7 @@ class MeivaHarnessSessions:
         label_for: Callable[[UUID, MeivaHarnessConfig], str | None] | None = None,
         sdk: HarnessProcessSDK | None = None,
         before_offer: Callable[[HarnessTurn], Awaitable[None]] | None = None,
+        alias_for: Callable[[UUID], int | None] | None = None,
     ) -> None:
         self._configs = configs
         self._writes = writes
@@ -88,6 +89,9 @@ class MeivaHarnessSessions:
         )
         self._sdk = sdk
         self._before_offer = before_offer
+        self._alias_for: Callable[[UUID], int | None] = (
+            (lambda _agent: None) if alias_for is None else alias_for
+        )
 
     def configured(self, agent: UUID) -> bool:
         return self._configs(agent) is not None
@@ -104,7 +108,7 @@ class MeivaHarnessSessions:
         config = self._configs(agent)
         if config is None or not keys:
             return RecordScan()
-        session_id = str(config.thread_id)
+        session_id = config.thread_id
         observations: dict[str, TurnObservation] = {}
         gaps: list[ProjectionGap] = []
         now = self._clock.now()
@@ -115,7 +119,7 @@ class MeivaHarnessSessions:
                     config.executable,
                     config.environment,
                     RecordRequest(
-                        version=2,
+                        version=3,
                         type="read_records",
                         agent=agent,
                         thread_id=config.thread_id,
@@ -221,6 +225,7 @@ class MeivaHarnessSessions:
             attachment_notice=lead.attachment_notice,
             followers=tuple(followers),
             label=session.label(),
+            alias=self._alias_for(request.agent),
             open_questions=session.questions(),
             opening_notes=request.opening_notes,
             hosted_context=hosted_context_frame(request.hosted_context),
@@ -241,7 +246,8 @@ def hosted_context_frame(context: HostedContext | None) -> HostedContextFrame | 
             raise ValueError("born ancestor host name is not a string")
         ancestors.append(
             AncestorFrame(
-                agent_id=row.agent_id,
+                uuid=row.uuid,
+                alias=row.alias,
                 label=row.label,
                 host=host,
                 depth=row.depth,
@@ -249,7 +255,6 @@ def hosted_context_frame(context: HostedContext | None) -> HostedContextFrame | 
             )
         )
     return HostedContextFrame(
-        workspace=context.workspace,
         shared_memory=context.shared_memory,
         local_host=local_host,
         ancestors=tuple(ancestors),

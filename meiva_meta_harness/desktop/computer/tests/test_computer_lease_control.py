@@ -4,11 +4,13 @@ import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import UUID
 
 import httpx
 
 from base.clock import Clock, ClockConfig
 from base.host.boundary.json_values import is_object_dict
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.computer import mcp_daemon, session
 from meiva_meta_harness.desktop.computer.tests.slices import (
     FakeDesktopHelper,
@@ -68,10 +70,10 @@ async def _call_ok(
     req_id: int,
     tool: str,
     args: dict[str, object],
-    agent_id: int,
+    agent_id: UUID,
 ) -> dict[str, object]:
     resp = await daemon._dispatch(
-        {"id": req_id, "method": "call_tool", "tool": tool, "args": args, "agent_id": agent_id}
+        {"id": req_id, "method": "call_tool", "tool": tool, "args": args, "agent_id": str(agent_id)}
     )
     assert resp["ok"] is True
     res = resp["result"]
@@ -107,7 +109,7 @@ def _make_ssh_lease_client(remote_leases: list[dict[str, object]]) -> httpx.Clie
 async def test_default_600s_lease_and_180s_in_band_reminder(
     tmp_path: Path,
 ) -> None:
-    agent_id = 7
+    agent_id = agent_uuid(7)
     timers = _SteppableTimers(wall_start=datetime(2026, 11, 22, 12, 0, 0, tzinfo=UTC))
     daemon = mcp_daemon.ComputerMcpDaemon(
         computer_use_config(computer_use_lease_s=600.0),
@@ -134,7 +136,7 @@ async def test_default_600s_lease_and_180s_in_band_reminder(
 async def test_acquire_control_syncs_local_and_ssh_ttl(
     tmp_path: Path,
 ) -> None:
-    agent_id = 7
+    agent_id = agent_uuid(7)
     _ = (tmp_path / "remote_hosts.toml").write_text(
         '[hosts.win-desktop]\nos = "windows"\nlocal_port = 18792\n', encoding="utf-8"
     )
@@ -184,9 +186,9 @@ def test_router_namespaces_holder_by_machine_and_blocks_cross_machine_handoff(
         home=tmp_path,
         local_machine="ubuntu",
     )
-    helper_obj = router.ssh_helper_for("win-desktop", 7)
+    helper_obj = router.ssh_helper_for("win-desktop", agent_uuid(7))
     assert isinstance(helper_obj, RemoteWinBridgeHelper)
-    assert helper_obj.holder == "meiva-ubuntu-agent-7"
+    assert helper_obj.holder == f"meiva-ubuntu-agent-{agent_uuid(7)}"
     assert helper_obj.handoff_prefix == "meiva-ubuntu-agent-"
 
     remote_holder: dict[str, str] = {"holder": "meiva-main-mini-agent-9"}
@@ -234,7 +236,7 @@ def test_router_namespaces_holder_by_machine_and_blocks_cross_machine_handoff(
 async def test_acquire_control_renewal_releases_local_lease_on_corner_failsafe(
     tmp_path: Path,
 ) -> None:
-    agent_id = 7
+    agent_id = agent_uuid(7)
     _ = (tmp_path / "remote_hosts.toml").write_text(
         '[hosts.win-desktop]\nos = "windows"\nlocal_port = 18792\n', encoding="utf-8"
     )
@@ -286,7 +288,7 @@ async def test_acquire_control_renewal_releases_local_lease_on_corner_failsafe(
                 "method": "call_tool",
                 "tool": "acquire_control",
                 "args": {"host": "ssh://win-desktop", "ttl_seconds": 1200},
-                "agent_id": agent_id,
+                "agent_id": str(agent_id),
             }
         )
         assert renew["ok"] is False
@@ -299,13 +301,13 @@ async def test_acquire_control_renewal_releases_local_lease_on_corner_failsafe(
 async def test_headless_local_and_unreachable_ssh_leave_no_ghost_lease(
     tmp_path: Path,
 ) -> None:
-    agent_id = 7
+    agent_id = agent_uuid(7)
     _ = (tmp_path / "remote_hosts.toml").write_text(
         '[hosts.win-desktop]\nos = "windows"\nlocal_port = 18792\n', encoding="utf-8"
     )
     timers = _SteppableTimers(wall_start=datetime(2026, 11, 22, 12, 0, 0, tzinfo=UTC))
 
-    def broken_factory(_cfg: object, _aid: int | None) -> RemoteWinBridgeHelper:
+    def broken_factory(_cfg: object, _aid: UUID | None) -> RemoteWinBridgeHelper:
         raise PermissionsHelperError("ssh tunnel unreachable")
 
     daemon = mcp_daemon.ComputerMcpDaemon(
@@ -319,7 +321,13 @@ async def test_headless_local_and_unreachable_ssh_leave_no_ghost_lease(
     )
     try:
         local_err = await daemon._dispatch(
-            {"id": 1, "method": "call_tool", "tool": "snapshot", "args": {}, "agent_id": agent_id}
+            {
+                "id": 1,
+                "method": "call_tool",
+                "tool": "snapshot",
+                "args": {},
+                "agent_id": str(agent_id),
+            }
         )
         assert local_err["ok"] is False
         assert daemon._state_for("local").screen.holder is None
@@ -330,7 +338,7 @@ async def test_headless_local_and_unreachable_ssh_leave_no_ghost_lease(
                 "method": "call_tool",
                 "tool": "snapshot",
                 "args": {"host": "ssh://win-desktop"},
-                "agent_id": agent_id,
+                "agent_id": str(agent_id),
             }
         )
         assert ssh_err["ok"] is False

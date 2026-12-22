@@ -82,7 +82,7 @@ from meiva.support.host_sdk import HostSDKError
 assert not os.environ.get("MEIVA_DB_URL")
 assert meiva.files.read("sdk-fixture.txt") == "registered workspace"
 alias, _, target = sys.argv[1].partition(":")
-assert meiva.self.AGENT_ID == 42
+assert meiva.self.ALIAS == 42, meiva.self.ALIAS
 meiva.agents.send_message(int(alias), "hello through SDK", operation_key="fixture-sdk-send")
 meiva.agents.send_message(target, "hello through SDK", operation_key="fixture-sdk-send")
 try:
@@ -106,7 +106,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
     client.sendall(json.dumps(body).encode() + bytes([10]))
     with client.makefile("rb") as reply:
         assert json.loads(reply.readline()) == {"result": "refused", "reason": "invalid_request"}
-print(meiva.self.AGENT_UUID)
+print(meiva.self.AGENT_ID)
 """
     result = run_sdk_program(program, target)
     return (result.stdout if result.returncode == 0 else result.stderr).strip()

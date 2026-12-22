@@ -131,8 +131,8 @@ async def test_a_schedule_send_refuses_unknown_targets_and_a_missing_sink(tmp_pa
 
 def test_the_birth_chain_walks_recorded_parents_nearest_first(host: CapabilityHost) -> None:
     assert host.service.born_chain(GRANDCHILD) == (
-        BornAncestor(agent_id=406, label="lead", host="mini", depth=1),
-        BornAncestor(agent_id=405, label=None, host="mini", depth=2),
+        BornAncestor(uuid=CHILD, alias=406, label="lead", host="mini", depth=1),
+        BornAncestor(uuid=ROOT, alias=405, label=None, host="mini", depth=2),
     )
     assert host.service.born_chain(ROOT) == ()
 

@@ -68,8 +68,6 @@ from pathlib import Path
 import meiva
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.system.hostport import Host
-from base.paths import workspace_dir
-from base.paths.home import resolve_meiva_home
 
 # ── Configure before launching ───────────────────────────────────────────────
 REPO_ROOT = ""  # e.g. "/home/user/meiva/.worktrees/meiva-1234-task" — the worktree
@@ -80,11 +78,11 @@ CI_UTILS = ""  # e.g. "/home/user/meiva" — checkout containing scripts/ci/cli.
 CHECK_EVERY = 60  # seconds between polls
 NO_CHECKS_RETRIES = 3  # consecutive NO_CHECKS verdicts tolerated before waking
 TIMEOUT_S = 7200  # hard stop; reports "timed out" instead of a verdict
-WATCHER_ID = 0  # agent to wake (meiva.self.AGENT_ID of the launching agent)
+WATCHER_ID = ""  # agent to wake (meiva.self.AGENT_ID of the launching agent)
 VERDICT_FILE = f"ci-verdict-{PR_NUMBER}.txt"  # relative — `meiva.files` resolves
 # it in the launching agent's workspace: the settled verdict is persisted
 # there before any delivery attempt and stays behind after a failed delivery
-VERDICT_PATH = (workspace_dir(WATCHER_ID, home=resolve_meiva_home()) / VERDICT_FILE).resolve()
+VERDICT_PATH = meiva.files.resolve(VERDICT_FILE)
 
 os.chdir(REPO_ROOT)
 sys.path.insert(0, CI_UTILS)

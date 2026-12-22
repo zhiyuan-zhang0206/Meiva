@@ -16,6 +16,7 @@ from base.host.env.agent_env import (
     HOST_SDK_SOCKET_ENV,
 )
 from meiva import mcps
+from meiva.support.context.tests.agents import agent_uuid
 
 
 def _build_reply(req: dict[str, object], tools: list[dict[str, object]]) -> dict[str, object]:
@@ -122,32 +123,32 @@ def test_codeact_meiva_mcps_chrome_and_computer_use_direct_calls() -> None:
                 HOST_SDK_SOCKET_ENV: str(run_dir / "host-sdk.sock"),
                 CHROME_MCP_SOCKET_ENV: str(chrome_sock),
                 COMPUTER_MCP_SOCKET_ENV: str(computer_sock),
-                AGENT_ID_ENV: "405",
+                AGENT_ID_ENV: str(agent_uuid(405)),
             }
             chrome_proxy = mcps.direct_desktop_proxy("chrome", env)
             computer_proxy = mcps.direct_desktop_proxy("computer_use", env)
             assert chrome_proxy is not None
             assert computer_proxy is not None
 
-            assert chrome_proxy.list_pages() == "called list_pages by agent=405"
-            assert computer_proxy.snapshot() == "called snapshot by agent=405"
+            assert chrome_proxy.list_pages() == f"called list_pages by agent={agent_uuid(405)}"
+            assert computer_proxy.snapshot() == f"called snapshot by agent={agent_uuid(405)}"
 
             assert any(
-                req.get("method") == "call_tool" and req.get("agent_id") == 405
+                req.get("method") == "call_tool" and req.get("agent_id") == str(agent_uuid(405))
                 for req in chrome_seen
             )
             assert any(
-                req.get("method") == "call_tool" and req.get("agent_id") == 405
+                req.get("method") == "call_tool" and req.get("agent_id") == str(agent_uuid(405))
                 for req in computer_seen
             )
 
             discovered_env = {
                 HOST_SDK_SOCKET_ENV: str(run_dir / "host-sdk.sock"),
-                AGENT_ID_ENV: "406",
+                AGENT_ID_ENV: str(agent_uuid(406)),
             }
             discovered_chrome = mcps.direct_desktop_proxy("chrome", discovered_env)
             discovered_comp = mcps.direct_desktop_proxy("computer_use", discovered_env)
             assert discovered_chrome is not None
             assert discovered_comp is not None
-            assert discovered_chrome.list_pages() == "called list_pages by agent=406"
-            assert discovered_comp.snapshot() == "called snapshot by agent=406"
+            assert discovered_chrome.list_pages() == f"called list_pages by agent={agent_uuid(406)}"
+            assert discovered_comp.snapshot() == f"called snapshot by agent={agent_uuid(406)}"

@@ -11,6 +11,7 @@ from __future__ import annotations
 import random
 from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 import httpx
 import httpx2
@@ -632,13 +633,13 @@ def test_invoke_response_attributes_usage_to_the_given_agent(
         desc="d",
         error_type=ValueError,
         usage_source="hierarchy.group",
-        usage_agent_id=42,
+        usage_agent_id=UUID(int=42),
         catalog=model_catalog,
         now=_now,
         rng=_seeded_rng(),
     )
 
     [record] = [r for r in loguru_records if r["extra"].get("event") == "llm_usage"]
-    assert record["extra"]["agent_id"] == 42
+    assert record["extra"]["agent_id"] == UUID(int=42)
     assert record["extra"]["source"] == "hierarchy.group"
     assert record["extra"]["usage_kind"] == "chat"

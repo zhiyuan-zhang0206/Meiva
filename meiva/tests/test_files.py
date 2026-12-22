@@ -1,11 +1,11 @@
 # meiva:note
 # Unit tests for `meiva.files.read / write / append / edit / glob / delete`, over real files: each
 # test gets an independent `tmp_path`. Relative paths do not depend on the system cwd; by default
-# they resolve to the agent workspace (`$MEIVA_HOME/workspaces/<agent_id>`; conftest globally
-# binds `_agent_id = 1`), and before an identity is bound to `$HOME`. `~/...` goes through
+# they resolve to the workspace registered on the bound identity (conftest globally
+# binds agent number 1), and before an identity is bound to `$HOME`. `~/...` goes through
 # expanduser and always points to `$HOME`; absolute paths are unchanged. The shared `workspace`
-# fixture pins `_agent_id=1`, points `MEIVA_HOME` at `tmp_path` and returns the resolution base
-# `<tmp>/workspaces/1` (created on demand). The `default_home` fixture gives the test a fake OS
+# fixture pins agent number 1 and returns its workspace, under the
+# per-test home. The `default_home` fixture gives the test a fake OS
 # user whose home is a temporary directory, which is how the pre-identity tests choose `$HOME`.
 # The commit and cleanup of an atomic write are `base.host.atomic_io`'s contract and are proved
 # there; these tests cover what `meiva.files` adds: symlink write-through, permission bits and
@@ -28,7 +28,7 @@ from meiva.mcps.tests.stub_daemon import CLOSE, Respond, StubDaemon, line
 from meiva.mcps.tests.stub_daemon import stub_daemon as stub_daemon
 from meiva.sdk_surface import process_context
 from meiva.support.context import MeivaContext
-from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import fixture_identity, fixture_workspace
 from meiva.tests.fixtures.pin_agent import pin_agent, pin_no_identity
 from meiva.tests.fixtures.workspace import workspace as workspace
 
@@ -380,7 +380,7 @@ def test_delete_missing_raises(tmp_path: Path) -> None:
 
 def test_relative_read_resolves_to_workspace(workspace: Path) -> None:
     """`read("foo.txt")` → reads `<workspace>/foo.txt`, unrelated to system cwd."""
-    workspace.mkdir(parents=True)
+    workspace.mkdir(parents=True, exist_ok=True)
     (workspace / "foo.txt").write_text("ws content")
     assert meiva.files.read("foo.txt") == "ws content"
 
@@ -393,7 +393,7 @@ def test_relative_write_resolves_to_workspace(workspace: Path) -> None:
 
 def test_relative_delete_resolves_to_workspace(workspace: Path) -> None:
     """`delete("foo.txt")` → deletes `<workspace>/foo.txt`."""
-    workspace.mkdir(parents=True)
+    workspace.mkdir(parents=True, exist_ok=True)
     (workspace / "rm.txt").write_text("")
     meiva.files.delete("rm.txt")
     assert not (workspace / "rm.txt").exists()
@@ -409,18 +409,13 @@ def test_relative_resolves_to_home_before_identity(no_identity: None, default_ho
 
 
 # meiva:note
-# The relative-path base is the workspace under the home the bound context carries, not the home
-# the process environment names: the two differ here, so reading the environment would fail.
-def test_the_workspace_base_follows_the_home_the_context_carries(
-    unit_home: Path, tmp_path: Path
-) -> None:
-    carried = tmp_path / "carried-home"
-    pin_agent(5, meiva_home=carried)
-    assert unit_home != carried
-    assert meiva.files.workspace_base() == carried / "workspaces" / "5"
+# The relative-path base is the workspace registered on the bound identity, not a path built from
+# the home the context carries.
+def test_the_workspace_base_is_the_registered_workspace(tmp_path: Path) -> None:
+    pin_agent(5, meiva_home=tmp_path / "carried-home")
+    assert meiva.files.workspace_base() == fixture_workspace(5)
     meiva.files.write("note.txt", "hi")
-    assert (carried / "workspaces" / "5" / "note.txt").read_text() == "hi"
-    assert meiva.files.agent_workspace(7) == carried / "workspaces" / "7"
+    assert (fixture_workspace(5) / "note.txt").read_text() == "hi"
 
 
 # meiva:note
@@ -431,13 +426,12 @@ def test_agent_workspace_is_not_exported_to_the_agent() -> None:
 
 
 # meiva:note
-# The base for a context sits under the two homes that context carries, whatever the process
-# environment names: with an identity it is that agent's workspace, before one the user's home.
-def test_the_workspace_base_of_a_context_follows_the_homes_it_carries(tmp_path: Path) -> None:
+# The base for a context is the workspace its identity carries, whatever homes it carries; before
+# an identity it is the user's home.
+def test_the_workspace_base_of_a_context_follows_its_identity(tmp_path: Path) -> None:
     meiva_home, user_home = tmp_path / "meiva", tmp_path / "user"
-    identity = AgentIdentity(agent_id=7, owns_loop=True)
-    agent = MeivaContext(identity=identity, meiva_home=meiva_home, user_home=user_home)
-    assert meiva.files.workspace_base_for(agent) == meiva_home / "workspaces" / "7"
+    agent = MeivaContext(identity=fixture_identity(7), meiva_home=meiva_home, user_home=user_home)
+    assert meiva.files.workspace_base_for(agent) == fixture_workspace(7)
     bare = MeivaContext(meiva_home=meiva_home, user_home=user_home)
     assert meiva.files.workspace_base_for(bare) == user_home
 
@@ -479,7 +473,7 @@ def test_system_cwd_does_not_affect_relative_path(
     Differential test: `<workspace>/config.txt` and `other_cwd/config.txt` have different content,
     switch system cwd to `other_cwd`, verify `read("config.txt")` gets the workspace copy.
     """
-    workspace.mkdir(parents=True)
+    workspace.mkdir(parents=True, exist_ok=True)
     (workspace / "config.txt").write_text("from-workspace")
 
     other_cwd = tmp_path / "other"
@@ -749,7 +743,7 @@ def test_edit_relative_resolves_to_workspace(workspace: Path) -> None:
 
 def test_glob_basic_star(workspace: Path) -> None:
     """`glob("*.txt")` lists all .txt files under workspace."""
-    workspace.mkdir(parents=True)
+    workspace.mkdir(parents=True, exist_ok=True)
     (workspace / "a.txt").write_text("")
     (workspace / "b.txt").write_text("")
     (workspace / "c.md").write_text("")
@@ -759,7 +753,7 @@ def test_glob_basic_star(workspace: Path) -> None:
 
 def test_glob_recursive(workspace: Path) -> None:
     """`**` recursive: lists matching files in subdirectories."""
-    workspace.mkdir(parents=True)
+    workspace.mkdir(parents=True, exist_ok=True)
     (workspace / "x.md").write_text("")
     sub = workspace / "sub"
     sub.mkdir()
@@ -789,7 +783,7 @@ def test_glob_absolute_pattern(tmp_path: Path) -> None:
 
 def test_glob_returns_sorted_paths(workspace: Path) -> None:
     """Returned list is lexicographically sorted (deterministic)."""
-    workspace.mkdir(parents=True)
+    workspace.mkdir(parents=True, exist_ok=True)
     for name in ["zebra.md", "alpha.md", "midnight.md"]:
         (workspace / name).write_text("")
     got = meiva.files.glob("*.md")
@@ -798,7 +792,7 @@ def test_glob_returns_sorted_paths(workspace: Path) -> None:
 
 def test_glob_returns_path_objects(workspace: Path) -> None:
     """Returns `Path` not str — agent can use .name / .parent / .suffix / pass to read."""
-    workspace.mkdir(parents=True)
+    workspace.mkdir(parents=True, exist_ok=True)
     (workspace / "x.txt").write_text("content")
     got = meiva.files.glob("x.txt")
     assert len(got) == 1

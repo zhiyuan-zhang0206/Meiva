@@ -21,6 +21,7 @@ import pytest
 import meiva
 from meiva.sdk_surface import agent_identity
 from meiva.support.context import MeivaContext
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.tests.fixtures.pin_agent import pin_agent
 from tests.components.meiva.sdk.tests.bootstrap.probe_runner import run_probe
 
@@ -40,11 +41,11 @@ def _probe(scenario: str, env: dict[str, str]) -> dict[str, Any]:
 
 def test_bound_context_sets_identity_and_flag() -> None:
     pin_agent(99, owns_loop=False)
-    assert meiva.self.AGENT_ID == 99
+    assert agent_uuid(99) == meiva.self.AGENT_ID
     assert _owns_loop() is False
 
     pin_agent(7, owns_loop=True)
-    assert meiva.self.AGENT_ID == 7
+    assert agent_uuid(7) == meiva.self.AGENT_ID
     assert _owns_loop() is True
 
 
@@ -71,7 +72,7 @@ def test_assert_self_action_refuses_when_identity_unset() -> None:
 
 def test_require_agent_id_returns_when_set() -> None:
     pin_agent(42, owns_loop=True)
-    assert agent_identity.require_agent_id() == 42
+    assert agent_identity.require_agent_id() == agent_uuid(42)
 
 
 def test_require_agent_id_raises_when_none() -> None:
@@ -85,16 +86,16 @@ def test_the_launch_environment_establishes_a_non_owning_identity() -> None:
     # explicit establish. Reading the identity establishes it from the env as a non-owner and
     # is_launched_child reports True — the signal that gates the lazy plugin-namespace load in
     # meiva.__getattr__. require_actor derives `agent:<id>` from the same context.
-    outcome = _probe("launched_identity", {"MEIVA_AGENT_ID": "42"})
+    outcome = _probe("launched_identity", {"MEIVA_AGENT_ID": str(agent_uuid(42))})
     assert (outcome["agent_id"], outcome["owns_loop"], outcome["launched_child"]) == (
-        42,
+        str(agent_uuid(42)),
         False,
         True,
     )
-    assert outcome["actor"] == "agent:42"
+    assert outcome["actor"] == f"agent:{agent_uuid(42)}"
     # meiva:note
     # Turn metadata handed in explicitly never grants a launched script the turn loop.
-    assert outcome["turn_agent_id"] == 5
+    assert outcome["turn_agent_id"] == str(agent_uuid(5))
     assert "background script" in outcome["self_action"]
 
 
@@ -128,7 +129,7 @@ def test_actor_sets_system_principal() -> None:
 
 def test_require_actor_derives_agent_when_no_actor() -> None:
     pin_agent(42, owns_loop=True)  # no actor
-    assert agent_identity.require_actor() == "agent:42"
+    assert agent_identity.require_actor() == f"agent:{agent_uuid(42)}"
 
 
 def test_actor_takes_precedence_over_agent_id() -> None:
@@ -173,10 +174,13 @@ def test_meiva_harness_only_self_actions_refuse_on_external_harness(action: str)
 def test_context_exposes_the_bound_identity() -> None:
     pin_agent(31, owns_loop=False, actor="schedule:3")
     assert meiva.context.identity is not None
-    assert (meiva.context.identity.agent_id, meiva.context.identity.owns_loop) == (31, False)
+    assert (meiva.context.identity.agent_id, meiva.context.identity.owns_loop) == (
+        agent_uuid(31),
+        False,
+    )
     assert meiva.context.identity.actor == "schedule:3"
 
 
 def test_launched_script_context_comes_from_the_environment() -> None:
-    outcome = _probe("launched_identity", {"MEIVA_AGENT_ID": "58"})
-    assert (outcome["agent_id"], outcome["owns_loop"]) == (58, False)
+    outcome = _probe("launched_identity", {"MEIVA_AGENT_ID": str(agent_uuid(58))})
+    assert (outcome["agent_id"], outcome["owns_loop"]) == (str(agent_uuid(58)), False)

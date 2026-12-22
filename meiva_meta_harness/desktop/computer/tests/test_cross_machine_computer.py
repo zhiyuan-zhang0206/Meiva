@@ -14,6 +14,7 @@ from base.clock.tests.fakes import system_clock
 from base.clock.tests.manual_timers import ManualTimers
 from base.host.boundary.json_values import is_object_dict
 from base.host.remote_hosts import RemoteHostConfig
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.computer import execute as exec_mod
 from meiva_meta_harness.desktop.computer import mcp_daemon
 from meiva_meta_harness.desktop.computer.tests.slices import (
@@ -390,7 +391,13 @@ def _setup_headless_daemon(
 async def test_daemon_blocks_ssrf_and_guides_headless_local(tmp_path: Path) -> None:
     daemon = _setup_headless_daemon(tmp_path, _FakeWinHelper())
     local_err = await daemon._dispatch(
-        {"id": 1, "method": "call_tool", "tool": "snapshot", "args": {}, "agent_id": 901}
+        {
+            "id": 1,
+            "method": "call_tool",
+            "tool": "snapshot",
+            "args": {},
+            "agent_id": str(agent_uuid(901)),
+        }
     )
     assert local_err["ok"] is False
     assert "meiva computer list" in str(local_err.get("error", ""))
@@ -401,7 +408,7 @@ async def test_daemon_blocks_ssrf_and_guides_headless_local(tmp_path: Path) -> N
             "method": "call_tool",
             "tool": "snapshot",
             "args": {"host": "10.20.30.40"},
-            "agent_id": 901,
+            "agent_id": str(agent_uuid(901)),
         }
     )
     assert ssrf_err["ok"] is False
@@ -421,7 +428,7 @@ async def test_daemon_routes_ssh_with_audit_and_failsafe_release(
             "method": "call_tool",
             "tool": "snapshot",
             "args": {"host": "win-desktop"},
-            "agent_id": 901,
+            "agent_id": str(agent_uuid(901)),
         }
     )
     assert ssh_snap["ok"] is True
@@ -439,7 +446,7 @@ async def test_daemon_routes_ssh_with_audit_and_failsafe_release(
             "method": "call_tool",
             "tool": "click",
             "args": {"host": "ssh://win-desktop", "x": 50, "y": 50},
-            "agent_id": 901,
+            "agent_id": str(agent_uuid(901)),
         }
     )
     assert abort_resp["ok"] is False
@@ -460,7 +467,7 @@ async def test_daemon_refuses_an_unconfigured_cluster_host_and_names_the_hosts_f
             "method": "call_tool",
             "tool": "snapshot",
             "args": {"host": "meiva://main-mini"},
-            "agent_id": 902,
+            "agent_id": str(agent_uuid(902)),
         }
     )
     assert refused["ok"] is False
@@ -610,8 +617,8 @@ async def test_router_rebuilds_on_tunnel_change_and_daemon_runs_ssh_off_loop_and
         lease_s=600.0,
         tunnel_endpoint_resolver=fake_endpoint,
     )
-    h1 = router.ssh_helper_for("win-desktop", 1)
-    h2 = router.ssh_helper_for("win-desktop", 1)
+    h1 = router.ssh_helper_for("win-desktop", agent_uuid(1))
+    h2 = router.ssh_helper_for("win-desktop", agent_uuid(1))
     assert isinstance(h1, RemoteWinBridgeHelper) and isinstance(h2, RemoteWinBridgeHelper)
     assert h1.base_url == "http://127.0.0.1:21001"
     assert h2.base_url == "http://127.0.0.1:21002"
@@ -697,7 +704,7 @@ async def test_router_rebuilds_on_tunnel_change_and_daemon_runs_ssh_off_loop_and
             "method": "call_tool",
             "tool": "list_apps",
             "args": {"host": "ssh://win-desktop"},
-            "agent_id": 55,
+            "agent_id": str(agent_uuid(55)),
         }
     )
     assert win_resp["ok"] is True

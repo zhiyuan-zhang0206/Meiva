@@ -285,8 +285,8 @@ def test_startup_resume_anchors_on_the_last_completed_turn_past_a_provider_failu
         latest = latest_projected_turn(conn)
         assert latest is not None and latest.status is ProjectedTurnStatus.FAILED
     # A Host restart keeps the Agent active and resumes from the completed anchor.
-    numbers = agent_numbers(writes)
-    booted = provision(writes, config, numbers=numbers, home=home, user_home=home)
+    _ = agent_numbers(writes)
+    booted = provision(writes, config, home=home, user_home=home)
     assert AGENT in booted.local_agents
     # The completed anchor still fails closed when its provider record is gone.
     path.unlink()
@@ -295,7 +295,7 @@ def test_startup_resume_anchors_on_the_last_completed_turn_past_a_provider_failu
         pytest.raises(ResumeEvidenceError, match="missing from its provider record"),
     ):
         verify_startup_session(conn, entry, config, home=home, user_home=home)
-    booted = provision(writes, config, numbers=numbers, home=home, user_home=home)
+    booted = provision(writes, config, home=home, user_home=home)
     assert AGENT not in booted.local_agents
 
 
@@ -309,7 +309,7 @@ def test_startup_resume_accepts_a_provider_failure_as_the_only_turn(tmp_path: Pa
         latest = latest_projected_turn(conn)
         assert latest is not None and latest.status is ProjectedTurnStatus.FAILED
         assert latest.failure_reason is ProjectedTurnFailure.PROVIDER_FAILED
-    booted = provision(writes, config, numbers=agent_numbers(writes), home=home, user_home=home)
+    booted = provision(writes, config, home=home, user_home=home)
     assert AGENT in booted.local_agents
 
 
@@ -321,7 +321,6 @@ def _boots(writes: HostLocalWrites, config: HostConfig) -> bool:
     booted = provision(
         writes,
         resumed,
-        numbers=agent_numbers(writes),
         home=home,
         user_home=home,
         switched=runtime.switched_agents(),

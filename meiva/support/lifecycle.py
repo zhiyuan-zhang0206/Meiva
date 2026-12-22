@@ -14,6 +14,7 @@ import asyncio
 import json
 from contextlib import suppress
 from pathlib import Path
+from uuid import UUID
 
 from base.api_contracts.lifecycle_signals import AgentRestart as AgentRestart
 from base.api_contracts.lifecycle_signals import LifecycleExit as LifecycleExit
@@ -45,12 +46,13 @@ async def _close_writer(writer: asyncio.StreamWriter) -> None:
 
 # meiva:note
 # One dial -> request -> reply round-trip; the caller owns the timeout.
-async def _release_roundtrip(sock: str, agent_id: int) -> bool:
+async def _release_roundtrip(sock: str, agent_id: UUID) -> bool:
     reader, writer = await asyncio.open_unix_connection(path=sock, limit=_RELEASE_STREAM_LIMIT)
     try:
         writer.write(
             (
-                json.dumps({"id": 1, "method": "release_agent_page", "agent_id": agent_id}) + "\n"
+                json.dumps({"id": 1, "method": "release_agent_page", "agent_id": str(agent_id)})
+                + "\n"
             ).encode()
         )
         await writer.drain()
@@ -85,7 +87,7 @@ def _chrome_socket(home: Path) -> Path:
 # (`OSError`) or one that does not answer in time returns False; a protocol
 # error propagates. Deaths that never reach termination cleanup are left to
 # the service's page TTL sweep (24h by default).
-async def release_agent_chrome_pages(agent_id: int, home: Path) -> bool:
+async def release_agent_chrome_pages(agent_id: UUID, home: Path) -> bool:
     try:
         return await asyncio.wait_for(
             _release_roundtrip(str(_chrome_socket(home)), agent_id),
@@ -97,7 +99,7 @@ async def release_agent_chrome_pages(agent_id: int, home: Path) -> bool:
 
 # meiva:note
 # Best-effort close of this agent's browser-mcp pages in `home` after termination commits.
-async def release_browser_pages(agent_id: int, *, home: Path) -> None:
+async def release_browser_pages(agent_id: UUID, *, home: Path) -> None:
     try:
         released = await release_agent_chrome_pages(agent_id, home)
         if not released:

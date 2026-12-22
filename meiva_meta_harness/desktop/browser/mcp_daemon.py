@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
+from uuid import UUID
 
 from mcp import ClientSession, types
 
@@ -203,7 +204,7 @@ class ChromeMcpDaemon:
     # meiva:note
     # Forward one call pinned to the agent's page (per-agent affinity).
     async def call_tool_for_agent(
-        self, name: str, args: dict[str, object], agent_id: int, *, remote: bool = False
+        self, name: str, args: dict[str, object], agent_id: UUID, *, remote: bool = False
     ) -> types.CallToolResult:
         if name == RENEW_PAGE_TOOL:
             return await renew_agent_page(self, agent_id, args)
@@ -214,7 +215,7 @@ class ChromeMcpDaemon:
             return await self._remember_call(name, args, page, agent_id)
 
     async def _remember_call(
-        self, name: str, args: dict[str, object], page: int | None, agent_id: int
+        self, name: str, args: dict[str, object], page: int | None, agent_id: UUID
     ) -> types.CallToolResult:
         result, updated = await self._affinity_call(name, args, page, agent_id)
         self.pages.set_agent_page(agent_id, updated)
@@ -223,7 +224,7 @@ class ChromeMcpDaemon:
         return result
 
     async def _remote_affinity_call(
-        self, name: str, args: dict[str, object], page: int | None, agent_id: int
+        self, name: str, args: dict[str, object], page: int | None, agent_id: UUID
     ) -> types.CallToolResult:
         def owns(page_id: int) -> bool:
             record = self.pages.record_for_page(page_id)
@@ -282,7 +283,7 @@ class ChromeMcpDaemon:
     # also filed into the agent's tab group, except in an isolated browser context
     # (extensions cannot see those tabs): that page is recorded, never grouped.
     async def _new_page(
-        self, args: dict[str, object], agent_id: int | None
+        self, args: dict[str, object], agent_id: UUID | None
     ) -> types.CallToolResult:
         group = agent_id is not None and not _in_isolated_context(args)
         if agent_id is not None and not group:
@@ -306,7 +307,7 @@ class ChromeMcpDaemon:
         return result
 
     async def _bootstrap_page(
-        self, name: str, args: dict[str, object], *, agent_id: int | None
+        self, name: str, args: dict[str, object], *, agent_id: UUID | None
     ) -> tuple[types.CallToolResult, int | None]:
         """No tab of our own to act on. navigate_page can bootstrap one; anything else fails
         fast instead of touching another client's tab."""
@@ -320,7 +321,7 @@ class ChromeMcpDaemon:
         name: str,
         args: dict[str, object],
         current_page: int | None,
-        agent_id: int | None = None,
+        agent_id: UUID | None = None,
     ) -> tuple[types.CallToolResult, int | None]:
         page_scoped = name not in _MANAGEMENT_TOOLS
 

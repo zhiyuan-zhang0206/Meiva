@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import time
 from typing import TypedDict
+from uuid import UUID
 
 
 class TurnProgressSnapshot(TypedDict):
@@ -51,9 +52,9 @@ class TurnProgress:
     """
 
     def __init__(self) -> None:
-        self._marks: dict[int, list[float]] = {}
+        self._marks: dict[UUID, list[float]] = {}
 
-    def mark(self, agent_id: int) -> None:
+    def mark(self, agent_id: UUID) -> None:
         """Record that agent ``agent_id``'s turn showed activity right now.
 
         Called from the graph's node lifecycle (every node enter), stream callback (every LLM
@@ -64,7 +65,7 @@ class TurnProgress:
         marks.append(time.monotonic())
         del marks[:-_MARK_HISTORY]
 
-    def snapshot(self, agent_id: int) -> TurnProgressSnapshot | None:
+    def snapshot(self, agent_id: UUID) -> TurnProgressSnapshot | None:
         """Return age plus a copy of the latest three marks, or None if unknown."""
         marks = self._marks.get(agent_id)
         if not marks:
@@ -74,7 +75,7 @@ class TurnProgress:
             "last_marks": list(marks),
         }
 
-    def age_s(self, agent_id: int) -> float | None:
+    def age_s(self, agent_id: UUID) -> float | None:
         """Seconds since the agent's turn last showed activity, or None.
 
         ``None`` means the clock has no entry — no turn has marked progress on this host (or
@@ -84,7 +85,7 @@ class TurnProgress:
         snapshot = self.snapshot(agent_id)
         return None if snapshot is None else snapshot["age_s"]
 
-    def reset(self, agent_id: int) -> None:
+    def reset(self, agent_id: UUID) -> None:
         """Start a fresh progress window for ``agent_id`` (called at turn start).
 
         Without this, a long-idle agent's stale entry would be read as "stalled" the moment its

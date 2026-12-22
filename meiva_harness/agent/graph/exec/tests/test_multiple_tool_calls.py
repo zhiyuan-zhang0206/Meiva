@@ -25,7 +25,7 @@ from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home, resolve_meiva_home
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import ExtensionRegistry, FeatureContributions
-from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import fixture_identity
 from meiva.tests.fixtures.pin_agent import snapshot_clients
 from meiva_harness.agent.execution.protocol import ResultPayload
 from meiva_harness.agent.graph.exec.node import ExecDone, ExecGoto, exec_node_impl
@@ -222,7 +222,7 @@ def _runtime(agent: AgentSlices | None = None) -> Runtime[MeivaContext]:
             meiva_home=resolve_meiva_home(),
             agent=agent or fixture_slices(default_reader=defaults()),
             clients=snapshot_clients(),
-            identity=AgentIdentity(agent_id=7, owns_loop=True),
+            identity=fixture_identity(7),
             catalog=build_model_catalog(home=meiva_home()),
             clock_factory=system_clock,
         )
@@ -234,7 +234,7 @@ def _node_runtime(agent: AgentSlices | None = None) -> Runtime[MeivaContext]:
         context=MeivaContext(
             meiva_home=resolve_meiva_home(),
             agent=agent or fixture_slices(default_reader=defaults()),
-            identity=AgentIdentity(agent_id=7, owns_loop=True),
+            identity=fixture_identity(7),
             catalog=build_model_catalog(home=meiva_home()),
             clock_factory=system_clock,
         )

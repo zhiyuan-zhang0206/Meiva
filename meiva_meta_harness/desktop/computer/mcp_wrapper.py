@@ -26,11 +26,13 @@ import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import UUID
 
 from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
+from base.api_contracts.identity import parse_agent_uuid
 from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_env import (
     AGENT_ID_ENV,
@@ -48,15 +50,12 @@ from meiva_meta_harness.desktop.browser.routing.mcp_socket_bridge import (
 )
 
 
-def _agent_id() -> int | None:
+def _agent_id() -> UUID | None:
     """This process's agent identity (None when running outside an agent)."""
     import os
 
     raw = os.environ.get(AGENT_ID_ENV)
-    try:
-        return int(raw) if raw else None
-    except ValueError:
-        return None
+    return parse_agent_uuid(raw) if raw else None
 
 
 class Link(SocketLink):
@@ -66,14 +65,14 @@ class Link(SocketLink):
         writer: asyncio.StreamWriter,
         *,
         timeout_reader: Callable[[], float],
-        agent_id: int | None,
+        agent_id: UUID | None,
     ) -> None:
         super().__init__(
             reader,
             writer,
             service_label="computer MCP daemon",
             timeout_reader=timeout_reader,
-            extra_fields={"agent_id": agent_id},
+            extra_fields={"agent_id": None if agent_id is None else str(agent_id)},
         )
 
 
@@ -83,7 +82,7 @@ class ReconnectingSocketLink(ReconnectingLink):
         *,
         sock: str,
         timeout_reader: Callable[[], float],
-        agent_id: int | None,
+        agent_id: UUID | None,
         asleep: Callable[[float], Awaitable[None]] = retry_asleep,
     ) -> None:
         super().__init__(

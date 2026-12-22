@@ -14,6 +14,7 @@ import pytest
 
 from base.clock.tests.fakes import system_clock
 from base.paths import meiva_home
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.computer import ax_gap
 from meiva_meta_harness.desktop.computer.ax_gap import Frame, VisualBox
 from meiva_meta_harness.desktop.computer.errors import ComputerUseError
@@ -160,7 +161,13 @@ async def call(
     daemon: ComputerMcpDaemon, tool: str, args: dict[str, Any] | None = None
 ) -> dict[str, Any]:
     resp = await daemon._dispatch(
-        {"id": 1, "method": "call_tool", "tool": tool, "args": args or {}, "agent_id": 7}
+        {
+            "id": 1,
+            "method": "call_tool",
+            "tool": tool,
+            "args": args or {},
+            "agent_id": str(agent_uuid(7)),
+        }
     )
     if resp["ok"] is False:
         raise ComputerUseError(resp["error"])

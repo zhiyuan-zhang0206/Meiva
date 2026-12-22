@@ -16,6 +16,7 @@ import socket
 import threading
 from collections.abc import Mapping
 from contextlib import suppress
+from uuid import UUID
 
 from base.clock import Timers
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -102,7 +103,7 @@ class RemoteMCPClient:
         params: Mapping[str, object],
         *,
         timeout_seconds: float,
-        agent_id: int | None,
+        agent_id: UUID | None,
     ) -> object:
         with self._lock:
             self._req_id += 1
@@ -117,7 +118,7 @@ class RemoteMCPClient:
                         # (and could forward it to any gated server): one
                         # connection = one agent, and the identity rides on
                         # every request so the service can gate per agent.
-                        "agent_id": agent_id,
+                        "agent_id": None if agent_id is None else str(agent_id),
                     },
                     ensure_ascii=False,
                 )
@@ -194,7 +195,7 @@ class RemoteMCPClient:
                     return parsed
 
     def list_tools(
-        self, server: str, *, timeout_seconds: float, agent_id: int | None
+        self, server: str, *, timeout_seconds: float, agent_id: UUID | None
     ) -> list[ToolInfo]:
         result = self._request(
             "list_tools", {"server": server}, timeout_seconds=timeout_seconds, agent_id=agent_id
@@ -210,7 +211,7 @@ class RemoteMCPClient:
         args: Mapping[str, object],
         *,
         timeout_seconds: float,
-        agent_id: int | None,
+        agent_id: UUID | None,
     ) -> dict[str, object]:
         result = self._request(
             "call_tool",

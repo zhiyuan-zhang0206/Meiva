@@ -5,6 +5,7 @@ import asyncio
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Literal, NotRequired, TypedDict
+from uuid import UUID
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
@@ -20,7 +21,7 @@ from base.api_contracts.harness.values import OpenQuestion
 from base.host.env.agent_slices import AgentSlices
 from base.lm.prompt_tags import HARNESS_NOTICE_TAG
 from base.log import logger
-from meiva.support.context import MeivaContext, agent_id_from_config
+from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import ExtensionRegistry, activation
 from meiva_harness.agent.graph.interrupt import (
     ModelInterruptedError,
@@ -121,7 +122,7 @@ def emit_compaction_monitoring(
     messages: list[AnyMessage],
     summary: str,
     *,
-    agent_id: int,
+    agent_id: UUID,
     compact_kind: str,
     compact: CompactState,
 ) -> None:
@@ -155,7 +156,7 @@ async def generate_summary(
     slices: AgentSlices,
     *,
     inputs: TimestampPolicy,
-    agent_id: int,
+    agent_id: UUID,
     catalog: ModelCatalog,
     now: Callable[[], datetime],
 ) -> SummaryText:
@@ -256,7 +257,7 @@ async def summarize_with_retries(
     slices: AgentSlices,
     *,
     inputs: TimestampPolicy,
-    agent_id: int,
+    agent_id: UUID,
     catalog: ModelCatalog,
     now: Callable[[], datetime],
     label: str,
@@ -306,6 +307,7 @@ async def auto_compact_for_llm(
     runtime: Runtime[MeivaContext],
     config: RunnableConfig,
 ) -> dict[str, object] | None:
+    del config
     if _summary_awaits_reply(state.messages):
         return None
     occupancy = _context_occupancy(state.messages)
@@ -332,7 +334,7 @@ async def auto_compact_for_llm(
         event="auto_compact",
         body=f"start: tokens≈{occupancy}, compressing {len(content_msgs)} messages",
     )
-    agent_id = agent_id_from_config(config)
+    agent_id = runtime.context.require_agent_id()
 
     try:
         async with subscribe_interrupt(
@@ -419,7 +421,7 @@ def replace_history(
     ctx: MeivaContext,
     summary: str,
     *,
-    agent_id: int,
+    agent_id: UUID,
     compact_kind: Literal["auto", "compact_summary"],
 ) -> CompactTransition:
     emit_compaction_monitoring(
@@ -432,7 +434,7 @@ def replace_history(
     now = ctx.require_clock().now()
     dump_path = dump_history(
         state.messages,
-        ctx.agent_workspace(agent_id),
+        ctx.agent_workspace(),
         ctx.require_agent().history_dump,
         now=now,
     )

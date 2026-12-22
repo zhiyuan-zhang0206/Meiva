@@ -21,6 +21,7 @@ from base.clock import Clock, ClockConfig, Timers
 from base.host.proc import kill_process_tree
 from base.log.tests.log_records import LogRecords
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.tests.fixtures.pin_agent import exec_context
 from meiva_harness.agent.execution.domain import ExecProcessDomain
 from meiva_harness.agent.execution.protocol import STALE_FILE_AGE_S
@@ -150,11 +151,11 @@ async def test_subprocess_done(tmp_path: Path) -> None:
     result = await run_exec_child(tmp_path, "print('hello from child')")
     assert isinstance(result, ExecDone)
     assert "hello from child" in result.output
-    assert not list((tmp_path / "exec" / str(AGENT_ID)).iterdir())
+    assert not list((tmp_path / "exec" / str(agent_uuid(AGENT_ID))).iterdir())
 
 
 async def test_a_run_prunes_the_stale_results_of_its_own_agent(tmp_path: Path) -> None:
-    agent_dir = tmp_path / "exec" / str(AGENT_ID)
+    agent_dir = tmp_path / "exec" / str(agent_uuid(AGENT_ID))
     agent_dir.mkdir(parents=True)
     stale = agent_dir / "res-left-behind.json"
     stale.write_text("{}", encoding="utf-8")
@@ -316,7 +317,9 @@ async def test_abrupt_root_exit_stops_descendant_before_reader_cleanup(
         assert isinstance(result, ExecCrashed)
         descendant_pid = int(pid_file.read_text(encoding="utf-8"))
         await _assert_tree_gone([descendant_pid])
-        assert not any(thread.name == f"exec-reader-{AGENT_ID}" for thread in threading.enumerate())
+        assert not any(
+            thread.name == f"exec-reader-{agent_uuid(AGENT_ID)}" for thread in threading.enumerate()
+        )
     finally:
         if descendant_pid is None and pid_file.exists():
             descendant_pid = int(pid_file.read_text(encoding="utf-8"))
@@ -355,7 +358,9 @@ async def test_signal_killed_child_is_a_crash_and_the_host_keeps_serving(
         assert "before the fault" in result.output
         descendant_pid = int(pid_file.read_text(encoding="utf-8"))
         await _assert_tree_gone([descendant_pid])
-        assert not any(thread.name == f"exec-reader-{AGENT_ID}" for thread in threading.enumerate())
+        assert not any(
+            thread.name == f"exec-reader-{agent_uuid(AGENT_ID)}" for thread in threading.enumerate()
+        )
 
         after = await run_exec_child(tmp_path, "print('still serving')")
         assert isinstance(after, ExecDone)
@@ -407,7 +412,7 @@ async def test_a_timed_out_child_that_ignores_sigterm_is_reported_with_its_agent
     )
     assert isinstance(result, ExecTimedOut)
     (killed,) = loguru_records.events("exec_subprocess_killed")
-    assert killed["extra"]["agent_id"] == AGENT_ID
+    assert killed["extra"]["agent_id"] == agent_uuid(AGENT_ID)
 
 
 async def test_subprocess_cancel(tmp_path: Path) -> None:
@@ -432,7 +437,9 @@ async def test_natural_exit_reaps_ordinary_descendant_holding_stdout(tmp_path: P
         assert isinstance(result, ExecDone)
         descendant_pid = int(pid_file.read_text(encoding="utf-8"))
         await _assert_tree_gone([descendant_pid])
-        assert not any(thread.name == f"exec-reader-{AGENT_ID}" for thread in threading.enumerate())
+        assert not any(
+            thread.name == f"exec-reader-{agent_uuid(AGENT_ID)}" for thread in threading.enumerate()
+        )
     finally:
         if descendant_pid is not None:
             kill_process_tree(descendant_pid, grace_s=0.0)
@@ -478,8 +485,10 @@ async def test_outer_task_cancel_reaps_child_and_descendant(tmp_path: Path) -> N
             await asyncio.wait_for(task, timeout=15.0)
 
         await _assert_tree_gone(pids)
-        assert not any(thread.name == f"exec-reader-{AGENT_ID}" for thread in threading.enumerate())
-        assert not list((tmp_path / "exec" / str(AGENT_ID)).iterdir())
+        assert not any(
+            thread.name == f"exec-reader-{agent_uuid(AGENT_ID)}" for thread in threading.enumerate()
+        )
+        assert not list((tmp_path / "exec" / str(agent_uuid(AGENT_ID))).iterdir())
     finally:
         if not task.done():
             task.cancel()

@@ -10,7 +10,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 
-from meiva.support.context import MeivaContext, agent_id_from_config
+from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import GraphHook
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.graph._shared import require_meiva_harness
@@ -38,7 +38,7 @@ def hook_node(
         async with node_lifecycle(
             hook_name,
             messages=state.messages,
-            agent_id=agent_id_from_config(config),
+            agent_id=runtime.context.require_agent_id(),
             turn_progress=runtime.context.turn_progress,
             meiva_harness_turn=runtime.context.meiva_harness_turn,
             context_version=state.compact.version,

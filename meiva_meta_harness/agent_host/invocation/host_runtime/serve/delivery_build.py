@@ -61,7 +61,7 @@ def _profile(
             return None
         return RecordProfile(
             "meiva",
-            meiva_thread_id=str(config.thread_id),
+            meiva_thread_id=config.thread_id,
             fallback_model=config.model,
         )
     profile = harness.settings.get(agent)
@@ -87,6 +87,7 @@ def host_delivery(
     sdk: HostSDKServer | None,
     watch: ConversationStreams,
     usage: HostUsageServices,
+    alias_for: Callable[[UUID], int | None],
 ) -> tuple[DeliveryService, dict[UUID, Harness], QuiesceGate, Callable[[UUID], Awaitable[None]]]:
     del home
     configured_meiva = {agent for agent in active if is_built_in(harness.active_harness(agent))}
@@ -106,6 +107,7 @@ def host_delivery(
         questions=lambda agent: HostQuestions(writes, process.clock.now).read(agent),
         label_for=meiva_label,
         sdk=sdk if process.config.enable_sdk else None,
+        alias_for=alias_for,
     )
     loop = asyncio.get_running_loop()
     quiesce = QuiesceGate(process.clock.now)

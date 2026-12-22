@@ -20,7 +20,6 @@ from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.user_delivery import parse_set_steps
 from base.api_contracts.host.host_capability_wire import (
-    BornAncestor,
     CreateSchedule,
     SearchMemory,
 )
@@ -182,7 +181,9 @@ async def test_the_client_searches_memory_and_reads_its_birth_chain(tmp_path: Pa
         chain = await asyncio.to_thread(client.born_chain)
     assert [hit.path for hit in hits] == ["ci.md"]
     assert "how the CI gate runs" in hits[0].chunk
-    assert chain[0] == BornAncestor(agent_id=406, label="lead", host="mini", depth=1)
+    lead = chain.ancestors[0]
+    assert (lead.alias, lead.label, lead.host, lead.depth) == (406, "lead", "mini", 1)
+    assert set(chain.workspaces) == {lead.uuid}
 
 
 async def test_the_socket_lists_and_reads_the_callers_schedules(tmp_path: Path) -> None:

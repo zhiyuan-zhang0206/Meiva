@@ -67,7 +67,6 @@ __all__ = [
     "HostedContext",
     "MeivaContext",
     "MeivaHarnessHostPrompt",
-    "agent_id_from_config",
 ]
 
 # The handle types are annotations only: the exec child builds this same type from its request
@@ -81,27 +80,12 @@ if TYPE_CHECKING:
         HumanMessage,
         ToolMessage,
     )
-    from langchain_core.runnables import RunnableConfig
 
     from base.api_contracts.harness.values import OpenQuestion
     from base.api_contracts.host.host_capability_wire import BornAncestor
     from base.host.env.agent_slices import AgentSlices
     from base.packages.composer_commands import CommandCatalog
     from meiva.support.context.extensions import ExtensionRegistry
-
-
-def agent_id_from_config(
-    config: RunnableConfig,
-) -> int:  # returns agent_id (LangGraph config key name must be agent_id)
-    """Read agent_id (required) from RunnableConfig (LangGraph checkpointer standard).
-
-    LangGraph's `RunnableConfig` is `TypedDict(total=False)` — all fields are
-    NotRequired, pyright does not allow direct `config["configurable"]["thread_id"]`
-    indexing. This helper centralizes type: ignore + int conversion + fail-fast:
-    missing 'configurable' or missing 'agent_id' raises KeyError immediately,
-    no fallback.
-    """
-    return int(config["configurable"]["thread_id"])  # type: ignore[typeddict-item]  # LangGraph mandates key name, value = agent_id
 
 
 # meiva:note
@@ -125,20 +109,14 @@ def _printed_value(value: object) -> str:
 
 @dataclass(frozen=True, slots=True)
 class MeivaHarnessHostPrompt:
-    workspace: Path
     label: str | None
     open_questions: Callable[[], Awaitable[Sequence[OpenQuestion]]]
     inbound_notes: tuple[HumanMessage, ...] = ()
-    agent_uuid: UUID | None = None
-
-    def __post_init__(self) -> None:
-        if not self.workspace.is_absolute():
-            raise ValueError("Meiva Harness host prompt requires an absolute workspace")
+    alias: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class HostedContext:
-    workspace: Path
     local_host: str
     shared_memory: Path
     ancestors: Callable[[], tuple[tuple[BornAncestor, Path | None], ...]]
@@ -321,17 +299,19 @@ class MeivaContext:
             raise RuntimeError("Meiva Harness host standing context requires an inbox")
         return True
 
-    def agent_workspace(self, agent_id: int) -> Path:
-        prompt = self.meiva_harness_host_prompt
-        if prompt is not None:
-            if self.require_identity().agent_id != agent_id:
-                raise ValueError("Meiva Harness host workspace belongs to a different agent")
-            return prompt.workspace
-        if self.hosted_context is not None and self.require_identity().agent_id == agent_id:
-            return self.hosted_context.workspace
-        from base.paths import workspace_dir
+    def require_agent_id(self) -> UUID:
+        """The UUID of the agent this run acts as."""
+        agent_id = self.require_identity().agent_id
+        if agent_id is None:
+            raise RuntimeError("this MeivaContext acts as no agent")
+        return agent_id
 
-        return workspace_dir(agent_id, home=self.require_meiva_home())
+    def agent_workspace(self) -> Path:
+        """The workspace the host registered for this run's agent."""
+        workspace = self.require_identity().workspace
+        if workspace is None:
+            raise RuntimeError("this MeivaContext carries no registered agent workspace")
+        return workspace
 
     hosted_resources: HostedTurnResources | None = None
     """The actual turn's domains and late completions, shared by copied contexts."""
@@ -374,7 +354,10 @@ class MeivaContext:
         identity = self.require_identity()
         return ContextDescription(
             identity=IdentityDescription(
-                agent_id=identity.agent_id, owns_loop=identity.owns_loop, actor=identity.actor
+                agent_id=identity.agent_id,
+                owns_loop=identity.owns_loop,
+                actor=identity.actor,
+                workspace=identity.workspace,
             )
         ).model_dump(mode="json")
 

@@ -58,11 +58,11 @@ def test_path_is_path_object() -> None:
 
 
 def test_personal_path_is_the_memory_folder_of_the_agent_workspace() -> None:
-    from base.paths import workspace_dir
+    from meiva.support.context.tests.agents import fixture_workspace
     from meiva.tests.fixtures.pin_agent import pin_agent
 
     pin_agent(17)
-    assert workspace_dir(17, home=meiva_home()) / "memory" == meiva.memory.PERSONAL_PATH
+    assert fixture_workspace(17) / "memory" == meiva.memory.PERSONAL_PATH
     assert isinstance(meiva.memory.PERSONAL_PATH, Path)
     assert "PERSONAL_PATH" in meiva.memory.__all_for_meiva__
 

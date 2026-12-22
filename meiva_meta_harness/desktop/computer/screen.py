@@ -10,6 +10,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol, TypedDict
+from uuid import UUID
 
 from base.host.boundary.fields import optional_float_field
 from base.host.boundary.json_values import is_object_dict
@@ -342,11 +343,11 @@ def snapshot_stamp(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y%m%dT%H%M%S%f")
 
 
-def snapshot_path(agent_id: int | None, *, stamp: str, home: Path) -> Path:
+def snapshot_path(agent_id: UUID | None, *, stamp: str, home: Path) -> Path:
     """A fresh capture path under $MEIVA_HOME/logs/computer/snapshots/."""
     directory = logs_dir(home=home) / "computer" / "snapshots"
     directory.mkdir(parents=True, exist_ok=True)
-    return directory / f"agent-{agent_id or 0}-{stamp}.png"
+    return directory / f"agent-{agent_id or 'none'}-{stamp}.png"
 
 
 def _actual_capture_path(captured: object, requested: Path) -> Path:
@@ -358,7 +359,7 @@ def _actual_capture_path(captured: object, requested: Path) -> Path:
 
 
 def capture_screen(
-    helper: ScreenHelper, agent_id: int, *, stamp: str, home: Path
+    helper: ScreenHelper, agent_id: UUID | None, *, stamp: str, home: Path
 ) -> tuple[Path, ScreenSize, float, tuple[int, int]]:
     """One full-screen capture: (image path, helper screen report, measured
     scale, physical pixel size).

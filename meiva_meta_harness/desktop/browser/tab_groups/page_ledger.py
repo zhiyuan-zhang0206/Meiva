@@ -9,7 +9,7 @@
 # -- live in ``page_lifecycle``; this module only decides.
 #
 # The record is the one basis for closing a page, and it is written when the stack
-# CREATES the page (an isolated-context page too). The ``Meiva #<id>`` tab group is
+# CREATES the page (an isolated-context page too). The ``Meiva #<uuid>`` tab group is
 # only the check that the user has not taken the page: a record is ``grouped`` once
 # Chrome has shown the page in its owner's group, and from then on a page that is
 # no longer in that group was taken by the user -- its record is dropped and the
@@ -35,6 +35,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from uuid import UUID
 
 # meiva:note
 # Hard cap on one renewal grant (24 hours).
@@ -47,13 +48,13 @@ LEDGER_VERSION = 1
 # Chrome's tabs as the ledger needs them, read fresh and never remembered.
 #
 # ``pages``: every open page target with its URL. ``agent_groups``: the agent
-# each page target belongs to by its tab group's title (``Meiva #<id>``); a
+# each page target belongs to by its tab group's title (``Meiva #<uuid>``); a
 # target missing from it is in no agent group. ``other_groups``: page targets in
 # a tab group whose title is not an agent's (the user's own groups).
 @dataclass(frozen=True)
 class TabState:
     pages: Mapping[str, str]
-    agent_groups: Mapping[str, int]
+    agent_groups: Mapping[str, UUID]
     other_groups: frozenset[str] = frozenset()
 
 
@@ -62,7 +63,7 @@ class TabState:
 # shown it in the owner's group (``grouped``) and the URL last seen.
 @dataclass(frozen=True)
 class PageRecord:
-    owner: int
+    owner: UUID
     expires_at: float
     grouped: bool
     url: str = ""
@@ -73,7 +74,7 @@ class PageRecord:
 @dataclass(frozen=True)
 class ExpiredPage:
     target_id: str
-    owner: int
+    owner: UUID
     url: str
     grouped: bool
 
@@ -172,7 +173,7 @@ def may_close(record: PageRecord, target_id: str, tabs: TabState) -> bool:
 # meiva:note
 # Every page ``agent_id`` created that Chrome still has.
 def agent_pages(
-    records: Mapping[str, PageRecord], tabs: TabState, agent_id: int
+    records: Mapping[str, PageRecord], tabs: TabState, agent_id: UUID
 ) -> list[ExpiredPage]:
     return [
         ExpiredPage(t, agent_id, r.url, r.grouped)
@@ -187,7 +188,7 @@ def agent_pages(
 # How a page number of a fresh chrome-devtools-mcp process is tied back to a
 # target: only an unambiguous match counts.
 def target_of_url(
-    records: Mapping[str, PageRecord], tabs: TabState, agent_id: int, url: str
+    records: Mapping[str, PageRecord], tabs: TabState, agent_id: UUID, url: str
 ) -> str | None:
     matches = [t for t, r in records.items() if r.owner == agent_id and tabs.pages.get(t) == url]
     return matches[0] if len(matches) == 1 else None

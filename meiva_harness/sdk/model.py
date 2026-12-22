@@ -22,7 +22,7 @@ _REASON_CHARS = 1_000
 def describe_models(request: ModelsRequest) -> ModelCatalogView:
     catalog = build_model_catalog(home=request.meiva_home)
     return ModelCatalogView(
-        version=2,
+        version=3,
         type="model_catalog",
         models=dict(catalog.models),
         vision_prefixes=dict(catalog.vision_prefixes),
@@ -79,12 +79,12 @@ def run_model(request: SDKModelRequest, clock: Clock, rng: random.Random) -> SDK
             )
     except (UnderstandError, FetchError, OSError) as error:
         return SDKModelResult(
-            version=2,
+            version=3,
             type="sdk_model_result",
             answers=(),
             error=_outgoing_reason(str(error), request.credentials),
         )
-    return SDKModelResult(version=2, type="sdk_model_result", answers=tuple(answers), error=None)
+    return SDKModelResult(version=3, type="sdk_model_result", answers=tuple(answers), error=None)
 
 
 # meiva:note

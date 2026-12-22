@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from uuid import UUID
 
 import pytest
 
@@ -275,7 +276,7 @@ async def test_each_call_writes_one_priced_usage_row_with_no_output_tokens(
         usage_kind="injection_check",
         now=_now,
         source="web.fetch",
-        for_agent_id=7,
+        for_agent_id=UUID(int=7),
     )
 
     [usage_row] = loguru_records.extras(event="llm_usage")
@@ -286,7 +287,7 @@ async def test_each_call_writes_one_priced_usage_row_with_no_output_tokens(
     assert not any("cached=" in message for message in loguru_records.messages())
     assert usage_row["usage_kind"] == "injection_check"
     assert usage_row["source"] == "web.fetch"
-    assert usage_row["agent_id"] == 7
+    assert usage_row["agent_id"] == UUID(int=7)
     assert usage_row["cost_usd"] == pytest.approx(2.0)
     assert "unpriced" not in usage_row
 

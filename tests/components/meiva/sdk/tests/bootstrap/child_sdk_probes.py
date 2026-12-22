@@ -23,7 +23,7 @@ def plain_import_sdk_events(target: str) -> None:
     with capturing_events() as events:
         assert meiva.files.read(target) == "hello"
         rows = [
-            {"agent_id": event.agent_id, "attributes": event.attributes}
+            {"agent_id": str(event.agent_id), "attributes": event.attributes}
             for event in events.named("sdk_call")
         ]
     print(json.dumps(rows))
@@ -77,17 +77,18 @@ def launched_identity() -> None:
     from meiva.sdk_surface import agent_identity
     from meiva.support.context import MeivaContext
     from meiva.support.context.identity import AgentIdentity
+    from meiva.support.context.tests.agents import agent_uuid
 
     ambient_id = agent_identity.agent_id()
     context = getattr(meiva, "context", None)
     identity = None if context is None else context.identity
-    turn = MeivaContext(identity=AgentIdentity(5, True))
+    turn = MeivaContext(identity=AgentIdentity(agent_uuid(5), True))
     outcome: dict[str, object] = {
-        "agent_id": ambient_id,
+        "agent_id": None if ambient_id is None else str(ambient_id),
         "owns_loop": None if identity is None else identity.owns_loop,
         "launched_child": agent_identity.is_launched_child(),
         "actor": agent_identity.require_actor() if ambient_id is not None else None,
-        "turn_agent_id": agent_identity.require_agent_id(turn),
+        "turn_agent_id": str(agent_identity.require_agent_id(turn)),
     }
     try:
         agent_identity.assert_self_action("restart")
@@ -104,7 +105,7 @@ def launched_context_stays_cold() -> None:
 
     from meiva import boot
 
-    context = boot.launched_context(env={"MEIVA_AGENT_ID": "7"})
+    context = boot.launched_context(env={"MEIVA_AGENT_ID": "01900000-0000-7000-8000-000000000007"})
     assert context is not None
     heavy = ("psycopg", "pydantic_settings", "redis")
     print(
@@ -151,10 +152,11 @@ def external_profile_actor() -> None:
     from meiva.sdk_surface import agent_identity, process_context
     from meiva.support.context import MeivaContext
     from meiva.support.context.identity import AgentIdentity
+    from meiva.support.context.tests.agents import agent_uuid
 
     process_context.bind_context(
         MeivaContext(
-            identity=AgentIdentity(405, True),
+            identity=AgentIdentity(agent_uuid(405), True),
             meiva_home=resolve_meiva_home(),
             environ=os.environ,
         )
@@ -165,7 +167,7 @@ def external_profile_actor() -> None:
             {
                 "local": agent_identity.require_actor(),
                 "explicit": agent_identity.require_actor(
-                    MeivaContext(identity=AgentIdentity(406, True))
+                    MeivaContext(identity=AgentIdentity(agent_uuid(406), True))
                 ),
             }
         )

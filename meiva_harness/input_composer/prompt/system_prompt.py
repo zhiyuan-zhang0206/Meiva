@@ -4,6 +4,7 @@ import hashlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import UUID
 
 from base.agents.prompt.capabilities import capabilities_section, capability_index_is_empty
 from base.agents.prompt.profile import INPUT_PROFILES, UserToneVariant
@@ -257,7 +258,7 @@ def invest_in_the_future_section(inputs: SectionInputs) -> str:
     return INVEST_IN_THE_FUTURE_SECTION
 
 
-def agent_workspace_pointer(slices: AgentSlices, *, agent_id: int | None) -> str:
+def agent_workspace_pointer(slices: AgentSlices, *, agent_id: UUID | None) -> str:
 
     if agent_id is None or not slices.read("agent", "workspace_in_system_prompt"):
         return ""
@@ -355,7 +356,7 @@ def _assemble_sections(
     inputs: SectionInputs,
     extensions: ExtensionRegistry,
     *,
-    agent_id: int | None,
+    agent_id: UUID | None,
     excluded: frozenset[str],
 ) -> list[str]:
     ranked: list[tuple[int, str]] = []
@@ -418,7 +419,7 @@ def build_system_prompt(
     extensions: ExtensionRegistry,
     slices: AgentSlices,
     *,
-    agent_id: int | None,
+    agent_id: UUID | None,
     catalog: ModelCatalog,
     home: Path,
     environ: Mapping[str, str],

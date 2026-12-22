@@ -11,7 +11,7 @@
 # ``meivaGroup(targetId, title)`` function its service worker exposes.
 #
 # The invariant is stated once, here: an agent's pages sit in at most one open
-# tab group across the entire browser, titled ``Meiva #<id>``. Every entry point
+# tab group across the entire browser, titled ``Meiva #<uuid>``. Every entry point
 # CONVERGES rather than assumes: it re-reads Chrome's open groups by title across
 # all windows, keeps one deterministic group (most tabs, ties to lowest group id),
 # and moves any duplicate groups' tabs into it while keeping the keeper anchored
@@ -60,7 +60,7 @@
 #   group ids.
 # - **A closed group is saved, not deleted, and saving is what makes residue.**
 #   Chrome keeps a group whose last tab closes as a SAVED group on the bookmarks
-#   bar (measured on Chrome 155: the chip reads "Meiva #<id> group - Closed").
+#   bar (measured on Chrome 155: the chip reads "Meiva #<uuid> group - Closed").
 #   ``chrome.tabGroups.query`` returns only open groups, and the extension API has
 #   neither a saved-group view nor a delete. The daemon therefore ungroups an
 #   agent's last tab **before** closing it (``release_target`` / ``close_target``
@@ -92,11 +92,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NotRequired, TypedDict
 from urllib.parse import quote
+from uuid import UUID
 
 import websockets
 from pydantic import TypeAdapter
 from websockets.asyncio.client import ClientConnection
 
+from base.api_contracts.identity import InvalidAgentIdentityError, parse_agent_uuid
 from base.clock import Timers
 from base.host.atomic_io import write_bytes_atomic
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -157,25 +159,26 @@ _CLOSE_POLL_S = 0.1
 
 
 # meiva:note
-# The tab group title of an agent: `Meiva #<id>`. The title is the group's
-# identity (the worker finds a group by title), so it names the agent by id --
-# labels can repeat, ids cannot. Chrome assigns the color.
-def group_title(agent_id: int) -> str:
+# The tab group title of an agent: `Meiva #<uuid>`. The title is the group's
+# identity (the worker finds a group by title), so it names the agent by UUID --
+# labels can repeat, UUIDs cannot. Chrome assigns the color.
+def group_title(agent_id: UUID) -> str:
     return f"Meiva #{agent_id}"
 
 
 # meiva:note
-# The agent id a `Meiva #<id>` group title names, else None. Require a canonical id so an
+# The agent UUID a `Meiva #<uuid>` group title names, else None. Require the canonical form so an
 # unrelated title never becomes proof of ownership.
-def agent_id_of_title(title: object) -> int | None:
+def agent_id_of_title(title: object) -> UUID | None:
     prefix = "Meiva #"
     if not isinstance(title, str) or not title.startswith(prefix):
         return None
-    digits = title[len(prefix) :]
-    if not (digits.isascii() and digits.isdigit()):
+    text = title[len(prefix) :]
+    try:
+        agent_id = parse_agent_uuid(text)
+    except InvalidAgentIdentityError:
         return None
-    agent_id = int(digits)
-    return agent_id if str(agent_id) == digits else None
+    return agent_id if str(agent_id) == text else None
 
 
 # meiva:note
@@ -549,7 +552,7 @@ class AgentTabGroups:
     # meiva:link meiva_meta_harness/desktop/browser/docs/tab-groups.md
     async def group_new_page(
         self,
-        agent_id: int,
+        agent_id: UUID,
         before: frozenset[str] | None,
         *,
         on_grouped: Callable[[str], None] | None = None,
@@ -569,7 +572,7 @@ class AgentTabGroups:
     # `snapshot()`), or None -- with a WARNING -- when it cannot be told from a
     # tab someone else opened meanwhile. It does not group: the page ledger uses it
     # for a page that is not grouped too (an isolated browser context).
-    async def new_target(self, agent_id: int, before: frozenset[str] | None) -> str | None:
+    async def new_target(self, agent_id: UUID, before: frozenset[str] | None) -> str | None:
         if before is None:
             return None
         try:
@@ -592,7 +595,7 @@ class AgentTabGroups:
     # extension API, so the group must be gone *before* the tab is. Called with
     # the CDP target of a page the upstream is about to close; the extension
     # decides whether there is anything to do (`meivaUngroupLast`: the tab is the
-    # only member of an agent's `Meiva #<id>` group). Runs inline under the daemon's
+    # only member of an agent's `Meiva #<uuid>` group). Runs inline under the daemon's
     # lock, waits for the page's in-flight grouping first, is bounded by
     # `UNGROUP_TIMEOUT_S` (including waiting on `ExtensionWorker`'s lock and waking
     # an idled-out worker), and reports a failure as a WARNING: a page that must
@@ -638,7 +641,7 @@ class AgentTabGroups:
         pages = await asyncio.wait_for(_page_targets(self._cdp_port), self._listing_timeout_s)
         raw = await self._worker.evaluate("meivaGroupedTargets()", timeout_s=self._group_timeout_s)
         grouped = _GROUPED_TABS.validate_python(raw)
-        agent_groups: dict[str, int] = {}
+        agent_groups: dict[str, UUID] = {}
         other_groups: set[str] = set()
         for tab in grouped:
             if tab["targetId"] not in pages:
@@ -711,7 +714,7 @@ class AgentTabGroups:
             task.exception()
 
     async def _file(
-        self, agent_id: int, target_id: str, on_grouped: Callable[[str], None] | None = None
+        self, agent_id: UUID, target_id: str, on_grouped: Callable[[str], None] | None = None
     ) -> None:
         title = group_title(agent_id)
         try:
@@ -728,7 +731,7 @@ class AgentTabGroups:
             on_grouped(target_id)
 
     @staticmethod
-    def _warn(agent_id: int, error: Exception) -> None:
+    def _warn(agent_id: UUID, error: Exception) -> None:
         logger.opt(exception=not isinstance(error, _NoUniqueNewPageError)).warning(
             "[browser-mcp] could not file agent {}'s new page into tab group {!r} "
             "({}: {}); the page is still open and usable",

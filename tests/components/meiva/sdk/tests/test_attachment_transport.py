@@ -242,26 +242,25 @@ def test_register_gates_on_the_model_its_settings_configure(
 
 
 # meiva:note
-# `meiva.self.attach` resolves a relative path under the workspace of the bound context's Meiva
-# home. The context here names a home that differs from the environment's, so a base read from
-# the environment would look for the file under `unit_home` and not find it.
-def test_attach_resolves_a_relative_path_under_the_workspace_of_the_contexts_home(
+# `meiva.self.attach` resolves a relative path under the workspace the bound identity carries. The
+# context's Meiva home differs from it, so a path built from a home would not find the file.
+def test_attach_resolves_a_relative_path_under_the_identitys_workspace(
     tmp_path: Path,
     model_catalog: ModelCatalog,
     exec_turn: dict[str, Any],
     unit_home: Path,
 ) -> None:
     from meiva.self import attach
+    from meiva.support.context.tests.agents import fixture_workspace
     from meiva.tests.fixtures.pin_agent import pin_agent
 
     _pin_exec_model(_MEDIA_MODEL)
     authority = SettingValues()
     context_home = tmp_path / "context-home"
     user_home = tmp_path / "user-home"
-    image = context_home / "workspaces" / "7" / "result.png"
-    image.parent.mkdir(parents=True)
-    image.write_bytes(b"png")
     pin_agent(7)
+    image = fixture_workspace(7) / "result.png"
+    image.write_bytes(b"png")
     bound = process_context.current_context()
     process_context.unbind_context()
     process_context.bind_context(

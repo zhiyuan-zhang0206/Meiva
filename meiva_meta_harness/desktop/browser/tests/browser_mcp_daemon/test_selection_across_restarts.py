@@ -12,6 +12,7 @@ import asyncio
 
 import pytest
 
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser import page_lifecycle
 from meiva_meta_harness.desktop.browser.tab_groups.page_store import (
     FileSelectionStore,
@@ -25,7 +26,7 @@ from meiva_meta_harness.desktop.browser.tests.browser_mcp_daemon.test_page_ledge
 )
 from meiva_meta_harness.desktop.browser.tests.test_browser_mcp_daemon import FakeUpstream, text_of
 
-AGENT = 7
+AGENT = agent_uuid(7)
 
 
 def _selected_url(up: FakeUpstream) -> str | None:
@@ -122,13 +123,13 @@ async def test_closing_the_selected_page_forgets_the_selection() -> None:
 async def test_each_agent_is_restored_to_its_own_page() -> None:
     rig = Rig()
     d1, _ = rig.start()
-    await open_page(d1, 7, "https://seven.example/")
-    await open_page(d1, 8, "https://eight.example/")
+    await open_page(d1, agent_uuid(7), "https://seven.example/")
+    await open_page(d1, agent_uuid(8), "https://eight.example/")
 
     d2, up2 = rig.start()
-    await d2.call_tool_for_agent("take_snapshot", {}, 8)
+    await d2.call_tool_for_agent("take_snapshot", {}, agent_uuid(8))
     assert _selected_url(up2) == "https://eight.example/"
-    await d2.call_tool_for_agent("take_snapshot", {}, 7)
+    await d2.call_tool_for_agent("take_snapshot", {}, agent_uuid(7))
     assert _selected_url(up2) == "https://seven.example/"
 
 
@@ -164,7 +165,7 @@ async def test_an_unreadable_chrome_loses_the_restore_but_not_the_call() -> None
 
 
 def test_the_selection_file_round_trips(tmp_path: object) -> None:
-    selected = {7: "ABC", 12: "DEF"}
+    selected = {agent_uuid(7): "ABC", agent_uuid(12): "DEF"}
     assert parse_selection(dump_selection(selected)) == selected
 
 
@@ -175,14 +176,14 @@ def test_a_file_store_survives_a_restart_and_reads_unreadable_files_as_empty(
 
     path = Path(str(tmp_path)) / "run" / "browser-selected-pages.json"
     assert FileSelectionStore(path).load() == {}
-    FileSelectionStore(path).save({7: "ABC"})
-    assert FileSelectionStore(path).load() == {7: "ABC"}
+    FileSelectionStore(path).save({agent_uuid(7): "ABC"})
+    assert FileSelectionStore(path).load() == {agent_uuid(7): "ABC"}
     for broken in (
         "not json",
         '{"version": 2, "selected": {}}',
         '{"version": 1, "selected": []}',
         '{"version": 1, "selected": {"x": "T"}}',
-        '{"version": 1, "selected": {"7": 3}}',
+        '{"version": 1, "selected": {"01900000-0000-7000-8000-000000000007": 3}}',
     ):
         path.write_text(broken, encoding="utf-8")
         assert FileSelectionStore(path).load() == {}

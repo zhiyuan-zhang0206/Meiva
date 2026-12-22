@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from uuid import UUID
+
 import pytest
 
 from meiva_harness.agent.graph.llm._backoff import (
@@ -15,9 +17,9 @@ from meiva_harness.agent.graph.llm._backoff import (
 )
 
 # meiva:note
-# agent_id % 1000 == 0: the transient schedule starts unshifted.
+# agent_id.int % 1000 == 0: the transient schedule starts unshifted.
 _POLICY = RetryPolicy(
-    agent_id=1000,
+    agent_id=UUID(int=1000),
     max_attempts=6,
     max_total_seconds=420.0,
     initial_interval_seconds=30.0,
@@ -35,7 +37,7 @@ def test_transient_waits_double_from_the_initial_interval() -> None:
 
 def test_a_wait_never_exceeds_the_maximum_interval() -> None:
     assert _wait(5) == 480.0
-    capped = RetryPolicy(1000, 6, 420.0, 30.0, 100.0)
+    capped = RetryPolicy(UUID(int=1000), 6, 420.0, 30.0, 100.0)
     assert [
         backoff_wait(f, capped, remaining_seconds=None, jitter_seconds=0.0) for f in (3, 4, 5)
     ] == [
@@ -78,24 +80,24 @@ def test_the_last_wait_is_clipped_to_the_remaining_budget() -> None:
 
 
 def test_the_phase_offset_is_stable_per_agent_and_differs_between_agents() -> None:
-    assert retry_phase_jitter(11) == retry_phase_jitter(11)
-    assert retry_phase_jitter(11) != retry_phase_jitter(22)
-    for agent_id in (1, 7, 999, 1000, 123456):
+    assert retry_phase_jitter(UUID(int=11)) == retry_phase_jitter(UUID(int=11))
+    assert retry_phase_jitter(UUID(int=11)) != retry_phase_jitter(UUID(int=22))
+    for agent_id in (UUID(int=number) for number in (1, 7, 999, 1000, 123456)):
         assert 0.0 <= retry_phase_jitter(agent_id) < RETRY_JITTER_SPAN_S
 
 
 def test_the_phase_offsets_of_two_named_agents() -> None:
-    first, second = retry_phase_jitter(1234), retry_phase_jitter(5678)
+    first, second = retry_phase_jitter(UUID(int=1234)), retry_phase_jitter(UUID(int=5678))
     assert first == RETRY_JITTER_SPAN_S * 234 / 1000 and second == RETRY_JITTER_SPAN_S * 678 / 1000
-    assert retry_phase_jitter(1000) == 0.0
+    assert retry_phase_jitter(UUID(int=1000)) == 0.0
 
 
 def test_the_transient_schedule_starts_at_the_agents_phase() -> None:
-    for agent_id in (11, 22):
+    for agent_id in (UUID(int=11), UUID(int=22)):
         policy = RetryPolicy(agent_id, 6, 420.0, 30.0, 480.0)
         first = backoff_wait(1, policy, remaining_seconds=None, jitter_seconds=0.0)
         assert first == 30.0 + retry_phase_jitter(agent_id)
-    assert retry_phase_jitter(11) != retry_phase_jitter(22)
+    assert retry_phase_jitter(UUID(int=11)) != retry_phase_jitter(UUID(int=22))
 
 
 def test_the_elapsed_time_counts_from_the_first_try_and_never_runs_backwards() -> None:

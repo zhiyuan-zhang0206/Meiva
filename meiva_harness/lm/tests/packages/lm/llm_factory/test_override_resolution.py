@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from base.host.env.tests.configuration import model_overrides
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.factory import build_chat_model, resolve_override
 from meiva_harness.lm.tests.packages.lm.llm_factory.factory_support import (
@@ -61,9 +62,11 @@ class TestResolveOverride:
             return FakeLLM()
 
         mod.__dict__["build"] = build
-        result = resolve_override("tests._llm_override_ok:build", "claude-opus-4-7", agent_id=7)
+        result = resolve_override(
+            "tests._llm_override_ok:build", "claude-opus-4-7", agent_id=agent_uuid(7)
+        )
         assert isinstance(result, FakeLLM)
-        assert captured_model == [("claude-opus-4-7", 7)]
+        assert captured_model == [("claude-opus-4-7", agent_uuid(7))]
 
     def test_build_chat_model_respects_override_env(
         self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
@@ -80,7 +83,7 @@ class TestResolveOverride:
 
         llm = build_chat_model(
             "claude-opus-4-7",
-            agent_id=8,
+            agent_id=agent_uuid(8),
             catalog=model_catalog,
             keys=inert_keys(model_catalog),
             llm_override="tests._llm_override_e2e:build",
@@ -96,7 +99,7 @@ class TestResolveOverride:
         )
         assert isinstance(bound, FakeLLM)
         assert binding is None
-        assert owners == [8, None]
+        assert owners == [agent_uuid(8), None]
 
     def test_build_chat_model_override_failure_propagates(
         self, *, model_catalog: ModelCatalog

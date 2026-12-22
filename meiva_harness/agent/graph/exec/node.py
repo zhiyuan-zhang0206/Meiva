@@ -52,7 +52,7 @@ from dataclasses import dataclass, fields, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from langchain_core.messages import AIMessage, AnyMessage, BaseMessage, ToolCall, ToolMessage
 from langchain_core.runnables import RunnableConfig
@@ -65,7 +65,7 @@ from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_slices import AgentSlices, child_settings
 from base.log import logger
 from base.native_process.runtime_incarnation import MEIVA_HARNESS_CHECKPOINT_CHANNEL
-from meiva.support.context import MeivaContext, agent_id_from_config
+from meiva.support.context import MeivaContext
 from meiva.support.turn_resources import MeivaHarnessTurn
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.execution.agent_traceback import format_full_traceback
@@ -128,7 +128,7 @@ async def exec_node(
     async with node_lifecycle(
         "exec",
         messages=state.messages,
-        agent_id=agent_id_from_config(config),
+        agent_id=runtime.context.require_agent_id(),
         turn_progress=runtime.context.turn_progress,
         meiva_harness_turn=runtime.context.meiva_harness_turn,
         context_version=state.compact.version,
@@ -146,7 +146,7 @@ async def exec_node(
 # exit timeout.)
 async def _exec_with_node_shield(
     coro: Awaitable[tuple[ExecResult, ResultPayload | None]],
-    agent_id: int,
+    agent_id: UUID,
     *,
     timeout_seconds: float,
 ) -> tuple[ExecResult, ResultPayload | None]:
@@ -226,7 +226,7 @@ def _plugin_messages(value: object) -> list[BaseMessage] | None:
 # `invalid` says a declaration was made and rejected (an absent field says none was made),
 # and the rejected text goes out as `turn_end_declaration_rejected`, so a high invalid rate
 # reads as an enum that does not fit what agents want to say, not as noise to be deleted.
-def _refuse_unusable_turn_end(state_update: dict[str, object], *, agent_id: int) -> None:
+def _refuse_unusable_turn_end(state_update: dict[str, object], *, agent_id: UUID) -> None:
     if state_update.get("ended_with") is None:
         return
     reason = state_update.get("ended_with_reason")
@@ -260,7 +260,7 @@ def _refuse_unusable_turn_end(state_update: dict[str, object], *, agent_id: int)
 async def run_agent_code(
     state: _state.AgentState,
     ctx: MeivaContext,
-    agent_id: int,
+    agent_id: UUID,
     code: str,
     *,
     process: ExecProcess,
@@ -320,7 +320,7 @@ async def _remember_self_stop(turn: MeivaHarnessTurn) -> None:
         turn.settle_stop(request, effective=True)
 
 
-def _emit_exec_boot_failed(agent_id: int, crash: CrashFacts) -> None:
+def _emit_exec_boot_failed(agent_id: UUID, crash: CrashFacts) -> None:
     """The `exec_child_boot_failed` signal: the child died before the agent's code ran."""
     logger.warning(
         "[exec-boot-failed] exec child crashed before running code: {exc_type}: {exc_msg}",
@@ -332,7 +332,7 @@ def _emit_exec_boot_failed(agent_id: int, crash: CrashFacts) -> None:
 
 
 def _log_crash(
-    plan: DispatchPlan, crash: CrashFacts, envelope: ExecEnvelope, agent_id: int
+    plan: DispatchPlan, crash: CrashFacts, envelope: ExecEnvelope, agent_id: UUID
 ) -> None:
     logger.info(
         "[{label}] {body}\n[full traceback]\n{full_traceback}",
@@ -353,7 +353,7 @@ def _log_crash(
 # event name). The log gets the full unfiltered chain, so framework or SDK bugs invisible in
 # the agent view stay diagnosable: the child's formatted traceback, or one formatted here for
 # a parent-side failure.
-def _log_dispatch(plan: DispatchPlan, envelope: ExecEnvelope, agent_id: int) -> None:
+def _log_dispatch(plan: DispatchPlan, envelope: ExecEnvelope, agent_id: UUID) -> None:
     if plan.crash is not None:
         _log_crash(plan, plan.crash, envelope, agent_id)
         return
@@ -387,7 +387,7 @@ def _log_dispatch(plan: DispatchPlan, envelope: ExecEnvelope, agent_id: int) -> 
 # plan's markers describe and log the outcome.
 def dispatch_exec_result(
     result: ExecResult,
-    agent_id: int,
+    agent_id: UUID,
     *,
     elapsed_seconds: float,
     timestamp: str | None,
@@ -412,9 +412,9 @@ def dispatch_exec_result(
     return plan, envelope
 
 
-def _output_limits(agent: AgentSlices, agent_id: int, *, home: Path) -> OutputLimits:
+def _output_limits(agent: AgentSlices, *, workspace: Path) -> OutputLimits:
     return OutputLimits(
-        archive_dir=overflow_dir(agent_id, home=home),
+        archive_dir=overflow_dir(workspace),
         crop=CropLimits(
             **{field.name: agent.read("sandbox", field.name) for field in fields(CropLimits)}
         ),
@@ -436,7 +436,7 @@ def _attach_model(ctx: MeivaContext) -> str:
 async def _exec_single_call(
     state: _state.AgentState,
     ctx: MeivaContext,
-    agent_id: int,
+    agent_id: UUID,
     call: ToolCall,
     execution_identity: ExecutionIdentity,
     *,
@@ -476,7 +476,7 @@ async def _exec_single_call(
         elapsed_seconds=exec_ms / 1000,
         timestamp=clock.now_timestamp() if agent.read("general", "message_timestamps") else None,
         referenced_messages=state.messages,
-        limits=_output_limits(agent, agent_id, home=ctx.require_meiva_home()),
+        limits=_output_limits(agent, workspace=ctx.agent_workspace()),
         now=clock.now().astimezone(clock.explicit_zone()),
     )
     halted, status = plan.halted, plan.status
@@ -586,19 +586,20 @@ async def exec_node_impl(
     *,
     process: ExecProcess,
 ) -> Command[ExecGoto]:
+    del config
     message, replacements, calls, _completed = _remaining_exec_calls(state.messages)
     if not calls:
         return Command[ExecGoto](
             update={"messages": state.pending_exec_notes, "pending_exec_notes": []},
             goto=CLAIM,
         )
-    agent_id = agent_id_from_config(config)
+    agent_id = runtime.context.require_agent_id()
     call = calls[0]
     issued_at = read_meiva_kwargs(message).get("meiva_created_at")
     identity = ExecutionIdentity(
         uuid5(
             NAMESPACE_URL,
-            "meiva:execute_code:" + json.dumps([agent_id, message.id, call["id"], issued_at]),
+            "meiva:execute_code:" + json.dumps([str(agent_id), message.id, call["id"], issued_at]),
         ),
         datetime.fromisoformat(issued_at) if isinstance(issued_at, str) else None,
     )

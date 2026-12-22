@@ -50,7 +50,7 @@ HANDOFF_DIR = ""  # e.g. "/home/.../task_handoff"
 EXPECTED_FILES: list[str] = []  # e.g. ["flights.json", "hotels.json"]
 MATCH_GLOB = ""  # e.g. "w5_feedback_*.json" — instead of naming the files
 REQUIRED_COUNT = 0  # 0 = all of EXPECTED_FILES; K > 0 = wake at K of them
-ORCHESTRATOR_ID = 0  # the agent to wake at this checkpoint
+ORCHESTRATOR_ID = ""  # the agent to wake at this checkpoint
 
 # meiva:note
 # The host refuses a message without an operation key; one key per launch keeps the single
@@ -66,7 +66,7 @@ class Checkpoint:
     expected_files: tuple[str, ...]
     match_glob: str
     required_count: int
-    orchestrator_id: int
+    orchestrator_id: str
 
 
 def landed(checkpoint: Checkpoint) -> list[str]:
@@ -96,7 +96,7 @@ def wake_message(checkpoint: Checkpoint, ready: list[str], need: int) -> str:
     )
 
 
-def _wake(orchestrator_id: int, message: str) -> None:
+def _wake(orchestrator_id: str, message: str) -> None:
     """Deliver the checkpoint wake once; a failed send logs and exits 2."""
     try:
         meiva.agents.send_message(orchestrator_id, message, operation_key=WAKE_OPERATION_KEY)

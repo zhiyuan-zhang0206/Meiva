@@ -11,16 +11,20 @@ from base.host.boundary.fields import (
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of
 from base.log.tests.log_records import LogRecords
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.turn_progress import TurnProgress
 from meiva_harness.agent.graph import node_log
 from meiva_harness.agent.graph.node_log import node_lifecycle
 
+# The exit aggregate is process-wide, so this file needs an agent no other test binds.
+_OWNER = 990_001
 
-def _enter(messages: list[BaseMessage], *, node: str = "llm", agent_id: int = 1):
+
+def _enter(messages: list[BaseMessage], *, node: str = "llm", agent_id: int = _OWNER):
     return node_lifecycle(
         node,
         messages=messages,
-        agent_id=agent_id,
+        agent_id=agent_uuid(agent_id),
         turn_progress=TurnProgress(),
     )
 
@@ -56,7 +60,7 @@ async def test_a_normal_exit_stays_buffered_until_the_turn_boundary_flush(
     assert [(r["node"], r["msg_count"]) for r in enters] == [("llm", 5)]
     assert _records(loguru_records, "node_exit") == []
 
-    node_log.flush_node_exit_aggregate(1)
+    node_log.flush_node_exit_aggregate(agent_uuid(_OWNER))
 
     (exit_record,) = _records(loguru_records, "node_exit")
     assert exit_record["count"] == 1
@@ -75,7 +79,7 @@ async def test_a_cancelled_exit_is_buffered_as_normal_flow_not_an_exception_reco
             raise asyncio.CancelledError
 
     assert _records(loguru_records, "node_exit") == []
-    node_log.flush_node_exit_aggregate(1)
+    node_log.flush_node_exit_aggregate(agent_uuid(_OWNER))
 
     (exit_record,) = _records(loguru_records, "node_exit")
     assert [(n["node"], n["outcome"]) for n in _exit_nodes(exit_record)] == [("llm", "cancelled")]
@@ -103,7 +107,7 @@ async def test_an_exception_exit_logs_at_once_with_the_live_traceback(
 
     (exit_record,) = _records(loguru_records, "node_exit")
     assert exit_record["outcome"] == "exception:RuntimeError"
-    assert exit_record["agent_id"] == 1
+    assert exit_record["agent_id"] == agent_uuid(_OWNER)
     assert loguru_records.extras(event="node_exit", level="INFO") == [exit_record]
     exception = _exit_exception(loguru_records)
     assert object_of(getattr, exception, "type") is RuntimeError
@@ -118,7 +122,7 @@ async def test_every_exit_record_names_its_owning_agent(loguru_records: LogRecor
     with pytest.raises(RuntimeError, match="simulated exec crash"):
         async with _enter(_filler(1), node="exec"):
             raise RuntimeError("simulated exec crash")
-    node_log.flush_node_exit_aggregate(1)
+    node_log.flush_node_exit_aggregate(agent_uuid(_OWNER))
 
     exits = _records(loguru_records, "node_exit")
-    assert [record["agent_id"] for record in exits] == [1, 1]
+    assert [record["agent_id"] for record in exits] == [agent_uuid(_OWNER)] * 2

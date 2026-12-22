@@ -27,7 +27,7 @@ _SURFACE: dict[str, list[str]] = {
     ],
     "self": [
         "AGENT_ID",
-        "AGENT_UUID",
+        "ALIAS",
         "MACHINE_SPEC",
         "MachineSpec",
         "attach",

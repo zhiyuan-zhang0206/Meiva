@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from contextlib import suppress
+from uuid import UUID
 
 from base import telemetry
 from base.log import logger
@@ -88,7 +89,7 @@ def audit_coords(tool: str, args: _AuditArgs, result: _AuditResult) -> str | Non
 
 
 def emit_computer_action(
-    agent_id: int | None,
+    agent_id: UUID | None,
     tool: str,
     args: dict[str, object],
     outcome: str,

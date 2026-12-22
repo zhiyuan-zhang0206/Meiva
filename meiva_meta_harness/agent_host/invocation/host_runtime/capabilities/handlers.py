@@ -375,7 +375,11 @@ async def read_memory_mcp(
 async def born_chain_sdk(
     service: HostCapabilityService, caller: AgentCaller, _request: ReadBornChain
 ) -> HostSDKResult | HostSDKRefusal:
-    return BornChainRead(ancestors=service.born_chain(caller.agent))
+    chain = service.born_chain(caller.agent)
+    workspaces = service.ancestor_workspaces(chain)
+    return BornChainRead(
+        ancestors=chain, workspaces={agent: str(path) for agent, path in workspaces.items()}
+    )
 
 
 async def send_from_schedule_sdk(

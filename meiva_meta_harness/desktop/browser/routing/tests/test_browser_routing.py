@@ -8,7 +8,7 @@ from mcp.types import CallToolResult, Tool
 from base.clock import Timers
 from base.clock.tests.fakes import system_clock
 from base.host.remote_hosts import RemoteHostConfig, TargetResolutionError
-from base.paths import workspace_path
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser.routing.session import BrowserRoutes, RoutedBrowserSession
 from meiva_meta_harness.desktop.browser.routing.ssh_browser import SshBrowser
 
@@ -64,7 +64,7 @@ async def test_a_cluster_selector_is_refused_with_the_ssh_route(tmp_path: Path) 
         local_request=impossible,
         ssh_browser_factory=SshBrowser,
     )
-    session.client_agent_id = 427
+    session.client_agent_id = agent_uuid(427)
     with pytest.raises(TargetResolutionError, match="ssh://<alias>"):
         await session.call_tool("take_snapshot", {"host": "meiva://main-mini"})
 
@@ -81,7 +81,7 @@ async def test_invalid_host_fails_before_network_access(tmp_path: Path, host: st
         local_request=impossible,
         ssh_browser_factory=SshBrowser,
     )
-    session.client_agent_id = 12
+    session.client_agent_id = agent_uuid(12)
     with pytest.raises(ValueError):
         await session.call_tool("take_snapshot", {"host": host})
 
@@ -135,29 +135,28 @@ async def test_an_ssh_call_needs_agent_identity_and_uses_agent_scoped_session_an
         local_request=local,
         ssh_browser_factory=factory,
     )
+    session.client_workspace = lambda: tmp_path / str(session.client_agent_id)
     await session.start()
     try:
-        for missing in (None, 0):
-            session.client_agent_id = missing
-            with pytest.raises(ValueError, match="requires a Meiva agent identity"):
-                await session.call_tool("take_snapshot", {"host": "ssh://box"})
+        with pytest.raises(ValueError, match="requires a Meiva agent identity"):
+            await session.call_tool("take_snapshot", {"host": "ssh://box"})
         assert created == []
         assert calls == []
 
-        session.client_agent_id = 7
+        session.client_agent_id = agent_uuid(7)
         _ = await session.call_tool("take_snapshot", {"host": "ssh://box"})
         _ = await session.call_tool("take_snapshot", {"host": "ssh://box"})
         assert len(created) == 1
         assert calls == [
-            ("box", "take_snapshot", {}, workspace_path(tmp_path, 7)),
-            ("box", "take_snapshot", {}, workspace_path(tmp_path, 7)),
+            ("box", "take_snapshot", {}, tmp_path / str(agent_uuid(7))),
+            ("box", "take_snapshot", {}, tmp_path / str(agent_uuid(7))),
         ]
 
-        session.client_agent_id = 8
+        session.client_agent_id = agent_uuid(8)
         _ = await session.call_tool("take_snapshot", {"host": "ssh://box"})
         assert len(created) == 2
         assert created[0] is not created[1]
-        assert calls[-1] == ("box", "take_snapshot", {}, workspace_path(tmp_path, 8))
-        assert workspace_path(tmp_path, 7) != workspace_path(tmp_path, 8)
+        assert calls[-1] == ("box", "take_snapshot", {}, tmp_path / str(agent_uuid(8)))
+        assert tmp_path / str(agent_uuid(7)) != tmp_path / str(agent_uuid(8))
     finally:
         await session.close()

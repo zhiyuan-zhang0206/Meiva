@@ -17,6 +17,7 @@ import meiva.mcps.browser as browser_mod
 from base.clock.tests.manual_timers import ManualTimers
 from base.paths import chrome_mcp_socket
 from meiva.mcps.tests.line_streams import LinePeer, leftover_socket, line_pair
+from meiva.support.context.tests.agents import agent_uuid
 
 CDP_PORT = 9333
 
@@ -325,11 +326,17 @@ async def test_call_tool_wire_carries_agent_id() -> None:
         "result": {"content": [{"type": "text", "text": "hello"}], "isError": False},
     }
     async with scripted_session([answer]) as (session, requests):
-        session.client_agent_id = 7
+        session.client_agent_id = agent_uuid(7)
         result = await session.call_tool("take_snapshot", {})
     assert result.is_error is False
     assert requests == [
-        {"id": 1, "method": "call_tool", "tool": "take_snapshot", "args": {}, "agent_id": 7}
+        {
+            "id": 1,
+            "method": "call_tool",
+            "tool": "take_snapshot",
+            "args": {},
+            "agent_id": str(agent_uuid(7)),
+        }
     ]
 
 
@@ -364,13 +371,13 @@ async def test_release_agent_chrome_pages_sends_release_and_reports_ok(
 
     server = await asyncio.start_unix_server(_answer, path=str(sock_path))
     try:
-        assert await browser_mod.release_agent_chrome_pages(7, browser_home) is True
+        assert await browser_mod.release_agent_chrome_pages(agent_uuid(7), browser_home) is True
     finally:
         server.close()
         await server.wait_closed()
         with contextlib.suppress(OSError):
             sock_path.unlink()
-    assert received == [{"id": 1, "method": "release_agent_page", "agent_id": 7}]
+    assert received == [{"id": 1, "method": "release_agent_page", "agent_id": str(agent_uuid(7))}]
 
 
 async def test_release_agent_chrome_pages_no_service_returns_false(
@@ -378,4 +385,4 @@ async def test_release_agent_chrome_pages_no_service_returns_false(
 ) -> None:
     """No browser service on this machine (socket absent) must degrade to a
     clean False — the exit path never raises on the cleanup nicety."""
-    assert await browser_mod.release_agent_chrome_pages(7, browser_home) is False
+    assert await browser_mod.release_agent_chrome_pages(agent_uuid(7), browser_home) is False

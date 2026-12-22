@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import Literal, NamedTuple, TypedDict
+from uuid import UUID
 
 from base.host.boundary.fields import int_field
 from meiva_meta_harness.host.permissions_helper.wire import AxNode, AxTreeResult
@@ -425,7 +426,7 @@ def _visual_gap(
 def ax_tree_tool(
     helper: DesktopHelper,
     args: dict[str, object],
-    agent_id: int,
+    agent_id: UUID | None,
     scale: float | None,
     session: AxSession,
     stamp: str,

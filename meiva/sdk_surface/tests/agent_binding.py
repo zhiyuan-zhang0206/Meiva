@@ -17,7 +17,7 @@ from base.paths.home import resolve_meiva_home
 from meiva.sdk_surface import process_context
 from meiva.support.context import MeivaContext
 from meiva.support.context.clients import ClientSet
-from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import fixture_identity
 
 __all__ = ["BindAgent", "agent_binder", "bound_agent", "no_agent"]
 
@@ -48,7 +48,7 @@ def agent_binder() -> Generator[BindAgent]:
         clients: ClientSet | None = None,
         clock_factory: Callable[[], Clock] | None = None,
     ) -> None:
-        identity = AgentIdentity(agent_id=agent_id, owns_loop=True)
+        identity = fixture_identity(agent_id)
         user_home = Path.home()
         meiva_home = resolve_meiva_home()
         process_context.bind_context(

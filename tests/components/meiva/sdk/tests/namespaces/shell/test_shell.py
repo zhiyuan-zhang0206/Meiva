@@ -15,6 +15,7 @@ import pytest
 
 import meiva
 from meiva.sdk_surface import process_context
+from meiva.support.context.tests.agents import fixture_workspace
 from meiva.tests.fixtures.pin_agent import pin_agent
 
 pytestmark = [pytest.mark.usefixtures("sdk_model_owner")]
@@ -86,7 +87,13 @@ def test_run_rejects_a_wait_that_never_or_already_ended(wait: float) -> None:
 def test_run_projects_the_bound_environment(tmp_path: Path) -> None:
     bound = process_context.require_bound_context()
     process_context.bind_context(
-        replace(bound, environ={"DEEPSEEK_API_KEY": "secret", "MEIVA_AGENT_ID": "81"})
+        replace(
+            bound,
+            environ={
+                "DEEPSEEK_API_KEY": "secret",
+                "MEIVA_AGENT_ID": "01900000-0000-7000-8000-000000000081",
+            },
+        )
     )
     try:
         output, _, status = meiva.shell.run(
@@ -94,7 +101,7 @@ def test_run_projects_the_bound_environment(tmp_path: Path) -> None:
         )
     finally:
         process_context.bind_context(bound)
-    assert (output, status) == ("81:unset", 0)
+    assert (output, status) == ("01900000-0000-7000-8000-000000000081:unset", 0)
 
 
 def test_run_explicit_cwd_overrides_default(tmp_path: Path) -> None:
@@ -105,17 +112,12 @@ def test_run_explicit_cwd_overrides_default(tmp_path: Path) -> None:
 
 
 # meiva:note
-# With no cwd the command runs in the agent workspace (consistent with the `meiva.files` relative
-# path base), under the home the bound context carries - a directory that is not the process's own
-# home.
-def test_run_default_cwd_is_workspace(unit_home: Path, tmp_path: Path) -> None:
-    carried = tmp_path / "carried-home"
-    pin_agent(5, meiva_home=carried)
-    assert unit_home != carried
+# With no cwd the command runs in the workspace registered on the bound identity (consistent with
+# the `meiva.files` relative path base).
+def test_run_default_cwd_is_workspace() -> None:
+    pin_agent(5)
     stdout, _, _ = meiva.shell.run("pwd")
-    expected = carried / "workspaces" / "5"
-    assert Path(stdout.strip()).resolve() == expected.resolve()
-    assert expected.is_dir()  # workspace_dir mkdir on demand
+    assert Path(stdout.strip()).resolve() == fixture_workspace(5).resolve()
 
 
 def test_run_default_cwd_is_home_before_identity() -> None:

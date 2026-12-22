@@ -61,7 +61,7 @@ from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.runtime import Runtime
 
 from base.log import logger
-from meiva.support.context import MeivaContext, agent_id_from_config
+from meiva.support.context import MeivaContext
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.hooks._registry import Hook
 from meiva_harness.agent.messages import exec_output_message
@@ -203,6 +203,7 @@ class _RepairDanglingToolPairingHook(Hook):
         config: RunnableConfig,
         /,
     ) -> dict[str, object] | None:
+        del config
         repairs = dangling_tool_pairing_repairs(
             state.messages,
             created_at=runtime.context.require_clock().now(),
@@ -213,7 +214,7 @@ class _RepairDanglingToolPairingHook(Hook):
         logger.warning(
             "repaired dangling tool_use/tool_result pairing in materialized state before LLM call",
             event="dangling_tool_pairing_repaired",
-            agent_id=agent_id_from_config(config),
+            agent_id=runtime.context.require_agent_id(),
         )
         return {"messages": repairs, "pending_exec_notes": []}
 

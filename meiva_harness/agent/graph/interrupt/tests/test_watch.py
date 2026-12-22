@@ -3,6 +3,7 @@ import asyncio
 import pytest
 
 from base.agents.messages.inbound import InterruptReason
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.turn_resources import HostedTurnResources
 from meiva_harness.agent.graph.interrupt import InterruptEvent, subscribe_interrupt
 from meiva_harness.agent.graph.interrupt.tests.meiva_harness_stops import (
@@ -97,14 +98,14 @@ async def test_a_poll_that_returns_after_stop_ends_the_watcher_without_firing() 
 async def test_a_meiva_harness_subscription_refuses_an_unowned_watcher() -> None:
     scope = ScriptedStops(1).bind(HostedTurnResources())
     with pytest.raises(RuntimeError, match="service"):
-        async with subscribe_interrupt(1, resources=scope):
+        async with subscribe_interrupt(agent_uuid(1), resources=scope):
             pytest.fail("an unowned watcher must not start")
 
 
 @pytest.mark.parametrize("has_resources", [True, False])
 async def test_a_subscription_without_a_meiva_harness_turn_never_fires(has_resources: bool) -> None:
     scope = HostedTurnResources() if has_resources else None
-    async with subscribe_interrupt(1, resources=scope) as event:
+    async with subscribe_interrupt(agent_uuid(1), resources=scope) as event:
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(event.wait(), timeout=0.2)
         assert not event.is_set()
@@ -116,7 +117,7 @@ async def test_a_subscription_fires_for_a_stop_that_was_already_pending(
     stops = ScriptedStops(1)
     stops.queue("interrupt")
     async with subscribe_interrupt(
-        1, resources=stops.bind(hosted_resources), poll_s=_POLL_S
+        agent_uuid(1), resources=stops.bind(hosted_resources), poll_s=_POLL_S
     ) as event:
         await asyncio.wait_for(event.wait(), timeout=_ARRIVAL_TIMEOUT_S)
     assert event.is_set()
@@ -127,7 +128,7 @@ async def test_a_subscription_fires_on_a_stop_queued_after_it_began_and_settles_
 ) -> None:
     stops = ScriptedStops(1)
     async with subscribe_interrupt(
-        1, resources=stops.bind(hosted_resources), poll_s=_POLL_S
+        agent_uuid(1), resources=stops.bind(hosted_resources), poll_s=_POLL_S
     ) as event:
         assert not event.is_set()
         request = stops.queue("interrupt")

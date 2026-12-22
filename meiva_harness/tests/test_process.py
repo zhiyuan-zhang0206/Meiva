@@ -164,7 +164,7 @@ async def test_process_completes_a_turn_and_records_consumed_inputs(tmp_path: Pa
     assert result.committed.inputs[0].inbox_id == 1
     assert result.committed.reply == "Meiva harness reply"
     request = RecordRequest(
-        version=2,
+        version=3,
         type="read_records",
         agent=spec.agent,
         thread_id=spec.thread_id,
@@ -200,7 +200,7 @@ def _check_record_cli_without_credentials(
     help_result = run_bounded(ProcessKind.MEIVA_HARNESS, [*cli, "--help"], 15, capture_output=True)
     assert help_result.returncode == 0
     assert b"--records" in help_result.stdout
-    for invalid in (b"not-json\n", dump_frame(request).replace(b'"version":2', b'"version":3')):
+    for invalid in (b"not-json\n", dump_frame(request).replace(b'"version":3', b'"version":4')):
         refused = run_bounded(
             ProcessKind.MEIVA_HARNESS,
             [*cli, "--records"],
@@ -422,7 +422,7 @@ async def test_real_process_rejects_unknown_frame_before_accept(tmp_path: Path) 
     process = await _spawn_real(spec, tmp_path.resolve() / "before.json")
     try:
         assert process.stdin is not None
-        process.stdin.write(b'{"version":2,"command":{"type":"unknown"}}\n')
+        process.stdin.write(b'{"version":3,"command":{"type":"unknown"}}\n')
         await process.stdin.drain()
         frame = await _read_real_frame(process)
         assert isinstance(frame, SessionFailed)
@@ -442,7 +442,7 @@ async def test_real_process_rejects_unknown_frame_after_accept(tmp_path: Path) -
         accepted = await _read_real_frame(process)
         assert isinstance(accepted, InputReceived)
         assert process.stdin is not None
-        process.stdin.write(b'{"version":2,"command":{"type":"unknown"}}\n')
+        process.stdin.write(b'{"version":3,"command":{"type":"unknown"}}\n')
         await process.stdin.drain()
         failure = await _read_real_frame(process)
         assert isinstance(failure, SessionFailed)
@@ -481,7 +481,7 @@ async def test_real_process_stdin_eof_mid_turn_writes_a_clean_interrupted_checkp
             assert consumed_input_keys(conn, (key,)) == frozenset({key})
         assert frame.committed.reply is None
         request = RecordRequest(
-            version=2,
+            version=3,
             type="read_records",
             agent=spec.agent,
             thread_id=spec.thread_id,
@@ -555,7 +555,7 @@ async def test_real_process_discovers_host_sdk_and_direct_desktop_mcp_sockets(
 
     def answer(request: object) -> MemorySearchRead | BornChainRead:
         if isinstance(request, ReadBornChain):
-            return BornChainRead(ancestors=())
+            return BornChainRead(ancestors=(), workspaces={})
         assert isinstance(request, SearchMemory)
         seen.append(request)
         return MemorySearchRead(

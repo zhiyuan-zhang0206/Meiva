@@ -4,6 +4,7 @@ from typing import cast
 import pytest
 
 from base.log.tests.log_records import LogRecords
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.turn_resources import HostedServiceResources, HostedTurnResources
 from meiva_harness.agent.graph.interrupt import subscribe_interrupt
 from meiva_harness.agent.graph.interrupt.tests.meiva_harness_stops import (
@@ -36,7 +37,7 @@ async def test_a_poll_that_fails_in_flight_reaches_the_caller_unwrapped() -> Non
     scope = stops.bind(await service.turn())
 
     with pytest.raises(_StopStoreGoneError):
-        async with subscribe_interrupt(1, resources=scope, poll_s=_POLL_S) as event:
+        async with subscribe_interrupt(agent_uuid(1), resources=scope, poll_s=_POLL_S) as event:
             await asyncio.wait_for(event.wait(), _ARRIVAL_TIMEOUT_S)
     assert not service.failures
     await service.aclose()
@@ -49,7 +50,7 @@ async def test_primary_and_watcher_cleanup_unknown_both_survive() -> None:
     scope = stops.bind(await service.turn())
 
     with pytest.raises(RuntimeError) as observed:
-        async with subscribe_interrupt(1, resources=scope, poll_s=_POLL_S):
+        async with subscribe_interrupt(agent_uuid(1), resources=scope, poll_s=_POLL_S):
             await stops.parked.wait()
             raise primary
     assert observed.value is primary
@@ -75,7 +76,7 @@ async def test_late_unknown_is_visible_before_service_join_without_sibling_cance
         sibling_alive.set()
 
     async with subscribe_interrupt(
-        1, resources=scope, poll_s=_POLL_S, exit_timeout_s=0.02
+        agent_uuid(1), resources=scope, poll_s=_POLL_S, exit_timeout_s=0.02
     ) as event:
         await stops.parked.wait()
     assert not event.is_set()
@@ -99,7 +100,9 @@ async def test_repeated_cancel_during_bounded_exit_still_hands_off_actual_task()
     scope = stops.bind(await service.turn())
 
     async def invoke() -> None:
-        async with subscribe_interrupt(1, resources=scope, poll_s=_POLL_S, exit_timeout_s=0.03):
+        async with subscribe_interrupt(
+            agent_uuid(1), resources=scope, poll_s=_POLL_S, exit_timeout_s=0.03
+        ):
             await stops.parked.wait()
 
     caller = asyncio.create_task(invoke())
@@ -124,7 +127,10 @@ async def test_exit_abandons_a_wedged_watcher_within_the_bound_and_names_where_i
     started = asyncio.get_running_loop().time()
     try:
         async with subscribe_interrupt(
-            1, resources=stops.bind(hosted_resources), poll_s=_POLL_S, exit_timeout_s=0.2
+            agent_uuid(1),
+            resources=stops.bind(hosted_resources),
+            poll_s=_POLL_S,
+            exit_timeout_s=0.2,
         ):
             await stops.parked.wait()
         elapsed = asyncio.get_running_loop().time() - started
@@ -147,7 +153,7 @@ async def test_exit_still_reaps_a_prompt_watcher_without_a_service_handoff(
     loguru_records: LogRecords,
 ) -> None:
     scope = ScriptedStops(1).bind(hosted_resources)
-    async with subscribe_interrupt(1, resources=scope, poll_s=_POLL_S):
+    async with subscribe_interrupt(agent_uuid(1), resources=scope, poll_s=_POLL_S):
         await asyncio.sleep(5 * _POLL_S)
     assert not any("retained by its service" in r["message"] for r in loguru_records)
 
@@ -159,7 +165,7 @@ async def test_a_watcher_that_swallowed_its_cancel_ends_at_its_poll_without_firi
     stops = ParkedStops(release=_released(), handed_over="interrupt")
 
     async with subscribe_interrupt(
-        1, resources=stops.bind(hosted_resources), poll_s=_POLL_S, exit_timeout_s=1.0
+        agent_uuid(1), resources=stops.bind(hosted_resources), poll_s=_POLL_S, exit_timeout_s=1.0
     ) as event:
         await stops.parked.wait()
 

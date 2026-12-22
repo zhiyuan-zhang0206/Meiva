@@ -3,6 +3,7 @@ import os
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from mcp.types import CallToolResult, TextContent
@@ -10,6 +11,7 @@ from pydantic import field_serializer
 
 from base.clock.tests.fakes import system_clock
 from base.host.remote_hosts import RemoteHostConfig
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser.routing.remote_files import MAX_FILE_BYTES, CallerFiles
 from meiva_meta_harness.desktop.browser.routing.ssh_browser import SshBrowser
 from meiva_meta_harness.desktop.browser.routing.staging import BrowserStaging
@@ -49,7 +51,7 @@ async def test_staging_owner_outlives_abandoned_waiter_and_sweeps_residue(tmp_pa
     finish = asyncio.Event()
     paths: list[Path] = []
 
-    async def execute(_tool: str, args: dict[str, object], _agent_id: int) -> CallToolResult:
+    async def execute(_tool: str, args: dict[str, object], _agent_id: UUID) -> CallToolResult:
         path = Path(str(args["filePath"]))
         paths.append(path)
         started.set()
@@ -66,7 +68,7 @@ async def test_staging_owner_outlives_abandoned_waiter_and_sweeps_residue(tmp_pa
                     "upload_file",
                     {"filePath": "x.txt"},
                     {"filePath": "cGF5bG9hZA=="},
-                    2,
+                    agent_uuid(2),
                 )
             )
             await started.wait()
@@ -92,12 +94,12 @@ async def test_staging_owner_outlives_abandoned_waiter_and_sweeps_residue(tmp_pa
 async def test_remote_exports_are_refused_before_invoking_browser(
     tmp_path: Path, name: str
 ) -> None:
-    async def execute(_tool: str, _args: dict[str, object], _agent_id: int) -> CallToolResult:
+    async def execute(_tool: str, _args: dict[str, object], _agent_id: UUID) -> CallToolResult:
         pytest.fail("Unsupported remote tool reached Chrome")
 
     owner = BrowserStaging(tmp_path, execute)
     with pytest.raises(ValueError, match="unavailable on remote"):
-        await owner.run(name, {}, {}, 2)
+        await owner.run(name, {}, {}, agent_uuid(2))
 
 
 class ChromeFixture:
@@ -195,7 +197,7 @@ async def test_snapshot_export_is_refused_before_upstream_and_inline_reply_is_bo
 ) -> None:
     calls: list[dict[str, object]] = []
 
-    async def execute(tool: str, args: dict[str, object], _agent_id: int) -> CallToolResult:
+    async def execute(tool: str, args: dict[str, object], _agent_id: UUID) -> CallToolResult:
         assert tool == "take_snapshot"
         calls.append(args)
         return CallToolResult(
@@ -204,23 +206,23 @@ async def test_snapshot_export_is_refused_before_upstream_and_inline_reply_is_bo
 
     owner = BrowserStaging(tmp_path, execute)
     with pytest.raises(ValueError, match="snapshot file export is unavailable"):
-        await owner.run("take_snapshot", {"filePath": "snapshot.txt"}, {}, 2)
+        await owner.run("take_snapshot", {"filePath": "snapshot.txt"}, {}, agent_uuid(2))
     assert calls == []
     with pytest.raises(ValueError, match="8 MiB reply budget"):
-        await owner.run("take_snapshot", {}, {}, 2)
+        await owner.run("take_snapshot", {}, {}, agent_uuid(2))
     assert calls == [{}]
     assert not list(tmp_path.iterdir())
 
 
 async def test_inline_remote_snapshot_sends_only_the_budgeted_text(tmp_path: Path) -> None:
-    async def execute(_tool: str, _args: dict[str, object], _agent_id: int) -> CallToolResult:
+    async def execute(_tool: str, _args: dict[str, object], _agent_id: UUID) -> CallToolResult:
         return CallToolResult(
             content=[TextContent(type="text", text="snapshot")],
             structured_content={"snapshot": {"raw": "duplicate tree"}},
         )
 
     owner = BrowserStaging(tmp_path, execute)
-    reply = await owner.run("take_snapshot", {}, {}, 2)
+    reply = await owner.run("take_snapshot", {}, {}, agent_uuid(2))
     assert reply["files"] == {}
     result = CallToolResult.model_validate(reply["mcp"])
     assert result.structured_content is None

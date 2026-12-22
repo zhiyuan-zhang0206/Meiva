@@ -16,6 +16,7 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.log.tests.log_records import LogRecords
 from base.native_process.tests.host_pipe import live_host_control
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.tests.fixtures.pin_agent import exec_context
 from meiva_harness.agent.execution.protocol import (
     make_request_path,
@@ -25,7 +26,7 @@ from meiva_harness.agent.execution.protocol import (
 )
 from meiva_harness.agent.execution.tests.launch import exec_launch, install_harness_entrypoint
 
-AGENT_ID = 424242
+AGENT_ID = agent_uuid(424242)
 
 
 def child_env(
@@ -64,7 +65,7 @@ def spawn_real_child(
     request_path = make_request_path(exec_dir, agent_id=AGENT_ID, request_id=UUID(int=1))
     result_path = make_result_path(exec_dir, agent_id=AGENT_ID, result_id=UUID(int=2))
     if write_request_file:
-        desc = context or exec_context(AGENT_ID).describe()
+        desc = context or exec_context(424242).describe()
         write_request(
             request_path,
             code=code,
@@ -104,19 +105,19 @@ def test_child_simple_code_done_envelope(tmp_path: Path) -> None:
 
 
 def test_child_context_matches_the_hosts_context(tmp_path: Path) -> None:
-    host = exec_context(AGENT_ID, actor="schedule:3")
+    host = exec_context(424242, actor="schedule:3")
     code = (
         "import json\nfrom concurrent.futures import ThreadPoolExecutor\nimport meiva\n"
         "who = meiva.context.identity\n"
         "with ThreadPoolExecutor(2) as pool:\n"
-        "    seen = list(pool.map(lambda _: meiva.context.identity.agent_id, range(3)))\n"
-        "print(json.dumps([who.agent_id, who.owns_loop, who.actor, seen]))\n"
+        "    seen = list(pool.map(lambda _: str(meiva.context.identity.agent_id), range(3)))\n"
+        "print(json.dumps([str(who.agent_id), who.owns_loop, who.actor, seen]))\n"
     )
     proc, _request, result = spawn_real_child(tmp_path, code, context=host.describe())
     assert proc.returncode == 0, proc.stderr
     assert read_result(result).kind == "done"
     seen = object_of(json.loads, proc.stdout.strip().splitlines()[-1])
-    assert seen == [AGENT_ID, True, "schedule:3", [AGENT_ID] * 3]
+    assert seen == [str(AGENT_ID), True, "schedule:3", [str(AGENT_ID)] * 3]
 
 
 def test_child_machine_is_the_one_the_launch_block_names(tmp_path: Path) -> None:

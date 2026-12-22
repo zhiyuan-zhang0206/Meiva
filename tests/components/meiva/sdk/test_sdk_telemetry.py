@@ -12,6 +12,7 @@ import pytest
 
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.sdk import telemetry as sdk_usage_telemetry
 from meiva.support.sdk.tally import SdkCallTally
 from meiva_harness.history.sdk_calls import sdk_calls_by_tool_call_id
@@ -65,19 +66,19 @@ def test_an_agents_call_records_the_agent_it_was_aimed_at(
         lambda *_a, **_k: None,
         args,
         kwargs,
-        identity={"agent_id": 3, "source": "agent:3"},
+        identity={"agent_id": agent_uuid(3), "source": f"agent:{agent_uuid(3)}"},
     )
 
     [event] = emitted_events
-    assert event.target_agent_id == target
+    assert event.target_agent_id == (None if target is None else str(target))
 
 
 def test_call_owns_its_entry_identity_snapshot(emitted_events: EmittedEvents) -> None:
     """Mutation of the caller's mapping during the body cannot relabel the emitted event."""
-    identity: dict[str, Any] = {"agent_id": 41, "source": "agent:41"}
+    identity: dict[str, Any] = {"agent_id": agent_uuid(41), "source": f"agent:{agent_uuid(41)}"}
 
     def body() -> str:
-        identity.update(agent_id=42, source="agent:42")
+        identity.update(agent_id=agent_uuid(42), source=f"agent:{agent_uuid(42)}")
         return "done"
 
     assert (
@@ -91,8 +92,8 @@ def test_call_owns_its_entry_identity_snapshot(emitted_events: EmittedEvents) ->
         == "done"
     )
     emitted = next(iter(emitted_events))
-    assert emitted.agent_id == 41
-    assert emitted.source == "agent:41"
+    assert emitted.agent_id == agent_uuid(41)
+    assert emitted.source == f"agent:{agent_uuid(41)}"
 
 
 def test_emit_with_explicit_execution_tally(emitted_events: EmittedEvents) -> None:

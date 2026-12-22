@@ -18,7 +18,7 @@ from base.paths.home import resolve_meiva_home
 from meiva.sdk_surface import process_context
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import ExtensionRegistry
-from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import fixture_identity
 from meiva_harness.agent.state import BaseAgentState, build_agent_state
 from meiva_harness.features.code import agent_runtime
 from meiva_harness.features.code.tests.test_meiva_code_plugin import (
@@ -34,7 +34,7 @@ from meiva_harness.features.code.tests.test_meiva_code_plugin import (
 def _cwd_runtime(agent_id: int = 11) -> Runtime[MeivaContext]:
     return Runtime(
         context=MeivaContext(
-            identity=AgentIdentity(agent_id=agent_id, owns_loop=True),
+            identity=fixture_identity(agent_id),
             meiva_home=resolve_meiva_home(),
             user_home=Path.home(),
         )
@@ -96,7 +96,7 @@ async def test_after_init_initializes_each_host_workspace_without_sdk_slot(
 @pytest.mark.parametrize("has_identity", [False, True])
 async def test_after_init_no_agent_initializes_home(has_identity: bool, no_sdk_context: None):
     """An eval context without an agent persists its documented HOME cwd."""
-    identity = AgentIdentity(agent_id=None, owns_loop=False) if has_identity else None
+    identity = fixture_identity(None, owns_loop=False) if has_identity else None
     runtime = Runtime(
         context=MeivaContext(
             identity=identity, meiva_home=resolve_meiva_home(), user_home=Path.home()

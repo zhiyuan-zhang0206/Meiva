@@ -162,7 +162,7 @@ def test_child_surface_load_stays_off_the_agent_runtime() -> None:
 
 
 _NO_AGENT_CONTEXT = {
-    "identity": {"agent_id": None, "owns_loop": True, "actor": None},
+    "identity": {"agent_id": None, "owns_loop": True, "actor": None, "workspace": None},
 }
 
 

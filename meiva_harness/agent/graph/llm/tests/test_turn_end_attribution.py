@@ -7,6 +7,7 @@ from langchain_core.messages import AIMessageChunk, HumanMessage
 from langchain_core.runnables import RunnableConfig
 
 from base.log.tests.log_records import LogRecords
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.agent.graph.llm._backoff import Attempt
 from meiva_harness.agent.graph.llm.node import llm_attempt
 from meiva_harness.agent.graph.llm.tests.llm_support import (
@@ -40,7 +41,7 @@ async def test_turn_end_records_carry_the_owning_agent(
     records = loguru_records.events("turn_end")
     assert len(records) == 1
     assert records[0]["extra"]["ok"] is True
-    assert records[0]["extra"]["agent_id"] == 1
+    assert records[0]["extra"]["agent_id"] == agent_uuid(1)
 
 
 async def test_turn_end_failure_records_carry_the_owning_agent(
@@ -59,7 +60,7 @@ async def test_turn_end_failure_records_carry_the_owning_agent(
     records = loguru_records.events("turn_end")
     assert len(records) == 1
     assert records[0]["extra"]["ok"] is False
-    assert records[0]["extra"]["agent_id"] == 1
+    assert records[0]["extra"]["agent_id"] == agent_uuid(1)
 
 
 async def test_halt_record_carries_the_owning_agent(
@@ -82,4 +83,4 @@ async def test_halt_record_carries_the_owning_agent(
 
     records = loguru_records.events("halt")
     assert len(records) == 1
-    assert records[0]["extra"]["agent_id"] == 1
+    assert records[0]["extra"]["agent_id"] == agent_uuid(1)

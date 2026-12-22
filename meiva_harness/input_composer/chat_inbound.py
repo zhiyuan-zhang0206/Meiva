@@ -12,6 +12,7 @@ import base64
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
+from uuid import UUID
 
 from langchain_core.messages import HumanMessage
 
@@ -45,7 +46,7 @@ def _read_image_upload_bytes(img: StoredUploadFile) -> bytes | None:
 
 
 def _attach_upload_files(
-    message: HumanMessage, agent_id: int, payload: Mapping[str, object] | None
+    message: HumanMessage, agent_id: UUID, payload: Mapping[str, object] | None
 ) -> None:
     upload_files = inbound_upload_files(agent_id, payload)
     if upload_files:

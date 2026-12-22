@@ -31,6 +31,7 @@ import asyncio
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import NamedTuple
+from uuid import UUID
 
 from langchain_core.messages import AnyMessage, HumanMessage
 
@@ -110,7 +111,7 @@ async def _score_batches(
     state: str,
     catalog: ModelCatalog,
     keys: ProviderKeys,
-    agent_id: int | None,
+    agent_id: UUID | None,
     timeout: float,
     created_at: datetime,
 ) -> dict[str, Decision]:
@@ -158,7 +159,7 @@ async def recall_skills(
     agent: AgentSlices,
     catalog: ModelCatalog,
     keys: ProviderKeys,
-    agent_id: int | None,
+    agent_id: UUID | None,
     created_at: datetime,
     peer_turn: bool = False,
     query: str | None = None,
@@ -255,7 +256,7 @@ async def peer_gate_passes(
     agent: AgentSlices,
     catalog: ModelCatalog,
     keys: ProviderKeys,
-    agent_id: int | None,
+    agent_id: UUID | None,
     now: Callable[[], datetime],
 ) -> bool:
     settings = agent.skill_recall

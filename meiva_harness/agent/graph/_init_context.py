@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from langchain_core.messages import BaseMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
@@ -10,7 +12,7 @@ from langgraph.types import Command
 from base.agents.prompt.question_render import reinjection_text
 from base.agents.prompt.skill_selection import indexed_skill_identifiers
 from base.log import logger
-from meiva.support.context import MeivaContext, agent_id_from_config
+from meiva.support.context import MeivaContext
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.messages import NoteTag, harness_note_message
 from meiva_harness.agent.nodes import INIT_CONTEXT, NodeName
@@ -29,7 +31,7 @@ from .node_log import node_lifecycle
 
 
 async def _open_questions_note(
-    ctx: MeivaContext, agent_id: int, reset: ContextReset
+    ctx: MeivaContext, agent_id: UUID, reset: ContextReset
 ) -> list[BaseMessage]:
     if not reset.tail:
         return []
@@ -62,7 +64,7 @@ async def init_context_node(
     async with node_lifecycle(
         INIT_CONTEXT,
         messages=state.messages,
-        agent_id=agent_id_from_config(config),
+        agent_id=runtime.context.require_agent_id(),
         turn_progress=runtime.context.turn_progress,
         meiva_harness_turn=runtime.context.meiva_harness_turn,
         context_version=state.compact.version,
@@ -111,7 +113,7 @@ async def init_context_node(
         notes = context_notes(ctx.feature_registry(), ctx) if standing else []
         if standing and ctx.meiva_harness_host_prompt is not None:
             project = project_skills_note(
-                ctx.meiva_harness_host_prompt.workspace,
+                ctx.agent_workspace(),
                 ctx.harness,
                 now=ctx.require_clock().now(),
                 inputs=ctx.timestamp_policy(),
@@ -140,7 +142,7 @@ async def init_context_node(
             ),
             *notes,
             *reset.tail,
-            *await _open_questions_note(runtime.context, agent_id_from_config(config), reset),
+            *await _open_questions_note(runtime.context, runtime.context.require_agent_id(), reset),
         ]
         update: dict[str, object] = {
             **(cwd_update or {}),

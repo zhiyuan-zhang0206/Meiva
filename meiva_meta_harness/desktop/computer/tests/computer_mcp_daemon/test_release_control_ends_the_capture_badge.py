@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.host.permissions_helper.client import PermissionsHelperError
 
 from ..slices import AuditLog
@@ -40,7 +41,7 @@ async def test_a_refused_release_keeps_the_badge(
 ) -> None:
     d = computer_daemon(helper=fake_helper)
     assert (await call(d, "type_text", {"text": "hi"}))["ok"] is True
-    refused = await call(d, "release_control", agent_id=8)
+    refused = await call(d, "release_control", agent_id=agent_uuid(8))
     assert refused["ok"] is False
     assert _stops(fake_helper) == 0
 

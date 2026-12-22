@@ -13,13 +13,14 @@ from meiva_harness.lm.tests.packages.model_owner import model_installation as mo
 from meiva_harness.lm.tests.packages.model_owner import sdk_model_owner as sdk_model_owner
 
 
-def test_understand_request_uses_the_bound_contexts_home(
+def test_understand_request_uses_the_bound_identitys_workspace(
     tmp_path: Path, unit_home: Path, sdk_model_owner: Installation
 ) -> None:
     context_home = tmp_path / "context-home"
     pin_agent(7)
     bound = process_context.current_context()
     process_context.unbind_context()
+    identity = bound.require_identity()
     process_context.bind_context(replace(bound, meiva_home=context_home))
     assert context_home != unit_home
 
@@ -38,6 +39,7 @@ def test_understand_request_uses_the_bound_contexts_home(
 
     (request,) = requests
     assert isinstance(request, UnderstandRequest)
-    workspace = context_home / "workspaces" / "7"
+    workspace = identity.workspace
+    assert workspace is not None
     assert request.workspace == workspace
     assert request.output_directory == workspace / ".exec_output"

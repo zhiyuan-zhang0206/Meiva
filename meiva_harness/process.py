@@ -96,7 +96,7 @@ class _Command:
 
 class _Connection:
     def __init__(self, spec: HarnessLaunchSpec, clock: Clock, output: _FrameOutput) -> None:
-        self._thread = spec.thread_id
+        self._agent = spec.agent
         self._clock = clock
         self._output = output
         self.wake = asyncio.Event()
@@ -138,7 +138,7 @@ class _Connection:
     def _open(self, prompt: MeivaPrompt | CompactFrame, *, turn_id: str | None) -> _Command:
         command = _Command(
             prompt,
-            LocalStopAuthority(self._thread, prompt.claimed_at, self._clock),
+            LocalStopAuthority(self._agent, prompt.claimed_at, self._clock),
             turn_id,
             questions=prompt.open_questions,
         )
@@ -333,7 +333,7 @@ async def run_harness(
 
     frames.send(
         SessionStarted(
-            str(spec.thread_id),
+            spec.thread_id,
             spec.model,
             str(spec.workspace),
             resumed=database_path(spec.meiva_home, spec.agent).is_file(),
@@ -370,7 +370,7 @@ def _claimed(
     text = "\n\n".join((frame.text, *(_wrapped(item, timestamps) for item in frame.followers)))
     return ClaimedInbound(
         frame.inbox_id,
-        spec.thread_id,
+        spec.agent,
         text,
         InboundKind.CHAT.value,
         frame.source,
@@ -407,7 +407,7 @@ def _send_outcome(
     with MEIVA_HARNESS_DB.read(
         database_path(spec.meiva_home, spec.agent), timeout_s=_SQLITE_TIMEOUT_S
     ) as conn:
-        committed = read_committed_turn(conn, str(spec.thread_id), outcome.checkpoint_id)
+        committed = read_committed_turn(conn, spec.thread_id, outcome.checkpoint_id)
     turn_id = command.turn_id
     if turn_id is None or committed is None or committed.input_keys != outcome.input_keys:
         raise ValueError("Final checkpoint does not confirm the settled inputs")

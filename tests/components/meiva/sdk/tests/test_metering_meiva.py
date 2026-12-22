@@ -7,6 +7,7 @@ from pathlib import Path
 
 from meiva.sdk_surface import meiva_module, metering
 from meiva.sdk_surface.pure.plans.metering.recorder_plan import is_recorder
+from meiva.support.context.tests.agents import agent_uuid
 
 _CHILD = Path(__file__).parent / "bootstrap" / "child_sdk_probes.py"
 
@@ -42,7 +43,7 @@ def test_plain_python_import_installs_sdk_events(tmp_path: Path) -> None:
     target.write_text("hello")
     result = subprocess.run(  # noqa: S603 — fixed Python code and an isolated fixture path
         [sys.executable, str(_CHILD), "plain_import_sdk_events", str(target)],
-        env={**os.environ, "MEIVA_AGENT_ID": "42"},
+        env={**os.environ, "MEIVA_AGENT_ID": str(agent_uuid(42))},
         capture_output=True,
         text=True,
         check=False,
@@ -51,5 +52,5 @@ def test_plain_python_import_installs_sdk_events(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     rows = json.loads(result.stdout)
     assert len(rows) == 1
-    assert rows[0]["agent_id"] == 42
+    assert rows[0]["agent_id"] == str(agent_uuid(42))
     assert rows[0]["attributes"]["fn"] == "files.read"

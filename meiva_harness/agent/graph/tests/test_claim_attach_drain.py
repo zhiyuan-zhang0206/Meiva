@@ -19,6 +19,7 @@ from base.lm.attach.constants import ATTACH_MAX_FILE_BYTES
 from base.paths import meiva_home
 from base.tests.langgraph_views import command_update
 from meiva.support.context import MeivaContext
+from meiva.support.context.tests.agents import fixture_identity
 from meiva_harness.agent.graph._attach_drain import build_attach_drain
 from meiva_harness.agent.graph._attach_merge import merge_attachments
 from meiva_harness.agent.graph.claim.node import claim_node_impl
@@ -36,6 +37,7 @@ def _write_png(path: Path) -> None:
 
 def _context(model_name: str) -> MeivaContext:
     return MeivaContext(
+        identity=fixture_identity(1),
         llm=cast("BaseChatModel", SimpleNamespace(model_name=model_name)),
         agent=fixture_slices(default_reader=defaults()),
         catalog=build_model_catalog(home=meiva_home()),

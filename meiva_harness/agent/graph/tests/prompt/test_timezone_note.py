@@ -19,6 +19,7 @@ from base.clock.tests.manual_timers import ManualTimers
 from base.host.env.tests.configuration import defaults, fixture_slices
 from meiva.support.context import MeivaContext
 from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.input_composer.prompt.context_notes import (
     RANK_CLUSTER_MEMORY,
     RANK_TIMEZONE,
@@ -36,7 +37,9 @@ def _clock(tz: str, now: datetime = WINTER) -> Clock:
 
 def _context(clock: Clock, agent_id: int | None = 7) -> MeivaContext:
     return MeivaContext(
-        identity=AgentIdentity(agent_id=agent_id, owns_loop=True) if agent_id is not None else None,
+        identity=AgentIdentity(agent_id=agent_uuid(agent_id), owns_loop=True)
+        if agent_id is not None
+        else None,
         clock_factory=lambda: clock,
         agent=fixture_slices(default_reader=defaults(general__message_timestamps=False)),
     )
@@ -119,7 +122,7 @@ def test_notes_follow_the_clock_of_their_own_context() -> None:
 def test_the_clock_is_read_each_time_a_note_is_built() -> None:
     clocks = iter([_clock("UTC"), _clock("America/New_York")])
     context = MeivaContext(
-        identity=AgentIdentity(1, True),
+        identity=AgentIdentity(agent_uuid(1), True),
         clock_factory=lambda: next(clocks),
         agent=fixture_slices(default_reader=defaults(general__message_timestamps=False)),
     )

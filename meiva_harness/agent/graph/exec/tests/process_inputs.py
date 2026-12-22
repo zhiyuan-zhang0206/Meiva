@@ -16,6 +16,7 @@ from base.paths.home import user_home
 from base.paths.host_home import host_home
 from base.toolchain import editable_install
 from meiva.support.context import MeivaContext
+from meiva.support.context.tests.agents import fixture_identity
 from meiva.support.turn_resources import HostedTurnResources
 from meiva_harness.agent.execution.protocol import ResultPayload
 from meiva_harness.agent.graph.exec._child_boundary import ParentFacts
@@ -130,6 +131,7 @@ def exec_runtime(
 ) -> Runtime[MeivaContext]:
     return Runtime(
         context=MeivaContext(
+            identity=fixture_identity(1),
             meiva_home=resolve_meiva_home(),
             hosted_resources=hosted_resources,
             agent=agent or fixture_slices(default_reader=defaults()),

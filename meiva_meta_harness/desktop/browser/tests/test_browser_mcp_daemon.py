@@ -13,6 +13,7 @@ from mcp.types import CONNECTION_CLOSED
 
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.fakes import system_clock
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser import page_lifecycle
 from meiva_meta_harness.desktop.browser.mcp_daemon import (
     ChromeMcpDaemon,
@@ -359,9 +360,9 @@ async def test_socket_in_use_true_when_listener_present() -> None:
 
 async def test_agent_affinity_shares_page_across_connections() -> None:
     d, up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "a"}, 7)
-    assert d.pages.get_agent_page(7) == 1
-    res = await d.call_tool_for_agent("take_snapshot", {}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "a"}, agent_uuid(7))
+    assert d.pages.get_agent_page(agent_uuid(7)) == 1
+    res = await d.call_tool_for_agent("take_snapshot", {}, agent_uuid(7))
     assert res.is_error is False
     assert ("select_page", {"pageId": 1}, 1) in up.calls
     assert up.calls[-1] == ("take_snapshot", {"pageId": 1}, 1)
@@ -369,40 +370,40 @@ async def test_agent_affinity_shares_page_across_connections() -> None:
 
 async def test_agent_affinity_isolated_between_agents() -> None:
     d, up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "a"}, 7)
-    await d.call_tool_for_agent("new_page", {"url": "b"}, 8)
-    res = await d.call_tool_for_agent("take_snapshot", {}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "a"}, agent_uuid(7))
+    await d.call_tool_for_agent("new_page", {"url": "b"}, agent_uuid(8))
+    res = await d.call_tool_for_agent("take_snapshot", {}, agent_uuid(7))
     assert res.is_error is False
     assert up.calls[-1] == ("take_snapshot", {"pageId": 1}, 1)
 
 
 async def test_agent_affinity_repin_failure_drops_slot() -> None:
     d, up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "a"}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "a"}, agent_uuid(7))
     up.pages.clear()
     up.selected = None
-    res = await d.call_tool_for_agent("take_snapshot", {}, 7)
+    res = await d.call_tool_for_agent("take_snapshot", {}, agent_uuid(7))
     assert res.is_error is True
-    assert d.pages.get_agent_page(7) is None
+    assert d.pages.get_agent_page(agent_uuid(7)) is None
 
 
 async def test_agent_affinity_management_tools_update_slot() -> None:
     d, _up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "a"}, 7)
-    await d.call_tool_for_agent("new_page", {"url": "b"}, 7)
-    assert d.pages.get_agent_page(7) == 2
-    await d.call_tool_for_agent("select_page", {"pageId": 1}, 7)
-    assert d.pages.get_agent_page(7) == 1
-    await d.call_tool_for_agent("close_page", {"pageId": 1}, 7)
-    assert d.pages.get_agent_page(7) is None
+    await d.call_tool_for_agent("new_page", {"url": "a"}, agent_uuid(7))
+    await d.call_tool_for_agent("new_page", {"url": "b"}, agent_uuid(7))
+    assert d.pages.get_agent_page(agent_uuid(7)) == 2
+    await d.call_tool_for_agent("select_page", {"pageId": 1}, agent_uuid(7))
+    assert d.pages.get_agent_page(agent_uuid(7)) == 1
+    await d.call_tool_for_agent("close_page", {"pageId": 1}, agent_uuid(7))
+    assert d.pages.get_agent_page(agent_uuid(7)) is None
 
 
 async def test_agent_affinity_accepts_integral_float_page_id() -> None:
     d, _up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "a"}, 7)
-    await d.call_tool_for_agent("new_page", {"url": "b"}, 7)
-    await d.call_tool_for_agent("select_page", {"pageId": 1.0}, 7)
-    assert d.pages.get_agent_page(7) == 1
+    await d.call_tool_for_agent("new_page", {"url": "a"}, agent_uuid(7))
+    await d.call_tool_for_agent("new_page", {"url": "b"}, agent_uuid(7))
+    await d.call_tool_for_agent("select_page", {"pageId": 1.0}, agent_uuid(7))
+    assert d.pages.get_agent_page(agent_uuid(7)) == 1
 
 
 async def test_isolated_context_page_is_selected_and_recorded_without_a_group() -> None:
@@ -411,20 +412,22 @@ async def test_isolated_context_page_is_selected_and_recorded_without_a_group() 
     # creation (it is ours by creation) as not grouped, and is never put in a group.
     d, _up = browser_daemon_with_fake_upstream()
     await d.call_tool_for_agent(
-        "new_page", {"url": "https://discord.com/app", "isolatedContext": "reg-7"}, 7
+        "new_page",
+        {"url": "https://discord.com/app", "isolatedContext": f"reg-{agent_uuid(7)}"},
+        agent_uuid(7),
     )
-    assert d.pages.get_agent_page(7) == 1
+    assert d.pages.get_agent_page(agent_uuid(7)) == 1
     record = d.pages.record_for_page(1)
-    assert record is not None and record.owner == 7 and not record.grouped
+    assert record is not None and record.owner == agent_uuid(7) and not record.grouped
     assert chrome(d).titles == {}
 
 
 async def test_agent_close_with_integral_float_drops_ttl_slot() -> None:
     d, _up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "a"}, 7)
-    await d.call_tool_for_agent("new_page", {"url": "b"}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "a"}, agent_uuid(7))
+    await d.call_tool_for_agent("new_page", {"url": "b"}, agent_uuid(7))
     assert d.pages.record_for_page(2) is not None
-    await d.call_tool_for_agent("close_page", {"pageId": 2.0}, 7)
+    await d.call_tool_for_agent("close_page", {"pageId": 2.0}, agent_uuid(7))
     assert d.pages.record_for_page(2) is None
     assert len(d.pages.records) == 1
 
@@ -456,7 +459,7 @@ async def test_handle_client_agent_id_adopts_agent_page(tmp_path: Path) -> None:
             "method": "call_tool",
             "tool": "new_page",
             "args": {"url": "a"},
-            "agent_id": 7,
+            "agent_id": str(agent_uuid(7)),
         }
     )
     assert resp1["ok"] is True
@@ -466,7 +469,7 @@ async def test_handle_client_agent_id_adopts_agent_page(tmp_path: Path) -> None:
             "method": "call_tool",
             "tool": "take_snapshot",
             "args": {},
-            "agent_id": 7,
+            "agent_id": str(agent_uuid(7)),
         }
     )
     assert resp2["ok"] is True
@@ -480,12 +483,12 @@ async def test_handle_client_agent_id_adopts_agent_page(tmp_path: Path) -> None:
 
 async def test_release_agent_page_closes_only_that_agent() -> None:
     d, up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "a1"}, 7)
-    await d.call_tool_for_agent("new_page", {"url": "a2"}, 7)
-    await d.call_tool_for_agent("new_page", {"url": "b"}, 8)
+    await d.call_tool_for_agent("new_page", {"url": "a1"}, agent_uuid(7))
+    await d.call_tool_for_agent("new_page", {"url": "a2"}, agent_uuid(7))
+    await d.call_tool_for_agent("new_page", {"url": "b"}, agent_uuid(8))
     up.calls.clear()
 
-    page_id = await page_lifecycle.release_agent_page(d, 7)
+    page_id = await page_lifecycle.release_agent_page(d, agent_uuid(7))
 
     assert page_id == 2
     # meiva:note
@@ -494,27 +497,27 @@ async def test_release_agent_page_closes_only_that_agent() -> None:
     assert len(chrome(d).closed) == 2
     assert 1 not in up.pages and 2 not in up.pages
     assert up.pages == {3: "b"}
-    assert d.pages.get_agent_page(7) is None
-    assert d.pages.get_agent_page(8) == 3
+    assert d.pages.get_agent_page(agent_uuid(7)) is None
+    assert d.pages.get_agent_page(agent_uuid(8)) == 3
 
 
 async def test_release_agent_page_idempotent_and_no_slot() -> None:
     d, up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "a"}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "a"}, agent_uuid(7))
     up.calls.clear()
 
-    assert await page_lifecycle.release_agent_page(d, 7) == 1
-    assert await page_lifecycle.release_agent_page(d, 7) is None
-    assert await page_lifecycle.release_agent_page(d, 99) is None
+    assert await page_lifecycle.release_agent_page(d, agent_uuid(7)) == 1
+    assert await page_lifecycle.release_agent_page(d, agent_uuid(7)) is None
+    assert await page_lifecycle.release_agent_page(d, agent_uuid(99)) is None
     assert len(chrome(d).closed) == 1
 
 
 async def test_release_agent_page_keeps_slot_when_chrome_tabs_cannot_be_read() -> None:
     d, up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "a"}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "a"}, agent_uuid(7))
     chrome(d).read_error = TimeoutError("wedged")
-    assert await page_lifecycle.release_agent_page(d, 7) is None
-    assert d.pages.get_agent_page(7) == 1
+    assert await page_lifecycle.release_agent_page(d, agent_uuid(7)) is None
+    assert d.pages.get_agent_page(agent_uuid(7)) == 1
     assert up.pages == {1: "a"}
     assert chrome(d).closed == []
 
@@ -542,14 +545,22 @@ async def test_release_agent_page_wire_method() -> None:
         return json.loads(line)
 
     await roundtrip(
-        {"id": 1, "method": "call_tool", "tool": "new_page", "args": {"url": "a"}, "agent_id": 7}
+        {
+            "id": 1,
+            "method": "call_tool",
+            "tool": "new_page",
+            "args": {"url": "a"},
+            "agent_id": str(agent_uuid(7)),
+        }
     )
-    resp = await roundtrip({"id": 2, "method": "release_agent_page", "agent_id": 7})
+    resp = await roundtrip(
+        {"id": 2, "method": "release_agent_page", "agent_id": str(agent_uuid(7))}
+    )
     assert resp["ok"] is True
     assert resp["result"]["page_id"] == 1
     released_daemon = daemon_ref[0]
     assert released_daemon is not None
-    assert released_daemon.pages.get_agent_page(7) is None
+    assert released_daemon.pages.get_agent_page(agent_uuid(7)) is None
 
     bad = await roundtrip({"id": 3, "method": "release_agent_page"})
     assert bad["ok"] is False
@@ -610,8 +621,12 @@ async def test_gateway_origin_navigation_is_an_ordinary_navigation() -> None:
     gateway = "http://gateway.example:8000"
     d, up = browser_daemon_with_fake_upstream()
 
-    opened = await d.call_tool_for_agent("navigate_page", {"url": f"{gateway}/pages/1"}, 7)
-    again = await d.call_tool_for_agent("navigate_page", {"url": f"{gateway}/pages/2"}, 7)
+    opened = await d.call_tool_for_agent(
+        "navigate_page", {"url": f"{gateway}/pages/1"}, agent_uuid(7)
+    )
+    again = await d.call_tool_for_agent(
+        "navigate_page", {"url": f"{gateway}/pages/2"}, agent_uuid(7)
+    )
     await asyncio.sleep(0)
 
     assert not opened.is_error and not again.is_error

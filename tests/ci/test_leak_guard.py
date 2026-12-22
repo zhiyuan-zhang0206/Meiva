@@ -31,6 +31,7 @@ import meiva
 from meiva.sdk_surface import agent_identity
 from meiva.support.context import MeivaContext
 from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import agent_uuid
 from scripts.ci import shard_counts
 from scripts.ci.tests import leak_guard_suite
 
@@ -248,7 +249,9 @@ def test_agent_identity_holds_no_process_global_slot() -> None:
 def test_native_admission_does_not_rebind_the_sdk_identity() -> None:
     context = meiva.context
     expected = agent_identity.agent_id()
-    hosted = MeivaContext(identity=AgentIdentity(43 if expected == 42 else 42, True))
+    hosted = MeivaContext(
+        identity=AgentIdentity(agent_uuid(43 if expected == agent_uuid(42) else 42), True)
+    )
     assert hosted.require_identity().agent_id != expected
     assert meiva.context is context
     assert agent_identity.agent_id() == expected

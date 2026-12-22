@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import UUID
 
 from base.host.env.agent_env import AGENT_ID_ENV
 
@@ -17,7 +18,7 @@ class SessionHost:
 
 
 def session_environment(
-    host: SessionHost, *, activate_venv: bool, agent_id: int | None
+    host: SessionHost, *, activate_venv: bool, agent_id: UUID | None
 ) -> dict[str, str]:
     """Supply the owner and activate the checkout only for sessions inside it."""
     env = dict(host.launch_facts)

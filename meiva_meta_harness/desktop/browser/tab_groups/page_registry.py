@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from base.clock import Clock
 from meiva_meta_harness.desktop.browser.tab_groups.page_ledger import PageRecord
 from meiva_meta_harness.desktop.browser.tab_groups.page_store import RecordStore, SelectionStore
@@ -43,8 +45,8 @@ class PageRegistry:
         self._clock = clock
         self._store = store
         self._selection_store = selection_store
-        self.affinity: dict[int, int | None] = {}
-        self.selected_targets: dict[int, str] = selection_store.load()
+        self.affinity: dict[UUID, int | None] = {}
+        self.selected_targets: dict[UUID, str] = selection_store.load()
         self.records: dict[str, PageRecord] = store.load()
         self.page_targets: dict[int, str] = {}
         self.close_failures: dict[str, int] = {}
@@ -58,17 +60,17 @@ class PageRegistry:
     def now(self) -> float:
         return self._clock.now().timestamp()
 
-    def get_agent_page(self, agent_id: int) -> int | None:
+    def get_agent_page(self, agent_id: UUID) -> int | None:
         return self.affinity.get(agent_id)
 
     # meiva:note
     # A page of None also forgets the saved selection: there is nothing to restore.
-    def set_agent_page(self, agent_id: int, page_id: int | None) -> None:
+    def set_agent_page(self, agent_id: UUID, page_id: int | None) -> None:
         self.affinity[agent_id] = page_id
         if page_id is None:
             self.set_selected_target(agent_id, None)
 
-    def set_selected_target(self, agent_id: int, target_id: str | None) -> None:
+    def set_selected_target(self, agent_id: UUID, target_id: str | None) -> None:
         if target_id is None:
             changed = self.selected_targets.pop(agent_id, None) is not None
         else:
@@ -84,7 +86,7 @@ class PageRegistry:
     # someone else opened meanwhile, or that has no agent, carries no record). It
     # starts `grouped` only when the background grouping already reported success.
     def register_created_page(
-        self, target_id: str | None, agent_id: int | None, page_id: int | None
+        self, target_id: str | None, agent_id: UUID | None, page_id: int | None
     ) -> None:
         if target_id is None or agent_id is None:
             return
@@ -154,8 +156,8 @@ class PageRegistry:
     # Clear every agent slot naming `page_id` (the page is gone); returns one
     # cleared affinity owner for logs. A slot left naming a closed page would make
     # the owner's next call re-pin against a dead id first.
-    def clear_affinity_for_page(self, page_id: int) -> int | None:
-        owner: int | None = None
+    def clear_affinity_for_page(self, page_id: int) -> UUID | None:
+        owner: UUID | None = None
         for agent_id, current in list(self.affinity.items()):
             if current == page_id:
                 self.set_agent_page(agent_id, None)

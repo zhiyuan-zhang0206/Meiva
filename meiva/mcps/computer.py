@@ -17,6 +17,7 @@ import socket
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AsyncExitStack, suppress
 from pathlib import Path
+from uuid import UUID
 
 from mcp.types import CallToolResult, ListToolsResult, Tool
 
@@ -34,6 +35,10 @@ LINE_LIMIT = 64 * 1024 * 1024
 # briefly before failing (mirrors the wrapper's own connect retry).
 _CONNECT_ATTEMPTS = 10
 _CONNECT_DELAY_S = 0.5
+
+
+def _wire_agent(agent_id: UUID | None) -> str | None:
+    return None if agent_id is None else str(agent_id)
 
 
 class ComputerLineSession:
@@ -59,7 +64,7 @@ class ComputerLineSession:
         self._asleep = asleep
         self._id = 0
         self._sock = sock  # re-dial path used when the stream desyncs
-        self.client_agent_id: int | None = None
+        self.client_agent_id: UUID | None = None
 
     async def close(self) -> None:
         await _close_writer(self._writer)
@@ -76,7 +81,7 @@ class ComputerLineSession:
     async def _request(self, payload: Mapping[str, object], *, with_agent: bool) -> object:
         self._id += 1
         if with_agent:
-            payload = {"id": self._id, **payload, "agent_id": self.client_agent_id}
+            payload = {"id": self._id, **payload, "agent_id": _wire_agent(self.client_agent_id)}
         else:
             payload = {"id": self._id, **payload}
         self._writer.write((json.dumps(payload, ensure_ascii=False) + "\n").encode())
@@ -203,14 +208,14 @@ class DirectComputerClient:
         socket_path: Path,
         *,
         timeout_seconds: float = 60.0,
-        agent_id_resolver: Callable[[], int | None] | None = None,
+        agent_id_resolver: Callable[[], UUID | None] | None = None,
     ) -> None:
         self.socket_path = socket_path
         self.timeout_seconds = timeout_seconds
         self._agent_id_resolver = agent_id_resolver
 
     def list_tools(
-        self, server: str, *, timeout_seconds: float, agent_id: int | None
+        self, server: str, *, timeout_seconds: float, agent_id: UUID | None
     ) -> list[ToolInfo]:
         del server, agent_id
         raw = _sync_computer_request(
@@ -246,7 +251,7 @@ class DirectComputerClient:
         args: Mapping[str, object],
         *,
         timeout_seconds: float,
-        agent_id: int | None,
+        agent_id: UUID | None,
     ) -> dict[str, object]:
         del server
         effective_agent_id = (
@@ -258,7 +263,7 @@ class DirectComputerClient:
             "method": "call_tool",
             "tool": tool,
             "args": dict(args),
-            "agent_id": effective_agent_id,
+            "agent_id": _wire_agent(effective_agent_id),
         }
         raw = _sync_computer_request(self.socket_path, payload, timeout_seconds=timeout_seconds)
         if not is_object_dict(raw):

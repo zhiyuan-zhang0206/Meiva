@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
+from uuid import UUID
 
 from base.agents.messages.inbound import InterruptReason
 from base.clock import Clock
@@ -21,7 +22,7 @@ from meiva_harness.agent.runtime.meiva_harness_contract import MeivaHarnessStopA
 
 @dataclass(slots=True)
 class LocalStopAuthority:
-    agent_id: int
+    agent_id: UUID
     started_at: datetime
     clock: Clock
     _next_command_id: int = 1

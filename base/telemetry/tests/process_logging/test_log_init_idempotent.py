@@ -13,6 +13,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -26,7 +27,7 @@ _PROCESS_LOGGING = Path(__file__).with_name("_process_logging_child.py")
 @pytest.mark.parametrize(
     ("role", "filename", "service_started"),
     [
-        ("subprocess", "agent-17.log", False),
+        ("subprocess", f"agent-{UUID(int=17)}.log", False),
         ("gateway", "restarter.log", True),
         ("default-gateway", "gateway.log", True),
         ("cross-role", "restarter.log", True),
@@ -58,7 +59,7 @@ def test_process_logging_opens_each_sink_once(
 @pytest.mark.parametrize(
     ("role", "filename"),
     [
-        ("subprocess", "agent-17.log"),
+        ("subprocess", f"agent-{UUID(int=17)}.log"),
         ("gateway", "restarter.log"),
         ("default-gateway", "gateway.log"),
     ],

@@ -17,7 +17,7 @@ from meiva.support.host_sdk import ReadSelfTimeline, RestartSelf
 
 __all_for_meiva__ = [
     "AGENT_ID",
-    "AGENT_UUID",
+    "ALIAS",
     "MACHINE_SPEC",
     "MachineSpec",
     "attach",
@@ -35,9 +35,10 @@ __all_for_meiva__ = [
 #
 # Annotation-only (no value binding) keeps the name out of the module dict so
 # every `meiva.self.AGENT_ID` access routes to `__getattr__`.
-AGENT_ID: int
-AGENT_UUID: UUID | None
-"""Agent UUID verified for a tool process launched by a Node host."""
+AGENT_ID: UUID
+"""Your agent id, a UUID."""
+ALIAS: int | None
+"""Your short display number, or `None` if you have none. Never an identifier."""
 
 
 class MachineSpec(NamedTuple):
@@ -57,19 +58,12 @@ MACHINE_SPEC: MachineSpec
 
 
 def __getattr__(name: str) -> object:
-    if name in {"AGENT_ID", "AGENT_UUID"}:
+    if name in {"AGENT_ID", "ALIAS"}:
         host = host_client()
-        if name == "AGENT_UUID":
-            return None if host is None else host.identity().agent
+        if name == "ALIAS":
+            return None if host is None else host.identity().alias
         if host is not None:
-            alias = host.identity().alias
-            if alias is None:
-                raise ValueError("This Node Agent has no verified number; use AGENT_UUID")
-            return alias
-        # Re-export the framework-internal identity as a plain int (the None
-        # placeholder before bootstrap). `meiva.help(meiva.self)` still documents
-        # the name from the AnnAssign + PEP 224 docstring above — a bare value
-        # routes through the doc-carrying constant renderer there.
+            return host.identity().agent
         import meiva.sdk_surface.agent_identity
 
         return meiva.sdk_surface.agent_identity.agent_id()

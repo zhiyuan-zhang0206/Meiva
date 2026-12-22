@@ -38,6 +38,7 @@ from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home, resolve_meiva_home
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import EMPTY
+from meiva.support.context.tests.agents import agent_uuid, fixture_identity
 from meiva_harness.agent.graph.hooks.compact import auto_compact_for_llm, generate_summary
 from meiva_harness.agent.state import AgentState, CompactState, ContextReset
 from meiva_harness.agent.tests.scripted_model import ScriptedChatModel
@@ -89,6 +90,7 @@ def _fake_llm_seq(*summaries: str) -> ScriptedChatModel:
 def _runtime_with_llm(llm: BaseChatModel) -> Runtime[MeivaContext]:
     # These unit tests have no DB and no inbox: the container-mode context.
     ctx = MeivaContext(
+        identity=fixture_identity(1),
         meiva_home=resolve_meiva_home(),
         user_home=Path.home(),
         llm=llm,
@@ -120,7 +122,7 @@ async def test_generate_summary_returns_summary():
         msgs,
         llm,
         slices,
-        agent_id=228,
+        agent_id=agent_uuid(228),
         catalog=build_model_catalog(home=meiva_home()),
         now=system_clock().now,
         inputs=TimestampPolicy.off(),
@@ -146,7 +148,7 @@ async def test_generate_summary_remembers_the_call_that_produced_it() -> None:
         msgs,
         _fake_llm(response=response),
         slices,
-        agent_id=228,
+        agent_id=agent_uuid(228),
         catalog=build_model_catalog(home=meiva_home()),
         now=system_clock().now,
         inputs=TimestampPolicy.off(),

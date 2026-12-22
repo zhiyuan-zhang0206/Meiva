@@ -12,7 +12,7 @@ import pytest
 from base.api_contracts.host.agent_roster import AgentDirectoryRow
 from meiva.sdk_surface import process_context
 from meiva.support.context import MeivaContext
-from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import fixture_identity
 from meiva.support.host_sdk import (
     AgentStatusRead,
     CallerIdentity,
@@ -68,7 +68,7 @@ def bound_watcher() -> Iterator[Callable[[list[Answer]], HostSDKStub]]:
     def bind(statuses: list[Answer]) -> HostSDKStub:
         stub = stack.enter_context(host_sdk_stub(_host(statuses)))
         process_context.bind_context(
-            MeivaContext(identity=AgentIdentity(agent_id=7, owns_loop=False), environ=stub.environ)
+            MeivaContext(identity=fixture_identity(7, owns_loop=False), environ=stub.environ)
         )
         return stub
 
@@ -90,7 +90,7 @@ def test_an_already_idle_target_wakes_on_the_first_read(
     [read, _identity, wake] = host.requests
     assert read == ReadAgentStatus(target=42)
     assert isinstance(wake, SendToAgent)
-    assert wake.target == 7
+    assert wake.target == _LAUNCHER
 
 
 def test_watch_reads_status_until_idle_through_a_host_refusal(
@@ -126,7 +126,7 @@ def test_watch_retries_unavailable_as_a_failed_status_observation(
     *reads, _identity, wake = host.requests
     assert reads == [ReadAgentStatus(target=42)] * 4
     assert isinstance(wake, SendToAgent)
-    assert wake.target == 7
+    assert wake.target == _LAUNCHER
     output = capsys.readouterr().out
     assert output.count("status read failed") == 1
     assert "status read recovered" in output

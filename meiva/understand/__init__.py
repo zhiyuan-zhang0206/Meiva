@@ -55,11 +55,14 @@ def understand(
             base_dir = cwd.get()
         else:
             base_dir = files.workspace_base_for(context)
-        agent_id = agent_identity.agent_id(context)
-        output = None if agent_id is None else files.agent_workspace(agent_id) / ".exec_output"
+        output = (
+            None
+            if agent_identity.agent_id(context) is None
+            else files.workspace_base_for(context) / ".exec_output"
+        )
         return endpoint.execute(
             UnderstandRequest(
-                version=2,
+                version=3,
                 type="understand",
                 meiva_home=endpoint.home,
                 credentials=dict(settings.provider_keys().secrets),

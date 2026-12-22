@@ -24,11 +24,13 @@ import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import UUID
 
 from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
+from base.api_contracts.identity import parse_agent_uuid
 from base.clock import SYSTEM_TIMERS
 from base.host.env.agent_env import (
     AGENT_ID_ENV,
@@ -43,6 +45,7 @@ from base.host.net.resilience import retry_asleep
 from base.host.system.hostport import Host
 from base.paths import chrome_mcp_socket, chrome_mcp_socket_candidates, meiva_home
 from base.paths.home import user_home
+from meiva.support.host_sdk import host_sdk_client
 from meiva_meta_harness.desktop.browser.routing.mcp_socket_bridge import (
     CONNECT_TIMEOUT_S,
     ReconnectingLink,
@@ -119,7 +122,7 @@ async def _serve(
     socket_path: Path,
     timeout_reader: Callable[[], float],
     routes: BrowserRoutes,
-    agent_id: int | None,
+    agent_id: UUID | None,
 ) -> None:
     link = ReconnectingSocketLink(socket_path=socket_path, timeout_reader=timeout_reader)
 
@@ -131,6 +134,9 @@ async def _serve(
         routes, local_request=local_request, ssh_browser_factory=SshBrowser
     )
     session.client_agent_id = agent_id
+    host = host_sdk_client(os.environ)
+    if host is not None:
+        session.client_workspace = lambda: host.identity().workspace
     await session.start()
 
     async def _list_tools(
@@ -205,7 +211,7 @@ def _local_only_routes(socket_path: Path, *, home: Path, timeout_s: float) -> Br
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     raw_id = os.environ.get(AGENT_ID_ENV)
-    agent_id = int(raw_id) if raw_id else None
+    agent_id = parse_agent_uuid(raw_id) if raw_id else None
     direct_sock = direct_socket_path(args)
     if direct_sock is not None:
         home = (

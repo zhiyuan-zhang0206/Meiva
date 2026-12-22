@@ -27,6 +27,7 @@ from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home, resolve_meiva_home
 from meiva.support.context import AgentIdentity, MeivaContext
 from meiva.support.context.extensions import EMPTY
+from meiva.support.context.tests.agents import agent_uuid, fixture_identity
 from meiva_harness.agent.graph.hooks.compact import (
     COMPACT_MAX_ATTEMPTS,
     CompactionFailedError,
@@ -107,6 +108,7 @@ def runtime_with_llm(
     slices: AgentSlices,
 ) -> Runtime[MeivaContext]:
     ctx = MeivaContext(
+        identity=fixture_identity(1),
         meiva_home=resolve_meiva_home(),
         user_home=Path.home(),
         llm=llm,
@@ -234,7 +236,7 @@ async def test_auto_compact_hook_clears_history_and_parks_summary(
     assert result["goto"] == "init_context"
     [monitoring] = loguru_records.extras(event="compaction_completed")
     assert monitoring | {"msg": None} == {
-        "agent_id": 1,
+        "agent_id": agent_uuid(1),
         "compact_kind": "auto",
         "reminder_shown": False,
         "compactions": 1,
@@ -401,9 +403,7 @@ def owning_inbox(ctx: MeivaContext, batch: list[ClaimedInbound]) -> Runtime[Meiv
     async def claim() -> list[ClaimedInbound]:
         return pending.popleft() if pending else []
 
-    ctx = replace(
-        ctx, identity=ctx.identity or AgentIdentity(agent_id=batch[0].agent_id, owns_loop=True)
-    )
+    ctx = replace(ctx, identity=ctx.identity or AgentIdentity(batch[0].agent_id, owns_loop=True))
     host_ctx = as_meiva_harness_host(ctx, resolve_meiva_home())
     return Runtime(context=replace(host_ctx, claim_meiva_harness_inbox=claim))
 
@@ -417,6 +417,7 @@ def make_runtime(
     if llm is None:
         llm = AsyncMock()
     ctx = MeivaContext(
+        identity=fixture_identity(1),
         meiva_home=resolve_meiva_home(),
         user_home=Path.home(),
         llm=llm,

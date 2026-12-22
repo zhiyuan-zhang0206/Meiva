@@ -10,7 +10,7 @@ from langgraph.types import Overwrite
 from base.agents.prompt.capabilities import RecallCandidate, recall_candidates
 from base.host.env.agent_slices import AgentSlices
 from base.log import logger
-from meiva.support.context import MeivaContext, agent_id_from_config
+from meiva.support.context import MeivaContext
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.graph.hooks.compact import auto_compact_will_fire
 from meiva_harness.agent.hooks import Hook
@@ -80,6 +80,7 @@ class SkillRecallHook(Hook):
         config: RunnableConfig,
         excluded: set[str],
     ) -> list[RecallCandidate]:
+        del config
         candidates = retained_candidates(
             recall_candidates(
                 skill_view(
@@ -118,7 +119,7 @@ class SkillRecallHook(Hook):
             agent=agent,
             catalog=catalog,
             keys=runtime.context.require_provider_keys(),
-            agent_id=agent_id_from_config(config),
+            agent_id=runtime.context.require_agent_id(),
             now=runtime.context.require_clock().now,
         )
         return candidates if passed else []
@@ -130,6 +131,7 @@ class SkillRecallHook(Hook):
         config: RunnableConfig,
         candidates: list[RecallCandidate],
     ) -> SkillRecall | None:
+        del config
         agent = runtime.context.require_agent()
         catalog = require_model_catalog(runtime.context.require_catalog())
         deadline = agent.skill_recall.skill_recall_deadline_seconds
@@ -141,7 +143,7 @@ class SkillRecallHook(Hook):
                     agent=agent,
                     catalog=catalog,
                     keys=runtime.context.require_provider_keys(),
-                    agent_id=agent_id_from_config(config),
+                    agent_id=runtime.context.require_agent_id(),
                     peer_turn=not tail_has_skill_recall_inbound(state.messages),
                     created_at=runtime.context.require_clock().now(),
                     inputs=runtime.context.timestamp_policy(),

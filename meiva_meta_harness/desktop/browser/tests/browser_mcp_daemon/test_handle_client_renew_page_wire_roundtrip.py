@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser.mcp_daemon import ChromeMcpDaemon, handle_client
 from meiva_meta_harness.desktop.browser.tests.test_browser_mcp_daemon import (
     FakeUpstream,
@@ -41,7 +42,7 @@ async def test_handle_client_renew_page_wire_roundtrip() -> None:
                 "method": "call_tool",
                 "tool": "new_page",
                 "args": {"url": "x"},
-                "agent_id": 7,
+                "agent_id": str(agent_uuid(7)),
             }
         )
         assert opened["ok"] is True
@@ -51,7 +52,7 @@ async def test_handle_client_renew_page_wire_roundtrip() -> None:
                 "method": "call_tool",
                 "tool": "renew_page",
                 "args": {"ttl": 120},
-                "agent_id": 7,
+                "agent_id": str(agent_uuid(7)),
             }
         )
         assert renewed["ok"] is True

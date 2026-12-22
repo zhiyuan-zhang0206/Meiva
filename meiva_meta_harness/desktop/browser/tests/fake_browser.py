@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from typing import Protocol
+from uuid import UUID
 
 from meiva_meta_harness.desktop.browser.tab_groups.grouping import agent_id_of_title, group_title
 from meiva_meta_harness.desktop.browser.tab_groups.page_ledger import PageRecord, TabState
@@ -28,14 +29,14 @@ class BindableUpstream(Protocol):
 # meiva:note
 # The selection file of a test: the agents' saved selections kept in memory, saves counted.
 class MemorySelection:
-    def __init__(self, selected: dict[int, str] | None = None) -> None:
+    def __init__(self, selected: dict[UUID, str] | None = None) -> None:
         self.selected = dict(selected or {})
         self.saves = 0
 
-    def load(self) -> dict[int, str]:
+    def load(self) -> dict[UUID, str]:
         return dict(self.selected)
 
-    def save(self, selected: dict[int, str]) -> None:
+    def save(self, selected: dict[UUID, str]) -> None:
         self.selected = dict(selected)
         self.saves += 1
 
@@ -159,7 +160,7 @@ class FakeBrowser:
     async def snapshot(self) -> frozenset[str] | None:
         return frozenset(self.targets)
 
-    async def new_target(self, agent_id: int, before: frozenset[str] | None) -> str | None:
+    async def new_target(self, agent_id: UUID, before: frozenset[str] | None) -> str | None:
         if before is None:
             return None
         new = set(self.targets) - before
@@ -167,7 +168,7 @@ class FakeBrowser:
 
     async def group_new_page(
         self,
-        agent_id: int,
+        agent_id: UUID,
         before: frozenset[str] | None,
         *,
         on_grouped: Callable[[str], None] | None = None,

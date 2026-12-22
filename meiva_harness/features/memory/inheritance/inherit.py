@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+from uuid import UUID
 
 from langchain_core.messages import HumanMessage
 
 from base.log import logger
-from base.paths import workspace_path
 from meiva.support.context import MeivaContext
 from meiva.support.host_sdk import HostSDKError, host_sdk_client
 from meiva_harness.agent.messages import NoteTag, harness_note_message
@@ -25,35 +25,42 @@ _PER_AGENT_MEMORY_DIRNAME = "memory"
 
 
 # meiva:note
-# The birth chain above this agent, read from the host that runs it. A process the host did not
-# launch has no chain to read, and a host that cannot answer now skips the note for this window
-# (the chain is immutable, so the next establishment reads the same one).
+# The birth chain above this agent with the workspaces of the ancestors on this machine, read from
+# the host that runs it. A process the host did not launch has no chain to read, and a host that
+# cannot answer now skips the note for this window (the chain is immutable, so the next
+# establishment reads the same one).
 # meiva:link meiva_builtins/features/memory/docs/memory-inheritance.md
-def _ancestor_chain(agent_id: int, ctx: MeivaContext) -> tuple[Ancestor, ...] | None:
+def _read_chain(
+    agent: UUID, ctx: MeivaContext
+) -> tuple[tuple[Ancestor, ...], dict[UUID, Path]] | None:
     host = host_sdk_client(ctx.require_environ())
     if host is None:
-        logger.debug("[inherited-memory] no host SDK connection (agent {})", agent_id)
+        logger.debug("[inherited-memory] no host SDK connection (agent {})", agent)
         return None
     try:
-        rows = host.born_chain()
+        chain = host.born_chain()
     except HostSDKError as exc:
         logger.warning(
             "[inherited-memory] born-chain read failed (agent {}): {}",
-            agent_id,
+            agent,
             exc,
-            agent_id=agent_id,
+            agent_id=agent,
         )
         return None
-    return tuple(Ancestor(agent_id=row.agent_id, label=row.label, host=row.host) for row in rows)
+    ancestors = tuple(
+        Ancestor(uuid=row.uuid, alias=row.alias, label=row.label, host=row.host)
+        for row in chain.ancestors
+    )
+    return ancestors, {uuid: Path(path) for uuid, path in chain.workspaces.items()}
 
 
 # meiva:link meiva_builtins/features/memory/docs/memory-inheritance.md
 def _read_entries(
-    ancestors: tuple[Ancestor, ...], workspaces: Mapping[int, Path]
+    ancestors: tuple[Ancestor, ...], workspaces: Mapping[UUID, Path]
 ) -> list[EntryBlocks]:
     entries: list[EntryBlocks] = []
     for ancestor in ancestors:
-        workspace = workspaces.get(ancestor.agent_id)
+        workspace = workspaces.get(ancestor.uuid)
         if workspace is None:
             continue
         entry = workspace / _PER_AGENT_MEMORY_DIRNAME / INHERIT_FILE
@@ -92,14 +99,14 @@ def inherited_memory_note(ctx: MeivaContext) -> HumanMessage | None:
         this_host = ctx.hosted_context.local_host
         rows = ctx.hosted_context.ancestors()
         chain = tuple(
-            Ancestor(agent_id=row.agent_id, label=row.label, host=row.host) for row, _ in rows
+            Ancestor(uuid=row.uuid, alias=row.alias, label=row.label, host=row.host)
+            for row, _ in rows
         )
-        workspaces = {row.agent_id: path for row, path in rows if path is not None}
+        workspaces = {row.uuid: path for row, path in rows if path is not None}
     else:
-        if aid is None or (chain := _ancestor_chain(aid, ctx)) is None:
+        if aid is None or (read := _read_chain(aid, ctx)) is None:
             return None
-        home = ctx.require_meiva_home()
-        workspaces = {row.agent_id: workspace_path(home, row.agent_id) for row in chain}
+        chain, workspaces = read
         try:
             this_host = ctx.require_machine().name()
         except MachineNameMissing:

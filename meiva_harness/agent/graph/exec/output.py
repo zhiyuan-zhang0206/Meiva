@@ -33,7 +33,6 @@ from langchain_core.messages import BaseMessage
 
 from base.agents.messages.inbound import InterruptReason
 from base.log import logger
-from base.paths import workspace_path
 
 from ._crop import ARCHIVE_NAME, CropLimits, archive_references, crop_output
 from ._result import StreamCap
@@ -50,8 +49,8 @@ _OVERFLOW_DIRNAME = ".exec_output"
 OVERFLOW_KEEP = 20
 
 
-def overflow_dir(agent_id: int, *, home: Path) -> Path:
-    return workspace_path(home, agent_id) / _OVERFLOW_DIRNAME
+def overflow_dir(workspace: Path) -> Path:
+    return workspace / _OVERFLOW_DIRNAME
 
 
 # meiva:note

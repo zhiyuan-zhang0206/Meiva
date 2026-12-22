@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from uuid import UUID
 
 from langchain_core.messages import BaseMessage
 
@@ -89,7 +90,7 @@ async def _handle_system_note(
 # COMPACT_REQUEST: run the compaction LLM to generate the summary. A request that cannot be satisfied ends in a failure note, not an exception (see `_record_compact_request_failure`). Dropped under an exit winner (the guard is in dispatch_batch via Routing.is_winner). An empty conversation is a normal state for a user-issued /compact (fresh agent), not a fault: consumed as a logged no-op. Past the no-op check the handler ends by overwriting the batch's summary or recording a failure. A newer summary overwrites an earlier one; a failed request supersedes nothing, and the earlier run is still applied. The compaction call can fail (provider error, empty output, a stalled or truncated stream); an exception that is none of those is a programming error and propagates. Only what the auto path retries (an empty summary, a transient provider error) is asked again, since a stall or protocol failure repeats on the same request. When the request cannot be satisfied the batch carries on: the history stays as it is, a system note says why, and the chats claimed beside the request are still delivered. The request row is already consumed ('done'), so the requester asks again after reading the note.
 async def _handle_compact_request(
     ctx: MeivaContext,
-    agent_id: int,
+    agent_id: UUID,
     state: _state.AgentState,
     st: BatchState,
 ) -> None:
@@ -223,7 +224,7 @@ def _turn_was_idle(state: _state.AgentState, item: ClaimedInbound) -> bool:
 async def _dispatch_item(
     ctx: MeivaContext,
     state: _state.AgentState,
-    agent_id: int,
+    agent_id: UUID,
     item: ClaimedInbound,
     st: BatchState,
 ) -> None:
@@ -248,7 +249,7 @@ async def _dispatch_item(
 async def dispatch_batch(
     ctx: MeivaContext,
     state: _state.AgentState,
-    agent_id: int,
+    agent_id: UUID,
     batch: list[ClaimedInbound],
     routing: Routing,
     st: BatchState,

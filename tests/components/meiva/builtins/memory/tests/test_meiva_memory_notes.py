@@ -8,11 +8,11 @@ from base.api_contracts.machine_identity import MachineIdentityReader
 from base.clock.tests.fakes import system_clock
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, fixture_slices
-from base.paths import meiva_home, memory_dir, workspace_dir, workspace_path
+from base.paths import meiva_home, memory_dir
 from base.paths.home import resolve_meiva_home
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import ContextNote, ExtensionRegistry
-from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import agent_uuid, fixture_identity, fixture_workspace
 from meiva.tests.fixtures.pin_agent import pin_agent, pin_no_identity
 from meiva_harness.input_composer.prompt.context_notes import FRAMEWORK_NOTES
 from meiva_harness.input_composer.prompt.system_prompt import build_system_prompt
@@ -32,7 +32,7 @@ def memory_plugin() -> Any:
 
 def _context(machine: MachineIdentityReader, agent_id: int | None = 1, **pins: Any) -> MeivaContext:
     return MeivaContext(
-        identity=AgentIdentity(agent_id=agent_id, owns_loop=True) if agent_id is not None else None,
+        identity=fixture_identity(agent_id) if agent_id is not None else None,
         machine=machine,
         agent=_slices(**pins),
         clock_factory=system_clock,
@@ -101,7 +101,7 @@ def test_full_prompt_has_clean_markdown_spacing(memory_plugin: Any) -> None:
     rendered = build_system_prompt(
         _registry(memory_plugin),
         _slices(prompt_sequential_tool_calls_enabled=True),
-        agent_id=1,
+        agent_id=agent_uuid(1),
         catalog=build_model_catalog(home=home),
         home=home,
         environ={},
@@ -221,7 +221,7 @@ def test_personal_index_uses_hosted_turn_identity(
     from meiva_harness.features.memory import notes
 
     pin_agent(17)
-    index = workspace_dir(29, home=unit_home) / "memory" / "MEMORY.md"
+    index = fixture_workspace(29) / "memory" / "MEMORY.md"
     index.parent.mkdir(parents=True)
     index.write_text("- [Current rule](current-rule.md) — an agent's own rule\n")
 
@@ -231,7 +231,6 @@ def test_personal_index_uses_hosted_turn_identity(
 
     assert note is not None
     assert "an agent's own rule" in note.text
-    assert not workspace_path(unit_home, 17).exists()
 
 
 def test_personal_index_skips_unestablished_identity(
@@ -268,7 +267,7 @@ NUDGE = (
 
 
 def _write_index(agent_id: int, text: str) -> None:
-    mem_dir = workspace_dir(agent_id, home=meiva_home()) / "memory"
+    mem_dir = fixture_workspace(agent_id) / "memory"
     mem_dir.mkdir(parents=True, exist_ok=True)
     (mem_dir / "MEMORY.md").write_text(text, encoding="utf-8")
 

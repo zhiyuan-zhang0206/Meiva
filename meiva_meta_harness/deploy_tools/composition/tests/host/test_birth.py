@@ -16,7 +16,8 @@ from base.api_contracts.conversation.live_chat import LiveHostModel
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.atomic_io import write_text_atomic
 from base.host.env.processes import ProcessHomes
-from meiva.support.context import AgentIdentity, MeivaContext
+from base.paths import workspaces_root
+from meiva.support.context import MeivaContext
 from meiva.support.host_sdk import SpawnAgent
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness import MeivaHarnessSessions
@@ -244,13 +245,12 @@ def test_managed_workspace_root_matches_the_context_meiva_home(tmp_path: Path) -
     )
     assert state is not None
     context = MeivaContext(
-        identity=AgentIdentity(17, True),
         host_home=request.home,
         meiva_home=meiva_home,
         user_home=tmp_path / "account",
     )
     assert context.host_home != context.meiva_home
-    assert state.profiles[0].workspace_root == context.agent_workspace(17).parent
+    assert state.profiles[0].workspace_root == workspaces_root(home=meiva_home)
     assert state.profiles[0].workspace_root == meiva_home / "workspaces"
 
 
@@ -327,14 +327,11 @@ def test_birth_starts_and_reopens_under_normal_provisioning(tmp_path: Path) -> N
     )
     config = read_config(request.config, home=request.home)
     writes = birth_writer(request, config)
-    numbers = fixture_numbers(request.home / "state")
-    active = provision(
-        writes, config, numbers=numbers, home=request.home, user_home=request.home
-    ).local_agents
+    _ = fixture_numbers(request.home / "state")
+    active = provision(writes, config, home=request.home, user_home=request.home).local_agents
     active_restarted = provision(
         writes,
         read_config(request.config, home=request.home),
-        numbers=numbers,
         home=request.home,
         user_home=request.home,
     ).local_agents
@@ -402,7 +399,7 @@ def _make_birth_service(
 ) -> ManagedBirthService:
     writes = birth_writer(request, state.config)
     numbers = fixture_numbers(request.home / "state")
-    _ = provision(writes, state.config, numbers=numbers, home=request.home, user_home=request.home)
+    _ = provision(writes, state.config, home=request.home, user_home=request.home)
 
     async def noop_register(_entry: AgentConfig) -> None:
         return None
@@ -424,7 +421,7 @@ def test_managed_birth_service_fails_closed_without_numbering_when_head_exists(
     request, state, _ = managed_birth_state(tmp_path, numbering=None)
     writes = birth_writer(request, state.config)
     numbers = fixture_numbers(request.home / "state")
-    _ = provision(writes, state.config, numbers=numbers, home=request.home, user_home=request.home)
+    _ = provision(writes, state.config, home=request.home, user_home=request.home)
     numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
     with HOST_DB.write(writes.node.host_db, darwin=writes.node.darwin, timeout_s=2) as conn:
         AgentNumberStore(state.config.node, numbering).initialize(conn)
@@ -564,9 +561,7 @@ async def test_birth_workers_register_workspace_for_live_document_and_file_reads
     request, state, parent = managed_birth_state(tmp_path, numbering=numbering)
     writes = birth_writer(request, state.config)
     numbers = fixture_numbers(request.home / "state")
-    provisioned = provision(
-        writes, state.config, numbers=numbers, home=request.home, user_home=request.home
-    )
+    provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
     roster: dict[UUID, Harness] = {parent.agent: parent.harness}
     worker_identities: dict[UUID, WorkerIdentity] = {}
     workspaces: dict[UUID, Path] = {parent.agent: parent.workspace}
@@ -655,9 +650,7 @@ async def test_user_created_meiva_agent_runs_live_and_reopens_after_restart(
     )
     writes = birth_writer(request, state.config)
     numbers = fixture_numbers(request.home / "state")
-    provisioned = provision(
-        writes, state.config, numbers=numbers, home=request.home, user_home=request.home
-    )
+    provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
     clock = Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS)
     harness = RuntimeHarnesses(
         RuntimeStore(writes, state.config),
@@ -701,14 +694,14 @@ async def test_user_created_meiva_agent_runs_live_and_reopens_after_restart(
             stop,
             active=active,
         )
-        entry, alias = await service.create_user_agent(
+        entry, _ = await service.create_user_agent(
             harness=Harness.MEIVA,
             model=_MEIVA_MODEL,
             reasoning_effort="high",
             label="  Web Meiva  ",
         )
         assert entry.harness is Harness.MEIVA
-        assert entry.meiva_harness == MeivaHarnessProfile(thread_id=alias, delivery="prefix")
+        assert entry.meiva_harness == MeivaHarnessProfile(delivery="prefix")
         assert entry.label == "Web Meiva"
         assert _BIRTH_AGENT in active
         assert roster[_BIRTH_AGENT] is Harness.MEIVA
@@ -719,7 +712,7 @@ async def test_user_created_meiva_agent_runs_live_and_reopens_after_restart(
         assert _BIRTH_AGENT not in harness.settings
         launch = launches.configs[_BIRTH_AGENT]
         assert (launch.thread_id, launch.workspace, launch.model) == (
-            alias,
+            str(entry.agent),
             entry.workspace,
             _MEIVA_MODEL,
         )
@@ -736,7 +729,7 @@ async def test_user_created_meiva_agent_runs_live_and_reopens_after_restart(
     assert [agent for agent in restarted.config.agents if agent.agent == _BIRTH_AGENT] == [entry]
 
 
-async def test_sdk_child_birth_on_the_meiva_harness_uses_its_agent_number(
+async def test_sdk_child_birth_on_the_meiva_harness_threads_by_its_uuid(
     tmp_path: Path,
 ) -> None:
     numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
@@ -745,7 +738,7 @@ async def test_sdk_child_birth_on_the_meiva_harness_uses_its_agent_number(
     )
     birth = _make_birth_service(request, state)
 
-    alias, agent = await birth.create_external_child(
+    _, agent = await birth.create_external_child(
         SpawnAgent(harness=Harness.MEIVA, model=_MEIVA_MODEL, label="sdk-child"),
         spawner=parent.agent,
     )
@@ -753,43 +746,10 @@ async def test_sdk_child_birth_on_the_meiva_harness_uses_its_agent_number(
     (child,) = state.registry.managed_children()
     assert child.agent == agent
     assert child.harness is Harness.MEIVA
-    assert child.meiva_harness == MeivaHarnessProfile(thread_id=alias, delivery="prefix")
+    assert child.meiva_harness == MeivaHarnessProfile(delivery="prefix")
+    assert child.meiva_thread_id == str(agent)
     assert child.label == "sdk-child"
     assert child.parent == parent.agent
-
-
-async def test_meiva_birth_refuses_an_agent_number_already_used_as_a_thread(
-    tmp_path: Path,
-) -> None:
-    numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
-    request, state, _ = managed_birth_state(
-        tmp_path, numbering=numbering, meiva_harness_executable=Path("/usr/bin/false").resolve()
-    )
-    workspace = tmp_path / "configured-meiva"
-    workspace.mkdir(mode=0o700)
-    configured = AgentConfig(
-        agent=_RETRY_AGENT,
-        workspace=workspace,
-        activate=True,
-        harness=Harness.MEIVA,
-        model=_MEIVA_MODEL,
-        meiva_harness=MeivaHarnessProfile(thread_id=101, delivery="prefix"),
-        host_node=state.config.node,
-    )
-    config = HostConfig.model_validate(
-        {
-            **state.config.model_dump(exclude_unset=True),
-            "agents": [*state.config.agents, configured],
-        }
-    )
-    birth = _make_birth_service(request, ManagedBirthState(config, state.profiles, state.registry))
-
-    with pytest.raises(PeerContractError, match="already a Meiva Harness thread"):
-        _ = await birth.create_user_agent(
-            harness=Harness.MEIVA, model=_MEIVA_MODEL, reasoning_effort="high", label=None
-        )
-    assert state.registry.managed_children() == ()
-    assert not (state.profiles[0].workspace_root / str(_BIRTH_AGENT)).exists()
 
 
 def test_sdk_spawn_runs_on_the_meiva_harness_only_when_it_names_it(tmp_path: Path) -> None:

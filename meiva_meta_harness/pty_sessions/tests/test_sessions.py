@@ -232,9 +232,9 @@ def test_capture_rejects_a_window_outside_the_protective_bounds(unit_home: Path)
 
 def test_the_caller_env_reaches_the_shell(unit_home: Path) -> None:
     name = "meiva-test-env-1"
-    new(name, unit_home, env={"MEIVA_AGENT_ID": "42"})
+    new(name, unit_home, env={"MEIVA_AGENT_ID": "01900000-0000-7000-8000-000000000042"})
     type_line(name, "echo agent=$MEIVA_AGENT_ID")
-    output_until(name, "agent=42")
+    output_until(name, "agent=01900000-0000-7000-8000-000000000042")
 
 
 def test_the_service_profile_marker_and_virtualenv_do_not_leak_into_a_shell(

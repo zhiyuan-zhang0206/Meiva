@@ -10,6 +10,7 @@ from langgraph.types import Command
 
 from base.log.tests.log_records import LogRecords
 from base.tests.langgraph_views import command_update
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.turn_resources import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva_harness.agent.graph.llm.goto import LlmGoto
@@ -115,4 +116,4 @@ async def test_reasoning_only_completion_halts_for_every_tool_outcome(
     assert len(loguru_records.events("llm_usage")) == 1
     halts = loguru_records.events("halt")
     assert len(halts) == 1
-    assert halts[0]["extra"]["agent_id"] == 7
+    assert halts[0]["extra"]["agent_id"] == agent_uuid(1)

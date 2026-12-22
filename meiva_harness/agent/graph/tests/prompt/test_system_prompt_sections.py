@@ -23,6 +23,7 @@ from meiva.support.context.extensions import (
     FeatureContributions,
     PromptSection,
 )
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.input_composer.prompt.live import LiveSdk, SectionInputs
 from meiva_harness.input_composer.prompt.system_prompt import (
     FRAMEWORK_SECTIONS,
@@ -132,7 +133,7 @@ def test_invest_in_the_future_section_in_full_prompt_when_on():
     prompt = build_system_prompt(
         EMPTY,
         _slices(agent__prompt_invest_future_enabled=True),
-        agent_id=1,
+        agent_id=agent_uuid(1),
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
         environ=ENVIRON,
@@ -148,7 +149,7 @@ def test_invest_in_the_future_section_absent_from_full_prompt_when_off():
     prompt = build_system_prompt(
         EMPTY,
         _slices(agent__prompt_invest_future_enabled=False),
-        agent_id=1,
+        agent_id=agent_uuid(1),
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
         environ=ENVIRON,
@@ -211,7 +212,7 @@ def test_codeact_section_defaults_to_on():
     assert "# CodeAct" in build_system_prompt(
         EMPTY,
         _slices(),
-        agent_id=1,
+        agent_id=agent_uuid(1),
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
         environ=ENVIRON,
@@ -256,7 +257,7 @@ def test_codeact_section_in_full_prompt_when_on():
     prompt = build_system_prompt(
         EMPTY,
         _slices(agent__prompt_codeact_enabled=True),
-        agent_id=1,
+        agent_id=agent_uuid(1),
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
         environ=ENVIRON,
@@ -272,7 +273,7 @@ def test_codeact_section_absent_from_full_prompt_when_off():
     prompt = build_system_prompt(
         EMPTY,
         _slices(agent__prompt_codeact_enabled=False),
-        agent_id=1,
+        agent_id=agent_uuid(1),
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
         environ=ENVIRON,
@@ -381,7 +382,7 @@ def test_gpt_affirmative_tone_is_omitted_from_meiva_harness_prompt() -> None:
             agent__prompt_user_tone_enabled=True,
             llm_model=_first_spawnable_model("gpt"),
         ),
-        agent_id=1,
+        agent_id=agent_uuid(1),
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
         environ=ENVIRON,
@@ -459,7 +460,7 @@ def test_user_tone_section_is_present_in_the_full_prompt_when_enabled(
     prompt = build_system_prompt(
         EMPTY,
         _slices(agent__prompt_user_tone_enabled=enabled, llm_model=gemini_id),
-        agent_id=1,
+        agent_id=agent_uuid(1),
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
         environ=ENVIRON,
@@ -473,7 +474,7 @@ def test_user_tone_section_is_absent_in_full_prompt_for_other_families(model: st
     prompt = build_system_prompt(
         EMPTY,
         _slices(agent__prompt_user_tone_enabled=True, llm_model=model),
-        agent_id=1,
+        agent_id=agent_uuid(1),
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
         environ=ENVIRON,
@@ -491,7 +492,7 @@ def test_knowledge_cutoff_appears_for_known_model():
     prompt = build_system_prompt(
         EMPTY,
         _slices(llm_model="claude-sonnet-5"),
-        agent_id=1,
+        agent_id=agent_uuid(1),
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
         environ=ENVIRON,
@@ -505,7 +506,7 @@ def test_knowledge_cutoff_absent_for_unknown_model():
     prompt = build_system_prompt(
         EMPTY,
         _slices(llm_model="unknown-model-v1"),
-        agent_id=1,
+        agent_id=agent_uuid(1),
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
         environ=ENVIRON,
@@ -548,22 +549,22 @@ def test_workspace_section_names_the_history_dump() -> None:
     on = _slices(agent__workspace_in_system_prompt=True, agent__history_dump_enabled=True)
     off = _slices(agent__workspace_in_system_prompt=True, agent__history_dump_enabled=False)
 
-    rendered = agent_workspace_pointer(on, agent_id=1)
+    rendered = agent_workspace_pointer(on, agent_id=agent_uuid(1))
     assert "Markdown links are clickable in your conversation and this document" in rendered
     assert "linked images and videos render directly" in rendered
     assert "to_user.html" not in rendered
     assert "message-history/" in rendered
     assert "grep -rn 'keyword' message-history/" in rendered
-    assert "message-history" not in agent_workspace_pointer(off, agent_id=1)
+    assert "message-history" not in agent_workspace_pointer(off, agent_id=agent_uuid(1))
 
 
 def test_workspace_section_needs_an_agent_and_the_gate() -> None:
     gated_off = _slices(agent__workspace_in_system_prompt=False)
     gated_on = _slices(agent__workspace_in_system_prompt=True)
 
-    assert agent_workspace_pointer(gated_off, agent_id=1) == ""
+    assert agent_workspace_pointer(gated_off, agent_id=agent_uuid(1)) == ""
     assert agent_workspace_pointer(gated_on, agent_id=None) == ""
-    rendered = agent_workspace_pointer(gated_on, agent_id=1)
+    rendered = agent_workspace_pointer(gated_on, agent_id=agent_uuid(1))
     assert rendered.startswith("# Workspace")
     assert "to_user.md" in rendered
     assert "ongoing.md" not in rendered and "## Doing" not in rendered
@@ -601,7 +602,12 @@ def test_plugin_prompt_section_records_an_activation(loguru_records: LogRecords)
     )
     slices = _slices()
     prompt = build_system_prompt(
-        registry, slices, agent_id=1, catalog=catalog, home=meiva_home(), environ=ENVIRON
+        registry,
+        slices,
+        agent_id=agent_uuid(1),
+        catalog=catalog,
+        home=meiva_home(),
+        environ=ENVIRON,
     )
 
     contribution = f"## Loud\n\nsomething for {first_model}."
@@ -623,7 +629,7 @@ def test_long_running_operation_without_fleet():
     prompt = build_system_prompt(
         EMPTY,
         _slices(agent__skills_to_inject_into_system_prompt=[]),
-        agent_id=1,
+        agent_id=agent_uuid(1),
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
         environ=ENVIRON,
@@ -669,7 +675,12 @@ def test_section_ordering_places_memory_after_keep_it_simple_and_capabilities_la
     slices = _slices(llm_model="claude-sonnet-5")
     catalog = build_model_catalog(home=meiva_home())
     prompt = build_system_prompt(
-        registry, slices, agent_id=1, catalog=catalog, home=meiva_home(), environ=ENVIRON
+        registry,
+        slices,
+        agent_id=agent_uuid(1),
+        catalog=catalog,
+        home=meiva_home(),
+        environ=ENVIRON,
     )
 
     headings = [line for line in prompt.splitlines() if line.startswith("# ")]

@@ -9,6 +9,7 @@ from langgraph.runtime import Runtime
 
 from base.agents.messages.inbound import ClaimedInbound
 from base.tests.langgraph_views import command_update
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.agent.graph.claim._dispatch import BatchState, resolve_non_human_wake
 from meiva_harness.agent.graph.claim._routing import Routing
 from meiva_harness.agent.graph.claim.node import claim_node_impl, settle_claimed_batch
@@ -31,7 +32,7 @@ def _inbound(
 ) -> ClaimedInbound:
     return ClaimedInbound(
         id=inbound_id,
-        agent_id=7,
+        agent_id=agent_uuid(7),
         content="msg",
         kind=kind,
         source=source,
@@ -183,8 +184,12 @@ async def test_settle_claimed_batch_appends_recency_reminder_only_on_fresh_non_h
     peer_cmd = await settle_claimed_batch(
         runtime.context,
         AgentState(messages=[SystemMessage(content="sys")], halted=True),
-        tid,
-        [ClaimedInbound(id=501, agent_id=tid, content="peer ping", kind="chat", source="agent:8")],
+        agent_uuid(tid),
+        [
+            ClaimedInbound(
+                id=501, agent_id=agent_uuid(tid), content="peer ping", kind="chat", source="agent:8"
+            )
+        ],
     )
     peer_update = cast(dict[str, object], peer_cmd.update)
     assert peer_update.get("non_human_wake") is True
@@ -202,10 +207,14 @@ async def test_settle_claimed_batch_appends_recency_reminder_only_on_fresh_non_h
             turn_active=True,
             non_human_wake=True,
         ),
-        tid,
+        agent_uuid(tid),
         [
             ClaimedInbound(
-                id=502, agent_id=tid, content="peer follow-up", kind="chat", source="agent:9"
+                id=502,
+                agent_id=agent_uuid(tid),
+                content="peer follow-up",
+                kind="chat",
+                source="agent:9",
             )
         ],
     )
@@ -218,8 +227,12 @@ async def test_settle_claimed_batch_appends_recency_reminder_only_on_fresh_non_h
     human_cmd = await settle_claimed_batch(
         runtime.context,
         AgentState(messages=[SystemMessage(content="sys")], halted=True),
-        tid,
-        [ClaimedInbound(id=503, agent_id=tid, content="hello", kind="chat", source="user")],
+        agent_uuid(tid),
+        [
+            ClaimedInbound(
+                id=503, agent_id=agent_uuid(tid), content="hello", kind="chat", source="user"
+            )
+        ],
     )
     human_update = cast(dict[str, object], human_cmd.update)
     assert human_update.get("non_human_wake") is False

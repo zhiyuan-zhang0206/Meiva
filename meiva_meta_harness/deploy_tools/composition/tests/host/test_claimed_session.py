@@ -68,7 +68,7 @@ async def _ignore(_entry: AgentConfig) -> None:
 def _births(request: BirthRequest, state: ManagedBirthState) -> ManagedBirthService:
     writes = birth_writer(request, state.config)
     numbers = fixture_numbers(request.home / "state")
-    _ = provision(writes, state.config, numbers=numbers, home=request.home, user_home=request.home)
+    _ = provision(writes, state.config, home=request.home, user_home=request.home)
     allocated = iter((_DISCARDED, _CLAIMED))
     return ManagedBirthService(
         state,
@@ -117,7 +117,6 @@ async def test_a_claimed_session_gets_one_agent_that_reopens_attached(tmp_path: 
     provisioned = provision(
         birth_writer(request, restarted),
         restarted,
-        numbers=fixture_numbers(request.home / "state"),
         home=request.home,
         user_home=request.home,
     )

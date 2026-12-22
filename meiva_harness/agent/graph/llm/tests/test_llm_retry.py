@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import random
 from dataclasses import replace
+from uuid import UUID
 
 import httpx2
 import openai
@@ -50,8 +51,8 @@ def _seeded(seed: int) -> random.Random:
 
 _MODEL = "deepseek-flash"
 # meiva:note
-# agent_id % 1000 == 0: the transient schedule starts unshifted.
-_ZERO_PHASE = 1000
+# agent_id.int % 1000 == 0: the transient schedule starts unshifted.
+_ZERO_PHASE = UUID(int=1000)
 _STATE = AgentState(messages=[HumanMessage(content="hi")], halted=False)
 _QUICK = {
     "llm_retry_initial_interval_seconds": 0.01,
@@ -59,7 +60,7 @@ _QUICK = {
 }
 
 
-def _policy(agent_id: int = _ZERO_PHASE, **pins: object):
+def _policy(agent_id: UUID = _ZERO_PHASE, **pins: object):
     agent = fixture_slices({"llm_model": _MODEL, **pins}, default_reader=defaults())
 
     return retry_policy(agent, build_model_catalog(home=meiva_home()), agent_id)
@@ -114,7 +115,7 @@ def test_the_budget_a_failed_try_recorded_clips_the_wait() -> None:
 
 def test_the_policy_is_the_agents_lm_config() -> None:
     policy = _policy(
-        42,
+        UUID(int=42),
         llm_retry_max_total_seconds=99.0,
         llm_retry_initial_interval_seconds=2.0,
         llm_retry_max_interval_seconds=8.0,
@@ -125,13 +126,13 @@ def test_the_policy_is_the_agents_lm_config() -> None:
         policy.max_total_seconds,
         policy.initial_interval_seconds,
         policy.max_interval_seconds,
-    ) == (42, 99.0, 2.0, 8.0)
+    ) == (UUID(int=42), 99.0, 2.0, 8.0)
 
 
 def test_two_agents_with_different_config_get_their_own_schedules() -> None:
     first, second = (
-        _policy(2000, llm_retry_initial_interval_seconds=2.0),
-        _policy(2000, llm_retry_initial_interval_seconds=7.0),
+        _policy(UUID(int=2000), llm_retry_initial_interval_seconds=2.0),
+        _policy(UUID(int=2000), llm_retry_initial_interval_seconds=7.0),
     )
     failure = ModelConnectionError("provider transport unavailable")
 
@@ -151,7 +152,7 @@ def test_the_model_caps_the_number_of_tries(model_catalog: ModelCatalog) -> None
 
     def cap(model: str, **pins: object) -> int:
         agent = fixture_slices({"llm_model": model, **pins}, default_reader=defaults())
-        return retry_policy(agent, catalog, 1).max_attempts
+        return retry_policy(agent, catalog, UUID(int=1)).max_attempts
 
     assert (cap("model-a"), cap("model-b")) == (2, 4)
     assert cap("model-a", llm_retry_max_attempts=7) == 7
@@ -168,7 +169,7 @@ def test_the_try_cap_of_the_model_ends_the_retries_at_that_failure(
         },
     )
     policy = retry_policy(
-        fixture_slices({"llm_model": "model-a"}, default_reader=defaults()), catalog, 1000
+        fixture_slices({"llm_model": "model-a"}, default_reader=defaults()), catalog, UUID(int=1000)
     )
     failure = ModelConnectionError("x")
 

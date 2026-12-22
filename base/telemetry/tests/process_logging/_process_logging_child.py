@@ -8,6 +8,7 @@ import sys
 import threading
 from functools import partial
 from pathlib import Path
+from uuid import UUID
 
 from base.log import logger, prepare_process_logging
 from base.log.process import init_subprocess_logger
@@ -22,7 +23,7 @@ def main(role: str, home: Path) -> None:
     try:
         for _ in range(3):
             if role == "subprocess":
-                init_subprocess_logger(agent_id=17, home=home)
+                init_subprocess_logger(agent_id=UUID(int=17), home=home)
             else:
                 initialize = partial(
                     init_gateway_process,
@@ -35,7 +36,7 @@ def main(role: str, home: Path) -> None:
                 else:
                     initialize("restarter")
                 if role == "cross-role":
-                    init_subprocess_logger(agent_id=17, home=home)
+                    init_subprocess_logger(agent_id=UUID(int=17), home=home)
         logger.warning("idempotency-probe")
         new_threads = [thread.name for thread in threading.enumerate() if thread not in before]
     finally:

@@ -19,7 +19,7 @@ _RECURSION_LIMIT_INF = 2**31 - 1
 
 
 def graph_config(
-    agent_id: int,
+    thread_id: str,
     tags: list[str],
     metadata: dict[str, object],
     *,
@@ -28,9 +28,9 @@ def graph_config(
     """LangGraph invoke config: thread_id + infinite recursion limit + the trace fields (run_name /
     metadata / tags) for backend filtering."""
     config: RunnableConfig = {
-        "configurable": {"thread_id": str(agent_id)},
+        "configurable": {"thread_id": thread_id},
         "recursion_limit": _RECURSION_LIMIT_INF,
-        "run_name": f"meiva-agent-{agent_id}",
+        "run_name": f"meiva-thread-{thread_id}",
         "metadata": metadata,
         "tags": tags,
     }

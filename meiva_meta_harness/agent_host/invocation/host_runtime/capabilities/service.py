@@ -668,18 +668,25 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
     async def memory_read(self, path: str) -> dict[str, object]:
         return await asyncio.to_thread(read_memory_note, self._memory.root, path)
 
+    def ancestor_workspaces(self, chain: tuple[BornAncestor, ...]) -> dict[UUID, Path]:
+        """The registered workspace of each ancestor in ``chain`` that this host runs."""
+        entries = self._entries
+        return {
+            row.uuid: entry.workspace
+            for row in chain
+            if row.host == self._local_node and (entry := entries.get(row.uuid)) is not None
+        }
+
     def born_chain(self, agent: UUID) -> tuple[BornAncestor, ...]:
         entries = self._entries
         parents = {child: entry.parent for child, entry in tuple(entries.items())}
         ancestors: list[BornAncestor] = []
         for depth, ancestor in enumerate(ancestor_path(agent, parents), start=1):
-            alias = self._routing.alias_for(ancestor)
-            if alias is None:
-                continue
             entry = entries.get(ancestor)
             ancestors.append(
                 BornAncestor(
-                    agent_id=alias,
+                    uuid=ancestor,
+                    alias=self._routing.alias_for(ancestor),
                     label=None if entry is None else entry.label,
                     host=self._local_node if ancestor in self._provider_roster else None,
                     depth=depth,

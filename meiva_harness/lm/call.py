@@ -18,6 +18,7 @@ import time
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Protocol
+from uuid import UUID
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
@@ -109,7 +110,7 @@ def invoke_response(
     model: str | None = None,
     usage_source: str | None = None,
     catalog: ModelCatalog,
-    usage_agent_id: int | None = None,
+    usage_agent_id: UUID | None = None,
     now: Callable[[], datetime],
     sleep: Callable[[float], None] = resilience.retry_sleep,
     rng: random.Random,

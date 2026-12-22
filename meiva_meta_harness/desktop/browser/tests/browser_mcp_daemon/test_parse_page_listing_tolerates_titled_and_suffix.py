@@ -5,6 +5,7 @@ import asyncio
 from base.host.boundary.json_values import is_object_dict
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser import page_lifecycle
 from meiva_meta_harness.desktop.browser.mcp_daemon import text_of
 from meiva_meta_harness.desktop.browser.page_lifecycle import (
@@ -43,22 +44,22 @@ def test_parse_page_listing_tolerates_titled_and_suffix_shapes() -> None:
 async def test_new_page_registers_ttl_on_both_creation_paths() -> None:
     d, _up = browser_daemon_with_fake_upstream()
     default = DEFAULT_PAGE_TTL_SECONDS
-    await d.call_tool_for_agent("new_page", {"url": "https://example.com/a"}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "https://example.com/a"}, agent_uuid(7))
     assert 0 < ttl_remaining(d, 1) <= default
-    await d.call_tool_for_agent("navigate_page", {"url": "https://example.com/b"}, 8)
+    await d.call_tool_for_agent("navigate_page", {"url": "https://example.com/b"}, agent_uuid(8))
     assert 0 < ttl_remaining(d, 2) <= default
 
 
 async def test_page_ttl_default_comes_from_config() -> None:
     d = new_daemon(FakeUpstream(), default_ttl_seconds=120.0)
-    await d.call_tool_for_agent("new_page", {"url": "x"}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "x"}, agent_uuid(7))
     assert 100 < ttl_remaining(d, 1) <= 120
 
 
 async def test_reap_expired_pages_closes_only_expired_stack_pages() -> None:
     d, up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "https://example.com/old"}, 7)
-    await d.call_tool_for_agent("new_page", {"url": "https://example.com/fresh"}, 8)
+    await d.call_tool_for_agent("new_page", {"url": "https://example.com/old"}, agent_uuid(7))
+    await d.call_tool_for_agent("new_page", {"url": "https://example.com/fresh"}, agent_uuid(8))
     add_user_page(d, up, 99, "https://user.example.com/mine")
     up.calls.clear()
     expire(d, 1)
@@ -71,8 +72,8 @@ async def test_reap_expired_pages_closes_only_expired_stack_pages() -> None:
         99: "https://user.example.com/mine",
     }
     assert len(chrome(d).closed) == 1
-    assert d.pages.get_agent_page(7) is None
-    assert d.pages.get_agent_page(8) == 2
+    assert d.pages.get_agent_page(agent_uuid(7)) is None
+    assert d.pages.get_agent_page(agent_uuid(8)) == 2
     assert d.pages.record_for_page(1) is None
     assert d.pages.record_for_page(2) is not None
 
@@ -80,7 +81,7 @@ async def test_reap_expired_pages_closes_only_expired_stack_pages() -> None:
 async def test_reap_expired_pages_closes_titled_isolated_page() -> None:
     up = TitledListing()
     d = new_daemon(up)
-    await d.call_tool_for_agent("new_page", {"url": "https://discord.com/app"}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "https://discord.com/app"}, agent_uuid(7))
     up.isolated[1] = "discord-reg-7"
     up.calls.clear()
     expire(d, 1)
@@ -91,7 +92,7 @@ async def test_reap_expired_pages_closes_titled_isolated_page() -> None:
     assert up.pages == {}
     assert len(chrome(d).closed) == 1
     assert d.pages.record_for_page(1) is None
-    assert d.pages.get_agent_page(7) is None
+    assert d.pages.get_agent_page(agent_uuid(7)) is None
 
 
 async def test_reap_expired_pages_never_touches_unregistered_page() -> None:
@@ -104,7 +105,7 @@ async def test_reap_expired_pages_never_touches_unregistered_page() -> None:
 
 async def test_reap_expired_pages_drops_slot_when_page_already_gone() -> None:
     d, up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "x"}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "x"}, agent_uuid(7))
     del up.pages[1]
     chrome(d).upstream_page_closed(1)
     up.calls.clear()
@@ -117,7 +118,7 @@ async def test_reap_expired_pages_drops_slot_when_page_already_gone() -> None:
 
 async def test_reap_expired_pages_idempotent() -> None:
     d, up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "x"}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "x"}, agent_uuid(7))
     up.calls.clear()
     expire(d, 1)
 
@@ -129,11 +130,11 @@ async def test_reap_expired_pages_idempotent() -> None:
 
 async def test_renew_page_extends_deadline_and_sweep_keeps_it() -> None:
     d, up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "x"}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "x"}, agent_uuid(7))
     d.pages.set_deadline(d.pages.page_targets[1], d.pages.now() + 1.0)
     up.calls.clear()
 
-    res = await d.call_tool_for_agent("renew_page", {"ttl": 3600}, 7)
+    res = await d.call_tool_for_agent("renew_page", {"ttl": 3600}, agent_uuid(7))
 
     assert not res.is_error
     assert "renewed" in text_of(res)
@@ -144,9 +145,9 @@ async def test_renew_page_extends_deadline_and_sweep_keeps_it() -> None:
 
 async def test_renew_page_defaults_to_configured_ttl() -> None:
     d = new_daemon(FakeUpstream(), default_ttl_seconds=120.0)
-    await d.call_tool_for_agent("new_page", {"url": "x"}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "x"}, agent_uuid(7))
 
-    res = await d.call_tool_for_agent("renew_page", {}, 7)
+    res = await d.call_tool_for_agent("renew_page", {}, agent_uuid(7))
 
     assert not res.is_error
     assert 100 < ttl_remaining(d, 1) <= 120
@@ -154,10 +155,10 @@ async def test_renew_page_defaults_to_configured_ttl() -> None:
 
 async def test_renew_page_rejected_after_deadline() -> None:
     d, _up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "x"}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "x"}, agent_uuid(7))
     expire(d, 1)
 
-    res = await d.call_tool_for_agent("renew_page", {"ttl": 60}, 7)
+    res = await d.call_tool_for_agent("renew_page", {"ttl": 60}, agent_uuid(7))
 
     assert res.is_error
     assert "cannot be renewed" in text_of(res)
@@ -166,21 +167,21 @@ async def test_renew_page_rejected_after_deadline() -> None:
 
 async def test_renew_page_rejects_bad_arguments() -> None:
     d, _up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "x"}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "x"}, agent_uuid(7))
     for bad in (0, -5, float("inf"), "60", True):
-        res = await d.call_tool_for_agent("renew_page", {"ttl": bad}, 7)
+        res = await d.call_tool_for_agent("renew_page", {"ttl": bad}, agent_uuid(7))
         assert res.is_error, bad
-    res = await d.call_tool_for_agent("renew_page", {"ttl": 90_000}, 7)
+    res = await d.call_tool_for_agent("renew_page", {"ttl": 90_000}, agent_uuid(7))
     assert res.is_error
     assert "at most 86400" in text_of(res)
-    res = await d.call_tool_for_agent("renew_page", {"bogus": 1}, 7)
+    res = await d.call_tool_for_agent("renew_page", {"bogus": 1}, agent_uuid(7))
     assert res.is_error
     assert "unexpected argument" in text_of(res)
 
 
 async def test_renew_page_needs_current_page() -> None:
     d, _up = browser_daemon_with_fake_upstream()
-    res = await d.call_tool_for_agent("renew_page", {"ttl": 60}, 7)
+    res = await d.call_tool_for_agent("renew_page", {"ttl": 60}, agent_uuid(7))
     assert res.is_error
     assert "no current page" in text_of(res)
 
@@ -188,9 +189,9 @@ async def test_renew_page_needs_current_page() -> None:
 async def test_renew_page_rejects_unmanaged_page() -> None:
     d, up = browser_daemon_with_fake_upstream()
     add_user_page(d, up, 99, "https://user.example.com/mine")
-    d.pages.set_agent_page(7, 99)
+    d.pages.set_agent_page(agent_uuid(7), 99)
 
-    res = await d.call_tool_for_agent("renew_page", {"ttl": 60}, 7)
+    res = await d.call_tool_for_agent("renew_page", {"ttl": 60}, agent_uuid(7))
 
     assert res.is_error
     assert "no page TTL" in text_of(res)
@@ -199,29 +200,31 @@ async def test_renew_page_rejects_unmanaged_page() -> None:
 
 async def test_ttl_expiry_surfaces_native_no_page_red_green() -> None:
     d, up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "https://example.com/app"}, 7)
-    ok = await d.call_tool_for_agent("take_snapshot", {}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "https://example.com/app"}, agent_uuid(7))
+    ok = await d.call_tool_for_agent("take_snapshot", {}, agent_uuid(7))
     assert not ok.is_error
     expire(d, 1)
     assert await page_lifecycle.reap_expired_pages(d) == 1
 
-    after = await d.call_tool_for_agent("take_snapshot", {}, 7)
+    after = await d.call_tool_for_agent("take_snapshot", {}, agent_uuid(7))
 
     assert after.is_error
     assert "No page selected" in text_of(after)
     assert "expired" not in text_of(after).lower()
 
-    nav = await d.call_tool_for_agent("navigate_page", {"url": "https://example.com/app"}, 7)
+    nav = await d.call_tool_for_agent(
+        "navigate_page", {"url": "https://example.com/app"}, agent_uuid(7)
+    )
     assert not nav.is_error
     assert up.pages == {2: "https://example.com/app"}
-    assert d.pages.get_agent_page(7) == 2
+    assert d.pages.get_agent_page(agent_uuid(7)) == 2
     assert d.pages.record_for_page(2) is not None
     assert d.pages.record_for_page(1) is None
 
 
 async def test_expired_page_reaper_leaves_a_dead_localhost_page_until_its_deadline() -> None:
     d, up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "http://localhost:9/dev"}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "http://localhost:9/dev"}, agent_uuid(7))
     up.calls.clear()
     stop = asyncio.Event()
     reaper = asyncio.create_task(
@@ -246,16 +249,16 @@ async def test_expired_page_reaper_leaves_a_dead_localhost_page_until_its_deadli
 
 async def test_close_page_drops_ttl_slot() -> None:
     d, _up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "x"}, 7)
-    res = await d.call_tool_for_agent("close_page", {"pageId": 1}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "x"}, agent_uuid(7))
+    res = await d.call_tool_for_agent("close_page", {"pageId": 1}, agent_uuid(7))
     assert not res.is_error
     assert d.pages.records == {}
 
 
 async def test_release_agent_page_drops_ttl_slot() -> None:
     d, _up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "x"}, 7)
-    await page_lifecycle.release_agent_page(d, 7)
+    await d.call_tool_for_agent("new_page", {"url": "x"}, agent_uuid(7))
+    await page_lifecycle.release_agent_page(d, agent_uuid(7))
     assert d.pages.records == {}
 
 
@@ -286,19 +289,19 @@ async def test_list_tools_appends_renew_page() -> None:
 
 async def test_renew_page_emits_audit_event(emitted_events: EmittedEvents) -> None:
     d, _up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "x"}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "x"}, agent_uuid(7))
     emitted_events.clear()
 
-    res = await d.call_tool_for_agent("renew_page", {"ttl": 60}, 7)
+    res = await d.call_tool_for_agent("renew_page", {"ttl": 60}, agent_uuid(7))
 
     assert not res.is_error
     emitted = list(emitted_events)
     assert (emitted[0].category, emitted[0].event_name) == ("telemetry", "chrome_page_ttl_renewed")
-    assert emitted[0].agent_id == 7
+    assert emitted[0].agent_id == agent_uuid(7)
     assert emitted[0].attributes["ttl_s"] == 60
     assert isinstance(emitted[0].attributes["ttl_s"], int)
 
-    res2 = await d.call_tool_for_agent("renew_page", {"ttl": 90.9}, 7)
+    res2 = await d.call_tool_for_agent("renew_page", {"ttl": 90.9}, agent_uuid(7))
     assert not res2.is_error
     emitted = list(emitted_events)
     assert emitted[1].attributes["ttl_s"] == 91
@@ -307,7 +310,7 @@ async def test_renew_page_emits_audit_event(emitted_events: EmittedEvents) -> No
 
 async def test_expiry_emits_audit_event(emitted_events: EmittedEvents) -> None:
     d, _up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "https://example.com/old"}, 7)
+    await d.call_tool_for_agent("new_page", {"url": "https://example.com/old"}, agent_uuid(7))
     expire(d, 1)
     emitted_events.clear()
 
@@ -316,4 +319,4 @@ async def test_expiry_emits_audit_event(emitted_events: EmittedEvents) -> None:
     emitted = list(emitted_events)
     assert (emitted[0].category, emitted[0].event_name) == ("log", "chrome_page_ttl_expired")
     assert emitted[0].attributes["page_id"] == 1
-    assert emitted[0].agent_id == 7
+    assert emitted[0].agent_id == agent_uuid(7)

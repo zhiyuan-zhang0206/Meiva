@@ -16,6 +16,7 @@ import pytest
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_dict
 from base.paths import meiva_home
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.host.permissions_helper.client import AxNode, PermissionsHelperError
 from meiva_meta_harness.host.permissions_helper.wire import (
     ClickResult,
@@ -193,7 +194,13 @@ async def call(
     daemon: ComputerMcpDaemon, tool: str, args: dict[str, Any] | None = None
 ) -> dict[str, Any]:
     resp = await daemon._dispatch(
-        {"id": 1, "method": "call_tool", "tool": tool, "args": args or {}, "agent_id": 7}
+        {
+            "id": 1,
+            "method": "call_tool",
+            "tool": tool,
+            "args": args or {},
+            "agent_id": str(agent_uuid(7)),
+        }
     )
     if resp["ok"] is False:
         raise ComputerUseError(resp["error"])
@@ -427,7 +434,7 @@ async def test_set_value_reaches_the_field_and_is_not_echoed_or_audited(
     acted = [e for e in audit_log if e["payload"]["action"] == "ax_act"]
     assert [e["payload"]["outcome"] for e in acted] == ["ok"]
     assert acted[0]["payload"]["coords"] == "120,80,set_value"
-    assert TYPED_TEXT not in json.dumps(list(audit_log))
+    assert TYPED_TEXT not in json.dumps(list(audit_log), default=str)
 
 
 async def test_a_failed_set_value_leaves_the_value_out_of_the_audit_too(
@@ -441,7 +448,7 @@ async def test_a_failed_set_value_leaves_the_value_out_of_the_audit_too(
         )
     failed = [e for e in audit_log if e["payload"]["action"] == "ax_act"]
     assert [e["payload"]["outcome"] for e in failed] == ["error"]
-    assert TYPED_TEXT not in json.dumps(list(audit_log))
+    assert TYPED_TEXT not in json.dumps(list(audit_log), default=str)
 
 
 async def test_ax_act_is_declared_with_its_required_arguments() -> None:
@@ -506,8 +513,8 @@ async def test_select_text_forwards_matching_context_without_echoing_or_auditing
         "after-private",
         selection or "text",
     )
-    assert TYPED_TEXT not in json.dumps(out) + json.dumps(list(audit_log))
-    assert "after-private" not in json.dumps(out) + json.dumps(list(audit_log))
+    assert TYPED_TEXT not in json.dumps(out) + json.dumps(list(audit_log), default=str)
+    assert "after-private" not in json.dumps(out) + json.dumps(list(audit_log), default=str)
     acted = [e for e in audit_log if e["payload"]["action"] == "ax_act"]
     assert acted[0]["payload"]["coords"] == "120,80,select_text"
 
@@ -607,9 +614,9 @@ async def test_a_failed_selection_keeps_text_and_context_out_of_the_audit(
                 "prefix": "private-context",
             },
         )
-    assert TYPED_TEXT not in json.dumps(list(audit_log)) and "private-context" not in json.dumps(
-        list(audit_log)
-    )
+    assert TYPED_TEXT not in json.dumps(
+        list(audit_log), default=str
+    ) and "private-context" not in json.dumps(list(audit_log), default=str)
     assert [e["payload"]["outcome"] for e in audit_log if e["payload"]["action"] == "ax_act"] == [
         "error"
     ]
@@ -625,6 +632,6 @@ def test_visual_ids_reject_ax_only_fields_before_any_foreground_click(
     session = AxSession(visual={1: (10, 20, "Label")})
     with pytest.raises(ComputerUseError, match="only support action=press"):
         ax_action_tools.ax_act_tool(
-            helper, {"id": "px:1", "action": "press", **extra}, 1, 1.0, session
+            helper, {"id": "px:1", "action": "press", **extra}, agent_uuid(1), 1.0, session
         )
     assert helper.clicks == []

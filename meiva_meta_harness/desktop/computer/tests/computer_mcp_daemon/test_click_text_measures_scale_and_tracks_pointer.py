@@ -13,6 +13,7 @@ import pytest
 from base.clock.tests.fakes import system_clock
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.paths import meiva_home
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.host.permissions_helper.client import PermissionsHelperError
 
 from ... import mcp_daemon as daemon_mod
@@ -209,8 +210,8 @@ async def test_audit_emitted_on_success(
     await call(d, "click", {"x": 100, "y": 200, "task_id": 42})
     [ev] = audit_log
     assert ev["event_type"] == "computer_action"
-    assert ev["agent_id"] == 7
-    assert ev["source"] == "agent:7"
+    assert ev["agent_id"] == agent_uuid(7)
+    assert ev["source"] == f"agent:{agent_uuid(7)}"
     assert ev["payload"]["action"] == "click"
     assert ev["payload"]["outcome"] == "ok"
     assert ev["payload"]["coords"] == "100,200"
@@ -260,9 +261,9 @@ async def test_screen_busy_blocks_second_agent(
 ) -> None:
     d = computer_daemon(**SHORT_SESSION, helper=fake_helper)
     # agent 7 takes the screen with a click
-    assert (await call(d, "click", {"x": 1, "y": 2}, agent_id=7))["ok"] is True
+    assert (await call(d, "click", {"x": 1, "y": 2}, agent_id=agent_uuid(7)))["ok"] is True
     # agent 8's action waits past the tiny queue timeout and fails busy
-    resp = await call(d, "click", {"x": 3, "y": 4}, agent_id=8)
+    resp = await call(d, "click", {"x": 3, "y": 4}, agent_id=agent_uuid(8))
     assert resp["ok"] is False
     assert "screen busy" in resp["error"]
     assert fake_helper.calls.count(("click", {"x": 1.5, "y": 2.0, "double": False})) == 0
@@ -274,9 +275,9 @@ async def test_holder_continues_while_busy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     d = computer_daemon(**SHORT_SESSION, helper=fake_helper)
-    await call(d, "click", {"x": 1, "y": 2}, agent_id=7)
+    await call(d, "click", {"x": 1, "y": 2}, agent_id=agent_uuid(7))
     # the holder's own next action passes through (lease renewed by the call)
-    resp = await call(d, "type_text", {"text": "hi"}, agent_id=7)
+    resp = await call(d, "type_text", {"text": "hi"}, agent_id=agent_uuid(7))
     assert resp["ok"] is True
 
 
@@ -286,14 +287,14 @@ async def test_release_control_hands_over(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     d = computer_daemon(**SHORT_SESSION, helper=fake_helper)
-    await call(d, "click", {"x": 1, "y": 2}, agent_id=7)
+    await call(d, "click", {"x": 1, "y": 2}, agent_id=agent_uuid(7))
 
     async def waiter() -> Response:
-        return await call(d, "click", {"x": 3, "y": 4}, agent_id=8)
+        return await call(d, "click", {"x": 3, "y": 4}, agent_id=agent_uuid(8))
 
     t = asyncio.create_task(waiter())
     await asyncio.sleep(0.02)  # agent 8 queues up
-    rel = await call(d, "release_control", {}, agent_id=7)
+    rel = await call(d, "release_control", {}, agent_id=agent_uuid(7))
     assert rel["ok"] is True
     queued = await t
     assert queued["ok"] is True  # Error responses are truthy too.
@@ -306,8 +307,8 @@ async def test_release_control_by_non_holder_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     d = computer_daemon(**SHORT_SESSION, helper=fake_helper)
-    await call(d, "click", {"x": 1, "y": 2}, agent_id=7)
-    resp = await call(d, "release_control", {}, agent_id=8)
+    await call(d, "click", {"x": 1, "y": 2}, agent_id=agent_uuid(7))
+    resp = await call(d, "release_control", {}, agent_id=agent_uuid(8))
     assert resp["ok"] is False
     assert "not the screen holder" in resp["error"]
 
@@ -318,12 +319,12 @@ async def test_user_force_release_without_identity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     d = computer_daemon(**SHORT_SESSION, helper=fake_helper)
-    await call(d, "click", {"x": 1, "y": 2}, agent_id=7)
+    await call(d, "click", {"x": 1, "y": 2}, agent_id=agent_uuid(7))
     # CLI path: no agent_id, force=true — releases whoever holds the screen
     resp = await call(d, "release_control", {"force": True}, agent_id=None)
     assert resp["ok"] is True
     # screen is free again: a fresh agent acts immediately
-    resp2 = await call(d, "click", {"x": 5, "y": 6}, agent_id=9)
+    resp2 = await call(d, "click", {"x": 5, "y": 6}, agent_id=agent_uuid(9))
     assert resp2["ok"] is True
 
 
@@ -433,22 +434,22 @@ async def test_high_priority_waiter_jumps_the_queue(
         computer_use_lease_s=1.0,
         computer_use_queue_timeout_s=0.5,
     )
-    await call(d, "click", {"x": 1, "y": 2}, agent_id=7)
+    await call(d, "click", {"x": 1, "y": 2}, agent_id=agent_uuid(7))
     order: list[str] = []
 
     async def normal() -> None:
-        await call(d, "click", {"x": 3, "y": 4}, agent_id=8)
+        await call(d, "click", {"x": 3, "y": 4}, agent_id=agent_uuid(8))
         order.append("normal")
 
     async def high() -> None:
-        await call(d, "click", {"x": 5, "y": 6, "priority": "high"}, agent_id=9)
+        await call(d, "click", {"x": 5, "y": 6, "priority": "high"}, agent_id=agent_uuid(9))
         order.append("high")
 
     tn = asyncio.create_task(normal())
     await asyncio.sleep(0.02)  # normal queues first
     th = asyncio.create_task(high())
     await asyncio.sleep(0.05)  # both waiters are in the queue now
-    await call(d, "release_control", {}, agent_id=7)
+    await call(d, "release_control", {}, agent_id=agent_uuid(7))
     await asyncio.gather(tn, th)
     assert order == ["high", "normal"]
 

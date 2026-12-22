@@ -85,7 +85,7 @@ def init_room(files: RoomFiles, state: cs.RoomState, *, created: str, force: boo
 
 
 def add_member(
-    files: RoomFiles, agent_id: int, label: str, *, from_start: bool, ts: str
+    files: RoomFiles, agent_id: str, label: str, *, from_start: bool, ts: str
 ) -> cs.RoomState:
     with _locked(files):
         state = cs.with_member(load(files), agent_id, label, from_start=from_start)
@@ -102,7 +102,7 @@ def post(files: RoomFiles, request: cs.PostRequest) -> PostOutcome:
     return PostOutcome(state, entry, wakes)
 
 
-def ack_cursors(files: RoomFiles, acks: dict[int, int]) -> cs.RoomState:
+def ack_cursors(files: RoomFiles, acks: dict[str, int]) -> cs.RoomState:
     with _locked(files):
         state = cs.with_acks(load(files), acks)
         _save(files, state)

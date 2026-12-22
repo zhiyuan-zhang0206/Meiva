@@ -25,6 +25,7 @@ import pytest
 
 import meiva.support.sessions.backend as sb
 from base.paths.tests.homes import short_unit_home as short_unit_home
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.sessions.backend import PtySessionBackend
 from meiva.support.sessions.protocol import SessionBackend
 from meiva.support.sessions.pty import client
@@ -130,9 +131,8 @@ def test_new_session_is_idempotent_for_a_live_session(unit_home: Path) -> None:
 # The caller-built forward projection is enough for a shell that runs commands.
 @pytest.mark.usefixtures("pty_service")
 def test_new_session_with_the_standard_projection_gets_a_working_shell(unit_home: Path) -> None:
-    assert (
-        _backend(unit_home).new_session(_NAME, "", unit_home, env={"MEIVA_AGENT_ID": "42"}) is True
-    )
+    env = {"MEIVA_AGENT_ID": str(agent_uuid(42))}
+    assert _backend(unit_home).new_session(_NAME, "", unit_home, env=env) is True
     type_line(_NAME, "echo projection-ready")
     output_until(_NAME, "projection-ready")
 

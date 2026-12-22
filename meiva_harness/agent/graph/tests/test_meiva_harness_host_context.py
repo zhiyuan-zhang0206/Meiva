@@ -15,7 +15,7 @@ from base.paths import skills_dir
 from base.tests.langgraph_views import command_update
 from meiva.support.context import MeivaContext, MeivaHarnessHostPrompt
 from meiva.support.context.extensions import ContextNote, ExtensionRegistry, FeatureContributions
-from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import fixture_identity
 from meiva_harness.agent.graph._init_context import init_context_node
 from meiva_harness.agent.graph.hooks.framework import framework_hooks
 from meiva_harness.agent.state import AgentState, ContextReset
@@ -88,7 +88,7 @@ async def test_meiva_harness_host_establishes_and_rebuilds_the_standing_head(
         meiva_home=home,
         user_home=tmp_path,
         environ={},
-        identity=AgentIdentity(agent_id=7, owns_loop=True),
+        identity=replace(fixture_identity(7), workspace=workspace),
         agent=fixture_slices(
             {"skills_to_inject_into_system_prompt": ["*"]}, default_reader=defaults()
         ),
@@ -96,9 +96,7 @@ async def test_meiva_harness_host_establishes_and_rebuilds_the_standing_head(
         clock_factory=lambda: clock,
         extensions=registry,
         claim_meiva_harness_inbox=claim,
-        meiva_harness_host_prompt=MeivaHarnessHostPrompt(
-            workspace, "Host-local label", open_questions
-        ),
+        meiva_harness_host_prompt=MeivaHarnessHostPrompt("Host-local label", open_questions),
     )
     runtime = Runtime(context=ctx)
 

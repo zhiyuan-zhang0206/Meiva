@@ -9,6 +9,7 @@ from base.host.env.tests.configuration import defaults, fixture_slices
 from base.tests.langgraph_views import command_update
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import ExtensionRegistry, FeatureContributions, HookPoint
+from meiva.support.context.tests.agents import fixture_identity
 from meiva_harness.agent.graph.hooks.framework import framework_hooks, hooks_at
 from meiva_harness.agent.hooks import Hook, make_hook_runner
 from meiva_harness.agent.hooks.repair import repair_dangling_tool_pairing, unpaired_tool_calls
@@ -85,6 +86,7 @@ async def test_repair_preserves_the_plugin_note_and_state_across_turns() -> None
     run = make_hook_runner("before_turn", "llm", hooks)
     runtime = Runtime(
         context=MeivaContext(
+            identity=fixture_identity(1),
             agent=fixture_slices(default_reader=defaults()),
             clock_factory=system_clock,
         )

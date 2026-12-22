@@ -73,6 +73,7 @@ from __future__ import annotations
 import importlib
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Protocol
+from uuid import UUID
 
 if TYPE_CHECKING:
     # Annotation-only at module scope (`_LLMFactory`, `build_chat_model`);
@@ -123,7 +124,7 @@ class _LLMFactory(Protocol):
     at build time rather than crashing deep in the graph.
     """
 
-    def __call__(self, model: str, *, agent_id: int | None) -> BaseChatModel: ...
+    def __call__(self, model: str, *, agent_id: UUID | None) -> BaseChatModel: ...
 
 
 def model_supports_vision(model: str, *, catalog: ModelCatalog) -> bool:
@@ -317,7 +318,7 @@ def _ensure_provider_key(
     )
 
 
-def resolve_override(override: str, model: str, *, agent_id: int | None = None) -> BaseChatModel:
+def resolve_override(override: str, model: str, *, agent_id: UUID | None = None) -> BaseChatModel:
     """Parse `MEIVA_LLM_OVERRIDE=mod:factory` env; report failure errors in four
     classes hierarchically ("format / module not found / factory not found /
     return type wrong"), so the user can pinpoint."""
@@ -439,7 +440,7 @@ def _metered(
 def build_chat_model(
     model: str,
     *,
-    agent_id: int | None = None,
+    agent_id: UUID | None = None,
     thinking: ThinkingConfig | None = None,
     reasoning_effort: str | None = None,
     streaming: bool | None = None,
@@ -479,7 +480,7 @@ def _provider_model_ids(catalog: ModelCatalog, prefix: str) -> tuple[str, ...]:
 def build_chat_model_bound(
     model: str,
     *,
-    agent_id: int | None = None,
+    agent_id: UUID | None = None,
     thinking: ThinkingConfig | None = None,
     reasoning_effort: str | None = None,
     streaming: bool | None = None,

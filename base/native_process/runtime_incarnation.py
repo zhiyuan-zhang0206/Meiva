@@ -13,15 +13,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 @dataclass(frozen=True)
 class RuntimeIncarnation:
-    agent_id: int
     generation: UUID
     owner: UUID
-
-    def require_agent(self, agent_id: int) -> RuntimeIncarnation:
-        """Validate the process identity before using its authority."""
-        if self.agent_id != agent_id:
-            raise RuntimeError("runtime incarnation belongs to a different agent")
-        return self
 
 
 MEIVA_HARNESS_CHECKPOINT_CHANNEL = "meiva_harness_checkpoint"
@@ -79,7 +72,6 @@ class StopReceipt(BaseModel):
 
 class CheckpointSeal(BaseModel):
     model_config = ConfigDict(frozen=True)
-    agent_id: int
     turn: int
     final: bool
     verdicts: tuple[RowVerdict, ...]

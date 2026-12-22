@@ -14,7 +14,7 @@ from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
 from base.paths import meiva_home
 from meiva.support.context import MeivaContext
-from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import agent_uuid, fixture_identity
 from meiva.support.sdk.tally import SdkCallTally
 from meiva.tests.fixtures.pin_agent import snapshot_clients
 from meiva_harness.agent.execution.protocol import (
@@ -30,12 +30,16 @@ from meiva_harness.lm.providers.registry import build_model_catalog
 
 def _start(tmp_path: Path, agent_id: int, code: str) -> tuple[subprocess.Popen[str], Path]:
     context = MeivaContext(
-        identity=AgentIdentity(agent_id, True),
+        identity=fixture_identity(agent_id),
         catalog=build_model_catalog(home=meiva_home()),
         clients=snapshot_clients(),
     )
-    request = make_request_path(tmp_path / "exec", agent_id=agent_id, request_id=UUID(int=1))
-    result = make_result_path(tmp_path / "exec", agent_id=agent_id, result_id=UUID(int=2))
+    request = make_request_path(
+        tmp_path / "exec", agent_id=agent_uuid(agent_id), request_id=UUID(int=1)
+    )
+    result = make_result_path(
+        tmp_path / "exec", agent_id=agent_uuid(agent_id), result_id=UUID(int=2)
+    )
     write_request(
         request,
         code=code,
@@ -46,7 +50,7 @@ def _start(tmp_path: Path, agent_id: int, code: str) -> tuple[subprocess.Popen[s
     )
     env = os.environ | {
         "MEIVA_HOME": str(tmp_path / "home"),
-        "MEIVA_AGENT_ID": str(agent_id),
+        "MEIVA_AGENT_ID": str(agent_uuid(agent_id)),
         "MEIVA_PROCESS_PROFILE": "agent",
         "MEIVA_EXEC_REQUEST_FILE": str(request),
         "MEIVA_EXEC_RESULT_FILE": str(result),
@@ -91,7 +95,7 @@ def test_concurrent_children_bind_imports_threads_and_state_independently(tmp_pa
         "from concurrent.futures import ThreadPoolExecutor\n"
         "with ThreadPoolExecutor(2) as pool:\n"
         "    seen = list(pool.map(lambda _: [meiva.context is context, meiva.state is state, "
-        "meiva.state_update is state_update, meiva.self.AGENT_ID], range(4)))\n"
+        "meiva.state_update is state_update, str(meiva.self.AGENT_ID)], range(4)))\n"
         "state_update['halted'] = True\n"
         "time.sleep(0.2)\n"
         "print(json.dumps([os.getpid(), seen, threading.Thread.start.__module__]))\n",
@@ -115,9 +119,9 @@ def test_concurrent_children_bind_imports_threads_and_state_independently(tmp_pa
     second_pid, second_id, second_halted = second_stdout.strip().splitlines()[-1].split()
     assert first_payload.kind == second_payload.kind == "done"
     assert first_pid != int(second_pid) != os.getpid()
-    assert seen == [[True, True, True, 101]] * 4
+    assert seen == [[True, True, True, str(agent_uuid(101))]] * 4
     assert thread_owner == "threading"
-    assert (second_id, second_halted) == ("202", "False")
+    assert (second_id, second_halted) == (str(agent_uuid(202)), "False")
     assert first_payload.state_update == {"halted": True}
     assert second_payload.state_update is None
     assert getattr(meiva, "context", None) is original
@@ -146,13 +150,18 @@ def test_failure_preserves_legal_delta_and_original_traceback(tmp_path: Path, fa
 def test_execution_tally_stays_with_its_context_and_out_of_description() -> None:
     tally = SdkCallTally()
     context = MeivaContext(
-        identity=AgentIdentity(41, True),
+        identity=fixture_identity(41),
         clients=snapshot_clients(),
         sdk_calls=tally,
     )
     tally.add("files.read")
     assert set(context.describe()) == {"identity"}
-    assert MeivaContext().sdk_calls is None
+    assert (
+        MeivaContext(
+            identity=fixture_identity(1),
+        ).sdk_calls
+        is None
+    )
     assert context.sdk_calls is tally
     assert tally.snapshot() == {"files.read": 1}
 

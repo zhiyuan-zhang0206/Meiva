@@ -29,7 +29,7 @@ from base.host.boundary.untyped import object_mapping, object_of
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.log.tests.log_records import loguru_records as loguru_records
-from base.paths import meiva_home, resolve_meiva_home, skills_dir, workspace_dir
+from base.paths import meiva_home, resolve_meiva_home, skills_dir
 from base.tests.langgraph_views import command_update
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 from meiva.support.context import MeivaContext
@@ -40,7 +40,7 @@ from meiva.support.context.extensions import (
     FeatureContributions,
     PromptSection,
 )
-from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import fixture_identity, fixture_workspace
 from meiva.support.turn_resources import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva.tests.fixtures.pin_agent import snapshot_clients
@@ -84,9 +84,7 @@ def _runtime(
         meiva_home=resolve_meiva_home(),
         environ=os.environ,
         user_home=Path.home(),
-        identity=AgentIdentity(
-            agent_id=_TID if hosted and agent_id is None else agent_id, owns_loop=True
-        ),
+        identity=fixture_identity(_TID if agent_id is None else agent_id),
         clients=snapshot_clients(),
         harness=harness,
         hosted_resources=resources,
@@ -98,7 +96,7 @@ def _runtime(
     )
     if not hosted:
         return Runtime(context=ctx)
-    workspace = workspace_dir(_TID, home=meiva_home())
+    workspace = fixture_workspace(_TID)
     workspace.mkdir(parents=True, exist_ok=True)
     return Runtime(context=as_meiva_harness_host(ctx, workspace))
 
@@ -624,4 +622,4 @@ async def test_the_built_in_loop_writes_only_messages_and_no_instructions_file()
     update = command_update(command)
     assert "messages" in update
     assert "harness_inputs" not in update
-    assert not (workspace_dir(4244, home=meiva_home()) / "meiva_instructions.md").exists()
+    assert not (fixture_workspace(4244) / "meiva_instructions.md").exists()

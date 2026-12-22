@@ -11,6 +11,7 @@ from functools import partial
 from pathlib import Path
 from sqlite3 import Connection
 from typing import Literal
+from uuid import UUID
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
@@ -112,11 +113,11 @@ class HarnessOutcome:
 class _GraphHooks:
     flush_node_logs = staticmethod(flush_node_exit_aggregate)
 
-    def configure(self, agent_id: int, ctx: MeivaContext) -> RunnableConfig:
+    def configure(self, thread_id: str, ctx: MeivaContext) -> RunnableConfig:
         return graph_config(
-            agent_id,
+            thread_id,
             ["meiva", "meiva-harness"],
-            {"agent_id": agent_id, "host_local": True},
+            {"agent_id": str(ctx.require_agent_id()), "host_local": True},
             incarnation=ctx.original_incarnation,
         )
 
@@ -125,7 +126,7 @@ class _GraphHooks:
         _error: Exception,
         _graph: object,
         _saver: object,
-        _agent_id: int,
+        _agent_id: UUID,
         _ctx: MeivaContext,
         _config: object,
     ) -> CompleteAbort | None:
@@ -156,13 +157,14 @@ def harness_environment(spec: HarnessLaunchSpec) -> dict[str, str]:
 
 
 def _born_ancestor(item: AncestorFrame) -> BornAncestor:
-    return BornAncestor(agent_id=item.agent_id, label=item.label, host=item.host, depth=item.depth)
+    return BornAncestor(
+        uuid=item.uuid, alias=item.alias, label=item.label, host=item.host, depth=item.depth
+    )
 
 
 def hosted_context(hosted: HostedContextFrame) -> HostedContext:
     ancestors = tuple((_born_ancestor(item), item.workspace) for item in hosted.ancestors)
     return HostedContext(
-        hosted.workspace,
         hosted.local_host,
         hosted.shared_memory,
         lambda: ancestors,
@@ -211,7 +213,6 @@ class HarnessRuntime:
         self._order: list[DeliveredInput] = []
         self._final: tuple[str, CheckpointSeal, tuple[str, ...]] | None = None
         self._incarnation = RuntimeIncarnation(
-            spec.thread_id,
             new_uuid(rng),
             new_uuid(rng),
         )
@@ -270,7 +271,7 @@ class HarnessRuntime:
             return [
                 ClaimedInbound(
                     _COMPACT_CLAIM_ID,
-                    self._spec.thread_id,
+                    self._spec.agent,
                     "",
                     InboundKind.COMPACT_REQUEST.value,
                     "user",
@@ -324,13 +325,12 @@ class HarnessRuntime:
             original_incarnation=self._incarnation,
             claim_meiva_harness_inbox=self._claim,
             meiva_harness_host_prompt=MeivaHarnessHostPrompt(
-                spec.workspace,
                 self._first.label,
                 self._open_questions,
                 inbound_notes=(
                     _opening_notes(self._first) if isinstance(self._first, MeivaPrompt) else ()
                 ),
-                agent_uuid=spec.agent,
+                alias=self._first.alias,
             ),
             agent=self._slices,
             extensions=self._features,
@@ -342,7 +342,7 @@ class HarnessRuntime:
             ),
             catalog=self._catalog,
             provider_keys=self._provider_keys,
-            identity=AgentIdentity(spec.thread_id, owns_loop=True),
+            identity=AgentIdentity(spec.agent, owns_loop=True, workspace=spec.workspace),
             machine=MachineFacts.of(name=spec.node),
             clients=ClientSet(),
             meiva_home=spec.meiva_home,
@@ -385,7 +385,7 @@ class HarnessRuntime:
         scope = await resources.turn()
         saver = SQLiteMeivaHarnessSaver(
             SQLiteCheckpointAccess(
-                str(spec.thread_id),
+                spec.thread_id,
                 self._read,
                 self._write,
                 self._require_write_transaction,
@@ -422,7 +422,7 @@ class HarnessRuntime:
                 await resources.aclose()
         if self._final is None:
             raise InvalidMeivaHarnessCheckpointError(
-                "checkpoints", (str(spec.thread_id), "", ""), "no final settlement checkpoint"
+                "checkpoints", (spec.thread_id, "", ""), "no final settlement checkpoint"
             )
         checkpoint_id, seal, keys = self._final
         interrupted = stop_seal_interrupted(seal)
@@ -443,7 +443,7 @@ class HarnessRuntime:
     def _checkpoint_messages(self, checkpoint_id: str | None = None) -> list[BaseMessage]:
         with self._read() as conn:
             checkpoint = read_meiva_harness_checkpoint(
-                conn, thread_id=str(self._spec.thread_id), checkpoint_id=checkpoint_id
+                conn, thread_id=self._spec.thread_id, checkpoint_id=checkpoint_id
             )
         if checkpoint is None:
             return []
@@ -463,7 +463,7 @@ class HarnessRuntime:
         if turn is None:
             raise InvalidMeivaHarnessCheckpointError(
                 "checkpoints",
-                (str(self._spec.thread_id), "", ""),
+                (self._spec.thread_id, "", ""),
                 "stall had no Meiva Harness turn",
             )
         config = meiva_harness_checkpoint_config(

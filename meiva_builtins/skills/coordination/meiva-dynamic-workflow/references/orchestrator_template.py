@@ -91,7 +91,9 @@ watcher_code = watcher_code.replace(
     "EXPECTED_FILES: list[str] = []", f"EXPECTED_FILES = {json.dumps(gating_files)}"
 )
 watcher_code = watcher_code.replace("REQUIRED_COUNT = 0", f"REQUIRED_COUNT = {CHECKPOINT_COUNT}")
-watcher_code = watcher_code.replace("ORCHESTRATOR_ID = 0", f"ORCHESTRATOR_ID = {orchestrator_id}")
+watcher_code = watcher_code.replace(
+    'ORCHESTRATOR_ID = ""', f'ORCHESTRATOR_ID = "{orchestrator_id}"'
+)
 
 checkpoint_script = Path("orchestrator-checkpoint.py").resolve()
 meiva.files.write(str(checkpoint_script), watcher_code)

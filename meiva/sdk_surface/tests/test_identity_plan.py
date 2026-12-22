@@ -28,6 +28,7 @@ from meiva.sdk_surface.pure.plans.load_plan import (
     plan_load,
     plan_missing_name,
 )
+from meiva.support.context.tests.agents import agent_uuid
 
 
 def _caller(
@@ -37,7 +38,12 @@ def _caller(
     owns_loop: bool = True,
     harness: str = "meiva",
 ) -> CallerFacts:
-    return CallerFacts(agent_id=agent_id, actor=actor, owns_loop=owns_loop, harness=harness)
+    return CallerFacts(
+        agent_id=None if agent_id is None else agent_uuid(agent_id),
+        actor=actor,
+        owns_loop=owns_loop,
+        harness=harness,
+    )
 
 
 # meiva:note
@@ -48,7 +54,7 @@ def _caller(
     ("supplied", "identity", "expected"),
     [
         (True, _caller(42, actor="schedule:9"), "schedule:9"),
-        (True, _caller(42), "agent:42"),
+        (True, _caller(42), f"agent:{agent_uuid(42)}"),
         (True, _caller(None), None),
         (False, _caller(42, actor="schedule:9"), None),
         (True, None, None),
@@ -66,7 +72,7 @@ def test_the_actor_before_the_external_profile(
     [
         (False, _caller(42), "external_agent:codex", "external_agent:codex", False),
         (False, _caller(42, actor="schedule:7"), None, "schedule:7", False),
-        (False, _caller(42), None, "agent:42", False),
+        (False, _caller(42), None, f"agent:{agent_uuid(42)}", False),
         (False, _caller(None), None, None, False),
         (False, None, None, None, True),
         (True, None, None, None, False),
@@ -106,12 +112,12 @@ def test_an_external_harness_self_action_refusal_uses_the_adapter_kind() -> None
     ("own", "external", "expected"),
     [
         (None, None, {"agent_id": None, "source": "system"}),
-        (_caller(42), None, {"agent_id": 42, "source": "agent:42"}),
+        (_caller(42), None, {"agent_id": agent_uuid(42), "source": f"agent:{agent_uuid(42)}"}),
         (_caller(None, actor="schedule:7"), None, {"agent_id": None, "source": "schedule:7"}),
         (
             _caller(42),
             "external_agent:codex",
-            {"agent_id": 42, "source": "external_agent:codex"},
+            {"agent_id": agent_uuid(42), "source": "external_agent:codex"},
         ),
     ],
 )

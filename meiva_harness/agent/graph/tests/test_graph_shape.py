@@ -24,6 +24,7 @@ from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home, resolve_meiva_home
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import EMPTY, ExtensionRegistry, FeatureContributions
+from meiva.support.context.tests.agents import agent_uuid, fixture_identity
 from meiva_harness.agent.graph import build_graph
 from meiva_harness.agent.graph._init_context import init_context_node
 from meiva_harness.agent.graph.claim.node import claim_node, settle_claimed_batch
@@ -64,6 +65,7 @@ def test_every_node_receives_the_plugins_state_channels() -> None:
 
 def make_context(harness: Harness = Harness.MEIVA) -> MeivaContext:
     return MeivaContext(
+        identity=fixture_identity(1),
         meiva_home=resolve_meiva_home(),
         environ=os.environ,
         harness=harness,
@@ -139,7 +141,7 @@ async def test_every_graph_node_rejects_external_harnesses(harness: Harness) -> 
     with pytest.raises(RuntimeError, match="Meiva Harness turns"):
         _ = await claim_node(state, rt, cfg)
     with pytest.raises(RuntimeError, match="Meiva Harness turns"):
-        _ = await settle_claimed_batch(ctx, state, 6984, [])
+        _ = await settle_claimed_batch(ctx, state, agent_uuid(6984), [])
     with pytest.raises(RuntimeError, match="Meiva Harness turns"):
         _ = await hook_node("before_turn", "llm", [])(state, rt, cfg)
     with pytest.raises(RuntimeError, match="Meiva Harness turns"):

@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
@@ -54,7 +55,7 @@ def test_role_initialization_keeps_caller_sink_and_first_attribution(
 ) -> None:
     observed = run_probe("role_initialization", tmp_path / "home", role)
     assert observed["marker_count"] == 1
-    assert observed["agent"] == ("7" if role == "subprocess" else "-")
+    assert observed["agent"] == (str(UUID(int=7)) if role == "subprocess" else "-")
 
 
 @pytest.mark.parametrize("executable", ["console", "cli", "meiva_meta_harness.cli.main"])

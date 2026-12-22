@@ -19,7 +19,9 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Literal, Protocol
+from uuid import UUID
 
+from base.api_contracts.identity import parse_agent_uuid
 from base.api_contracts.operation_ids import ExecutionIdentity, OperationIds
 from base.clock import Clock
 from base.host.boundary.json_values import is_object_dict
@@ -109,12 +111,12 @@ def _arm_watchdog(timeout_s: float) -> None:
 
 # meiva:note
 # The agent the spawn named in the environment, or None for an identity-less child.
-def _agent_id_of(environ: Mapping[str, str]) -> int | None:
+def _agent_id_of(environ: Mapping[str, str]) -> UUID | None:
     raw = environ.get(AGENT_ID_ENV)
-    return None if raw is None else int(raw)
+    return None if raw is None else parse_agent_uuid(raw)
 
 
-def init_logger(agent_id: int | None, *, now: Callable[[], datetime], home: Path) -> None:
+def init_logger(agent_id: UUID | None, *, now: Callable[[], datetime], home: Path) -> None:
     if agent_id is None:
         return
     from base import telemetry

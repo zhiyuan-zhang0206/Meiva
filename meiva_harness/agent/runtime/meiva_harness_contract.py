@@ -1,6 +1,7 @@
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
+from uuid import UUID
 
 from base.api_contracts.agent_contract import TurnFailureReport
 from base.native_process.background_work import BackgroundWork
@@ -62,7 +63,7 @@ class MeivaHarnessStopAuthority:
 class MeivaHarnessSessionFactory(Protocol):
     def session(
         self,
-        agent_id: int,
+        agent_id: UUID,
         ctx: MeivaContext,
         timing: StallTiming,
         *,

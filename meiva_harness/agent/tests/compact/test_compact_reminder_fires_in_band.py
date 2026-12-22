@@ -17,6 +17,7 @@ from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home, resolve_meiva_home
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import EMPTY
+from meiva.support.context.tests.agents import agent_uuid, fixture_identity
 from meiva_harness.agent.graph.hooks.compact import (
     COMPACTION_INSTRUCTION,
     generate_summary,
@@ -194,7 +195,7 @@ async def test_compact_contract_reaches_request_without_resident_self(
         fixture_slices(
             default_reader=defaults(agent__sdk_expand_in_system_prompt=["shell", "files", "agents"])
         ),
-        agent_id=1,
+        agent_id=agent_uuid(1),
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
         environ=ENVIRON,
@@ -208,7 +209,7 @@ async def test_compact_contract_reaches_request_without_resident_self(
         fixture_slices(
             default_reader=defaults(agent__sdk_expand_in_system_prompt=["shell", "files", "agents"])
         ),
-        agent_id=228,
+        agent_id=agent_uuid(228),
         catalog=build_model_catalog(home=meiva_home()),
         now=system_clock().now,
         inputs=TimestampPolicy.off(),
@@ -237,6 +238,7 @@ def test_an_agents_own_compaction_logs_compaction_completed(
         compact=CompactState(reminder_shown=reminded),
     )
     ctx = MeivaContext(
+        identity=fixture_identity(1),
         meiva_home=resolve_meiva_home(),
         user_home=Path.home(),
         llm=AsyncMock(),
@@ -246,12 +248,16 @@ def test_an_agents_own_compaction_logs_compaction_completed(
     )
 
     replace_history(
-        state, ctx, "summary after compact", agent_id=tid, compact_kind="compact_summary"
+        state,
+        ctx,
+        "summary after compact",
+        agent_id=agent_uuid(tid),
+        compact_kind="compact_summary",
     )
 
     [monitoring] = loguru_records.extras(event="compaction_completed")
     assert monitoring | {"msg": None} == {
-        "agent_id": tid,
+        "agent_id": agent_uuid(tid),
         "compact_kind": "compact_summary",
         "reminder_shown": reminded,
         "compactions": 1,

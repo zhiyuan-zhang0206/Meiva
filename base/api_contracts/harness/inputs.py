@@ -20,6 +20,7 @@ class InboundPeerFrame(HarnessWire):
 
 class _Prompt(HarnessWire):
     label: str | None = None
+    alias: int | None = Field(default=None, gt=0, le=MAX_SEQ)
     open_questions: tuple[OpenQuestion, ...] = ()
     hosted_context: HostedContextFrame | None = None
 

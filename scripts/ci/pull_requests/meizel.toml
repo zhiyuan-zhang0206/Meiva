@@ -14,4 +14,4 @@ exports = ["accounting.py", "classify_paths.py", "commands.py", "status.py"]
 "commands.py" = { kinds = ["environ"], why = "CLI entrypoint hands the process environment to the owner-operations dispatch; it is not deployment configuration" }
 "plan_file_shards.py" = { kinds = ["argv"], why = "CI script entry: its __main__ block raises SystemExit with main(sys.argv[1:])" }
 "pyright_scope.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
-"watch_pr.py" = { kinds = ["clock", "environ", "home", "platform"], why = "watcher template resolves the home once to place the verdict file in the launching agent's workspace; builds its process clock over SYSTEM_TIMERS (it reads instants and elapsed time, never the cluster zone); builds the host of this process with Host.system(), handing it the process environment" }
+"watch_pr.py" = { kinds = ["clock", "environ", "platform"], why = "watcher template builds its process clock over SYSTEM_TIMERS (it reads instants and elapsed time, never the cluster zone); builds the host of this process with Host.system(), handing it the process environment" }

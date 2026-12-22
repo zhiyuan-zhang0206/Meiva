@@ -78,8 +78,6 @@ def read_committed_turn(
     seal = CheckpointSeal.model_validate(raw)
     if not seal.final:
         return None
-    if str(seal.agent_id) != session_id:
-        raise ValueError("Final checkpoint belongs to a different agent thread")
     entries = consumed_inputs_for_checkpoint(conn, checkpoint)
     inputs = tuple(
         CommittedInput(input_key=key, input_uuid=UUID(input_uuid(key)), inbox_id=inbox_id)
@@ -187,11 +185,11 @@ def _batch(conn: Connection, request: RecordRequest) -> RecordBatch:
     turns = {
         checkpoint: turn
         for checkpoint in checkpoints
-        if (turn := read_committed_turn(conn, str(request.thread_id), checkpoint)) is not None
+        if (turn := read_committed_turn(conn, request.thread_id, checkpoint)) is not None
     }
     _verify_membership(consumed, turns, request.turn_refs)
     return RecordBatch(
-        version=2,
+        version=3,
         type="record_batch",
         agent=request.agent,
         thread_id=request.thread_id,
@@ -219,7 +217,7 @@ def read_records(request: RecordRequest) -> RecordBatch:
     database = database_path(request.meiva_home, request.agent)
     if not database.is_file():
         return RecordBatch(
-            version=2,
+            version=3,
             type="record_batch",
             agent=request.agent,
             thread_id=request.thread_id,

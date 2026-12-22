@@ -21,10 +21,12 @@ from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
+from uuid import UUID
 
 from pydantic import TypeAdapter
 
 from base.api_contracts.host.status import ComputerDaemonStatus
+from base.api_contracts.identity import InvalidAgentIdentityError, parse_agent_uuid
 from base.api_contracts.machine_identity import MachineFacts, MachineNameMissing
 from base.clock import Clock, Timers
 from base.clock.system_zone import system_clock
@@ -203,7 +205,7 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
         home: Path,
         local_machine: str | None = None,
         user_home: Path | None = None,
-        remote_helper_factory: Callable[[RemoteHostConfig, int | None], DesktopHelper]
+        remote_helper_factory: Callable[[RemoteHostConfig, UUID | None], DesktopHelper]
         | None = None,
         source_sha: str | None = None,
     ) -> None:
@@ -277,18 +279,20 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
             return {"id": req_id, "ok": False, "error": f"unknown method {method!r}"}
         tool = req.get("tool") or ""
         raw_obj: object = req.get("args") or dict[str, object]()
-        agent_id = req.get("agent_id")
+        raw_agent = req.get("agent_id")
         if not isinstance(tool, str) or not is_object_dict(raw_obj):
             return {
                 "id": req_id,
                 "ok": False,
                 "error": "call_tool needs a 'tool' name and object 'args'",
             }
-        if agent_id is not None and (not isinstance(agent_id, int) or isinstance(agent_id, bool)):
-            return {"id": req_id, "ok": False, "error": "agent_id must be an integer"}
+        try:
+            agent_id = None if raw_agent is None else parse_agent_uuid(str(raw_agent))
+        except InvalidAgentIdentityError:
+            return {"id": req_id, "ok": False, "error": "agent_id must be an Agent UUID"}
         return await self._call_tool(tool, raw_obj, agent_id, req_id)
 
-    def _helper_for_target(self, target: ResolvedTarget, agent_id: int | None) -> DesktopHelper:
+    def _helper_for_target(self, target: ResolvedTarget, agent_id: UUID | None) -> DesktopHelper:
         if target.kind != "local":
             return self._router.ssh_helper_for(target.name, agent_id)
         if self._helper is None:
@@ -296,7 +300,7 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
         return self._helper
 
     async def _call_tool(
-        self, tool: str, args: dict[str, object], agent_id: int | None, req_id: int
+        self, tool: str, args: dict[str, object], agent_id: UUID | None, req_id: int
     ) -> Response:
         raw_host = args.get("host")
         try:
@@ -338,7 +342,7 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
     def _audit_reply(
         self,
         req_id: int,
-        agent_id: int | None,
+        agent_id: UUID | None,
         tool: str,
         args: dict[str, object],
         verdict: tuple[str, str | None, dict[str, object] | None],
@@ -370,7 +374,7 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
         state: session.TargetSessionState,
         tool: str,
         tool_args: dict[str, object],
-        agent_id: int | None,
+        agent_id: UUID | None,
         req_id: int,
         *,
         newly_acquired: bool = False,
@@ -411,7 +415,7 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
 
     async def _acquire_control(
         self,
-        agent_id: int | None,
+        agent_id: UUID | None,
         args: dict[str, object],
         req_id: int,
         target: ResolvedTarget,
@@ -437,7 +441,7 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
 
     async def _release_control(
         self,
-        agent_id: int | None,
+        agent_id: UUID | None,
         args: dict[str, object],
         req_id: int,
         target: ResolvedTarget,

@@ -10,13 +10,14 @@ from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home
 from meiva.support.context import MeivaContext
 from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.input_composer.prompt.context_notes import sdk_expand_note
 from meiva_harness.lm.providers.registry import build_model_catalog
 
 
 def _context(expand: list[str], *, disable: list[str] | None = None) -> MeivaContext:
     return MeivaContext(
-        identity=AgentIdentity(agent_id=7, owns_loop=True),
+        identity=AgentIdentity(agent_id=agent_uuid(7), owns_loop=True),
         agent=fixture_slices(
             {
                 "sdk_expand_in_system_prompt": expand,

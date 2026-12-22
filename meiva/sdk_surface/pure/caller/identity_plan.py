@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from uuid import UUID
 
 from base.api_contracts.agent_contract import DEFAULT_HARNESS, is_built_in
 from meiva.support.context.identity import AgentIdentity
@@ -17,7 +18,7 @@ from meiva.support.context.identity import AgentIdentity
 
 @dataclass(frozen=True, slots=True)
 class CallerFacts:
-    agent_id: int | None
+    agent_id: UUID | None
     actor: str | None
     owns_loop: bool
     harness: str = DEFAULT_HARNESS.value

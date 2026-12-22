@@ -44,6 +44,9 @@ from base.lm.harness.protocol import HarnessSession
 from meiva.support.context import HostedContext
 from meiva.support.context.extensions import EMPTY
 from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
+from meiva_harness.agent.runtime.meiva_harness.sqlite_checkpoint import (
+    read_meiva_harness_checkpoint,
+)
 from meiva_harness.process import load_launch_spec
 from meiva_harness.record_wire import database_path
 from meiva_harness.storage.schema import MEIVA_HARNESS_DB
@@ -87,6 +90,7 @@ _SLOW = "meiva_harness.tests.fake_model:make_slow_model"
 _SDK_MEMBERS = "meiva_harness.tests.fake_model:make_sdk_members_model"
 _SELF_COMPACTING = "meiva_harness.tests.fake_model:make_self_compacting_model"
 _AUTO_COMPACTED = "meiva_harness.tests.fake_model:make_auto_compacted_model"
+_PROBE = "meiva_harness.tests.fake_model:make_identity_probe_model"
 
 
 class _Wake:
@@ -134,7 +138,7 @@ def _host(home: Path) -> HostLocalWrites:
     return writes
 
 
-def _node_config(home: Path, *, enable_sdk: bool) -> HostConfig:
+def _node_config(home: Path, *, thread_id: int | None = 42, enable_sdk: bool = False) -> HostConfig:
     workspace = home / "workspace"
     workspace.mkdir(exist_ok=True)
     return HostConfig(
@@ -149,7 +153,7 @@ def _node_config(home: Path, *, enable_sdk: bool) -> HostConfig:
                 activate=True,
                 harness=Harness.MEIVA,
                 model=_MODEL,
-                meiva_harness=MeivaHarnessProfile(thread_id=42, delivery="prefix"),
+                meiva_harness=MeivaHarnessProfile(thread_id=thread_id, delivery="prefix"),
             )
         ],
         port=1,
@@ -163,6 +167,7 @@ def _config(
     *,
     credentials: HostCredentials | None = None,
     llm_override: str = _FAST,
+    thread_id: int | None = 42,
     enable_sdk: bool = False,
 ) -> MeivaHarnessConfig:
     homes = ProcessHomes(home.resolve(), home.resolve(), home.resolve())
@@ -187,7 +192,7 @@ def _config(
     )
     credentials_file.chmod(0o600)
     built = meiva_harness_configs(
-        _node_config(home, enable_sdk=enable_sdk),
+        _node_config(home, thread_id=thread_id, enable_sdk=enable_sdk),
         homes=homes,
         environment=environment,
         credentials_uid=os.geteuid(),
@@ -404,6 +409,44 @@ async def test_targeted_interrupt_and_stale_steer_leave_next_turn_eligible(tmp_p
         await session.close()
 
 
+@pytest.mark.parametrize(
+    ("recorded", "thread"),
+    [(None, str(AGENT)), (42, "42")],
+    ids=["uuid-thread", "recorded-number-thread"],
+)
+async def test_a_restarted_agent_without_an_alias_resumes_its_thread(
+    tmp_path: Path, recorded: int | None, thread: str
+) -> None:
+    home = tmp_path.resolve()
+    writes = _host(home)
+    config = _config(home, thread_id=recorded, llm_override=_PROBE, enable_sdk=True)
+    assert config.thread_id == thread
+    offers: list[HarnessTurn] = []
+    for text in ("Before the restart", "After the restart"):
+        factory = MeivaHarnessSessions(lambda _agent: config, writes, clock=_clock())
+        offers.append(_offer(writes, text))
+        session = await factory.open_session(AGENT, offers[-1])
+        try:
+            async with aclosing(session.events()) as events:
+                started = await _wait_for(events, SessionStarted)
+                assert started.session_id == thread
+                assert started.cwd == str(config.workspace)
+                assert started.resumed == (len(offers) > 1)
+                await _deliver(factory, session, offers[-1])
+                _ = await _wait_for(events, TurnCompleted)
+        finally:
+            await session.close()
+    scan = factory.scan_record(AGENT, tuple(offer.key for offer in offers))
+    assert [observation.input_keys for observation in scan.turns] == [(o.key,) for o in offers]
+    with MEIVA_HARNESS_DB.read(database_path(config.meiva_home, AGENT), timeout_s=2) as conn:
+        history = read_meiva_harness_checkpoint(conn, thread_id=thread)
+    assert history is not None
+    shown = str(history)
+    assert "Before the restart" in shown and "After the restart" in shown
+    probe = config.workspace / "memory" / "probe.md"
+    assert f"{AGENT} None {AGENT} | {probe}" in shown
+
+
 def test_scan_record_rejects_wrong_harness_schema_version(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes = _host(home)
@@ -498,11 +541,19 @@ async def test_hosted_context_with_ancestors_remains_in_checkpoint(tmp_path: Pat
     writes = _host(home)
     config = _config(home)
     standing = HostedContext(
-        config.workspace,
         "mini",
         home / "shared-memory",
         lambda: (
-            (BornAncestor(agent_id=9, label="Parent", host="mini", depth=1), ancestor_workspace),
+            (
+                BornAncestor(
+                    uuid=UUID("01900000-0000-7000-8000-000000000009"),
+                    alias=None,
+                    label="Parent",
+                    host="mini",
+                    depth=1,
+                ),
+                ancestor_workspace,
+            ),
         ),
         EMPTY,
     )

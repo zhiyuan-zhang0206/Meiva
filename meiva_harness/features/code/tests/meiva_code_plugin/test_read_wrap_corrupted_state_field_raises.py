@@ -199,7 +199,7 @@ def test_understand_wrap_outside_turn_defers_to_workspace(
 ):
     """Outside turn (not in_exec_turn) → workspace baseline resolution (via _resolve_for_cwd passthrough)."""
     assert not process_context.in_exec_turn()
-    workspace.mkdir(parents=True)
+    workspace.mkdir(parents=True, exist_ok=True)
     (workspace / "f.txt").write_text("ws material", encoding="utf-8")
     meiva.understand([{"prompt": "p", "paths": ["f.txt"]}])
     [message] = understand_script.requests[-1]

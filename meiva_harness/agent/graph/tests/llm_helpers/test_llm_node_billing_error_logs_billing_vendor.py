@@ -13,6 +13,7 @@ from pydantic import SkipValidation
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults
 from base.log.tests.log_records import LogRecords
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.turn_resources import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva_harness.agent.graph import llm_node
@@ -320,4 +321,4 @@ async def test_llm_usage_event_carries_latency_ms(
         f"latency_ms should be a positive ms float, got {lat!r}"
     )
     assert usage[0]["model"] == "deepseek-flash"
-    assert usage[0]["agent_id"] == 7
+    assert usage[0]["agent_id"] == agent_uuid(1)

@@ -25,9 +25,8 @@ class SeedToDoBetterHook(Hook):
         /,
     ) -> dict[str, object] | None:
         identity = runtime.context.identity
-        agent_id = None if identity is None else identity.agent_id
-        if agent_id is not None:
-            ensure_to_do_better(runtime.context.agent_workspace(agent_id))
+        if identity is not None and identity.agent_id is not None:
+            ensure_to_do_better(runtime.context.agent_workspace())
         return None
 
 

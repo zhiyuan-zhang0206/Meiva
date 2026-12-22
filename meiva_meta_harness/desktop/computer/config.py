@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from uuid import UUID
 
 
 @dataclass(frozen=True)
@@ -66,19 +67,19 @@ def clamp_lease_ttl_seconds(raw: object, *, default_s: float) -> int | None:
 
 
 def finalize_release_result(
-    local: tuple[int | None, dict[str, object], str, str | None],
+    local: tuple[UUID | None, dict[str, object], str, str | None],
     *,
     force: bool,
     remote: tuple[bool, str | None],
-    holder: int | None,
+    holder: UUID | None,
     target_uri: str,
 ) -> tuple[str, str | None, dict[str, object] | None, str | None]:
     released, mouse, outcome, error = local
     remote_released, remote_error = remote
     if released is not None:
         body: dict[str, object] = {
-            "released": released,
-            "holder": holder,
+            "released": str(released),
+            "holder": None if holder is None else str(holder),
             "host": target_uri,
             **mouse,
         }
@@ -89,7 +90,7 @@ def finalize_release_result(
         body = {
             "released": None,
             "remote_released": True,
-            "holder": holder,
+            "holder": None if holder is None else str(holder),
             "host": target_uri,
             **mouse,
         }

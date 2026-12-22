@@ -13,6 +13,7 @@ from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home, skills_dir
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 from meiva.support.context.extensions import EMPTY
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.agent.graph.tests.prompt.skill_support import skill_view, write_skill
 from meiva_harness.input_composer.prompt.live import LiveSdk, SectionInputs
 from meiva_harness.input_composer.prompt.system_prompt import (
@@ -306,7 +307,7 @@ def test_building_the_prompt_indexes_installed_skills_and_never_their_bodies() -
     prompt = build_system_prompt(
         EMPTY,
         fixture_slices(default_reader=defaults(agent__skills_to_inject_into_system_prompt=["*"])),
-        agent_id=1,
+        agent_id=agent_uuid(1),
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
         environ=ENVIRON,
@@ -326,7 +327,7 @@ def test_a_hand_placed_skill_is_indexed() -> None:
     prompt = build_system_prompt(
         EMPTY,
         fixture_slices(default_reader=defaults()),
-        agent_id=1,
+        agent_id=agent_uuid(1),
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
         environ=ENVIRON,

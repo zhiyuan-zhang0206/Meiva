@@ -89,7 +89,7 @@ def _personal_root() -> Path:
     owner = None if ctx is None else agent_id(ctx)
     if ctx is None or owner is None:
         raise AttributeError("meiva.memory.PERSONAL_PATH needs an established agent identity")
-    return ctx.agent_workspace(owner) / "memory"
+    return ctx.agent_workspace() / "memory"
 
 
 def pool_root() -> Path:

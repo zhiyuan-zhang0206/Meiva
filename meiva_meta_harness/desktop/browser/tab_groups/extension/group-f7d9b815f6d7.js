@@ -1,6 +1,6 @@
 // meiva:link meiva_meta_harness/desktop/browser/docs/tab-groups.md
 function meivaAgentTitle(title) {
-  const match = /^Meiva #(0|[1-9][0-9]*)$/.exec(title);
+  const match = /^Meiva #([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.exec(title);
   return match ? `Meiva #${match[1]}` : null;
 }
 

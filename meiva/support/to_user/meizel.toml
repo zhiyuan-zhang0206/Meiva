@@ -1,5 +1,4 @@
-exports = ["document.py", "panel_io.py"]
+exports = ["document.py"]
 
 
 [uses]
-"panel_io.py" = ["document.py"]

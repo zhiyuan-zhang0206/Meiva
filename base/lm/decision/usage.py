@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from uuid import UUID
 
 from base.lm.pricing import PriceBook, quote
 from base.log import logger
@@ -17,7 +18,7 @@ def log_decision_usage(
     latency_ms: float,
     usage_kind: str,
     source: str | None,
-    for_agent_id: int | None,
+    for_agent_id: UUID | None,
     prices: PriceBook,
     now: datetime,
 ) -> None:

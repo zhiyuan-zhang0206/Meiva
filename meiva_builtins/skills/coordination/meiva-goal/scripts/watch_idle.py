@@ -27,7 +27,7 @@ import meiva
 
 # meiva:note
 # Substitute before launching: the id of the agent you want to watch.
-TARGET_AGENT_ID = 0
+TARGET_AGENT_ID = ""
 
 # meiva:note
 # An agent's status changes every time it starts or ends a turn. "idling"
@@ -43,7 +43,7 @@ UNAVAILABLE_STATUS = "unavailable"
 WAKE_OPERATION_KEY = f"goal-idle-wake-{uuid.uuid4()}"
 
 
-def _notify(target_id: int) -> None:
+def _notify(target_id: str) -> None:
     message = (
         f"target agent {target_id} idled -- inspect its recent output and judge it against the goal"
     )
@@ -61,7 +61,7 @@ def _notify(target_id: int) -> None:
 # poll; the 6h background shell TTL remains the outer safety bound, so a persistently failing read
 # also wakes the launching agent eventually (via the watcher's own exit). The watch exits after one
 # reminder; a later idle transition needs a fresh launch.
-def watch(target_id: int, interval_s: float = 5.0) -> None:
+def watch(target_id: str, interval_s: float = 5.0) -> None:
     failing = False
     while True:
         try:

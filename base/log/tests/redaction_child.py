@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from uuid import UUID
 
 from base.log import logger
 from base.log.process import init_subprocess_logger
@@ -20,7 +21,7 @@ _FAKE_TOKEN = "fixture-value-mapping"  # noqa: S105
 
 
 def main(home: str) -> None:
-    init_subprocess_logger(agent_id=7, home=Path(home))
+    init_subprocess_logger(agent_id=UUID(int=7), home=Path(home))
     logger.info(
         "structured payload",
         event="log",

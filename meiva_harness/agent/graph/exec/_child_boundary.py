@@ -11,6 +11,7 @@ import signal
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import UUID
 
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
@@ -55,7 +56,7 @@ def _cwd_is_inside_checkout(cwd: Path, checkout_root: Path) -> bool:
 # checkout preserve their venv identity.
 def plan_child_launch(
     parent: ParentFacts,
-    agent_id: int | None,
+    agent_id: UUID | None,
     request_path: Path,
     result_path: Path,
 ) -> ChildLaunch:

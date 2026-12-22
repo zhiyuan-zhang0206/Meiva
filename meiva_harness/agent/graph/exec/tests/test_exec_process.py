@@ -16,6 +16,7 @@ from base.host.env.tests.configuration import defaults, fixture_slices
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.native_process.tests.fake_process_control import FakeProcessControl
 from base.paths import exec_run_dir
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.sessions.pty.tests.process_groups import has_live_group_members
 from meiva.tests.fixtures.pin_agent import exec_context
 from meiva_harness.agent.execution.domain import ExecProcessDomain
@@ -109,7 +110,7 @@ async def test_a_run_ends_with_its_group_dead_and_its_files_removed(tmp_path: Pa
     assert isinstance(result, ExecDone), result.output
     assert payload is not None and payload.kind == "done"
     await _assert_gone(int(pid_file.read_text()))
-    assert not list((tmp_path / "exec" / str(_AGENT_ID)).iterdir())
+    assert not list((tmp_path / "exec" / str(agent_uuid(_AGENT_ID))).iterdir())
 
 
 # meiva:note
@@ -134,7 +135,7 @@ async def test_a_run_keeps_its_files_under_the_contexts_home(tmp_path: Path) -> 
     )
 
     assert isinstance(result, ExecDone), result.output
-    assert (exec_run_dir(other_home) / str(_AGENT_ID)).is_dir()
+    assert (exec_run_dir(other_home) / str(agent_uuid(_AGENT_ID))).is_dir()
 
 
 async def test_a_detached_output_holder_cannot_hold_the_run_past_the_drain_bound(

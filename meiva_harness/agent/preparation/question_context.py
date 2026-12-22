@@ -6,11 +6,13 @@
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from base.api_contracts.harness.values import OpenQuestion
 from meiva.support.context import MeivaContext
 
 
-async def read_agent_open_questions(ctx: MeivaContext, agent_id: int | None) -> list[OpenQuestion]:
+async def read_agent_open_questions(ctx: MeivaContext, agent_id: UUID | None) -> list[OpenQuestion]:
     if agent_id is None:
         return []
     prompt = ctx.meiva_harness_host_prompt

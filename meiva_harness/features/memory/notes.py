@@ -65,13 +65,10 @@ def per_agent_memory_note(ctx: MeivaContext) -> HumanMessage | None:
     from meiva.sdk_surface.agent_identity import agent_id
 
     aid = agent_id(ctx)
-    if ctx.hosted_context is not None:
-        ws = ctx.hosted_context.workspace
-    elif aid is not None:
-        ws = ctx.agent_workspace(aid)
-    else:
+    if aid is None:
         logger.debug("[per-agent-memory] agent id not yet established, skipping")
         return None
+    ws = ctx.agent_workspace()
     mem_dir = personal_memory_dir(ws)
     index = read_personal_memory_index(
         mem_dir,

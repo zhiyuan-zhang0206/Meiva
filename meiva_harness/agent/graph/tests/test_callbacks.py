@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 
 from langchain_core.messages import AIMessageChunk
 
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.turn_progress import TurnProgress
 from meiva_harness.agent.graph._callbacks import StreamObserver
 
@@ -80,7 +81,7 @@ def _observer(
     agent_id: int = 42, *, clock: _Ticks | None = None, progress: TurnProgress | None = None
 ) -> StreamObserver:
     return StreamObserver(
-        agent_id, progress if progress is not None else TurnProgress(), now_utc=clock
+        agent_uuid(agent_id), progress if progress is not None else TurnProgress(), now_utc=clock
     )
 
 
@@ -160,9 +161,9 @@ def test_openai_reasoning_summary_is_timed_as_thinking() -> None:
 def test_every_chunk_marks_turn_progress() -> None:
     progress = TurnProgress()
     observer = _observer(agent_id=7, progress=progress)
-    assert progress.snapshot(7) is None
+    assert progress.snapshot(agent_uuid(7)) is None
     observer.process_chunk(AIMessageChunk(content=""), 0.0)
-    assert progress.snapshot(7) is not None
+    assert progress.snapshot(agent_uuid(7)) is not None
 
 
 def test_block_end_times_close_when_the_next_block_starts_and_at_finish() -> None:

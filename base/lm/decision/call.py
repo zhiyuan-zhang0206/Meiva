@@ -12,6 +12,7 @@ import math
 import time
 from collections.abc import Callable, Mapping
 from datetime import datetime
+from uuid import UUID
 
 from base.lm.decision_types import (
     SUM_TOLERANCE,
@@ -57,7 +58,7 @@ async def decide(
     keys: ProviderKeys,
     usage_kind: str,
     source: str | None = None,
-    for_agent_id: int | None = None,
+    for_agent_id: UUID | None = None,
     timeout: float | None = DEFAULT_TIMEOUT_S,
     transport: AsyncTransport | None = None,
     now: Callable[[], datetime],

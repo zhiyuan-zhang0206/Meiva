@@ -70,7 +70,8 @@ class RouteConfig(StrictJSON):
 
 
 class MeivaHarnessProfile(StrictJSON):
-    thread_id: InboxID
+    thread_id: InboxID | None = None
+    """Only for an Agent born with a number-keyed thread; unset keys the thread by UUID."""
     delivery: Literal["prefix"]
 
 
@@ -131,6 +132,12 @@ class AgentConfig(_ConfiguredRoute):
         elif self.meiva_harness is not None:
             raise ValueError("Meiva Harness launch configuration requires harness 'meiva'")
         return self
+
+    @property
+    def meiva_thread_id(self) -> str:
+        """Key of this Agent's Meiva Harness checkpoints."""
+        recorded = None if self.meiva_harness is None else self.meiva_harness.thread_id
+        return str(self.agent) if recorded is None else str(recorded)
 
     def _require_meiva_harness_launch_profile(self) -> None:
         if self.meiva_harness is None or self.model is None:
@@ -255,7 +262,7 @@ class HostConfig(NodeConfig):
         meiva_harness_threads = [
             agent.meiva_harness.thread_id
             for agent in self.agents
-            if agent.meiva_harness is not None
+            if agent.meiva_harness is not None and agent.meiva_harness.thread_id is not None
         ]
         if len(set(meiva_harness_threads)) != len(meiva_harness_threads):
             raise ValueError("Meiva Harness thread IDs on this node must be unique")

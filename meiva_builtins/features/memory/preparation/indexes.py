@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import UUID
 
 from base.log import logger
 from base.packages.text_budget import LengthBudget, Level, Unit, evaluate, measure
@@ -58,7 +59,7 @@ def read_personal_memory_index(
     mem_dir: Path,
     *,
     max_lines: int = DEFAULT_PERSONAL_INDEX_MAX_LINES,
-    agent_id: int | None = None,
+    agent_id: UUID | None = None,
 ) -> PersonalMemoryIndex:
     path = mem_dir / MEMORY_INDEX_FILE
     try:

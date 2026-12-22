@@ -1,5 +1,6 @@
 from collections.abc import Awaitable
 from typing import Protocol
+from uuid import UUID
 
 from langchain_core.runnables import RunnableConfig
 
@@ -13,16 +14,16 @@ class CompleteAbort(Protocol):
 
 
 class MeivaHarnessGraphHooks(Protocol):
-    def configure(self, agent_id: int, ctx: MeivaContext) -> RunnableConfig: ...
+    def configure(self, thread_id: str, ctx: MeivaContext) -> RunnableConfig: ...
     def prepare_abort(
         self,
         error: Exception,
         graph: AgentGraph,
         saver: object,
-        agent_id: int,
+        agent_id: UUID,
         ctx: MeivaContext,
         config: RunnableConfig,
         /,
     ) -> CompleteAbort | None: ...
     def is_settled_abort(self, error: BaseException, /) -> bool: ...
-    def flush_node_logs(self, agent_id: int) -> None: ...
+    def flush_node_logs(self, agent_id: UUID) -> None: ...

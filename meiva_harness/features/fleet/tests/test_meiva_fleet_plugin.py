@@ -13,6 +13,7 @@ from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home
 from meiva.support.context.extensions import EMPTY
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.host_sdk import (
     HostSDKRefusal,
     HostSDKRequest,
@@ -46,7 +47,7 @@ def test_plugin_registers_prompt_section(load_activity_plugin: None):
     prompt = build_system_prompt(
         fleet_registry(),
         _fleet_slices(),
-        agent_id=1,
+        agent_id=agent_uuid(1),
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
         environ=ENVIRON,
@@ -60,7 +61,7 @@ def test_prompt_assigns_shared_milestone_reporting(load_activity_plugin: None):
     prompt = build_system_prompt(
         fleet_registry(),
         _fleet_slices(),
-        agent_id=1,
+        agent_id=agent_uuid(1),
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
         environ=ENVIRON,
@@ -75,7 +76,7 @@ def test_prompt_section_states_the_message_threshold(load_activity_plugin: None)
     prompt = build_system_prompt(
         fleet_registry(),
         _fleet_slices(),
-        agent_id=1,
+        agent_id=agent_uuid(1),
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
         environ=ENVIRON,
@@ -92,7 +93,7 @@ def test_enabled_fleet_preserves_parallel_work_policy(load_activity_plugin: None
     prompt = build_system_prompt(
         fleet_registry(),
         _fleet_slices(agent__prompt_delegation_check_enabled=True),
-        agent_id=1,
+        agent_id=agent_uuid(1),
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
         environ=ENVIRON,
@@ -119,7 +120,7 @@ def test_fleet_does_not_duplicate_core_lifecycle(load_activity_plugin: None):
     prompt = build_system_prompt(
         fleet_registry(),
         _fleet_slices(),
-        agent_id=1,
+        agent_id=agent_uuid(1),
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
         environ=ENVIRON,
@@ -169,7 +170,7 @@ def test_fleet_guidance_absent_without_the_feature(**changes: Any):
         fixture_slices(
             default_reader=defaults(**changes),
         ),
-        agent_id=1,
+        agent_id=agent_uuid(1),
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
         environ=ENVIRON,

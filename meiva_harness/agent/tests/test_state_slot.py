@@ -61,7 +61,7 @@ from base.tests.langgraph_views import command_update
 from meiva.sdk_surface import process_context
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import ExtensionRegistry, FeatureContributions
-from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import fixture_identity
 from meiva.support.turn_resources import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import snapshot_clients
 from meiva_harness.agent.graph.exec.node import exec_node_impl
@@ -488,7 +488,7 @@ def make_runtime_and_config(
         llm=MagicMock(),
         agent=fixture_slices(pins, default_reader=defaults()),
         clients=snapshot_clients(),
-        identity=AgentIdentity(agent_id=agent_id, owns_loop=True),
+        identity=fixture_identity(agent_id),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=system_clock,
     )

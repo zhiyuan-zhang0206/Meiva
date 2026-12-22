@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import stat
 from pathlib import Path
+from uuid import UUID
 
 from langgraph.runtime import Runtime
 
@@ -22,21 +23,34 @@ def _logical_cwd_error(cwd: Path) -> OSError | None:
     return None
 
 
-def _foreign_workspace(cwd: Path, agent_id: int, root: Path) -> str | None:
+def _foreign_workspace(cwd: Path, workspace: Path, root: Path) -> str | None:
     try:
         relative = cwd.resolve().relative_to(root.resolve())
     except ValueError:
         return None
-    if not relative.parts:
+    if not relative.parts or cwd.resolve().is_relative_to(workspace.resolve()):
         return None
     owner = relative.parts[0]
-    return owner if owner.isdigit() and owner != str(agent_id) else None
+    return owner if _is_workspace_name(owner) else None
 
 
-def _cwd_fallback(context: MeivaContext, aid: int | None, home: Path) -> str:
+# meiva:note
+# A managed workspace directory is named by the Agent UUID; directories created earlier are
+# named by a number.
+def _is_workspace_name(name: str) -> bool:
+    if name.isdigit():
+        return True
+    try:
+        _ = UUID(name)
+    except ValueError:
+        return False
+    return True
+
+
+def _cwd_fallback(context: MeivaContext, aid: UUID | None, home: Path) -> str:
     if aid is None:
         return str(context.user_home if context.user_home is not None else home)
-    return str(context.agent_workspace(aid))
+    return str(context.agent_workspace())
 
 
 def _log_cwd_repair(cwd: Path, fallback: str, exc: OSError | None, owner: str | None) -> None:
@@ -78,7 +92,7 @@ class ValidateCwdAfterInitHook(Hook):
         cwd = Path(state.cwd)
         exc = _logical_cwd_error(cwd)
         owner = (
-            _foreign_workspace(cwd, aid, workspaces_root(home=home))
+            _foreign_workspace(cwd, runtime.context.agent_workspace(), workspaces_root(home=home))
             if (exc is None and aid is not None)
             else None
         )

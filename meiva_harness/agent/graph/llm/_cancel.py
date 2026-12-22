@@ -13,6 +13,7 @@ share lives in ``goto.py``.
 from __future__ import annotations
 
 from collections.abc import Coroutine
+from uuid import UUID
 
 from langgraph.types import Command
 
@@ -75,7 +76,7 @@ from .goto import LlmGoto
 # generation is discarded whole.
 async def race_stream_vs_cancel(
     ctx: MeivaContext,
-    agent_id: int,
+    agent_id: UUID,
     stream_coro: Coroutine[object, object, None],
     handler: StreamObserver,
 ) -> Command[LlmGoto] | None:

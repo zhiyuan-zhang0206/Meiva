@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import TypeGuard
+from uuid import UUID
 
 from langchain_core.messages import AnyMessage, BaseMessage, RemoveMessage
 from langgraph.types import Command
@@ -57,7 +58,7 @@ def _is_any_message(msg: BaseMessage) -> TypeGuard[AnyMessage]:
 
 # meiva:link meiva_harness/agent/graph/docs/context-window/replacement.md
 async def _compact_outcome(
-    ctx: MeivaContext, state: _state.AgentState, agent_id: int, st: BatchState
+    ctx: MeivaContext, state: _state.AgentState, agent_id: UUID, st: BatchState
 ) -> _Outcome:
     if st.compact_summary is None:
         raise RuntimeError("decide compact path requires a compact summary")
@@ -78,7 +79,7 @@ async def _compact_outcome(
     halted = st.restart_preserves_idle and not st.committed_chat_ids
     dump_path = dump_history(
         state.messages,
-        ctx.agent_workspace(agent_id),
+        ctx.agent_workspace(),
         ctx.require_agent().history_dump,
         now=now,
     )
@@ -144,7 +145,7 @@ def _fallthrough_outcome(st: BatchState, *, agent_idle: bool) -> _Outcome:
 async def decide(
     ctx: MeivaContext,
     state: _state.AgentState,
-    agent_id: int,
+    agent_id: UUID,
     st: BatchState,
     routing: Routing,
 ) -> _Outcome:

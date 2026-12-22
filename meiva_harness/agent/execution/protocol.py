@@ -90,7 +90,7 @@ class ExecLaunch(_Wire):
 class RequestEnvelope(_Wire):
     v: int
     code: str
-    agent_id: int | None
+    agent_id: UUID | None
     context: ContextDescription
     timeout_s: float
     launch: ExecLaunch
@@ -166,7 +166,7 @@ class RequestPayload:
     execution_identity: ExecutionIdentity | None = None
 
     @property
-    def agent_id(self) -> int | None:
+    def agent_id(self) -> UUID | None:
         return self.context.identity.agent_id
 
     def materialize_state(self) -> dict[str, object] | None:
@@ -198,17 +198,17 @@ class ResultPayload:
 
 # meiva:note
 # The request envelope path of one exec call; `request_id` is that call's own identity.
-def make_request_path(exec_dir: Path, agent_id: int | None, *, request_id: UUID) -> Path:
+def make_request_path(exec_dir: Path, agent_id: UUID | None, *, request_id: UUID) -> Path:
     return _agent_dir(exec_dir, agent_id) / f"req-{request_id.hex}.json"
 
 
 # meiva:note
 # The result envelope path of one exec call; `result_id` is that call's own identity.
-def make_result_path(exec_dir: Path, agent_id: int | None, *, result_id: UUID) -> Path:
+def make_result_path(exec_dir: Path, agent_id: UUID | None, *, result_id: UUID) -> Path:
     return _agent_dir(exec_dir, agent_id) / f"res-{result_id.hex}.json"
 
 
-def _agent_dir(exec_dir: Path, agent_id: int | None) -> Path:
+def _agent_dir(exec_dir: Path, agent_id: UUID | None) -> Path:
     d = exec_dir / (str(agent_id) if agent_id is not None else _NO_AGENT_DIRNAME)
     d.mkdir(parents=True, exist_ok=True)
     with contextlib.suppress(OSError):
@@ -219,7 +219,7 @@ def _agent_dir(exec_dir: Path, agent_id: int | None) -> Path:
 # meiva:note
 # Remove the result files and write scratch an exec left over an hour before `now`. Request
 # envelopes stay: a dead call's request is evidence of what it was asked to run.
-def prune_stale(exec_dir: Path, agent_id: int | None, *, now: datetime) -> None:
+def prune_stale(exec_dir: Path, agent_id: UUID | None, *, now: datetime) -> None:
     agent_dir = _agent_dir(exec_dir, agent_id)
     cutoff = now.timestamp() - STALE_FILE_AGE_S
     for path in (*agent_dir.glob("*.json"), *agent_dir.glob(".*.tmp")):

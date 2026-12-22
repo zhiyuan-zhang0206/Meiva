@@ -24,6 +24,7 @@ import asyncio
 import contextlib
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from uuid import UUID
 
 from base.agents.messages.inbound import InterruptReason, InterruptScope
 from base.log import logger
@@ -71,7 +72,7 @@ class _OwnedWatch:
         self,
         resources: HostedTurnResources,
         meiva_harness_turn: MeivaHarnessTurn,
-        agent_id: int,
+        agent_id: UUID,
         event: InterruptEvent,
         stop: asyncio.Event,
         exit_timeout_s: float,
@@ -173,7 +174,7 @@ class _OwnedWatch:
 # meiva:link meiva_harness/agent/graph/docs/turn-interrupts.md
 @asynccontextmanager
 async def subscribe_interrupt(
-    agent_id: int,
+    agent_id: UUID,
     *,
     resources: HostedTurnResources | None,
     poll_s: float = INTERRUPT_POLL_S,

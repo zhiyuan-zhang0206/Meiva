@@ -16,6 +16,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
+from uuid import UUID
 
 from base.host.boundary.fields import bool_field, str_field
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -39,7 +40,7 @@ __all__ = [
 
 class McpRemoteProtocol(Protocol):
     def list_tools(
-        self, server: str, *, timeout_seconds: float, agent_id: int | None
+        self, server: str, *, timeout_seconds: float, agent_id: UUID | None
     ) -> list[ToolInfo]: ...
 
     def call_tool(
@@ -49,7 +50,7 @@ class McpRemoteProtocol(Protocol):
         args: Mapping[str, object],
         *,
         timeout_seconds: float,
-        agent_id: int | None,
+        agent_id: UUID | None,
     ) -> dict[str, object]: ...
 
 
@@ -138,7 +139,7 @@ class DiskCache:
 # meiva:note
 # The agent id the process's work is attributed to: None when the process has no identity or no
 # agent.
-def resolve_agent_id(identity: AgentIdentity | None) -> int | None:
+def resolve_agent_id(identity: AgentIdentity | None) -> UUID | None:
     return None if identity is None else identity.agent_id
 
 

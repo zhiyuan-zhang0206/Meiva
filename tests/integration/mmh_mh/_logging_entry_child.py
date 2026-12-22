@@ -10,6 +10,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from uuid import UUID
 
 from loguru import logger
 
@@ -84,12 +85,12 @@ def role_initialization(role: str, root: str) -> None:
     image = LoadedCommit(Path(root), None)
     home = Path(os.environ["MEIVA_HOME"])
     if role == "subprocess":
-        init_subprocess_logger(agent_id=7, home=home)
+        init_subprocess_logger(agent_id=UUID(int=7), home=home)
     else:
         init_gateway_process(
             name="entry-test", image=image, machine_reader=machine_reader, home=home
         )
-    init_subprocess_logger(agent_id=99, home=home)
+    init_subprocess_logger(agent_id=UUID(int=99), home=home)
     init_gateway_process(name="ignored", image=image, machine_reader=machine_reader, home=home)
     base_logger.info("after repeated initialization", event="label_change")
     base_logger.remove(sink)

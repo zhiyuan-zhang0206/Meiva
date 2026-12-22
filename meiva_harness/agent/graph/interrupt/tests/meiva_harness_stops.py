@@ -16,6 +16,7 @@ from typing import Literal
 
 from base.agents.messages.inbound import InterruptReason
 from base.native_process.runtime_incarnation import StopKind, StopRequest
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.turn_resources import HostedTurnResources, MeivaHarnessTurn
 
 __all__ = ["ParkedStops", "ScriptedStops"]
@@ -27,7 +28,7 @@ class ScriptedStops:
     def __init__(self, agent_id: int, *, turn: int = 1) -> None:
         self._pending: deque[StopRequest] = deque()
         self._ids = itertools.count(1)
-        self.meiva_harness_turn = MeivaHarnessTurn(agent_id, turn, self.poll)
+        self.meiva_harness_turn = MeivaHarnessTurn(agent_uuid(agent_id), turn, self.poll)
 
     # meiva:note
     # Stages a stop for the bound turn, or for `turn` when a test needs one aimed elsewhere.

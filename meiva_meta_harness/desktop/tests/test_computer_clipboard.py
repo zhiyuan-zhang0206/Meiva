@@ -7,6 +7,7 @@ import jsonschema
 import pytest
 
 from base.log.tests.log_records import loguru_records as loguru_records
+from meiva.support.context.tests.agents import agent_uuid
 
 from ..computer.input import CLIPBOARD_MAX_CHARS
 from .test_computer_input import Desktop
@@ -35,7 +36,7 @@ async def test_write_sends_text_and_reports_only_a_length(desktop: Desktop) -> N
         {"id": 1, "method": "clipboard_write", "text": MARKER}
     ]
     assert desktop.clipboard == MARKER
-    assert desktop.daemon._screen.holder == 7
+    assert desktop.daemon._screen.holder == agent_uuid(7)
     assert _action(desktop).attributes["task_id"] == 42
 
 

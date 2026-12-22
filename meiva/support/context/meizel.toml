@@ -1,4 +1,4 @@
-exports = ["clients.py", "extensions", "identity.py"]
+exports = ["clients.py", "extensions", "identity.py", "tests"]
 
 [purity]
 "identity.py" = "strict"

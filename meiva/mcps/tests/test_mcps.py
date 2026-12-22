@@ -29,7 +29,7 @@ from meiva.mcps.tests.stub_daemon import Respond, StubDaemon, error_line
 from meiva.mcps.tests.stub_daemon import stub_daemon as stub_daemon
 from meiva.sdk_surface.tests.agent_binding import BindAgent
 from meiva.support.context.clients import ClientSet
-from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import agent_uuid, fixture_identity
 
 Start = Callable[[Respond], StubDaemon]
 
@@ -167,7 +167,7 @@ def test_a_proxy_runs_against_the_bound_contexts_values(
     assert source.remote is clients.get(McpClients)
     assert source.timeout_seconds == 7.5
     assert source.cache == DiskCache(unit_home / "mcp_cache")
-    assert source.identity == AgentIdentity(agent_id=3, owns_loop=True)
+    assert source.identity == fixture_identity(3)
 
 
 def test_module_getattr_raises_for_missing_server(machine_config: Path) -> None:
@@ -434,11 +434,11 @@ def test_the_clients_dial_the_given_socket_on_the_first_request(stub_daemon: Sta
     clients = local_mcp_clients(Path(daemon.path))
     assert daemon.connections == 0
 
-    tools = clients.list_tools("fs", timeout_seconds=5.0, agent_id=7)
+    tools = clients.list_tools("fs", timeout_seconds=5.0, agent_id=agent_uuid(7))
 
     assert [t["name"] for t in tools] == ["t1"]
     assert daemon.connections == 1
-    assert daemon.requests[0]["agent_id"] == 7
+    assert daemon.requests[0]["agent_id"] == str(agent_uuid(7))
     clients.close()
 
 

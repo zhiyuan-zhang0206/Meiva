@@ -23,6 +23,7 @@ from langgraph.runtime import Runtime
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_list
 from meiva.support.context import MeivaContext
+from meiva.support.context.tests.agents import fixture_identity
 from meiva_harness.agent.graph.hooks.framework import framework_hooks
 from meiva_harness.agent.hooks import repair as repair_module
 from meiva_harness.agent.hooks.repair import (
@@ -34,7 +35,7 @@ from meiva_harness.agent.hooks.repair import (
 from meiva_harness.messages.kwargs import ExecStatus
 
 _CREATED_AT = datetime(2026, 10, 1, tzinfo=UTC)
-_RUNTIME = Runtime(context=MeivaContext(clock_factory=system_clock))
+_RUNTIME = Runtime(context=MeivaContext(identity=fixture_identity(1), clock_factory=system_clock))
 
 
 def _ai_tool_use(*ids: str) -> AIMessage:

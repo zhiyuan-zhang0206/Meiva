@@ -38,7 +38,7 @@ _INPUTS = TimestampPolicy(timestamps_enabled=True, timezone="UTC", now=_NOW)
 def test_inbox_consumer_parity(source: str) -> None:
     item = ClaimedInbound(
         1,
-        2,
+        UUID(int=2),
         "Use the attached draft.",
         "chat",
         source,
@@ -56,7 +56,9 @@ def test_inbox_consumer_parity(source: str) -> None:
 
 
 def test_new_meiva_harness_timeline_renders_the_inbox_body_without_its_timestamp() -> None:
-    item = ClaimedInbound(1, 2, "First line\n\nSecond line", "chat", "user", created_at=_NOW)
+    item = ClaimedInbound(
+        1, UUID(int=2), "First line\n\nSecond line", "chat", "user", created_at=_NOW
+    )
     meiva_harness = build_chat_inbound(
         item, picked_up_at=_NOW, envelope_inputs=_INPUTS, expand_command=lambda value: value
     )
@@ -86,6 +88,7 @@ def test_startup_skill_and_visibility_blocks(tmp_path: Path, harness: Harness) -
     )
     startup = external_startup(
         agent=UUID("0190a000-0000-7534-8eae-7dfa6cd76d7e"),
+        alias=None,
         label="delivery",
         machine="test",
         runtime=RuntimeSelection(harness.value, "fixture"),

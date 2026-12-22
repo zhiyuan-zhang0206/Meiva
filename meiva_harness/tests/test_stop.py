@@ -9,12 +9,13 @@ import pytest
 
 from base.agents.messages.inbound import InterruptReason
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.agent.runtime.stop import LocalStopAuthority
 
 
 def _authority() -> LocalStopAuthority:
     clock = Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS)
-    return LocalStopAuthority(42, datetime(2026, 1, 1, tzinfo=UTC), clock)
+    return LocalStopAuthority(agent_uuid(42), datetime(2026, 1, 1, tzinfo=UTC), clock)
 
 
 async def test_interrupt_is_delivered_once_to_the_open_turn() -> None:

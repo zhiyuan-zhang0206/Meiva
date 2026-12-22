@@ -63,11 +63,11 @@ def test_input_command_round_trip_is_strict() -> None:
     native = HarnessInput.of("cli-input", "hello")
     assert parse_command(dump_command(native)) == native
     with pytest.raises(ValidationError):
-        parse_command(b'{"version":2,"command":{"type":"unknown"}}')
+        parse_command(b'{"version":3,"command":{"type":"unknown"}}')
     with pytest.raises(ValidationError):
         parse_command(line.replace(b'"inbox_id":9', b'"inbox_id":9,"extra":1'))
     with pytest.raises(ValidationError):
-        parse_command(line.replace(b'"version":2', b'"version":2.0'))
+        parse_command(line.replace(b'"version":3', b'"version":3.0'))
 
 
 def test_arp_events_round_trip_and_validate_strictly() -> None:
@@ -107,7 +107,7 @@ def test_arp_events_round_trip_and_validate_strictly() -> None:
     ):
         assert parse_event(dump_event(event)) == event
     with pytest.raises(ValidationError):
-        parse_event(b'{"version":2,"event":{"type":"turn_completed"}}')
+        parse_event(b'{"version":3,"event":{"type":"turn_completed"}}')
     line = dump_event(InputReceived("key", AckSignal.STRONG, 1))
     with pytest.raises(ValidationError):
         parse_event(line.replace(b'"strong"', b'"unknown"'))
@@ -145,7 +145,7 @@ def _spec_dict(root: Path, **overrides: object) -> dict[str, object]:
     credentials.write_text("ANTHROPIC_API_KEY=k\n", encoding="utf-8")
     credentials.chmod(0o600)
     spec: dict[str, object] = {
-        "version": 2,
+        "version": 3,
         "agent": str(AGENT),
         "thread_id": THREAD,
         "workspace": str(root),

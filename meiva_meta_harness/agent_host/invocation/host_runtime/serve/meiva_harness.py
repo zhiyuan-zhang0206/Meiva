@@ -90,7 +90,7 @@ def _entry_harness_config(
     workspace = require_external_directory(entry.workspace, home=homes.host_home)
     return MeivaHarnessConfig(
         agent=entry.agent,
-        thread_id=profile.thread_id,
+        thread_id=entry.meiva_thread_id,
         workspace=workspace,
         user_home=homes.user_home,
         meiva_home=homes.meiva_home,

@@ -11,6 +11,7 @@ from collections.abc import Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, overload
+from uuid import UUID
 
 import loguru
 import pytest
@@ -42,8 +43,8 @@ class CapturedEvent:
     category: str
     level: str
     source: str
-    agent_id: int | None
-    target_agent_id: int | None
+    agent_id: UUID | None
+    target_agent_id: str | None
     attributes: dict[str, Any] = field(default_factory=dict[str, Any])
 
 
@@ -55,7 +56,7 @@ def _captured(record: loguru.Record) -> CapturedEvent:
         category=extra["event_category"],
         level=_LEVELS[record["level"].name],
         source=extra["event_source"],
-        agent_id=int(agent_id) if agent_id not in (None, "-") else None,
+        agent_id=UUID(str(agent_id)) if agent_id not in (None, "-") else None,
         target_agent_id=extra.get("target_agent_id"),
         attributes=dict(extra["event_attributes"]),
     )

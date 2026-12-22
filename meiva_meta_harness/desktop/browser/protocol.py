@@ -8,7 +8,7 @@ is caught at construction rather than on the wire.
 
   Request:  {"id": 1, "method": "list_tools"}
             {"id": 2, "method": "call_tool", "tool": "click", "args": {...},
-             "agent_id": 7}          # call_tool only, optional — the calling
+             "agent_id": "<uuid>"}   # call_tool only, optional — the calling
                                      # agent's id; keys page affinity per agent
             {"id": 0, "method": "ping"}
   Response: {"id": 1, "ok": true,  "result": ...}   # tool dicts / CallToolResult dump / None

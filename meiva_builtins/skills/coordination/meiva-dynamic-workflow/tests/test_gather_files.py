@@ -21,7 +21,7 @@ from meiva.tests.fixtures.pin_agent import pin_agent
 from meiva_builtins.skills.tests.skill_script import load_skill_script
 
 REFERENCE = Path(__file__).resolve().parents[1] / "references/gather_files.py"
-_ORCHESTRATOR = 42
+_ORCHESTRATOR = "42"
 gather: Any = load_skill_script(
     "coordination", "meiva-dynamic-workflow", "references", "gather_files.py"
 )
@@ -106,7 +106,7 @@ def test_a_k_of_n_checkpoint_wakes_when_the_kth_file_lands(
 
     [sent] = orchestrator.requests
     assert isinstance(sent, SendToAgent)
-    assert (sent.target, sent.operation_key) == (_ORCHESTRATOR, gather.WAKE_OPERATION_KEY)
+    assert (sent.target, sent.operation_key) == (int(_ORCHESTRATOR), gather.WAKE_OPERATION_KEY)
     assert sent.content == f"checkpoint reached in {tmp_path} (2/2): a.json, b.json"
 
 
@@ -125,6 +125,6 @@ def test_the_placeholders_the_orchestrators_substitute_appear_once_each() -> Non
         "EXPECTED_FILES: list[str] = []",
         'MATCH_GLOB = ""',
         "REQUIRED_COUNT = 0",
-        "ORCHESTRATOR_ID = 0",
+        'ORCHESTRATOR_ID = ""',
     ):
         assert sum(line.startswith(placeholder) for line in lines) == 1, placeholder

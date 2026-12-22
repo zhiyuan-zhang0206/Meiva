@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from functools import partial
 from typing import Literal, NoReturn, TypeGuard, get_args
+from uuid import UUID
 
 from langchain_core.messages import (
     AIMessage,
@@ -27,7 +28,7 @@ from base.clock.ids import new_uuid
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of
 from base.log import logger
-from meiva.support.context import MeivaContext, agent_id_from_config
+from meiva.support.context import MeivaContext
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.graph._callbacks import StreamObserver
 from meiva_harness.agent.graph._shared import require_meiva_harness
@@ -84,7 +85,7 @@ def _raise_retry_budget_exhausted(attempt: int, policy: RetryPolicy) -> NoReturn
 
 
 async def _finalize_turn_observability(
-    agent_id: int,
+    agent_id: UUID,
     final_msg: AIMessage,
     handler: StreamObserver,
     model: str,
@@ -129,7 +130,7 @@ async def llm_node(
     rng: random.Random,
 ) -> Command[LlmGoto]:
     require_meiva_harness(runtime.context.harness)
-    agent_id = agent_id_from_config(config)
+    agent_id = runtime.context.require_agent_id()
     policy = retry_policy(
         runtime.context.require_agent(),
         require_model_catalog(runtime.context.require_catalog()),
@@ -168,7 +169,7 @@ def _note_failed_attempt(
     exc: BaseException,
     attempt: Attempt,
     runtime: Runtime[MeivaContext],
-    agent_id: int,
+    agent_id: UUID,
     policy: RetryPolicy,
 ) -> None:
     runtime.context.turn_progress.mark(agent_id)
@@ -221,7 +222,7 @@ async def llm_attempt(
     attempt: Attempt,
 ) -> Command[LlmGoto]:
     turn_start = time.monotonic()
-    agent_id = agent_id_from_config(config)
+    agent_id = runtime.context.require_agent_id()
     policy = retry_policy(
         runtime.context.require_agent(),
         require_model_catalog(runtime.context.require_catalog()),
@@ -325,7 +326,7 @@ async def _llm_node_impl(
     if ctx.llm is None:
         raise RuntimeError("_llm_node_impl requires ctx.llm")
     llm = ctx.llm
-    agent_id = agent_id_from_config(config)
+    agent_id = runtime.context.require_agent_id()
 
     compacted = await auto_compact_for_llm(state, runtime, config)
     if compacted is not None:

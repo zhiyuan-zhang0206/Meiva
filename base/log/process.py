@@ -11,6 +11,7 @@ import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID
 
 from base.log import logger
 from base.log.sinks import HUMAN_FORMAT, add_file_sink, add_sink, install_stdlib_intercept
@@ -48,14 +49,14 @@ _release_sinks: Callable[[], None] | None = None
 # and injected into exec_output fed to the LLM; framework logs to
 # stderr would pollute the agent context.
 #
-# Writes `agent-{N}.log`, which every exec subprocess of that agent appends
+# Writes `agent-<uuid>.log`, which every exec subprocess of that agent appends
 # to; `process_role="subprocess"` marks these records.
 #
 # ``home`` is the home whose ``logs/`` directory holds the file: the entry that resolved it passes it.
 #
 # Idempotent — repeat in the same process silent-skips (see
 # ``init_done`` at module top).
-def init_subprocess_logger(*, agent_id: int, home: Path) -> None:
+def init_subprocess_logger(*, agent_id: UUID, home: Path) -> None:
     global init_done, _release_sinks  # noqa: PLW0603
     if init_done:
         return

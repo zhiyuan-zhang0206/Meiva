@@ -9,6 +9,7 @@ from base.api_contracts.lifecycle_signals import AgentRestart
 from base.cluster.tests.machine_identity import machine_identity as machine_identity
 from base.tests.langgraph_views import command_update
 from meiva.support.context import MeivaContext
+from meiva.support.context.tests.agents import fixture_identity
 from meiva_harness.agent.graph.claim.node import claim_node_impl
 from meiva_harness.agent.graph.claim.tests.claim_support import thread_config
 from meiva_harness.agent.runtime.meiva_harness_contract import RuntimeOwnershipLostError
@@ -37,6 +38,8 @@ async def test_explicit_meiva_harness_claim_port_is_used_without_postgres() -> N
     async def superseded() -> list[ClaimedInbound]:
         raise RuntimeOwnershipLostError("signed owner changed before claim")
 
-    runtime = Runtime(context=MeivaContext(claim_meiva_harness_inbox=superseded))
+    runtime = Runtime(
+        context=MeivaContext(identity=fixture_identity(1), claim_meiva_harness_inbox=superseded)
+    )
     command = await claim_node_impl(AgentState(halted=True), runtime, thread_config(7))
     assert command_update(command)["exit_requested"] is True

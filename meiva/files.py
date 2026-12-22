@@ -24,7 +24,6 @@ from typing import TypeGuard
 
 from base.host.atomic_io import write_text_atomic
 from base.log import logger
-from base.paths import workspace_dir
 from base.paths.home import user_home
 from meiva.sdk_surface import agent_identity, attachment_transport, process_context
 from meiva.sdk_surface.installation import installed
@@ -46,16 +45,6 @@ def _home() -> Path:
     return home
 
 
-# meiva:note
-# The workspace directory of agent `agent_id` under the Meiva home the bound context carries (the
-# home the process's root resolved once), created when missing. The one place the SDK derives an
-# agent workspace, so the shell, the sessions, the understand overflow site and the code plugin's
-# cwd default all follow the context and none of them reads the process environment. It is the
-# SDK's internal exit, not an agent capability: it stays out of `__all_for_meiva__`.
-def agent_workspace(agent_id: int) -> Path:
-    return workspace_dir(agent_id, home=process_context.current_context().require_meiva_home())
-
-
 def workspace() -> Path:
     """Return the path used as the agent workspace by the file SDK."""
     return workspace_base()
@@ -65,19 +54,19 @@ def workspace() -> Path:
 # The base a relative path resolves against: the agent's workspace, or `$HOME` before a process
 # identity is bound. The workspace is a framework concept, so it lives here in the SDK core -
 # plugins may layer cwd tracking on top, but the no-plugin baseline must not silently fall back
-# to `$HOME`. Before a context carrying an identity is bound (test / dev REPL
+# to `$HOME`. The workspace is the one the host registered: the host SDK names it,
+# else the bound context carries it. Before a context carrying an identity is bound (test / dev REPL
 # without a bootstrap) there is no workspace; `Path.home()` is the documented pre-bootstrap base,
 # read per call so a changed `$HOME` takes effect immediately. The one owner of this rule: a
-# caller that resolves many paths reads the base once and passes it down. The agent id is typed
-# int but is None until a bootstrap establishes it.
+# caller that resolves many paths reads the base once and passes it down.
 def workspace_base() -> Path:
     host = attachment_transport.host_client()
     if host is not None:
         return host.identity().workspace
     aid = agent_identity.agent_id()
-    if aid is None:  # pyright: ignore[reportUnnecessaryComparison]
+    if aid is None:
         return _home()
-    return agent_workspace(aid)
+    return process_context.current_context().agent_workspace()
 
 
 # meiva:note
@@ -88,21 +77,17 @@ def workspace_base() -> Path:
 # and reads no home of its own; `workspace_base()` is the form for a caller with no context in
 # hand.
 def workspace_base_for(context: MeivaContext) -> Path:
-    aid = agent_identity.agent_id(context)
-    if aid is None:
+    if agent_identity.agent_id(context) is None:
         return context.require_user_home()
     host = attachment_transport.host_client()
-    return context.agent_workspace(aid) if host is None else host.identity().workspace
+    return context.agent_workspace() if host is None else host.identity().workspace
 
 
 def default_cwd() -> str:
     """Initial cwd for a fresh agent state: the agent's own workspace."""
-    aid = agent_identity.agent_id()
-    if aid is not None:
+    if agent_identity.agent_id() is not None:
         with contextlib.suppress(RuntimeError):
-            return str(
-                workspace_dir(aid, home=process_context.current_context().require_meiva_home())
-            )
+            return str(workspace_base())
     return str(user_home())
 
 
@@ -122,13 +107,7 @@ def _cwd_get() -> Path:
     slot = process_context.get_state()
     cwd_val = getattr(slot, "cwd", None)
     if not cwd_val:
-        aid = agent_identity.agent_id()
-        if aid is not None:
-            with contextlib.suppress(RuntimeError):
-                return workspace_dir(
-                    aid, home=process_context.current_context().require_meiva_home()
-                )
-        return user_home()
+        return Path(default_cwd())
     return Path(cwd_val)
 
 

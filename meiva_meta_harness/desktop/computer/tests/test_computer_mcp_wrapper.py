@@ -14,6 +14,7 @@ from typing import Any, cast
 import pytest
 
 from base.clock.tests.manual_timers import ManualTimers
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.computer.mcp_wrapper import Link, ReconnectingSocketLink
 from meiva_meta_harness.host.permissions_helper import client
 from meiva_meta_harness.host.permissions_helper.client import PermissionsHelperError
@@ -79,10 +80,10 @@ def _line(obj: dict[str, Any]) -> bytes:
 async def test_request_returns_result_on_ok() -> None:
     reader = FakeReader([_line({"id": 1, "ok": True, "result": {"x": 1}})])
     writer = FakeWriter()
-    link = Link(reader, writer, timeout_reader=lambda: 1.0, agent_id=42)  # type: ignore[arg-type]
+    link = Link(reader, writer, timeout_reader=lambda: 1.0, agent_id=agent_uuid(42))  # type: ignore[arg-type]
     assert await link.request({"method": "list_tools"}) == {"x": 1}
     sent = json.loads(writer.written[0])
-    assert sent["agent_id"] == 42  # identity stamped on every request
+    assert sent["agent_id"] == str(agent_uuid(42))  # identity stamped on every request
 
 
 async def test_request_without_identity() -> None:
@@ -103,10 +104,10 @@ async def test_agent_identity_is_injected_for_each_request() -> None:
         ]
     )
     writer = FakeWriter()
-    link = Link(reader, writer, timeout_reader=lambda: 1.0, agent_id=7)  # type: ignore[arg-type]
-    await link.request({"method": "list_tools", "agent_id": 99})
+    link = Link(reader, writer, timeout_reader=lambda: 1.0, agent_id=agent_uuid(7))  # type: ignore[arg-type]
+    await link.request({"method": "list_tools", "agent_id": str(agent_uuid(99))})
     await link.request({"method": "call_tool", "tool": "click"})
-    assert [json.loads(line)["agent_id"] for line in writer.written] == [7, 7]
+    assert [json.loads(line)["agent_id"] for line in writer.written] == [str(agent_uuid(7))] * 2
 
 
 async def test_request_raises_on_error_response() -> None:
@@ -289,9 +290,11 @@ async def test_the_reconnecting_link_dials_the_socket_it_is_given() -> None:
 
     server = await asyncio.start_unix_server(answer, path=str(sock))
     try:
-        link = ReconnectingSocketLink(sock=str(sock), timeout_reader=_one_second, agent_id=7)
+        link = ReconnectingSocketLink(
+            sock=str(sock), timeout_reader=_one_second, agent_id=agent_uuid(7)
+        )
         assert await link.request({"method": "list_tools"}) == {"served": True}
-        assert seen[0]["agent_id"] == 7
+        assert seen[0]["agent_id"] == str(agent_uuid(7))
     finally:
         server.close()
         await server.wait_closed()

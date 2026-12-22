@@ -193,7 +193,6 @@ async def prepare_host(
     provisioned, harness_configs, make_settings = await _provision_harnesses(
         process,
         writes,
-        numbers,
         runtime,
         resume_config,
         balances,
@@ -234,7 +233,6 @@ async def prepare_host(
 async def _provision_harnesses(
     process: HostProcess,
     writes: HostLocalWrites,
-    numbers: AgentNumbers,
     runtime: RuntimeStore,
     resume_config: HostConfig,
     balances: LocalSubscriptionBalances,
@@ -281,7 +279,6 @@ async def _provision_harnesses(
         provision,
         writes,
         resume_config,
-        numbers=numbers,
         home=home,
         user_home=process.user_home,
         prepare_agent=prepare_agent,

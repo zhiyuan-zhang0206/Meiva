@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from uuid import UUID
 
 from base.clock import Clock
 from base.host.remote_hosts import (
@@ -30,7 +31,7 @@ class RemoteTransportRouter[HelperT]:
         local_machine: str | None = None,
         user_home: Path | None = None,
         lease_s: float = 600.0,
-        remote_helper_factory: Callable[[RemoteHostConfig, int | None], HelperT] | None = None,
+        remote_helper_factory: Callable[[RemoteHostConfig, UUID | None], HelperT] | None = None,
         tunnel_endpoint_resolver: Callable[[RemoteHostConfig], str] | None = None,
     ) -> None:
         self._clock = clock
@@ -69,7 +70,7 @@ class RemoteTransportRouter[HelperT]:
         except RemoteHostConfigError as exc:
             raise PermissionsHelperError(str(exc)) from exc
 
-    def ssh_helper_for(self, alias: str, agent_id: int | None) -> HelperT | RemoteWinBridgeHelper:
+    def ssh_helper_for(self, alias: str, agent_id: UUID | None) -> HelperT | RemoteWinBridgeHelper:
         hosts = load_remote_hosts(home=self._home)
         cfg = hosts.get(alias)
         if cfg is None:
@@ -99,7 +100,7 @@ class RemoteTransportRouter[HelperT]:
         return helper
 
     def acquire_remote_ssh(
-        self, alias: str, agent_id: int | None, *, ttl_seconds: int
+        self, alias: str, agent_id: UUID | None, *, ttl_seconds: int
     ) -> dict[str, object]:
         helper = self.ssh_helper_for(alias, agent_id)
         if isinstance(helper, RemoteWinBridgeHelper):

@@ -5,11 +5,10 @@
 # `base.paths.home.resolve_meiva_home` is the path source (`$MEIVA_HOME`,
 # else `~/.meiva`, read on every call); `meiva_home()` adds the mkdir side effect for
 # the home itself. A helper `H(home)` is a pure derivation (no environment, no mkdir). The
-# eight helpers that create their home or their directory (`logs_dir`,
-# `workspace_dir`, ...) take `home=` as a required keyword: the home is created owner-only, as
+# helpers that create their home or their directory (`logs_dir`,
+# `workspaces_root`, ...) take `home=` as a required keyword: the home is created owner-only, as
 # `meiva_home()` creates the ambient one, and is refused when it is not absolute; none of them
-# reads the ambient home. `workspace_path(home, agent_id)` derives a workspace without creating
-# anything. The three process classes inherit the same variable.
+# reads the ambient home. The three process classes inherit the same variable.
 # The package holds only this door; its doc nodes (`docs/paths.meiva.okf.md`,
 # `docs/lock-discipline.meiva.okf.md`) sit beside it.
 
@@ -171,7 +170,7 @@ def skills_dir(home: Path) -> Path:
 # meiva:note
 # Staging root for the uploads a gateway received (`<home>/uploads`): internal state, one directory
 # per agent below it, never a user-visible folder. The delivered copy an agent reads lives in its
-# workspace (`meiva_meta_harness.domain.upload_delivery.paths.delivered_upload_dir`), not here.
+# own registered workspace, not here.
 def uploads_path(home: Path) -> Path:
     return home / "uploads"
 
@@ -182,7 +181,7 @@ def uploads_dir(*, home: Path) -> Path:
 
 # meiva:note
 # Directory holding every agent's workspace (`<home>/workspaces`). Pure: `workspaces_root` ensures
-# it under a home it creates, and owns this path segment with `workspace_path`.
+# it under a home it creates. An Agent's own directory is the workspace path the Host registered.
 # meiva:note
 # The one owner of the workspace segment name: a reader that only has a path (a receiver proof on
 # another home) checks this name, and every derivation above writes it.
@@ -195,35 +194,6 @@ def workspaces_path(home: Path) -> Path:
 
 def workspaces_root(*, home: Path) -> Path:
     return workspaces_path(_root(home))
-
-
-def workspace_dir(agent_id: int | None, *, home: Path) -> Path:
-    """Per-agent workspace ($MEIVA_HOME/workspaces/<agent_id>); create if missing.
-
-    A stable scratch area for files an agent produces or downloads. Survives
-    restarts and termination, is not git-managed, and is never garbage-collected
-    by the framework — cleanup is an ops decision. Cross-agent sharing happens
-    by passing absolute paths in messages, not by writing into each other's
-    workspace."""
-    if agent_id is None:
-        raise ValueError(
-            "workspace_dir(None) — pass a real agent_id. Check "
-            "meiva.sdk_surface.agent_identity.agent_id() is not None first (pre-bootstrap has no "
-            "workspace); callers that need a pre-bootstrap fallback use Path.home() "
-            "explicitly instead of calling workspace_dir()."
-        )
-    target = workspace_path(_root(home), agent_id)
-    target.mkdir(parents=True, exist_ok=True)
-    return target
-
-
-# meiva:note
-# Per-agent workspace path (`<home>/workspaces/<agent_id>`) with NO side effect: the read path for
-# ANOTHER agent's workspace (the inherited-memory note scans an ancestor's `memory/`), which must
-# not manufacture a workspace, or the home, that does not exist. `workspace_dir` creates its
-# target from the same derivation.
-def workspace_path(home: Path, agent_id: int) -> Path:
-    return workspaces_path(home) / str(agent_id)
 
 
 # meiva:note

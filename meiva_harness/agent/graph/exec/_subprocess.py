@@ -154,7 +154,7 @@ async def _poll_child(
 # meiva:note
 # Give a signalled leader its grace window to exit on its own.
 async def _await_leader_exit(
-    domain: ExecProcessDomain, leader: psutil.Process, timers: Timers, agent_id: int | None
+    domain: ExecProcessDomain, leader: psutil.Process, timers: Timers, agent_id: UUID | None
 ) -> None:
     deadline = timers.monotonic() + KILL_GRACE_S
     while not _leader_exited(leader):
@@ -220,7 +220,7 @@ def _write_request_failure(
 async def _run_local_child(
     *,
     parent: ParentFacts,
-    agent_id: int | None,
+    agent_id: UUID | None,
     request_path: Path,
     result_path: Path,
     timeout: float,

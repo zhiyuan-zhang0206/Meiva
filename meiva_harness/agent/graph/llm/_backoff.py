@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Literal
+from uuid import UUID
 
 RETRY_JITTER_SPAN_S = 10.0
 # meiva:note
@@ -32,7 +33,7 @@ class Attempt:
 # What bounds one node's retries: the agent's lm config, with the model's try cap resolved.
 @dataclass(frozen=True)
 class RetryPolicy:
-    agent_id: int
+    agent_id: UUID
     max_attempts: int
     max_total_seconds: float
     initial_interval_seconds: float
@@ -49,8 +50,8 @@ class FailedAttempt:
 
 # meiva:note
 # The agent's stable offset in [0, RETRY_JITTER_SPAN_S) of the transient schedule, so agents that failed together do not retry in step.
-def retry_phase_jitter(agent_id: int) -> float:
-    return RETRY_JITTER_SPAN_S * (agent_id % 1000) / 1000.0
+def retry_phase_jitter(agent_id: UUID) -> float:
+    return RETRY_JITTER_SPAN_S * (agent_id.int % 1000) / 1000.0
 
 
 def budget_spent(attempt: Attempt, now: float, policy: RetryPolicy) -> bool:

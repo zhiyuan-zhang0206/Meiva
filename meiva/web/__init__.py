@@ -86,7 +86,7 @@ def fetch(
         endpoint = require_model_endpoint()
         return endpoint.execute(
             WebReadRequest(
-                version=2,
+                version=3,
                 type="web_read",
                 meiva_home=endpoint.home,
                 credentials=dict(settings.provider_keys().secrets),

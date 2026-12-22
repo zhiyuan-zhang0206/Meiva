@@ -25,7 +25,7 @@ from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.seeded_rng import seeded_rng
 from base.host.boundary.untyped import object_mapping
 from base.lm.provider_keys import ProviderKeys
-from base.paths import workspace_path
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.host_sdk import HostSDKRequest
 from meiva.support.tests.host_sdk.host_sdk_stub import host_sdk_stub
 from meiva_harness.agent.runtime.meiva_harness.sqlite_checkpoint import (
@@ -198,16 +198,20 @@ async def test_the_lesson_file_is_seeded_in_the_workspace_the_host_named(tmp_pat
 # A session's first frame can lack the hosted context (a compaction right after the Host restarts),
 # and the memory notes then read the birth chain from the Host and compare it with this machine.
 async def test_a_turn_without_hosted_context_reads_its_birth_chain(tmp_path: Path) -> None:
+    lead = agent_uuid(7)
+    workspace = tmp_path / "lead-workspace"
+    inherited = workspace / "memory" / "INHERIT.md"
+    inherited.parent.mkdir(parents=True)
+    _ = inherited.write_text("Inherited rule: name the owner.", encoding="utf-8")
+
     def answer(_request: HostSDKRequest) -> BornChainRead:
         return BornChainRead(
-            ancestors=(BornAncestor(agent_id=7, label="Lead", host="mini", depth=1),)
+            ancestors=(BornAncestor(uuid=lead, alias=7, label="Lead", host="mini", depth=1),),
+            workspaces={lead: str(workspace)},
         )
 
     with host_sdk_stub(answer) as stub:
         spec = _spec(tmp_path, host_sdk_socket=stub.path)
-        inherited = workspace_path(spec.meiva_home, 7) / "memory" / "INHERIT.md"
-        inherited.parent.mkdir(parents=True)
-        _ = inherited.write_text("Inherited rule: name the owner.", encoding="utf-8")
         model = ScriptedHarnessModel(responses=[_reply()])
         await _run_turn(spec, model)
 

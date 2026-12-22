@@ -1,6 +1,7 @@
 """Main-conversation compatibility facade for canonical LLM usage accounting."""
 
 from datetime import datetime
+from uuid import UUID
 
 from langchain_core.messages import AIMessage
 
@@ -12,7 +13,7 @@ def log_llm_usage(
     msg: AIMessage,
     model: str,
     *,
-    agent_id: int | None,
+    agent_id: UUID | None,
     catalog: ModelCatalog,
     now: datetime,
     latency_ms: float | None = None,

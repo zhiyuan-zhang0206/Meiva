@@ -16,6 +16,7 @@ from base.paths import meiva_home
 from base.tests.langgraph_views import command_update
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import EMPTY, ExtensionRegistry, FeatureContributions
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.agent.graph.hooks.compact import (
     auto_compact_will_fire,
     compact_reminder,
@@ -180,7 +181,7 @@ def test_completion_attributes_only_the_current_windows_reminder(
     emit_compaction_monitoring(
         [HumanMessage(content="history")],
         "summary",
-        agent_id=1,
+        agent_id=agent_uuid(1),
         compact_kind="compact_summary",
         compact=CompactState(version=version, reminder_shown=shown, reminder_seen_version=seen),
     )

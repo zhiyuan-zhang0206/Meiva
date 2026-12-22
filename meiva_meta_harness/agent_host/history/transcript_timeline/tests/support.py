@@ -15,6 +15,7 @@ from base.api_contracts.harness.values import NoteTag, TimelineItem
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.session.transcript.record_file import RecordFile, UnreadRows
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.agent_host.history.transcript_timeline.items import (
     ReplyPolicy,
     format_tool_use,
@@ -66,7 +67,7 @@ def row_item(row: SentRow) -> TimelineItem | None:
             browser_send_id=payload_browser_send_id(row.payload),
             images=images or None,
             image_dimensions=image_dimensions,
-            files=inbound_upload_files(row.agent_id, row.payload),
+            files=inbound_upload_files(agent_uuid(row.agent_id), row.payload),
         )
     tag = _note_tag(row)
     if tag in _HIDDEN_NOTES:
@@ -111,7 +112,7 @@ def _block_has_image_url(block: object) -> bool:
 
 
 def _image_dimensions(row: SentRow, images: Sequence[str]) -> list[ImageDimensions | None] | None:
-    direct = inbound_image_dimensions(row.agent_id, row.payload)
+    direct = inbound_image_dimensions(agent_uuid(row.agent_id), row.payload)
     if direct is not None and len(direct) == len(images):
         return direct
     payload = row.payload or {}

@@ -17,6 +17,7 @@ from langchain_core.messages import (
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.agent.graph.hooks.compact import COMPACTION_INSTRUCTION, generate_summary
 from meiva_harness.agent.llm import execute_code
 from meiva_harness.agent.tests.test_compact import make_fake_llm, pinned_slices
@@ -54,7 +55,7 @@ async def test_generate_summary_reports_the_compaction_call_as_agent_usage(
             [HumanMessage(content="conversation")],
             llm,
             slices,
-            agent_id=228,
+            agent_id=agent_uuid(228),
             catalog=model_catalog,
             now=_now,
             inputs=TimestampPolicy.off(),
@@ -85,7 +86,7 @@ async def test_generate_summary_includes_whole_conversation():
         convo,
         llm,
         pinned_slices(),
-        agent_id=228,
+        agent_id=agent_uuid(228),
         catalog=build_model_catalog(home=meiva_home()),
         now=_now,
         inputs=TimestampPolicy.off(),
@@ -107,7 +108,7 @@ async def test_generate_summary_reuses_conversation_prefix_for_cache():
         [sys_msg, *content],
         llm,
         pinned_slices(),
-        agent_id=228,
+        agent_id=agent_uuid(228),
         catalog=build_model_catalog(home=meiva_home()),
         now=_now,
         inputs=TimestampPolicy.off(),
@@ -130,7 +131,7 @@ async def test_generate_summary_raises_on_empty_llm_text():
             msgs,
             make_fake_llm(summary_text=""),
             pinned_slices(),
-            agent_id=228,
+            agent_id=agent_uuid(228),
             catalog=build_model_catalog(home=meiva_home()),
             now=_now,
             inputs=TimestampPolicy.off(),
@@ -153,7 +154,7 @@ async def test_generate_summary_extracts_text_from_block_content():
         msgs,
         llm,
         pinned_slices(),
-        agent_id=228,
+        agent_id=agent_uuid(228),
         catalog=build_model_catalog(home=meiva_home()),
         now=_now,
         inputs=TimestampPolicy.off(),
@@ -174,7 +175,7 @@ async def test_generate_summary_raises_on_tool_use_only_block_content():
             msgs,
             make_fake_llm(response=tool_only),
             pinned_slices(),
-            agent_id=228,
+            agent_id=agent_uuid(228),
             catalog=build_model_catalog(home=meiva_home()),
             now=_now,
             inputs=TimestampPolicy.off(),
@@ -188,7 +189,7 @@ async def test_generate_summary_raises_on_empty_conversation():
             [SystemMessage(content="<sys>")],
             make_fake_llm(),
             pinned_slices(),
-            agent_id=228,
+            agent_id=agent_uuid(228),
             catalog=build_model_catalog(home=meiva_home()),
             now=_now,
             inputs=TimestampPolicy.off(),

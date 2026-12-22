@@ -8,7 +8,7 @@ from base.api_contracts.runtime_event import require_integer_version
 
 MAX_HARNESS_FRAME_BYTES = 16 * 1024 * 1024
 
-type HarnessVersion = Annotated[Literal[2], BeforeValidator(require_integer_version)]
+type HarnessVersion = Annotated[Literal[3], BeforeValidator(require_integer_version)]
 
 
 type Nonempty = Annotated[str, Field(min_length=1)]

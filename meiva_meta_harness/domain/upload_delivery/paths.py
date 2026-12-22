@@ -1,51 +1,9 @@
 # meiva:note
-# Shared helpers for agent file uploads. An upload moves through two directories, and the
-# difference is the point:
-#
-# - the staging directory (`<MEIVA_HOME>/uploads/<agent_id>`, overridable) is where the gateway
-#   keeps the bytes a person picked until they send them (`.staged/<file id>`), then until the
-#   agent's unit has a verified copy. Once the send is accepted the staged bytes are deleted;
-# - the delivered directory (`<MEIVA_HOME>/workspaces/<agent_id>/<name>/<send time>`) is on the
-#   machine that runs the agent, inside that agent's own workspace — the place the agent can
-#   read, under the person's own file names.
-#
-# The staging root is the same on every gateway; the delivered root is the target machine's own
-# home (`UnitIdentity.home`), so a copy that crosses machines lands in the receiver's workspace,
-# not in a directory on the sender. The flat `meiva-upload-<uuid>-<n><suffix>` files that earlier
-# native-image uploads left in staging are only read back (`/api/agents/N/uploads/<name>`), for
-# the old messages that name them; nothing writes one any more.
+# Traversal guard and upload limits.
 
 from __future__ import annotations
 
 from pathlib import Path
-
-from base.paths import workspace_path
-from base.paths.private_dir import ensure_private_dir
-
-
-def agent_upload_dir(agent_id: int, *, root: Path, create: bool = True) -> Path:
-    directory = root / str(agent_id)
-    return ensure_private_dir(directory) if create else directory
-
-
-# meiva:note
-# Where a staged file's bytes live inside the agent's staging directory. The name is the
-# file's own id, never the person's file name, so no caller-chosen name reaches a path.
-STAGED_NAMESPACE = ".staged"
-
-
-def staged_path(directory: Path, file_id: str) -> Path:
-    return directory / STAGED_NAMESPACE / file_id
-
-
-# meiva:note
-# The delivered copy lives in the agent's own workspace, derived from the home of the
-# machine that runs it (`UnitIdentity.home`), never from the sender's. `workspace_path` is
-# the pure derivation there; this function only adds the per-cluster directory name the
-# upload owner is configured with.
-def delivered_upload_dir(agent_id: int, *, home: Path, name: str, create: bool = True) -> Path:
-    directory = workspace_path(home, agent_id) / name
-    return ensure_private_dir(directory) if create else directory
 
 
 # meiva:note

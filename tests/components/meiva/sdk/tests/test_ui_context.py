@@ -23,6 +23,7 @@ from meiva import ui
 from meiva.sdk_surface import process_context
 from meiva.support.context import MeivaContext
 from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.host_sdk import (
     AskUser,
     CloseUserQuestion,
@@ -58,7 +59,7 @@ def _answer(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
 def test_ui_ask_retry_reuses_the_runtime_operation_key_and_close_reaches_the_host() -> None:
     with host_sdk_stub(_answer) as stub:
         context = MeivaContext(
-            identity=AgentIdentity(agent_id=41, owns_loop=True), environ=stub.environ
+            identity=AgentIdentity(agent_id=agent_uuid(41), owns_loop=True), environ=stub.environ
         )
 
         def replay() -> None:

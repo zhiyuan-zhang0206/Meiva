@@ -7,6 +7,7 @@ import jsonschema
 import pytest
 
 from base.log.tests.log_records import loguru_records as loguru_records
+from meiva.support.context.tests.agents import agent_uuid
 
 from .test_computer_input import REGION, Desktop
 from .test_computer_input import desktop as desktop
@@ -82,7 +83,7 @@ async def test_mouse_down_converts_the_position_and_passes_options(desktop: Desk
         "modifiers": ["ctrl"],
     }
     assert desktop.daemon._pointer == (40, -20)
-    assert desktop.daemon._screen.holder == 7
+    assert desktop.daemon._screen.holder == agent_uuid(7)
     action = next(e for e in desktop.events if e.event_name == "computer_action")
     assert action.attributes["coords"] == "40,-20,middle" and action.attributes["task_id"] == 9
 
@@ -159,7 +160,7 @@ async def test_helper_refusals_reach_the_model_and_the_audit(desktop: Desktop) -
 
 async def test_the_daemon_remembers_who_holds_a_button(desktop: Desktop) -> None:
     await desktop.call("mouse_down", {"x": 2, "y": 2})
-    assert desktop.daemon._mouse_holder == 7
+    assert desktop.daemon._mouse_holder == agent_uuid(7)
     await desktop.call("mouse_up", {})
     assert desktop.daemon._mouse_holder is None
 
@@ -186,7 +187,7 @@ async def test_an_auto_release_notice_reaches_the_model_and_clears_the_holder(
 async def test_release_control_lets_go_of_a_held_button(desktop: Desktop) -> None:
     await desktop.call("mouse_down", {"x": 2, "y": 2})
     result = _result(await desktop.call("release_control", {}))
-    assert result["released"] == 7 and result["mouse_released"] == ["left"]
+    assert result["released"] == str(agent_uuid(7)) and result["mouse_released"] == ["left"]
     assert _sent(desktop, "mouse_release_all") == [{"id": 1, "method": "mouse_release_all"}]
     assert desktop.held is None and desktop.daemon._mouse_holder is None
     await desktop.call("move", {"x": 1, "y": 1})
@@ -202,8 +203,12 @@ async def test_a_failed_release_is_loud_and_retried(
     await desktop.call("mouse_down", {"x": 2, "y": 2})
     desktop.refusals["mouse_release_all"] = "helper stuck"
     result = _result(await desktop.call("release_control", {}))
-    assert result["released"] == 7 and "helper stuck" in result["mouse_release_error"]
-    assert desktop.daemon._mouse_holder == 7, "the holder stays recorded so the next call retries"
+    assert (
+        result["released"] == str(agent_uuid(7)) and "helper stuck" in result["mouse_release_error"]
+    )
+    assert desktop.daemon._mouse_holder == agent_uuid(7), (
+        "the holder stays recorded so the next call retries"
+    )
     assert any(
         r["level"].name == "ERROR" and "helper stuck" in r["message"] for r in loguru_records
     )
@@ -233,7 +238,13 @@ async def test_release_control_of_another_agent_does_not_touch_the_button(
 ) -> None:
     await desktop.call("mouse_down", {"x": 2, "y": 2})
     other = await desktop.daemon._dispatch(
-        {"id": 5, "method": "call_tool", "tool": "release_control", "args": {}, "agent_id": 8}
+        {
+            "id": 5,
+            "method": "call_tool",
+            "tool": "release_control",
+            "args": {},
+            "agent_id": str(agent_uuid(8)),
+        }
     )
     assert other["ok"] is False
     assert desktop.held == "left" and "mouse_release_all" not in _methods(desktop)
@@ -248,7 +259,7 @@ async def test_a_new_screen_holder_never_inherits_a_pressed_button(desktop: Desk
             "method": "call_tool",
             "tool": "move",
             "args": {"x": 4, "y": 4},
-            "agent_id": 8,
+            "agent_id": str(agent_uuid(8)),
         }
     )
     assert response["ok"] is True

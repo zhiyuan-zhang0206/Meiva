@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Annotated, ClassVar, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field
 
 from base.api_contracts.host.schedule_capability import (
     Schedule,
@@ -134,7 +134,8 @@ class ReadBornChain(SdkWire):
 
 
 class BornAncestor(SdkWire):
-    agent_id: AgentAlias
+    uuid: UUID7
+    alias: AgentAlias | None
     label: str | None
     host: str | None
     depth: Annotated[int, Field(ge=1)]
@@ -143,6 +144,8 @@ class BornAncestor(SdkWire):
 class BornChainRead(SdkWire):
     result: Literal["born_chain"] = "born_chain"
     ancestors: tuple[BornAncestor, ...]
+    # The registered workspace of each ancestor this host runs.
+    workspaces: dict[UUID7, str]
 
 
 type HostCapabilityCall = (

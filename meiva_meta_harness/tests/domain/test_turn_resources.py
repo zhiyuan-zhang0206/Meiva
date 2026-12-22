@@ -7,15 +7,15 @@ import pytest
 
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from meiva.support.context import MeivaContext
-from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import fixture_identity
 from meiva.support.turn_resources import HostedServiceResources, HostedTurnResources
 
 
 def test_copied_context_keeps_process_identity_and_cleanup_scope() -> None:
-    incarnation = RuntimeIncarnation(17, uuid4(), uuid4())
+    incarnation = RuntimeIncarnation(uuid4(), uuid4())
     resources = HostedTurnResources()
     context = MeivaContext(
-        identity=AgentIdentity(17, True),
+        identity=fixture_identity(17),
         original_incarnation=incarnation,
         hosted_resources=resources,
     )

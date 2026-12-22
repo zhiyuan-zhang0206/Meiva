@@ -62,7 +62,7 @@ def test_desktop_mcp_long_node_home_server_client_parity(tmp_path: Path) -> None
             "HOME": str(tmp_path),
             "OPENAI_API_KEY": "not forwarded",
             "HTTPS_PROXY": "http://proxy.example",
-            "MEIVA_AGENT_ID": "42",
+            "MEIVA_AGENT_ID": "01900000-0000-7000-8000-000000000042",
             MEIVA_HOME_ENV: str(long_home),
             HOST_SDK_SOCKET_ENV: str(host_sock),
         }
@@ -85,7 +85,12 @@ def test_desktop_mcp_long_node_home_server_client_parity(tmp_path: Path) -> None
                 child["MEIVA_AGENT_ID"],
                 child["HTTPS_PROXY"],
                 child.get("OPENAI_API_KEY"),
-            ) == (str(tmp_path), "42", "http://proxy.example", None)
+            ) == (
+                str(tmp_path),
+                "01900000-0000-7000-8000-000000000042",
+                "http://proxy.example",
+                None,
+            )
 
         assert mcps.direct_desktop_proxy("chrome", base_env) is not None
         assert mcps.direct_desktop_proxy("computer_use", base_env) is not None

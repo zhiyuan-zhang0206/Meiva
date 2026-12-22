@@ -41,13 +41,15 @@ file split by axis under an earlier Task. cc 70 → ~8-10 per module.
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 
 from base.agents.messages.inbound import ClaimedInbound, InboundKind
 from base.native_process.runtime_incarnation import ClaimAttempt, RowDisposition
-from meiva.support.context import MeivaContext, agent_id_from_config
+from meiva.support.context import MeivaContext
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.graph._attach_drain import build_attach_drain
 from meiva_harness.agent.graph._shared import require_meiva_harness
@@ -99,6 +101,7 @@ async def claim_node_impl(
     The original 590-line / cc=70 function is now a ~60-line / cc≈8 pipeline
     of extracted stages, each independently testable.
     """
+    del config
     ctx = runtime.context
     require_meiva_harness(ctx.harness)
 
@@ -109,7 +112,7 @@ async def claim_node_impl(
             return Command[ClaimGoto](goto=END)
         return Command[ClaimGoto](update={"halted": False}, goto=BEFORE_TURN)
 
-    agent_id = agent_id_from_config(config)
+    agent_id = runtime.context.require_agent_id()
 
     try:
         batch = await claim()
@@ -167,7 +170,7 @@ def _record_meiva_harness_reservations(ctx: MeivaContext, batch: list[ClaimedInb
 async def settle_claimed_batch(
     ctx: MeivaContext,
     state: _state.AgentState,
-    agent_id: int,
+    agent_id: UUID,
     batch: list[ClaimedInbound],
 ) -> Command[ClaimGoto]:
     require_meiva_harness(ctx.harness)
@@ -211,7 +214,7 @@ async def claim_node(
     and return type are part of the public graph contract and MUST NOT change.
     """
     require_meiva_harness(runtime.context.harness)
-    agent_id = agent_id_from_config(config)
+    agent_id = runtime.context.require_agent_id()
     flush_node_exit_aggregate(agent_id)
     async with node_lifecycle(
         CLAIM,

@@ -26,7 +26,7 @@ from base.clock.tests.seeded_rng import seeded_rng
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home, resolve_meiva_home
 from meiva.support.context import MeivaContext
-from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import fixture_identity, fixture_workspace
 from meiva.support.turn_resources import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva.tests.fixtures.pin_agent import snapshot_clients
@@ -64,7 +64,7 @@ def _make_runtime(
         llm=llm,
         agent=fixture_slices(default_reader=defaults(**(config_defaults or {}))),
         clients=snapshot_clients(),
-        identity=AgentIdentity(agent_id=agent_id, owns_loop=True),
+        identity=fixture_identity(agent_id),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=system_clock,
         rng=seeded_rng(),
@@ -296,7 +296,7 @@ async def test_exec_node_protects_archives_referenced_by_its_current_state(
         process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
     )
     prior_output = messages_of(first)[0]
-    directory = overflow_dir(7, home=resolve_meiva_home())
+    directory = overflow_dir(fixture_workspace(7))
     archive = next(directory.glob("crop_*.txt"))
     state = AgentState(
         messages=[

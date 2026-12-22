@@ -9,6 +9,7 @@ from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home
 from meiva.support.context.extensions import EMPTY
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.input_composer.prompt.conversation import user_reply_section
 from meiva_harness.input_composer.prompt.live import LiveSdk, SectionInputs
 from meiva_harness.input_composer.prompt.system_prompt import build_system_prompt
@@ -89,7 +90,7 @@ def test_full_meiva_harness_prompt_includes_delivery_policy_without_plugins() ->
     prompt = build_system_prompt(
         EMPTY,
         slices,
-        agent_id=1,
+        agent_id=agent_uuid(1),
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
         environ=ENVIRON,

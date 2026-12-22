@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 from typing import Protocol
+from uuid import UUID
 
 from mcp.types import CallToolResult
 
+from base.api_contracts.identity import parse_agent_uuid
 from base.host.boundary.json_values import is_object_dict
 from meiva_meta_harness.desktop.browser import page_lifecycle
 from meiva_meta_harness.desktop.browser.mcp_upstream import UPSTREAM_DOWN_MSG
@@ -25,7 +27,7 @@ class WireBrowser(PageDaemon, Protocol):
     async def list_tools(self) -> list[dict[str, object]]: ...
 
     async def call_tool_for_agent(
-        self, name: str, args: dict[str, object], agent_id: int, *, remote: bool = False
+        self, name: str, args: dict[str, object], agent_id: UUID, *, remote: bool = False
     ) -> CallToolResult: ...
 
 
@@ -40,15 +42,18 @@ async def _call_tool_response(
     if raw_args is not None and not is_object_dict(raw_args):
         return {"id": req_id, "ok": False, "error": "args must be an object"}, conn_page
     args = raw_args or {}
-    agent_id = req.get("agent_id")
+    raw_agent = req.get("agent_id")
+    agent_id = parse_agent_uuid(raw_agent) if isinstance(raw_agent, str) else None
+    if raw_agent is not None and agent_id is None:
+        raise ValueError("agent_id must be an Agent UUID")
     remote = req.get("method") == "call_remote_tool"
     if remote:
         inputs = req.get("inputs", {})
-        if type(agent_id) is not int or not is_object_dict(inputs) or daemon.staging is None:
+        if agent_id is None or not is_object_dict(inputs) or daemon.staging is None:
             raise ValueError("Remote Chrome requires an agent identity and valid staging data")
         result = await daemon.staging.run(tool, args, inputs, agent_id)
         return {"id": req_id, "ok": True, "result": result}, conn_page
-    if isinstance(agent_id, int) and not isinstance(agent_id, bool):
+    if agent_id is not None:
         result = await daemon.call_tool_for_agent(tool, args, agent_id)
     else:
         result, conn_page = await page_lifecycle.forward_legacy_call(daemon, tool, args, conn_page)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from pathlib import Path
+from uuid import UUID
 
 from . import ax_act, ax_tools
 from . import ocr as ocr_mod
@@ -92,7 +93,7 @@ def mcp_result(result: dict[str, object]) -> dict[str, object]:
 
 
 def _capture_window_snapshot(
-    helper: DesktopHelper, raw_target: object, agent_id: int, *, stamp: str, home: Path
+    helper: DesktopHelper, raw_target: object, agent_id: UUID | None, *, stamp: str, home: Path
 ) -> tuple[Path, CaptureFrame, int, int]:
     target = WindowTarget.parse(raw_target)
     path = snapshot_path(agent_id, stamp=stamp, home=home)
@@ -116,7 +117,7 @@ def _capture_window_snapshot(
 def _snapshot_tool(
     helper: DesktopHelper,
     args: dict[str, object],
-    agent_id: int,
+    agent_id: UUID | None,
     ocr_cache: OcrCache | None,
     *,
     stamp: str,
@@ -369,7 +370,7 @@ def _execute(
     helper: DesktopHelper,
     tool: str,
     args: dict[str, object],
-    agent_id: int,
+    agent_id: UUID | None,
     pointer: tuple[float, float] | None = None,
     scale: float | None = None,
     ocr_cache: OcrCache | None = None,
@@ -411,7 +412,7 @@ def execute_tool(
     helper: DesktopHelper,
     tool: str,
     args: dict[str, object],
-    agent_id: int,
+    agent_id: UUID | None,
     pointer: tuple[float, float] | None = None,
     scale: float | None = None,
     ocr_cache: OcrCache | None = None,

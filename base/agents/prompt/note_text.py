@@ -71,14 +71,17 @@ class RuntimeSelection:
 
 
 def agent_id_text(
-    agent_id: int | UUID,
+    agent_id: UUID,
     *,
+    alias: int | None,
     label: str | None,
     machine: str | None,
     workspace: Workspace | None,
     runtime: RuntimeSelection | None = None,
 ) -> str:
     clauses: list[str] = []
+    if alias is not None:
+        clauses.append(f"alias: #{alias}")
     if label:
         clauses.append(f"label: {label}")
     if machine:

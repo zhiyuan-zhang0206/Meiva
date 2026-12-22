@@ -10,7 +10,6 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from base.api_contracts.harness.version import HarnessVersion
-from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from base.host.env.credential_contract import FORBIDDEN_ENV_NAMES
 
@@ -20,7 +19,8 @@ class HarnessLaunchSpec(BaseModel):
 
     version: HarnessVersion
     agent: UUID
-    thread_id: Annotated[int, Field(gt=0, le=MAX_SEQ)]
+    thread_id: Annotated[str, Field(min_length=1)]
+    """The key of the Agent's conversation thread in its checkpoint store; not its identity."""
     workspace: Path
     user_home: Path
     meiva_home: Path

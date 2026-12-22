@@ -380,10 +380,14 @@ async def test_external_startup_delivers_ranked_meiva_memory(
         )
     )
     standing = HostedContext(
-        workspace,
         "mini",
         shared,
-        lambda: ((BornAncestor(agent_id=42, label="Parent", host="mini", depth=1), ancestor),),
+        lambda: (
+            (
+                BornAncestor(uuid=OTHER_AGENT, alias=42, label="Parent", host="mini", depth=1),
+                ancestor,
+            ),
+        ),
     )
     turn = _turn(
         HostInboundFact(delivery.receipt, InboxKind.USER, "Continue", None, InboxDelivery.STEER),

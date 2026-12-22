@@ -20,6 +20,7 @@ from base.clock.tests.manual_timers import ManualTimers
 from meiva.mcps.computer import connect_computer_direct
 from meiva.mcps.tests.line_streams import leftover_socket
 from meiva.mcps.tests.line_streams import short_dir as short_dir
+from meiva.support.context.tests.agents import agent_uuid
 
 
 class FakeServer:
@@ -88,13 +89,13 @@ async def test_list_tools_round_trip(session_and_server: tuple[Any, FakeServer])
 
 async def test_call_tool_carries_agent_id(session_and_server: tuple[Any, FakeServer]) -> None:
     session, server = session_and_server
-    session.client_agent_id = 42
+    session.client_agent_id = agent_uuid(42)
     await session.call_tool("click", {"x": 1, "y": 2})
     req = server.requests[0]
     assert req["method"] == "call_tool"
     assert req["tool"] == "click"
     assert req["args"] == {"x": 1, "y": 2}
-    assert req["agent_id"] == 42
+    assert req["agent_id"] == str(agent_uuid(42))
 
 
 async def test_call_tool_without_identity(session_and_server: tuple[Any, FakeServer]) -> None:

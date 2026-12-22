@@ -21,6 +21,7 @@ from langchain_core.messages import BaseMessage, ToolMessage
 from base.agents.messages.inbound import InterruptReason
 from base.host.env.agent_slices import setting_default
 from base.log.tests.log_records import LogRecords
+from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.agent.graph.exec.node import dispatch_exec_result
 from meiva_harness.agent.graph.exec.output import OutputLimits, format_elapsed, wrap_code_output
 
@@ -415,7 +416,7 @@ def _dispatch(
 ) -> tuple[bool, str]:
     plan, envelope = dispatch_exec_result(
         result,  # type: ignore[arg-type]
-        agent_id,
+        agent_uuid(agent_id),
         elapsed_seconds=1.0,
         timestamp=None,
         referenced_messages=(),
@@ -468,7 +469,7 @@ def test_dispatch_boot_crash_emits_the_boot_failed_event(
     boot_exc = ExecChildError("RuntimeError", "down", None)
     _dispatch(_boot_crash(boot_exc, False), limits, output_now, agent_id=42)
     (boot,) = loguru_records.extras(event="exec_child_boot_failed", level="WARNING")
-    assert boot["agent_id"] == 42
+    assert boot["agent_id"] == agent_uuid(42)
     assert boot["exc_type"] == "RuntimeError"
     assert boot["exc_msg"] == "down"
 
@@ -605,7 +606,7 @@ def test_dispatch_reports_status_and_body_start(
     }
     plan, envelope = dispatch_exec_result(
         results[kind],  # type: ignore[arg-type]
-        7,
+        agent_uuid(7),
         elapsed_seconds=113.0,
         timestamp=None,
         referenced_messages=(),

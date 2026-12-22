@@ -114,7 +114,7 @@ async def test_pg_free_browser_mcp_serves_unix_socket_without_gateway() -> None:
                                 "method": "call_tool",
                                 "tool": "list_pages",
                                 "args": {},
-                                "agent_id": 77,
+                                "agent_id": "01900000-0000-7000-8000-000000000077",
                             }
                         )
                         + "\n"

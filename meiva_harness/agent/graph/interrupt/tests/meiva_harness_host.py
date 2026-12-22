@@ -11,6 +11,7 @@ from pathlib import Path
 from base.agents.messages.inbound import ClaimedInbound
 from base.api_contracts.harness.values import OpenQuestion
 from meiva.support.context import MeivaContext, MeivaHarnessHostPrompt
+from meiva.support.context.tests.agents import fixture_identity
 
 __all__ = ["as_meiva_harness_host"]
 
@@ -30,8 +31,7 @@ def as_meiva_harness_host(
 
     return replace(
         ctx,
+        identity=replace(ctx.identity or fixture_identity(1), workspace=workspace.absolute()),
         claim_meiva_harness_inbox=claim,
-        meiva_harness_host_prompt=MeivaHarnessHostPrompt(
-            workspace.absolute(), label, open_questions
-        ),
+        meiva_harness_host_prompt=MeivaHarnessHostPrompt(label, open_questions),
     )

@@ -24,6 +24,7 @@ from base.tests.langgraph_views import command_update, update_messages
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import ExtensionRegistry, FeatureContributions
 from meiva.support.context.extensions.activation import PLUGIN_ACTIVATION_EVENT
+from meiva.support.context.tests.agents import fixture_identity
 from meiva_harness.agent.hooks import Hook, make_hook_runner
 from meiva_harness.agent.state import AgentState
 from meiva_harness.lm.providers.registry import build_model_catalog
@@ -78,6 +79,7 @@ def _empty_state() -> AgentState:
 def _empty_runtime() -> Runtime[MeivaContext]:
     """Test runtime — MeivaContext fields are all mocks, hook doesn't touch them is fine."""
     ctx = MeivaContext(
+        identity=fixture_identity(1),
         llm=MagicMock(),
         agent=fixture_slices(default_reader=defaults()),
         catalog=build_model_catalog(home=meiva_home()),
@@ -222,17 +224,15 @@ async def test_runner_is_a_function_of_the_hooks_it_was_built_with():
     assert calls == ["built"]
 
 
-async def test_hook_can_read_agent_id_from_config():
-    """hook reads agent_id via config — verifies LangGraph automatically passes config into hook."""
-    from meiva.support.context import agent_id_from_config
-
-    seen: list[int] = []
+async def test_hook_receives_the_run_config():
+    """hook reads the thread id via config — verifies LangGraph automatically passes config into hook."""
+    seen: list[str] = []
 
     class _CaptureTid(Hook):
         async def __call__(
             self, state: AgentState, runtime: Runtime[MeivaContext], config: RunnableConfig, /
         ) -> dict[str, object] | None:
-            seen.append(agent_id_from_config(config))
+            seen.append(str(config.get("configurable", {}).get("thread_id")))
             return None
 
     runner = _runner(_CaptureTid())
@@ -241,7 +241,7 @@ async def test_hook_can_read_agent_id_from_config():
         _empty_runtime(),
         {"configurable": {"thread_id": "42"}},
     )
-    assert seen == [42]
+    assert seen == ["42"]
 
 
 # ── activation telemetry (an earlier issue) ────────────────────────────────────────

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from langchain_core.messages import HumanMessage
@@ -93,7 +94,7 @@ def _rendered(
     return [note for _, note in sorted(built, key=lambda pair: pair[0])]
 
 
-def _established_agent_id(ctx: MeivaContext, note: str) -> int | None:
+def _established_agent_id(ctx: MeivaContext, note: str) -> UUID | None:
 
     from meiva.sdk_surface.agent_identity import agent_id
 
@@ -183,7 +184,7 @@ def sdk_expand_note(ctx: MeivaContext) -> HumanMessage | None:
     )
 
 
-def own_label(ctx: MeivaContext, agent_id: int) -> str | None:
+def own_label(ctx: MeivaContext, agent_id: UUID) -> str | None:
     if ctx.meiva_harness_host_prompt is not None:
         if ctx.require_identity().agent_id != agent_id:
             raise ValueError("Meiva Harness host label belongs to a different agent")
@@ -223,7 +224,7 @@ def agent_id_note(ctx: MeivaContext) -> HumanMessage | None:
     machine = machine_clause(ctx)
     workspace = (
         workspace_facts(
-            ctx.agent_workspace(aid),
+            ctx.agent_workspace(),
             ctx.require_user_home(),
             limits=to_user_limits_from_agent(ctx.require_agent()),
         )
@@ -248,7 +249,8 @@ def agent_id_note(ctx: MeivaContext) -> HumanMessage | None:
     prompt = ctx.meiva_harness_host_prompt
     return harness_note_message(
         content=agent_id_text(
-            (prompt.agent_uuid if prompt is not None else None) or aid,
+            aid,
+            alias=None if prompt is None else prompt.alias,
             label=label,
             machine=machine,
             workspace=workspace,

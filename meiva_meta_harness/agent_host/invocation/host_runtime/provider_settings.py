@@ -332,7 +332,7 @@ class HarnessRestartCatalogue:
             catalog = request_harness(
                 binary,
                 self.meiva_harness_environ,
-                ModelsRequest(version=2, type="models", meiva_home=self.meiva_home),
+                ModelsRequest(version=3, type="models", meiva_home=self.meiva_home),
                 ModelCatalogView,
                 command="--models",
                 timeout=_MEIVA_CATALOG_TIMEOUT_S,

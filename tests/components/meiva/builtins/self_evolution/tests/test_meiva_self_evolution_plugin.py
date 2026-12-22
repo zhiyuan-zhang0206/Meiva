@@ -13,7 +13,7 @@ from base.paths import meiva_home
 from base.paths.home import resolve_meiva_home
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import ExtensionRegistry
-from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import fixture_identity
 from meiva_harness.agent.graph.hooks.compact import compact_reminder
 from meiva_harness.agent.state import AgentState
 from meiva_harness.features.self_evolution import agent_runtime
@@ -36,6 +36,7 @@ def _slices(*, workspace_in_system_prompt: bool = True) -> AgentSlices:
 def _runtime(slices: AgentSlices) -> Runtime[MeivaContext]:
     return Runtime(
         context=MeivaContext(
+            identity=fixture_identity(1),
             agent=slices,
             catalog=build_model_catalog(home=meiva_home()),
             extensions=ExtensionRegistry((("meiva_self_evolution", agent_runtime.contribute()),)),
@@ -101,9 +102,7 @@ async def test_before_turn_seeds_a_missing_file_and_keeps_an_existing_one(
 ) -> None:
     hook = agent_runtime.SeedToDoBetterHook()
     runtime = Runtime(
-        context=MeivaContext(
-            identity=AgentIdentity(agent_id=11, owns_loop=True), meiva_home=resolve_meiva_home()
-        )
+        context=MeivaContext(identity=fixture_identity(11), meiva_home=resolve_meiva_home())
     )
     path = unit_home / "workspaces" / "11" / TO_DO_BETTER_FILENAME
 

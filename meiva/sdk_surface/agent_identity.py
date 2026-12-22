@@ -6,6 +6,8 @@ never an SDK identity source.
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from base.api_contracts.agent_contract import DEFAULT_HARNESS
 from meiva.sdk_surface import process_context
 from meiva.sdk_surface.process_context import MeivaContext
@@ -55,7 +57,7 @@ def process_harness_name() -> str:
     return resolved.harness.value
 
 
-def agent_id(context: MeivaContext | None = None) -> int | None:
+def agent_id(context: MeivaContext | None = None) -> UUID | None:
     """Resolve the agent id used to attribute this process's work.
 
     Returns `None` when no source provides an identity; callers that tolerate
@@ -65,7 +67,7 @@ def agent_id(context: MeivaContext | None = None) -> int | None:
     return None if facts is None else facts.agent_id
 
 
-def require_agent_id(context: MeivaContext | None = None) -> int:
+def require_agent_id(context: MeivaContext | None = None) -> UUID:
     """Return this process's agent id, or raise if it has none.
 
     Use this at every call site that stamps the agent id into durable data

@@ -31,7 +31,7 @@ def test_child_sigterm_writes_timed_out_envelope(tmp_path: Path) -> None:
     write_request(
         request_path,
         code="import time\nprint('before sleep', flush=True)\ntime.sleep(60)",
-        context=exec_context(AGENT_ID).describe(),
+        context=exec_context(424242).describe(),
         timeout_s=60.0,
         state=None,
         launch=exec_launch(),

@@ -14,6 +14,7 @@ import socket
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from uuid import UUID
 
 from pydantic import JsonValue, ValidationError
 
@@ -33,7 +34,7 @@ _LOCAL_SOCKET_TIMEOUT_S = 2.0
 def _format_holder(raw: object) -> str | None:
     if raw is None or raw == "":
         return None
-    if isinstance(raw, int) and not isinstance(raw, bool):
+    if isinstance(raw, UUID):
         return f"agent:{raw}"
     return str(raw)
 

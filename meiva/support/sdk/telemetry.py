@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import time
 from collections.abc import Awaitable, Callable, Generator, Mapping
+from uuid import UUID
 
 from meiva.support.sdk.tally import SdkCall, SdkCallTally
 
@@ -22,14 +23,14 @@ SDK_CALL_EVENT = "sdk_call"
 # The two fields of a caller identity that an `sdk_call` event records: the agent it is
 # attributed to (None for a system caller) and the event source, "system" when absent. Any
 # other key is a malformed identity, rejected rather than forwarded.
-def _event_identity(identity: Mapping[str, object]) -> tuple[int | None, str]:
+def _event_identity(identity: Mapping[str, object]) -> tuple[UUID | None, str]:
     unknown = identity.keys() - {"agent_id", "source"}
     if unknown:
         raise TypeError(f"unknown SDK caller identity fields: {sorted(unknown)}")
     agent_id = identity.get("agent_id")
     source = identity.get("source", "system")
-    if agent_id is not None and not isinstance(agent_id, int):
-        raise TypeError("SDK caller identity agent_id must be an integer or None")
+    if agent_id is not None and not isinstance(agent_id, UUID):
+        raise TypeError("SDK caller identity agent_id must be a UUID or None")
     if not isinstance(source, str):
         raise TypeError("SDK caller identity source must be a string")
     return agent_id, source
@@ -40,7 +41,7 @@ def emit(
     detail: Mapping[str, object] | None = None,
     duration: float | None = None,
     *,
-    target_agent_id: int | None = None,
+    target_agent_id: int | UUID | None = None,
     identity: Mapping[str, object],
 ) -> None:
     """Write one ``sdk_call`` event; invalid input and emitter errors propagate.
@@ -69,17 +70,21 @@ def emit(
 # The agent a call is aimed at: an `agents.*` entry whose first argument is an agent id
 # (`interrupt`, `terminate`, `send_message`, ...), so the event says whom the caller acted on.
 # Anything else, including `agents.spawn(prompt)`, names no target.
-def _target_agent(fn: str, args: tuple[object, ...], kwargs: Mapping[str, object]) -> int | None:
+def _target_agent(
+    fn: str, args: tuple[object, ...], kwargs: Mapping[str, object]
+) -> int | UUID | None:
     if not fn.startswith("agents."):
         return None
     first = args[0] if args else kwargs.get("agent_id")
-    return first if isinstance(first, int) and not isinstance(first, bool) else None
+    if isinstance(first, bool):
+        return None
+    return first if isinstance(first, int | UUID) else None
 
 
 @contextlib.contextmanager
 def _measure(
     fn: str,
-    target_agent_id: int | None,
+    target_agent_id: int | UUID | None,
     identity: Mapping[str, object],
     tally: SdkCallTally | None,
 ) -> Generator[None, None, None]:

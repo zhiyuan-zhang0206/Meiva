@@ -15,7 +15,6 @@ from pathlib import Path
 
 from base.log import logger
 from meiva.sdk_surface import process_context
-from meiva.sdk_surface.agent_identity import require_agent_id
 from meiva.sdk_surface.installation import SdkSurface
 from meiva.support.packages.skills import project_skill_roots
 
@@ -106,9 +105,7 @@ def _process_context_file(
         note_body = truncate_both_ends(
             note_body,
             max_chars,
-            archive_dir=overflow_dir(
-                require_agent_id(), home=process_context.current_context().require_meiva_home()
-            ),
+            archive_dir=overflow_dir(process_context.current_context().agent_workspace()),
             now=clock.now().astimezone(clock.explicit_zone()),
         )
     inputs = sdk_settings.timestamp_policy()

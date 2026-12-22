@@ -26,7 +26,7 @@ def _refused(home: Path, target: UnderstandTarget, effort: ReasoningEffort) -> S
     timers = ManualTimers()
     return run_model(
         UnderstandRequest(
-            version=2,
+            version=3,
             type="understand",
             meiva_home=home,
             credentials={"DEEPSEEK_API_KEY": KEY},

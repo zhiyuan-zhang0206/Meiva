@@ -35,14 +35,14 @@ def load_state(text: str) -> cs.RoomState:
     members = cj.as_object(raw["members"])
     return cs.RoomState(
         title=cj.as_str(raw["title"]),
-        host_agent=cj.as_int(raw["host_agent"]),
+        host_agent=cj.as_str(raw["host_agent"]),
         host_machine=cj.as_str(raw["host_machine"]),
         seq=cj.as_int(raw["seq"]),
         members={
-            int(i): cs.Member(int(i), cj.as_str(m["label"]), cj.as_int(m["joined_seq"]))
+            i: cs.Member(i, cj.as_str(m["label"]), cj.as_int(m["joined_seq"]))
             for i, m in ((i, cj.as_object(v)) for i, v in members.items())
         },
-        cursors={int(i): cj.as_int(c) for i, c in cj.as_object(raw["cursors"]).items()},
+        cursors={i: cj.as_int(c) for i, c in cj.as_object(raw["cursors"]).items()},
         entries=tuple(entry_from_json(cj.as_object(m)) for m in cj.as_list(raw["messages"])),
     )
 
@@ -65,7 +65,7 @@ def entry_from_json(raw: dict[str, object]) -> cs.Entry:
         ts=cj.as_str(raw["ts"]),
         sender=cj.as_str(raw["sender"]),
         label=cj.as_str(raw["label"]),
-        mentions=tuple(cj.as_int(m) for m in cj.as_list(raw["mentions"])),
+        mentions=tuple(cj.as_str(m) for m in cj.as_list(raw["mentions"])),
         mention_all=bool(raw["mention_all"]),
         body=cj.as_str(raw["body"]),
     )
