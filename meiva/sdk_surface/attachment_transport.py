@@ -112,7 +112,7 @@ def host_process_environ() -> Mapping[str, str]:
     return os.environ
 
 
-def node_host_client() -> HostSDKClient | None:
+def host_client() -> HostSDKClient | None:
     return host_sdk_client(host_process_environ())
 
 
@@ -121,7 +121,7 @@ def node_host_client() -> HostSDKClient | None:
 # SDK socket, but no context is bound. The Meiva Harness's exec child binds one, and a script or
 # schedule an agent launches builds one from the id in its environment.
 def is_external_tool_process() -> bool:
-    return process_context.ambient_context() is None and node_host_client() is not None
+    return process_context.ambient_context() is None and host_client() is not None
 
 
 # meiva:note
@@ -129,8 +129,8 @@ def is_external_tool_process() -> bool:
 # process there is no capability to reach, so the call fails before it does anything. A host
 # schedule process holds only the schedule socket, which serves only schedule-process
 # reserve/send: an agent-socket call from it is refused by name rather than dialled.
-def require_node_host_client(operation: str) -> HostSDKClient:
-    client = node_host_client()
+def require_host_client(operation: str) -> HostSDKClient:
+    client = host_client()
     if client is not None:
         return client
     if host_schedule_sdk_socket_from(host_process_environ()) is not None:

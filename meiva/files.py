@@ -71,7 +71,7 @@ def workspace() -> Path:
 # caller that resolves many paths reads the base once and passes it down. The agent id is typed
 # int but is None until a bootstrap establishes it.
 def workspace_base() -> Path:
-    host = attachment_transport.node_host_client()
+    host = attachment_transport.host_client()
     if host is not None:
         return host.identity().workspace
     aid = agent_identity.agent_id()
@@ -91,7 +91,7 @@ def workspace_base_for(context: MeivaContext) -> Path:
     aid = agent_identity.agent_id(context)
     if aid is None:
         return context.require_user_home()
-    host = attachment_transport.node_host_client()
+    host = attachment_transport.host_client()
     return context.agent_workspace(aid) if host is None else host.identity().workspace
 
 

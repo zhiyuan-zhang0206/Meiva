@@ -153,7 +153,7 @@ def session_host(environ: Mapping[str, str]) -> SessionHost:
 # meiva:note
 # Shell sessions are the agent host's: a process without the Node host SDK connection gets an explicit refusal, never a session of its own.
 def host_sessions() -> HostShellSessions:
-    host_client = attachment_transport.node_host_client()
+    host_client = attachment_transport.host_client()
     if host_client is None:
         raise RuntimeError(
             "Cannot use shell sessions: this process has no agent host connection. "

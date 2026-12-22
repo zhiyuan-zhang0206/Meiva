@@ -33,7 +33,7 @@ def ask(questions: list[dict[str, object]], *, operation_key: str | None = None)
     from base.api_contracts.conversation.ask import parse_ask_items
 
     body = parse_ask_items(questions)
-    host = attachment_transport.require_node_host_client("meiva.ui.ask")
+    host = attachment_transport.require_host_client("meiva.ui.ask")
     context = process_context.bound_context()
     key = (
         context.sdk_operation_uid()
@@ -54,9 +54,7 @@ def close_question(question_id: int) -> None:
     """
     if isinstance(question_id, bool) or not isinstance(question_id, int):
         raise TypeError("question_id must be an int")
-    attachment_transport.require_node_host_client("meiva.ui.close_question").close_question(
-        question_id
-    )
+    attachment_transport.require_host_client("meiva.ui.close_question").close_question(question_id)
 
 
 def set_steps(
@@ -78,7 +76,7 @@ def set_steps(
     from base.api_contracts.conversation.user_delivery import parse_set_steps
 
     request = parse_set_steps(goal, steps)
-    host = attachment_transport.require_node_host_client("meiva.ui.set_steps")
+    host = attachment_transport.require_host_client("meiva.ui.set_steps")
     context = process_context.bound_context()
     key = (
         context.sdk_operation_uid()

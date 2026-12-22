@@ -56,7 +56,7 @@ def _create(
         description=description,
         enabled=enabled,
     )
-    host = attachment_transport.require_node_host_client(_SDK)
+    host = attachment_transport.require_host_client(_SDK)
     return host.create_schedule(request)
 
 
@@ -160,18 +160,18 @@ def every(
 
 def list() -> builtins.list[Schedule]:
     """List all schedules, including completed, cancelled, and disabled rows."""
-    host = attachment_transport.require_node_host_client(_SDK)
+    host = attachment_transport.require_host_client(_SDK)
     return builtins.list(host.read_schedules())
 
 
 def get(schedule_id: int) -> Schedule:
     """Get one schedule by id."""
-    host = attachment_transport.require_node_host_client(_SDK)
+    host = attachment_transport.require_host_client(_SDK)
     return host.read_schedule(schedule_id)
 
 
 def _action(schedule_id: int, operation: ScheduleOperation) -> Schedule:
-    host = attachment_transport.require_node_host_client(_SDK)
+    host = attachment_transport.require_host_client(_SDK)
     return host.manage_schedule(schedule_id, operation)
 
 

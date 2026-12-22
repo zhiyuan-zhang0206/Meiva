@@ -132,7 +132,7 @@ def search_unwrapped(query: str, k: int = 5, *, timeout: float | None = None) ->
         purpose="search",
         deadline_seconds=None if timeout is None else float(timeout),
     )
-    host = attachment_transport.require_node_host_client("meiva.memory.search")
+    host = attachment_transport.require_host_client("meiva.memory.search")
     return [
         MemoryMatch(pool_root() / hit.path, hit.description, list(hit.tags), hit.score, hit.chunk)
         for hit in host.search_memory(request)

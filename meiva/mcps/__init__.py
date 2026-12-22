@@ -123,7 +123,7 @@ def _codeact_agent_id(environ: Mapping[str, str] | None = None) -> int | None:
     if raw:
         with suppress(ValueError):
             return int(raw)
-    host = attachment_transport.node_host_client()
+    host = attachment_transport.host_client()
     if host is not None:
         with suppress(OSError, ValueError, RuntimeError):
             alias = host.identity().alias
