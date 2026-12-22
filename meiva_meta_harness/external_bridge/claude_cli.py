@@ -18,6 +18,7 @@ class ClaudeEndpoint:
     home_dir: Path
     environ: Mapping[str, str]
     clock: Callable[[], float]
+    pid: int
 
 
 async def run_claude(bridge: BridgeClient, endpoint: ClaudeEndpoint, state_dir: Path) -> None:
@@ -39,5 +40,6 @@ async def run_claude(bridge: BridgeClient, endpoint: ClaudeEndpoint, state_dir: 
             claude_home_dir(endpoint.home_dir, endpoint.environ),
             session_id,
             resume_options,
+            endpoint.pid,
             clock=endpoint.clock,
         ).run()

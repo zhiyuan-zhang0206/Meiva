@@ -28,7 +28,19 @@ from base.lm.harness.claude.peer import peer_message
 from base.lm.harness.claude.transcript.parse import ParseState, parse_row
 from base.lm.harness.session.transcript import stamp_of
 from base.lm.harness.session.transcript.drafts import DraftKind, TimelineDraft
-from base.lm.harness.session.transcript.entries import AnyEntry, HumanInput
+from base.lm.harness.session.transcript.entries import (
+    MAIN_RECORD,
+    AgentText,
+    AnyEntry,
+    Failure,
+    HumanInput,
+    Interrupt,
+    Notice,
+    Reasoning,
+    ToolCall,
+    ToolResult,
+    TurnEnd,
+)
 from base.lm.harness.session.transcript.projection import COMPACTION_MARKER, Projector
 from base.lm.harness.session.transcript.record_file import (
     BLOCK_BYTES,
@@ -175,6 +187,29 @@ def _note_metadata(draft: TimelineDraft) -> tuple[str | None, str | None, str | 
     return None, None, draft.source
 
 
+# What the user typed at the prompt that the CLI answers itself, so no model turn follows.
+_LOCAL_OUTPUT_PREFIXES = ("<local-command-stdout>", "<local-command-stderr>", "<bash-stdout>")
+
+
+def _turn_open(*, was: bool, raw: Mapping[str, object], entries: Sequence[AnyEntry]) -> bool:
+    """Whether the main loop has a turn open after this row."""
+    message = raw.get("message")
+    content = message.get("content") if is_object_dict(message) else None
+    if isinstance(content, str) and content.startswith(_LOCAL_OUTPUT_PREFIXES):
+        return False
+    for entry in entries:
+        if entry.record != MAIN_RECORD:
+            continue
+        match entry:
+            case TurnEnd() | Interrupt() | Failure():
+                was = False
+            case AgentText() | Reasoning() | ToolCall() | ToolResult() | HumanInput() | Notice():
+                was = True
+            case _:
+                pass
+    return was
+
+
 def _remember_bounded[K, V](mapping: dict[K, V], key: K, value: V, limit: int) -> None:
     mapping[key] = value
     while len(mapping) > limit:
@@ -247,6 +282,8 @@ class ClaudeRecord:
     last_model: str | None = field(default=None, init=False)
     last_effort: str | None = field(default=None, init=False)
     last_cwd: Path | None = field(default=None, init=False)
+    # The main loop has a turn open: the model or a foreground tool call is at work.
+    turn_open: bool = field(default=False, init=False)
 
     def __post_init__(self) -> None:
         if not self.session_id.strip():
@@ -270,14 +307,24 @@ class ClaudeRecord:
         self.last_model = None
         self.last_effort = None
         self.last_cwd = None
+        self.turn_open = False
 
     def has_input(self, operation_id: str) -> bool:
         """Whether a row read so far carries the message sent under `operation_id`."""
         return key_uuid(operation_id) in self._observed_wire_ids
 
-    def background_items(self, *, session_active: bool) -> tuple[BridgeBackgroundItem, ...]:
+    def background_items(
+        self,
+        *,
+        session_active: bool,
+        running_commands: frozenset[str],
+        agents_since: float | None,
+    ) -> tuple[BridgeBackgroundItem, ...]:
         return self.liveness.background_items(
-            subagents_dir=self.subagents_dir(), session_active=session_active
+            subagents_dir=self.subagents_dir(),
+            session_active=session_active,
+            running_commands=running_commands,
+            agents_since=agents_since,
         )
 
     def _replaced(self, stat: stat_result) -> bool:
@@ -427,6 +474,7 @@ class ClaudeRecord:
             if usage is not None:
                 payloads.append(usage)
             self.parse_state, row_entries = parse_row(self.parse_state, raw, line=row.offset)
+            self.turn_open = _turn_open(was=self.turn_open, raw=raw, entries=row_entries)
             entries.extend(_as_input(raw, row_entries))
         projection = self.projector.feed(entries, release_held=release_held)
         ready_items = self._held_inputs.consume_block(block, projection)

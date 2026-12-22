@@ -28,6 +28,7 @@ from base.lm.harness.delivery import HarnessInput, ImageBlock, TextBlock
 
 from ..bridge_attachments import combine_prompt_and_notice, stage_bridge_attachments
 from ..bridge_client import BridgeClient
+from .processes import held_task_outputs
 from .record import BRIDGE_SENDER, ClaudeRecord
 from .runner import ClaudeResumeOptions, run_resume_turn
 from .session_socket import post_message
@@ -75,6 +76,7 @@ class ClaudeSender:
     claude_home: Path
     session_id: str
     resume_options: Callable[[], ClaudeResumeOptions]
+    bridge_pid: int  # a resumed CLI runs as its child
     pid_alive: Callable[[int], bool] | None = None
     clock: Callable[[], float] | None = None
     run_turn: ResumeTurnFn = _default_run_turn
@@ -126,13 +128,33 @@ class ClaudeSender:
             if record.at_end:
                 return
 
+    def _background_items(
+        self, record: ClaudeRecord, owners: tuple[ClaudeSessionRecord, ...]
+    ) -> tuple[BridgeBackgroundItem, ...]:
+        turn_running = self._turn_running()
+        pids = [owner.pid for owner in owners]
+        if turn_running:
+            pids.append(self.bridge_pid)
+        started = [owner.started_at_ms for owner in owners if owner.started_at_ms is not None]
+        return record.background_items(
+            session_active=bool(owners) or turn_running,
+            running_commands=held_task_outputs(pids)
+            if record.liveness.has_commands()
+            else frozenset(),
+            agents_since=min(started) / 1000 if started else None,
+        )
+
     def _append_status_if_changed(
-        self, status: AttachedRunStatus, *, record: ClaudeRecord | None, session_active: bool
+        self,
+        status: AttachedRunStatus,
+        *,
+        record: ClaudeRecord | None,
+        owners: tuple[ClaudeSessionRecord, ...],
     ) -> None:
         items = (
             ()
             if record is None or status == "unavailable"
-            else record.background_items(session_active=session_active)
+            else self._background_items(record, owners)
         )
         model_pair = (record.last_model, record.last_effort) if record is not None else (None, None)
         model_changed = model_pair not in (self._last_model, (None, None))
@@ -162,18 +184,15 @@ class ClaudeSender:
             self._items_since_status = False
             self._resync_status = False
 
-    async def publish_projection(
+    async def publish_status(
         self,
         record: ClaudeRecord | None,
         status: AttachedRunStatus,
         *,
-        session_active: bool,
+        owners: tuple[ClaudeSessionRecord, ...],
     ) -> None:
-        """Send everything the record holds that the Host does not have yet, then the status."""
-        await self.bridge.deliver(self._unsent)
-        if record is not None:
-            await self._project_record(record)
-        self._append_status_if_changed(status, record=record, session_active=session_active)
+        """Queue the status if it changed and send what the Host does not have yet."""
+        self._append_status_if_changed(status, record=record, owners=owners)
         await self.bridge.deliver(self._unsent)
 
     async def _ack_item(self, item: BridgeInboxItem) -> None:
@@ -341,12 +360,17 @@ class ClaudeSender:
         transcript = find_claude_transcript(self.session_id, claude_home=self.claude_home)
         has_transcript = transcript is not None and transcript.is_file()
         record = self._ensure_record(transcript if has_transcript else None)
-        turn_running = self._turn_running()
+        # Read the record to its end first: the status depends on the turn it leaves open.
+        await self.bridge.deliver(self._unsent)
+        if record is not None:
+            await self._project_record(record)
         status = extract_session_status(
-            owners, has_transcript=has_transcript, turn_running=turn_running
+            owners,
+            has_transcript=has_transcript,
+            turn_running=self._turn_running(),
+            turn_open=record is not None and record.turn_open,
         )
-        session_active = bool(owners) or turn_running
-        await self.publish_projection(record, status, session_active=session_active)
+        await self.publish_status(record, status, owners=owners)
         if status != "unavailable":
             cwd = self._resolve_cwd(owners, transcript if has_transcript else None)
             await self.sweep(owners=owners, cwd=cwd, record=record, wake=wake, tasks=tasks)

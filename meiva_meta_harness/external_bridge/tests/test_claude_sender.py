@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -218,7 +219,7 @@ async def test_claude_sender_holds_inbox_without_a_socket_and_resumes_a_closed_s
                     "id": "m0",
                     "role": "assistant",
                     "model": "claude-opus-5-5",
-                    "stop_reason": "end_turn",
+                    "stop_reason": "tool_use",
                     "content": [{"type": "text", "text": "Initial"}],
                     "usage": {"input_tokens": 10, "output_tokens": 5},
                 },
@@ -247,6 +248,7 @@ async def test_claude_sender_holds_inbox_without_a_socket_and_resumes_a_closed_s
             lambda: ClaudeResumeOptions(
                 cli_path=tmp_path / "claude", session_id=_SESSION_ID, environ={}
             ),
+            os.getpid(),
             pid_alive=lambda _pid: owner_alive,
             run_turn=_make_resume_stub(transcript, started_turns),
         )
@@ -347,6 +349,7 @@ async def _open_session(tmp_path: Path) -> AsyncGenerator[_OpenSession]:
             lambda: ClaudeResumeOptions(
                 cli_path=tmp_path / "claude", session_id=_SESSION_ID, environ={}
             ),
+            os.getpid(),
             pid_alive=lambda pid: pid in session.alive,
             run_turn=_make_resume_stub(transcript, resumed),
             post=post,
@@ -471,6 +474,7 @@ async def test_a_restarted_bridge_reads_the_whole_transcript_before_it_sends_any
             lambda: ClaudeResumeOptions(
                 cli_path=tmp_path / "claude", session_id=_SESSION_ID, environ={}
             ),
+            os.getpid(),
             pid_alive=lambda _pid: False,
             run_turn=fail_if_called,
         )

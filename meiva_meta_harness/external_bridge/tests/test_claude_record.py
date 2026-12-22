@@ -9,6 +9,7 @@ import pytest
 from PIL import Image
 
 from base.api_contracts.external_bridge.wire import (
+    BridgeBackgroundItem,
     BridgePayload,
     BridgeProjection,
     BridgeUsage,
@@ -28,6 +29,16 @@ def _png_base64() -> str:
 def _write_jsonl(path: Path, rows: list[dict[str, object]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     _ = path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+
+def _background(
+    reader: ClaudeRecord, *, session_active: bool = True, running: frozenset[str] | None = None
+) -> tuple[BridgeBackgroundItem, ...]:
+    return reader.background_items(
+        session_active=session_active,
+        running_commands=frozenset({"bg-1"}) if running is None else running,
+        agents_since=None,
+    )
 
 
 def _append_jsonl(path: Path, rows: list[dict[str, object]]) -> None:
@@ -417,9 +428,9 @@ def test_claude_liveness_tracks_bg_commands_recursive_subagents_and_completion(
 
     reader = ClaudeRecord(record_path, session_id=_SESSION_ID)
     _ = reader.read()
-    assert reader.background_items(session_active=False) == ()
+    assert _background(reader, session_active=False) == ()
 
-    active = reader.background_items(session_active=True)
+    active = _background(reader)
     by_id = {item.item_id: item for item in active}
     assert set(by_id) == {"bg-1", "root1"}
     assert by_id["bg-1"].kind == "command"
@@ -427,27 +438,7 @@ def test_claude_liveness_tracks_bg_commands_recursive_subagents_and_completion(
     assert by_id["root1"].working is True
     assert by_id["root1"].active_descendants_count == 3
 
-    _append_jsonl(
-        record_path,
-        [
-            {
-                "type": "user",
-                "uuid": "n1",
-                "timestamp": "2026-12-21T19:00:10Z",
-                "origin": {"kind": "task-notification"},
-                "message": {
-                    "role": "user",
-                    "content": (
-                        "<task-id>bg-1</task-id>"
-                        "<tool-use-id>call-cmd</tool-use-id>"
-                        "<status>completed</status>"
-                    ),
-                },
-            }
-        ],
-    )
-    _ = reader.read()
-    remaining = reader.background_items(session_active=True)
+    remaining = _background(reader, running=frozenset())
     assert [item.item_id for item in remaining] == ["root1"]
 
     _append_jsonl(
@@ -461,13 +452,15 @@ def test_claude_liveness_tracks_bg_commands_recursive_subagents_and_completion(
                 "message": {
                     "role": "user",
                     "content": (
+                        "<task-notification>"
                         "<task-id>root1</task-id>"
                         "<tool-use-id>call-agent</tool-use-id>"
                         "<status>completed</status>"
+                        "</task-notification>"
                     ),
                 },
             }
         ],
     )
     _ = reader.read()
-    assert reader.background_items(session_active=True) == ()
+    assert _background(reader, running=frozenset()) == ()

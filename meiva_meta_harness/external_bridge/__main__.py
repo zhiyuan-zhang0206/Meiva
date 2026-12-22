@@ -21,6 +21,7 @@ def main() -> int:
         home_dir=user_home(),
         uid=os.geteuid(),
         clock=time.time,
+        pid=os.getpid(),
     )
     return run_cli(sys.argv[1:], ctx=ctx)
 

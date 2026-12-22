@@ -28,6 +28,7 @@ class BridgeCliContext:
     home_dir: Path
     uid: int
     clock: Callable[[], float]
+    pid: int
 
 
 class _BridgeArgs(BaseModel):
@@ -69,7 +70,7 @@ async def _serve_session(
     bridge = BridgeClient(host, binding)
     match Harness(binding.provider):
         case Harness.CLAUDE_CODE:
-            claude = ClaudeEndpoint(ctx.home_dir, ctx.environ, ctx.clock)
+            claude = ClaudeEndpoint(ctx.home_dir, ctx.environ, ctx.clock, ctx.pid)
             await run_claude(bridge, claude, state_dir)
         case Harness.CODEX:
             servers = partial(codex_servers, state_dir, home_dir=ctx.home_dir, environ=ctx.environ)

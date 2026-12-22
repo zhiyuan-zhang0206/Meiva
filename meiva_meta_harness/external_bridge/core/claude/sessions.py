@@ -140,10 +140,13 @@ def extract_session_status(
     *,
     has_transcript: bool,
     turn_running: bool,
+    turn_open: bool,
 ) -> AttachedRunStatus:
+    """`running` means foreground work only. Claude Code stays `busy` while a background
+    sub-agent runs, so it also takes a turn that the record holds open."""
     if turn_running:
         return "running"
-    if any(owner.status in _BUSY_STATUSES for owner in owners):
+    if turn_open and any(owner.status in _BUSY_STATUSES for owner in owners):
         return "running"
     if owners or has_transcript:
         return "idle"

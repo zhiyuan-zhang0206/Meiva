@@ -22,6 +22,7 @@ _MAX_COMPLETED_TASKS = 4096
 _TERMINAL_TASK_STATUSES = frozenset(
     {"completed", "failed", "killed", "stopped", "cancelled", "canceled", "error"}
 )
+_NOTIFICATION = re.compile(r"<task-notification>(.*?)</task-notification>", re.DOTALL)
 _NOTIFICATION_TAG = re.compile(r"<(task-id|tool-use-id|status)>(.*?)</\1>", re.DOTALL)
 
 
@@ -118,28 +119,51 @@ def _count_active_descendants(
     return active
 
 
-def _notification_ids(raw: Mapping[str, object]) -> tuple[str | None, str | None, str | None]:
-    message = raw.get("message")
-    if not is_object_dict(message):
-        return None, None, None
-    content = message.get("content")
+def _content_text(content: object) -> str:
     if isinstance(content, str):
-        text = content
-    elif is_object_list(content):
-        parts: list[str] = []
-        for block in content:
-            if not is_object_dict(block) or block.get("type") != "text":
-                continue
-            block_text = block.get("text")
-            if isinstance(block_text, str):
-                parts.append(block_text)
-        text = "\n".join(parts)
-    else:
-        return None, None, None
-    tags: dict[str, str] = {}
-    for match in _NOTIFICATION_TAG.finditer(text):
-        _ = tags.setdefault(match.group(1), match.group(2).strip())
-    return tags.get("task-id"), tags.get("tool-use-id"), tags.get("status")
+        return content
+    if not is_object_list(content):
+        return ""
+    return "\n".join(
+        text
+        for block in content
+        if is_object_dict(block)
+        and block.get("type") == "text"
+        and isinstance(text := block.get("text"), str)
+    )
+
+
+def _notification_text(raw: Mapping[str, object]) -> str:
+    """The completion notices of a row. Claude Code writes one as a user row when the session was
+    idle, and as a queue entry and a `queued_command` attachment when a turn was running."""
+    match raw.get("type"):
+        case "user":
+            origin, message = raw.get("origin"), raw.get("message")
+            if is_object_dict(origin) and origin.get("kind") == "task-notification":
+                return _content_text(message.get("content")) if is_object_dict(message) else ""
+        case "attachment":
+            attached = raw.get("attachment")
+            if is_object_dict(attached) and attached.get("commandMode") == "task-notification":
+                return _content_text(attached.get("prompt"))
+        case "queue-operation":
+            text = _content_text(raw.get("content"))
+            if raw.get("operation") == "enqueue" and text.startswith("<task-notification>"):
+                return text
+        case _:
+            pass
+    return ""
+
+
+def _finished_ids(text: str) -> list[str]:
+    """The task and tool-use ids of every notice in `text` that reports an ended task."""
+    found: list[str] = []
+    for block in _NOTIFICATION.finditer(text):
+        tags: dict[str, str] = {}
+        for match in _NOTIFICATION_TAG.finditer(block.group(1)):
+            _ = tags.setdefault(match.group(1), match.group(2).strip())
+        if tags.get("status", "").lower() in _TERMINAL_TASK_STATUSES:
+            found.extend(tags[key] for key in ("task-id", "tool-use-id") if key in tags)
+    return found
 
 
 def _result_call_id(raw: Mapping[str, object]) -> str:
@@ -169,26 +193,16 @@ class ClaudeLivenessTracker:
         self._bg_agents.clear()
         self._completed_tasks.clear()
 
-    def _mark_completed(self, task_id: str | None) -> None:
-        if not task_id:
-            return
+    def _mark_completed(self, task_id: str) -> None:
         self._completed_tasks[task_id] = None
         while len(self._completed_tasks) > _MAX_COMPLETED_TASKS:
             del self._completed_tasks[next(iter(self._completed_tasks))]
 
-    def _register_task(
-        self,
-        target: dict[str, _TrackedTask],
-        item_id: str | None,
-        call_id: str,
-        *,
-        fallback_label: str,
-        ts: float | None,
-    ) -> None:
-        if item_id is None or item_id in self._completed_tasks or call_id in self._completed_tasks:
-            return
+    def _task(
+        self, item_id: str, call_id: str, *, fallback_label: str, ts: float | None
+    ) -> _TrackedTask:
         label = self._call_labels.get(call_id)
-        target[item_id] = _TrackedTask(
+        return _TrackedTask(
             item_id=item_id,
             call_id=call_id,
             description=label or describe(fallback_label, limit=_LABEL_LIMIT),
@@ -208,66 +222,87 @@ class ClaudeLivenessTracker:
             if call_id is not None and name is not None:
                 self._call_labels[call_id] = _call_description(name, block.get("input"))
 
-    def _observe_notification(self, raw: Mapping[str, object]) -> None:
-        task_id, tool_use_id, status = _notification_ids(raw)
-        if status is None or status.lower() not in _TERMINAL_TASK_STATUSES:
-            return
-        self._mark_completed(task_id)
-        self._mark_completed(tool_use_id)
-        for mapping in (self._bg_commands, self._bg_agents):
-            for key, task in list(mapping.items()):
-                if (task_id is not None and key == task_id) or (
-                    tool_use_id is not None and task.call_id == tool_use_id
-                ):
-                    del mapping[key]
+    def _finish_agents(self, finished: list[str]) -> None:
+        for ident in finished:
+            self._mark_completed(ident)
+        for agent_id, task in list(self._bg_agents.items()):
+            if agent_id in finished or task.call_id in finished:
+                del self._bg_agents[agent_id]
 
     def _observe_tool_result(self, raw: Mapping[str, object], *, ts: float | None) -> None:
         result = raw.get("toolUseResult")
         if not is_object_dict(result):
             return
-        effective_call = _result_call_id(raw)
-        bg_task = _opt_str(result.get("backgroundTaskId"))
-        if bg_task is not None:
-            self._register_task(
-                self._bg_commands,
-                bg_task,
-                effective_call,
-                fallback_label=f"command ({bg_task})",
-                ts=ts,
+        call = _result_call_id(raw)
+        command = _opt_str(result.get("backgroundTaskId"))
+        if command is not None:
+            self._bg_commands[command] = self._task(
+                command, call, fallback_label=f"command ({command})", ts=ts
             )
-        agent_id = _opt_str(result.get("agentId"))
-        if result.get("isAsync") is True and agent_id is not None:
-            self._register_task(
-                self._bg_agents,
-                agent_id,
-                effective_call,
-                fallback_label=f"sub-agent ({agent_id})",
-                ts=ts,
+        # A message to a finished sub-agent starts it again.
+        resumed = _opt_str(result.get("resumedAgentId"))
+        agent_id = resumed or _opt_str(result.get("agentId"))
+        if agent_id is None or (resumed is None and result.get("isAsync") is not True):
+            return
+        if resumed is not None:
+            _ = self._completed_tasks.pop(resumed, None)
+        if agent_id not in self._completed_tasks and call not in self._completed_tasks:
+            self._bg_agents[agent_id] = self._task(
+                agent_id, call, fallback_label=f"sub-agent ({agent_id})", ts=ts
             )
 
     def observe_row(self, raw: Mapping[str, object], *, ts: float | None) -> None:
-        row_type = raw.get("type")
-        if row_type == "assistant":
+        text = _notification_text(raw)
+        if text:
+            self._finish_agents(_finished_ids(text))
+        elif raw.get("type") == "assistant":
             self._observe_assistant(raw)
-            return
-        if row_type != "user":
-            return
-        origin = raw.get("origin")
-        if is_object_dict(origin) and origin.get("kind") == "task-notification":
-            self._observe_notification(raw)
-            return
-        self._observe_tool_result(raw, ts=ts)
+        elif raw.get("type") == "user":
+            self._observe_tool_result(raw, ts=ts)
+
+    def has_commands(self) -> bool:
+        return bool(self._bg_commands)
 
     def background_items(
-        self, *, subagents_dir: Path | None, session_active: bool
+        self,
+        *,
+        subagents_dir: Path | None,
+        session_active: bool,
+        running_commands: frozenset[str],
+        agents_since: float | None,
     ) -> tuple[BridgeBackgroundItem, ...]:
         """Return currently active background commands and subagents.
 
         CLI-hosted background shells and async subagents cannot outlive the session
         process, so an unowned session on disk always reports no live background items.
+        A command runs while `running_commands` holds its id. A sub-agent lives inside the
+        session process, so the record decides, and one started before `agents_since`, when
+        the oldest owning process began, ended with an earlier process.
         """
         if not session_active or (not self._bg_commands and not self._bg_agents):
             return ()
+        items = [
+            *self._command_items(running_commands),
+            *self._agent_items(subagents_dir, agents_since),
+        ]
+        return tuple(items[:MAX_BRIDGE_BACKGROUND_ITEMS])
+
+    def _command_items(self, running: frozenset[str]) -> list[BridgeBackgroundItem]:
+        return [
+            BridgeBackgroundItem(
+                kind="command",
+                item_id=task.item_id,
+                description=task.description,
+                started_at=task.started_at,
+                has_live_background=True,
+            )
+            for task in self._bg_commands.values()
+            if task.item_id in running
+        ]
+
+    def _agent_items(
+        self, subagents_dir: Path | None, since: float | None
+    ) -> list[BridgeBackgroundItem]:
         metas = _read_subagent_metas(subagents_dir) if self._bg_agents else {}
         children_by_parent: dict[str, list[str]] = defaultdict(list)
         for meta in metas.values():
@@ -275,19 +310,10 @@ class ClaudeLivenessTracker:
                 children_by_parent[meta.parent_agent_id].append(meta.agent_id)
         completed = frozenset(self._completed_tasks)
         items: list[BridgeBackgroundItem] = []
-        for task in self._bg_commands.values():
-            items.append(
-                BridgeBackgroundItem(
-                    kind="command",
-                    item_id=task.item_id,
-                    description=task.description,
-                    started_at=task.started_at,
-                    has_live_background=True,
-                )
-            )
         for agent_id, task in self._bg_agents.items():
             meta = metas.get(agent_id)
-            if meta is not None and (meta.finished or meta.stopped_by_user):
+            earlier = since is not None and task.started_at is not None and task.started_at < since
+            if earlier or (meta is not None and (meta.finished or meta.stopped_by_user)):
                 continue
             descendants = _count_active_descendants(agent_id, children_by_parent, metas, completed)
             items.append(
@@ -301,4 +327,4 @@ class ClaudeLivenessTracker:
                     active_descendants_count=descendants,
                 )
             )
-        return tuple(items[:MAX_BRIDGE_BACKGROUND_ITEMS])
+        return items

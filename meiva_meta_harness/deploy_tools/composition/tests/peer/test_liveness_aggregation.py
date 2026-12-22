@@ -350,6 +350,76 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
         assert _rows_by_id(unavailable_body)[str(_ROOT_228)]["liveness"] == "unavailable"
 
 
+async def test_a_stopped_main_loop_with_background_work_is_active_not_working(
+    tmp_path: Path,
+) -> None:
+    writes = _writes(tmp_path.resolve(), (_ROOT_228,))
+    with writes.local_turn_transaction(_ROOT_228, write=True) as (conn, _):
+        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+    binding = BridgeBinding(
+        agent_uuid=_ROOT_228,
+        binding_id="d" * 32,
+        provider="claude_code",
+        native_session_id="session-228",
+    )
+    reader = AttachedRunStatusReader(writes, lambda _agent: binding)
+    activity = UserActivity(
+        writes,
+        {_ROOT_228: Harness.CLAUDE_CODE},
+        {_ROOT_228: 228}.get,
+        reader.background_work,
+        {},
+        {},
+        read_attached_in_conn=reader.read_in_conn,
+        has_bridge_binding=lambda _agent: True,
+        running_turn_id=lambda _agent: None,
+    )
+    relay = UserRelay(
+        HostLocalAPI(
+            writes=writes,
+            apply=_unused_apply,
+            local_agents=lambda: (_ROOT_228,),
+            activity=activity.read,
+            local_children=activity.children,
+        ),
+        exchange=None,
+    )
+
+    async def row(*items: BridgeBackgroundItem) -> tuple[object, ...]:
+        with writes.local_turn_transaction(_ROOT_228, write=True) as (conn, _):
+            _ = apply_events(
+                conn,
+                binding,
+                [BridgeStatus(status="idle", working=False, background_items=list(items))],
+            )
+        status, body, _ = await relay.live_roster(b"{}")
+        assert status == 200
+        found = _rows_by_id(body)[str(_ROOT_228)]
+        return (
+            found["working"],
+            found["liveness"],
+            found.get("active_shells_count", 0),
+            found.get("active_descendants_count", 0),
+        )
+
+    command = BridgeBackgroundItem(
+        kind="command", item_id="bg-1", description="Server", has_live_background=True
+    )
+    agents = [
+        BridgeBackgroundItem(
+            kind="agent",
+            item_id=ident,
+            description=ident,
+            working=True,
+            has_live_background=True,
+        )
+        for ident in ("one", "two")
+    ]
+
+    assert await row(command, *agents) == (False, "active", 1, 2)
+    assert await row() == (False, "idle", 0, 0)
+
+
 async def test_roster_gives_the_last_contact_of_a_cloud_agent_only(tmp_path: Path) -> None:
     writes = _writes(tmp_path.resolve(), (_ROOT_228, _CHILD_2697))
     with writes.local_turn_transaction(_ROOT_228, write=True) as (conn, _):
