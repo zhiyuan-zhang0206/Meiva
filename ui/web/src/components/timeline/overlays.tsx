@@ -65,7 +65,7 @@ export function LoadOlderSpinner({ loadingOlder }: { loadingOlder: boolean }) {
   );
 }
 
-// Gesture paging remains available to keyboard and assistive-technology users.
+// Runway paging remains available to keyboard and assistive-technology users.
 // Reveal this control only when focused, without adding idle reading chrome.
 export function LoadOlderKeyboardButton({ loading, onClick }: { loading: boolean; onClick: () => boolean }) {
   return (

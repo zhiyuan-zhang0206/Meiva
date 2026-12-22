@@ -1083,7 +1083,7 @@ describe("cross-reload reading position restore", () => {
     expect(viewport().scrollTop).toBe(17400);
   });
 
-  it("ends a stalled search at its time bound and unblocks the reader's pull", () => {
+  it("ends a stalled search at its time bound and unblocks the reader's runway request", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const browser = fakeBrowser({ session: {} });
     saveReloadBookmark(browser.session, "42", { readingLocator: "loc-stalled", itemId: "1.0", rank: 0, viewportTop: 0, scrollTop: 300, savedAt: Date.now() }, Date.now());
@@ -1118,10 +1118,7 @@ describe("cross-reload reading position restore", () => {
     expect(viewport().scrollTop).toBe(2000);
     expect(readReloadBookmark(browser.session, "42", Date.now())).toBeNull();
 
-    act(() => {
-      viewport().scrollTop = 0;
-      fireEvent.wheel(viewport(), { deltaY: -100 });
-    });
+    readerScroll(0);
     expect(origins).toEqual(["background", "reader"]);
   });
 });

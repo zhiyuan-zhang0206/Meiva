@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { OlderLoadOrigin } from "@/lib/timeline/timeline-plan";
 
-import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, makeItem, render } from "./timeline-test-mock";
+import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, makeItem, render, timelineLayout } from "./timeline-test-mock";
 vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock }));
 vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
 import { TimelineView } from "..";
@@ -33,35 +33,26 @@ describe("the older-page strip presents the reader's own request only", () => {
     expect(strip().getAttribute("aria-hidden")).toBe("true");
   });
 
-  it.each(["wheel", "touch"])("keeps a delayed %s request visible and allows retry after no rows land", (input) => {
+  it("keeps a delayed runway request visible and allows retry after no rows land", () => {
+    const layout = timelineLayout();
     const requested: OlderLoadOrigin[] = [];
     let finish: () => void = () => undefined;
     function Surface() {
       const [inFlight, setInFlight] = useState(false);
       finish = () => setInFlight(false);
       return <TimelineView items={items} hasMoreOlder loadingOlder={inFlight} readerLoadingOlder={inFlight}
-        onLoadOlder={(origin) => { requested.push(origin); setInFlight(true); }} />;
+        onLoadOlder={(origin) => { requested.push(origin); setInFlight(origin === "reader"); }} />;
     }
     render(<Surface />);
-    const viewport = screen.getByTestId("scroll-viewport");
-    let stamp = 1000;
-    const pull = () => {
-      if (input === "wheel") {
-        const event = new WheelEvent("wheel", { deltaY: -80, bubbles: true, cancelable: true });
-        Object.defineProperty(event, "timeStamp", { value: stamp });
-        stamp += 200;
-        fireEvent(viewport, event);
-      } else {
-        fireEvent.touchStart(viewport, { touches: [{ clientY: 100 }] });
-        fireEvent.touchMove(viewport, { touches: [{ clientY: 180 }] });
-        fireEvent.touchEnd(viewport, { touches: [] });
-      }
-    };
-    pull();
+    // meiva:note
+    // The cold fill's background read for this short page lands empty before the reader scrolls.
+    act(finish);
+    requested.length = 0;
+    layout.scrollTo(layout.top() - 40);
     expect(requested).toEqual(["reader"]);
     const ring = strip().querySelector(".animate-spin");
     expect(ring).not.toBeNull();
-    pull();
+    layout.scrollTo(layout.top() - 40);
     expect(requested).toHaveLength(1);
     expect(strip().querySelector(".animate-spin")).toBe(ring);
     // meiva:note
@@ -69,7 +60,8 @@ describe("the older-page strip presents the reader's own request only", () => {
     // meiva:link ui/web/src/docs/frontend-components/timeline-view/history-paging.md
     act(finish);
     expect(strip().dataset.state).toBe("idle");
-    pull();
+    expect(requested).toHaveLength(1);
+    layout.scrollTo(layout.top() - 40);
     expect(requested).toEqual(["reader", "reader"]);
     expect(strip().dataset.state).toBe("loading");
   });

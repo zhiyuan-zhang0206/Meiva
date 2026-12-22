@@ -14,7 +14,6 @@ import { QuoteNavigation, QuoteSelection, QuoteTarget } from "./view/quote/quote
 import { TimelineGroupList, useTimelineGroupWindow } from "./view/group-list";
 import { ServerClockOffset } from "./model/reasoning-clock";
 import type { ReloadRestoreConfig } from "./model/reading-position";
-import { useOlderHistoryPull } from "./model/use-older-history-pull";
 import { useTimelineExpansion } from "./view/use-timeline-expansion";
 import { useStickyThresholds } from "./model/sticky-thresholds";
 import { findRowNode, READING_TOP_PX, readTurnAnchor, TAIL, type RowRef, type ViewAnchor } from "./anchor/dom";
@@ -55,7 +54,7 @@ interface Props {
   hasMoreOlder?: boolean;
   // meiva:note
   // An older page in flight is not a display state. `loadingOlder` is the
-  // concurrency guard that the pull gesture, the keyboard control, the cold
+  // concurrency guard that the runway, the keyboard control, the cold
   // first-viewport fill and the placement search all hold;
   // `readerLoadingOlder` says the reader asked for it, and only that presents
   // the loading strip above the messages.
@@ -122,6 +121,7 @@ export const TimelineView = memo(function TimelineView({
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const overlaySlackRef = useRef<HTMLDivElement>(null);
+  const runwayRef = useRef<HTMLDivElement>(null);
 
   const { turnOverrides, toggleTurn, overrides, toggleExpanded } = useTimelineExpansion({ scrollMemoryKey, threadKey });
   const thresholds = useStickyThresholds();
@@ -154,8 +154,15 @@ export const TimelineView = memo(function TimelineView({
       if (normalizedOverlayHeight === 0) wrapper.style.removeProperty(FOOTER_HEIGHT_VAR);
     };
   }, [normalizedOverlayHeight]);
+  // meiva:note
+  // The runway request reads the latest paging state (`pullOlderPage` below) through this ref.
+  const pullOlderRef = useRef<() => boolean>(() => false);
+  const onReaderInRunway = useCallback(() => {
+    if (pullOlderRef.current()) pullOlderRef.current = () => false;
+  }, []);
   const { controls, atEnd, dragging } = useViewportAnchor({
-    wrapperRef, viewportRef, contentRef, overlaySlackRef, overlayHeight: normalizedOverlayHeight, thresholds,
+    wrapperRef, viewportRef, contentRef, overlaySlackRef, runwayRef, olderAbove: hasMoreOlder && !!onLoadOlder, onReaderInRunway,
+    overlayHeight: normalizedOverlayHeight, thresholds,
     onChange: onAnchorChange, onUnresolved, pinnedHead, onFree, onRideEnd, viewportObserverFactory,
   });
 
@@ -163,6 +170,8 @@ export const TimelineView = memo(function TimelineView({
   // A first page that does not fill the viewport reads up to COLD_FILL_MAX_PAGES older pages before a
   // first visit opens, so history never lands above rows the reader is already looking at.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/history-paging.md
+  const logFills = useCallback((viewport: HTMLElement) =>
+    (contentRef.current?.getBoundingClientRect().height ?? 0) > viewport.clientHeight, []);
   const coldFill = useRef<{ pages: number; open: boolean; requested: string | null; sawLoading: boolean }>({
     pages: 0, open: true, requested: null, sawLoading: false,
   });
@@ -170,10 +179,10 @@ export const TimelineView = memo(function TimelineView({
     const fill = coldFill.current;
     const viewport = controls.viewport();
     if (!fill.open || loading || !viewport || viewport.clientHeight <= 0 || !hasMoreOlder || !onLoadOlder) return false;
-    if (viewport.scrollHeight - controls.overlaySlackHeight() > viewport.clientHeight) return false;
+    if (logFills(viewport)) return false;
     const inFlight = loadingOlder || (fill.requested !== null && fill.requested === (findOldestTimelineCursor(items)?.item_id ?? null));
     return fill.pages < COLD_FILL_MAX_PAGES || inFlight;
-  }, [items, controls, hasMoreOlder, loading, loadingOlder, onLoadOlder]);
+  }, [items, controls, hasMoreOlder, loading, loadingOlder, logFills, onLoadOlder]);
   const openingShown = useRef(false);
   const placement = usePlacement({
     threadKey,
@@ -223,40 +232,19 @@ export const TimelineView = memo(function TimelineView({
 
 
   // meiva:note
-  // History paging: the reader's pull or keyboard control, and a cold fill for a short first page.
-  const canPullOlder = useCallback(
-    () => visible && hasMoreOlder && !loadingOlder && !!onLoadOlder,
-    [hasMoreOlder, loadingOlder, onLoadOlder, visible],
-  );
+  // History paging: the reader's own input that leaves the runway above the log in view, or the
+  // keyboard control, requests the next older page; a cold fill reads ahead for a short first page.
+  // Input requests, never a commit or a position the writer set: a page that lands empty or fails
+  // moves nothing, so the next input is its retry. A request disarms the input until the next commit
+  // brings its in-flight flag.
+  // meiva:link ui/web/src/docs/frontend-components/timeline-view/history-paging.md
   const pullOlderPage = useCallback(() => {
-    if (!canPullOlder()) return false;
-    onLoadOlder?.("reader");
-    return true;
-  }, [canPullOlder, onLoadOlder]);
-  const onUpwardIntent = useCallback(() => {
+    if (!visible || !hasMoreOlder || loadingOlder || !onLoadOlder) return false;
     coldFill.current.open = false;
-    controls.releaseTail();
-  }, [controls]);
-  const pull = useOlderHistoryPull(threadKey, canPullOlder, pullOlderPage, onUpwardIntent);
-  useEffect(() => {
-    const viewport = controls.viewport();
-    if (!viewport) return;
-    const onWheel = (event: WheelEvent) => pull.onWheel(event, viewport);
-    const onTouchStart = (event: TouchEvent) => pull.onTouchStart(event, viewport);
-    const onTouchMove = (event: TouchEvent) => pull.onTouchMove(event);
-    viewport.addEventListener("wheel", onWheel, { passive: false });
-    viewport.addEventListener("touchstart", onTouchStart, { passive: true });
-    viewport.addEventListener("touchmove", onTouchMove, { passive: false });
-    viewport.addEventListener("touchend", pull.onTouchEnd, { passive: true });
-    viewport.addEventListener("touchcancel", pull.onTouchCancel, { passive: true });
-    return () => {
-      viewport.removeEventListener("wheel", onWheel);
-      viewport.removeEventListener("touchstart", onTouchStart);
-      viewport.removeEventListener("touchmove", onTouchMove);
-      viewport.removeEventListener("touchend", pull.onTouchEnd);
-      viewport.removeEventListener("touchcancel", pull.onTouchCancel);
-    };
-  }, [controls, pull]);
+    onLoadOlder("reader");
+    return true;
+  }, [hasMoreOlder, loadingOlder, onLoadOlder, visible]);
+  useLayoutEffect(() => { pullOlderRef.current = pullOlderPage; });
   useLayoutEffect(() => {
     const fill = coldFill.current;
     const viewport = controls.viewport();
@@ -274,7 +262,7 @@ export const TimelineView = memo(function TimelineView({
       return;
     }
     fill.sawLoading = false;
-    if (viewport.scrollHeight - controls.overlaySlackHeight() > viewport.clientHeight || fill.pages >= COLD_FILL_MAX_PAGES || !hasMoreOlder || !onLoadOlder) {
+    if (logFills(viewport) || fill.pages >= COLD_FILL_MAX_PAGES || !hasMoreOlder || !onLoadOlder) {
       fill.open = false;
       return;
     }
@@ -385,6 +373,7 @@ export const TimelineView = memo(function TimelineView({
           data-timeline-column
           data-thread-key={threadKey}
         >
+          <div ref={runwayRef} data-timeline-runway aria-hidden="true" />
           <div
             ref={contentRef}
             role="log"

@@ -8,8 +8,8 @@ import {
 } from "../fold";
 
 // meiva:note
-// Who asked for an older page. Only the reader's own request — the pull gesture
-// or the keyboard control — presents the loading strip above the messages; the
+// Who asked for an older page. Only the reader's own request — a scroll into
+// the runway or the keyboard control — presents the loading strip above the messages; the
 // two automatic fills (the cold first-viewport fill, compact-history retention)
 // read history nobody pulled for, and presenting them showed a ring the reader
 // never triggered.

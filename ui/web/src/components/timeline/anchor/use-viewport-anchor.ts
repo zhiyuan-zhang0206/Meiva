@@ -30,6 +30,16 @@ interface Args {
   viewportRef: RefObject<HTMLDivElement | null>;
   contentRef: RefObject<HTMLDivElement | null>;
   overlaySlackRef?: RefObject<HTMLDivElement | null>;
+  runwayRef?: RefObject<HTMLDivElement | null>;
+  // meiva:note
+  // An older page exists: the runway above the log stays open for the reader to scroll into.
+  // meiva:link ui/web/src/docs/frontend-components/timeline-view/history-paging.md
+  olderAbove?: boolean;
+  // meiva:note
+  // The reader's own input (a scroll, an upward wheel, a touch move, a released scrollbar) left the
+  // runway in view. Positions the writer set never call it.
+  // meiva:link ui/web/src/docs/frontend-components/timeline-view/history-paging.md
+  onReaderInRunway?: () => void;
   // meiva:note
   // How far the composer dock rises over the timeline's bottom edge. The slack below the log is
   // never shorter, so the tail always clears the dock.
@@ -64,9 +74,8 @@ export interface ViewportAnchor {
   // Apply the anchor: the view calls this after every commit, once placement has run.
   apply: () => void;
   // meiva:note
-  // Upward pull intent at the top: the reader is reading history, not the tail.
-  releaseTail: () => void;
-  overlaySlackHeight: () => number;
+  // The height of the blank runway above the log; the reader sees it while scrollTop is below it.
+  runwayHeight: () => number;
   // meiva:note
   // The arrow's smooth ride to the tail is under way.
   riding: () => boolean;
@@ -76,8 +85,8 @@ export interface ViewportAnchor {
 }
 
 export function useViewportAnchor({
-  wrapperRef, viewportRef, contentRef, overlaySlackRef, overlayHeight = 0, thresholds, onChange, onUnresolved, pinnedHead, onFree,
-  onRideEnd, viewportObserverFactory,
+  wrapperRef, viewportRef, contentRef, overlaySlackRef, runwayRef, olderAbove = false, onReaderInRunway, overlayHeight = 0,
+  thresholds, onChange, onUnresolved, pinnedHead, onFree, onRideEnd, viewportObserverFactory,
 }: Args): { controls: ViewportAnchor; atEnd: boolean; dragging: boolean } {
   const anchorRef = useRef<ViewAnchor | null>(null);
   const lastWrittenRef = useRef<number | null>(null);
@@ -97,9 +106,9 @@ export function useViewportAnchor({
   // The reader is in rows that are not mounted (a scrollbar or Home jump into a virtual spacer):
   // nothing is written until rows mount there and the place can be read.
   const freeRef = useRef(false);
-  const latest = useRef({ overlayHeight, thresholds, onChange, onUnresolved, pinnedHead, onFree, onRideEnd });
+  const latest = useRef({ olderAbove, onReaderInRunway, overlayHeight, thresholds, onChange, onUnresolved, pinnedHead, onFree, onRideEnd });
   useLayoutEffect(() => {
-    latest.current = { overlayHeight, thresholds, onChange, onUnresolved, pinnedHead, onFree, onRideEnd };
+    latest.current = { olderAbove, onReaderInRunway, overlayHeight, thresholds, onChange, onUnresolved, pinnedHead, onFree, onRideEnd };
   });
   const readRow = useCallback((vp: HTMLElement) => readRowAnchor(vp, latest.current.pinnedHead), []);
 
@@ -120,19 +129,58 @@ export function useViewportAnchor({
   const naturalEnd = useCallback((vp: HTMLElement) =>
     Math.max(0, contentEnd(vp) + overlaySlackHeight() - vp.clientHeight), [contentEnd, overlaySlackHeight]);
 
+  const runwayHeight = useCallback(() => runwayRef?.current?.offsetHeight ?? 0, [runwayRef]);
+  // meiva:note
+  // The blank runway above the log. While an older page exists it is half a viewport tall: the
+  // reader scrolls on into it past the first loaded row instead of stopping there, and the page
+  // lands in it while the writer holds the reader's row (half a viewport keeps a loaded row in view
+  // to hold). Once no older page exists it stays only while the reader can see it, so the rows they
+  // look at never move, and goes in one held step once it is out of view.
+  // meiva:link ui/web/src/docs/frontend-components/timeline-view/history-paging.md
+  const runwayFor = useCallback((vp: HTMLElement) => {
+    if (latest.current.olderAbove) return Math.ceil(vp.clientHeight / 2);
+    const current = runwayHeight();
+    return vp.scrollTop < current ? current : 0;
+  }, [runwayHeight]);
+  // meiva:note
+  // The writer holds a place in this pass: an anchor it writes, no scrollbar drag or arrow ride, and
+  // no finger on a tail. Only then does the runway change, so its change never moves the rows; it
+  // waits for the next held pass otherwise.
+  const holds = useCallback(() => {
+    const anchor = anchorRef.current;
+    return anchor !== null && !scrollbarDraggingRef.current && rideRef.current === null &&
+      !(touchingRef.current && anchor.kind !== "row");
+  }, []);
+  const runwayDue = useCallback((vp: HTMLElement) => holds() && runwayFor(vp) !== runwayHeight(), [holds, runwayFor, runwayHeight]);
+  const noteReader = useCallback((vp: HTMLElement) => {
+    if (vp.scrollTop < runwayHeight()) latest.current.onReaderInRunway?.();
+  }, [runwayHeight]);
+
   // meiva:note
   // The slack below the log is the dock's height, or the empty band the reader is looking at below
   // the last row if that is taller and was already slack. A growing dock therefore lifts a reader on
   // the tail by its growth, and a shrinking dock leaves the rows where they are: the band it frees
-  // stays until new rows fill it or the reader scrolls away from it.
+  // stays until new rows fill it or the reader scrolls away from it. Under an open runway the log
+  // and its slack fill at least the viewport, so the tail of a short log never shows the runway.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/send-anchor.md
-  const sizeSlack = useCallback((vp: HTMLElement) => {
+  const sizeSlack = useCallback((vp: HTMLElement, underRunway: boolean) => {
     const slack = overlaySlackRef?.current;
     if (!slack) return;
     const band = vp.scrollTop + vp.clientHeight - contentEnd(vp);
-    const next = Math.max(latest.current.overlayHeight, Math.min(slack.offsetHeight, Math.ceil(band)));
+    const fill = underRunway ? Math.ceil(vp.clientHeight - (contentRef.current?.getBoundingClientRect().height ?? 0)) : 0;
+    const next = Math.max(fill, latest.current.overlayHeight, Math.min(slack.offsetHeight, Math.ceil(band)));
     if (Math.abs(next - slack.offsetHeight) >= 0.5) slack.style.setProperty("height", `${next}px`);
-  }, [contentEnd, overlaySlackRef]);
+  }, [contentEnd, contentRef, overlaySlackRef]);
+
+  // meiva:note
+  // Both bands around the log take their size before the writer holds the anchor, so the hold
+  // covers their change. The slack reads the band below the log before the runway moves it.
+  const sizeBands = useCallback((vp: HTMLElement) => {
+    const runway = holds() ? runwayFor(vp) : runwayHeight();
+    sizeSlack(vp, runway > 0);
+    const node = runwayRef?.current;
+    if (node && Math.abs(runway - node.offsetHeight) >= 0.5) node.style.setProperty("height", `${runway}px`);
+  }, [holds, runwayFor, runwayHeight, runwayRef, sizeSlack]);
 
   // meiva:note
   // The arrow hides at the scrollable end and inside the bottom zone of the natural end.
@@ -197,10 +245,10 @@ export function useViewportAnchor({
     }
   }, [markFree, naturalEnd, readRow, setAnchor]);
 
-  const apply = useCallback(() => {
+  const applyOnce = useCallback(() => {
     const vp = viewport();
     if (!vp) return;
-    sizeSlack(vp);
+    sizeBands(vp);
     if (scrollbarDraggingRef.current) {
       refreshEnd(vp);
       return;
@@ -303,7 +351,16 @@ export function useViewportAnchor({
       }
     }
     refreshEnd(vp);
-  }, [derive, markFree, naturalEnd, readRow, refreshEnd, setAnchor, sizeSlack, viewport, write]);
+  }, [derive, markFree, naturalEnd, readRow, refreshEnd, setAnchor, sizeBands, viewport, write]);
+
+  // meiva:note
+  // The held position can carry a closing runway out of view (the last page landed above the
+  // reader): it goes in a second held pass of the same commit.
+  const apply = useCallback(() => {
+    applyOnce();
+    const vp = viewport();
+    if (vp && runwayDue(vp)) applyOnce();
+  }, [applyOnce, runwayDue, viewport]);
 
   const finishRide = useCallback(() => {
     const ride = rideRef.current;
@@ -329,11 +386,6 @@ export function useViewportAnchor({
     lastWrittenRef.current = vp.scrollTop;
     setAnchor(row, "reader");
   }, [readRow, setAnchor]);
-
-  const releaseTail = useCallback(() => {
-    const vp = viewport();
-    if (vp) releaseTailAt(vp);
-  }, [releaseTailAt, viewport]);
 
   const place = useCallback((anchor: ViewAnchor, options: { smooth?: boolean } = {}) => {
     const vp = viewport();
@@ -377,6 +429,7 @@ export function useViewportAnchor({
         refreshEnd(vp);
         return;
       }
+      noteReader(vp);
       const gesture = touchRef.current;
       if (gesture) {
         if (top < gesture.minTop) gesture.minTop = top;
@@ -391,6 +444,7 @@ export function useViewportAnchor({
       }
       derive(vp);
       lastWrittenRef.current = vp.scrollTop;
+      if (runwayDue(vp)) apply();
       refreshEnd(vp);
     };
     const onWheel = (event: WheelEvent) => {
@@ -400,6 +454,9 @@ export function useViewportAnchor({
       // An upward notch leaves the tail before its scroll event: a chunk landing first must not pin.
       if (event.deltaY < -2) {
         releaseTailAt(vp);
+        // meiva:note
+        // At the runway's top an upward wheel moves nothing and sends no scroll event: it still asks.
+        noteReader(vp);
       }
     };
     const onKey = (event: KeyboardEvent) => {
@@ -420,6 +477,7 @@ export function useViewportAnchor({
       };
     };
     const onTouchMove = (event: TouchEvent) => {
+      noteReader(vp);
       const gesture = touchRef.current;
       if (!gesture || event.touches.length !== 1 || gesture.y === null) {
         if (gesture) {
@@ -480,6 +538,10 @@ export function useViewportAnchor({
       setScrollbarDragging(false);
       derive(vp);
       lastWrittenRef.current = vp.scrollTop;
+      if (runwayDue(vp)) apply();
+      // meiva:note
+      // A page never lands under a dragged thumb, where the writer does not hold: the drag asks on release.
+      noteReader(vp);
       refreshEnd(vp);
     };
     const onScrollbar = (event: PointerEvent) => {
@@ -509,7 +571,7 @@ export function useViewportAnchor({
       observer.disconnect();
       cancelRide();
     };
-  }, [apply, cancelRide, contentRef, derive, naturalEnd, refreshEnd, releaseTailAt, viewport, viewportObserverFactory, wrapperRef]);
+  }, [apply, cancelRide, contentRef, derive, naturalEnd, noteReader, refreshEnd, releaseTailAt, runwayDue, viewport, viewportObserverFactory, wrapperRef]);
 
   const current = useCallback(() => anchorRef.current, []);
   const riding = useCallback(() => rideRef.current !== null, []);
@@ -519,7 +581,7 @@ export function useViewportAnchor({
       (anchorRef.current?.kind === "bounded-tail" && vp !== null && naturalEnd(vp) - vp.scrollTop <= TAIL_ROUNDING_PX);
   }, [naturalEnd, viewport]);
   const controls = useMemo<ViewportAnchor>(() => ({
-    viewport, current, place, apply, releaseTail, overlaySlackHeight, riding, atTail,
-  }), [apply, atTail, current, overlaySlackHeight, place, releaseTail, riding, viewport]);
+    viewport, current, place, apply, runwayHeight, riding, atTail,
+  }), [apply, atTail, current, place, riding, runwayHeight, viewport]);
   return { controls, atEnd, dragging: scrollbarDragging };
 }

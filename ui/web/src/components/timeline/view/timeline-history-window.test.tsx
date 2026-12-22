@@ -2,7 +2,7 @@ import { act, fireEvent, renderHook, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { BackendTimelineItem } from "@/lib/contracts/types";
-import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, windowLimits, makeItem, pullOlderAtTop, render, timelineLayout } from "./timeline-test-mock";
+import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, windowLimits, makeItem, render, timelineLayout } from "./timeline-test-mock";
 
 vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock }));
 vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
@@ -94,7 +94,6 @@ describe("deep history DOM window", () => {
   it("stays on the tail when an older page lands after the bottom button's ride", () => {
     const { layout, items, loadOlder, rerender } = trackedHistory(200);
     stepTo(layout, 0);
-    pullOlderAtTop(layout.viewport());
     expect(loadOlder).toHaveBeenCalledTimes(1);
     rerender(items, true);
     fireEvent.click(screen.getByLabelText("Scroll down"));

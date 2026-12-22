@@ -60,25 +60,6 @@ export function render(ui: ReactElement, options?: BrowserRenderOptions) {
   return renderWithBrowser(ui, { wrapper: TimelineQueryWrapper, ...options });
 }
 
-export function historyWheel(viewport: HTMLElement, deltaY: number, momentum: boolean) {
-  const event = new WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true });
-  Object.defineProperty(event, "momentum", { value: momentum });
-  Object.defineProperty(viewport, "onscrollend", { value: null, configurable: true });
-  act(() => {
-    viewport.dispatchEvent(event);
-    if (!event.defaultPrevented) {
-      viewport.scrollTop = Math.max(0, viewport.scrollTop + deltaY);
-      viewport.dispatchEvent(new Event("scroll"));
-    }
-  });
-  return event;
-}
-
-export function pullOlderAtTop(viewport: HTMLElement) {
-  historyWheel(viewport, -100, false);
-  historyWheel(viewport, -20, true);
-}
-
 // meiva:note
 // The window limits the next render uses: a test lowers one so a short history exercises the
 // window; a limit it does not set keeps the app's value.
@@ -217,7 +198,7 @@ export function revealCollapsedCards() {
 // A layout model for the timeline viewport, since the test DOM lays nothing out. Every element
 // under the main viewport gets a height and a position derived from the DOM itself:
 // - `.timeline-item` rows are `rowHeight` tall (default 80), a turn header 40, spacers and
-//   overlay slack their inline height. Any other element is as tall as its children;
+//   overlay slack and the runway their inline height. Any other element is as tall as its children;
 // - the log has the 52px bar-clear top padding and 24px bottom padding, `space-y-3` / `space-y-1`
 //   add their gaps between in-flow children;
 // - the column starts at the viewport's top edge.
@@ -260,6 +241,7 @@ export function timelineLayout(options: TimelineLayoutOptions = {}) {
     if (custom !== undefined) return custom;
     if (
       el.hasAttribute("data-timeline-overlay-slack") ||
+      el.hasAttribute("data-timeline-runway") ||
       el.hasAttribute("data-timeline-spacer")
     ) {
       return Number.parseFloat(el.style.height) || 0;

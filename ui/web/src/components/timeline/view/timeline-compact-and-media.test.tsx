@@ -1,6 +1,6 @@
-import { act, fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, historyWheel, makeItem, pullOlderAtTop, render } from "./timeline-test-mock";
+import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, makeItem, render, timelineLayout } from "./timeline-test-mock";
 vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock }));
 vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
 import { TimelineView } from "..";
@@ -120,75 +120,17 @@ describe("continuous compact history", () => {
     fireEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
     expect(loadOlder).toHaveBeenCalledOnce();
   });
-  it("top arrival does not fetch; a separate upward gesture requests one page without moving the viewport", () => {
-    const loadOlder = vi.fn();
-    const items = [makeItem({ item_id: "10.0", kind: "assistant_message", payload: "ten" })];
-    render(<TimelineView items={items} hasMoreOlder onLoadOlder={loadOlder} />);
-    const viewport = screen.getByTestId("scroll-viewport");
-    Object.defineProperty(viewport, "scrollHeight", { value: 1200, configurable: true });
-    Object.defineProperty(viewport, "clientHeight", { value: 600, configurable: true });
-    viewport.scrollTop = 100;
-    act(() => {
-      viewport.dispatchEvent(new Event("scroll"));
-    });
-    expect(loadOlder).not.toHaveBeenCalled();
-    viewport.scrollTop = 0;
-    act(() => {
-      viewport.dispatchEvent(new Event("scroll"));
-    });
-    expect(loadOlder).not.toHaveBeenCalled();
-    historyWheel(viewport, -48, false);
-    expect(screen.getByTestId("load-older-spinner").dataset.state).toBe("idle");
-    expect(loadOlder).not.toHaveBeenCalled();
-    historyWheel(viewport, -48, false);
-    expect(viewport.scrollTop).toBe(0);
-    expect(loadOlder).toHaveBeenCalledTimes(1);
-    expect(loadOlder).toHaveBeenCalledWith("reader");
-    act(() => {
-      viewport.dispatchEvent(new Event("scroll"));
-    });
-    historyWheel(viewport, -100, true);
-    expect(loadOlder).toHaveBeenCalledTimes(1);
-  });
   it("does not auto-load without older pages, and not while a load is already in flight", () => {
+    const layout = timelineLayout();
     const loadOlder = vi.fn();
     const items = [makeItem({ item_id: "10.0", kind: "assistant_message", payload: "ten" })];
     const { rerender } = render(<TimelineView items={items} onLoadOlder={loadOlder} />);
-    const viewport = screen.getByTestId("scroll-viewport");
-    viewport.scrollTop = 0;
-    act(() => {
-      viewport.dispatchEvent(new Event("scroll"));
-    });
+    layout.scrollTo(0);
     expect(loadOlder).not.toHaveBeenCalled();
     rerender(<TimelineView items={items} hasMoreOlder loadingOlder onLoadOlder={loadOlder} />);
-    act(() => {
-      viewport.dispatchEvent(new Event("scroll"));
-    });
+    layout.scrollTo(100);
+    layout.scrollTo(0);
     expect(loadOlder).not.toHaveBeenCalled();
-  });
-  it("a failed load releases the anchor so the next deliberate pull can retry", () => {
-    const loadOlder = vi.fn();
-    const items = [makeItem({ item_id: "10.0", kind: "assistant_message", payload: "ten" })];
-    const { rerender } = render(<TimelineView items={items} hasMoreOlder onLoadOlder={loadOlder} />);
-    const viewport = screen.getByTestId("scroll-viewport");
-    Object.defineProperty(viewport, "scrollHeight", { value: 1200, configurable: true });
-    Object.defineProperty(viewport, "clientHeight", { value: 600, configurable: true });
-    viewport.scrollTop = 100;
-    viewport.dispatchEvent(new Event("scroll"));
-    viewport.scrollTop = 0;
-    act(() => {
-      viewport.dispatchEvent(new Event("scroll"));
-    });
-    pullOlderAtTop(viewport);
-    expect(loadOlder).toHaveBeenCalledTimes(1);
-    rerender(<TimelineView items={items} hasMoreOlder loadingOlder onLoadOlder={loadOlder} />);
-    rerender(<TimelineView items={items} hasMoreOlder onLoadOlder={loadOlder} />);
-    expect(viewport.scrollTop).toBe(0);
-    historyWheel(viewport, 240, false);
-    viewport.scrollTop = 0;
-    act(() => { viewport.dispatchEvent(new Event("scroll")); });
-    pullOlderAtTop(viewport);
-    expect(loadOlder).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -6,7 +6,8 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { fakeBrowser } from "@/lib/browser/testing";
-import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, historyWheel, makeItem, pullOlderAtTop, render, windowLimitsState, timelineLayout } from "./view/timeline-test-mock";
+import type { BackendTimelineItem } from "@/lib/contracts/types";
+import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, makeItem, render, windowLimitsState, timelineLayout } from "./view/timeline-test-mock";
 
 vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock }));
 vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
@@ -240,7 +241,10 @@ describe("bounded timeline history", () => {
       hasMoreOlder loadingOlder onLoadOlder={loadOlder} />);
     rerender(<TimelineView threadKey="42" items={[item(10), item(20), item(30)]}
       hasMoreOlder onLoadOlder={loadOlder} />);
-    expect(layout.scrollHeight()).toBe(600);
+    // meiva:note
+    // The opening is placed once the fill ends: the runway opens above a log that, with its slack,
+    // fills the viewport.
+    expect(layout.scrollHeight()).toBe(900);
     for (let i = 0; i < 8; i++) layout.resize();
     expect(loadOlder).toHaveBeenCalledTimes(2);
   });
@@ -255,43 +259,43 @@ describe("bounded timeline history", () => {
     expect(loadOlder).not.toHaveBeenCalled();
   });
 
-  it("loads one page per upward gesture and ignores compensation and momentum after the page lands", () => {
-    const layout = timelineLayout({ rowHeight: (row) => row.dataset.itemId === "90.0" ? 300 : 1200 });
+  it("pages on from the reader's input while landed rows leave the runway in view, never from the held position", () => {
+    const heights: Record<string, number> = { "90.0": 100 };
+    const layout = timelineLayout({ rowHeight: (row) => heights[row.dataset.itemId ?? ""] ?? 1200 });
     const loadOlder = vi.fn();
     const item = (id: number) => makeItem({ item_id: `${id}.0`, kind: "assistant_message", payload: `row ${id}` });
-    const items = [item(100)];
-    const { rerender } = render(
-      <TimelineView threadKey="42" items={items} hasMoreOlder onLoadOlder={loadOlder} />,
+    const view = (rows: BackendTimelineItem[], loadingOlder = false) => (
+      <TimelineView threadKey="42" items={rows} hasMoreOlder loadingOlder={loadingOlder} onLoadOlder={loadOlder} />
     );
-    const viewport = layout.viewport();
+    const { rerender } = render(view([item(100)]));
     layout.scrollTo(500);
-    layout.scrollTo(0);
     expect(loadOlder).not.toHaveBeenCalled();
-    pullOlderAtTop(viewport);
+    layout.scrollTo(0);
     expect(loadOlder).toHaveBeenCalledOnce();
 
     const readingTop = layout.rowTop("100.0");
-    rerender(<TimelineView threadKey="42" items={items} hasMoreOlder loadingOlder onLoadOlder={loadOlder} />);
-    rerender(<TimelineView threadKey="42" items={[item(90), ...items]} hasMoreOlder onLoadOlder={loadOlder} />);
-    // meiva:note
-    // The landed page sits above the reading row, which keeps its place: 300px plus the row gap.
+    rerender(view([item(100)], true));
+    rerender(view([item(90), item(100)]));
     expect(layout.rowTop("100.0")).toBe(readingTop);
-    expect(layout.top()).toBe(312);
+    expect(layout.top()).toBe(112);
+    // meiva:note
+    // The held position's own scroll event is the writer's, not the reader's: it requests nothing.
+    // The reader still sees blank above the landed row, and their next notch asks for the next page.
     layout.echo();
-    for (let i = 0; i < 6; i++) {
-      expect(historyWheel(viewport, -100, true).defaultPrevented).toBe(true);
-    }
-    expect(layout.top()).toBe(312);
     expect(loadOlder).toHaveBeenCalledOnce();
-
-    historyWheel(viewport, 40, false);
-    layout.scrollTo(0);
-    historyWheel(viewport, -100, true);
-    expect(loadOlder).toHaveBeenCalledOnce();
-    historyWheel(viewport, 40, false);
-    layout.scrollTo(0);
-    pullOlderAtTop(viewport);
+    layout.wheel(-10);
     expect(loadOlder).toHaveBeenCalledTimes(2);
+
+    const nextTop = layout.rowTop("100.0");
+    rerender(view([item(90), item(100)], true));
+    rerender(view([item(80), item(90), item(100)]));
+    expect(layout.rowTop("100.0")).toBe(nextTop);
+    expect(layout.top()).toBe(102 + 1212);
+    layout.echo();
+    layout.resize();
+    expect(loadOlder).toHaveBeenCalledTimes(2);
+    layout.scrollTo(299);
+    expect(loadOlder).toHaveBeenCalledTimes(3);
   });
 });
 

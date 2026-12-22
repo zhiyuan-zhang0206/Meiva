@@ -1,16 +1,250 @@
+import { act, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BackendTimelineItem } from "@/lib/contracts/types";
-import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, historyWheel, makeItem, pullOlderAtTop, render, timelineLayout } from "./timeline-test-mock";
+import type { OlderLoadOrigin } from "@/lib/timeline/timeline-plan";
+import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, makeItem, render, timelineLayout } from "./timeline-test-mock";
 vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock }));
 vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
 import { TimelineView } from "..";
 afterEach(cleanupTimelineTest);
 
+const chat = (id: string, payload = id) => makeItem({ item_id: id, kind: "assistant_message", payload });
+const prompt = makeItem({ item_id: "0.0", kind: "system_note", note_type: "platform_notice", payload: "prompt", created_at: null });
+
 // meiva:note
-// An older page lands above the reader: the row they were reading keeps its place on screen and
-// the new rows grow upward, out of view. The layout model gives every row its height (80 unless
-// set), 12px apart below the 52px bar-clear padding.
+// A conversation with older history: `loadOlder` marks the page in flight as the store does, and
+// `land` settles it with the rows (and the cursor) the page brought.
+function paging(items: BackendTimelineItem[]) {
+  let rows = items;
+  let hasMoreOlder = true;
+  let loadingOlder = false;
+  const loadOlder = vi.fn((_origin: OlderLoadOrigin) => { loadingOlder = true; });
+  const view = () => (
+    <TimelineView items={rows} hasMoreOlder={hasMoreOlder} loadingOlder={loadingOlder} readerLoadingOlder={loadingOlder}
+      onLoadOlder={loadOlder} />
+  );
+  const { rerender } = render(view());
+  return {
+    loadOlder,
+    // meiva:note
+    // The store's in-flight flag reaches the view on its next render.
+    commit: () => rerender(view()),
+    land: (next: BackendTimelineItem[], more = true) => {
+      rows = next;
+      hasMoreOlder = more;
+      loadingOlder = false;
+      rerender(view());
+    },
+  };
+}
+
+const runway = () => screen.getByTestId("scroll-viewport").querySelector<HTMLElement>("[data-timeline-runway]")!;
+const runwayHeight = () => Number.parseFloat(runway().style.height) || 0;
+const spinnerState = () => screen.getByTestId("load-older-spinner").dataset.state;
+
+// meiva:note
+// Scrolling up past the top of the loaded rows keeps moving them
+// down with the gesture over a blank band that shows the existing ring; the older page then takes
+// that band's place without moving anything on screen, and the reader scrolls on. No skeleton.
+// The layout model's viewport is 600px, so the runway is 300px; rows sit 12px apart below the log's
+// 52px bar-clear padding.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/history-paging.md
+describe("the runway above the loaded rows", () => {
+  it("opens a tall conversation on its tail with the runway out of view and nothing requested", () => {
+    const layout = timelineLayout({ rowHeight: 300 });
+    const history = paging([chat("10.0"), chat("11.0"), chat("12.0")]);
+    expect(runwayHeight()).toBe(300);
+    expect(layout.top()).toBe(layout.naturalEnd());
+    expect(layout.top()).toBeGreaterThan(300);
+    expect(history.loadOlder).not.toHaveBeenCalled();
+  });
+
+  it("opens a short conversation at its top with no blank above it and nothing requested", () => {
+    const layout = timelineLayout();
+    const history = paging([chat("10.0")]);
+    expect(runwayHeight()).toBe(300);
+    expect(layout.top()).toBe(300);
+    expect(layout.rowTop("10.0")).toBe(52);
+    expect(screen.queryByTestId("scroll-to-bottom")).toBeNull();
+    // meiva:note
+    // The cold fill reads ahead for a short first page in the background; the reader asked nothing.
+    expect(history.loadOlder).not.toHaveBeenCalledWith("reader");
+  });
+
+  it("keeps scrolling past the first loaded row into a blank band under the existing ring, without a skeleton", () => {
+    const layout = timelineLayout({ rowHeight: 300 });
+    const history = paging([chat("10.0"), chat("11.0"), chat("12.0")]);
+    const tail = layout.top();
+    expect(layout.wheel(300 - tail).defaultPrevented).toBe(false);
+    expect(layout.rowTop("10.0")).toBe(52);
+    expect(history.loadOlder).not.toHaveBeenCalled();
+
+    const step = layout.wheel(-200);
+    expect(step.defaultPrevented).toBe(false);
+    expect(layout.top()).toBe(100);
+    expect(layout.rowTop("10.0")).toBe(252);
+    expect(history.loadOlder).toHaveBeenCalledTimes(1);
+    expect(history.loadOlder).toHaveBeenCalledWith("reader");
+    // meiva:note
+    // Scroll events before the in-flight flag reaches the view do not request a second page.
+    layout.wheel(-10);
+    expect(history.loadOlder).toHaveBeenCalledTimes(1);
+    history.commit();
+    expect(spinnerState()).toBe("loading");
+    expect(runway().childElementCount).toBe(0);
+    expect(screen.getByTestId("scroll-viewport").querySelectorAll(".animate-spin, .animate-pulse")).toHaveLength(0);
+
+    // meiva:note
+    // A slow page: the reader scrolls on to the runway's top; the request in flight is not repeated.
+    layout.wheel(-60);
+    layout.wheel(-60);
+    expect(layout.top()).toBe(0);
+    expect(layout.rowTop("10.0")).toBe(352);
+    expect(history.loadOlder).toHaveBeenCalledTimes(1);
+  });
+
+  it("lands the older page in the blank band without moving the loaded rows, and keeps paging on", () => {
+    const layout = timelineLayout({ rowHeight: 300 });
+    const items = [chat("10.0"), chat("11.0"), chat("12.0")];
+    const history = paging(items);
+    layout.scrollTo(100);
+    history.commit();
+    const reading = layout.rowTop("10.0");
+    layout.writes.length = 0;
+
+    history.land([chat("5.0"), chat("6.0"), ...items]);
+    expect(layout.rowTop("10.0")).toBe(reading);
+    expect(layout.top()).toBe(100 + 2 * 312);
+    expect(layout.writes).toEqual([100 + 2 * 312]);
+    expect(layout.rowTop("6.0") + 300 + 12).toBe(reading);
+    expect(layout.rowTop("6.0")).toBeLessThan(0);
+    expect(spinnerState()).toBe("idle");
+    expect(runwayHeight()).toBe(300);
+
+    // meiva:note
+    // The reader scrolls on from the landed rows into the runway again: the next page is requested.
+    layout.scrollTo(layout.top() - 400);
+    expect(history.loadOlder).toHaveBeenCalledTimes(1);
+    layout.scrollTo(250);
+    expect(history.loadOlder).toHaveBeenCalledTimes(2);
+    history.commit();
+    const next = layout.rowTop("5.0");
+    history.land([chat("1.0"), chat("5.0"), chat("6.0"), ...items], false);
+    expect(layout.rowTop("5.0")).toBe(next);
+    // meiva:note
+    // The last page carried the reader past the runway: it closes in the same commit.
+    expect(runwayHeight()).toBe(0);
+    expect(layout.top()).toBe(250 + 312 - 300);
+    layout.scrollTo(0);
+    expect(layout.rowTop("1.0")).toBe(52);
+    expect(history.loadOlder).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the band the reader sees when a last short page lands, and closes it once it scrolls out of view", () => {
+    const layout = timelineLayout();
+    const items = Array.from({ length: 8 }, (_, index) => chat(`${10 + index}.0`));
+    const history = paging(items);
+    layout.scrollTo(0);
+    history.commit();
+    expect(layout.rowTop("10.0")).toBe(352);
+
+    history.land([chat("1.0"), ...items], false);
+    expect(layout.rowTop("10.0")).toBe(352);
+    expect(layout.rowTop("1.0")).toBe(352 - 92);
+    expect(runwayHeight()).toBe(300);
+    expect(layout.top()).toBe(92);
+
+    layout.scrollTo(320);
+    const reading = layout.rowTop("10.0");
+    expect(runwayHeight()).toBe(0);
+    expect(layout.top()).toBe(20);
+    expect(layout.rowTop("10.0")).toBe(reading);
+    layout.scrollTo(0);
+    expect(layout.rowTop("1.0")).toBe(52);
+    expect(history.loadOlder).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes an out-of-view runway when the history turns out to have no older page", () => {
+    const layout = timelineLayout({ rowHeight: 300 });
+    const items = [chat("10.0"), chat("11.0"), chat("12.0")];
+    const history = paging(items);
+    const tail = layout.top();
+    history.land(items, false);
+    expect(runwayHeight()).toBe(0);
+    expect(layout.top()).toBe(tail - 300);
+    expect(layout.top()).toBe(layout.naturalEnd());
+  });
+
+  it("does not request again after an empty or failed page until the reader scrolls", () => {
+    const layout = timelineLayout({ rowHeight: 300 });
+    const items = [chat("10.0"), chat("11.0"), chat("12.0")];
+    const history = paging(items);
+    layout.scrollTo(100);
+    history.commit();
+    history.land(items);
+    history.commit();
+    layout.resize();
+    expect(layout.top()).toBe(100);
+    expect(history.loadOlder).toHaveBeenCalledTimes(1);
+    layout.scrollTo(90);
+    expect(history.loadOlder).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries from the runway's top with an upward wheel that can no longer scroll", () => {
+    const layout = timelineLayout({ rowHeight: 300 });
+    const items = [chat("10.0"), chat("11.0"), chat("12.0")];
+    const history = paging(items);
+    layout.scrollTo(0);
+    history.commit();
+    history.land(items);
+    history.commit();
+    expect(history.loadOlder).toHaveBeenCalledTimes(1);
+    const step = layout.wheel(-100);
+    expect(step.defaultPrevented).toBe(false);
+    expect(layout.top()).toBe(0);
+    expect(history.loadOlder).toHaveBeenCalledTimes(2);
+  });
+
+  // meiva:note
+  // The writer does not hold a place under a dragged scrollbar thumb, so nothing may change above
+  // the rows there: the drag asks for a page on release, and a closing runway waits for it.
+  // meiva:link ui/web/src/docs/frontend-components/timeline-view/history-paging.md
+  it("asks for a page when a scrollbar drag into the runway is released, not during it", () => {
+    const layout = timelineLayout({ rowHeight: 300 });
+    const history = paging([chat("10.0"), chat("11.0"), chat("12.0")]);
+    const thumb = screen.getByTestId("scrollbar-thumb");
+    act(() => { thumb.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true })); });
+    layout.scrollTo(100);
+    expect(history.loadOlder).not.toHaveBeenCalled();
+    act(() => { window.dispatchEvent(new PointerEvent("pointerup", { button: 0 })); });
+    expect(history.loadOlder).toHaveBeenCalledTimes(1);
+    expect(layout.top()).toBe(100);
+  });
+
+  it("keeps a closing runway under a scrollbar drag and closes it, held, on release", () => {
+    const layout = timelineLayout();
+    const items = Array.from({ length: 8 }, (_, index) => chat(`${10 + index}.0`));
+    const history = paging(items);
+    layout.scrollTo(0);
+    history.commit();
+    const rows = [chat("1.0"), ...items];
+    history.land(rows, false);
+    expect(runwayHeight()).toBe(300);
+    const thumb = screen.getByTestId("scrollbar-thumb");
+    act(() => { thumb.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true })); });
+    layout.scrollTo(400);
+    const dragged = layout.rowTop("10.0");
+    history.land([...rows, chat("20.0")], false);
+    layout.resize();
+    expect(runwayHeight()).toBe(300);
+    expect(layout.rowTop("10.0")).toBe(dragged);
+    act(() => { window.dispatchEvent(new PointerEvent("pointerup", { button: 0 })); });
+    expect(runwayHeight()).toBe(0);
+    expect(layout.rowTop("10.0")).toBe(dragged);
+    expect(history.loadOlder).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("load-older prepend keeps the reader's row", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -21,61 +255,35 @@ describe("load-older prepend keeps the reader's row", () => {
     vi.useRealTimers();
   });
 
-  const chat = (id: string, payload = id) => makeItem({ item_id: id, kind: "assistant_message", payload });
-  const prompt = makeItem({ item_id: "0.0", kind: "system_note", note_type: "platform_notice", payload: "prompt", created_at: null });
-
-  function paging(items: BackendTimelineItem[], layout: ReturnType<typeof timelineLayout>) {
-    const loadOlder = vi.fn();
-    const view = (rows: BackendTimelineItem[], loadingOlder = false) => (
-      <TimelineView items={rows} hasMoreOlder loadingOlder={loadingOlder} onLoadOlder={loadOlder} />
-    );
-    const { rerender } = render(view(items));
+  function scrolledToTop(items: BackendTimelineItem[], layout: ReturnType<typeof timelineLayout>) {
+    const history = paging(items);
     return {
-      loadOlder,
+      ...history,
       pullAtTop: () => {
-        layout.scrollTo(200);
         layout.scrollTo(0);
-        pullOlderAtTop(layout.viewport());
-        expect(loadOlder).toHaveBeenCalledTimes(1);
-        rerender(view(items, true));
+        expect(history.loadOlder).toHaveBeenCalledTimes(1);
+        history.commit();
       },
-      land: (rows: BackendTimelineItem[]) => rerender(view(rows)),
     };
   }
 
-  it("momentum arrival alone does not load, and a fresh upward gesture loads exactly once", () => {
-    const layout = timelineLayout({ rowHeight: 800 });
-    const loadOlder = vi.fn();
-    render(<TimelineView items={[prompt, chat("10.0", "ten")]} hasMoreOlder onLoadOlder={loadOlder} />);
-    layout.scrollTo(50);
-    expect(loadOlder).not.toHaveBeenCalled();
-    layout.scrollTo(0);
-    historyWheel(layout.viewport(), -200, true);
-    expect(loadOlder).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(150);
-    pullOlderAtTop(layout.viewport());
-    expect(loadOlder).toHaveBeenCalledTimes(1);
-    layout.scrollTo(0);
-    expect(loadOlder).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps the first visible row in place and lands the older rows above the viewport", () => {
+  it("keeps the first visible row in place and lands the older rows in the band above it", () => {
     const layout = timelineLayout({ rowHeight: 300 });
     const items = [chat("10.0"), chat("11.0"), chat("12.0")];
-    const history = paging(items, layout);
+    const history = scrolledToTop(items, layout);
     history.pullAtTop();
     const readingTop = layout.rowTop("10.0");
     history.land([chat("5.0"), chat("6.0"), ...items]);
     expect(layout.rowTop("10.0")).toBe(readingTop);
     expect(layout.top()).toBe(2 * 312);
-    expect(layout.rowTop("6.0")).toBeLessThan(0);
+    expect(layout.rowTop("6.0") + 312).toBe(readingTop);
   });
 
   it("uses four-part historical ids for the landing and the exact row lookup", () => {
     const layout = timelineLayout({ rowHeight: 320 });
     const recent = "s1.newer-boundary.1.0";
     const items = [chat(recent, "recent historical"), chat("1.0", "one"), chat("2.0", "two")];
-    const history = paging(items, layout);
+    const history = scrolledToTop(items, layout);
     history.pullAtTop();
     const readingTop = layout.rowTop(recent);
     history.land([chat("s2.older-boundary.1.0", "older historical"), ...items]);
@@ -87,7 +295,7 @@ describe("load-older prepend keeps the reader's row", () => {
     const layout = timelineLayout({ rowHeight: 300 });
     const marker = makeItem({ item_id: "_marker.compact_done", kind: "system_note", source: "lifecycle", payload: "compact_done" });
     const items = [marker, chat("10.0", "ten"), chat("11.0", "eleven")];
-    const history = paging(items, layout);
+    const history = scrolledToTop(items, layout);
     history.pullAtTop();
     const readingTop = layout.rowTop("10.0");
     // meiva:note
@@ -103,7 +311,7 @@ describe("load-older prepend keeps the reader's row", () => {
       height: (element) => (element.dataset.turnId === "0.0" ? 700 : undefined),
     });
     const items = [prompt, chat("10.0", "ten")];
-    const history = paging(items, layout);
+    const history = scrolledToTop(items, layout);
     history.pullAtTop();
     expect(layout.rowTop("10.0")).toBeGreaterThan(600);
     history.land([prompt, chat("5.0", "five"), ...items.slice(1)]);
@@ -126,7 +334,7 @@ describe("load-older prepend keeps the reader's row", () => {
   ])("keeps the first real row in place when an older page lands under %s", (_label, head) => {
     const layout = timelineLayout({ rowHeight: 300 });
     const items = [...head, chat("10.0", "ten"), chat("11.0", "eleven")];
-    const history = paging(items, layout);
+    const history = scrolledToTop(items, layout);
     history.pullAtTop();
     const readingTop = layout.rowTop("10.0");
     history.land([...head, chat("5.0", "five"), ...items.slice(head.length)]);
@@ -136,7 +344,7 @@ describe("load-older prepend keeps the reader's row", () => {
   it("keeps the row the reader moved to while the page was in flight", () => {
     const layout = timelineLayout({ rowHeight: 300 });
     const items = [chat("10.0"), chat("11.0"), chat("12.0"), chat("13.0")];
-    const history = paging(items, layout);
+    const history = scrolledToTop(items, layout);
     history.pullAtTop();
     layout.scrollTo(400);
     const readingTop = layout.rowTop("12.0");
@@ -151,7 +359,7 @@ describe("load-older prepend keeps the reader's row", () => {
     const items = [chat("7.0"), chat("8.0"), chat("9.0"), chat("10.0", "ten"), makeItem({ item_id: "11.0", kind: "assistant_message", payload: "x" })];
     heights["10.0"] = 400;
     heights["11.0"] = 400;
-    const history = paging(items, layout);
+    const history = scrolledToTop(items, layout);
     history.pullAtTop();
     layout.scrollTo(200);
     const reading = layout.rowTop("9.0");
