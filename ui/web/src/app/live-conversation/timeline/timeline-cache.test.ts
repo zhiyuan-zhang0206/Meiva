@@ -5,6 +5,7 @@ import type { TimelineItemV4, TimelinePageV4 } from "@/lib/transport/host/live-w
 
 import { createTimelineState, orderedTimelineItems } from "./timeline";
 import {
+  applyLiveFrame,
   CACHED_CONVERSATIONS_MAX,
   prependOlder,
   reconcileTail,
@@ -40,8 +41,7 @@ function cached(items: readonly TimelineItemV4[], nextBeforeSeq: string | null =
     itemsById: createTimelineState(items),
     nextBeforeSeq,
     headRev: items.at(-1)?.rev ?? "0",
-    activeTurnId: null,
-    working: false,
+    run: { activeTurnId: null, status: "idle" },
     serverClockOffsetMs: 0,
   };
 }
@@ -81,6 +81,30 @@ describe("reconcileTail", () => {
     const held = cached([item(1, { status: "streaming", payload: "Hello world" })]);
     const next = reconcileTail(held, held, page([item(1, { status: "streaming", payload: "Hello" })]), 0);
     expect(next.itemsById.get("i1")?.item.payload).toBe("Hello world");
+  });
+});
+
+describe("the run state", () => {
+  const running = { type: "run_state", active_turn_id: "turn-1", run_status: "running" } as const;
+  const idle = { type: "run_state", active_turn_id: null, run_status: "idle" } as const;
+
+  it("follows the frames in both directions, and no row changes it", () => {
+    const started = applyLiveFrame(cached([item(1)]), running);
+    expect(started.run).toEqual({ activeTurnId: "turn-1", status: "running" });
+    const ended = applyLiveFrame(started, idle);
+    expect(ended.run).toEqual({ activeTurnId: null, status: "idle" });
+    const late = item(2, { status: "streaming" });
+    expect(applyLiveFrame(ended, { type: "item_upsert", rev: "2", delta_seq: 0, item: late }).run).toBe(ended.run);
+  });
+
+  it("comes from a page read unless a frame arrived while the page was being read", () => {
+    const atRequest = cached([item(1)]);
+    const runningPage = page([item(1)], { active_turn_id: "turn-1", run_status: "running" });
+    expect(reconcileTail(atRequest, atRequest, runningPage, 0).run.status).toBe("running");
+    const ended = applyLiveFrame(atRequest, idle);
+    expect(reconcileTail(ended, atRequest, runningPage, 0).run.status).toBe("idle");
+    const started = applyLiveFrame(atRequest, running);
+    expect(reconcileTail(started, atRequest, page([item(1)]), 0).run.activeTurnId).toBe("turn-1");
   });
 });
 

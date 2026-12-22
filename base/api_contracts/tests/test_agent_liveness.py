@@ -19,7 +19,6 @@ from base.api_contracts.conversation.live_chat import (
     LiveSubagent,
     LiveUserAgent,
 )
-from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
 from base.api_contracts.external_bridge.wire import BridgeBackgroundItem, BridgeStatus
 from base.api_contracts.harness.values import AttachedRunStatus, agent_liveness_from_attached
 
@@ -236,18 +235,6 @@ def test_bridge_and_timeline_wire_round_trip() -> None:
         _ = BridgeStatus.model_validate({"kind": "status", "status": "idle", "working": 1})
     with pytest.raises(ValidationError):
         _ = BridgeBackgroundItem(kind="agent", description="bad", active_descendants_count=-1)
-
-    legacy_page = TimelinePageV4(
-        head_seq="0",
-        head_rev="0",
-        items=(),
-        run_status="idle",
-        server_now="2026-12-21T00:00:00Z",
-    )
-    dumped = legacy_page.model_dump(mode="json")
-    assert "working" not in dumped and "liveness" not in dumped
-    page = legacy_page.model_copy(update={"working": True, "liveness": "working"})
-    assert TimelinePageV4.model_validate_json(page.model_dump_json()) == page
 
 
 def test_live_chat_liveness_wire_round_trip_and_invariants() -> None:

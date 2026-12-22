@@ -3,6 +3,13 @@ import type { LiveAgentStatus, LiveConversationLink } from "./chat-address";
 
 export type AgentLivenessState = components["schemas"]["AgentLivenessState"];
 
+/** Whether an agent runs, and in which turn, as its host pushes it to the open conversation. */
+export interface AgentRunState {
+  // An attached agent's turn belongs to its own client, so it runs without one.
+  readonly activeTurnId: string | null;
+  readonly status: components["schemas"]["RunStateFrame"]["run_status"];
+}
+
 export function isAgentWorking(
   agent: {
     readonly working?: boolean | null;
@@ -55,4 +62,13 @@ export function agentLivenessState(
   if (agent.status === "running") return "working";
   if (agent.status === "idling") return "idle";
   return undefined;
+}
+
+/** A roster row that runs exactly when the agent's open conversation says it does. */
+export function withRunState<Row extends Parameters<typeof isAgentActive>[0]>(row: Row, run: AgentRunState): Row {
+  const working = run.status === "running";
+  if (row.liveness === "unavailable" || working === isAgentWorking(row)) return row;
+  const next = { ...row, working, status: working ? "running" : "idling", active: undefined, liveness: undefined } as const;
+  const active = isAgentActive(next);
+  return { ...next, active, liveness: agentLivenessState({ ...next, active }) };
 }

@@ -228,7 +228,7 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
         ],
     )
     with writes.local_turn_transaction(_ROOT_228, write=True) as (conn, _):
-        _ = apply_events(
+        apply_events(
             conn,
             binding,
             [status_event],
@@ -257,7 +257,7 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
         turns,
         {_ROOT_228: Harness.ANTIGRAVITY},
         OriginPrincipal("user:fixture"),
-        active_bridge_binding=lambda _agent: binding,
+        read_attached_in_conn=reader.read_in_conn,
         projection=ProjectionReader(writes, now=lambda: _NOW),
     )
     http_status, body, _ = await routes.read_timeline(
@@ -265,7 +265,7 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
     )
     assert http_status == 200
     page = TimelinePageV4.model_validate_json(body)
-    assert (page.run_status, page.working) == ("idle", False)
+    assert page.run_status == "idle"
 
     relay = UserRelay(
         HostLocalAPI(
@@ -334,7 +334,7 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
 
     # Going unavailable must never collapse to idle.
     with writes.local_turn_transaction(_ROOT_228, write=True) as (conn, _):
-        _ = apply_events(
+        apply_events(
             conn,
             binding,
             [BridgeStatus(status="unavailable", working=False)],
@@ -344,7 +344,7 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
     )
     assert http_status == 200
     unavailable_page = TimelinePageV4.model_validate_json(body)
-    assert (unavailable_page.run_status, unavailable_page.working) == ("unavailable", False)
+    assert unavailable_page.run_status == "unavailable"
     with nullcontext():
         _, unavailable_body, _ = await relay.live_roster(b"{}")
         assert _rows_by_id(unavailable_body)[str(_ROOT_228)]["liveness"] == "unavailable"
@@ -387,7 +387,7 @@ async def test_a_stopped_main_loop_with_background_work_is_active_not_working(
 
     async def row(*items: BridgeBackgroundItem) -> tuple[object, ...]:
         with writes.local_turn_transaction(_ROOT_228, write=True) as (conn, _):
-            _ = apply_events(
+            apply_events(
                 conn,
                 binding,
                 [BridgeStatus(status="idle", working=False, background_items=list(items))],

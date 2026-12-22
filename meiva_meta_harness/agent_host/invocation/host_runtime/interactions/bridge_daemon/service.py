@@ -7,7 +7,6 @@ from dataclasses import dataclass, field
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.api_contracts.conversation.timeline_v4 import TimelineItemV4
 from base.api_contracts.external_bridge.wire import (
     BridgeAck,
     BridgeAckResult,
@@ -46,7 +45,6 @@ class HostBridgeProtocol:
     bindings: Callable[[], list[BridgeBinding]]
     sender_lookup: SenderLookup | None = None
     notify: Callable[[UUID], None] | None = None
-    publish_item: Callable[[UUID, TimelineItemV4], None] | None = None
     prices: PriceBook = field(default_factory=load_price_book)
     on_model_observed: Callable[[UUID, str | None, str | None], bool] | None = None
 
@@ -98,19 +96,16 @@ class HostBridgeProtocol:
         return result
 
     async def events(self, body: BridgeEvents, token: str) -> None:
-        def write() -> tuple[TimelineItemV4, ...]:
+        def write() -> None:
             with self._transaction(body, token, write=True) as conn:
-                return apply_events(conn, body, body.events, prices=self.prices)
+                apply_events(conn, body, body.events, prices=self.prices)
 
-        items = await asyncio.to_thread(write)
+        await asyncio.to_thread(write)
         observed_model = latest_applied_model(body.events)
         if observed_model is not None and self.on_model_observed is not None:
             _ = await asyncio.to_thread(
                 self.on_model_observed, body.agent_uuid, observed_model[0], observed_model[1]
             )
-        if self.publish_item is not None:
-            for item in items:
-                self.publish_item(body.agent_uuid, item)
         if self.notify is not None:
             self.notify(body.agent_uuid)
 

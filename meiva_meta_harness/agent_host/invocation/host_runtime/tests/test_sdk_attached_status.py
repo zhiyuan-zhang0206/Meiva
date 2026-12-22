@@ -134,4 +134,4 @@ async def test_sdk_status_reads_current_bridge_projection(tmp_path: Path) -> Non
 
 def _project_running_status(writes: HostLocalWrites, binding: BridgeBinding) -> None:
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = apply_events(conn, binding, [BridgeStatus(status="running")])
+        apply_events(conn, binding, [BridgeStatus(status="running")])

@@ -110,7 +110,7 @@ def test_bridge_projection_preserves_started_at_and_clamps_negative_spans(
         ),
     ]
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = apply_events(conn, _SCOPE, events)
+        apply_events(conn, _SCOPE, events)
 
     br_prefix = "br:" + "a" * 32
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):

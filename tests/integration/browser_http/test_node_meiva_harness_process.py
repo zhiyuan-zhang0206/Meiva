@@ -1,8 +1,10 @@
 """A real Host process runs a real Meiva Harness child; only the chat model is scripted."""
 
+import asyncio
 import sys
 from collections import Counter
-from contextlib import suppress
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -84,6 +86,53 @@ def _configure_meiva(
     return config
 
 
+class _OpenPage:
+    """A page that read the timeline once and has followed its stream since, as the web app does."""
+
+    def __init__(self, base: str) -> None:
+        self._base = base
+        self.rows: dict[str, dict[str, JsonValue]] = {}
+        self.rev = 0
+        self.runs: list[tuple[JsonValue, bool]] = []
+
+    def _apply(self, frame: dict[str, JsonValue]) -> None:
+        if frame["type"] == "run_state":
+            self.runs.append((frame["run_status"], frame["active_turn_id"] is not None))
+        elif frame["type"] == "item_upsert":
+            row = _OBJECT.validate_python(frame["item"])
+            self.rows[str(row["item_id"])] = row
+            self.rev = max(self.rev, int(str(row["rev"])))
+
+    async def _read_stream(self, client: httpx.AsyncClient) -> None:
+        async with client.stream("GET", f"{self._base}/stream?after_rev={self.rev}") as stream:
+            if stream.status_code != 200:
+                return
+            async for line in stream.aiter_lines():
+                if line.startswith("data: "):
+                    self._apply(_OBJECT.validate_json(line.removeprefix("data: ")))
+
+    async def _follow(self, client: httpx.AsyncClient) -> None:
+        while True:
+            with suppress(httpx.HTTPError):
+                await self._read_stream(client)
+            await asyncio.sleep(0.1)
+
+    def matches(self, response: httpx.Response) -> bool:
+        """Whether the page shows what a page opened now would."""
+        shown = sorted(self.rows.values(), key=lambda row: int(str(row["seq"])))
+        return shown == _rows(response)
+
+    @asynccontextmanager
+    async def open(self, client: httpx.AsyncClient) -> AsyncGenerator[None]:
+        follower = asyncio.create_task(self._follow(client))
+        try:
+            yield
+        finally:
+            _ = follower.cancel()
+            with suppress(asyncio.CancelledError):
+                await follower
+
+
 def _rows(response: httpx.Response) -> list[dict[str, JsonValue]]:
     return _ROWS.validate_python(_OBJECT.validate_json(response.content)["items"])
 
@@ -140,13 +189,17 @@ async def test_each_step_has_one_row_and_a_peer_reads_the_hidden_reply(tmp_path:
     ):
         _ = await get_when(client, timeline, lambda response: response.status_code == 200)
         rows: list[dict[str, JsonValue]] = []
-        for turn, prompt in enumerate(("Do the work", "Read your reply"), start=1):
-            sent = await client.post(
-                f"{base}/inbox", json={"operation_key": user_key(prompt), "content": prompt}
-            )
-            assert sent.status_code == 200, sent.text
-            rows = _rows(await get_when(client, timeline, partial(_projected, replies=turn)))
-            _assert_one_row_per_step(rows, turn)
+        page = _OpenPage(base)
+        async with page.open(client):
+            for turn, prompt in enumerate(("Do the work", "Read your reply"), start=1):
+                sent = await client.post(
+                    f"{base}/inbox", json={"operation_key": user_key(prompt), "content": prompt}
+                )
+                assert sent.status_code == 200, sent.text
+                rows = _rows(await get_when(client, timeline, partial(_projected, replies=turn)))
+                _assert_one_row_per_step(rows, turn)
+                _ = await get_when(client, timeline, page.matches)
+                assert page.runs == [("idle", False), *[("running", True), ("idle", False)] * turn]
         _assert_final_steps(rows)
         outputs = [str(row["payload"]) for row in rows if row["kind"] == "tool_call_output"]
         assert "worked 42" in outputs[0]
@@ -246,9 +299,13 @@ async def test_a_step_that_a_kill_cut_off_is_closed_when_the_host_returns(tmp_pa
             return []
         return [row["status"] for row in _rows(response) if row["kind"] == "tool_call"]
 
-    async with httpx.AsyncClient(
-        trust_env=False, timeout=10, headers={"Authorization": f"Bearer {HOST_TOKEN}"}
-    ) as client:
+    page = _OpenPage(base)
+    async with (
+        httpx.AsyncClient(
+            trust_env=False, timeout=10, headers={"Authorization": f"Bearer {HOST_TOKEN}"}
+        ) as client,
+        page.open(client),
+    ):
         async with serve_fixture(home, "host.log", start) as host:
             _ = await get_when(client, timeline, lambda response: response.status_code == 200)
             sent = await client.post(
@@ -260,12 +317,15 @@ async def test_a_step_that_a_kill_cut_off_is_closed_when_the_host_returns(tmp_pa
                 timeline,
                 lambda page: call_statuses(page) == ["streaming"] and any(home.rglob(KILLED_MARK)),
             )
+            assert page.runs[-1] == ("running", True)
             _kill_with_children(host.pid)
             _ = await host.wait()
         async with serve_fixture(home, "host-again.log", start):
             closed = await get_when(
                 client, timeline, lambda page: call_statuses(page) == ["interrupted"]
             )
+            _ = await get_when(client, timeline, page.matches)
+            assert page.runs[-1] == ("idle", False)
             assert not [row for row in _rows(closed) if row["status"] == "streaming"]
             (call,) = [row for row in _rows(closed) if row["kind"] == "tool_call"]
             assert (call["payload"], call["ended_at"]) == (KILLED_STEP, None)

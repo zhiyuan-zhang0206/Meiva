@@ -11,7 +11,7 @@ import {
   type TimelineStateMap,
 } from "./timeline";
 import {
-  hasActiveItem,
+  hasWaitingInput,
   latestSuggestions,
   pendingUserMessages,
   tailSeq,
@@ -198,7 +198,8 @@ describe("Timeline v4 view model helpers", () => {
     expect(pendingUserMessages(ordered, AGENT)).toMatchObject([{ id: 1, content: "hello", browser_send_id: "b-1" }]);
     expect(latestSuggestions(ordered)).toEqual(["Ship it"]);
     expect(tailSeq(ordered)).toBe("3");
-    expect(hasActiveItem(ordered)).toBe(true);
+    expect(hasWaitingInput(ordered)).toBe(true);
+    expect(hasWaitingInput(ordered.filter(({ item: row }) => row.status !== "pending"))).toBe(false);
     expect(toBackendTimelineItem(ordered[1], AGENT)).toMatchObject({
       kind: "system_note",
       note_type: "peer_message",

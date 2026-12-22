@@ -272,6 +272,15 @@ def _steps_publisher(watch: ConversationStreams) -> Callable[[UUID], None]:
     return publish
 
 
+def _changes_publisher(watch: ConversationStreams) -> Callable[[UUID], None]:
+    loop = asyncio.get_running_loop()
+
+    def publish(agent: UUID) -> None:
+        _ = loop.call_soon_threadsafe(watch.changed, agent)
+
+    return publish
+
+
 def _live_extra_routes(
     local_routes: LocalRoutes,
     delivery: AgentMessageDelivery,
@@ -624,7 +633,7 @@ async def _run_live_services(
             mcp_bridge.labels, numbers.number
         )
         clients.signals.cloud_delivery = mcp_bridge.inbox_committed
-        mcp_bridge.notify = _steps_publisher(watch)
+        mcp_bridge.notify = _changes_publisher(watch)
 
         notifications, notifications_link = _host_notifications(
             writes,
@@ -657,7 +666,7 @@ async def _run_live_services(
             labels=UserLabels(mcp_bridge.labels.birth),
             birth_displays=displays,
             runtime=runtime_route(harness, provider_roster, worker_identities),
-            active_bridge_binding=clients.identity.active_binding,
+            read_attached_in_conn=clients.status.read_in_conn,
             user_access=mcp_bridge.user,
             attention_focus=usage.activity.attention.record_focus,
             notifications=notifications,
@@ -706,7 +715,9 @@ async def _run_live_services(
             body_limits={("POST", RUNTIME_CONFIGURE_PATH): RESTART_REQUEST_LIMIT},
         )
         _ = listeners.push_async_callback(stop_health_server, server)
-        local_conversation = LocalConversation(writes, watch, local_routes.agent_by_alias)
+        local_conversation = LocalConversation(
+            writes, watch, local_routes.agent_by_alias, local_routes.read_run
+        )
         conversation = _relay_conversation(op_relay, local_conversation)
         browser_cfg = _updating_browser(process, quiesce)
         await maybe_start_browser_server(

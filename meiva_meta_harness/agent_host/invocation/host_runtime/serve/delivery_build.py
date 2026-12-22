@@ -126,7 +126,7 @@ def host_delivery(
         _ = loop.call_soon_threadsafe(watch.publish_delta, agent, item_id, rev, delta)
 
     def timeline_changed(agent: UUID) -> None:
-        del agent
+        _ = loop.call_soon_threadsafe(watch.changed, agent)
 
     async def admit(agent: UUID) -> bool:
         if harness.admit_restart is not None and not await harness.admit_restart(agent):

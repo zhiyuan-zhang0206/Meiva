@@ -1,17 +1,21 @@
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from uuid import UUID
 
 import pytest
+from pydantic import JsonValue, TypeAdapter
 
 from base.api_contracts.conversation.timeline_v4 import (
     MAX_STREAM_BUFFER_BYTES,
+    RunStateFrame,
     TimelineBodyState,
     TimelineItemKind,
     TimelineItemStatus,
     TimelineItemV4,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat import (
+    ConversationReplay,
     ConversationStreams,
 )
 from meiva_meta_harness.domain.timeline.v4_store import TimelineChangesResult
@@ -36,6 +40,16 @@ def _item(
         status=status,
         payload=payload,
     )
+
+
+_IDLE = RunStateFrame(run_status="idle")
+_RUNNING = RunStateFrame(run_status="running", active_turn_id="turn-1")
+
+
+def _replay(
+    head_rev: int, *items: TimelineItemV4, run: RunStateFrame = _IDLE
+) -> ConversationReplay:
+    return ConversationReplay(TimelineChangesResult(head_rev, head_rev, items, None), run)
 
 
 async def test_upsert_and_coalesced_deltas_and_terminal_finalize() -> None:
@@ -116,18 +130,16 @@ async def test_reconnect_replay_and_resync() -> None:
     async def authorize() -> None:
         return
 
-    async def replay_ok(after_rev: int) -> TimelineChangesResult:
+    async def replay_ok(after_rev: int) -> ConversationReplay:
         assert after_rev == 4
-        return TimelineChangesResult(head_seq=2, head_rev=5, items=(replayed,), resync_reason=None)
+        return _replay(5, replayed)
 
     async with streams.subscribe(_AGENT, authorize, after_rev=4, read_replay=replay_ok) as frames:
         raw = await asyncio.wait_for(anext(frames), 1)
         assert b"id: 5\nevent: item_upsert\n" in raw
 
-    async def replay_behind(_after_rev: int) -> TimelineChangesResult:
-        return TimelineChangesResult(
-            head_seq=300, head_rev=500, items=(), resync_reason="cursor_behind"
-        )
+    async def replay_behind(_after_rev: int) -> ConversationReplay:
+        return ConversationReplay(TimelineChangesResult(300, 500, (), "cursor_behind"), _IDLE)
 
     async with streams.subscribe(
         _AGENT, authorize, after_rev=1, read_replay=replay_behind
@@ -150,3 +162,91 @@ async def test_subscription_rechecks_authority_before_emitting() -> None:
         granted = False
         with pytest.raises(PermissionError):
             _ = await anext(frames)
+
+
+class _Database:
+    """The rows and the run state a stream reads when it catches up."""
+
+    def __init__(self) -> None:
+        self.rows: list[TimelineItemV4] = []
+        self.run = _IDLE
+        self.cursors: list[int] = []
+
+    def write(self, item_id: str) -> TimelineItemV4:
+        rev = len(self.rows) + 1
+        item = _item(rev, rev, item_id, status=TimelineItemStatus.COMPLETED, payload=item_id)
+        self.rows.append(item)
+        return item
+
+    async def read(self, after_rev: int) -> ConversationReplay:
+        self.cursors.append(after_rev)
+        changed = tuple(row for row in self.rows if int(row.rev) > after_rev)
+        return _replay(len(self.rows), *changed, run=self.run)
+
+
+async def _authorized() -> None:
+    return
+
+
+async def _next(frames: AsyncIterator[bytes]) -> tuple[str, str]:
+    """The next frame as its type and the row or turn it names."""
+    raw = await asyncio.wait_for(anext(frames), 1)
+    frame = TypeAdapter(dict[str, JsonValue]).validate_json(raw.split(b"data: ", 1)[1])
+    if frame["type"] == "run_state":
+        return str(frame["run_status"]), str(frame["active_turn_id"])
+    item = frame["item"]
+    assert isinstance(item, dict)
+    return "row", str(item["item_id"])
+
+
+async def test_every_stream_starts_with_the_run_state_and_follows_its_changes() -> None:
+    streams, database = ConversationStreams(), _Database()
+    async with streams.subscribe(
+        _AGENT, _authorized, after_rev=0, read_replay=database.read
+    ) as frames:
+        assert await _next(frames) == ("idle", "None")
+        database.run = _RUNNING
+        streams.changed(_AGENT)
+        assert await _next(frames) == ("running", "turn-1")
+        # A change that leaves the run state as it was does not repeat it.
+        _ = database.write("step")
+        streams.changed(_AGENT)
+        assert await _next(frames) == ("row", "step")
+        database.run = _IDLE
+        streams.changed(_AGENT)
+        assert await _next(frames) == ("idle", "None")
+
+    database.run = _RUNNING
+    async with streams.subscribe(
+        _AGENT, _authorized, after_rev=1, read_replay=database.read
+    ) as frames:
+        assert await _next(frames) == ("running", "turn-1")
+
+
+async def test_rows_written_without_being_published_follow_with_the_end_of_the_turn() -> None:
+    streams, database = ConversationStreams(), _Database()
+    database.run = _RUNNING
+    async with streams.subscribe(
+        _AGENT, _authorized, after_rev=0, read_replay=database.read
+    ) as frames:
+        assert await _next(frames) == ("running", "turn-1")
+        streams.publish_upsert(_AGENT, database.write("live"))
+        _ = database.write("recorded")
+        streams.publish_upsert(_AGENT, database.write("reply"))
+        assert [await _next(frames) for _ in range(2)] == [("row", "live"), ("row", "reply")]
+
+        database.run = _IDLE
+        streams.changed(_AGENT)
+        assert [await _next(frames) for _ in range(2)] == [("row", "recorded"), ("idle", "None")]
+        # Read from the first row that was missing, not from the start of the stream.
+        assert database.cursors == [0, 1]
+
+
+async def test_a_stream_without_a_cursor_gets_the_run_state_and_no_earlier_rows() -> None:
+    streams, database = ConversationStreams(), _Database()
+    _ = database.write("earlier")
+    async with streams.subscribe(_AGENT, _authorized, read_replay=database.read) as frames:
+        assert await _next(frames) == ("idle", "None")
+        _ = database.write("later")
+        streams.changed(_AGENT)
+        assert await _next(frames) == ("row", "later")

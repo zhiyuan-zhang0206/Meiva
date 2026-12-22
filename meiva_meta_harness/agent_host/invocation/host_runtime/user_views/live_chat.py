@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from uuid import UUID
@@ -18,11 +18,23 @@ from base.api_contracts.conversation.timeline_v4 import (
     ItemUpsertFrame,
     ResyncFrame,
     ResyncReason,
+    RunStateFrame,
     TimelineBodyState,
     TimelineItemStatus,
     TimelineItemV4,
 )
 from meiva_meta_harness.domain.timeline.v4_store import TimelineChangesResult
+
+
+@dataclass(frozen=True, slots=True)
+class ConversationReplay:
+    """What the Agent's database holds after a revision, and whether the Agent runs."""
+
+    changes: TimelineChangesResult
+    run: RunStateFrame
+
+
+type ReadReplay = Callable[[int], Awaitable[ConversationReplay]]
 
 _SUBSCRIBER_QUEUE_LIMIT = 64
 _MAX_SUBSCRIBERS_PER_AGENT = 8
@@ -40,6 +52,10 @@ def _encode_delta(frame: ItemDeltaFrame) -> bytes:
 
 def _encode_resync(frame: ResyncFrame) -> bytes:
     return f"event: resync\ndata: {frame.model_dump_json()}\n\n".encode()
+
+
+def _encode_run(frame: RunStateFrame) -> bytes:
+    return f"event: run_state\ndata: {frame.model_dump_json()}\n\n".encode()
 
 
 def _split_utf8_chunks(text: str, max_bytes: int) -> list[str]:
@@ -96,6 +112,7 @@ class _QueuedFrame:
     kind: str  # "upsert" | "delta" | "resync"
     data: bytes
     item_id: str | None = None
+    rev: int | None = None
 
 
 @dataclass(eq=False, slots=True)
@@ -107,6 +124,20 @@ class _Subscriber:
     resync_reason: ResyncReason | None = None
     last_head_seq: str = "0"
     last_head_rev: str = "0"
+    # Every row change up to `cursor` was sent, and of the later ones those in `sent`.
+    cursor: int | None = None
+    sent: set[int] = field(default_factory=set)
+    run: RunStateFrame | None = None
+    behind: bool = False
+    closed: bool = False
+
+    def mark_sent(self, rev: int) -> None:
+        if self.cursor is None or rev <= self.cursor:
+            return
+        self.sent.add(rev)
+        while self.cursor + 1 in self.sent:
+            self.cursor += 1
+            self.sent.remove(self.cursor)
 
     def enqueue(self, frame: _QueuedFrame) -> None:
         if self.resync_reason is not None:
@@ -192,7 +223,9 @@ class ConversationStreams:
             if not buffers:
                 _ = self._buffers.pop(agent, None)
         frame = ItemUpsertFrame(rev=item.rev, item=item, delta_seq=delta_seq)
-        queued = _QueuedFrame(kind="upsert", data=_encode_upsert(frame), item_id=item.item_id)
+        queued = _QueuedFrame(
+            kind="upsert", data=_encode_upsert(frame), item_id=item.item_id, rev=int(item.rev)
+        )
         for subscriber in self._subscribers.get(agent, ()):
             subscriber.last_head_seq, subscriber.last_head_rev = self._heads[agent]
             subscriber.dirty_items.discard(item.item_id)
@@ -258,6 +291,12 @@ class ConversationStreams:
                 for subscriber in self._subscribers.get(agent, ()):
                     subscriber.enqueue(queued)
 
+    def changed(self, agent: UUID) -> None:
+        """Send every subscriber the row changes it has not received, and the run state."""
+        for subscriber in self._subscribers.get(agent, ()):
+            subscriber.behind = True
+            subscriber.wake.set()
+
     def invalidate(self, agent: UUID, *, head_seq: str = "0", head_rev: str = "0") -> None:
         self._update_head(agent, head_seq, head_rev)
         for subscriber in self._subscribers.get(agent, ()):
@@ -272,20 +311,19 @@ class ConversationStreams:
         authorize: Callable[[], Awaitable[None]],
         *,
         after_rev: int | None = None,
-        read_replay: Callable[[int], Awaitable[TimelineChangesResult]] | None = None,
+        read_replay: ReadReplay | None = None,
     ) -> AsyncGenerator[AsyncIterator[bytes]]:
         await authorize()
         subscribers = self._subscribers.setdefault(agent, set())
         if len(subscribers) >= _MAX_SUBSCRIBERS_PER_AGENT:
             raise ConnectionError("Live Chat stream is busy")
         initial_buffers = self._active_buffer_frames(agent)
-        subscriber = _Subscriber()
+        subscriber = _Subscriber(cursor=after_rev)
         subscribers.add(subscriber)
         frames = self._frames(
             agent,
             subscriber,
             authorize,
-            after_rev=after_rev,
             read_replay=read_replay,
             initial_buffers=initial_buffers,
         )
@@ -307,34 +345,42 @@ class ConversationStreams:
         delta_seq = 0 if item.status is TimelineItemStatus.STREAMING else None
         return _encode_upsert(ItemUpsertFrame(rev=item.rev, item=item, delta_seq=delta_seq))
 
-    async def _initial_frames(
+    async def _catch_up(
         self,
         agent: UUID,
-        authorize: Callable[[], Awaitable[None]],
-        after_rev: int | None,
-        read_replay: Callable[[int], Awaitable[TimelineChangesResult]] | None,
-        initial_buffers: list[ItemUpsertFrame],
-    ) -> tuple[list[bytes], bool]:
-        frames: list[bytes] = []
-        replayed_ids: set[str] = set()
-        if after_rev is not None and read_replay is not None:
-            await authorize()
-            replay = await read_replay(after_rev)
-            self._update_head(agent, str(replay.head_seq), str(replay.head_rev))
-            if replay.resync_reason is not None:
-                resync = ResyncFrame(
-                    head_seq=str(replay.head_seq),
-                    head_rev=str(replay.head_rev),
-                    reason=replay.resync_reason,
-                )
-                return [_encode_resync(resync)], True
-            for item in replay.items:
-                replayed_ids.add(item.item_id)
-                frames.append(self._replay_upsert_frame(agent, item))
-        for buf_frame in initial_buffers:
-            if buf_frame.item.item_id not in replayed_ids:
-                frames.append(_encode_upsert(buf_frame))
-        return frames, False
+        subscriber: _Subscriber,
+        read_replay: ReadReplay,
+        buffers: Sequence[ItemUpsertFrame] = (),
+    ) -> list[bytes]:
+        """The frames that bring `subscriber` up to date."""
+        subscriber.behind = False
+        cursor = subscriber.cursor
+        replay = await read_replay(0 if cursor is None else cursor)
+        changes = replay.changes
+        self._update_head(agent, str(changes.head_seq), str(changes.head_rev))
+        # Without a cursor the subscriber asked only for what happens from now on.
+        if cursor is not None and changes.resync_reason is not None:
+            resync = ResyncFrame(
+                head_seq=str(changes.head_seq),
+                head_rev=str(changes.head_rev),
+                reason=changes.resync_reason,
+            )
+            subscriber.closed = True
+            return [_encode_resync(resync)]
+        items = () if cursor is None else changes.items
+        frames = [
+            self._replay_upsert_frame(agent, item)
+            for item in items
+            if int(item.rev) not in subscriber.sent
+        ]
+        replayed = {item.item_id for item in items}
+        frames.extend(_encode_upsert(buf) for buf in buffers if buf.item.item_id not in replayed)
+        subscriber.cursor = changes.head_rev
+        subscriber.sent.clear()
+        if replay.run != subscriber.run:
+            subscriber.run = replay.run
+            frames.append(_encode_run(replay.run))
+        return frames
 
     def _dirty_frames(self, agent: UUID, subscriber: _Subscriber) -> list[bytes]:
         dirty_ids = tuple(subscriber.dirty_items)
@@ -346,41 +392,57 @@ class ConversationStreams:
             if (buf := buffers.get(item_id)) is not None
         ]
 
+    async def _ready_frames(
+        self,
+        agent: UUID,
+        subscriber: _Subscriber,
+        authorize: Callable[[], Awaitable[None]],
+        read_replay: ReadReplay | None,
+    ) -> list[bytes] | None:
+        """The next frames to send, or None when there is nothing to do but wait."""
+        if subscriber.resync_reason is not None:
+            reason, subscriber.closed = subscriber.resync_reason, True
+            head_seq, head_rev = self._heads.get(
+                agent, (subscriber.last_head_seq, subscriber.last_head_rev)
+            )
+            return [
+                _encode_resync(ResyncFrame(head_seq=head_seq, head_rev=head_rev, reason=reason))
+            ]
+        if subscriber.dirty_items:
+            await authorize()
+            return self._dirty_frames(agent, subscriber)
+        if subscriber.queue:
+            await authorize()
+            queued = subscriber.queue.popleft()
+            if queued.rev is not None:
+                subscriber.mark_sent(queued.rev)
+            return [queued.data]
+        if subscriber.behind and read_replay is not None:
+            await authorize()
+            return await self._catch_up(agent, subscriber, read_replay)
+        return None
+
     async def _frames(
         self,
         agent: UUID,
         subscriber: _Subscriber,
         authorize: Callable[[], Awaitable[None]],
         *,
-        after_rev: int | None,
-        read_replay: Callable[[int], Awaitable[TimelineChangesResult]] | None,
+        read_replay: ReadReplay | None,
         initial_buffers: list[ItemUpsertFrame],
     ) -> AsyncGenerator[bytes]:
-        initial, closed = await self._initial_frames(
-            agent, authorize, after_rev, read_replay, initial_buffers
-        )
-        for frame in initial:
-            yield frame
-        if closed:
-            return
+        if read_replay is None:
+            frames = [_encode_upsert(buffer) for buffer in initial_buffers]
+        else:
+            await authorize()
+            frames = await self._catch_up(agent, subscriber, read_replay, initial_buffers)
         while True:
-            if subscriber.resync_reason is not None:
-                reason, subscriber.resync_reason = subscriber.resync_reason, None
-                head_seq, head_rev = self._heads.get(
-                    agent, (subscriber.last_head_seq, subscriber.last_head_rev)
-                )
-                yield _encode_resync(
-                    ResyncFrame(head_seq=head_seq, head_rev=head_rev, reason=reason)
-                )
+            for frame in frames or ():
+                yield frame
+            if subscriber.closed:
                 return
-            if subscriber.dirty_items:
-                await authorize()
-                for frame in self._dirty_frames(agent, subscriber):
-                    yield frame
-                continue
-            if subscriber.queue:
-                await authorize()
-                yield subscriber.queue.popleft().data
+            frames = await self._ready_frames(agent, subscriber, authorize, read_replay)
+            if frames is not None:
                 continue
             subscriber.wake.clear()
             try:

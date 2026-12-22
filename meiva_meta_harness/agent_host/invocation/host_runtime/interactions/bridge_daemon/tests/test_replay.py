@@ -129,10 +129,10 @@ _STATUS = BridgeStatus(
 def test_a_repeated_payload_changes_nothing(tmp_path: Path, batch: list[BridgePayload]) -> None:
     writes = _writes(tmp_path)
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = apply_events(conn, _SCOPE, batch)
+        apply_events(conn, _SCOPE, batch)
     once = _records(writes)
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = apply_events(conn, _SCOPE, batch)
+        apply_events(conn, _SCOPE, batch)
     assert _records(writes) == once
 
 
@@ -145,11 +145,11 @@ def test_a_repeated_delivered_input_changes_nothing(tmp_path: Path) -> None:
         update={"input_key": receipt.inbox_operation_id}
     )
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = apply_events(conn, _SCOPE, [recorded])
+        apply_events(conn, _SCOPE, [recorded])
     once = _records(writes)
     assert len(once["host_client_inbox_ack"]) == 1
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = apply_events(conn, _SCOPE, [recorded])
+        apply_events(conn, _SCOPE, [recorded])
     assert _records(writes) == once
 
 
@@ -161,7 +161,7 @@ def test_an_older_streaming_copy_does_not_reopen_a_finished_item(tmp_path: Path)
     ]
     for _attempt in range(2):
         with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-            _ = apply_events(conn, _SCOPE, batch)
+            apply_events(conn, _SCOPE, batch)
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         rows = conn.execute("SELECT status, payload FROM timeline_items").fetchall()
     assert rows == [("completed", "partial and complete")]

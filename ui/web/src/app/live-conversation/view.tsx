@@ -22,7 +22,7 @@ import {
   type CachedTimeline,
 } from "./timeline/timeline-cache";
 import {
-  hasActiveItem,
+  hasWaitingInput,
   latestSuggestions,
   pendingUserMessages,
   tailSeq,
@@ -72,8 +72,8 @@ export function useLiveConversation(
   const cached = row ? timeline.data : undefined;
   const loadFailed = row !== undefined && timeline.isError;
   const nextBeforeSeq = cached?.nextBeforeSeq ?? null;
-  const activeTurnId = cached?.activeTurnId ?? null;
-  const working = cached?.working ?? false;
+  const activeTurnId = cached?.run.activeTurnId ?? null;
+  const working = cached?.run.status === "running";
   // Derived from the cursor, so the older rows and the end of the read land in the same render.
   const loadingOlder = olderRequest !== undefined && olderRequest.scope === scope && olderRequest.cursor === nextBeforeSeq;
 
@@ -92,9 +92,9 @@ export function useLiveConversation(
   }, [queryClient, timelineKey]);
 
   const handleFrame = useCallback((frame: LiveChatFrame) => {
-    if (frame.type !== "item_upsert" && frame.type !== "item_delta") return;
+    if (frame.type === "resync") return;
     queryClient.setQueryData<CachedTimeline>(timelineKey, (current) => current && applyLiveFrame(current, frame));
-    if (frame.type === "item_upsert") refreshRoster();
+    if (frame.type !== "item_delta") refreshRoster();
   }, [queryClient, refreshRoster, timelineKey]);
 
   useLiveStream(
@@ -239,7 +239,7 @@ export function useLiveConversation(
   const suggestions = useMemo(() => latestSuggestions(ordered), [ordered]);
   const observedTailSeq = useMemo(() => tailSeq(ordered), [ordered]);
   const available = cached !== undefined && !loadFailed;
-  const hasActive = available && (working || activeTurnId !== null || hasActiveItem(ordered));
+  const hasActive = available && (working || hasWaitingInput(ordered));
   const canStop = available && row?.capabilities.stop === true && activeTurnId !== null;
 
   async function submit(content: string, files: string[], clientMessageId: string, quote?: ChatQuote) {
@@ -286,6 +286,7 @@ export function useLiveConversation(
   }, [ordered]);
 
   return {
+    run: cached?.run,
     items,
     suggestions,
     hasActiveWork: hasActive,

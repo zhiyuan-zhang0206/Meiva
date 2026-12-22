@@ -499,6 +499,11 @@ export interface components {
             reason: components["schemas"]["ResyncReason"];
         };
         ResyncReason: "cursor_ahead" | "cursor_behind" | "slow_consumer" | "db_rewritten";
+        RunStateFrame: {
+            type: "run_state";
+            active_turn_id?: string | null;
+            run_status: "running" | "idle" | "unavailable";
+        };
         ScheduleDeleteReply: {
             status: "deleted";
         };
@@ -625,10 +630,9 @@ export interface components {
             next_after_seq?: string | null;
             active_turn_id?: string | null;
             run_status: "running" | "idle" | "unavailable";
-            working?: boolean | null;
             server_now: string;
         };
-        TimelineStreamFrame: components["schemas"]["ItemUpsertFrame"] | components["schemas"]["ItemDeltaFrame"] | components["schemas"]["ResyncFrame"];
+        TimelineStreamFrame: components["schemas"]["ItemUpsertFrame"] | components["schemas"]["ItemDeltaFrame"] | components["schemas"]["ResyncFrame"] | components["schemas"]["RunStateFrame"];
         TimelineUploadFile: {
             name: string;
             size: number;

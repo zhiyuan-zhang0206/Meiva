@@ -6,6 +6,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 
 import type { LiveChatFrame } from "@/lib/transport/host/live";
+import type { AgentRunState } from "@/lib/contracts/types";
 import type { TimelinePageV4 } from "@/lib/transport/host/live-wire";
 
 import {
@@ -22,8 +23,11 @@ export interface CachedTimeline {
   // meiva:note
   // The revision of the last tail read: the stream replays every change after it.
   readonly headRev: string;
-  readonly activeTurnId: string | null;
-  readonly working: boolean;
+  // meiva:note
+  // Whether the agent runs, and in which turn: the page's only copy of it. The host sends it at
+  // the start of every stream and on each change. A page read sets it only when no frame did
+  // while that read was in flight, because its answer is then the older one.
+  readonly run: AgentRunState;
   readonly serverClockOffsetMs: number | undefined;
 }
 
@@ -60,6 +64,10 @@ function supersedes(page: TimelinePageV4, cached: CachedTimeline, atRequest: Cac
   return !Array.from(atRequest.itemsById.values()).some(({ item }) => BigInt(item.seq) >= oldest);
 }
 
+function runStateOf(wire: Pick<TimelinePageV4, "active_turn_id" | "run_status">): AgentRunState {
+  return { activeTurnId: wire.active_turn_id ?? null, status: wire.run_status };
+}
+
 export function reconcileTail(
   cached: CachedTimeline | undefined,
   atRequest: CachedTimeline | undefined,
@@ -68,8 +76,7 @@ export function reconcileTail(
 ): CachedTimeline {
   const tail = {
     headRev: page.head_rev,
-    activeTurnId: page.active_turn_id ?? null,
-    working: page.working ?? (page.run_status === "running"),
+    run: cached === undefined || cached.run === atRequest?.run ? runStateOf(page) : cached.run,
     serverClockOffsetMs,
   };
   if (cached === undefined || supersedes(page, cached, atRequest ?? cached)) {
@@ -97,15 +104,11 @@ export function prependOlder(cached: CachedTimeline, beforeSeq: string, page: Ti
 
 export function applyLiveFrame(
   cached: CachedTimeline,
-  frame: Extract<LiveChatFrame, { type: "item_upsert" | "item_delta" }>,
+  frame: Exclude<LiveChatFrame, { type: "resync" }>,
 ): CachedTimeline {
   if (frame.type === "item_delta") {
     return { ...cached, itemsById: applyItemDelta(cached.itemsById, frame) };
   }
-  const running = frame.item.status === "streaming" || frame.item.status === "pending";
-  return {
-    ...cached,
-    itemsById: applyItemUpsert(cached.itemsById, frame),
-    working: cached.working || running,
-  };
+  if (frame.type === "run_state") return { ...cached, run: runStateOf(frame) };
+  return { ...cached, itemsById: applyItemUpsert(cached.itemsById, frame) };
 }

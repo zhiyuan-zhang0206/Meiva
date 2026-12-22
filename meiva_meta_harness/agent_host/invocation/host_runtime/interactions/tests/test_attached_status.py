@@ -67,7 +67,7 @@ def _writes(root: Path) -> HostLocalWrites:
 
 def _project(writes: HostLocalWrites, payload: BridgePayload) -> None:
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = apply_events(conn, _BINDING, [payload])
+        apply_events(conn, _BINDING, [payload])
 
 
 async def test_attached_status_reader_uses_only_the_current_projection(tmp_path: Path) -> None:

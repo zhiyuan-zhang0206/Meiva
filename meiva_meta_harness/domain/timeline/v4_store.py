@@ -17,6 +17,7 @@ from base.api_contracts.conversation.timeline_v4 import (
     MAX_REPLAY_CHANGES,
     MAX_TIMELINE_PAGE_BYTES,
     MAX_TIMELINE_PAGE_LIMIT,
+    RunStateFrame,
     TimelineBodyState,
     TimelineItemKind,
     TimelineItemMeta,
@@ -25,7 +26,6 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelinePageV4,
     can_transition_status,
 )
-from base.api_contracts.harness.values import AttachedRunStatus
 from base.host.boundary.untyped import object_of, object_sequence
 from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_visibility
 
@@ -74,8 +74,7 @@ class TimelinePageResult:
     def to_wire(
         self,
         *,
-        active_turn_id: str | None,
-        run_status: AttachedRunStatus,
+        run: RunStateFrame,
         server_now: str,
     ) -> TimelinePageV4:
         return TimelinePageV4(
@@ -84,8 +83,8 @@ class TimelinePageResult:
             items=self.items,
             next_before_seq=None if self.next_before_seq is None else str(self.next_before_seq),
             next_after_seq=None if self.next_after_seq is None else str(self.next_after_seq),
-            active_turn_id=active_turn_id,
-            run_status=run_status,
+            active_turn_id=run.active_turn_id,
+            run_status=run.run_status,
             server_now=server_now,
         )
 

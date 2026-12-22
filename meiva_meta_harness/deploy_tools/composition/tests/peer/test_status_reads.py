@@ -293,7 +293,7 @@ def _stage_attached_home(
     with writes.local_turn_transaction(binding.agent_uuid, write=True) as (conn, _):
         _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
         if has_projection:
-            _ = apply_events(
+            apply_events(
                 conn,
                 binding,
                 [BridgeStatus(status="running")],

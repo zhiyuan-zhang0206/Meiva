@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC
 from pathlib import Path
+from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from typing import Protocol
 from uuid import UUID
@@ -15,7 +16,11 @@ from base.api_contracts.conversation.inbox_delivery import delivery_argument
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.live_chat import LiveHostModel
 from base.api_contracts.conversation.quote import host_chat_payload
-from base.api_contracts.conversation.timeline_v4 import TimelineItemV4, TimelinePageV4
+from base.api_contracts.conversation.timeline_v4 import (
+    RunStateFrame,
+    TimelineItemV4,
+    TimelinePageV4,
+)
 from base.api_contracts.harness.values import AttachedRunStatus
 from base.api_contracts.host.agent_roster import RosterAgent, read_roster_rows
 from base.api_contracts.identity import parse_agent_uuid
@@ -33,9 +38,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     HostScopeCheck,
     RosterCache,
     SenderLookup,
-    bridge_home,
     is_compact_composer_command,
-    record_free_home,
     require_managed,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
@@ -105,8 +108,6 @@ from .capabilities.user.contracts import (
 )
 from .capabilities.user.table import USER_SCOPED_PATH, UserBinding
 from .config import HostConfig
-from .interactions.bridge_daemon.events import read_projected_status
-from .interactions.mcp_ops.attached_status import ActiveBridgeBinding
 from .interactions.questions import HostQuestions
 from .interactions.quote_admission import valid_host_quote
 from .interactions.steps import HostSteps
@@ -200,7 +201,7 @@ class LocalRoutes(UserRouteActions):
     labels: UserLabels = field(default_factory=UserLabels)
     birth_displays: Callable[[UUID], bool] = field(default_factory=lambda: birth_displays({}))
     runtime: RouteHandler | None = None
-    active_bridge_binding: ActiveBridgeBinding | None = None
+    read_attached_in_conn: Callable[[UUID, Connection], AttachedRunStatus | None] | None = None
     projection: ProjectionReader | None = None
     user_access: UserAccess = field(default_factory=UserAccess)
     attention_focus: Callable[[AttentionFocusIn], Awaitable[JSONAnswer]] | None = None
@@ -538,7 +539,17 @@ class LocalRoutes(UserRouteActions):
 
     def _timeline_changed(self, agent: UUID) -> None:
         if self.watch is not None:
-            self.watch.invalidate(agent)
+            self.watch.changed(agent)
+
+    def read_run(self, agent: UUID, conn: Connection) -> RunStateFrame:
+        """Whether the Agent runs: the one answer the timeline page and its stream both give."""
+        turn_id = self.delivery.running_turn_id(agent)
+        if turn_id is not None:
+            return RunStateFrame(active_turn_id=turn_id, run_status="running")
+        attached = (
+            None if self.read_attached_in_conn is None else self.read_attached_in_conn(agent, conn)
+        )
+        return RunStateFrame(run_status=attached or "idle")
 
     async def cancel_turn(self, body: bytes) -> JSONAnswer:
         return self._commit_cancel(UserCancelTurn.model_validate_json(body))
@@ -636,7 +647,6 @@ class LocalRoutes(UserRouteActions):
         store = TimelineStoreV4()
         before_seq = None if query.before_seq is None else int(query.before_seq)
         after_seq = None if query.after_seq is None else int(query.after_seq)
-        active_turn_id = self.delivery.running_turn_id(agent)
         server_now = self.projection_reader.now().astimezone(UTC).isoformat()
 
         def read_page() -> TimelinePageV4:
@@ -647,29 +657,10 @@ class LocalRoutes(UserRouteActions):
                 page = store.read_page(
                     conn, before_seq=before_seq, after_seq=after_seq, limit=query.limit
                 )
-                if active_turn_id is not None:
-                    run_status: AttachedRunStatus = "running"
-                elif bridge_home(conn) or record_free_home(conn):
-                    binding = (
-                        None
-                        if self.active_bridge_binding is None
-                        else self.active_bridge_binding(agent)
-                    )
-                    run_status = (
-                        "unavailable"
-                        if binding is None
-                        else read_projected_status(conn, binding.binding_id)
-                    )
-                else:
-                    run_status = "idle"
-            return page.to_wire(
-                active_turn_id=active_turn_id,
-                run_status=run_status,
-                server_now=server_now,
-            )
+                run = self.read_run(agent, conn)
+            return page.to_wire(run=run, server_now=server_now)
 
-        base_page = await asyncio.to_thread(read_page)
-        wire = base_page.model_copy(update={"working": base_page.run_status == "running"})
+        wire = await asyncio.to_thread(read_page)
         return 200, wire.model_dump_json().encode(), "application/json"
 
     async def _send_message(self, message: AgentSend, delivery: AgentMessageDelivery) -> JSONAnswer:

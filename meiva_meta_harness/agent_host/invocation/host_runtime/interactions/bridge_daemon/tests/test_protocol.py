@@ -764,7 +764,7 @@ async def test_claude_code_records_the_uuid_derived_from_the_input_id(tmp_path: 
         input_key=key_uuid(_operation_id(writes, inbox_id)),
     )
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = apply_events(conn, scope, [recorded])
+        apply_events(conn, scope, [recorded])
     assert _user_items(writes) == [(f"inbox:{inbox_id}", "hello", "user", "t1")]
 
 

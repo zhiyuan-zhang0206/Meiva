@@ -172,7 +172,7 @@ def _unlinked_input(
 
 def _join_input(
     conn: Connection, binding: BridgeBinding, item: BridgeProjection, item_id: str
-) -> tuple[bool, TimelineItemV4 | None]:
+) -> bool:
     """Complete the `inbox:<id>` row that a recorded user message came from.
 
     A record shows every input the Bridge delivered as user-role text, including the
@@ -181,24 +181,24 @@ def _join_input(
     instead of becoming a second, human-looking `user_message`. The record also proves that the
     session took the message, so this is its receipt.
 
-    Returns `(handled, updated_item)`; a handled item adds no `br:...` row.
+    Returns whether it was one of those; such an item adds no `br:...` row.
     """
     if item.item.kind != TimelineItemKind.USER_MESSAGE.value:
-        return False, None
+        return False
     if _STORE.get_item(conn, item_id) is not None:
-        return False, None
+        return False
     # Joined before; not every joined record row names an input id.
     if _STORE.get_item_by_source_key(conn, item_id) is not None:
-        return True, None
+        return True
     if item.input_key is None:
-        return False, None
+        return False
     matched = _unlinked_input(conn, binding, item.input_key)
     if matched is None:
-        return False, None
+        return False
     inbox_id, operation = matched
     existing = _STORE.get_item_by_inbox_id(conn, inbox_id)
     if existing is None:
-        return False, None
+        return False
     _ = conn.execute(
         "INSERT INTO host_client_inbox_ack "
         "(inbox_id, binding_id, operation_id, provider, native_key) VALUES (?, ?, ?, ?, ?) "
@@ -210,7 +210,7 @@ def _join_input(
         if existing.meta.provider_turn_id is None
         else existing.meta
     )
-    updated = _STORE.upsert_item(
+    _ = _STORE.upsert_item(
         conn,
         TimelineItemWrite(
             item_id=existing.item_id,
@@ -233,7 +233,7 @@ def _join_input(
         ),
         promote_to_tail=existing.status is TimelineItemStatus.PENDING,
     )
-    return True, updated
+    return True
 
 
 def _non_negative_span(
@@ -279,20 +279,17 @@ def _record_item_id(binding: BridgeBinding, item: BridgeProjection) -> str:
     return f"br:{binding.binding_id}:{item.provider_item_id}"
 
 
-def _apply_projection(
-    conn: Connection, binding: BridgeBinding, item: BridgeProjection
-) -> TimelineItemV4 | None:
+def _apply_projection(conn: Connection, binding: BridgeBinding, item: BridgeProjection) -> None:
     observe_projection(conn, binding, item)
     if item.item.kind not in {k.value for k in TimelineItemKind}:
-        return None
+        return
     item_id = _record_item_id(binding, item)
-    handled, joined = _join_input(conn, binding, item, item_id)
-    if handled:
-        return joined
+    if _join_input(conn, binding, item, item_id):
+        return
     status = (
         TimelineItemStatus.STREAMING if item.item.activity_pending else TimelineItemStatus.COMPLETED
     )
-    return _write_item(
+    _ = _write_item(
         conn,
         timeline_item_write_from_item(
             item.item,
@@ -309,13 +306,12 @@ def _apply_projection(
 
 def _apply(
     conn: Connection, binding: BridgeBinding, payload: BridgePayload, *, prices: PriceBook
-) -> TimelineItemV4 | None:
+) -> None:
     match payload:
         case BridgeArp(event=arp):
             observe_turn_event(conn, binding, arp)
-            return None
         case BridgeProjection() as item:
-            return _apply_projection(conn, binding, item)
+            _apply_projection(conn, binding, item)
         case BridgeStatus() as bridge_status:
             projected = projected_status_from_bridge(bridge_status)
             background = (
@@ -330,7 +326,6 @@ def _apply(
                 (binding.binding_id, projected, _BACKGROUND.dump_json(list(background)).decode()),
             )
             observe_status(conn, projected)
-            return None
         case BridgeUsage() as usage:
             row = price_usage_row(
                 call_id=usage.call_id,
@@ -350,7 +345,6 @@ def _apply(
                 has_tokens=usage.has_tokens,
             )
             _ = upsert_usage_rows(conn, (row,))
-            return None
 
 
 def _payload_identity(payload: BridgePayload) -> str:
@@ -375,13 +369,12 @@ def apply_events(
     payloads: Sequence[BridgePayload],
     *,
     prices: PriceBook | None = None,
-) -> tuple[TimelineItemV4, ...]:
-    """Apply one batch in the caller's transaction and return the timeline items it wrote."""
+) -> None:
+    """Apply one batch in the caller's transaction."""
     book = load_price_book() if prices is None else prices
-    upserted: list[TimelineItemV4] = []
     for payload in payloads:
         try:
-            item = _apply(conn, binding, payload, prices=book)
+            _apply(conn, binding, payload, prices=book)
         except (IntegrityError, ValueError) as error:
             # The Bridge resends from here until it is accepted. An error text may quote content.
             _log.warning(
@@ -395,6 +388,3 @@ def apply_events(
             raise BridgeRequestError(
                 409, "event_rejected", "Bridge event cannot be applied"
             ) from error
-        if item is not None:
-            upserted.append(item)
-    return tuple(upserted)

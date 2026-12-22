@@ -275,7 +275,6 @@ class TimelinePageV4(_Wire):
     next_after_seq: Seq | None = None
     active_turn_id: TurnIdText | None = None
     run_status: AttachedRunStatus
-    working: bool | None = Field(default=None, exclude_if=_omitted)
     server_now: UtcInstant
 
     @model_validator(mode="after")
@@ -330,7 +329,23 @@ class ResyncFrame(_Wire):
     reason: ResyncReason
 
 
+class RunStateFrame(_Wire):
+    """Whether the Agent runs, and in which turn. Sent first on every stream, then on each change.
+
+    An attached Agent's turn belongs to its own client, so it runs without an `active_turn_id`."""
+
+    type: Literal["run_state"] = "run_state"
+    active_turn_id: TurnIdText | None = None
+    run_status: AttachedRunStatus
+
+    @model_validator(mode="after")
+    def _validate_turn(self) -> Self:
+        if self.active_turn_id is not None and self.run_status != "running":
+            raise ValueError("active_turn_id requires run_status=running")
+        return self
+
+
 type TimelineStreamFrame = Annotated[
-    ItemUpsertFrame | ItemDeltaFrame | ResyncFrame,
+    ItemUpsertFrame | ItemDeltaFrame | ResyncFrame | RunStateFrame,
     Field(discriminator="type"),
 ]

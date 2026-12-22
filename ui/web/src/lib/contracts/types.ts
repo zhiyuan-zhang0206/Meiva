@@ -178,5 +178,5 @@ export type CommandItemWire = Schemas["CommandItem"];
 export { type ChatQuote, type HostQuote, type HostQuoteInput, type Quote, type QuoteWire, isHostQuote } from "./types-quote";
 
 export { MAX_LABEL_LENGTH, validateLabelDraft } from "./label";
-export { agentLivenessState, isAgentActive, isAgentWorking, type AgentLivenessState } from "./liveness";
+export { agentLivenessState, isAgentActive, isAgentWorking, withRunState, type AgentLivenessState, type AgentRunState } from "./liveness";
 export { isAgentUuid, isExternalAgent, liveConversationAddress, liveConversationLabel, type AgentUuid, type ConversationAddress, type LiveAgentStatus, type LiveChatViewChange, type LiveChatViewState, type LiveContextUsage, type LiveConversationLink, type LiveInspectorMetadata, type LiveSchedule, type LiveShell, type LiveSubagent, type LiveWorkspaceDocument, type LiveWorkspaceDocumentKind } from "./chat-address";

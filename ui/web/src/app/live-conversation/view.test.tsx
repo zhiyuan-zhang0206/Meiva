@@ -150,6 +150,7 @@ describe("useLiveConversation v4 single-track flow", () => {
         item: v4Item({ item_id: "s1", seq: "4", rev: "5", kind: "assistant_message", status: "streaming", payload: "Hello" }),
       });
     });
+    act(() => emitFrame?.({ type: "run_state", active_turn_id: "turn-1", run_status: "running" }));
     await waitFor(() => expect(screen.getByTestId("run-status").textContent).toBe("running"));
     act(() => {
       emitFrame?.({ type: "item_delta", item_id: "s1", base_rev: "5", delta_seq: 1, delta: " world" });
@@ -261,7 +262,54 @@ describe("useLiveConversation v4 single-track flow", () => {
     expect(sentBodies[1]).toEqual({});
   });
 
-  it("does not show foreground Working spinner when page.working is false", async () => {
+  it("offers Stop and shows Working from the start of a turn to its end, without reading the page again", async () => {
+    const scope = { roster: { agents: [row], unavailableHosts: [] } };
+    let emitFrame: ((frame: LiveChatFrame) => void) | undefined;
+    let pages = 0;
+    const client = createLiveChatClient(
+      () => scope,
+      (path) => {
+        if (path.includes("/questions")) return Promise.resolve({ open: [] });
+        if (path.includes("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
+        if (path.includes("/timeline?")) {
+          pages += 1;
+          return Promise.resolve(v4Page([
+            v4Item({ item_id: "inbox:1", seq: "1", rev: "1", kind: "user_message", source: "user", inbox_id: 1, payload: "6*7?" }),
+          ]));
+        }
+        return Promise.reject(new Error(`unexpected ${path}`));
+      },
+      (_path, signal, emit) => {
+        emitFrame = emit;
+        return new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      },
+    );
+    let state: ReturnType<typeof useLiveConversation> | undefined;
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithBrowser(
+      <WallClockProvider wallNow={() => Date.parse("2026-12-21T00:00:05Z")}>
+        <QueryClientProvider client={qc}>
+          <Harness client={client} onReady={(next) => { state = next; }} />
+        </QueryClientProvider>
+      </WallClockProvider>,
+    );
+    await waitFor(() => expect(emitFrame).toBeDefined());
+    await waitFor(() => expect([state?.hasActiveWork, state?.canStop]).toEqual([false, false]));
+
+    act(() => emitFrame?.({ type: "run_state", active_turn_id: "turn-1", run_status: "running" }));
+    await waitFor(() => expect([state?.hasActiveWork, state?.canStop]).toEqual([true, true]));
+    act(() => emitFrame?.({
+      type: "item_upsert", rev: "2", delta_seq: 0,
+      item: v4Item({ item_id: "s1", seq: "2", rev: "2", kind: "assistant_message", status: "streaming", payload: "42" }),
+    }));
+    await waitFor(() => expect([state?.hasActiveWork, state?.canStop]).toEqual([true, true]));
+
+    act(() => emitFrame?.({ type: "run_state", active_turn_id: null, run_status: "idle" }));
+    await waitFor(() => expect([state?.hasActiveWork, state?.canStop, state?.attachedRunning]).toEqual([false, false, false]));
+    expect(pages).toBe(1);
+  });
+
+  it("does not show foreground Working spinner while the agent is idle", async () => {
     const scope = { roster: { agents: [row], unavailableHosts: [] } };
     const client = createLiveChatClient(
       () => scope,
@@ -269,7 +317,7 @@ describe("useLiveConversation v4 single-track flow", () => {
         if (path.includes("/questions")) return Promise.resolve({ open: [] });
         if (path.includes("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
         if (path.includes("/timeline?")) {
-          return Promise.resolve(v4Page([], { run_status: "running", working: false }));
+          return Promise.resolve(v4Page([], { run_status: "idle" }));
         }
         return Promise.reject(new Error(`unexpected ${path}`));
       },
@@ -307,7 +355,7 @@ describe("useLiveConversation v4 single-track flow", () => {
                 v4Item({ item_id: "inbox:1", seq: "1", rev: "1", kind: "user_message", source: "user", inbox_id: 1, payload: "First task" }),
                 pendingItem,
               ],
-              { head_seq: "2", head_rev: "2", run_status: "running", working: true },
+              { head_seq: "2", head_rev: "2", run_status: "running" },
             ),
           );
         }
@@ -354,7 +402,7 @@ describe("useLiveConversation v4 single-track flow", () => {
         if (path.includes("/questions")) return Promise.resolve({ open: [] });
         if (path.includes("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
         if (path.includes(busyAgent.agent) && path.includes("/timeline?")) {
-          return Promise.resolve(v4Page([], { active_turn_id: "turn-active", run_status: "running", working: true }));
+          return Promise.resolve(v4Page([], { active_turn_id: "turn-active", run_status: "running" }));
         }
         if (path.includes(idleAgent.agent) && path.includes("/timeline?")) {
           return idlePageReply.promise;
@@ -401,7 +449,7 @@ describe("useLiveConversation v4 single-track flow", () => {
     expect(screen.getByTestId("composer-send").getAttribute("aria-label")).toBe("Send message");
 
     await act(async () => {
-      idlePageReply.resolve(v4Page([], { active_turn_id: null, run_status: "idle", working: false }));
+      idlePageReply.resolve(v4Page([], { active_turn_id: null, run_status: "idle" }));
       await Promise.resolve();
     });
     expect(screen.getByTestId("can-stop").textContent).toBe("false");

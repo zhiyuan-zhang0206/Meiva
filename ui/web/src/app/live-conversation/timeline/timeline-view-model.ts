@@ -126,6 +126,7 @@ export function tailSeq(items: readonly LocalTimelineItem[]): string | null {
   return items.at(-1)?.item.seq ?? null;
 }
 
-export function hasActiveItem(items: readonly LocalTimelineItem[]): boolean {
-  return items.some(({ item }) => item.status === "pending" || item.status === "streaming");
+/** Whether a message waits for a turn that has yet to take it. */
+export function hasWaitingInput(items: readonly LocalTimelineItem[]): boolean {
+  return items.some(({ item }) => item.status === "pending");
 }

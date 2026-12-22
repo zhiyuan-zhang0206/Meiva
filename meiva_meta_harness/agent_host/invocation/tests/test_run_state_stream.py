@@ -1,0 +1,179 @@
+"""An open page learns from its stream alone when each harness's turn starts and ends."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager
+from itertools import count
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+from pydantic import TypeAdapter
+
+from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.timeline_v4 import (
+    ItemUpsertFrame,
+    RunStateFrame,
+    TimelineStreamFrame,
+)
+from base.api_contracts.harness.arp.events import SessionFailed, TurnCompleted, TurnFaulted
+from base.clock.tests.fakes import system_clock
+from base.lm.harness import Usage
+from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_runtime.routes import LocalRoutes
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.conversation import (
+    LocalConversation,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat import (
+    ConversationStreams,
+)
+from meiva_meta_harness.agent_host.invocation.tests.delivery_fixture import (
+    GapSession,
+    OrderDriver,
+    accept,
+    delivery_writes,
+    wait_for,
+)
+from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
+from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
+
+_TURN = "agy:gap-1"
+_FIRST, _SECOND = (UUID(int=number).hex for number in (4001, 4002))
+_IDLE = RunStateFrame(run_status="idle")
+_FRAME: TypeAdapter[TimelineStreamFrame] = TypeAdapter(TimelineStreamFrame)
+
+
+class _Host:
+    """One run of the Host over an Agent's database, with its conversation streams."""
+
+    def __init__(self, writes: HostLocalWrites, wake: asyncio.Event, harness: Harness) -> None:
+        self.writes, self.wake = writes, wake
+        self.session = GapSession()
+        self.session.harness = harness.value
+        turns = count(4001)
+        self.streams = ConversationStreams()
+        self.delivery = DeliveryService(
+            writes,
+            system_clock(),
+            OrderDriver(self.session),
+            mint_selection=lambda: UUID(int=next(turns)).hex,
+            publish_item=self.streams.publish_upsert,
+            publish_delta=self.streams.publish_delta,
+            timeline_changed=self.streams.changed,
+        )
+        routes = LocalRoutes(
+            writes, self.delivery, {AGENT: harness}, OriginPrincipal("user:fixture")
+        )
+
+        async def resolve(alias: int) -> UUID | None:
+            del alias
+            return AGENT
+
+        self.conversation = LocalConversation(writes, self.streams, resolve, routes.read_run)
+
+    @asynccontextmanager
+    async def serve(self) -> AsyncGenerator[None]:
+        stop = asyncio.Event()
+        worker = asyncio.create_task(self.delivery.run_inbox(AGENT, self.wake, stop))
+        try:
+            yield
+        finally:
+            stop.set()
+            self.wake.set()
+            await asyncio.wait_for(worker, 5)
+
+    async def end_turn(self, how: str) -> None:
+        match how:
+            case "completed":
+                await self.session._events.put(
+                    TurnCompleted(
+                        turn_id=_TURN,
+                        session_id=None,
+                        text="",
+                        subtype="success",
+                        is_error=False,
+                        interrupted=False,
+                        stop_reason=None,
+                        num_turns=1,
+                        duration_ms=1,
+                        usage=Usage(),
+                        cost_usd=None,
+                        cumulative_cost_usd=None,
+                        permission_denials=(),
+                    )
+                )
+            case "failed":
+                await self.session._events.put(TurnFaulted(_TURN, "The provider refused"))
+            case "stopped":
+                assert self.delivery.request_cancel(AGENT, turn_id=_FIRST)
+            case _:
+                await self.session._events.put(SessionFailed("The harness exited"))
+
+    def head_rev(self) -> int:
+        with self.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            return TimelineStoreV4().head_cursor(conn)[1]
+
+
+def _running(turn: str) -> RunStateFrame:
+    return RunStateFrame(run_status="running", active_turn_id=turn)
+
+
+async def _until(frames: AsyncIterator[bytes], *runs: RunStateFrame) -> int:
+    """Read up to the next run state, one of `runs`; the highest row revision on the way."""
+    rev = 0
+    async with asyncio.timeout(5):
+        async for raw in frames:
+            if raw.startswith(b":"):
+                continue
+            frame = _FRAME.validate_json(raw.split(b"data: ", 1)[1])
+            if isinstance(frame, ItemUpsertFrame):
+                rev = max(rev, int(frame.rev))
+            if isinstance(frame, RunStateFrame):
+                assert frame in runs
+                return rev
+    raise AssertionError("The stream closed before the run state changed")
+
+
+@pytest.mark.parametrize("harness", list(Harness))
+@pytest.mark.parametrize("ending", ["completed", "failed", "stopped", "exited"])
+async def test_a_page_is_told_when_a_turn_starts_and_however_it_ends(
+    tmp_path: Path, harness: Harness, ending: str
+) -> None:
+    wake = asyncio.Event()
+    host = _Host(delivery_writes(tmp_path.resolve(), wake), wake, harness)
+    async with host.serve(), host.conversation.open_local(AGENT, after_rev=0) as frames:
+        _ = await _until(frames, _IDLE)
+        _ = accept(host.writes, "go", InboxDelivery.STEER)
+        _ = await _until(frames, _running(_FIRST))
+        await host.session.confirm_in_context(_TURN, host.session.delivered_keys)
+        await host.end_turn(ending)
+        if ending == "exited":
+            # The Host resumes the work at once, so the page may see only the turn that does.
+            _ = await _until(frames, _IDLE, _running(_SECOND))
+            return
+        rev = await _until(frames, _IDLE)
+        # Every row the turn wrote reached the page too, not only those written while it ran.
+        await wait_for(lambda: host.head_rev() == rev, "The page misses rows of the turn")
+
+
+@pytest.mark.parametrize("harness", list(Harness))
+async def test_a_page_that_reconnects_after_the_host_was_killed_learns_the_turn_is_over(
+    tmp_path: Path, harness: Harness
+) -> None:
+    wake = asyncio.Event()
+    writes = delivery_writes(tmp_path.resolve(), wake)
+    killed = _Host(writes, wake, harness)
+    async with killed.serve():
+        async with killed.conversation.open_local(AGENT, after_rev=0) as frames:
+            _ = await _until(frames, _IDLE)
+            _ = accept(writes, "go", InboxDelivery.STEER)
+            seen = await _until(frames, _running(_FIRST))
+        # The database as the kill leaves it: the turn is still open in it.
+        again = _Host(writes, asyncio.Event(), harness)
+        async with again.conversation.open_local(AGENT, after_rev=seen) as frames:
+            _ = await _until(frames, _IDLE)

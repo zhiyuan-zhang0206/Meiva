@@ -12,6 +12,7 @@ from starlette.requests import Request
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.quote import HostChatQuote
 from base.api_contracts.conversation.timeline_v4 import (
+    RunStateFrame,
     TimelineItemKind,
     TimelineItemStatus,
     TimelinePageV4,
@@ -84,7 +85,7 @@ async def test_single_table_page_and_quote_admission(tmp_path: Path) -> None:
             ),
         )
         page = store.read_page(conn, limit=10).to_wire(
-            active_turn_id=None, run_status="idle", server_now=now.isoformat()
+            run=RunStateFrame(run_status="idle"), server_now=now.isoformat()
         )
     assert isinstance(page, TimelinePageV4)
     assert [it.kind for it in page.items] == [

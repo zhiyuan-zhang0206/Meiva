@@ -62,7 +62,7 @@ class _Session:
 
     def resend(self, batch: Sequence[BridgePayload]) -> None:
         with self.writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-            _ = apply_events(conn, self.binding, batch)
+            apply_events(conn, self.binding, batch)
 
     def turns(self) -> list[object]:
         with self.writes.local_turn_transaction(AGENT, write=False) as (conn, _):

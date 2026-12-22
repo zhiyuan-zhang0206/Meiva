@@ -883,7 +883,7 @@ async def test_stored_bridge_background_feeds_user_activity_and_roster(tmp_path:
     def report(status: str, items: list[BridgeBackgroundItem]) -> None:
         payload = wire.BridgeStatus.model_validate({"status": status, "background_items": items})
         with writes.local_turn_transaction(parent.agent, write=True) as (conn, _):
-            _ = apply_events(conn, binding, [payload])
+            apply_events(conn, binding, [payload])
 
     report(
         "running",
