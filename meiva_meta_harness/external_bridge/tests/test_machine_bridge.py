@@ -15,7 +15,12 @@ from base.api_contracts.external_bridge.wire import (
     BridgeBinding,
 )
 from base.host.boundary.untyped import object_of
-from meiva_meta_harness.external_bridge.cli import build_parser, make_token_provider
+from meiva_meta_harness.external_bridge.cli import (
+    BridgeCliContext,
+    build_parser,
+    make_token_provider,
+    record_home,
+)
 from meiva_meta_harness.external_bridge.core.follow import follow_bindings
 from meiva_meta_harness.external_bridge.launch_agent import (
     BRIDGE_LABEL,
@@ -77,6 +82,19 @@ def test_token_file_is_read_on_every_request(tmp_path: Path) -> None:
         _ = read()
     _ = token_file.write_text("rotated\n")
     assert read() == "rotated"
+
+
+def test_the_host_is_told_where_each_cli_keeps_its_records(tmp_path: Path) -> None:
+    def homes(environ: dict[str, str]) -> list[Path]:
+        ctx = BridgeCliContext(environ, tmp_path, 0, lambda: 0.0, 1)
+        return [record_home(name, ctx) for name in ("claude_code", "codex", "antigravity")]
+
+    assert homes({}) == [tmp_path / ".claude", tmp_path / ".codex", tmp_path]
+    assert homes({"CLAUDE_CONFIG_DIR": "/c", "CODEX_HOME": "/x"}) == [
+        Path("/c"),
+        Path("/x"),
+        tmp_path,
+    ]
 
 
 async def test_sessions_come_and_go_without_disturbing_each_other() -> None:

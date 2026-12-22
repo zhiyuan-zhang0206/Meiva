@@ -204,6 +204,7 @@ class BridgeClient:
 
     host: BridgeHost
     binding: BridgeBinding
+    record_home: Path
 
     def _scope(self) -> dict[str, object]:
         return self.binding.model_dump(include=set(BridgeBinding.model_fields))
@@ -285,7 +286,9 @@ class BridgeClient:
         """Send `unsent` in order, dropping each batch once the Host has applied it."""
         while unsent:
             batch = unsent[:MAX_BRIDGE_BATCH]
-            body = BridgeEvents.model_validate({**self._scope(), "events": batch})
+            body = BridgeEvents.model_validate(
+                {**self._scope(), "record_home": self.record_home, "events": batch}
+            )
             response = await self._post(BRIDGE_EVENTS, body)
             _ = response.raise_for_status()
             del unsent[: len(batch)]

@@ -27,7 +27,6 @@ class CodexReading:
     anchor: str | None = None
     # The newest turn the Host held when this process started following the thread.
     host_turn: str | None = None
-    usage_offset: int = 0
     # The status last reported to the Host.
     status: str = ""
 

@@ -32,6 +32,7 @@ from base.lm.harness.codex.daemon_peer import DaemonPeer, daemon_peer
 from base.lm.harness.codex.daemon_transport import DaemonAppServer
 from base.lm.harness.codex.desktop import DesktopSession
 from base.lm.harness.codex.tests.fake_daemon import THREAD
+from base.lm.pricing.archive import load_price_book
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     ROOT,
     CapabilityHost,
@@ -52,6 +53,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.
     bridge_credentials,
     bridge_routes,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 from meiva_meta_harness.browser_http.contracts.routes import BRIDGE_ADMIN_REVOKE
 from meiva_meta_harness.browser_http.external_mcp import EventHub
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
@@ -195,7 +197,7 @@ class HostFixture:
         correct_uid: bool = True,
     ) -> CodexSender:
         machine = BridgeHost("http://localhost/bridge/v1", lambda: _LOCAL_TOKEN, self.client)
-        bridge = BridgeClient(machine, scope)
+        bridge = BridgeClient(machine, scope, Path("/fixture-home"))
 
         def peer(sock: socket.socket) -> DaemonPeer:
             identity = daemon_peer(sock)
@@ -242,7 +244,13 @@ def host_fixture(tmp_path: Path) -> HostFixture:
     with host.writes.local_turn_transaction(ROOT, write=True) as (conn, _):
         _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
     hub = EventHub(clock=lambda: _NOW)
-    service = HostBridgeProtocol(host.writes, *bridge_credentials(store), store.active_bindings)
+    service = HostBridgeProtocol(
+        host.writes,
+        *bridge_credentials(store),
+        store.active_bindings,
+        RecordedCallBooks(host.writes, load_price_book()),
+        lambda: _NOW,
+    )
     app = FastAPI()
     app.include_router(
         bridge_routes(

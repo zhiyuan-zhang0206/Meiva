@@ -33,6 +33,7 @@ from base.api_contracts.external_bridge.wire import (
 from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.session import BackgroundItem, BackgroundKind
+from base.lm.pricing.archive import load_price_book
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
     record_local,
 )
@@ -45,6 +46,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_d
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.service import (
     HostBridgeProtocol,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError, bridge_hint_key
 from meiva_meta_harness.browser_http.bridge.router import create_bridge_router
 from meiva_meta_harness.browser_http.external_mcp import EventHub
@@ -113,6 +115,8 @@ def _fixture(path: Path) -> tuple[httpx.AsyncClient, HostLocalWrites, EventHub, 
                 grant.authenticate,
                 grant.authorize,
                 lambda: [_SCOPE],
+                RecordedCallBooks(writes, load_price_book()),
+                lambda: datetime(2026, 12, 20, tzinfo=UTC),
             ),
             hub,
         )
@@ -159,7 +163,9 @@ async def _page(client: httpx.AsyncClient, *, cursor: int = 0, limit: int = 100)
 
 async def _events(client: httpx.AsyncClient, *payloads: BridgePayload) -> httpx.Response:
     return await _post(
-        client, BRIDGE_EVENTS, {"events": [p.model_dump(mode="json") for p in payloads]}
+        client,
+        BRIDGE_EVENTS,
+        {"record_home": "/fixture-home", "events": [p.model_dump(mode="json") for p in payloads]},
     )
 
 
@@ -279,7 +285,11 @@ async def test_events_reject_unknown_fields(tmp_path: Path) -> None:
         "item": {"item_id": "item", "kind": "agent_chat", "payload": "reply", "extra": 1},
     }
     async with client:
-        assert (await _post(client, BRIDGE_EVENTS, {"events": [invalid]})).status_code == 400
+        assert (
+            await _post(
+                client, BRIDGE_EVENTS, {"record_home": "/fixture-home", "events": [invalid]}
+            )
+        ).status_code == 400
 
 
 async def test_a_record_item_read_under_another_turn_stays_one_row(tmp_path: Path) -> None:
@@ -364,7 +374,10 @@ async def test_stream_reports_the_inbox_watermark_and_stops_after_revoke(tmp_pat
                         "receipt": {"provider": "antigravity", "native_key": "pending"},
                     }
                 case _:
-                    payload = {"events": [BridgeStatus(status="idle").model_dump(mode="json")]}
+                    payload = {
+                        "record_home": "/fixture-home",
+                        "events": [BridgeStatus(status="idle").model_dump(mode="json")],
+                    }
             assert (await _post(client, path, payload)).status_code == 403
 
 

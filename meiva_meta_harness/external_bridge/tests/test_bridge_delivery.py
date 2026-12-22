@@ -89,7 +89,9 @@ class _Host:
 @contextmanager
 def _sender(root: Path, http: httpx.AsyncClient) -> Generator[AttachedSender]:
     bridge = BridgeClient(
-        BridgeHost("https://host.example/bridge/v1", lambda: "fixture-daemon", http), _BINDING
+        BridgeHost("https://host.example/bridge/v1", lambda: "fixture-daemon", http),
+        _BINDING,
+        Path("/fixture-home"),
     )
 
     async def send(text: str, key: str) -> None:

@@ -28,6 +28,7 @@ from base.api_contracts.external_bridge.wire import (
     BridgeProjection,
 )
 from base.api_contracts.harness.values import AttachmentInfo, TimelineItem
+from base.lm.pricing.archive import load_price_book
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
     record_local,
 )
@@ -39,6 +40,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_attac
     AttachedReceipt,
     UserAttachments,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
 from meiva_meta_harness.browser_http.bridge.router import create_bridge_router
 from meiva_meta_harness.browser_http.external_mcp import EventHub
@@ -102,7 +104,15 @@ def _fixture(path: Path) -> tuple[httpx.AsyncClient, HostLocalWrites]:
     app = FastAPI()
     app.include_router(
         create_bridge_router(
-            HostBridgeProtocol(writes, grant.authenticate, grant.authorize, lambda: [_SCOPE]), hub
+            HostBridgeProtocol(
+                writes,
+                grant.authenticate,
+                grant.authorize,
+                lambda: [_SCOPE],
+                RecordedCallBooks(writes, load_price_book()),
+                lambda: datetime(2026, 12, 20, tzinfo=UTC),
+            ),
+            hub,
         )
     )
     client = httpx.AsyncClient(
@@ -335,7 +345,9 @@ async def test_a_recorded_input_joins_its_row_whatever_its_attachments_look_like
             ).model_dump(mode="json")
             for turn, item in enumerate((await _page(client)).items, 1)
         ]
-        assert (await _post(client, BRIDGE_EVENTS, {"events": recorded})).status_code == 204
+        assert (
+            await _post(client, BRIDGE_EVENTS, {"record_home": "/fixture-home", "events": recorded})
+        ).status_code == 204
 
         with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
             items = TimelineStoreV4().read_page(conn, limit=50).items

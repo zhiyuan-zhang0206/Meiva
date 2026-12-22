@@ -300,7 +300,9 @@ async def _assert_sender_emits_five_items(
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as host_http:
         bridge = BridgeClient(
-            BridgeHost("https://host.example/bridge/v1", lambda: "tok", host_http), _BINDING
+            BridgeHost("https://host.example/bridge/v1", lambda: "tok", host_http),
+            _BINDING,
+            Path("/fixture-home"),
         )
         sender = AttachedSender(
             bridge,

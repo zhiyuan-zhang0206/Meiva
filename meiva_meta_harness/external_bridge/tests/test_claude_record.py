@@ -12,7 +12,6 @@ from base.api_contracts.external_bridge.wire import (
     BridgeBackgroundItem,
     BridgePayload,
     BridgeProjection,
-    BridgeUsage,
 )
 from base.lm.harness.claude.delivery import key_uuid
 from meiva_meta_harness.external_bridge.core.claude.record import ClaudeRecord
@@ -75,23 +74,6 @@ def _assert_rich_projections(payloads: list[object]) -> None:
     assert by_kind["assistant_message"].item.reply_mode == "bridge"
 
 
-def _assert_deduped_usage(payloads: list[object]) -> None:
-    usages = [p for p in payloads if isinstance(p, BridgeUsage)]
-    assert [u.call_id for u in usages] == [
-        f"claude:{_SESSION_ID}:msg_001",
-        f"claude:{_SESSION_ID}:msg_002",
-    ]
-    first = usages[0]
-    assert (
-        first.input_tokens,
-        first.output_tokens,
-        first.cache_read_tokens,
-        first.cache_write_5m,
-        first.cache_write_1h,
-        first.reasoning_tokens,
-    ) == (1320, 150, 1000, 100, 200, 90)
-
-
 def _inputs(payloads: list[BridgePayload]) -> list[tuple[str | None, str]]:
     return [
         (p.input_key, p.provider_turn_id)
@@ -100,7 +82,7 @@ def _inputs(payloads: list[BridgePayload]) -> list[tuple[str | None, str]]:
     ]
 
 
-def test_claude_record_projects_timeline_timing_images_and_deduped_usage(tmp_path: Path) -> None:
+def test_claude_record_projects_timeline_timing_and_images(tmp_path: Path) -> None:
     record_path = tmp_path / "projects" / "demo" / f"{_SESSION_ID}.jsonl"
     png_b64 = _png_base64()
     bridge_key = "bridge-key-1"
@@ -246,7 +228,6 @@ def test_claude_record_projects_timeline_timing_images_and_deduped_usage(tmp_pat
     assert reader.has_input(bridge_key) and not reader.has_input("other")
     assert _inputs(payloads) == [(bridge_uuid, "turn-1")]
     _assert_rich_projections(list(payloads))
-    _assert_deduped_usage(list(payloads))
 
 
 def test_claude_record_holds_user_input_until_assistant_and_repeats_after_restart(
@@ -301,9 +282,6 @@ def test_claude_record_holds_user_input_until_assistant_and_repeats_after_restar
     assert [p for p in replayed if isinstance(p, BridgeProjection)] == [
         p for p in payloads if isinstance(p, BridgeProjection)
     ]
-    assert [u.call_id for u in replayed if isinstance(u, BridgeUsage)] == [
-        f"claude:{_SESSION_ID}:msg_h1"
-    ]
 
     # A rewritten file is read again from the start.
     _write_jsonl(
@@ -325,9 +303,7 @@ def test_claude_record_holds_user_input_until_assistant_and_repeats_after_restar
         ],
     )
     rewritten = reader.read()
-    assert [u.call_id for u in rewritten if isinstance(u, BridgeUsage)] == [
-        f"claude:{_SESSION_ID}:msg_reset"
-    ]
+    assert [p.item.payload for p in rewritten if isinstance(p, BridgeProjection)] == ["Fresh"]
 
 
 def test_claude_record_rejects_unknown_reasoning_effort(tmp_path: Path) -> None:

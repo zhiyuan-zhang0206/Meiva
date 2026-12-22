@@ -1,7 +1,7 @@
 """Shared contracts for the independently authenticated Bridge transport."""
 
 from collections.abc import Sequence
-from datetime import datetime
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field, StringConstraints, field_validator
@@ -175,33 +175,8 @@ class BridgeStatus(BridgeWire):
         return value
 
 
-class BridgeUsage(BridgeWire):
-    kind: Literal["usage"] = "usage"
-    call_id: NativeKey
-    occurred_at: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"\S")]
-    model: Annotated[str, StringConstraints(min_length=1, max_length=256, pattern=r"\S")] | None = (
-        None
-    )
-    input_tokens: Annotated[int, Field(ge=0)]
-    output_tokens: Annotated[int, Field(ge=0)]
-    cache_read_tokens: Annotated[int, Field(ge=0)] | None = None
-    cache_write_5m: Annotated[int, Field(ge=0)] = 0
-    cache_write_1h: Annotated[int, Field(ge=0)] = 0
-    cache_write_30m: Annotated[int, Field(ge=0)] = 0
-    reasoning_tokens: Annotated[int, Field(ge=0)] = 0
-    has_tokens: bool = True
-
-    @field_validator("occurred_at")
-    @classmethod
-    def _validate_occurred_at(cls, value: str) -> str:
-        parsed = datetime.fromisoformat(value)
-        if parsed.tzinfo is None:
-            raise ValueError("Bridge usage occurred_at must include a timezone offset")
-        return value
-
-
 type BridgePayload = Annotated[
-    BridgeArp | BridgeProjection | BridgeStatus | BridgeUsage,
+    BridgeArp | BridgeProjection | BridgeStatus,
     Field(discriminator="kind"),
 ]
 
@@ -209,7 +184,16 @@ type BridgePayload = Annotated[
 class BridgeEvents(BridgeBinding):
     """What the Bridge read. Applying a payload twice leaves the Host as applying it once."""
 
+    # Where the session's CLI keeps its records: the Host reads the session's model calls there.
+    record_home: Path
     events: Annotated[list[BridgePayload], Field(min_length=1, max_length=MAX_BRIDGE_BATCH)]
+
+    @field_validator("record_home")
+    @classmethod
+    def _absolute_home(cls, value: Path) -> Path:
+        if not value.is_absolute():
+            raise ValueError("record_home must be absolute")
+        return value
 
 
 class BridgeHint(BridgeWire):

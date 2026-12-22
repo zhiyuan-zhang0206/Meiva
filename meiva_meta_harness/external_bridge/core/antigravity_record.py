@@ -17,7 +17,6 @@ from base.api_contracts.external_bridge.wire import (
     BridgeBackgroundItem,
     BridgePayload,
     BridgeProjection,
-    BridgeUsage,
 )
 from base.api_contracts.harness.arp.events import HarnessCause, ToolUse
 from base.api_contracts.harness.arp.events import ToolResult as ArpToolResult
@@ -505,23 +504,6 @@ class DescendantTranscriptTracker:
         return has_schedule, has_background
 
 
-def _usage_occurred_at(raw_created: object, fallback_ts: float) -> str:
-    parsed = stamp_of(raw_created)
-    if parsed is not None:
-        return parsed.astimezone(UTC).isoformat()
-    if math.isfinite(fallback_ts) and fallback_ts > 0:
-        return datetime.fromtimestamp(fallback_ts, tz=UTC).isoformat()
-    raise ValueError("PLANNER_RESPONSE row with token usage is missing a timestamp")
-
-
-def _nonneg_int_or_zero(value: object) -> int:
-    return value if type(value) is int and value > 0 else 0
-
-
-def _opt_nonneg_int(value: object) -> int | None:
-    return value if type(value) is int and value >= 0 else None
-
-
 @dataclass(slots=True)
 class AntigravityRecord:
     path: Path
@@ -539,7 +521,6 @@ class AntigravityRecord:
     background: BackgroundState = field(default_factory=_new_background_state, init=False)
     _command_starts: dict[str, float] = field(default_factory=dict, init=False)
     _last_row_ts: float = field(default=0.0, init=False)
-    last_raw_model: str | None = field(default=None, init=False)
     last_model: str | None = field(default=None, init=False)
     last_effort: str | None = field(default=None, init=False)
     _held_inputs: InputHoldBuffer = field(default_factory=InputHoldBuffer, init=False)
@@ -570,7 +551,6 @@ class AntigravityRecord:
         self.background = _new_background_state()
         self._command_starts.clear()
         self._last_row_ts = 0.0
-        self.last_raw_model = None
         self.last_model = None
         self.last_effort = None
         self._held_inputs.clear()
@@ -579,48 +559,16 @@ class AntigravityRecord:
         """Whether a row read so far carries the message sent under `operation_id`."""
         return operation_id in self._input_ids
 
-    def _observe_planner_rows(self, rows: Sequence[FileRow]) -> list[BridgeUsage]:
-        emitted: list[BridgeUsage] = []
-        fallback = self.clock() if self.clock is not None else self._last_row_ts
+    def _observe_model(self, rows: Sequence[FileRow]) -> None:
         for row in rows:
             data = row.row
             if data.get("type") != "PLANNER_RESPONSE" or data.get("status") != "DONE":
                 continue
-            raw_model_obj = data.get("model")
-            raw_model = (
-                raw_model_obj.strip()
-                if isinstance(raw_model_obj, str) and raw_model_obj.strip()
-                else None
-            )
-            if raw_model is not None:
-                self.last_raw_model = raw_model
-                base_model, effort = split_antigravity_model_effort(raw_model)
-                self.last_model = base_model
-                self.last_effort = effort
-            if (
-                type(data.get("input_tokens")) is not int
-                or type(data.get("output_tokens")) is not int
-            ):
-                continue
-            cache_read = _opt_nonneg_int(data.get("cache_read_tokens"))
-            input_tokens = _nonneg_int_or_zero(data.get("input_tokens")) + (cache_read or 0)
-            output_tokens = _nonneg_int_or_zero(data.get("output_tokens"))
-            reasoning_tokens = _nonneg_int_or_zero(data.get("thinking_tokens"))
-            emitted.append(
-                BridgeUsage(
-                    call_id=f"agy:{self.session_id}:{row.offset}",
-                    occurred_at=_usage_occurred_at(
-                        data.get("created_at"), self._last_row_ts or fallback
-                    ),
-                    model=raw_model or self.last_raw_model,
-                    input_tokens=input_tokens,
-                    output_tokens=output_tokens,
-                    cache_read_tokens=cache_read,
-                    reasoning_tokens=reasoning_tokens,
-                    has_tokens=True,
+            raw_model = data.get("model")
+            if isinstance(raw_model, str) and raw_model.strip():
+                self.last_model, self.last_effort = split_antigravity_model_effort(
+                    raw_model.strip()
                 )
-            )
-        return emitted
 
     def _record_command_starts(self, background: BackgroundState, ts: float) -> None:
         for cmd in background.commands.commands:
@@ -742,10 +690,10 @@ class AntigravityRecord:
         )
         entries = self.parser.entries(block.rows)
         self._observe_background(block.rows, entries)
-        payloads: list[BridgePayload] = list(self._observe_planner_rows(block.rows))
+        self._observe_model(block.rows)
         projection = self.projector.feed(entries, release_held=block.end == bound)
         ready = self._held_inputs.consume_block(block, projection)
         ready.extend(self._held_inputs.drain_live_planner(live_planner_step))
-        payloads.extend(self._render_ready(ready, media_root=self._effective_media_root()))
+        payloads = self._render_ready(ready, media_root=self._effective_media_root())
         self.offset, self._file_id, self._anchor = block.end, _file_id(before), anchor
-        return payloads
+        return list(payloads)

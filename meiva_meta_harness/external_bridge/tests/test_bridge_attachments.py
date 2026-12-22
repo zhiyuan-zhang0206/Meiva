@@ -116,7 +116,11 @@ class _AttachmentHost:
 
 
 def _client(binding: BridgeBinding, http: httpx.AsyncClient) -> BridgeClient:
-    return BridgeClient(BridgeHost("https://host.example/bridge/v1", lambda: "tok", http), binding)
+    return BridgeClient(
+        BridgeHost("https://host.example/bridge/v1", lambda: "tok", http),
+        binding,
+        Path("/fixture-home"),
+    )
 
 
 async def test_bridge_client_read_attachment_streams_verifies_and_sets_perms(

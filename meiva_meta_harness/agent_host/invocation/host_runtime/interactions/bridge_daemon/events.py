@@ -9,7 +9,6 @@ nothing.
 import logging
 from collections.abc import Sequence
 from dataclasses import replace
-from datetime import datetime
 from sqlite3 import Connection, IntegrityError
 
 from pydantic import TypeAdapter
@@ -26,16 +25,11 @@ from base.api_contracts.external_bridge.wire import (
     BridgePayload,
     BridgeProjection,
     BridgeStatus,
-    BridgeUsage,
 )
 from base.api_contracts.harness.values import AttachedRunStatus
 from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.session import BackgroundItem, BackgroundKind
-from base.lm.pricing import PriceBook
-from base.lm.pricing.archive import load_price_book
-from meiva_meta_harness.agent_host.invocation.provider.usage_record import price_usage_row
-from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import upsert_usage_rows
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
 from meiva_meta_harness.domain.timeline.mapping import timeline_item_write_from_item
 from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
@@ -304,9 +298,7 @@ def _apply_projection(conn: Connection, binding: BridgeBinding, item: BridgeProj
     )
 
 
-def _apply(
-    conn: Connection, binding: BridgeBinding, payload: BridgePayload, *, prices: PriceBook
-) -> None:
+def _apply(conn: Connection, binding: BridgeBinding, payload: BridgePayload) -> None:
     match payload:
         case BridgeArp(event=arp):
             observe_turn_event(conn, binding, arp)
@@ -326,25 +318,6 @@ def _apply(
                 (binding.binding_id, projected, _BACKGROUND.dump_json(list(background)).decode()),
             )
             observe_status(conn, projected)
-        case BridgeUsage() as usage:
-            row = price_usage_row(
-                call_id=usage.call_id,
-                turn_inbox_id=0,
-                occurred_at=datetime.fromisoformat(usage.occurred_at),
-                source=binding.provider,
-                raw_model=usage.model,
-                calls=1,
-                tokens_in=usage.input_tokens,
-                tokens_out=usage.output_tokens,
-                tokens_reasoning=usage.reasoning_tokens,
-                cache_read=usage.cache_read_tokens,
-                cache_write_5m=usage.cache_write_5m,
-                cache_write_1h=usage.cache_write_1h,
-                cache_write_30m=usage.cache_write_30m,
-                prices=prices,
-                has_tokens=usage.has_tokens,
-            )
-            _ = upsert_usage_rows(conn, (row,))
 
 
 def _payload_identity(payload: BridgePayload) -> str:
@@ -355,8 +328,6 @@ def _payload_identity(payload: BridgePayload) -> str:
                 f"item kind={payload.item.kind} turn={payload.provider_turn_id} "
                 f"item={payload.provider_item_id}"
             )
-        case BridgeUsage():
-            return f"usage call={payload.call_id}"
         case BridgeArp():
             return f"turn event={type(payload.event).__name__}"
         case BridgeStatus():
@@ -367,14 +338,11 @@ def apply_events(
     conn: Connection,
     binding: BridgeBinding,
     payloads: Sequence[BridgePayload],
-    *,
-    prices: PriceBook | None = None,
 ) -> None:
     """Apply one batch in the caller's transaction."""
-    book = load_price_book() if prices is None else prices
     for payload in payloads:
         try:
-            _apply(conn, binding, payload, prices=book)
+            _apply(conn, binding, payload)
         except (IntegrityError, ValueError) as error:
             # The Bridge resends from here until it is accepted. An error text may quote content.
             _log.warning(

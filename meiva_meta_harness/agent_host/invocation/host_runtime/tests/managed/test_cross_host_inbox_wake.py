@@ -30,6 +30,7 @@ from base.api_contracts.external_bridge.wire import (
 )
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.untyped import object_of
+from base.lm.pricing.archive import load_price_book
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import (
     AgentHome,
     AgentMessageDelivery,
@@ -70,6 +71,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.session
     FixtureSession,
     FixtureSessionDriver,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError, bridge_hint_key
 from meiva_meta_harness.browser_http.bridge.router import create_bridge_router
 from meiva_meta_harness.browser_http.external_mcp import (
@@ -201,7 +203,17 @@ def make_bridge(
     app = FastAPI()
     if attached:
         app.include_router(
-            create_bridge_router(HostBridgeProtocol(writes, _daemon, _bound, lambda: [_SCOPE]), hub)
+            create_bridge_router(
+                HostBridgeProtocol(
+                    writes,
+                    _daemon,
+                    _bound,
+                    lambda: [_SCOPE],
+                    RecordedCallBooks(writes, load_price_book()),
+                    lambda: now,
+                ),
+                hub,
+            )
         )
     app.include_router(
         create_external_mcp_router(

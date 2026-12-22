@@ -26,15 +26,17 @@ class CodexServer:
     serves_cli: bool
 
 
+def codex_home_dir(home_dir: Path, environ: Mapping[str, str]) -> Path:
+    raw = environ.get("CODEX_HOME", "").strip()
+    # Joining keeps an absolute path as it is.
+    return home_dir / (raw or ".codex")
+
+
 def codex_servers(
     state_dir: Path, *, home_dir: Path, environ: Mapping[str, str]
 ) -> tuple[CodexServer, ...]:
     """This machine's App Servers: those of connected ChatGPT apps, then the Codex CLI's daemon."""
-    raw_codex_home = environ.get("CODEX_HOME", "").strip()
-    codex_root = Path(raw_codex_home) if raw_codex_home else home_dir / ".codex"
-    if not codex_root.is_absolute():
-        codex_root = home_dir / codex_root
-    daemon = codex_root / "app-server-control" / "app-server-control.sock"
+    daemon = codex_home_dir(home_dir, environ) / "app-server-control" / "app-server-control.sock"
     apps = sorted(chatgpt_sockets_dir(state_dir).glob("*.sock"))
     return (
         *(CodexServer(path, serves_cli=False) for path in apps),

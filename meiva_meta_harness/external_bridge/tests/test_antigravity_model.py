@@ -1,4 +1,4 @@
-"""Tests for Antigravity Bridge model, effort, usage projection, and usage backfill."""
+"""The model and effort that the Bridge reports for an Antigravity session."""
 
 import json
 from pathlib import Path
@@ -11,7 +11,6 @@ from base.api_contracts.external_bridge.wire import (
     BridgeBinding,
     BridgeEvents,
     BridgeStatus,
-    BridgeUsage,
 )
 from base.api_contracts.harness.values import AttachedRunStatus
 from meiva_meta_harness.external_bridge.core.antigravity_record import AntigravityRecord
@@ -37,7 +36,7 @@ class _EventHost:
         return httpx.Response(204)
 
 
-def test_antigravity_record_projects_model_effort_and_usage_excluding_checkpoint(
+def test_antigravity_record_takes_model_and_effort_from_the_last_reply(
     tmp_path: Path,
 ) -> None:
     record = tmp_path / "record.jsonl"
@@ -87,45 +86,9 @@ def test_antigravity_record_projects_model_effort_and_usage_excluding_checkpoint
     line3 = second_row + "\n"
     _ = record.write_text(line1 + line2 + line3)
     reader = AntigravityRecord(record, session_id=_BINDING.native_session_id)
-    payloads = reader.read()
-    usages = [p for p in payloads if isinstance(p, BridgeUsage)]
-    assert [
-        (
-            u.call_id,
-            u.occurred_at,
-            u.model,
-            u.input_tokens,
-            u.output_tokens,
-            u.cache_read_tokens,
-            u.reasoning_tokens,
-        )
-        for u in usages
-    ] == [
-        (
-            f"agy:{_BINDING.native_session_id}:0",
-            "2026-12-21T18:00:00+00:00",
-            "gemini-4-neon-high",
-            1500,
-            120,
-            500,
-            45,
-        ),
-        (
-            f"agy:{_BINDING.native_session_id}:{len(line1.encode()) + len(line2.encode())}",
-            "2026-12-21T18:00:10+00:00",
-            "gemini-4-argon-xhigh",
-            200,
-            80,
-            None,
-            0,
-        ),
-    ]
+    _ = reader.read()
     assert (reader.last_model, reader.last_effort) == ("gemini-4-argon", "xhigh")
     assert reader.at_end
-
-
-def _usage_ids(payloads: list[object]) -> list[str]:
-    return [p.call_id for p in payloads if isinstance(p, BridgeUsage)]
 
 
 def _last_model(payloads: list[object]) -> tuple[str | None, str | None]:
@@ -162,7 +125,7 @@ async def _publish_once(
     return active, [ev for batch in host.events for ev in batch.events]
 
 
-async def test_antigravity_restart_repeats_usage_under_the_same_ids_and_tracks_model_switches(
+async def test_antigravity_reports_the_model_again_after_a_restart_and_a_switch(
     tmp_path: Path,
 ) -> None:
     record = tmp_path / "record.jsonl"
@@ -182,20 +145,18 @@ async def test_antigravity_restart_repeats_usage_under_the_same_ids_and_tracks_m
         }
     )
     _ = record.write_text(row1 + "\n")
-    size = record.stat().st_size
 
     host = _EventHost()
     async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http:
         bridge = BridgeClient(
-            BridgeHost("https://host.example/bridge/v1", lambda: "fixture-daemon", http), _BINDING
+            BridgeHost("https://host.example/bridge/v1", lambda: "fixture-daemon", http),
+            _BINDING,
+            Path("/fixture-home"),
         )
         _, first_payloads = await _publish_once(bridge, record, host)
-        assert _usage_ids(first_payloads) == [f"agy:{_BINDING.native_session_id}:0"]
         assert _last_model(first_payloads) == ("gemini-4-neon", "high")
 
-        # A restarted Bridge sends the record again; the Host keeps one row per call id.
         restarted, restarted_payloads = await _publish_once(bridge, record, host)
-        assert _usage_ids(restarted_payloads) == _usage_ids(first_payloads)
         assert _last_model(restarted_payloads) == ("gemini-4-neon", "high")
 
         row2 = json.dumps(
@@ -216,4 +177,3 @@ async def test_antigravity_restart_repeats_usage_under_the_same_ids_and_tracks_m
             _ = stream.write(row2 + "\n")
         _, switch_payloads = await _publish_once(bridge, record, host, sender=restarted)
         assert _last_model(switch_payloads) == ("gemini-pro-orchestrator", None)
-        assert _usage_ids(switch_payloads) == [f"agy:{_BINDING.native_session_id}:{size}"]

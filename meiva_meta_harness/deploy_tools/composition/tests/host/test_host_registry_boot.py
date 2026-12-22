@@ -243,6 +243,7 @@ async def _push_status(
         binding_id=binding.binding_id,
         provider=binding.provider,
         native_session_id=binding.native_session_id,
+        record_home=Path("/fixture-home"),
         events=[BridgeStatus(status=status)],
     )
     reply = await client.post(

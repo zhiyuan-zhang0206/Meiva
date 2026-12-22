@@ -8,7 +8,7 @@ from typing import cast
 
 import pytest
 
-from base.api_contracts.external_bridge.wire import BridgeStatus, BridgeUsage
+from base.api_contracts.external_bridge.wire import BridgeStatus
 from base.lm.harness.codex.daemon_transport import DaemonAppServer
 from base.lm.harness.codex.desktop import DesktopSession
 from base.lm.harness.codex.frames import JsonObject
@@ -197,10 +197,6 @@ def test_codex_driver_drops_interrupted_commands_and_clears_on_unavailable(tmp_p
     assert unavail.background_items == []
 
 
-def _usages(reading: CodexReading) -> list[BridgeUsage]:
-    return [event for event in reading.unsent if isinstance(event, BridgeUsage)]
-
-
 def test_codex_driver_tracks_model_effort_and_reroute(tmp_path: Path) -> None:
     driver, transport, reading = _make_driver(tmp_path)
     driver.clock = lambda: 1_700_000_000.0
@@ -262,80 +258,28 @@ def test_codex_driver_tracks_model_effort_and_reroute(tmp_path: Path) -> None:
         driver.drain()
 
 
-def test_codex_driver_reads_usage_from_the_rollout_once(
+def test_codex_driver_takes_the_model_from_the_rollout_until_the_server_names_one(
     tmp_path: Path,
 ) -> None:
-    rollout = tmp_path / "rollout-thread-1.jsonl"
-    rows = [
-        {
-            "timestamp": "2026-12-21T10:00:00Z",
-            "ordinal": 1,
-            "type": "event_msg",
-            "payload": {
-                "type": "thread_settings_applied",
-                "thread_settings": {"model": "gpt-5.6-luna", "reasoning_effort": "low"},
-            },
-        },
-        {
-            "timestamp": "2026-12-21T10:00:05Z",
-            "ordinal": 2,
-            "type": "token_usage_record",
-            "payload": {
-                "thread_id": "thread-1",
-                "turn_id": "turn-hist",
-                "response_id": "resp-hist-1",
-                "usage": {
-                    "input_tokens": 1000,
-                    "cached_input_tokens": 600,
-                    "cache_write_input_tokens": 0,
-                    "output_tokens": 90,
-                    "reasoning_output_tokens": 15,
-                },
-            },
-        },
-        {
-            "timestamp": "2026-12-21T10:00:06Z",
-            "ordinal": 3,
-            "type": "token_usage_record",
-            "payload": {
-                "thread_id": "thread-1",
-                "turn_id": "turn-second",
-                "response_id": "resp-hist-2",
-                "usage": {
-                    "input_tokens": 200,
-                    "cached_input_tokens": 0,
-                    "output_tokens": 20,
-                    "reasoning_output_tokens": 0,
-                },
-            },
-        },
-    ]
-    _ = rollout.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
+    def applied(model: str, effort: str) -> str:
+        settings = {"model": model, "reasoning_effort": effort}
+        payload = {"type": "thread_settings_applied", "thread_settings": settings}
+        return json.dumps({"type": "event_msg", "payload": payload}) + "\n"
 
-    reading = CodexReading("thread-1")
-    transport = _FakeTransport()
-    session = DesktopSession("thread-1", cast(DaemonAppServer, transport), asyncio.Event())
-    session.rollout_path = str(rollout)
-    driver = CodexDriver(session, reading, clock=lambda: 1_700_000_010.0)
+    rollout = tmp_path / "rollout-thread-1.jsonl"
+    _ = rollout.write_text(applied("gpt-5.6-nova", "high") + applied("gpt-5.6-luna", "low"))
+    driver, _transport, reading = _make_driver(tmp_path)
+    driver.session.rollout_path = str(rollout)
     driver.status = "idle"
     driver.publish_status()
-    driver.publish_status()
-
-    usages = _usages(reading)
-    assert [u.call_id for u in usages] == [
-        "codex:thread-1:resp-hist-1",
-        "codex:thread-1:resp-hist-2",
-    ]
-    assert (usages[0].model, usages[0].input_tokens, usages[0].cache_read_tokens) == (
-        "gpt-5.6-luna",
-        1000,
-        600,
-    )
-    assert reading.usage_offset == rollout.stat().st_size
     assert (_statuses(reading)[-1].model, _statuses(reading)[-1].reasoning_effort) == (
         "gpt-5.6-luna",
         "low",
     )
+
+    driver.model = "gpt-5.6-sol"
+    driver.publish_status()
+    assert _statuses(reading)[-1].model == "gpt-5.6-sol"
 
 
 def test_codex_driver_tracks_subagent_threads_and_clears_on_activity_or_unavailable(

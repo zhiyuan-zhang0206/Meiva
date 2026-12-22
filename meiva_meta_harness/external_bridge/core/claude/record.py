@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -18,7 +17,6 @@ from base.api_contracts.external_bridge.wire import (
     BridgeBackgroundItem,
     BridgePayload,
     BridgeProjection,
-    BridgeUsage,
 )
 from base.api_contracts.harness.arp.events import HarnessCause
 from base.api_contracts.harness.values import TimelineItem
@@ -50,7 +48,6 @@ from base.lm.harness.session.transcript.record_file import (
     RecordFile,
     RecordReadBudgetError,
 )
-from base.lm.pricing.cache_writes import cache_write_tokens, default_write_ttl
 
 from ..inline_media import ALLOWED_IMAGE_MIMES, pack_inline_refs
 from .input_hold import ClaudeInputHoldBuffer, ClaudeReadyDraft, row_wire_id
@@ -61,7 +58,6 @@ _log = logging.getLogger(__name__)
 BRIDGE_SENDER = "Meiva"
 _ANCHOR_BYTES = 4096
 _MAX_PAYLOAD_BYTES = 128 * 1024
-_MAX_SEEN_USAGE_IDS = 4096
 _MAX_CALL_TIMESTAMPS = 4096
 _SYNTHETIC_MODEL = "<synthetic>"
 
@@ -85,29 +81,12 @@ def _anchor(path: Path, offset: int) -> str:
         return sha256(stream.read(size)).hexdigest()
 
 
-def _nonneg_int_or_zero(value: object) -> int:
-    return value if type(value) is int and value >= 0 else 0
-
-
-def _opt_nonneg_int(value: object) -> int | None:
-    return value if type(value) is int and value >= 0 else None
-
-
 def _nonempty_str(value: object) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
 def _iso_utc(stamp: datetime | None) -> str | None:
     return stamp.astimezone(UTC).isoformat() if stamp is not None else None
-
-
-def _usage_occurred_at(raw_ts: object, fallback_ts: float) -> str:
-    parsed = stamp_of(raw_ts)
-    if parsed is not None:
-        return parsed.astimezone(UTC).isoformat()
-    if math.isfinite(fallback_ts) and fallback_ts > 0:
-        return datetime.fromtimestamp(fallback_ts, tz=UTC).isoformat()
-    return datetime.fromtimestamp(0, tz=UTC).isoformat()
 
 
 def _row_epoch(value: object, fallback: float) -> float:
@@ -216,27 +195,6 @@ def _remember_bounded[K, V](mapping: dict[K, V], key: K, value: V, limit: int) -
         del mapping[next(iter(mapping))]
 
 
-def _cache_write_breakdown(usage: Mapping[str, object]) -> tuple[int, int, int]:
-    total = _nonneg_int_or_zero(usage.get("cache_creation_input_tokens"))
-    details = usage.get("cache_creation")
-    if is_object_dict(details):
-        merged: dict[str, object] = dict(details)
-        if total and "cache_creation" not in merged:
-            merged["cache_creation"] = total
-        try:
-            return cache_write_tokens(merged, default_ttl=default_write_ttl("anthropic"))
-        except (TypeError, ValueError):
-            _log.debug("Claude cache_creation breakdown disagreed with total; using aggregate")
-    return total, 0, 0
-
-
-def _thinking_tokens(usage: Mapping[str, object]) -> int:
-    details = usage.get("output_tokens_details")
-    if is_object_dict(details):
-        return _nonneg_int_or_zero(details.get("thinking_tokens"))
-    return 0
-
-
 def _reasoning_timing(draft: TimelineDraft) -> tuple[str | None, str | None]:
     draft_stamp = stamp_of(draft.at)
     if draft.reasoning_ms is None or draft.reasoning_ms < 0 or draft_stamp is None:
@@ -276,7 +234,6 @@ class ClaudeRecord:
     liveness: ClaudeLivenessTracker = field(default_factory=ClaudeLivenessTracker, init=False)
     _held_inputs: ClaudeInputHoldBuffer = field(default_factory=ClaudeInputHoldBuffer, init=False)
     _call_started_at: dict[str, str] = field(default_factory=dict, init=False)
-    _seen_usage_ids: dict[str, None] = field(default_factory=dict, init=False)
     _observed_wire_ids: set[str] = field(default_factory=set, init=False)
     _last_row_ts: float = field(default=0.0, init=False)
     last_model: str | None = field(default=None, init=False)
@@ -301,7 +258,6 @@ class ClaudeRecord:
         self.liveness.clear()
         self._held_inputs.clear()
         self._call_started_at.clear()
-        self._seen_usage_ids.clear()
         self._observed_wire_ids.clear()
         self._last_row_ts = 0.0
         self.last_model = None
@@ -355,48 +311,12 @@ class ClaudeRecord:
         if tool_use_id is not None and timestamp is not None:
             _remember_bounded(self._call_started_at, tool_use_id, timestamp, _MAX_CALL_TIMESTAMPS)
 
-    def _build_usage_event(
-        self,
-        raw: Mapping[str, object],
-        message: Mapping[str, object],
-        model: str | None,
-    ) -> BridgeUsage | None:
-        message_id = _nonempty_str(message.get("id"))
-        usage = message.get("usage")
-        if message_id is None or not is_object_dict(usage) or message_id in self._seen_usage_ids:
-            return None
-        if (
-            type(usage.get("input_tokens")) is not int
-            or type(usage.get("output_tokens")) is not int
-        ):
-            return None
-        _remember_bounded(self._seen_usage_ids, message_id, None, _MAX_SEEN_USAGE_IDS)
-        cache_read = _opt_nonneg_int(usage.get("cache_read_input_tokens"))
-        cache_write_total = _nonneg_int_or_zero(usage.get("cache_creation_input_tokens"))
-        cw_5m, cw_1h, _ = _cache_write_breakdown(usage)
-        fallback = self.clock() if self.clock is not None else self._last_row_ts
-        return BridgeUsage(
-            call_id=f"claude:{self.session_id}:{message_id}",
-            occurred_at=_usage_occurred_at(raw.get("timestamp"), self._last_row_ts or fallback),
-            model=model or self.last_model,
-            input_tokens=_nonneg_int_or_zero(usage.get("input_tokens"))
-            + (cache_read or 0)
-            + cache_write_total,
-            output_tokens=_nonneg_int_or_zero(usage.get("output_tokens")),
-            cache_read_tokens=cache_read,
-            cache_write_5m=cw_5m,
-            cache_write_1h=cw_1h,
-            reasoning_tokens=_thinking_tokens(usage),
-            has_tokens=True,
-        )
-
-    def _observe_assistant_meta_and_usage(self, row: FileRow) -> BridgeUsage | None:
-        raw = row.row
+    def _observe_model(self, raw: Mapping[str, object]) -> None:
         if raw.get("type") != "assistant" or raw.get("isApiErrorMessage") is True:
-            return None
+            return
         message = raw.get("message")
         if not is_object_dict(message) or message.get("model") == _SYNTHETIC_MODEL:
-            return None
+            return
         model = _nonempty_str(message.get("model")) or _nonempty_str(raw.get("requestedModel"))
         if model is not None:
             self.last_model = model
@@ -407,7 +327,6 @@ class ClaudeRecord:
             self.last_effort = validate_claude_effort(
                 raw_effort if isinstance(raw_effort, str) else None
             )
-        return self._build_usage_event(raw, message, model)
 
     def _work_timing(self, draft: TimelineDraft) -> tuple[str | None, str | None]:
         if draft.kind is DraftKind.REASONING:
@@ -463,23 +382,19 @@ class ClaudeRecord:
     def _process_block(self, block: Block, *, release_held: bool) -> list[BridgePayload]:
         fallback = self.clock() if self.clock is not None else self._last_row_ts
         entries: list[AnyEntry] = []
-        payloads: list[BridgePayload] = []
         for row in block.rows:
             raw = row.row
             self._last_row_ts = max(self._last_row_ts, _row_epoch(raw.get("timestamp"), fallback))
             self._observe_cwd_and_wire(raw, row)
             self._observe_call_started(raw)
             self.liveness.observe_row(raw, ts=self._last_row_ts or None)
-            usage = self._observe_assistant_meta_and_usage(row)
-            if usage is not None:
-                payloads.append(usage)
+            self._observe_model(raw)
             self.parse_state, row_entries = parse_row(self.parse_state, raw, line=row.offset)
             self.turn_open = _turn_open(was=self.turn_open, raw=raw, entries=row_entries)
             entries.extend(_as_input(raw, row_entries))
         projection = self.projector.feed(entries, release_held=release_held)
         ready_items = self._held_inputs.consume_block(block, projection)
-        payloads.extend(self._render_item(ready) for ready in ready_items)
-        return payloads
+        return [self._render_item(ready) for ready in ready_items]
 
     def read(self) -> list[BridgePayload]:
         """The next block of complete rows. A replaced transcript is read again from the start."""

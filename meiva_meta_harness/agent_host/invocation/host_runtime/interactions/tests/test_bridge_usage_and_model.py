@@ -1,7 +1,8 @@
-"""Tests for Bridge usage ledger ingestion and model/effort observation callbacks."""
+"""What Bridge events change besides the timeline: the usage ledger and the Agent's model."""
 
+import json
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
@@ -14,8 +15,9 @@ from base.api_contracts.external_bridge.wire import (
     BridgeBinding,
     BridgePayload,
     BridgeStatus,
-    BridgeUsage,
 )
+from base.lm.harness.antigravity.transcript import app_record_root, record_paths
+from base.lm.pricing.archive import load_price_book
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
     record_local,
 )
@@ -26,6 +28,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_d
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.usage_ledger import (
     HostUsageLedgerService,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
 from meiva_meta_harness.browser_http.bridge.router import create_bridge_router
 from meiva_meta_harness.browser_http.external_mcp import EventHub
@@ -37,6 +40,7 @@ _SCOPE = BridgeBinding(
     provider="antigravity",
     native_session_id="fixture-cascade",
 )
+_NOW = datetime(2026, 12, 21, 18, 10, tzinfo=UTC)
 _AUTH = {"Authorization": "Bearer machine-token"}
 
 
@@ -72,7 +76,7 @@ def _fixture(
     writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, _NoWake())
     writes.activate(AGENT)
     record_local(node.host_db, node.local_node, AGENT)
-    hub = EventHub(clock=lambda: datetime(2026, 12, 20, tzinfo=UTC))
+    hub = EventHub(clock=lambda: _NOW)
     app = FastAPI()
     app.include_router(
         create_bridge_router(
@@ -81,6 +85,8 @@ def _fixture(
                 _authenticate,
                 _authorize,
                 lambda: [_SCOPE],
+                RecordedCallBooks(writes, load_price_book(), booked_from=_NOW - timedelta(days=1)),
+                lambda: _NOW,
                 on_model_observed=on_model_observed,
             ),
             hub,
@@ -94,69 +100,71 @@ def _fixture(
     )
 
 
-async def _post(client: httpx.AsyncClient, body: Mapping[str, object]) -> httpx.Response:
-    return await client.post(BRIDGE_EVENTS, json={**_SCOPE.model_dump(mode="json"), **body})
+async def _post(
+    client: httpx.AsyncClient, body: Mapping[str, object], home: Path = Path("/fixture-home")
+) -> httpx.Response:
+    return await client.post(
+        BRIDGE_EVENTS, json={**_SCOPE.model_dump(mode="json"), "record_home": str(home), **body}
+    )
 
 
-async def _events(client: httpx.AsyncClient, *events: BridgePayload) -> httpx.Response:
-    return await _post(client, {"events": [e.model_dump(mode="json") for e in events]})
+async def _events(
+    client: httpx.AsyncClient, *events: BridgePayload, home: Path = Path("/fixture-home")
+) -> httpx.Response:
+    return await _post(client, {"events": [e.model_dump(mode="json") for e in events]}, home)
 
 
-async def test_bridge_usage_ingests_idempotently_and_queries_activity(tmp_path: Path) -> None:
+def _call(tokens_out: int, model: str) -> str:
+    row = {
+        "type": "PLANNER_RESPONSE",
+        "status": "DONE",
+        "created_at": (_NOW - timedelta(minutes=5)).isoformat(),
+        "model": model,
+        "input_tokens": 1000,
+        "cache_read_tokens": 500,
+        "output_tokens": tokens_out,
+        "thinking_tokens": 45,
+    }
+    return json.dumps(row) + "\n"
+
+
+async def test_events_book_the_calls_of_the_session_and_its_sub_agents(tmp_path: Path) -> None:
     client, writes = _fixture(tmp_path)
-    usage_1 = BridgeUsage(
-        call_id="agy:fixture-cascade:0",
-        occurred_at="2026-12-21T18:00:00+00:00",
-        model="gemini-4-neon-high",
-        input_tokens=1500,
-        output_tokens=120,
-        cache_read_tokens=500,
-        reasoning_tokens=45,
+    home, child = tmp_path / "home", "fixture-child"
+    main, sub = (
+        record_paths(app_record_root(home), name)[0] for name in (_SCOPE.native_session_id, child)
     )
-    usage_dup = usage_1.model_copy(update={"input_tokens": 9999})
-    usage_2 = BridgeUsage(
-        call_id="agy:fixture-cascade:512",
-        occurred_at="2026-12-21T18:05:00+00:00",
-        model="gemini-4-neon-low",
-        input_tokens=800,
-        output_tokens=40,
-        cache_read_tokens=0,
-        reasoning_tokens=0,
-    )
+    descriptor = main.parent.parent / "subagents" / f"{child}.json"
+    for path in (main, sub, descriptor):
+        path.parent.mkdir(parents=True, exist_ok=True)
+    first = _call(120, "gemini-4-neon-high")
+    _ = main.write_text(first, encoding="utf-8")
     async with client:
-        assert (await _events(client, usage_1, usage_2)).status_code == 204
-        assert (await _events(client, usage_dup)).status_code == 204
-        bad_ts = {
-            **usage_1.model_dump(mode="json"),
-            "call_id": "agy:fixture-cascade:999",
-            "occurred_at": "2026-12-21T18:05:00",
-        }
-        assert (
-            await _post(
-                client,
-                {"events": [bad_ts]},
-            )
-        ).status_code == 400
+        assert (await _events(client, BridgeStatus(status="running"), home=home)).status_code == 204
+        _ = descriptor.write_text(json.dumps({"conversationId": child}), encoding="utf-8")
+        _ = sub.write_text(_call(40, "gemini-4-neon-low"), encoding="utf-8")
+        with main.open("a", encoding="utf-8") as record:
+            _ = record.write(_call(7, "gemini-4-neon-high"))
+        for _attempt in range(2):
+            reply = await _events(client, BridgeStatus(status="idle"), home=home)
+            assert reply.status_code == 204
+        # A record that is not there takes nothing away and stops no event.
+        assert (await _events(client, BridgeStatus(status="idle"))).status_code == 204
+        relative = await _events(client, BridgeStatus(status="idle"), home=Path("home"))
+        assert relative.status_code == 400
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         rows = conn.execute(
             "SELECT call_id, billing_mode, model, tokens_in, tokens_out, cache_read, "
             "tokens_reasoning FROM host_llm_usage_ledger ORDER BY call_id"
         ).fetchall()
-        assert rows == [
-            ("agy:fixture-cascade:0", "subscription", "gemini-4-neon", 1500, 120, 500, 45),
-            ("agy:fixture-cascade:512", "subscription", "gemini-4-neon", 800, 40, 0, 0),
-        ]
-    ledger = HostUsageLedgerService(
-        writes, now=lambda: datetime(2026, 12, 21, 18, 10, tzinfo=UTC), lookup_alias=lambda _a: 18
-    )
+    assert rows == [
+        ("agy:fixture-cascade:0", "subscription", "gemini-4-neon", 1500, 120, 500, 45),
+        (f"agy:fixture-cascade:{len(first)}", "subscription", "gemini-4-neon", 1500, 7, 500, 45),
+        (f"agy:{child}:0", "subscription", "gemini-4-neon", 1500, 40, 500, 45),
+    ]
+    ledger = HostUsageLedgerService(writes, now=lambda: _NOW, lookup_alias=lambda _a: 18)
     stats = ledger.query_activity(AGENT, hours=None)
-    assert stats.agent_id == 18
-    assert stats.cost.llm_calls == 2
-    assert stats.cost.tokens_in == 2300
-    assert stats.cost.tokens_out == 160
-    assert stats.cost.tokens_cached == 500
-    assert stats.cost.tokens_reasoning == 45
-    assert stats.cost.cost_usd_api == 0.0
+    assert (stats.agent_id, stats.cost.llm_calls, stats.cost.tokens_out) == (18, 3, 167)
 
 
 async def test_bridge_status_model_updates_callback_and_validates_effort(tmp_path: Path) -> None:

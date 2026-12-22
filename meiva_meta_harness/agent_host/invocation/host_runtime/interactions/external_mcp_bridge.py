@@ -40,6 +40,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.turn_calls
     TurnCancelPort,
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules import HostScheduleEngine
+from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 from meiva_meta_harness.browser_http.external_mcp import (
     AuthConfig,
     EventHub,
@@ -353,9 +354,12 @@ def build_external_mcp_router(
             authenticate,
             authorize,
             bridge_identity.active_bindings,
+            RecordedCallBooks(
+                writes, load_price_book() if bridge_prices is None else bridge_prices
+            ),
+            clock,
             sender_lookup=bridge._sender,
             notify=bridge._notify_snapshot,
-            prices=load_price_book() if bridge_prices is None else bridge_prices,
             on_model_observed=on_bridge_model,
         )
         router.include_router(

@@ -231,7 +231,9 @@ async def test_a_busy_session_with_a_stopped_main_loop_reports_its_live_backgrou
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
         sender = ClaudeSender(
             BridgeClient(
-                BridgeHost("https://bridge.example.test/bridge/v1", lambda: "tok", http), binding
+                BridgeHost("https://bridge.example.test/bridge/v1", lambda: "tok", http),
+                binding,
+                Path("/fixture-home"),
             ),
             tmp_path / "uploads",
             claude_home,

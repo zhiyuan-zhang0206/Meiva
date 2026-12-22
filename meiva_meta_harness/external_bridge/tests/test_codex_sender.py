@@ -329,7 +329,11 @@ _HELLO = BridgeInboxItem(
 def _sender(
     http: httpx.AsyncClient, directory: Path, servers: Callable[[], tuple[CodexServer, ...]]
 ) -> CodexSender:
-    bridge = BridgeClient(BridgeHost("https://host.test/bridge/v1", lambda: "t", http), _BINDING)
+    bridge = BridgeClient(
+        BridgeHost("https://host.test/bridge/v1", lambda: "t", http),
+        _BINDING,
+        Path("/fixture-home"),
+    )
     return CodexSender(bridge, directory / "uploads", CodexReading(THREAD), servers, _session)
 
 

@@ -1,4 +1,4 @@
-"""Read Codex history, live frames, usage, model settings and liveness for the Host."""
+"""Read Codex history, live frames, model settings and liveness for the Host."""
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -23,7 +23,7 @@ from base.lm.harness.session import describe
 
 from .codex_projection import project_frame, project_turn
 from .codex_reading import CodexReading
-from .codex_rollout_usage import CodexRolloutUsage
+from .codex_rollout_settings import CodexRolloutSettings
 
 _COUNTED_COMMAND_SOURCES = frozenset({"agent", "unifiedExecStartup"})
 _COMMAND_LABEL_LIMIT = 100
@@ -44,7 +44,7 @@ class CodexDriver:
         default_factory=dict, init=False
     )
     _subagents: SubagentThreads = field(default_factory=SubagentThreads, init=False)
-    _rollout_usage: CodexRolloutUsage | None = field(default=None, init=False)
+    _rollout: CodexRolloutSettings | None = field(default=None, init=False)
     _last_background: tuple[BridgeBackgroundItem, ...] | None = field(default=None, init=False)
     _last_model: tuple[str | None, str | None] | None = field(default=None, init=False)
 
@@ -66,31 +66,17 @@ class CodexDriver:
             self.reasoning_effort = self.session.reasoning_effort
         elif self.session.reasoning_effort is not None:
             self.reasoning_effort = self.session.reasoning_effort
-        _ = self._ensure_rollout_reader()
 
-    def _ensure_rollout_reader(self) -> CodexRolloutUsage | None:
-        raw_path = self.session.rollout_path
-        if not raw_path:
-            return None
-        path = Path(raw_path)
-        if not path.is_absolute():
-            return None
-        if self._rollout_usage is None or self._rollout_usage.path != path:
-            self._rollout_usage = CodexRolloutUsage(path, self.session.thread_id, clock=self.clock)
-        return self._rollout_usage
-
-    def sync_rollout_usage(self) -> None:
-        reader = self._ensure_rollout_reader()
-        if reader is None:
+    def _sync_rollout_settings(self) -> None:
+        """Take the model from the rollout while the App Server has not named one."""
+        path = Path(self.session.rollout_path or "")
+        if self.model is not None or not path.is_absolute():
             return
-        result = reader.read_new(self.reading.usage_offset, default_model=self.model)
-        if result is None:
-            return
-        self.reading.usage_offset, usages = result
-        if self.model is None and reader.last_model is not None:
-            self.model = reader.last_model
-            self.reasoning_effort = reader.last_effort
-        self.reading.unsent.extend(usages)
+        if self._rollout is None or self._rollout.path != path:
+            self._rollout = CodexRolloutSettings(path)
+        self._rollout.refresh()
+        if self._rollout.model is not None:
+            self.model, self.reasoning_effort = self._rollout.model, self._rollout.effort
 
     def _background_items(self) -> tuple[BridgeBackgroundItem, ...]:
         if self.status == "unavailable":
@@ -196,7 +182,7 @@ class CodexDriver:
 
     def publish_status(self) -> None:
         if self.status != "unavailable":
-            self.sync_rollout_usage()
+            self._sync_rollout_settings()
         else:
             self._open_commands.clear()
             self._subagents = SubagentThreads()
@@ -230,7 +216,7 @@ class CodexDriver:
     async def _catch_up(self, status: ThreadStatus) -> None:
         self._sync_session_metadata()
         await self.read_tail()
-        self.sync_rollout_usage()
+        self._sync_rollout_settings()
         # A closed thread runs nothing, even when its last turn never recorded an end.
         running = status == "active" or (status == "idle" and self.active_turn is not None)
         self.set_status(busy=running)

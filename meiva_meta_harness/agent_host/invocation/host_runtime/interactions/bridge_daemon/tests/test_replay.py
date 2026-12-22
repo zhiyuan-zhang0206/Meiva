@@ -14,7 +14,6 @@ from base.api_contracts.external_bridge.wire import (
     BridgePayload,
     BridgeProjection,
     BridgeStatus,
-    BridgeUsage,
 )
 from base.api_contracts.harness.arp.events import TurnCompleted, TurnOrigin, TurnStarted, Usage
 from base.api_contracts.harness.values import TimelineItem
@@ -41,7 +40,6 @@ _TABLES = (
     "timeline_meta",
     "host_projected_turns",
     "host_open_turn",
-    "host_llm_usage_ledger",
     "host_bridge_status",
     "host_client_inbox_ack",
 )
@@ -99,13 +97,6 @@ _COMPLETED = BridgeArp(
         permission_denials=(),
     )
 )
-_USAGE = BridgeUsage(
-    call_id="codex:thread-1:r1",
-    occurred_at="2026-12-21T10:00:00+00:00",
-    model="gpt-5",
-    input_tokens=10,
-    output_tokens=2,
-)
 _STATUS = BridgeStatus(
     status="running",
     background_items=[BridgeBackgroundItem(kind="command", description="server", item_id="c1")],
@@ -119,7 +110,6 @@ _STATUS = BridgeStatus(
         pytest.param(
             [_item("call", "tool_call", started_at="2026-12-21T10:00:00+00:00")], id="timed-item"
         ),
-        pytest.param([_USAGE], id="usage"),
         pytest.param([_STATUS], id="running-status"),
         pytest.param([_STARTED], id="turn-start"),
         pytest.param([_STARTED, _item("reply", "assistant_message"), _COMPLETED], id="turn"),

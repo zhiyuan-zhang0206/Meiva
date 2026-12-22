@@ -238,7 +238,9 @@ async def test_claude_sender_holds_inbox_without_a_socket_and_resumes_a_closed_s
     owner_alive = True
     async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http:
         bridge = BridgeClient(
-            BridgeHost("https://bridge.example.test/bridge/v1", lambda: "tok", http), _BINDING
+            BridgeHost("https://bridge.example.test/bridge/v1", lambda: "tok", http),
+            _BINDING,
+            Path("/fixture-home"),
         )
         sender = ClaudeSender(
             bridge,
@@ -341,7 +343,9 @@ async def _open_session(tmp_path: Path) -> AsyncGenerator[_OpenSession]:
     async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http:
         sender = ClaudeSender(
             BridgeClient(
-                BridgeHost("https://bridge.example.test/bridge/v1", lambda: "tok", http), _BINDING
+                BridgeHost("https://bridge.example.test/bridge/v1", lambda: "tok", http),
+                _BINDING,
+                Path("/fixture-home"),
             ),
             tmp_path / "uploads",
             home,
@@ -466,7 +470,9 @@ async def test_a_restarted_bridge_reads_the_whole_transcript_before_it_sends_any
     async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http:
         sender = ClaudeSender(
             BridgeClient(
-                BridgeHost("https://bridge.example.test/bridge/v1", lambda: "tok", http), _BINDING
+                BridgeHost("https://bridge.example.test/bridge/v1", lambda: "tok", http),
+                _BINDING,
+                Path("/fixture-home"),
             ),
             tmp_path / "uploads",
             claude_home,

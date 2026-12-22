@@ -3,7 +3,8 @@
 import asyncio
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from datetime import datetime
 from sqlite3 import Connection
 from uuid import UUID
 
@@ -19,9 +20,9 @@ from base.api_contracts.external_bridge.wire import (
     BridgePage,
     BridgePull,
 )
-from base.lm.pricing import PriceBook
-from base.lm.pricing.archive import load_price_book
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, SenderLookup
+from meiva_meta_harness.agent_host.invocation.provider.recorded_calls import RecordHome
+from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 
@@ -43,9 +44,10 @@ class HostBridgeProtocol:
     authenticate: Callable[[str], None]
     authorize: Callable[[BridgeBinding], None]
     bindings: Callable[[], list[BridgeBinding]]
+    books: RecordedCallBooks
+    clock: Callable[[], datetime]
     sender_lookup: SenderLookup | None = None
     notify: Callable[[UUID], None] | None = None
-    prices: PriceBook = field(default_factory=load_price_book)
     on_model_observed: Callable[[UUID, str | None, str | None], bool] | None = None
 
     async def read_bindings(self, token: str) -> BridgeBindings:
@@ -98,7 +100,7 @@ class HostBridgeProtocol:
     async def events(self, body: BridgeEvents, token: str) -> None:
         def write() -> None:
             with self._transaction(body, token, write=True) as conn:
-                apply_events(conn, body, body.events, prices=self.prices)
+                apply_events(conn, body, body.events)
 
         await asyncio.to_thread(write)
         observed_model = latest_applied_model(body.events)
@@ -106,8 +108,19 @@ class HostBridgeProtocol:
             _ = await asyncio.to_thread(
                 self.on_model_observed, body.agent_uuid, observed_model[0], observed_model[1]
             )
+        await self._book_calls(body)
         if self.notify is not None:
             self.notify(body.agent_uuid)
+
+    async def _book_calls(self, body: BridgeEvents) -> None:
+        match body.provider:
+            case "claude_code" | "codex" | "antigravity" as harness:
+                home = RecordHome(harness, body.record_home)
+            case _:
+                return
+        await self.books.book(
+            body.agent_uuid, home, [body.native_session_id], fallback_model=None, now=self.clock()
+        )
 
     async def hint(self, binding: BridgeBinding, token: str) -> BridgeHint:
         def read() -> BridgeHint:

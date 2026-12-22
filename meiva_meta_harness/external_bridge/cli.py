@@ -18,7 +18,8 @@ from meiva_meta_harness.external_bridge.antigravity_cli import AntigravityEndpoi
 from meiva_meta_harness.external_bridge.claude_cli import ClaudeEndpoint, run_claude
 from meiva_meta_harness.external_bridge.codex_cli import CodexEndpoint, run_codex
 from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
-from meiva_meta_harness.external_bridge.core.codex_socket import codex_servers
+from meiva_meta_harness.external_bridge.core.claude.sessions import claude_home_dir
+from meiva_meta_harness.external_bridge.core.codex_socket import codex_home_dir, codex_servers
 from meiva_meta_harness.external_bridge.core.follow import follow_bindings
 
 
@@ -64,10 +65,23 @@ def make_token_provider(token_file: Path) -> Callable[[], str]:
     return read
 
 
+def record_home(provider: str, ctx: BridgeCliContext) -> Path:
+    """Where the provider's CLI keeps its session records on this machine."""
+    match Harness(provider):
+        case Harness.CLAUDE_CODE:
+            return claude_home_dir(ctx.home_dir, ctx.environ).absolute()
+        case Harness.CODEX:
+            return codex_home_dir(ctx.home_dir, ctx.environ)
+        case Harness.ANTIGRAVITY:
+            return ctx.home_dir
+        case _:
+            raise ValueError(f"The Bridge has no {provider} sessions")
+
+
 async def _serve_session(
     host: BridgeHost, state_dir: Path, ctx: BridgeCliContext, binding: BridgeBinding
 ) -> None:
-    bridge = BridgeClient(host, binding)
+    bridge = BridgeClient(host, binding, record_home(binding.provider, ctx))
     match Harness(binding.provider):
         case Harness.CLAUDE_CODE:
             claude = ClaudeEndpoint(ctx.home_dir, ctx.environ, ctx.clock, ctx.pid)
