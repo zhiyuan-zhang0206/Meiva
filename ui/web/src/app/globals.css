@@ -484,14 +484,6 @@
    whitespace.
    meiva:link ui/web/src/docs/frontend-components/timeline-view/bounded-window.md */
 /* meiva:note
-   An open composer dock rises over the timeline's bottom edge, where the arrow floats: while the
-   dock is open the arrow steps aside instead of covering its content.
-   meiva:link ui/web/src/docs/frontend-state/shared-context/questions.md */
-[data-testid="timeline-surface"]:has([data-composer-dock="open"]) [data-scroll-to-bottom] {
-  display: none;
-}
-
-/* meiva:note
    The log's bottom padding is the constant 1.5rem breathing room above the resting composer's rule.
    Grown overlays (multi-line composer, pending strip) add scrollable slack outside the log instead
    of extending this padding, so growing overlays cover rows without pushing them upward.

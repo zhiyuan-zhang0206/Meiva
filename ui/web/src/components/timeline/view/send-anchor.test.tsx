@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeBrowser } from "@/lib/browser/testing";
@@ -302,5 +304,54 @@ describe("the composer dock over the timeline's bottom edge", () => {
     model.grow("3.0", 500);
     expect(model.top()).toBe(model.naturalEnd());
     view.unmount();
+  });
+});
+
+// meiva:note
+// An expanded dock tab (Questions, Steps, Running, Schedules, Pending) leaves the arrow visible and
+// clickable above the dock's top edge. The app stylesheet is applied so a
+// rule that hides or disables the arrow under an open dock fails here.
+// meiva:link ui/web/src/docs/frontend-state/shared-context/questions.md
+describe("the down arrow above an expanded composer dock", () => {
+  const OPEN_DOCK = 260;
+  const appStylesheet = () => {
+    const style = document.createElement("style");
+    style.textContent = readFileSync(join(__dirname, "../../../app/globals.css"), "utf8");
+    document.head.appendChild(style);
+    return style;
+  };
+  const surface = (overlay: number) => (
+    <div data-testid="timeline-surface">
+      <TimelineView items={[earlier, sent]} bottomOverlayHeight={overlay} />
+      <div data-testid="composer-dock-slot">
+        <div data-testid="composer-dock" data-composer-dock="open" />
+      </div>
+    </div>
+  );
+
+  it("stays visible 1rem above the open dock and lands the last row clear of it", () => {
+    const style = appStylesheet();
+    const model = layout();
+    const view = render(surface(0));
+    model.scrollTo(120);
+    view.rerender(surface(OPEN_DOCK));
+
+    const downArrow = arrow()!;
+    expect(downArrow).not.toBeNull();
+    const computed = getComputedStyle(downArrow);
+    expect(computed.display).not.toBe("none");
+    expect(computed.visibility).not.toBe("hidden");
+    expect(computed.pointerEvents).not.toBe("none");
+    expect(downArrow.style.bottom).toBe("calc(1rem + var(--timeline-footer-h, 0px))");
+    expect(downArrow.parentElement!.style.getPropertyValue("--timeline-footer-h")).toBe(`${OPEN_DOCK}px`);
+
+    act(() => { screen.getByRole("button", { name: "Scroll down" }).click(); });
+    expect(model.smoothTarget()).toBe(model.max());
+    model.finishSmooth();
+    expect(model.top()).toBe(model.max());
+    expect(lastRowBottom(model, "2.0", 100)).toBeLessThanOrEqual(VIEWPORT - OPEN_DOCK);
+    expect(arrow()).toBeNull();
+    view.unmount();
+    style.remove();
   });
 });
