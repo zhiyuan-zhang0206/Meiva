@@ -94,7 +94,7 @@ class TurnRecord:
     parts: tuple[str, ...] = ()
     finals: tuple[str, ...] = ()
     denials: tuple[str, ...] = ()
-    final_reply_blocks: frozenset[str] = frozenset()
+    reply_blocks: frozenset[str] = frozenset()
 
     # meiva:note
     # A token report of nothing says nothing: `thread/tokenUsage/updated` also arrives for a turn
@@ -116,15 +116,10 @@ class TurnRecord:
         block = as_text(payload.get("id"))
         if not block or payload.get("type") != "agentMessage":
             return self
-        begins_direct_answer = (
-            kind is NotificationKind.ITEM_STARTED
-            and payload.get("phase") == "final_answer"
-            and payload.get("delivery", "") is None
-        )
-        blocks = self.final_reply_blocks
-        return replace(
-            self, final_reply_blocks=blocks | {block} if begins_direct_answer else blocks - {block}
-        )
+        # Commentary too: a message the Agent marks as shown is shown when it is said.
+        begins_reply = kind is NotificationKind.ITEM_STARTED and payload.get("delivery", "") is None
+        blocks = self.reply_blocks
+        return replace(self, reply_blocks=blocks | {block} if begins_reply else blocks - {block})
 
     def with_denial(self, denial: str) -> TurnRecord:
         return replace(self, denials=(*self.denials, denial))

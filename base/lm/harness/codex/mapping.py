@@ -41,9 +41,7 @@ def _as_int(value: object) -> int | None:
 # meiva:link base/lm/harness/codex/docs/codex.md
 
 
-def text_delta(
-    params: RequestParams, turn_id: str, *, final_reply: bool = False
-) -> list[TextDelta]:
+def text_delta(params: RequestParams, turn_id: str, *, reply: bool = False) -> list[TextDelta]:
     delta = _as_text(params.get("delta"))
     if not delta:
         return []
@@ -52,7 +50,7 @@ def text_delta(
             turn_id=turn_id,
             text=delta,
             block=_as_text(params.get("itemId")),
-            reply_evidence="codex_final_answer" if final_reply else None,
+            reply_evidence="codex_reply" if reply else None,
         )
     ]
 

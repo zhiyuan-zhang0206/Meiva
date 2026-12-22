@@ -498,3 +498,34 @@ def test_recent_conversation_is_the_delivered_dialogue_newest_first() -> None:
     assert [item.payload for item in store.recent_conversation(conn, limit=2)] == ["this", "reply"]
     _ = conn.execute("COMMIT")
     conn.close()
+
+
+def test_move_before_shifts_the_rows_in_between_and_what_was_seen() -> None:
+    conn, store = _open_v4_db(), TimelineStoreV4()
+    conn.execute("BEGIN")
+    for name in ("before", "call", "reply", "next prompt", "said", "after"):
+        _ = store.append_item(
+            conn,
+            TimelineItemWrite(
+                item_id=name,
+                kind=TimelineItemKind.TOOL_CALL,
+                status=TimelineItemStatus.COMPLETED,
+                payload=name,
+            ),
+        )
+    conn.execute("INSERT INTO publication_read_state (singleton, seen_seq) VALUES (1, 3)")
+    rows = {item.item_id: item for item in store.read_page(conn, limit=10).items}
+
+    store.move_before(conn, "said", "call")
+
+    moved = store.read_page(conn, limit=10).items
+    order = ["before", "said", "call", "reply", "next prompt", "after"]
+    assert [(item.item_id, item.seq) for item in moved] == [
+        (name, str(seq)) for seq, name in enumerate(order, 1)
+    ]
+    # An open page learns of every row that has a new place.
+    assert {item.item_id for item in moved if item.rev != rows[item.item_id].rev} == set(order[1:5])
+    assert conn.execute("SELECT seen_seq FROM publication_read_state").fetchone() == (4,)
+
+    store.move_before(conn, "said", "reply")
+    assert store.read_page(conn, limit=10).items == moved

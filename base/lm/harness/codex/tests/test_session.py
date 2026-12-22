@@ -130,7 +130,7 @@ async def test_each_message_item_streams_as_its_own_block(tmp_path: Path) -> Non
         await harness.stop()
 
 
-async def test_only_explicit_direct_final_item_marks_bound_drafts(tmp_path: Path) -> None:
+async def test_only_an_explicit_direct_message_item_marks_bound_drafts(tmp_path: Path) -> None:
     harness = await start(tmp_path)
     try:
         ticket = await send(harness, "explain")
@@ -158,12 +158,9 @@ async def test_only_explicit_direct_final_item_marks_bound_drafts(tmp_path: Path
         harness.server.complete()
         _ = await asyncio.wait_for(ticket.outcome(), 2)
         deltas = [event for event in harness.events if isinstance(event, TextDelta)]
-        assert [event.text for event in deltas if event.reply_evidence is not None] == ["bound"]
-        assert (
-            next(event for event in deltas if event.text == "bound").reply_evidence
-            == "codex_final_answer"
-        )
-        assert all(event.reply_evidence is None for event in deltas if event.text != "bound")
+        assert [(event.text, event.reply_evidence) for event in deltas if event.reply_evidence] == [
+            (block, "codex_reply") for block in ("commentary", "null-phase", "bound")
+        ]
     finally:
         await harness.stop()
 

@@ -7,6 +7,7 @@ from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
 import pytest
@@ -17,17 +18,22 @@ from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus, Time
 from base.api_contracts.harness.arp.events import ArpEvent, TurnFaulted
 from base.api_contracts.harness.values import TimelineItem, work_item_id
 from base.clock.tests.fakes import system_clock
-from base.lm.harness import ReasoningDelta, TextBlockCompleted, TextDelta, ToolUse
+from base.lm.harness import (
+    AssistantText,
+    ReasoningDelta,
+    TextBlockCompleted,
+    TextDelta,
+    ToolUse,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
-    ProjectedTurn,
     ProjectedTurnResult,
     ProjectedTurnStatus,
-    result_turn_key,
+    TurnObservation,
 )
-from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
-    attach_projected_reply_publication,
-    write_projected_turn,
+from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
+    RecordProfile,
+    write_projection,
 )
 from meiva_meta_harness.agent_host.invocation.tests.delivery_fixture import (
     GapSession,
@@ -66,6 +72,7 @@ class _Viewer:
         self.session = _StreamSession(harness)
         self.saved: dict[str, list[TimelineItemStatus]] = {}
         self.shown: dict[str, str] = {}
+        self.held: tuple[TimelineItemV4, ...] = ()
         self.delivery = DeliveryService(
             self.writes,
             system_clock(),
@@ -86,19 +93,32 @@ class _Viewer:
         assert (item_id, rev) == (open_id, open_rev)
         self.shown[kind] += text
 
-    def _page(self) -> tuple[TimelineItemV4, ...]:
+    def page(self) -> tuple[TimelineItemV4, ...]:
         path = self.writes.node.agent_state_dir / str(AGENT) / "agent.db"
         with AGENT_DB.read(path, timeout_s=2) as conn:
             return tuple(TimelineStoreV4().read_page(conn, limit=50).items)
 
     def stored(self) -> dict[str, tuple[TimelineItemStatus, str]]:
-        return {item.kind.value: (item.status, item.payload) for item in self._page()}
+        return {item.kind.value: (item.status, item.payload) for item in self.page()}
 
     def rows(self, *kinds: str) -> list[str]:
-        return [item.payload for item in self._page() if item.kind in kinds]
+        return [item.payload for item in self.page() if item.kind in kinds]
+
+    def places(self) -> list[tuple[str, str]]:
+        return [(item.item_id, item.seq) for item in self.page()]
+
+    def pushed(self) -> list[TimelineItemV4]:
+        """The rows an open page has after its stream sent what changed since `held`."""
+        path = self.writes.node.agent_state_dir / str(AGENT) / "agent.db"
+        rows = {item.item_id: item for item in self.held}
+        with AGENT_DB.read(path, timeout_s=2) as conn:
+            after = max(int(item.rev) for item in self.held)
+            changes = TimelineStoreV4().read_changes_since(conn, after)
+        rows |= {item.item_id: item for item in changes.items}
+        return sorted(rows.values(), key=lambda item: int(item.seq))
 
     def spans(self, kind: str) -> list[tuple[str | None, str | None]]:
-        return [(item.started_at, item.ended_at) for item in self._page() if item.kind == kind]
+        return [(item.started_at, item.ended_at) for item in self.page() if item.kind == kind]
 
     async def send(self, *events: ArpEvent) -> None:
         for event in events:
@@ -203,29 +223,34 @@ def _thought(block: str, text: str) -> TimelineItem:
     return TimelineItem(item_id=work_item_id("reasoning", block), kind="reasoning", payload=text)
 
 
+def _said(block: str, text: str) -> TimelineItem:
+    kind = "assistant_message"
+    return TimelineItem(item_id=work_item_id(kind, block), kind=kind, payload=text)
+
+
 def _project(viewer: _Viewer, turn: str, *steps: TimelineItem, reply: str) -> None:
     """Write the final rows of `turn`, whose record holds `steps` and a reply in block `answer`."""
-    result = ProjectedTurnResult(
-        harness="meiva", session_id="42", provider_turn_id=turn, checkpoint_id=f"end-{turn}"
-    )
     at = _AT.isoformat()
-    projected = ProjectedTurn(
-        result_turn_key(result),
+    observation = TurnObservation(
+        ProjectedTurnResult(
+            harness="meiva", session_id="42", provider_turn_id=turn, checkpoint_id=f"end-{turn}"
+        ),
         ProjectedTurnStatus.COMPLETED,
-        result,
+        (),
         started_at=at,
         ended_at=at,
         origin="harness",
     )
     with viewer.writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        stored = write_projected_turn(conn, projected, work_steps=steps)
-        _ = attach_projected_reply_publication(
+        _ = write_projection(
             conn,
-            stored,
-            mode="naive",
-            created_at=_AT,
+            observation,
+            profile=RecordProfile("meiva", provider_home=Path(), workspace=Path()),
+            now=_AT,
+            work_steps=(*steps, _said("answer", reply)),
+            has_reply=True,
+            reply_mode="prefix" if reply.startswith("MEIVA_") else "naive",
             reply_text=reply,
-            preferred_item_id=work_item_id("assistant_message", "answer"),
         )
 
 
@@ -304,3 +329,84 @@ async def test_parallel_outputs_follow_their_calls_live_and_in_the_final_rows(
         if seen_live:
             assert all(end is not None for _, end in measured)
             assert viewer.spans("tool_call") == measured
+
+
+_SHOWN = "MEIVA_DISPLAY_TO_USER\nI will look."
+_ANSWER = "MEIVA_DISPLAY_TO_USER\nDone."
+_EVIDENCE: dict[Harness, Literal["codex_reply", "agy_foreground_record"] | None] = {
+    Harness.MEIVA: None,
+    Harness.CLAUDE_CODE: None,
+    Harness.CODEX: "codex_reply",
+    Harness.ANTIGRAVITY: "agy_foreground_record",
+}
+
+
+def _message(harness: Harness, block: str, text: str) -> list[ArpEvent]:
+    return [
+        TextDelta(_TURN, text, block, _EVIDENCE[harness]),
+        AssistantText(_TURN, text, block=block, already_streamed=True),
+    ]
+
+
+def _call(name: str) -> ToolUse:
+    return ToolUse(_TURN, name, "Bash", {"command": name})
+
+
+def _call_record(name: str) -> list[TimelineItem]:
+    return [
+        TimelineItem(item_id=work_item_id(kind, name), kind=kind, payload=name)
+        for kind in ("tool_call", "tool_call_output")
+    ]
+
+
+@pytest.mark.parametrize("harness", list(Harness))
+async def test_a_marked_message_stands_before_the_next_call_live_and_in_the_final_rows(
+    tmp_path: Path, harness: Harness
+) -> None:
+    viewer = _Viewer(tmp_path.resolve(), harness)
+    kinds = ("assistant_message", "tool_call")
+    async with viewer.turn():
+        await viewer.send(
+            *_message(harness, "said", _SHOWN),
+            *_message(harness, "note", "Unmarked."),
+            _call("ls"),
+        )
+        await wait_for(lambda: "tool_call_output" in viewer.stored(), "The call was not saved")
+        assert viewer.rows(*kinds)[0] == _SHOWN and len(viewer.rows(*kinds)) == 2
+        await viewer.send(*_message(harness, "answer", _ANSWER))
+        await wait_for(lambda: viewer.rows(*kinds)[-1] == _ANSWER, "The answer was not saved")
+        live = viewer.places()
+        _project(viewer, "said", _said("said", _SHOWN), *_call_record("ls"), reply=_ANSWER)
+        assert viewer.places() == live
+        assert viewer.rows(*kinds) == [_SHOWN, "ls", _ANSWER]
+
+
+async def test_steps_that_had_no_live_row_take_their_place_in_the_record(tmp_path: Path) -> None:
+    viewer = _Viewer(tmp_path.resolve(), Harness.CODEX)
+    kinds = ("reasoning", "assistant_message", "tool_call", "user_message")
+    async with viewer.turn():
+        await viewer.send(_call("one"), _call("two"), *_message(Harness.CODEX, "answer", _ANSWER))
+        await wait_for(lambda: _ANSWER in viewer.rows(*kinds), "The answer was not saved")
+        _ = accept(viewer.writes, "next prompt", InboxDelivery.QUEUE)
+        viewer.held = viewer.page()
+        _project(
+            viewer,
+            "late",
+            _said("said", _SHOWN),
+            *_call_record("one"),
+            _thought("thought", "hm"),
+            *_call_record("two"),
+            _thought("last", "so"),
+            reply=_ANSWER,
+        )
+        assert viewer.rows(*kinds) == [
+            "go",
+            _SHOWN,
+            "one",
+            "hm",
+            "two",
+            "so",
+            _ANSWER,
+            "next prompt",
+        ]
+        assert tuple(viewer.pushed()) == viewer.page()

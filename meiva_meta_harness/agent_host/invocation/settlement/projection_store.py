@@ -367,6 +367,28 @@ def _write_work_steps_v4(
         )
 
 
+def order_projected_rows(
+    conn: Connection, turn: ProjectedTurn, steps: Sequence[TimelineItem], reply_step_id: str | None
+) -> None:
+    """Give the rows of a turn the order of its record.
+
+    A step that had no live row was just added at the end, behind steps that did have one."""
+    _require_transaction(conn, "The order of a projected turn")
+    successor: str | None = None
+    for step in reversed(_outputs_after_calls(steps)):
+        row_id = (
+            turn.reply_item_id
+            if step.item_id == reply_step_id
+            else _step_row_id(conn, turn, step.item_id, step.kind)
+        )
+        row = None if row_id is None else _STORE.get_item(conn, row_id)
+        if row_id is None or row is None or row.turn_id != turn.turn_key:
+            continue
+        if successor is not None:
+            _STORE.move_before(conn, row_id, successor)
+        successor = row_id
+
+
 def write_projected_turn(
     conn: Connection,
     turn: ProjectedTurn,

@@ -534,8 +534,8 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
             return
         record = self._turn_record(local)
         direct = message.explicit_parent_scope and self._claim(message.turn_id) is not None
-        final_reply = direct and as_text(params.get("itemId")) in record.final_reply_blocks
-        for event in text_delta(params, turn_id=local, final_reply=final_reply):
+        reply = direct and as_text(params.get("itemId")) in record.reply_blocks
+        for event in text_delta(params, turn_id=local, reply=reply):
             self._emit(event)
 
     def _on_item(self, message: Inbound, params: JsonObject) -> None:

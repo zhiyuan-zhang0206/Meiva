@@ -47,7 +47,7 @@ class ProviderReplyDrafts:
         self._required_evidence = {
             Harness.MEIVA: None,
             Harness.CLAUDE_CODE: None,
-            Harness.CODEX: "codex_final_answer",
+            Harness.CODEX: "codex_reply",
             Harness.ANTIGRAVITY: "agy_foreground_record",
         }[harness]
         self._blocks: dict[tuple[str, str], _Block] = {}

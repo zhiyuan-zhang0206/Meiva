@@ -36,7 +36,7 @@ class TextDelta:
     turn_id: Nonempty
     text: str
     block: Nonempty | None = None
-    reply_evidence: Literal["codex_final_answer", "agy_foreground_record"] | None = None
+    reply_evidence: Literal["codex_reply", "agy_foreground_record"] | None = None
     type: Literal["text_delta"] = field(default="text_delta", kw_only=True)
 
 

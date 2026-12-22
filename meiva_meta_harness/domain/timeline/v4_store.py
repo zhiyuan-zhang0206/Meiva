@@ -585,6 +585,44 @@ class TimelineStoreV4:
             }
         )
 
+    def move_before(self, conn: sqlite3.Connection, item_id: str, successor_id: str) -> None:
+        """Put a row that stands after `successor_id` directly before it.
+
+        The rows in between move down by one place, and what the user has seen moves with them."""
+        _require_write_transaction(conn)
+        moved, successor = self.get_item(conn, item_id), self.get_item(conn, successor_id)
+        if moved is None or successor is None:
+            raise ValueError("Only stored timeline rows can be put in order")
+        source, target = int(moved.seq), int(successor.seq)
+        if source < target:
+            return
+
+        def place(old: int, new: int) -> None:
+            _ = conn.execute(
+                "UPDATE timeline_items SET seq = ?, rev = ? WHERE seq = ?",
+                (new, _next_rev(conn), old),
+            )
+
+        place(source, -source)
+        between = object_sequence(
+            conn.execute(
+                "SELECT seq FROM timeline_items WHERE seq >= ? AND seq < ? ORDER BY seq DESC",
+                (target, source),
+            ).fetchall()
+        )
+        for row in between:
+            match row:
+                case (int() as seq,):
+                    place(seq, seq + 1)
+                case _:
+                    raise RuntimeError("Invalid timeline_items.seq row")
+        place(-source, target)
+        _ = conn.execute(
+            "UPDATE publication_read_state SET seen_seq = seen_seq + 1 "
+            "WHERE seen_seq >= ? AND seen_seq < ?",
+            (target, source),
+        )
+
     def read_page(
         self,
         conn: sqlite3.Connection,

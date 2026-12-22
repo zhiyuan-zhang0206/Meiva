@@ -58,6 +58,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     attach_projected_reply_publication,
+    order_projected_rows,
     write_projected_turn,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import upsert_usage_rows
@@ -312,6 +313,7 @@ def write_projection(
             reply_text=stored_reply,
             preferred_item_id=preferred_reply_id,
         )
+    order_projected_rows(conn, stored, work_steps, preferred_reply_id)
     if usage_rows:
         _ = upsert_usage_rows(conn, usage_rows)
     return stored

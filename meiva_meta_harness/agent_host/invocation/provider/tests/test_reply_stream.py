@@ -11,22 +11,20 @@ def test_draft_requires_the_harness_evidence_and_an_explicitly_public_first_line
 
     drafts = ProviderReplyDrafts(Harness.CODEX, publish)
     drafts.observe(
-        TextDelta("turn", "before input proof", "early", "codex_final_answer"),
+        TextDelta("turn", "before input proof", "early", "codex_reply"),
         "turn",
         admitted=False,
     )
     for event in (
-        TextDelta("turn", "MEIVA_DISPLAY_TO_USER\ncommentary is private", "progress"),
+        TextDelta("turn", "MEIVA_DISPLAY_TO_USER\nunproven", "progress"),
         TextDelta("turn", "MEIVA_DISPLAY_TO_USER\nwrong proof", "other", "agy_foreground_record"),
-        TextDelta("unrelated", "MEIVA_DISPLAY_TO_USER\nwrong turn", "final", "codex_final_answer"),
-        TextDelta("turn", "MEIVA_HIDE_FROM_USER\nprivate", "hidden", "codex_final_answer"),
-        TextDelta("turn", "MEIVA_DISPLAY_TO_USER\nlate prefix", "early", "codex_final_answer"),
-        TextDelta(
-            "turn", "MEIVA_DISPLAY_TO_USER\nlate attribution", "progress", "codex_final_answer"
-        ),
-        TextDelta("turn", "MEIVA_DIS", "final", "codex_final_answer"),
-        TextDelta("turn", "PLAY_TO_USER\nfirst ", "final", "codex_final_answer"),
-        TextDelta("turn", "second", "final", "codex_final_answer"),
+        TextDelta("unrelated", "MEIVA_DISPLAY_TO_USER\nwrong turn", "final", "codex_reply"),
+        TextDelta("turn", "MEIVA_HIDE_FROM_USER\nprivate", "hidden", "codex_reply"),
+        TextDelta("turn", "MEIVA_DISPLAY_TO_USER\nlate prefix", "early", "codex_reply"),
+        TextDelta("turn", "MEIVA_DISPLAY_TO_USER\nlate attribution", "progress", "codex_reply"),
+        TextDelta("turn", "MEIVA_DIS", "final", "codex_reply"),
+        TextDelta("turn", "PLAY_TO_USER\nfirst ", "final", "codex_reply"),
+        TextDelta("turn", "second", "final", "codex_reply"),
     ):
         drafts.observe(event, "turn", admitted=True)
     assert received == [("final", "first "), ("final", "second")]
