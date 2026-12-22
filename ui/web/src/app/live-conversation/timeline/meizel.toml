@@ -1,0 +1,13 @@
+exports = ["timeline-cache.ts", "timeline-view-model.ts", "timeline.ts"]
+
+[uses]
+"timeline.test.ts" = ["timeline.ts", "timeline-view-model.ts"]
+"timeline.ts" = []
+"timeline-cache.test.ts" = ["timeline.ts", "timeline-cache.ts"]
+"timeline-cache.ts" = ["timeline.ts"]
+"timeline-view-model.ts" = ["timeline.ts"]
+"timeline-pages.test.ts" = ["timeline.ts"]
+
+[purity]
+"timeline.ts" = "strict"
+"timeline-view-model.ts" = "strict"

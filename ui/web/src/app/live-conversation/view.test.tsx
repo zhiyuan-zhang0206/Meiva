@@ -151,7 +151,7 @@ describe("useLiveConversation v4 single-track flow", () => {
         item: v4Item({ item_id: "s1", seq: "4", rev: "5", kind: "assistant_message", status: "streaming", payload: "Hello" }),
       });
     });
-    expect(screen.getByTestId("run-status").textContent).toBe("running");
+    await waitFor(() => expect(screen.getByTestId("run-status").textContent).toBe("running"));
     act(() => {
       emitFrame?.({ type: "item_delta", item_id: "s1", base_rev: "5", delta_seq: 1, delta: " world" });
       // Duplicate delta_seq <= 1 must be ignored

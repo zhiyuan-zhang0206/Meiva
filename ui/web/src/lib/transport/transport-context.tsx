@@ -90,6 +90,7 @@ export interface LiveContinuationView {
   readonly readActivity?: (hours: number | null, signal: AbortSignal) => Promise<AgentInspectStatistics>;
   readonly available: boolean;
   readonly loading: boolean;
+  readonly revalidating?: boolean;
   readonly items: readonly BackendTimelineItem[];
   readonly status: ReactNode;
   readonly hasActiveWork: boolean;

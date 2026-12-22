@@ -411,6 +411,7 @@ function HomeContent({
             scrollToBottomSignal={sendScrollSignal}
             onLoadOlder={resumed?.hasMoreOlder ? (origin) => resumed.loadOlder(origin === "reader") : undefined}
             loading={resumed?.loading === true || (liveRoster?.loading === true && selectedAddress === null)}
+            revalidating={resumed?.revalidating}
             maxWidthCss={contentColumnMaxWidth}
             onReadingTail={resumed?.onReadingTail}
             quoteAgent={resumed?.agent}

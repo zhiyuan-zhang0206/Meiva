@@ -7,27 +7,29 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { errMsg } from "@/lib/contracts/errors";
 import { isHostQuote, type AnswerQuestions, type ChatQuote, type QuestionDisplay } from "@/lib/contracts/types";
 import { FLEX } from "@/lib/layout/layout";
+import { CONVERSATION_RETENTION_MS } from "@/lib/layout/switch-budget";
 import { useStore } from "@/lib/state/store";
 import type { LiveChatClient, LiveChatFrame } from "@/lib/transport/host/live";
-import type { LiveChatAgent, TimelinePageV4 } from "@/lib/transport/host/live-wire";
+import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 import { ApiError } from "@/lib/transport/api";
 import { questionBatchIntent, useWallNow, type QuestionSubmitFeedback } from "@/lib/transport/transport-context";
 
+import { orderedTimelineItems } from "./timeline/timeline";
 import {
-  applyItemDelta,
-  applyItemUpsert,
-  createTimelineState,
-  mergeTimelinePage,
-  orderedTimelineItems,
-  type TimelineStateMap,
-} from "./timeline";
+  applyLiveFrame,
+  prependOlder,
+  reconcileTail,
+  retainTimeline,
+  timelineQueryKey,
+  type CachedTimeline,
+} from "./timeline/timeline-cache";
 import {
   hasActiveItem,
   latestSuggestions,
   pendingUserMessages,
   tailSeq,
   toBackendTimelineItem,
-} from "./timeline-view-model";
+} from "./timeline/timeline-view-model";
 import { useLiveStream } from "./use-live-stream";
 
 const PAGE_LIMIT = 128;
@@ -40,17 +42,7 @@ export function useLiveConversation(
   const wallNow = useWallNow();
   const queryClient = useQueryClient();
   const [sendErrors, setSendErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const [itemsById, setItemsById] = useState<TimelineStateMap>(() => createTimelineState());
-  const [nextBeforeSeq, setNextBeforeSeq] = useState<string | null>(null);
-  const [headRev, setHeadRev] = useState<string | undefined>(undefined);
-  const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
-  const [working, setWorking] = useState(false);
-  const [serverClockOffsetMs, setServerClockOffsetMs] = useState<number | undefined>(undefined);
-  const [loadingOlder, setLoadingOlder] = useState(false);
-  const [readerPull, setReaderPull] = useState(false);
-  const [loadedScope, setLoadedScope] = useState<string | undefined>(undefined);
-  const [loadFailed, setLoadFailed] = useState(false);
-  const [snapshotEpoch, setSnapshotEpoch] = useState(0);
+  const [olderRequest, setOlderRequest] = useState<{ scope: string; cursor: string; reader: boolean }>();
   const [inFlightQuestions, setInFlightQuestions] = useState<ReadonlyMap<string, readonly number[]>>(() => new Map());
   const [questionFeedbacks, setQuestionFeedbacks] = useState<ReadonlyMap<string, QuestionSubmitFeedback>>(() => new Map());
 
@@ -59,55 +51,63 @@ export function useLiveConversation(
   const canSend = row?.capabilities.submit === true;
   const sendError = agent === undefined ? undefined : sendErrors.get(agent);
 
-  const applySnapshot = useCallback((page: TimelinePageV4, currentScope: string) => {
-    setItemsById(createTimelineState(page.items));
-    setNextBeforeSeq(page.next_before_seq ?? null);
-    setHeadRev(page.head_rev);
-    setActiveTurnId(page.active_turn_id ?? null);
-    setWorking(page.working ?? (page.run_status === "running"));
-    const serverMs = Date.parse(page.server_now);
-    setServerClockOffsetMs(Number.isFinite(serverMs) ? serverMs - wallNow() : undefined);
-    setLoadedScope(currentScope);
-    setLoadFailed(false);
-  }, [wallNow]);
-
-  const reloadSnapshot = useCallback(() => {
-    setSnapshotEpoch((n) => n + 1);
-  }, []);
+  const timelineKey = useMemo(() => timelineQueryKey(scope), [scope]);
+  const timeline = useQuery({
+    queryKey: timelineKey,
+    enabled: row !== undefined,
+    staleTime: 0,
+    gcTime: CONVERSATION_RETENTION_MS,
+    retry: false,
+    // The reducers already keep unchanged rows, and the row Map, by reference.
+    structuralSharing: false,
+    queryFn: async ({ signal }) => {
+      if (!row) throw new Error("Missing agent.");
+      const atRequest = queryClient.getQueryData<CachedTimeline>(timelineKey);
+      const page = await client.timeline(row, { limit: PAGE_LIMIT }, signal);
+      const serverMs = Date.parse(page.server_now);
+      // Read the cache again: stream frames may have landed while the page was in flight.
+      return reconcileTail(
+        queryClient.getQueryData<CachedTimeline>(timelineKey),
+        atRequest,
+        page,
+        Number.isFinite(serverMs) ? serverMs - wallNow() : undefined,
+      );
+    },
+  });
+  const cached = row ? timeline.data : undefined;
+  const loadFailed = row !== undefined && timeline.isError;
+  const nextBeforeSeq = cached?.nextBeforeSeq ?? null;
+  const activeTurnId = cached?.activeTurnId ?? null;
+  const working = cached?.working ?? false;
+  // Derived from the cursor, so the older rows and the end of the read land in the same render.
+  const loadingOlder = olderRequest !== undefined && olderRequest.scope === scope && olderRequest.cursor === nextBeforeSeq;
 
   useEffect(() => {
-    if (!row || !scope) return;
-    const controller = new AbortController();
-    void client.timeline(row, { limit: PAGE_LIMIT }, controller.signal).then(
-      (page) => {
-        if (!controller.signal.aborted) applySnapshot(page, scope);
-      },
-      () => {
-        if (!controller.signal.aborted) setLoadFailed(true);
-      },
-    );
-    return () => controller.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, scope, snapshotEpoch]);
+    if (scope !== undefined) retainTimeline(queryClient, scope);
+  }, [queryClient, scope]);
+
+  const reloadSnapshot = useCallback(() => {
+    void queryClient.refetchQueries({ queryKey: timelineKey, exact: true });
+  }, [queryClient, timelineKey]);
+
+  // A stream resumed from a retained revision can be told to resync, on every reconnect, while the
+  // tail is already being read. Joining that read lets it finish.
+  const resyncSnapshot = useCallback(() => {
+    void queryClient.refetchQueries({ queryKey: timelineKey, exact: true }, { cancelRefetch: false });
+  }, [queryClient, timelineKey]);
 
   const handleFrame = useCallback((frame: LiveChatFrame) => {
-    if (frame.type === "item_upsert") {
-      setItemsById((prev) => applyItemUpsert(prev, frame));
-      if (frame.item.status === "streaming" || frame.item.status === "pending") {
-        setWorking(true);
-      }
-      refreshRoster();
-    } else if (frame.type === "item_delta") {
-      setItemsById((prev) => applyItemDelta(prev, frame));
-    }
-  }, [refreshRoster]);
+    if (frame.type !== "item_upsert" && frame.type !== "item_delta") return;
+    queryClient.setQueryData<CachedTimeline>(timelineKey, (current) => current && applyLiveFrame(current, frame));
+    if (frame.type === "item_upsert") refreshRoster();
+  }, [queryClient, refreshRoster, timelineKey]);
 
   useLiveStream(
-    loadedScope === scope ? row : undefined,
+    cached ? row : undefined,
     client,
-    loadedScope === scope ? headRev : undefined,
+    cached?.headRev,
     handleFrame,
-    reloadSnapshot,
+    resyncSnapshot,
   );
 
   const questionsKey = useMemo(() => ["live-questions", scope] as const, [scope]);
@@ -122,6 +122,7 @@ export function useLiveConversation(
   const stepsQuery = useQuery({
     queryKey: stepsKey,
     enabled: row !== undefined,
+    staleTime: 0,
     retry: false,
     queryFn: ({ signal }) => row ? client.steps(row, signal) : Promise.reject(new Error("Missing agent.")),
   });
@@ -229,7 +230,8 @@ export function useLiveConversation(
     },
   });
 
-  const ordered = useMemo(() => (row && loadedScope === scope ? orderedTimelineItems(itemsById) : []), [itemsById, loadedScope, row, scope]);
+  const itemsById = cached?.itemsById;
+  const ordered = useMemo(() => (itemsById ? orderedTimelineItems(itemsById) : []), [itemsById]);
   const items = useMemo(
     () => (row ? ordered.map((local) => toBackendTimelineItem(local, row.agent)) : []),
     [ordered, row],
@@ -240,9 +242,9 @@ export function useLiveConversation(
   );
   const suggestions = useMemo(() => latestSuggestions(ordered), [ordered]);
   const observedTailSeq = useMemo(() => tailSeq(ordered), [ordered]);
-  const available = row !== undefined && loadedScope === scope && !loadFailed;
+  const available = cached !== undefined && !loadFailed;
   const hasActive = available && (working || activeTurnId !== null || hasActiveItem(ordered));
-  const canStop = available && row.capabilities.stop && activeTurnId !== null;
+  const canStop = available && row?.capabilities.stop === true && activeTurnId !== null;
   const stopUnconfirmed = stop.isError && stop.variables.grant.agent === agent;
 
   function setSendError(targetAgent: string, error?: string) {
@@ -276,20 +278,18 @@ export function useLiveConversation(
   }
 
   const loadOlder = useCallback((reader: boolean) => {
-    if (!row || !nextBeforeSeq || loadingOlder) return;
-    setReaderPull(reader);
-    setLoadingOlder(true);
-    const controller = new AbortController();
-    void client.timeline(row, { beforeSeq: nextBeforeSeq, limit: PAGE_LIMIT }, controller.signal).then(
+    if (!row || !scope || !nextBeforeSeq || loadingOlder) return;
+    const request = { scope, cursor: nextBeforeSeq, reader };
+    setOlderRequest(request);
+    void client.timeline(row, { beforeSeq: request.cursor, limit: PAGE_LIMIT }, new AbortController().signal).then(
       (page) => {
-        setItemsById((prev) => mergeTimelinePage(prev, page));
-        setNextBeforeSeq(page.next_before_seq ?? null);
+        queryClient.setQueryData<CachedTimeline>(timelineKey, (current) => current && prependOlder(current, request.cursor, page));
       },
-      () => undefined,
-    ).finally(() => {
-      setLoadingOlder(false);
-    });
-  }, [client, loadingOlder, nextBeforeSeq, row]);
+      () => {
+        setOlderRequest((current) => (current === request ? undefined : current));
+      },
+    );
+  }, [client, loadingOlder, nextBeforeSeq, queryClient, row, scope, timelineKey]);
 
   const activeStartedAt = useMemo(() => {
     for (let i = ordered.length - 1; i >= 0; i -= 1) {
@@ -307,16 +307,18 @@ export function useLiveConversation(
     hasActiveWork: hasActive,
     attachedRunning: available && working,
     activeTurnStartedAt: activeStartedAt,
-    serverClockOffsetMs,
+    serverClockOffsetMs: cached?.serverClockOffsetMs,
     pendingMessages,
     canSend,
     canStop,
     available,
     observedTailSeq,
-    loading: row !== undefined && loadedScope !== scope && !loadFailed,
+    loading: row !== undefined && cached === undefined && !loadFailed,
+    // Retained rows are on screen while the tail is read again.
+    revalidating: cached !== undefined && timeline.isFetching,
     hasMoreOlder: nextBeforeSeq !== null,
     loadingOlder,
-    readerLoadingOlder: readerPull && loadingOlder,
+    readerLoadingOlder: loadingOlder && olderRequest.reader,
     loadOlder,
     submit,
     pendingQuestions,

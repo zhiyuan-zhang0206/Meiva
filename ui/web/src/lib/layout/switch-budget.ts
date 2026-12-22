@@ -8,20 +8,15 @@
 //   QueryClient global gcTime default. A switch back inside the window renders
 //   the cached snapshot immediately, with no pending state at all; past it the
 //   visit is cold again and each pending cell shows the bare spinner.
-// - CONVERSATION_RETENTION_MS: per-agent retention for the conversation trio
-//   (timeline / token-usage / pending). With the trio retained, a re-attach
-//   needs no per-domain refresh read: the shared composed reconcile
-//   (agent-reconcile.ts) refreshes all three in one request, and a switch
-//   back renders the cached conversation immediately.
+// - CONVERSATION_RETENTION_MS: per-conversation retention of the loaded
+//   timeline. A switch back inside the window renders the retained rows at once
+//   and reads the tail again behind them.
 // - BACK_VISIT_REVALIDATE_MAX: the most background revalidations one
-//   back-visit may fire — current state and statistics fail independently.
+//   inspector back-visit may fire — current state and statistics fail
+//   independently.
 //
-// Steady-state target the policy serves (batch 1 + batch 2, both landed): at
-// most 5 requests per switch between two warm agents with the panel open —
-// the conversation side contributes the stream reconnect plus one composed
-// reconcile read, the inspector its two back-visit revalidations — and 0 cold
-// pending tells on a back-visit (the audit measured 9-10 before
-// batch 1).
+// Steady-state target: 0 cold pending tells on a back-visit, on the
+// conversation and the inspector alike.
 // meiva:link ui/web/src/docs/frontend-components/inspector/queries-and-refresh.md
 export const INSPECTOR_RETENTION_MS = 30 * 60_000;
 export const CONVERSATION_RETENTION_MS = 30 * 60_000;

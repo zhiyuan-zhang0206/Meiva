@@ -32,10 +32,13 @@ export function mergeTimelinePage(
   const next = new Map(current);
   for (const item of page.items) {
     const existing = next.get(item.item_id);
-    if (!existing || BigInt(item.rev) >= BigInt(existing.item.rev)) {
+    // At the same rev a held streaming row already carries the deltas applied to it; the page's
+    // copy would drop that text while later deltas keep appending.
+    if (!existing || BigInt(item.rev) > BigInt(existing.item.rev) ||
+        (item.rev === existing.item.rev && existing.item.status !== "streaming")) {
       next.set(item.item_id, {
         item,
-        deltaSeq: item.status === "streaming" ? (existing?.deltaSeq ?? 0) : null,
+        deltaSeq: item.status === "streaming" ? 0 : null,
         deltaGap: false,
       });
     }

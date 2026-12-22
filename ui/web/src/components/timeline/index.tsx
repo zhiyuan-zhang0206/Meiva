@@ -64,6 +64,9 @@ interface Props {
   onLoadOlder?: (origin: OlderLoadOrigin) => void;
 
   loading?: boolean;
+  // meiva:note
+  // The rows are retained from an earlier visit and are being read again.
+  revalidating?: boolean;
   maxWidthCss?: string;
   // meiva:note
   // Where a first visit opens: the first delivery past the reader's seen position once that is
@@ -92,6 +95,7 @@ export const TimelineView = memo(function TimelineView({
   readerLoadingOlder = false,
   onLoadOlder,
   loading = false,
+  revalidating = false,
   maxWidthCss,
   reveal = DECIDED_NO_REVEAL,
   onReadingTail,
@@ -190,6 +194,7 @@ export const TimelineView = memo(function TimelineView({
     reloadRestore,
     items,
     loading,
+    revalidating,
     hasMoreOlder,
     loadingOlder,
     onLoadOlder,
@@ -202,9 +207,9 @@ export const TimelineView = memo(function TimelineView({
   handlers.current = { onChange: placement.onAnchorChange, onUnresolved: placement.onUnresolved, onFree: placement.onFree, onRideEnd: () => undefined };
   const { visible, scopeValue: imageScope } = useTimelineInitialImageGate(threadKey, placement.visible);
   useEffect(() => {
-    onReadingTail?.(visible && !loading && atEnd);
+    onReadingTail?.(visible && !loading && !placement.provisional && atEnd);
     return () => onReadingTail?.(false);
-  }, [atEnd, loading, onReadingTail, visible]);
+  }, [atEnd, loading, onReadingTail, placement.provisional, visible]);
   // meiva:note
   // The writer applies after placement has seen this commit's rows and before the window measures it.
   useLayoutEffect(() => {

@@ -37,6 +37,9 @@ export interface PlacementInputs {
   reloadRestore: ReloadRestoreConfig;
   items: readonly BackendTimelineItem[];
   loading: boolean;
+  // meiva:note
+  // The loaded rows are retained from an earlier visit and their authority read is in flight.
+  revalidating?: boolean;
   hasMoreOlder: boolean;
   loadingOlder: boolean;
   canLoadOlder: boolean;
@@ -74,7 +77,7 @@ interface SearchGoal {
 
 type Goal =
   | { kind: "settings" }
-  | ({ kind: "first"; departure?: TailDeparture } & SearchGoal)
+  | ({ kind: "first"; departure?: TailDeparture; provisional?: boolean } & SearchGoal)
   | { kind: "tail" }
   | ({ kind: "row"; place: SavedPlace; fromSession: boolean; bounded?: boolean } & SearchGoal)
   | { kind: "placed" };
@@ -86,6 +89,9 @@ export interface PlacementSnapshot {
   // meiva:note
   // The cold fill may read older pages: the rows are placed, or a first visit waits for them.
   fillAllowed: boolean;
+  // meiva:note
+  // The rows show at the tail ahead of the opening place, which is not final.
+  provisional: boolean;
 }
 
 export function initialGoal(memory: SavedPlace | TailDeparture | null, threadKey: string | undefined, reloadRestore: ReloadRestoreConfig): Goal {
@@ -106,7 +112,7 @@ export class PlacementMachine {
 
   constructor(goal: Goal, private readonly bounds: SearchBounds) {
     this.goal = goal;
-    this.snap = { visible: goal.kind === "placed", searching: false, pin: null, fillAllowed: goal.kind === "placed" || goal.kind === "first" };
+    this.snap = { visible: goal.kind === "placed", searching: false, pin: null, fillAllowed: goal.kind === "placed" || goal.kind === "first", provisional: false };
   }
 
   subscribe = (listener: () => void) => {
@@ -143,6 +149,7 @@ export class PlacementMachine {
   // meiva:note
   // A placement the reader asked for (quote, send, the arrow): lands once its row is mounted.
   request(anchor: ViewAnchor, inputs: PlacementInputs, { smooth = false }: { smooth?: boolean } = {}): void {
+    if (this.isProvisional()) this.goal = { kind: "placed" };
     this.requested = { anchor, smooth };
     this.publish(inputs);
   }
@@ -150,9 +157,12 @@ export class PlacementMachine {
   // meiva:note
   // The reader moved: the window keeps their row mounted (a prepend or a re-estimated spacer must not
   // unmount it), or nothing while they follow the tail or stand in unmounted rows.
+  // A move during a provisional opening keeps the reader where they went.
   readerMoved(inputs: PlacementInputs, row: RowRef | null): void {
+    const provisional = this.isProvisional();
+    if (provisional) this.goal = { kind: "placed" };
     const same = row === null ? this.placedRow === null : this.placedRow !== null && sameRow(this.placedRow, row);
-    if (same) return;
+    if (same && !provisional) return;
     this.placedRow = row;
     this.publish(inputs);
   }
@@ -172,6 +182,10 @@ export class PlacementMachine {
 
   isPlaced(): boolean {
     return this.goal.kind === "placed";
+  }
+
+  private isProvisional(): boolean {
+    return this.goal.kind === "first" && this.goal.provisional === true;
   }
 
   private settle(target: ViewAnchor, effects: PlacementEffects): void {
@@ -198,6 +212,16 @@ export class PlacementMachine {
         const boundary = inputs.reveal.decided
           ? unreadBoundary(items, inputs.reveal, goal.departure, inputs.isMetadataOnly)
           : null;
+        // meiva:note
+        // Retained rows show at once. Only the read in flight can hold replies past the watermark,
+        // so the tail stands in until it lands or the reader moves.
+        if (inputs.revalidating && goal.departure && items.length > 0 && !boundary?.row) {
+          if (!goal.provisional) {
+            this.goal = { ...goal, provisional: true };
+            effects.place(TAIL);
+          }
+          return false;
+        }
         const finish = () => {
           const row = boundary?.row;
           this.settle(row ? { kind: "bounded-tail", row } : TAIL, effects);
@@ -276,14 +300,15 @@ export class PlacementMachine {
   private publish(inputs: Pick<PlacementInputs, "items" | "reveal" | "loading">): void {
     const requestedRow = this.requested?.anchor.kind === "row" ? this.requested.anchor.row : null;
     const next: PlacementSnapshot = {
-      visible: this.goal.kind === "placed",
+      visible: this.goal.kind === "placed" || this.isProvisional(),
+      provisional: this.isProvisional(),
       searching: (this.goal.kind === "row" && !inputs.loading) || (this.goal.kind === "first" && this.goal.waitingSince !== undefined),
       pin: requestedRow ?? this.goalRow(inputs) ?? this.placedRow,
       fillAllowed: this.goal.kind === "placed" || (this.goal.kind === "first" && this.goal.search === undefined),
     };
     const prev = this.snap;
     const samePin = prev.pin === next.pin || (prev.pin !== null && next.pin !== null && sameRow(prev.pin, next.pin));
-    if (prev.visible === next.visible && prev.searching === next.searching && prev.fillAllowed === next.fillAllowed && samePin) return;
+    if (prev.visible === next.visible && prev.provisional === next.provisional && prev.searching === next.searching && prev.fillAllowed === next.fillAllowed && samePin) return;
     this.snap = next;
     for (const listener of this.listeners) listener();
   }

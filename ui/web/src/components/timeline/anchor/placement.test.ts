@@ -57,6 +57,45 @@ function machineFor(memory: SavedPlace | TailDeparture | null, config: ReloadRes
   return new PlacementMachine(initialGoal(memory, "42", config), BOUNDS);
 }
 
+describe("return over retained rows", () => {
+  const human = row("1.0", { kind: "user_message", reading_locator: "loc-1" });
+  const seen = row("2.0", { reading_locator: "loc-2" });
+  const fresh = row("3.0", { reading_locator: "loc-3" });
+  const departed = () => machineFor(tailDeparture([human, seen]));
+
+  it("shows the tail at once, then bounds it by the reply the read brings", () => {
+    const machine = departed();
+    const fx = effects();
+    machine.step(inputs({ items: [human, seen], revalidating: true }), fx);
+    expect(fx.place).toHaveBeenCalledWith(TAIL);
+    expect(machine.snapshot()).toMatchObject({ visible: true, provisional: true });
+    expect(machine.isPlaced()).toBe(false);
+    machine.step(inputs({ items: [human, seen, fresh] }), fx);
+    expect(fx.place).toHaveBeenLastCalledWith({ kind: "bounded-tail", row: { itemId: "3.0", rank: 0 } });
+    expect(machine.snapshot()).toMatchObject({ visible: true, provisional: false });
+  });
+
+  it("stays at the tail when the read brings nothing new", () => {
+    const machine = departed();
+    const fx = effects();
+    machine.step(inputs({ items: [human, seen], revalidating: true }), fx);
+    machine.step(inputs({ items: [human, seen] }), fx);
+    expect(fx.place).toHaveBeenLastCalledWith(TAIL);
+    expect(machine.snapshot()).toMatchObject({ visible: true, provisional: false });
+    expect(machine.isPlaced()).toBe(true);
+  });
+
+  it("leaves a reader who moved during the read where they went", () => {
+    const machine = departed();
+    const fx = effects();
+    machine.step(inputs({ items: [human, seen], revalidating: true }), fx);
+    machine.readerMoved(inputs({ items: [human, seen], revalidating: true }), { itemId: "1.0", rank: 0 });
+    expect(machine.snapshot()).toMatchObject({ visible: true, provisional: false });
+    machine.step(inputs({ items: [human, seen, fresh] }), fx);
+    expect(fx.place).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("opening goal", () => {
   it("prefers the memory place over the reload bookmark", () => {
     const { config } = sessionWith("2.0");
@@ -164,17 +203,17 @@ describe("first visit", () => {
     const fx = effects();
     const undecided = { decided: false, itemId: null };
     machine.step(inputs({ items: [], loading: true, reveal: undecided, now: 0 }), fx);
-    expect(machine.snapshot()).toEqual({ visible: false, searching: false, pin: null, fillAllowed: true });
+    expect(machine.snapshot()).toEqual({ visible: false, searching: false, pin: null, fillAllowed: true, provisional: false });
     // meiva:note
     // The bound runs from the moment the rows are in, not from the mount.
     machine.step(inputs({ reveal: undecided, now: 5_000 }), fx);
-    expect(machine.snapshot()).toEqual({ visible: false, searching: true, pin: null, fillAllowed: true });
+    expect(machine.snapshot()).toEqual({ visible: false, searching: true, pin: null, fillAllowed: true, provisional: false });
     machine.step(inputs({ reveal: undecided, now: 5_000 + BOUNDS.timeoutMs - 1 }), fx);
     expect(fx.place).not.toHaveBeenCalled();
     machine.step(inputs({ reveal: undecided, now: 5_000 + BOUNDS.timeoutMs }), fx);
     expect(fx.place).toHaveBeenCalledTimes(1);
     expect(fx.place).toHaveBeenCalledWith(TAIL);
-    expect(machine.snapshot()).toEqual({ visible: true, searching: false, pin: null, fillAllowed: true });
+    expect(machine.snapshot()).toEqual({ visible: true, searching: false, pin: null, fillAllowed: true, provisional: false });
     // meiva:note
     // A decision that arrives after the bound no longer moves the reader.
     machine.step(inputs({ reveal: { decided: true, itemId: "5.0" }, now: 5_000 + BOUNDS.timeoutMs + 1 }), fx);
@@ -405,7 +444,7 @@ describe("memory place", () => {
     machine.step(inputs({ loading: true, hasMoreOlder: true }), fx);
     expect(fx.place).not.toHaveBeenCalled();
     expect(fx.loadOlder).not.toHaveBeenCalled();
-    expect(machine.snapshot()).toEqual({ visible: false, searching: false, pin: null, fillAllowed: false });
+    expect(machine.snapshot()).toEqual({ visible: false, searching: false, pin: null, fillAllowed: false, provisional: false });
     machine.step(inputs({ items: rows(30, 45) }), fx);
     expect(fx.place).toHaveBeenCalledWith(at("40.0", -40));
   });
@@ -647,12 +686,12 @@ describe("snapshot", () => {
     const machine = machineFor(null);
     const listener = vi.fn();
     machine.subscribe(listener);
-    expect(machine.snapshot()).toEqual({ visible: false, searching: false, pin: null, fillAllowed: true });
+    expect(machine.snapshot()).toEqual({ visible: false, searching: false, pin: null, fillAllowed: true, provisional: false });
     machine.step(inputs({ items: [], loading: true }), effects());
     expect(listener).not.toHaveBeenCalled();
     machine.step(inputs(), effects());
     expect(listener).toHaveBeenCalledTimes(1);
-    expect(machine.snapshot()).toEqual({ visible: true, searching: false, pin: null, fillAllowed: true });
+    expect(machine.snapshot()).toEqual({ visible: true, searching: false, pin: null, fillAllowed: true, provisional: false });
     expect(machine.isPlaced()).toBe(true);
   });
 

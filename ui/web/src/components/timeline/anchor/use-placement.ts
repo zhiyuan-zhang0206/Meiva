@@ -33,6 +33,7 @@ interface Args {
   reloadRestore: ReloadRestoreConfig;
   items: readonly BackendTimelineItem[];
   loading: boolean;
+  revalidating: boolean;
   hasMoreOlder: boolean;
   loadingOlder: boolean;
   onLoadOlder?: (origin: OlderLoadOrigin) => void;
@@ -47,6 +48,9 @@ export interface Placement {
   // meiva:note
   // The rows may be seen: the conversation's opening place has been reached.
   visible: boolean;
+  // meiva:note
+  // The rows are seen at the tail while the opening place is not final.
+  provisional: boolean;
   // meiva:note
   // The cold fill may read older pages now.
   canColdFill: () => boolean;
@@ -70,14 +74,14 @@ export interface Placement {
 // bookmark. Leaving saves a reading row or, at the tail, the last conversation row as a watermark.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
 export function usePlacement({
-  threadKey, entryKey, reloadRestore, items, loading, hasMoreOlder, loadingOlder,
+  threadKey, entryKey, reloadRestore, items, loading, revalidating, hasMoreOlder, loadingOlder,
   onLoadOlder, reveal, isMetadataOnly, openingShown, anchor, filling,
 }: Args): Placement {
   const [machine] = useState(() => new PlacementMachine(initialGoal(readMemoryPlace(entryKey, threadKey), threadKey, reloadRestore), BOUNDS));
   const snapshot = useSyncExternalStore(machine.subscribe, machine.snapshot, machine.snapshot);
 
   const inputs: PlacementInputs = {
-    threadKey, reloadRestore, items, loading, hasMoreOlder, loadingOlder,
+    threadKey, reloadRestore, items, loading, revalidating, hasMoreOlder, loadingOlder,
     canLoadOlder: Boolean(onLoadOlder), reveal, isMetadataOnly, now: 0, filling,
   };
   const live = useRef({ inputs, onLoadOlder });
@@ -188,6 +192,7 @@ export function usePlacement({
 
   return {
     visible: snapshot.visible,
+    provisional: snapshot.provisional,
     canColdFill: () => machine.snapshot().fillAllowed,
     searching: snapshot.searching,
     // meiva:note
