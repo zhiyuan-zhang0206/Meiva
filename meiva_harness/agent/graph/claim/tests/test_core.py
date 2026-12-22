@@ -35,7 +35,8 @@ class TestLifecycleExceptions:
 
 
 async def test_explicit_meiva_harness_claim_port_is_used_without_postgres() -> None:
-    async def superseded() -> list[ClaimedInbound]:
+    async def superseded(*, ending: bool) -> list[ClaimedInbound]:
+        del ending
         raise RuntimeOwnershipLostError("signed owner changed before claim")
 
     runtime = Runtime(

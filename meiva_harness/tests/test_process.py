@@ -14,6 +14,7 @@ from sqlite3 import Error as SQLiteError
 import psutil
 import pytest
 from langchain_anthropic import ChatAnthropic
+from langchain_core.language_models import BaseChatModel
 
 from base.api_contracts.harness.arp.commands import HarnessInput, SteerCommand
 from base.api_contracts.harness.arp.events import (
@@ -49,10 +50,8 @@ from base.api_contracts.harness.arp.jsonl import (
 )
 from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spec
 from base.api_contracts.host.host_capability_wire import (
-    BornChainRead,
     MemoryHit,
     MemorySearchRead,
-    ReadBornChain,
     SearchMemory,
 )
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
@@ -60,7 +59,6 @@ from base.clock.tests.seeded_rng import seeded_rng
 from base.db.sqlite.schema import SchemaVersionError
 from base.host.env.lifecycle import run_bounded
 from base.host.env.process_lifecycle import ProcessKind
-from base.lm.provider_keys import ProviderKeys
 from base.native_process.runtime_incarnation import (
     MEIVA_HARNESS_CHECKPOINT_METADATA,
     CheckpointSeal,
@@ -70,7 +68,7 @@ from meiva.support.tests.host_sdk.host_sdk_stub import host_sdk_stub
 from meiva_harness.agent.runtime.meiva_harness.sqlite_checkpoint import (
     read_meiva_harness_checkpoint,
 )
-from meiva_harness.lm.hosted_model import BoundModel, bind_harness_model
+from meiva_harness.lm.hosted_model import bind_harness_model
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.process import run_harness
 from meiva_harness.record_wire import database_path, read_records
@@ -103,7 +101,9 @@ def _input_frame(key: str, *, inbox_id: int = 1) -> HarnessInput:
 
 
 def _started(spec: HarnessLaunchSpec) -> SessionStarted:
-    return SessionStarted(str(THREAD), spec.model, str(spec.workspace), resumed=False)
+    return SessionStarted(
+        str(THREAD), spec.model, str(spec.workspace), resumed=False, standing_context=False
+    )
 
 
 def _reader(raw: bytes, *, eof: bool = True) -> asyncio.StreamReader:
@@ -114,10 +114,10 @@ def _reader(raw: bytes, *, eof: bool = True) -> asyncio.StreamReader:
     return reader
 
 
-def _binder(_spec: object, _slices: object, _catalog: object) -> BoundModel:
+def _binder(_spec: object, _slices: object, _catalog: object) -> BaseChatModel:
     from meiva_harness.tests.fake_model import make_model
 
-    return BoundModel(make_model("claude-haiku-4-5-20251001"), ProviderKeys({}))
+    return make_model("claude-haiku-4-5-20251001")
 
 
 class _SessionOutput(io.BytesIO):
@@ -220,9 +220,7 @@ async def test_process_rejects_wrong_harness_schema_before_accepting(tmp_path: P
     before = database_path(spec.meiva_home, spec.agent).read_bytes()
     output = io.BytesIO()
 
-    with pytest.RaisesGroup(
-        pytest.RaisesExc(SchemaVersionError, match="SQLite schema version 2, expected 1")
-    ):
+    with pytest.raises(SchemaVersionError, match="SQLite schema version 2, expected 1"):
         _ = await run_harness(
             spec,
             executable=Path(sys.executable),
@@ -233,9 +231,7 @@ async def test_process_rejects_wrong_harness_schema_before_accepting(tmp_path: P
             bind_model=_binder,
         )
 
-    assert [parse_event(line).type for line in output.getvalue().splitlines()] == [
-        "session_started"
-    ]
+    assert output.getvalue() == b""
     assert database_path(spec.meiva_home, spec.agent).read_bytes() == before
 
 
@@ -267,8 +263,8 @@ async def test_process_interrupts_a_running_turn_and_exits_after_drain(tmp_path:
     key = "f" * 64
     reader = _reader(dump_command(_input_frame(key)), eof=False)
 
-    def slow_binder(_spec: object, _slices: object, _catalog: object) -> BoundModel:
-        return BoundModel(make_slow_model("claude-haiku-4-5-20251001"), ProviderKeys({}))
+    def slow_binder(_spec: object, _slices: object, _catalog: object) -> BaseChatModel:
+        return make_slow_model("claude-haiku-4-5-20251001")
 
     async def interrupt() -> None:
         await asyncio.sleep(0.2)
@@ -551,9 +547,7 @@ async def test_real_process_discovers_host_sdk_and_direct_desktop_mcp_sockets(
 ) -> None:
     seen: list[SearchMemory] = []
 
-    def answer(request: object) -> MemorySearchRead | BornChainRead:
-        if isinstance(request, ReadBornChain):
-            return BornChainRead(ancestors=(), workspaces={})
+    def answer(request: object) -> MemorySearchRead:
         assert isinstance(request, SearchMemory)
         seen.append(request)
         return MemorySearchRead(
@@ -656,30 +650,6 @@ async def test_real_process_consumed_inputs_are_written_before_the_final_checkpo
         await _stop_real(process)
 
 
-def test_model_binding_carries_every_catalog_alias_from_the_credentials_file(
-    tmp_path: Path,
-) -> None:
-    root = tmp_path.resolve() / "keys"
-    spec = _real_spec(
-        root,
-        credentials={
-            "ANTHROPIC_API_KEY": "model-secret",
-            "ANTHROPIC_CUSTOM_HEADERS": "x-fixture: enabled",
-            "GEMINI_API_KEY": "gemini-secret",
-            "LOCAL_DECISION_API_KEY": "decision-secret",
-            "BRAVE_API_KEY": "web-only-secret",
-        },
-    )
-    catalog = build_model_catalog(home=spec.meiva_home)
-    bound = bind_harness_model(spec, build_slices(spec.settings), catalog)
-    assert bound.provider_keys.get("ANTHROPIC_API_KEY") == "model-secret"
-    assert bound.provider_keys.get("ANTHROPIC_CUSTOM_HEADERS") == "x-fixture: enabled"
-    assert bound.provider_keys.get("GEMINI_API_KEY") == "gemini-secret"
-    assert bound.provider_keys.get("LOCAL_DECISION_API_KEY") == "decision-secret"
-    assert bound.provider_keys.get("BRAVE_API_KEY") == ""
-    assert set(bound.provider_keys.secrets) <= set(catalog.key_envs)
-
-
 @pytest.mark.parametrize(
     ("settings", "ttl"),
     [({}, "1h"), ({"claude_cache_ttl": "5m"}, "5m")],
@@ -694,11 +664,11 @@ def test_the_turn_model_caches_for_the_agents_lifetime_setting(
         credentials={"ANTHROPIC_API_KEY": "model-secret"},
         settings=settings,
     )
-    bound = bind_harness_model(
+    llm = bind_harness_model(
         spec, build_slices(spec.settings), build_model_catalog(home=spec.meiva_home)
     )
-    assert isinstance(bound.llm, ChatAnthropic)
-    assert bound.llm.model_kwargs["cache_control"] == {"type": "ephemeral", "ttl": ttl}
+    assert isinstance(llm, ChatAnthropic)
+    assert llm.model_kwargs["cache_control"] == {"type": "ephemeral", "ttl": ttl}
 
 
 async def test_real_process_records_consumed_inputs_for_a_steered_mid_turn_checkpoint(

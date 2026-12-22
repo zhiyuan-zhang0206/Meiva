@@ -147,3 +147,15 @@ def latest_input_tokens(messages: Sequence[BaseMessage]) -> int | None:
             if usage:
                 return usage["input_tokens"]
     return None
+
+
+def context_occupancy(messages: Sequence[BaseMessage]) -> int:
+    """How full the window is: the provider's last reading, or chars/4 when no call has read this
+    window yet, as right after a compaction."""
+    tokens = latest_input_tokens(messages)
+    if tokens is not None:
+        return tokens
+    return (
+        sum(len(m.content) if isinstance(m.content, str) else len(str(m.content)) for m in messages)
+        // 4
+    )

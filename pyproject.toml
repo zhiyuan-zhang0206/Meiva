@@ -480,6 +480,9 @@ reportUnusedCallResult = "warning"
 root = "base/agents/messages/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "base/agents/prompt/recall/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "base/agents/prompt/tests"
 
 [[tool.pyright.executionEnvironments]]

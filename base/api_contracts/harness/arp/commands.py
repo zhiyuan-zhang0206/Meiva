@@ -60,7 +60,8 @@ InputBlock = TextBlock | ImageBlock
 # meiva:note
 # What one input holds is an ordered sequence of blocks, text and images: a wake's messages each
 # become a text block with the images that belong to the message right behind it. Each adapter
-# sends the ordered blocks through its native protocol.
+# sends the ordered blocks through its native protocol. Meiva Harness renders inbox messages itself, so
+# its input carries them as `prompt` and the blocks hold only what MMH says in front of them.
 @with_config(ARP_CONFIG)
 @dataclass(frozen=True, slots=True)
 class HarnessInput:
@@ -75,8 +76,6 @@ class HarnessInput:
             raise ValueError("an input needs a key")
         if self.prompt is None and not self.blocks:
             raise ValueError("an input needs text or an image")
-        if self.prompt is not None and self.blocks:
-            raise ValueError("a Meiva prompt already contains its own content")
         if self.accepted_input_watermark < 0:
             raise ValueError("an input watermark cannot be negative")
 

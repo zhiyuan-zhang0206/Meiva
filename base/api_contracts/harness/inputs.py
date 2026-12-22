@@ -6,7 +6,6 @@ from typing import Literal
 
 from pydantic import AwareDatetime, Field
 
-from base.api_contracts.harness.notes import HostedContextFrame, OpeningNote
 from base.api_contracts.harness.question import OpenQuestion
 from base.api_contracts.harness.version import HarnessWire
 from base.api_contracts.runtime_event import MAX_SEQ
@@ -19,10 +18,7 @@ class InboundPeerFrame(HarnessWire):
 
 
 class _Prompt(HarnessWire):
-    label: str | None = None
-    alias: int | None = Field(default=None, gt=0, le=MAX_SEQ)
     open_questions: tuple[OpenQuestion, ...] = ()
-    hosted_context: HostedContextFrame | None = None
 
 
 class InputMember(HarnessWire):
@@ -36,7 +32,6 @@ class InputMember(HarnessWire):
 class MeivaPrompt(_Prompt, InputMember):
     inbox_id: int = Field(gt=0, le=MAX_SEQ)
     claimed_at: AwareDatetime
-    opening_notes: tuple[OpeningNote, ...] = ()
     followers: tuple[InputMember, ...] = ()
 
 

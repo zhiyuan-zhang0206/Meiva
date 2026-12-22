@@ -18,9 +18,9 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.clock.tests.fakes import system_clock
-from base.clock.tests.seeded_rng import seeded_rng
 from base.host.boundary.untyped import object_of
 from base.lm.pricing.archive import load_price_book
+from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.external.host_projection import ExternalRecordSource
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
@@ -165,7 +165,9 @@ async def _process(
     """One Host process over the machine; leaving the block is its shutdown."""
     writes, config, wake = machine.writes, machine.config, machine.wake
     clock = system_clock()
-    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock, rng=seeded_rng())
+    adapter = HostHarnessAdapter(
+        {AGENT: config}, writes, clock=clock, input_context=input_context(writes, clock)
+    )
     prices = load_price_book()
     driver = external_driver(writes, clock, adapter, config, prices=prices)
 

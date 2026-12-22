@@ -1,5 +1,5 @@
 # meiva:note
-# Provider wire/auth/error contracts and skill_recall consumer integration over GeminiServer.
+# Provider wire/auth/error contracts, and Skill Recall's questions over GeminiServer.
 # meiva:link base/lm/decision/docs/decision-models.md
 
 from __future__ import annotations
@@ -7,7 +7,6 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable
-from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypedDict
@@ -15,14 +14,14 @@ from typing import TypedDict
 import httpx
 import pytest
 
-from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.agents.prompt.capabilities import recall_candidates
-from base.agents.prompt.skill_selection import SkillView
+from base.agents.prompt.recall.skill_questions import (
+    RecallCandidate,
+    pick_skills,
+    skill_questions,
+)
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.host.env.agent_slices import AgentSlices
-from base.host.env.tests.configuration import defaults
-from base.lm.decision.call import validate_decisions
+from base.lm.decision.call import decide, validate_decisions
 from base.lm.decision.providers.google.provider import (
     DECISION_PROVIDER,
     MODEL,
@@ -31,7 +30,6 @@ from base.lm.decision.providers.google.provider import (
 )
 from base.lm.decision_types import (
     Choice,
-    DecisionBinding,
     DecisionBuildContext,
     DecisionInputTooLargeError,
     DecisionRequestError,
@@ -40,11 +38,6 @@ from base.lm.decision_types import (
     YesNo,
 )
 from base.lm.provider_keys import MissingProviderKeyError, ProviderKeys
-from base.log.tests.log_records import LogRecords
-from base.packages.skills.tree import Skill
-from meiva.support.context.tests.agents import agent_uuid
-from meiva_harness.agent.messages import InboundTimes, inbound_message
-from meiva_harness.input_composer.recall.skill_recall import recall_skills
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.providers.google.tests.gemini_server import GeminiServer
 from meiva_harness.lm.tests.packages.model_catalog import inert_keys
@@ -339,97 +332,40 @@ def test_decision_model_default_is_a_registered_decision_model() -> None:
     assert setting_default("skill_recall_model") == "gemini-decision-2"
 
 
-async def test_recall_skills_scores_colon_and_long_subskills_over_gemini_server(
-    model_catalog: ModelCatalog,
-    gemini_server: GeminiServer,
-    loguru_records: LogRecords,
+async def test_skill_questions_score_colon_and_long_subskills_over_gemini_server(
+    model_catalog: ModelCatalog, gemini_server: GeminiServer
 ) -> None:
-    long_subskill_name = "reproducible-measurement-and-ablation-control-playbook"
-    skills = (
-        Skill(
-            name="mcp",
-            description="Add, inspect, or remove MCP servers.",
-            path="/skills/meiva-guide/mcp/SKILL.md",
-            namespace=("meiva-guide",),
-        ),
-        Skill(
-            name="rss",
-            description="Fetch RSS and Atom feeds.",
-            path="/skills/rss-pack/rss/SKILL.md",
-            namespace=("rss-pack",),
-        ),
-        Skill(
-            name=long_subskill_name,
-            description="Design reproducible ablation measurements.",
-            path=f"/skills/meiva-serious-research/practices/{long_subskill_name}/SKILL.md",
-            namespace=("meiva-serious-research", "practices"),
-        ),
+    long_identifier = (
+        "meiva-serious-research:practices:reproducible-measurement-and-ablation-control-playbook"
     )
-    candidates = recall_candidates(SkillView(inject=("*",), expand=(), disabled=(), skills=skills))
-    long_identifier = f"meiva-serious-research:practices:{long_subskill_name}"
     assert len(long_identifier) > 64
-    assert [c.identifier for c in candidates] == [
-        "meiva-guide:mcp",
-        "rss-pack:rss",
-        long_identifier,
-    ]
-
+    scores = {"meiva-guide:mcp": 0.91, "rss-pack:rss": 0.05, long_identifier: 0.84}
+    questions = skill_questions(
+        [RecallCandidate(identifier, "Fixture skill.", identifier) for identifier in scores]
+    )
     gemini_server.answer_decisions(
         {
-            "q0": {"type": "noul", "noul": 0.91, "confidence": 0.91},
-            "q1": {"type": "noul", "noul": 0.05, "confidence": 0.95},
-            "q2": {"type": "noul", "noul": 0.84, "confidence": 0.84},
+            f"q{index}": {"type": "noul", "noul": score, "confidence": max(score, 1 - score)}
+            for index, score in enumerate(scores.values())
         },
         input_tokens=190,
     )
-    provider = model_catalog.decisions.provider_of(MODEL)
-    assert provider is not None
-    original_build = provider.build
 
-    def build_over_server(ctx: DecisionBuildContext) -> DecisionBinding:
-        return original_build(replace(ctx, transport=gemini_server.transport()))
-
-    catalog = replace(
-        model_catalog,
-        decisions=replace(
-            model_catalog.decisions,
-            providers={
-                **model_catalog.decisions.providers,
-                provider.prefix: replace(provider, build=build_over_server),
-            },
-        ),
+    decisions = await decide(
+        MODEL,
+        "Configure an MCP server and verify the ablation measurement setup.",
+        questions,
+        catalog=model_catalog.decisions,
+        keys=inert_keys(model_catalog),
+        usage_kind="skill_recall",
+        timeout=2,
+        transport=gemini_server.transport(),
+        now=lambda: datetime(2026, 11, 16, tzinfo=UTC),
     )
 
-    recalled = await recall_skills(
-        [
-            inbound_message(
-                content="Configure an MCP server and verify the ablation measurement setup.",
-                source="user",
-                inbound_id=1,
-                body_start=0,
-                times=InboundTimes(
-                    arrived_at=None, picked_up_at=datetime(2026, 11, 16, tzinfo=UTC)
-                ),
-            )
-        ],
-        candidates,
-        agent=AgentSlices.resolve({"skill_recall_model": MODEL}, default_reader=defaults()),
-        catalog=catalog,
-        keys=inert_keys(catalog),
-        agent_id=agent_uuid(7683),
-        created_at=datetime(2026, 11, 16, tzinfo=UTC),
-        inputs=TimestampPolicy.off(),
-    )
-
-    assert loguru_records.messages("WARNING") == []
-    assert recalled is not None
-    assert recalled.identifiers == {"meiva-guide:mcp", long_identifier}
-    assert "`meiva.skills.meiva_guide.mcp`" in recalled.note.text
-    assert (
-        "`meiva.skills.meiva_serious_research.practices."
-        "reproducible_measurement_and_ablation_control_playbook`" in recalled.note.text
-    )
-    assert "rss_pack" not in recalled.note.text
+    found = {key: decision.probability("true") for key, decision in decisions.items()}
+    assert found == pytest.approx(scores)
+    assert pick_skills(found, threshold=0.3, limit=8) == ["meiva-guide:mcp", long_identifier]
     [received] = gemini_server.received
     assert received.path == "/v1beta/decisions"
     wire_questions = received.body["questions"]

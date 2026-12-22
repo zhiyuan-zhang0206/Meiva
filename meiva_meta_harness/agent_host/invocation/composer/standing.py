@@ -23,6 +23,7 @@ from base.agents.prompt.note_text import (
 )
 from base.agents.prompt.profile import INPUT_PROFILES
 from base.agents.to_user.limits import to_user_limits_from_agent
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.arp.jsonl import OpeningNote
 from base.api_contracts.harness.values import NoteTag
 from base.api_contracts.host.host_capability_wire import BornAncestor
@@ -32,15 +33,15 @@ from meiva.support.notes.external_notes import project_skills_note
 from meiva.support.to_user.document import read_document
 
 from ..host_local import HarnessTurn
-from ..provider.session_config import HostHarnessConfig
+from ..provider.prompt_settings import AgentProfile
 from .guidelines import startup_guidelines
 from .memory_notes import inherited_text, personal_index_text, shared_index_text
-from .skills import preloaded_skills_text
+from .skills import indexed_skills, preloaded_skills_text
 
 
 async def standing_notes(
     turn: HarnessTurn,
-    config: HostHarnessConfig,
+    config: AgentProfile,
     *,
     node: str,
     now: datetime,
@@ -55,7 +56,7 @@ async def standing_notes(
 
 async def window_note(
     turn: HarnessTurn,
-    config: HostHarnessConfig,
+    config: AgentProfile,
     revision: int,
     *,
     node: str,
@@ -76,7 +77,7 @@ async def window_note(
 
 def _compose(
     turn: HarnessTurn,
-    config: HostHarnessConfig,
+    config: AgentProfile,
     ancestors: tuple[tuple[BornAncestor, Path | None], ...],
     agent_text: Callable[[], str],
     now: datetime,
@@ -109,7 +110,15 @@ def _compose(
     )
     notes: list[OpeningNote] = [turn_guidance(now=now, inputs=inputs)]
     notes.extend(note(text, tag, now=now, inputs=inputs) for text, tag in texts if text)
-    project = project_skills_note(config.workspace, config.harness, now=now, inputs=inputs)
+    # Meiva Harness lists these skills in its own capability index already.
+    indexed = (
+        indexed_skills(slices.prompt, config.meiva_home)
+        if config.harness is Harness.MEIVA
+        else frozenset[str]()
+    )
+    project = project_skills_note(
+        config.workspace, config.harness, now=now, inputs=inputs, indexed=indexed
+    )
     if project is not None:
         notes.append(project)
     return [item.text for item in notes]
@@ -117,7 +126,7 @@ def _compose(
 
 def _agent_text(
     turn: HarnessTurn,
-    config: HostHarnessConfig,
+    config: AgentProfile,
     node: str,
     label: str | None,
     alias: int | None,
@@ -134,10 +143,10 @@ def _agent_text(
     )
 
 
-def _workspace(config: HostHarnessConfig, slices: AgentSlices) -> Workspace:
+def _workspace(config: AgentProfile, slices: AgentSlices) -> Workspace:
     if not slices.read("agent", "workspace_in_system_prompt"):
         return Workspace(str(config.workspace), None, None)
-    display = workspace_display(config.workspace, Path(config.environ["HOME"]))
+    display = workspace_display(config.workspace, config.user_home)
     try:
         document = read_document(config.workspace, limits=to_user_limits_from_agent(slices))
     except (OSError, ValueError) as exc:

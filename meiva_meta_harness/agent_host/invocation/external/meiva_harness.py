@@ -10,13 +10,13 @@ from typing import Protocol
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.quote import host_chat_quote, quoted_context
-from base.api_contracts.harness.arp.commands import HarnessInput
+from base.api_contracts.harness.arp.commands import HarnessInput, TextBlock
+from base.api_contracts.harness.arp.events import ArpEvent
 from base.api_contracts.harness.arp.jsonl import (
     RECORD_BATCH_LIMIT,
-    AncestorFrame,
     CallUsage,
-    HostedContextFrame,
     InboundPeerFrame,
     InputMember,
     MeivaPrompt,
@@ -28,6 +28,10 @@ from base.clock import Clock
 from base.host.private_storage import write_private_bytes
 from base.lm.harness.protocol import HarnessSession
 from base.lm.harness.session import SessionClosedError
+from meiva_meta_harness.agent_host.invocation.composer.input_context import (
+    InputContext,
+    SessionContext,
+)
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness_config import (
     MeivaHarnessConfig,
 )
@@ -42,7 +46,6 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     inbound_received_at,
     inbound_source,
 )
-from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectionGap,
     RecordScan,
@@ -50,6 +53,10 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     observe_meiva_turn,
     projection_gap,
     unfinished_input_gap,
+)
+from meiva_meta_harness.agent_host.invocation.provider.context_window import (
+    ContextWindow,
+    RefreshPoint,
 )
 from meiva_meta_harness.domain.upload_delivery.host_attachments import (
     attachment_notice,
@@ -74,11 +81,10 @@ class MeivaHarnessSessions:
         writes: HostLocalWrites,
         *,
         clock: Clock,
+        input_context: InputContext,
         questions: Callable[[UUID], Sequence[OpenQuestion]] | None = None,
-        label_for: Callable[[UUID, MeivaHarnessConfig], str | None] | None = None,
         sdk: HarnessProcessSDK | None = None,
         before_offer: Callable[[HarnessTurn], Awaitable[None]] | None = None,
-        alias_for: Callable[[UUID], int | None] | None = None,
     ) -> None:
         self._configs = configs
         self._writes = writes
@@ -86,14 +92,10 @@ class MeivaHarnessSessions:
         self._questions: Callable[[UUID], Sequence[OpenQuestion]] = (
             (lambda _agent: ()) if questions is None else questions
         )
-        self._label_for: Callable[[UUID, MeivaHarnessConfig], str | None] = (
-            (lambda _agent, config: config.birth_label) if label_for is None else label_for
-        )
+        self._input_context = input_context
+        self._given: dict[HarnessSession, SessionContext] = {}
         self._sdk = sdk
         self._before_offer = before_offer
-        self._alias_for: Callable[[UUID], int | None] = (
-            (lambda _agent: None) if alias_for is None else alias_for
-        )
 
     def configured(self, agent: UUID) -> bool:
         return self._configs(agent) is not None
@@ -146,7 +148,7 @@ class MeivaHarnessSessions:
         turns = sorted(observations.values(), key=lambda item: item.result.checkpoint_id or "")
         return RecordScan(tuple(turns), tuple(gaps), tuple(calls))
 
-    async def open_session(self, agent: UUID, first: HarnessTurn | None = None) -> HarnessSession:
+    async def open_session(self, agent: UUID) -> HarnessSession:
         config = self._configs(agent)
         if config is None:
             raise SessionClosedError("The configured Meiva Harness is unavailable")
@@ -159,25 +161,39 @@ class MeivaHarnessSessions:
             spec_path,
             executable=config.executable,
             clock=self._clock,
-            label=lambda: self._label_for(agent, config),
             questions=lambda: tuple(self._questions(agent)),
-            hosted_context=hosted_context_frame(None if first is None else first.hosted_context),
             register=None if self._sdk is None else self._sdk.register_harness_process,
         )
         try:
             await session.start()
         finally:
             _cleanup_file(spec_path)
+        self._given[session] = SessionContext(
+            ContextWindow(resumed=session.has_standing_context, refresh_at=RefreshPoint.COMPACTION)
+        )
         return session
 
     async def prepare_input(
         self, agent: UUID, session: HarnessSession, turn: HarnessTurn
     ) -> HarnessInput:
-        if not isinstance(session, MeivaHarnessSession) or agent != turn.agent:
+        config = self._configs(agent)
+        if not isinstance(session, MeivaHarnessSession) or agent != turn.agent or config is None:
             raise ValueError("Meiva Harness input is bound to a different agent session")
         if self._before_offer is not None:
             await self._before_offer(turn)
-        return HarnessInput(turn.key, (), prompt=self._prompt(turn, session))
+        prompt = self._prompt(turn, session)
+        lead = await self._input_context.lead(self._given[session], turn, config, _no_record)
+        return HarnessInput(turn.key, (TextBlock(lead),) if lead else (), prompt=prompt)
+
+    def withdraw_input(self, session: HarnessSession, key: str) -> None:
+        self._input_context.withdraw(self._given[session], key)
+
+    async def observe_event(self, agent: UUID, session: HarnessSession, event: ArpEvent) -> None:
+        await self._input_context.observe(agent, self._given[session], event, session.steer)
+
+    def forget_session(self, session: HarnessSession) -> None:
+        """Release what the session was given after its events have drained."""
+        del self._given[session]
 
     def _materialize(self, config: MeivaHarnessConfig) -> tuple[Path, HarnessLaunchSpec]:
         spec_path = config.host_home / "run" / "meiva_harness" / f"{config.agent}.json"
@@ -199,7 +215,10 @@ class MeivaHarnessSessions:
                 peer = inbound_peer_for(source, request.sender_lookup, fact)
                 members.append(
                     InputMember(
-                        text=quoted_context(
+                        # The handoff itself is in the lead text.
+                        text=""
+                        if fact.kind is InboxKind.HARNESS_HANDOFF
+                        else quoted_context(
                             inbound_content(fact), host_chat_quote(fact.payload_json)
                         ),
                         source=source,
@@ -222,41 +241,12 @@ class MeivaHarnessSessions:
             peer=lead.peer,
             attachment_notice=lead.attachment_notice,
             followers=tuple(followers),
-            label=session.label(),
-            alias=self._alias_for(request.agent),
             open_questions=session.questions(),
-            opening_notes=request.opening_notes,
-            hosted_context=hosted_context_frame(request.hosted_context),
         )
 
 
-def hosted_context_frame(context: HostedMemory | None) -> HostedContextFrame | None:
-    if context is None:
-        return None
-    rows = context.ancestors()
-    local_host = context.local_host
-    if not isinstance(local_host, str) or not local_host:
-        raise ValueError("hosted context has no local host name")
-    ancestors: list[AncestorFrame] = []
-    for row, path in rows:
-        host = row.host
-        if host is not None and not isinstance(host, str):
-            raise ValueError("born ancestor host name is not a string")
-        ancestors.append(
-            AncestorFrame(
-                uuid=row.uuid,
-                alias=row.alias,
-                label=row.label,
-                host=host,
-                depth=row.depth,
-                workspace=path,
-            )
-        )
-    return HostedContextFrame(
-        shared_memory=context.shared_memory,
-        local_host=local_host,
-        ancestors=tuple(ancestors),
-    )
+async def _no_record() -> None:
+    """Meiva Harness reports every compaction itself, so no record needs checking for one."""
 
 
 def clean_stale_run_files(home: Path) -> tuple[Path, ...]:

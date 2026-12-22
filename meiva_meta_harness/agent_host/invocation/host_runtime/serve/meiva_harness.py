@@ -11,8 +11,8 @@ from base.host.env.agent_slices import AgentSlices
 from base.host.env.processes import ProcessHomes
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness_config import (
     MeivaHarnessConfig,
-    resolved_settings,
 )
+from meiva_meta_harness.agent_host.invocation.provider.prompt_settings import PromptSettings
 
 from ..config import AgentConfig, require_external_directory
 
@@ -99,13 +99,11 @@ def _entry_harness_config(
         node=config.node,
         darwin=darwin,
         environment=dict(environment),
-        settings=resolved_settings(slices),
+        settings=PromptSettings(slices, credentials_path, credentials_uid),
         model=model,
-        credentials_file=credentials_path,
-        credentials_uid=None if credentials_path is None else credentials_uid,
         llm_override="",
         sdk_disable=disabled_sdk,
-        birth_label=entry.label,
+        label=entry.label,
     )
 
 

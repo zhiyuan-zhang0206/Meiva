@@ -16,9 +16,9 @@ from base.agents.messages.reply_intent import DISPLAY_TO_USER
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.clock.tests.fakes import system_clock
-from base.clock.tests.seeded_rng import seeded_rng
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
+from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
@@ -310,7 +310,12 @@ async def test_the_next_host_reads_the_real_record_of_a_killed_turn(
         record_open_turn(conn, OpenTurn("claude_code", None, "live", at, at, (inbox_id,)))
     _write_turn(_record_path(config), key, "Killed mid-turn", closed=completed)
 
-    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=system_clock(), rng=seeded_rng())
+    adapter = HostHarnessAdapter(
+        {AGENT: config},
+        writes,
+        clock=system_clock(),
+        input_context=input_context(writes, system_clock()),
+    )
     assert await external_driver(writes, system_clock(), adapter, config).startup(AGENT) == ()
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert read_open_turn(conn) is None

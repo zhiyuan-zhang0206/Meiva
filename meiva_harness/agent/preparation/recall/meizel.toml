@@ -1,4 +1,0 @@
-exports = ["memory.py"]
-
-[purity]
-"." = "strict"

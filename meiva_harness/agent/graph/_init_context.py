@@ -13,13 +13,11 @@ from base.agents.prompt.question_render import reinjection_text
 from base.agents.prompt.skill_selection import indexed_skill_identifiers
 from base.log import logger
 from meiva.support.context import MeivaContext
-from meiva.support.notes.external_notes import project_skills_note
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.messages import NoteTag, harness_note_message
 from meiva_harness.agent.nodes import INIT_CONTEXT, NodeName
 from meiva_harness.agent.preparation.question_context import read_agent_open_questions
 from meiva_harness.agent.state import CapabilitiesState, ContextReset
-from meiva_harness.input_composer.message import opening_note_message
 from meiva_harness.input_composer.prompt.context_notes import context_notes
 from meiva_harness.input_composer.prompt.live import skill_view
 from meiva_harness.input_composer.prompt.system_prompt import build_system_prompt
@@ -108,19 +106,9 @@ async def init_context_node(
             )
         )
 
-        # An eval has no admitted inbox or standing context. A host-local
-        # inbox still establishes the ordinary Meiva Harness head with its host facts.
-        notes = context_notes(ctx.feature_registry(), ctx) if standing else []
-        if standing and ctx.meiva_harness_host_prompt is not None:
-            project = project_skills_note(
-                ctx.agent_workspace(),
-                ctx.harness,
-                now=ctx.require_clock().now(),
-                inputs=ctx.timestamp_policy(),
-                indexed=indexed,
-            )
-            if project is not None:
-                notes.append(opening_note_message(project))
+        # MMH delivers its standing context with the next input, or into the turn that compacted.
+        # An eval has no host and gets neither.
+        notes = context_notes(ctx) if standing else []
         logger.info(
             "[init-context] establishing: {} note(s) + {} tail message(s), resume={}",
             len(notes),

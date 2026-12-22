@@ -11,8 +11,8 @@ from uuid import UUID
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.clock import Clock
 from base.clock.tests.fakes import system_clock
-from base.clock.tests.seeded_rng import seeded_rng
 from base.lm.pricing import PriceBook
+from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
     record_local,
@@ -221,10 +221,14 @@ def external_driver(
         adapter,
         {AGENT: profile},
         lambda _: profile,
-        lambda mapping: HostHarnessAdapter(mapping, writes, clock=clock, rng=seeded_rng()),
+        lambda mapping: HostHarnessAdapter(
+            mapping, writes, clock=clock, input_context=input_context(writes, clock)
+        ),
         clock,
     )
-    meiva = MeivaHarnessSessions(lambda _: None, writes, clock=clock)
+    meiva = MeivaHarnessSessions(
+        lambda _: None, writes, clock=clock, input_context=input_context(writes, clock)
+    )
     return HostDrivers(
         writes,
         runtime,

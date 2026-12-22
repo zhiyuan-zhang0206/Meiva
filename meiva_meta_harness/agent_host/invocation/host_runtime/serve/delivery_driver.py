@@ -113,7 +113,7 @@ class HostDrivers:
 
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
         if is_built_in(self.harness.active_harness(agent)):
-            return await self.meiva.open_session(agent, first)
+            return await self.meiva.open_session(agent)
         profile = self.harness.settings[agent]
         try:
             return await self.harness.open_session(agent, first)
@@ -129,7 +129,9 @@ class HostDrivers:
         return await self.harness.sessions[session].prepare_input(agent, session, batch)
 
     def withdraw_input(self, session: HarnessSession, key: str) -> None:
-        if session.harness != "meiva":
+        if session.harness == "meiva":
+            self.meiva.withdraw_input(session, key)
+        else:
             self.harness.sessions[session].withdraw_input(session, key)
 
     async def observe_event(self, agent: UUID, session: HarnessSession, event: ArpEvent) -> bool:
@@ -138,6 +140,7 @@ class HostDrivers:
                 self.harness.initial.context_usage_store.record(agent, event)
             if isinstance(event, ModelCallFinished):
                 await book_reported_calls(self.writes, agent, (event.call,))
+            await self.meiva.observe_event(agent, session, event)
             if (
                 isinstance(event, SessionFailed)
                 and event.stream_end is not None
@@ -219,8 +222,11 @@ class HostDrivers:
         )
         members = {fact.receipt.inbox_id for batch in submitted for fact in batch.members}
         consumed = await asyncio.to_thread(self._consumed, agent, members)
-        if not writer_alive and session.harness != "meiva":
-            self.harness.sessions.pop(session).forget_session(session)
+        if not writer_alive:
+            if session.harness == "meiva":
+                self.meiva.forget_session(session)
+            else:
+                self.harness.sessions.pop(session).forget_session(session)
         return RecordDrain(consumed, ambiguous)
 
     async def _project_record(

@@ -52,10 +52,9 @@ class GraphHook(Protocol):
 FEATURE_WRITABLE_BASE_FIELDS: frozenset[str] = frozenset({"messages"})
 
 SDK_WRITTEN_BASE_FIELDS: frozenset[str] = frozenset(
-    {"attach", "skill_reads", "ended_with", "ended_with_reason", "cwd"}
+    {"attach", "ended_with", "ended_with_reason", "cwd"}
 )
 
-DEFAULT_NOTE_RANK = 100
 DEFAULT_SECTION_RANK = 100
 
 
@@ -63,20 +62,12 @@ DEFAULT_SECTION_RANK = 100
 class PromptSection:
     build: SectionFn
     rank: int = DEFAULT_SECTION_RANK
-    portable: bool = False
-
-
-@dataclass(frozen=True)
-class ContextNote:
-    build: NoteBuilder
-    rank: int = DEFAULT_NOTE_RANK
 
 
 @dataclass(frozen=True)
 class FeatureContributions:
     system_prompt_sections: tuple[PromptSection, ...] = ()
     compact_reminder_sections: tuple[SectionFn, ...] = ()
-    context_notes: tuple[ContextNote, ...] = ()
     before_turn: tuple[GraphHook, ...] = ()
     state: tuple[type[BaseModel], ...] = ()
 
@@ -94,34 +85,10 @@ class FeatureContributions:
 class ExtensionRegistry:
     features: tuple[tuple[str, FeatureContributions], ...] = ()
 
-    def hosted_prompt(self) -> ExtensionRegistry:
-        """Standing contributions supported by every MMH harness."""
-        return ExtensionRegistry(
-            tuple(
-                (
-                    feature,
-                    FeatureContributions(
-                        system_prompt_sections=tuple(
-                            section
-                            for section in contributions.system_prompt_sections
-                            if section.portable
-                        ),
-                        context_notes=contributions.context_notes,
-                    ),
-                )
-                for feature, contributions in self.features
-            )
-        )
-
     def system_prompt_sections(self) -> Iterator[tuple[str, PromptSection]]:
         for feature, contributions in self.features:
             for section in contributions.system_prompt_sections:
                 yield feature, section
-
-    def context_notes(self) -> Iterator[tuple[str, ContextNote]]:
-        for feature, contributions in self.features:
-            for note in contributions.context_notes:
-                yield feature, note
 
     def compact_reminder_sections(self) -> Iterator[tuple[str, SectionFn]]:
         for feature, contributions in self.features:

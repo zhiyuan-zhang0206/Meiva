@@ -1,3 +1,0 @@
-[uses]
-"test_meiva_memory_recall_hook.py" = ["conftest.py"]
-"test_meiva_memory_inherit.py" = ["conftest.py"]

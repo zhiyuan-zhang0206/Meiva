@@ -22,7 +22,7 @@ from base.api_contracts.harness.model.operations import SDKModelResult as SDKMod
 from base.api_contracts.harness.model.operations import UnderstandRequest as UnderstandRequest
 from base.api_contracts.harness.model.operations import UnderstandTarget as UnderstandTarget
 from base.api_contracts.harness.model.operations import WebReadRequest as WebReadRequest
-from base.api_contracts.harness.notes import AncestorFrame, HostedContextFrame, OpeningNote
+from base.api_contracts.harness.notes import OpeningNote
 from base.api_contracts.harness.records import RECORD_BATCH_LIMIT as RECORD_BATCH_LIMIT
 from base.api_contracts.harness.records import RecordBatch as RecordBatch
 from base.api_contracts.harness.records import RecordRequest as RecordRequest
@@ -73,14 +73,12 @@ def dump_frame(frame: BaseModel) -> bytes:
 __all__ = [
     "MAX_HARNESS_FRAME_BYTES",
     "RECORD_BATCH_LIMIT",
-    "AncestorFrame",
     "ArpCommand",
     "CallUsage",
     "CommittedInput",
     "CommittedTurn",
     "CompactFrame",
     "ContextReading",
-    "HostedContextFrame",
     "InboundPeerFrame",
     "InputMember",
     "InterruptFrame",

@@ -1,5 +1,0 @@
-exports = ["indexes.py", "recall.py"]
-
-[purity]
-"__init__.py" = "strict"
-"recall.py" = "strict"

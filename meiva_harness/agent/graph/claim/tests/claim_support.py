@@ -150,7 +150,8 @@ def scripted_inbox(*batches: list[ClaimedInbound], agent_id: int) -> Runtime[Mei
 def _owning(ctx: MeivaContext, batches: Sequence[list[ClaimedInbound]]) -> Runtime[MeivaContext]:
     pending = deque(batches)
 
-    async def claim() -> list[ClaimedInbound]:
+    async def claim(*, ending: bool) -> list[ClaimedInbound]:
+        del ending
         return pending.popleft() if pending else []
 
     host_ctx = as_meiva_harness_host(ctx, resolve_meiva_home())

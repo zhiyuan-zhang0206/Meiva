@@ -6,7 +6,6 @@ import sys
 import types
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TypeGuard
 
 from base.packages.skills.tree import Skill, Tree, flatten, identifier
 from base.paths import repo_root, skills_dir
@@ -149,33 +148,6 @@ def record_skill_invoked_by_path(path: str | Path) -> bool:
     return False
 
 
-def _is_state_dict(value: object) -> TypeGuard[dict[str, object]]:
-    return isinstance(value, dict)
-
-
-def _note_skill_read(skill_identifier: str) -> None:
-    """Hand the identifier of a skill whose body was just read to the exec turn's state update,
-    so the agent host knows which skills are already in this context window (skill recall
-    does not offer them again).
-
-    The same single point as the `skill_invoked` audit, so every recorded read is covered. Plain strings only: this runs in the exec child, which must not import the
-    agent state classes or the model stack. Outside an exec turn there is no state update to
-    carry it and the read is not noted; a `skill_reads` value that is not a list — agent code
-    wrote the channel by hand — drops the note too, because a skill read must hand the body
-    over whatever the state channel holds."""
-
-    if not process_context.in_exec_turn():
-        return
-    update = process_context.get_state_update()
-    if not _is_state_dict(update):
-        return  # agent code replaced the slot; the exec child reports that at exit
-    reads = update.get("skill_reads", [])
-    if not isinstance(reads, list):
-        return
-    if skill_identifier not in reads:
-        update["skill_reads"] = [*reads, skill_identifier]
-
-
 def _record_skill_invoked(skill: Skill) -> None:
     """Record that this agent read this skill's SKILL.md: one `skill_invoked` audit event
     at the `"loaded"` depth, written to the process log at the moment of the file read.
@@ -189,7 +161,6 @@ def _record_skill_invoked(skill: Skill) -> None:
         agent = require_agent_id(context)
     except RuntimeError:
         return
-    _note_skill_read(identifier(skill))
     if context is None:
         return
 

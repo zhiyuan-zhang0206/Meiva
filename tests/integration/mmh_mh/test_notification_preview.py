@@ -11,6 +11,7 @@ from threading import Lock
 from uuid import UUID
 
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun
+from langchain_core.language_models import BaseChatModel
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatResult
@@ -34,8 +35,6 @@ from base.lm.harness.antigravity.transcript.input_store import (
 from base.lm.harness.antigravity.transcript.snapshot import transcript_paths
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
-from base.lm.provider_keys import ProviderKeys
-from meiva_harness.lm.hosted_model import BoundModel
 from meiva_harness.process import run_harness
 from meiva_harness.tests.spec_fixture import make_launch_spec
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
@@ -388,8 +387,8 @@ async def test_preview_resolves_a_meiva_harness_checkpoint_reply(tmp_path: Path)
 
     output = _SessionOutput()
 
-    def binder(_spec: object, _slices: object, _catalog: object) -> BoundModel:
-        return BoundModel(_model(), ProviderKeys({}))
+    def binder(_spec: object, _slices: object, _catalog: object) -> BaseChatModel:
+        return _model()
 
     code = await run_harness(
         spec,

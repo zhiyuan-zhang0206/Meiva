@@ -7,7 +7,11 @@ from pathlib import Path
 from base.agents.prompt.capabilities import recall_candidates
 from base.agents.prompt.recall.skill_questions import RecallCandidate
 from base.agents.prompt.sdk_scope import disabled_by_sdk_config
-from base.agents.prompt.skill_selection import SkillView, resolve_prompt_skills
+from base.agents.prompt.skill_selection import (
+    SkillView,
+    indexed_skill_identifiers,
+    resolve_prompt_skills,
+)
 from base.host.env.agent_slices import Prompt
 from base.log import logger
 from base.packages.skills.tree import target
@@ -35,6 +39,10 @@ def _view(prompt: Prompt, meiva_home: Path) -> SkillView:
 
 def offerable_skills(prompt: Prompt, meiva_home: Path) -> list[RecallCandidate]:
     return recall_candidates(_view(prompt, meiva_home))
+
+
+def indexed_skills(prompt: Prompt, meiva_home: Path) -> frozenset[str]:
+    return frozenset(indexed_skill_identifiers(_view(prompt, meiva_home)))
 
 
 def preloaded_skills_text(prompt: Prompt, meiva_home: Path, *, file_tool: str) -> str | None:

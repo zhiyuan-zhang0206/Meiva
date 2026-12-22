@@ -17,7 +17,8 @@ from base.clock import Clock
 from base.host.boundary.untyped import object_of
 from base.lm.harness.protocol import HarnessSession
 from base.log import logger
-from meiva_meta_harness.agent_host.invocation.composer.recall_record import RecallRecords
+from meiva_meta_harness.agent_host.invocation.composer.input_context import InputContext
+from meiva_meta_harness.agent_host.invocation.composer.recall import InputRecall
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
@@ -580,18 +581,19 @@ def open_runtime_harnesses(
     register_tools: Callable[[UUID, HostHarnessConfig], HostToolLaunch] | None,
     rng: random.Random,
 ) -> RuntimeHarnesses:
-    writes, meter, recall_records = runtime.writes, ContextUsageStore(), RecallRecords()
+    writes, meter = runtime.writes, ContextUsageStore()
+    timestamps = TimestampSource(clock, timestamps_enabled=False)
+    context = InputContext(writes, clock, InputRecall(writes, rng), timestamps=timestamps)
 
     def adapter(settings: Mapping[UUID, HostHarnessConfig]) -> HostHarnessAdapter:
         return HostHarnessAdapter(
             settings,
             writes,
             clock=clock,
-            rng=rng,
             register_tools=register_tools,
-            timestamps=TimestampSource(clock, timestamps_enabled=False),
+            timestamps=timestamps,
             context_usage=meter,
-            recall_records=recall_records,
+            input_context=context,
         )
 
     return RuntimeHarnesses(runtime, adapter(configs), configs, settings, adapter, clock)

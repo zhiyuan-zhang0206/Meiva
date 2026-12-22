@@ -33,9 +33,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.runtime_
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.quiesce import QuiesceGate
 from meiva_meta_harness.agent_host.invocation.host_runtime.sdk.host_sdk import HostSDKServer
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
-    shown_labels,
-)
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat import (
     ConversationStreams,
 )
@@ -87,7 +84,6 @@ def host_delivery(
     sdk: HostSDKServer | None,
     watch: ConversationStreams,
     usage: HostUsageServices,
-    alias_for: Callable[[UUID], int | None],
 ) -> tuple[DeliveryService, dict[UUID, Harness], QuiesceGate, Callable[[UUID], Awaitable[None]]]:
     del home
     configured_meiva = {agent for agent in active if is_built_in(harness.active_harness(agent))}
@@ -97,17 +93,13 @@ def host_delivery(
     def meiva_config(agent: UUID) -> MeivaHarnessConfig | None:
         return process.meiva_harness.configs.get(agent)
 
-    def meiva_label(agent: UUID, config: MeivaHarnessConfig) -> str | None:
-        return shown_labels(writes, (agent,), lambda _agent: config.birth_label)[agent]
-
     driver = MeivaHarnessSessions(
         meiva_config,
         writes,
         clock=process.clock,
         questions=lambda agent: HostQuestions(writes, process.clock.now).read(agent),
-        label_for=meiva_label,
+        input_context=harness.initial.input_context,
         sdk=sdk if process.config.enable_sdk else None,
-        alias_for=alias_for,
     )
     loop = asyncio.get_running_loop()
     quiesce = QuiesceGate(process.clock.now)

@@ -39,10 +39,6 @@ from langchain_core.messages import (
 from base.api_contracts.harness.values import NoteTag
 from meiva_harness.agent.messages.tail import (
     has_conversation,
-    last_agent_inbound_text,
-    tail_has_agent_inbound,
-    tail_has_recallable_inbound,
-    tail_has_skill_recall_inbound,
 )
 from meiva_harness.input_composer.message import (
     InboundTimes,
@@ -66,12 +62,8 @@ __all__ = [
     "harness_reminder_message",
     "has_conversation",
     "inbound_message",
-    "last_agent_inbound_text",
     "read_meiva_kwargs",
     "system_note_message",
-    "tail_has_agent_inbound",
-    "tail_has_recallable_inbound",
-    "tail_has_skill_recall_inbound",
 ]
 
 

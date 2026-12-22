@@ -1,4 +1,4 @@
-# meiva:link meiva_harness/agent/graph/docs/skill-recall.md
+# meiva:link meiva_meta_harness/docs/agents/harness/recall.md
 
 from collections.abc import Mapping, Sequence
 from typing import NamedTuple

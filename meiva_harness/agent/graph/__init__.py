@@ -7,9 +7,7 @@
 # child's protocol, etc.). Three node families are subpackages, one package per
 # node (`claim/`, `llm/`, `exec/`) — each re-exports its node from `node.py`, so
 # callers do not name the file. External harnesses never run on this graph.
-# Two more packages group what the nodes
-# read: `prompt/` (system prompt and standing context notes) and `recall/`
-# (passive memory recall):
+# What the nodes read is in `meiva_harness/input_composer/prompt/` (system prompt and context notes):
 #
 #   - `claim/node.py`      — claim node: pipeline orchestrator (long await + dispatch by inbound kind)
 #   - `claim/_routing.py`  — claim lifecycle routing: ClaimGoto + batch winner resolution
@@ -31,7 +29,6 @@
 #   - `interrupt/`       — durable interrupt watcher (cancel/terminate/restart) and the model-vs-interrupt race
 #   - `prompt/system_prompt.py` — system prompt dynamic assembly (base + plugin contributions)
 #   - `prompt/capabilities.py`, `prompt/context_notes.py` — the `# Capabilities` index, standing context notes
-#   - `recall/memory_recall.py` — passive memory recall
 #
 # Public API is lazily re-exported via this __init__.py (PEP 562) — external
 # `from meiva_harness.agent.graph import X` callers don't need to know the submodule layout,

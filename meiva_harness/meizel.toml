@@ -11,7 +11,7 @@ exports = ["__init__.py", "agent", "cli.py", "features", "history", "input_compo
 "messages" = ["lm"]
 "process.py" = ["agent", "history", "lm", "record_wire.py", "runtime.py", "storage"]
 "record_wire.py" = ["agent", "history", "lm", "storage"]
-"runtime.py" = ["agent", "features", "history", "input_composer", "lm", "messages", "record_wire.py", "storage"]
+"runtime.py" = ["agent", "features", "history", "lm", "messages", "record_wire.py", "storage"]
 "sdk" = ["lm"]
 "tests" = ["agent", "cli.py", "lm", "process.py", "record_wire.py", "runtime.py", "sdk", "storage"]
 

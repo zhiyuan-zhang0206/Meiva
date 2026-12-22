@@ -62,8 +62,6 @@ def __getattr__(name: str) -> Path:
 def _shared_root() -> Path:
     ctx = process_context.ambient_context()
     if ctx is not None:
-        if ctx.hosted_context is not None:
-            return ctx.hosted_context.shared_memory
         return base.paths.memory_dir(home=ctx.require_meiva_home())
     environ = attachment_transport.host_process_environ()
     home = Path(environ.get(MEIVA_HOME_ENV, ""))

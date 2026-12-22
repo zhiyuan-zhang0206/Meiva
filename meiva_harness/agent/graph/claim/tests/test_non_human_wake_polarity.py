@@ -106,7 +106,8 @@ def test_deferred_human_chat_during_compaction_does_not_flip_polarity_early() ->
 async def test_claim_node_impl_resets_polarity_when_the_turn_ends() -> None:
     tid = 7
 
-    async def empty_inbox() -> list[ClaimedInbound]:
+    async def empty_inbox(*, ending: bool) -> list[ClaimedInbound]:
+        del ending
         return []
 
     base = make_runtime(agent_id=tid)

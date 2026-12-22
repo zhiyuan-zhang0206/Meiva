@@ -1,5 +1,5 @@
-exports = ["code", "memory", "registry.py", "self_evolution"]
+exports = ["code", "registry.py", "self_evolution"]
 
 
 [uses]
-"registry.py" = ["code", "fleet", "memory", "self_evolution"]
+"registry.py" = ["code", "fleet", "self_evolution"]

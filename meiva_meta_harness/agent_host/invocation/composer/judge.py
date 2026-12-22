@@ -19,7 +19,7 @@ from base.lm.provider_keys import ProviderKeys
 from base.lm.usage.recording import CallRecorder
 from base.log import logger
 
-from ..provider.session_config import HostHarnessConfig
+from ..provider.prompt_settings import AgentProfile
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +72,7 @@ class Judge:
 # `None` when this machine cannot ask the model. A missing key is an ordinary setup and stays
 # silent; a file that does not parse or a model nobody declares is a mistake and is logged.
 def judge_for(
-    config: HostHarnessConfig,
+    config: AgentProfile,
     agent: UUID,
     transport: httpx.AsyncBaseTransport | None,
     now: datetime,

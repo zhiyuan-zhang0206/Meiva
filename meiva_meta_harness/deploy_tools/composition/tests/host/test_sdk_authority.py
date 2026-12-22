@@ -28,7 +28,6 @@ from base.api_contracts.host.host_capability_wire import (
     ClaimAlias,
     CreateSchedule,
     ManageSchedule,
-    ReadBornChain,
     SearchMemory,
 )
 from base.daemon.http_transport import RouteHandler
@@ -280,7 +279,6 @@ _AGENT_ROW_REQUESTS: tuple[HostSDKRequest, ...] = (
     ReadScheduleDirectory(),
     ReadScheduleDetails(schedule_id=1),
     SearchMemory(query="CI", purpose="search"),
-    ReadBornChain(),
     IdentifyCaller(),
     AskUser(body=parse_ask_items([{"title": "q"}]), operation_key="k"),
     CloseUserQuestion(id=1),

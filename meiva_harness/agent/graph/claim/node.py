@@ -114,7 +114,7 @@ async def claim_node_impl(
     agent_id = runtime.context.require_agent_id()
 
     try:
-        batch = await claim()
+        batch = await claim(ending=claim_will_idle(state))
     except RuntimeOwnershipLostError:
         return Command[ClaimGoto](update={"exit_requested": True}, goto=END)
     if not batch:

@@ -17,23 +17,17 @@ from meiva.support.context import MeivaContext
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.graph.hooks import compact
 from meiva_harness.agent.graph.hooks.compact import conversation_messages
-from meiva_harness.agent.messages import NoteTag
-from meiva_harness.agent.nodes import BEFORE_TURN
+from meiva_harness.agent.messages import NoteTag, has_conversation
+from meiva_harness.agent.preparation.inbound import context_message, system_note_tag
 from meiva_harness.agent.preparation.inbound import is_human_wake_item as is_human_wake_item
 from meiva_harness.agent.preparation.inbound import prepare_chat_inbound as prepare_chat_inbound
 from meiva_harness.agent.preparation.inbound import (
     prepare_heartbeat_inbound as prepare_heartbeat_inbound,
 )
 from meiva_harness.agent.preparation.inbound import (
-    prepare_steered_inbound as prepare_steered_inbound,
-)
-from meiva_harness.agent.preparation.inbound import (
     prepare_system_note_inbound as prepare_system_note_inbound,
 )
-from meiva_harness.agent.preparation.inbound import system_note_tag
 from meiva_harness.lm.catalog import require_model_catalog
-
-from ._routing import ClaimGoto
 
 
 @dataclass
@@ -45,7 +39,7 @@ class BatchState:
     """
 
     new_msgs: list[BaseMessage] = field(default_factory=list[BaseMessage])
-    next_goto: ClaimGoto = BEFORE_TURN
+    compact_requested: bool = False
     compact_summary: str | None = None
     interrupted: bool = False
     committed_chat_ids: list[int] = field(default_factory=list[int])
@@ -85,8 +79,8 @@ async def _handle_compact_request(
     st: BatchState,
 ) -> None:
     assert ctx.llm is not None, "_handle_compact_request requires ctx.llm"  # noqa: S101
-    content_count = len(conversation_messages(state.messages))
-    if not content_count:
+    st.compact_requested = True
+    if not has_conversation(state.messages):
         logger.info(
             "[{label}] {body}",
             label="compact-request",
@@ -106,7 +100,7 @@ async def _handle_compact_request(
             label="compact-request",
             event="compact_request",
             minimum_chars=0,
-            content_count=content_count,
+            content_count=len(conversation_messages(state.messages)),
         )
     except Exception as e:
         cause = e.__cause__
@@ -174,6 +168,8 @@ async def _dispatch_item(
         await _handle_chat(ctx, item, st)
     elif kind == InboundKind.SYSTEM_NOTE:
         await _handle_system_note(ctx, item, st)
+    elif kind == InboundKind.CONTEXT:
+        st.new_msgs.append(context_message(ctx, item))
     elif kind == InboundKind.COMPACT_REQUEST:
         await _handle_compact_request(ctx, agent_id, state, st)
     elif kind == InboundKind.INTERRUPT:
@@ -197,7 +193,11 @@ async def dispatch_batch(
 
 
 def _is_continuation_item(item: ClaimedInbound) -> bool:
-    return item.kind in (InboundKind.COMPACT_REQUEST, InboundKind.INTERRUPT)
+    return item.kind in (
+        InboundKind.CONTEXT,
+        InboundKind.COMPACT_REQUEST,
+        InboundKind.INTERRUPT,
+    )
 
 
 # meiva:note

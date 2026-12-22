@@ -13,8 +13,8 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.harness.arp.events import ArpEvent, TurnCompleted
 from base.clock.tests.fakes import system_clock
-from base.clock.tests.seeded_rng import seeded_rng
 from base.lm.harness import HarnessSession
+from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.external.host_projection import ExternalRecordSource
 from meiva_meta_harness.agent_host.invocation.harness_process_store import read_harness_process
@@ -114,12 +114,22 @@ async def test_antigravity_resident_stream_reads_record_confirmed_inputs_and_rea
 ) -> None:
     home = tmp_path.resolve()
     writes, config = _configured(home)
-    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=system_clock(), rng=seeded_rng())
+    adapter = HostHarnessAdapter(
+        {AGENT: config},
+        writes,
+        clock=system_clock(),
+        input_context=input_context(writes, system_clock()),
+    )
     first = _enqueue(writes, "one", "first user input")
     session = await adapter.open_session(AGENT, first)
     identity = adapter.session_identity(session)
     source = ExternalRecordSource("antigravity", config.provider_home, config.workspace)
-    recovered = HostHarnessAdapter({AGENT: config}, writes, clock=system_clock(), rng=seeded_rng())
+    recovered = HostHarnessAdapter(
+        {AGENT: config},
+        writes,
+        clock=system_clock(),
+        input_context=input_context(writes, system_clock()),
+    )
     assert recovered.bound_sessions(AGENT, source) == (identity,)
     try:
         with writes.local_turn_transaction(AGENT, write=False) as (conn, _):

@@ -14,12 +14,12 @@ from pydantic import ValidationError
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.live_chat import LiveHostModel
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from base.clock.tests.seeded_rng import seeded_rng
 from base.host.atomic_io import write_text_atomic
 from base.host.env.processes import ProcessHomes
 from base.paths import workspaces_root
 from meiva.support.context import MeivaContext
 from meiva.support.host_sdk import SpawnAgent
+from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness import MeivaHarnessSessions
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness_config import (
@@ -620,10 +620,12 @@ async def test_user_created_meiva_agent_runs_live_and_reopens_after_restart(
     clock = Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS)
     harness = RuntimeHarnesses(
         RuntimeStore(writes, state.config),
-        HostHarnessAdapter({}, writes, clock=clock, rng=seeded_rng()),
+        HostHarnessAdapter({}, writes, clock=clock, input_context=input_context(writes, clock)),
         {},
         _no_external_settings,
-        lambda settings: HostHarnessAdapter(settings, writes, clock=clock, rng=seeded_rng()),
+        lambda settings: HostHarnessAdapter(
+            settings, writes, clock=clock, input_context=input_context(writes, clock)
+        ),
         clock,
     )
     launches = _meiva_launches(request, state)
@@ -683,10 +685,10 @@ async def test_user_created_meiva_agent_runs_live_and_reopens_after_restart(
             entry.workspace,
             _MEIVA_MODEL,
         )
-        assert launch.birth_label == "Web Meiva"
-        assert MeivaHarnessSessions(launches.configs.get, writes, clock=clock).configured(
-            _BIRTH_AGENT
-        )
+        assert launch.label == "Web Meiva"
+        assert MeivaHarnessSessions(
+            launches.configs.get, writes, clock=clock, input_context=input_context(writes, clock)
+        ).configured(_BIRTH_AGENT)
         stop.set()
 
     restarted = prepare_managed_birth(

@@ -1,6 +1,5 @@
 [uses]
 "test_capabilities_index.py" = ["skill_support.py"]
 "test_live_reads.py" = ["skill_support.py"]
-"test_preloaded_skills.py" = ["skill_support.py"]
 "test_skill_selection.py" = ["skill_support.py"]
 "test_system_prompt.py" = ["skill_support.py"]

@@ -109,7 +109,6 @@ def test_operation_rows_cover_the_mounted_transports_once() -> None:
         "schedule_send",
         "memory_search",
         "memory_read",
-        "born_chain",
         "identity",
         "claim_alias",
         "set_label",
@@ -153,7 +152,6 @@ def test_operation_rows_bind_sdk_and_mcp_transports() -> None:
     }
     assert {key for key, row in by_key.items() if row.sdk and row.mcp} == both
     assert {key for key, row in by_key.items() if row.sdk and not row.mcp} == {
-        "born_chain",
         "schedule_send",
         "identity",
         "shell_allocate",
@@ -239,7 +237,6 @@ _READ_SDK_KEYS = frozenset(
         "list_schedules",
         "get_schedule",
         "memory_search",
-        "born_chain",
         "shell_list",
         "self_timeline",
     }

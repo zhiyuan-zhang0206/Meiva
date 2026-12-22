@@ -7,7 +7,7 @@ import os
 import shlex
 import signal
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing, contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -51,7 +51,12 @@ from meiva_harness.process import load_launch_spec
 from meiva_harness.record_wire import database_path
 from meiva_harness.storage.schema import MEIVA_HARNESS_DB
 from meiva_harness.tests.fake_model import BEFORE_COMPACTION, COMPACTED_AWAY
-from meiva_meta_harness.agent_host.invocation.composer.tests.recall_fixture import no_hits
+from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
+from meiva_meta_harness.agent_host.invocation.composer.tests.recall_fixture import (
+    DecisionServer,
+    no_hits,
+    write_skill,
+)
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness import (
     MeivaHarnessSessions,
     clean_stale_run_files,
@@ -241,6 +246,16 @@ async def _wait_for[T](events: AsyncIterator[ArpEvent], kind: type[T]) -> T:
     pytest.fail(f"session ended before {kind.__name__}")
 
 
+async def _observed(
+    factory: MeivaHarnessSessions, session: HarnessSession
+) -> AsyncGenerator[ArpEvent, None]:
+    """The session's events, each shown to the factory first, as the Host's driver does."""
+    async with aclosing(session.events()) as events:
+        async for event in events:
+            await factory.observe_event(AGENT, session, event)
+            yield event
+
+
 async def _deliver(
     factory: MeivaHarnessSessions, session: HarnessSession, offer: HarnessTurn
 ) -> None:
@@ -303,9 +318,11 @@ async def test_executed_code_sees_every_sdk_member_that_works(
     home = tmp_path.resolve()
     writes = _host(home)
     config = _config(home, llm_override=_SDK_MEMBERS, enable_sdk=enable_sdk)
-    factory = MeivaHarnessSessions(lambda _agent: config, writes, clock=_clock())
+    factory = MeivaHarnessSessions(
+        lambda _agent: config, writes, clock=_clock(), input_context=input_context(writes, _clock())
+    )
     offer = _offer(writes, "List your SDK")
-    session = await factory.open_session(AGENT, offer)
+    session = await factory.open_session(AGENT)
     try:
         async with aclosing(session.events()) as events:
             await _deliver(factory, session, offer)
@@ -319,25 +336,29 @@ async def test_executed_code_sees_every_sdk_member_that_works(
 
 
 # meiva:note
-# Two turns of a real session over its checkpoint file. The context is compacted in the first step,
-# by the Agent or by the harness. The model then reads the standing head and the summary (with the
-# note naming the history dump) and nothing of the old history: not the step that compacted, its
-# call or its result. The next turn adds only what came after.
+# A real session over its checkpoint file. The context is compacted in the second turn's first step,
+# by the Agent or by the harness. The Host then gives the new window its standing context inside the
+# same turn, so the next model call reads the standing head, the summary (with the note naming the
+# history dump) and MMH's note, and nothing of the old history: not the step that compacted, its call
+# or its result. The next turn adds only what came after.
 @pytest.mark.parametrize("model", [_SELF_COMPACTING, _AUTO_COMPACTED])
 async def test_a_compacted_agent_goes_on_from_its_summary(tmp_path: Path, model: str) -> None:
     home = tmp_path.resolve()
     writes = _host(home)
     config = _config(home, llm_override=model, enable_sdk=True)
-    factory = MeivaHarnessSessions(lambda _agent: config, writes, clock=_clock())
+    factory = MeivaHarnessSessions(
+        lambda _agent: config, writes, clock=_clock(), input_context=input_context(writes, _clock())
+    )
     compacted = "system,system_note,compact_summary,system_note"
+    window = "summary=True old=False standing=True"
     turns = (
         (_offer(writes, COMPACTED_AWAY), BEFORE_COMPACTION),
-        (_offer(writes, "Work"), f"{compacted} summary=True old=False"),
-        (_offer(writes, "Go on"), f"{compacted},ai,inbound summary=True old=False"),
+        (_offer(writes, "Work"), f"{compacted} {window}"),
+        (_offer(writes, "Go on"), f"{compacted},ai,inbound {window}"),
     )
-    session = await factory.open_session(AGENT, turns[0][0])
+    session = await factory.open_session(AGENT)
     try:
-        async with aclosing(session.events()) as events:
+        async with aclosing(_observed(factory, session)) as events:
             for offer, reply in turns:
                 await _deliver(factory, session, offer)
                 turn = await _wait_for(events, TurnCompleted)
@@ -348,6 +369,46 @@ async def test_a_compacted_agent_goes_on_from_its_summary(tmp_path: Path, model:
         await session.close()
 
 
+# meiva:note
+# What MMH says in front of an input reaches Meiva Harness through the same service as every other
+# harness: standing context, then the handoff, then Recall's note. Neither a later input nor a new
+# process repeats what the window already holds.
+async def test_a_meiva_window_is_told_everything_once(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    write_skill(home, "review")
+    writes, clock = _host(home), _clock()
+    keys = {"ANTHROPIC_API_KEY": "test-model-key", "GEMINI_API_KEY": "fixture-key"}
+    config = _config(home, credentials=HostCredentials(keys))
+    decisions = DecisionServer(lambda question: 0.95 if "skills.review`" in question else 0.01)
+    context = input_context(writes, clock, decisions.transport)
+    factory = MeivaHarnessSessions(
+        lambda _agent: config, writes, clock=clock, input_context=context
+    )
+    letter = note(
+        "A predecessor's letter",
+        NoteTag.HARNESS_SWITCH,
+        now=clock.now(),
+        inputs=TimestampPolicy.off(),
+    )
+    parts = ("Conversation timezone", letter.text, "meiva.skills.review")
+
+    async def told(offer: HarnessTurn) -> list[int]:
+        session = await factory.open_session(AGENT)
+        try:
+            async with aclosing(_observed(factory, session)) as events:
+                await _deliver(factory, session, offer)
+                turn = await _wait_for(events, TurnCompleted)
+        finally:
+            await session.close()
+        assert turn.committed is not None
+        text = "\n".join(item.payload for item in turn.committed.items)
+        return [text.find(part) for part in parts]
+
+    first = await told(replace(_offer(writes, "Review change 1"), opening_notes=(letter,)))
+    assert first == sorted(first) and first[0] >= 0
+    assert await told(_offer(writes, "Review change 2")) == [-1, -1, -1]
+
+
 async def test_resident_child_keeps_sdk_scope_and_projects_successive_batches(
     tmp_path: Path,
 ) -> None:
@@ -355,7 +416,13 @@ async def test_resident_child_keeps_sdk_scope_and_projects_successive_batches(
     factory_writes = _host(home)
     config = _config(home)
     sdk = _FakeSDK(home)
-    factory = MeivaHarnessSessions(lambda _agent: config, factory_writes, clock=_clock(), sdk=sdk)
+    factory = MeivaHarnessSessions(
+        lambda _agent: config,
+        factory_writes,
+        clock=_clock(),
+        input_context=input_context(factory_writes, _clock()),
+        sdk=sdk,
+    )
     first = replace(
         _offer(factory_writes, "First message"),
         opening_notes=(
@@ -368,7 +435,7 @@ async def test_resident_child_keeps_sdk_scope_and_projects_successive_batches(
         ),
     )
     second = _offer(factory_writes, "Queued member one", "Queued member two")
-    session = await factory.open_session(AGENT, first)
+    session = await factory.open_session(AGENT)
     assert sdk.active and len(sdk.registered) == 1
     try:
         async with aclosing(session.events()) as events:
@@ -376,7 +443,12 @@ async def test_resident_child_keeps_sdk_scope_and_projects_successive_batches(
             for batch in (first, second):
                 await _assert_live_batch(factory, session, batch, events)
 
-        recovered = MeivaHarnessSessions(lambda _agent: config, factory_writes, clock=_clock())
+        recovered = MeivaHarnessSessions(
+            lambda _agent: config,
+            factory_writes,
+            clock=_clock(),
+            input_context=input_context(factory_writes, _clock()),
+        )
         _assert_sealed_batches(recovered, first, second)
         assert sdk.active and len(sdk.registered) == 1
     finally:
@@ -392,10 +464,12 @@ async def test_targeted_interrupt_and_stale_steer_leave_next_turn_eligible(tmp_p
     home = tmp_path.resolve()
     writes = _host(home)
     config = _config(home, llm_override=_SLOW)
-    factory = MeivaHarnessSessions(lambda _agent: config, writes, clock=_clock())
+    factory = MeivaHarnessSessions(
+        lambda _agent: config, writes, clock=_clock(), input_context=input_context(writes, _clock())
+    )
     first = _offer(writes, "Stop this turn")
     queued = _offer(writes, "This turn stays eligible")
-    session = await factory.open_session(AGENT, first)
+    session = await factory.open_session(AGENT)
     try:
         async with aclosing(session.events()) as events:
             await _assert_identity(events)
@@ -429,9 +503,15 @@ async def test_a_call_of_a_turn_cut_short_is_booked_once(tmp_path: Path, killed:
     writes = _host(home)
     config = _config(home, llm_override=_BUSY)
     sdk = _FakeSDK(home)
-    factory = MeivaHarnessSessions(lambda _agent: config, writes, clock=_clock(), sdk=sdk)
+    factory = MeivaHarnessSessions(
+        lambda _agent: config,
+        writes,
+        clock=_clock(),
+        input_context=input_context(writes, _clock()),
+        sdk=sdk,
+    )
     offer = _offer(writes, "Work until stopped")
-    session = await factory.open_session(AGENT, offer)
+    session = await factory.open_session(AGENT)
     try:
         async with aclosing(session.events()) as events:
             await _deliver(factory, session, offer)
@@ -467,9 +547,14 @@ async def test_a_restarted_agent_without_an_alias_resumes_its_thread(
     assert config.thread_id == thread
     offers: list[HarnessTurn] = []
     for text in ("Before the restart", "After the restart"):
-        factory = MeivaHarnessSessions(lambda _agent: config, writes, clock=_clock())
+        factory = MeivaHarnessSessions(
+            lambda _agent: config,
+            writes,
+            clock=_clock(),
+            input_context=input_context(writes, _clock()),
+        )
         offers.append(_offer(writes, text))
-        session = await factory.open_session(AGENT, offers[-1])
+        session = await factory.open_session(AGENT)
         try:
             async with aclosing(session.events()) as events:
                 started = await _wait_for(events, SessionStarted)
@@ -495,7 +580,9 @@ def test_scan_record_rejects_wrong_harness_schema_version(tmp_path: Path) -> Non
     home = tmp_path.resolve()
     writes = _host(home)
     config = _config(home)
-    factory = MeivaHarnessSessions(lambda _agent: config, writes, clock=_clock())
+    factory = MeivaHarnessSessions(
+        lambda _agent: config, writes, clock=_clock(), input_context=input_context(writes, _clock())
+    )
     database = tmp_path / "harness/state/agents" / str(AGENT) / "meiva_harness.db"
     database.parent.mkdir(parents=True)
     replace(MEIVA_HARNESS_DB, version=2).ensure(database, darwin=False, timeout_s=1)
@@ -517,7 +604,9 @@ async def test_compact_can_open_a_session_before_any_chat(tmp_path: Path) -> Non
     home = tmp_path.resolve()
     writes = _host(home)
     config = _config(home)
-    factory = MeivaHarnessSessions(lambda _agent: config, writes, clock=_clock())
+    factory = MeivaHarnessSessions(
+        lambda _agent: config, writes, clock=_clock(), input_context=input_context(writes, _clock())
+    )
     session = await factory.open_session(AGENT)
     try:
         async with aclosing(session.events()) as events:
@@ -533,13 +622,48 @@ async def test_compact_can_open_a_session_before_any_chat(tmp_path: Path) -> Non
         await session.close()
 
 
+# meiva:note
+# The Host offers a message queued during a compact command once the command is done. The message is a
+# turn of its own, with the standing context in front of it once and no reply of the model between.
+async def test_a_message_queued_behind_a_compact_command_is_answered(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    writes = _host(home)
+    config = _config(home)
+    factory = MeivaHarnessSessions(
+        lambda _agent: config, writes, clock=_clock(), input_context=input_context(writes, _clock())
+    )
+    session = await factory.open_session(AGENT)
+    try:
+        async with aclosing(_observed(factory, session)) as events:
+            await _deliver(factory, session, _offer(writes, "Before"))
+            _ = await _wait_for(events, TurnCompleted)
+            async with asyncio.TaskGroup() as tasks:
+                _ = tasks.create_task(session.compact())
+                queued = _offer(writes, "Queued behind the command")
+                _ = tasks.create_task(_wait_for(events, ContextCompacted))
+            await _deliver(factory, session, queued)
+            turn = await _wait_for(events, TurnCompleted)
+    finally:
+        await session.close()
+    assert turn.committed is not None
+    assert [item.input_key for item in turn.committed.inputs] == [queued.key]
+    items = turn.committed.items
+    assert items[3].payload.startswith("Notice from MMH (context window 1)")
+    assert [item.source or item.kind for item in items] == [
+        *("exec_timeout", "compact_request", "history_dump", "context"),
+        *("user", "assistant_message"),
+    ]
+
+
 async def test_missing_model_key_reports_session_failure_before_acceptance(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes = _host(home)
     config = _config(home, credentials=NO_CREDENTIALS)
-    factory = MeivaHarnessSessions(lambda _agent: config, writes, clock=_clock())
+    factory = MeivaHarnessSessions(
+        lambda _agent: config, writes, clock=_clock(), input_context=input_context(writes, _clock())
+    )
     batch = _offer(writes, "Still pending")
-    session = await factory.open_session(AGENT, batch)
+    session = await factory.open_session(AGENT)
     try:
         async with aclosing(session.events()) as events:
             await _assert_identity(events)
@@ -563,7 +687,9 @@ async def test_malformed_harness_frame_fails_the_session(tmp_path: Path) -> None
     script.chmod(0o755)
     writes = _host(home)
     config = replace(_config(home), executable=script)
-    factory = MeivaHarnessSessions(lambda _agent: config, writes, clock=_clock())
+    factory = MeivaHarnessSessions(
+        lambda _agent: config, writes, clock=_clock(), input_context=input_context(writes, _clock())
+    )
     session = await factory.open_session(AGENT)
     try:
         async with aclosing(session.events()) as events:
@@ -602,8 +728,10 @@ async def test_hosted_context_with_ancestors_remains_in_checkpoint(tmp_path: Pat
         no_hits,
     )
     batch = _offer(writes, "Hello with standing context", hosted=standing)
-    factory = MeivaHarnessSessions(lambda _agent: config, writes, clock=_clock())
-    session = await factory.open_session(AGENT, batch)
+    factory = MeivaHarnessSessions(
+        lambda _agent: config, writes, clock=_clock(), input_context=input_context(writes, _clock())
+    )
+    session = await factory.open_session(AGENT)
     try:
         async with aclosing(session.events()) as events:
             await _assert_identity(events)
@@ -653,8 +781,8 @@ def test_meiva_harness_uses_host_credentials_not_a_home_dotenv(tmp_path: Path) -
         ),
     )
 
-    assert config.credentials_file == home.resolve() / "credentials"
-    assert config.credentials_uid == os.geteuid()
+    assert config.settings.credentials_file == home.resolve() / "credentials"
+    assert config.settings.credentials_uid == os.geteuid()
     dumped = config.launch_spec(host_sdk_socket=None).model_dump_json()
     assert "credentials-key" not in dumped
     assert "gemini-fixture" not in dumped
@@ -725,7 +853,9 @@ async def test_autonomous_commit_crosses_the_real_session_parser(tmp_path: Path)
     executable.chmod(0o700)
     writes = _host(home)
     config = replace(_config(home), executable=executable)
-    driver = MeivaHarnessSessions(lambda _agent: config, writes, clock=clock)
+    driver = MeivaHarnessSessions(
+        lambda _agent: config, writes, clock=clock, input_context=input_context(writes, clock)
+    )
     session = await driver.open_session(AGENT)
     try:
         async with aclosing(session.events()) as events:

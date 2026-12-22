@@ -378,7 +378,6 @@ async def serve_host(
             sdk,
             watch,
             usage,
-            local.fleet.alias,
         )
         provider_roster.update(
             {entry.agent: entry.harness for entry in config.agents if entry.agent in client_owned}

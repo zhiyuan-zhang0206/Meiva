@@ -22,6 +22,7 @@ INPUT_PROFILES = {
         "meiva.files.read",
         codeact_timeout=True,
         skill_inspection="meiva.help(meiva.skills.<path>)",
+        user_tone=UserToneVariant.STANDARD,
     ),
     Harness.CLAUDE_CODE: InputProfile("Read"),
     Harness.CODEX: InputProfile("your shell's file-reading commands"),

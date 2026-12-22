@@ -36,7 +36,8 @@ class InterruptScope(StrEnum):
 class InboundKind(StrEnum):
     """Legal values for the live inbound queue kinds.
 
-    The claim node dispatches the kinds accepted by the live queue.
+    The claim node dispatches the kinds accepted by the live queue. `CONTEXT` has no row: it is
+    text MMH already rendered, delivered with an input or into a running turn.
     """
 
     CHAT = "chat"
@@ -44,6 +45,7 @@ class InboundKind(StrEnum):
     COMPACT_REQUEST = "compact_request"
     INTERRUPT = "interrupt"
     HEARTBEAT = "heartbeat"
+    CONTEXT = "context"
 
 
 # meiva:note

@@ -260,7 +260,6 @@ def test_handle_update_add_messages_plain_appends_unchanged():
     [
         "halted",
         "compact",
-        "memory",
         "context_reset",
         "capabilities",
     ],
@@ -538,22 +537,18 @@ async def test_exec_node_merges_plugin_state_update_into_command():
     assert "halted" in update
 
 
-async def test_exec_node_commits_the_skill_reads_the_sdk_writes():
-    """`skill_reads` is a core channel the SDK itself writes (the skills module notes each body it
-    hands over): no plugin declares it and it still passes the key guard into Command(update)."""
-    state = BaseAgentState(
-        messages=[
-            ai_message_with_code("import meiva\nmeiva.state_update['skill_reads'] = ['alpha']")
-        ],
-        halted=False,
-    )
+async def test_exec_node_commits_a_core_field_the_sdk_writes():
+    """The SDK itself writes a few core channels: no plugin declares them and they still pass the
+    key guard into Command(update)."""
+    code = "import meiva\nmeiva.state_update['ended_with_reason'] = 'done'"
+    state = BaseAgentState(messages=[ai_message_with_code(code)], halted=False)
     runtime, config = make_runtime_and_config(AsyncMock())
 
     cmd = await exec_node_impl(
         state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
     )
 
-    assert command_update(cmd)["skill_reads"] == ["alpha"]
+    assert command_update(cmd)["ended_with_reason"] == "done"
 
 
 async def test_exec_node_never_binds_the_slot_in_the_parent():
@@ -631,7 +626,7 @@ async def test_plugin_cannot_overwrite_base_field_via_meiva_state():
 # `_BASE_STATE_FIELDS` is derived from BaseAgentState.model_fields, so the guard covers every
 # base field, including the nested compact / memory sub-states. A plugin writing any of these
 # via state_update without declaring it raises.
-@pytest.mark.parametrize("base_field", ["messages", "halted", "compact", "memory"])
+@pytest.mark.parametrize("base_field", ["messages", "halted", "compact", "capabilities"])
 async def test_state_update_base_field_key_raises(base_field: str) -> None:
     """plugin missing prefix typo writes base field name into state_update → ValueError
     immediately blows up. Without this check, Python dict literal **spread would overwrite,

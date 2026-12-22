@@ -49,7 +49,6 @@ from base.api_contracts.host.host_capability_wire import (
     SDK_CATALOGUE_TIMEOUT_SECONDS,
     SDK_SLOW_TIMEOUT_SECONDS,
     AliasClaimed,
-    BornChainRead,
     ClaimAlias,
     CreateSchedule,
     HostCapabilityCall,
@@ -57,7 +56,6 @@ from base.api_contracts.host.host_capability_wire import (
     ManageSchedule,
     MemoryHit,
     MemorySearchRead,
-    ReadBornChain,
     ScheduleId,
     ScheduleWritten,
     SdkWire,
@@ -630,12 +628,6 @@ class HostSDKClient:
         if not isinstance(response, MemorySearchRead):
             raise HostSDKError("Node host SDK returned another response")
         return response.hits
-
-    def born_chain(self) -> BornChainRead:
-        response = self._request(ReadBornChain())
-        if not isinstance(response, BornChainRead):
-            raise HostSDKError("Node host SDK returned another response")
-        return response
 
     def allocate_shell(
         self,

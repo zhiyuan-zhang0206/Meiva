@@ -10,7 +10,6 @@
 #     turn_idle        — hosted mode: claim found nothing and did not park, so the host ends the turn task
 #     compact          — nested compaction bookkeeping (CompactState, meiva_harness/agent/state_channels.py)
 #     attach           — nested next-turn attachment queue (AttachState, meiva_harness/agent/state_channels.py)
-#     memory           — nested passive-recall bookkeeping (MemoryState, meiva_harness/agent/state_channels.py)
 #     capabilities     — nested capability-index snapshot (CapabilitiesState, meiva_harness/agent/state_channels.py)
 #     context_reset    — nested pending-context-reset bookkeeping (ContextReset, meiva_harness/agent/state_channels.py)
 #
@@ -72,9 +71,6 @@ from meiva_harness.agent.state_channels import (
     CapabilitiesState,
     CompactState,
     ContextReset,
-    MemoryState,
-    SkillRecallState,
-    memory_state_merge,
 )
 from meiva_harness.context.external_attachment.state_schema import (
     MESSAGES_DELTA_CHANNEL,
@@ -280,10 +276,8 @@ __all__ = [
     "CapabilitiesState",
     "CompactState",
     "ContextReset",
-    "MemoryState",
     "PluginStateHandle",
     "PluginStateSchema",
-    "SkillRecallState",
     "accumulate_delta",
     "build_agent_state",
     "build_checkpoint_serde",
@@ -293,7 +287,6 @@ __all__ = [
     "guarded_add_messages",
     "guarded_delta_reducer",
     "is_messages_reducer_form",
-    "memory_state_merge",
     "messages_annotation_key",
     "plugin_state_schema",
     "resolve_reducer",

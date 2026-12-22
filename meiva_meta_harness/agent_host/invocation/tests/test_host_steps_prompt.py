@@ -11,7 +11,6 @@ from uuid import UUID
 import pytest
 
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND, REPLY_VISIBILITY_RULE
-from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.to_user.steps.render import STEPS_COMPACT_REMINDER, USER_MESSAGE_STEPS_REMINDER
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
@@ -19,9 +18,18 @@ from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.user_delivery import StepItemIn
 from base.api_contracts.host.host_capability_wire import BornAncestor
 from base.clock.tests.fakes import system_clock
-from meiva_meta_harness.agent_host.invocation.composer.standing import window_note
+from meiva_meta_harness.agent_host.invocation.composer.input_context import (
+    SessionContext,
+)
+from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
 from meiva_meta_harness.agent_host.invocation.composer.tests.recall_fixture import no_hits
-from meiva_meta_harness.agent_host.invocation.external.host_input import ExternalInputComposer
+from meiva_meta_harness.agent_host.invocation.external.host_input import (
+    ExternalInputComposer,
+    led_input,
+)
+from meiva_meta_harness.agent_host.invocation.external.meiva_harness_config import (
+    MeivaHarnessConfig,
+)
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
     record_local,
 )
@@ -31,6 +39,8 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
 )
 from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
+from meiva_meta_harness.agent_host.invocation.provider.context_window import ContextWindow
+from meiva_meta_harness.agent_host.invocation.provider.prompt_settings import AgentProfile
 from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.provider.session_open import (
@@ -76,6 +86,24 @@ def _setup_writes(home: Path) -> HostLocalWrites:
     writes.activate(AGENT)
     record_local(writes.node.host_db, writes.node.local_node, AGENT)
     return writes
+
+
+async def _no_compaction() -> None:
+    return None
+
+
+async def _compacted() -> int:
+    return 1
+
+
+async def _prompt(
+    writes: HostLocalWrites, turn: HarnessTurn, config: HostHarnessConfig, *, fresh: bool
+) -> str:
+    clock = system_clock()
+    session = SessionContext(ContextWindow(resumed=not fresh))
+    lead = await input_context(writes, clock).lead(session, turn, config, _no_compaction)
+    members = await ExternalInputComposer(writes, clock, None, None).members(turn, config)
+    return led_input(turn.key, lead, members).text
 
 
 def test_provider_instructions_advertise_set_steps_only_when_enabled(tmp_path: Path) -> None:
@@ -192,7 +220,6 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
         display_to_user=True,
         settings=prompt_settings(),
     )
-    adapter = ExternalInputComposer(writes, system_clock(), None, None)
 
     user_delivery = writes.accept(
         InboundRequest(
@@ -208,14 +235,14 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
             user_delivery.receipt, InboxKind.USER, "Please ship this", None, InboxDelivery.STEER
         )
     )
-    prompt_fresh = await adapter.prepare(user_req, visible_cfg, fresh_session=True)
-    assert USER_MESSAGE_STEPS_REMINDER not in prompt_fresh.text
-    assert "# Responding to the user" in prompt_fresh.text
-    assert prompt_fresh.text.count(REPLY_VISIBILITY_RULE) == 1
-    assert "Audit the routes and get review sign-off" in prompt_fresh.text
-    assert "Audit routes" in prompt_fresh.text
-    assert "[~] (in_progress) Waiting for review sign-off" in prompt_fresh.text
-    assert STEPS_COMPACT_REMINDER in prompt_fresh.text
+    prompt_fresh = await _prompt(writes, user_req, visible_cfg, fresh=True)
+    assert USER_MESSAGE_STEPS_REMINDER not in prompt_fresh
+    assert "# Responding to the user" in prompt_fresh
+    assert prompt_fresh.count(REPLY_VISIBILITY_RULE) == 1
+    assert "Audit the routes and get review sign-off" in prompt_fresh
+    assert "Audit routes" in prompt_fresh
+    assert "[~] (in_progress) Waiting for review sign-off" in prompt_fresh
+    assert STEPS_COMPACT_REMINDER in prompt_fresh
 
 
 async def test_host_harness_prepare_input_hides_steps_context(tmp_path: Path) -> None:
@@ -256,7 +283,6 @@ async def test_host_harness_prepare_input_hides_steps_context(tmp_path: Path) ->
         meiva_home=Path("/meiva-home"),
         settings=prompt_settings(),
     )
-    adapter = ExternalInputComposer(writes, system_clock(), None, None)
     user_delivery = writes.accept(
         InboundRequest(
             AGENT,
@@ -271,10 +297,10 @@ async def test_host_harness_prepare_input_hides_steps_context(tmp_path: Path) ->
             user_delivery.receipt, InboxKind.USER, "Please ship this", None, InboxDelivery.STEER
         )
     )
-    prompt_hidden = await adapter.prepare(user_req, hidden_cfg, fresh_session=True)
-    assert USER_MESSAGE_STEPS_REMINDER not in prompt_hidden.text
-    assert "Audit the routes and get review sign-off" not in prompt_hidden.text
-    assert "Audit routes" not in prompt_hidden.text
+    prompt_hidden = await _prompt(writes, user_req, hidden_cfg, fresh=True)
+    assert USER_MESSAGE_STEPS_REMINDER not in prompt_hidden
+    assert "Audit the routes and get review sign-off" not in prompt_hidden
+    assert "Audit routes" not in prompt_hidden
 
     peer_delivery = writes.accept(
         InboundRequest(
@@ -290,10 +316,10 @@ async def test_host_harness_prepare_input_hides_steps_context(tmp_path: Path) ->
             peer_delivery.receipt, InboxKind.PEER, "Peer ping", None, InboxDelivery.STEER
         )
     )
-    prompt_peer = await adapter.prepare(peer_req, visible_cfg, fresh_session=False)
-    assert USER_MESSAGE_STEPS_REMINDER not in prompt_peer.text
-    assert STEPS_COMPACT_REMINDER not in prompt_peer.text
-    await _assert_session_guidance_is_not_repeated(adapter, visible_cfg, user_req, prompt_peer.text)
+    prompt_peer = await _prompt(writes, peer_req, visible_cfg, fresh=False)
+    assert USER_MESSAGE_STEPS_REMINDER not in prompt_peer
+    assert STEPS_COMPACT_REMINDER not in prompt_peer
+    await _assert_session_guidance_is_not_repeated(writes, visible_cfg, user_req, prompt_peer)
 
     disabled_tools = HostToolLaunch(
         home / "sdk.sock", Path(sys.executable), lambda _: nullcontext(), may_set_steps=False
@@ -309,26 +335,53 @@ async def test_host_harness_prepare_input_hides_steps_context(tmp_path: Path) ->
         meiva_home=Path("/meiva-home"),
         settings=prompt_settings(),
     )
-    prompt_disabled = await adapter.prepare(user_req, disabled_cfg, fresh_session=True)
-    assert "Audit the routes and get review sign-off" not in prompt_disabled.text
-    assert "Audit routes" not in prompt_disabled.text
-    assert STEPS_COMPACT_REMINDER not in prompt_disabled.text
+    prompt_disabled = await _prompt(writes, user_req, disabled_cfg, fresh=True)
+    assert "Audit the routes and get review sign-off" not in prompt_disabled
+    assert "Audit routes" not in prompt_disabled
+    assert STEPS_COMPACT_REMINDER not in prompt_disabled
 
 
 async def _assert_session_guidance_is_not_repeated(
-    adapter: ExternalInputComposer, config: HostHarnessConfig, request: HarnessTurn, resume: str
+    writes: HostLocalWrites, config: HostHarnessConfig, request: HarnessTurn, resume: str
 ) -> None:
     assert REPLY_VISIBILITY_RULE not in resume
     correction = replace(
         request, members=(replace(request.inbound, content=REPLY_VISIBILITY_RESEND),)
     )
-    prompt_correction = await adapter.prepare(correction, config)
-    assert REPLY_VISIBILITY_RESEND in prompt_correction.text
-    assert REPLY_VISIBILITY_RULE not in prompt_correction.text
+    prompt_correction = await _prompt(writes, correction, config, fresh=False)
+    assert REPLY_VISIBILITY_RESEND in prompt_correction
+    assert REPLY_VISIBILITY_RULE not in prompt_correction
 
 
-@pytest.mark.parametrize("harness", [Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY])
-async def test_external_startup_delivers_ranked_meiva_memory(
+def _profile(harness: Harness, workspace: Path, home: Path) -> AgentProfile:
+    if harness is not Harness.MEIVA:
+        return HostHarnessConfig(
+            harness,
+            workspace,
+            {"HOME": str(home)},
+            Path(sys.executable),
+            home,
+            meiva_home=home,
+            settings=prompt_settings(),
+        )
+    return MeivaHarnessConfig(
+        agent=AGENT,
+        thread_id=str(AGENT),
+        workspace=workspace,
+        user_home=home,
+        meiva_home=home,
+        host_home=home,
+        executable=Path(sys.executable),
+        node="mini",
+        darwin=False,
+        environment={},
+        settings=prompt_settings(),
+        model="claude-fixture",
+    )
+
+
+@pytest.mark.parametrize("harness", list(Harness))
+async def test_every_harness_starts_with_the_same_ranked_memory(
     tmp_path: Path, harness: Harness
 ) -> None:
     home = tmp_path.resolve()
@@ -343,17 +396,7 @@ async def test_external_startup_delivers_ranked_meiva_memory(
     ):
         path.parent.mkdir(parents=True)
         _ = path.write_text(content, encoding="utf-8")
-    environ = {"HOME": str(home)}
-    config = HostHarnessConfig(
-        harness,
-        workspace,
-        environ,
-        Path(sys.executable),
-        home,
-        meiva_home=home,
-        settings=prompt_settings(),
-    )
-    host = ExternalInputComposer(writes, system_clock(), None, None)
+    profile = _profile(harness, workspace, home)
     delivery = writes.accept(
         InboundRequest(
             AGENT,
@@ -378,7 +421,9 @@ async def test_external_startup_delivers_ranked_meiva_memory(
         HostInboundFact(delivery.receipt, InboxKind.USER, "Continue", None, InboxDelivery.STEER),
         hosted_context=standing,
     )
-    prompt = (await host.prepare(turn, config, fresh_session=True)).text
+    context = input_context(writes, system_clock())
+    fresh = SessionContext(ContextWindow())
+    prompt = await context.lead(fresh, turn, profile, _no_compaction)
     markers = (
         "Use Meiva memory",
         "meiva.memory.SHARED_PATH",
@@ -393,10 +438,9 @@ async def test_external_startup_delivers_ranked_meiva_memory(
     )
     assert str(shared) in prompt and str(workspace / "memory") in prompt
     assert prompt.count(REPLY_VISIBILITY_RULE) == 1
-    resumed = (await host.prepare(turn, config)).text
+    session = SessionContext(ContextWindow(resumed=True))
+    resumed = await context.lead(session, turn, profile, _no_compaction)
     assert not any(marker in resumed for marker in (*markers, REPLY_VISIBILITY_RULE))
-    compacted = await window_note(
-        turn, config, 1, node="mini", now=system_clock().now(), inputs=TimestampPolicy.off()
-    )
+    compacted = await context.lead(session, turn, profile, _compacted)
     assert all(marker in compacted for marker in markers)
     assert compacted.count(REPLY_VISIBILITY_RULE) == 1

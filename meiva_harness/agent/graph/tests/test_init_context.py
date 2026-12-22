@@ -35,7 +35,6 @@ from meiva.sdk_surface.tests.context_home import context_over_unit_home as conte
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import (
     EMPTY,
-    ContextNote,
     ExtensionRegistry,
     FeatureContributions,
     PromptSection,
@@ -104,32 +103,11 @@ def _runtime(
     return Runtime(context=as_meiva_harness_host(ctx, workspace))
 
 
-def _note(tag: str) -> HumanMessage:
-    return HumanMessage(
-        content=f"NOTE-{tag}",
-        additional_kwargs={"meiva_msg_type": "system_note", "meiva_note_tag": tag},
-    )
-
-
-def _note_builder(tag: str) -> Callable[[MeivaContext], HumanMessage]:
-    def build(_ctx: MeivaContext) -> HumanMessage:
-        return _note(tag)
-
-    return build
-
-
 # meiva:note
-# A registry whose plugin declares exactly these context notes, in this order, so ordering
-# assertions do not depend on which layers happen to be enabled in the test environment. A hosted
-# runtime carries the agent identity a Meiva Harness host needs, so the framework's own notes join the
-# head too; `_ours` drops them, leaving these to assert order against.
-def _registry(*tags: str) -> ExtensionRegistry:
-    notes = tuple(ContextNote(_note_builder(tag), rank=rank) for rank, tag in enumerate(tags))
-    return ExtensionRegistry((("demo", FeatureContributions(context_notes=notes)),))
-
-
-def _notes(*tags: str) -> list[HumanMessage]:
-    return [_note(t) for t in tags]
+# The notes a window of this agent opens with: the sandbox timeout, then the one about an expand
+# entry that names nothing.
+_HEAD = ("exec_timeout", "sdk_expand")
+_BROKEN_EXPAND = {"sdk_expand_in_system_prompt": ["shell", "context"]}
 
 
 def _install_skill(name: str, description: str) -> None:
@@ -144,16 +122,6 @@ def _tags(msgs: list[AnyMessage]) -> list[str | None]:
     return [m.additional_kwargs.get("meiva_note_tag") for m in msgs]
 
 
-def _ours(msgs: list[AnyMessage]) -> list[AnyMessage]:
-    """The window without the framework's own notes: every message but a tagged note this
-    test's registry did not build."""
-    return [
-        m
-        for m in msgs
-        if m.additional_kwargs.get("meiva_note_tag") is None or str(m.content).startswith("NOTE-")
-    ]
-
-
 @pytest.fixture
 def skills_unit(unit_home: Path, set_machine_identity: Callable[..., None]) -> None:
     """A per-test unit home, so `<home>/skills` is this test's own skill load dir,
@@ -163,58 +131,31 @@ def skills_unit(unit_home: Path, set_machine_identity: Callable[..., None]) -> N
 
 async def test_empty_window_lays_down_system_prompt_then_notes() -> None:
     """An empty window is the one condition that triggers establishment: the
-    SystemMessage first, then the notes in registry order."""
-    tid = _TID
-    tags = ("memory_discipline", "memory", "agent_id")
-    notes = _notes(*tags)
+    SystemMessage first, then the notes in their fixed order."""
+    cmd = await init_context_node(AgentState(), _runtime(True, pins=_BROKEN_EXPAND), _config(_TID))
 
-    cmd = await init_context_node(
-        AgentState(),
-        _runtime(True, _registry(*tags)),
-        _config(tid),
-    )
-
-    assert cmd.update is not None
-
-    msgs = _ours(cast("list[AnyMessage]", cmd.update["messages"]))
+    msgs = messages_of(cmd)
     assert isinstance(msgs[0], SystemMessage)
     assert str(msgs[0].content) != ""
-    assert msgs[1:] == notes
+    assert _tags(msgs) == [None, *_HEAD]
     assert cmd.goto == "claim"
 
 
-async def test_a_plugin_declaration_reaches_the_head_through_the_context_registry() -> None:
-    """A plugin's declared section and note are laid down because the turn's context carries its
-    registry — and are absent from a context that carries none."""
-    tid = _TID
+async def test_a_plugin_section_reaches_the_head_through_the_context_registry() -> None:
+    """A plugin's declared section is laid down because the turn's context carries its
+    registry — and is absent from a context that carries none."""
 
     def plugin_section(_slices: AgentSlices, *, catalog: ModelFacts) -> str:
         return "## Declared by a plugin"
 
-    def plugin_note(_ctx: MeivaContext) -> HumanMessage:
-        return _note("declared")
+    contributions = FeatureContributions(system_prompt_sections=(PromptSection(plugin_section),))
+    registry = ExtensionRegistry((("demo", contributions),))
 
-    registry = ExtensionRegistry(
-        (
-            (
-                "demo",
-                FeatureContributions(
-                    system_prompt_sections=(PromptSection(plugin_section),),
-                    context_notes=(ContextNote(plugin_note),),
-                ),
-            ),
-        )
-    )
+    with_plugin = await init_context_node(AgentState(), _runtime(True, registry), _config(_TID))
+    without = await init_context_node(AgentState(), _runtime(True), _config(_TID))
 
-    with_plugin = await init_context_node(AgentState(), _runtime(True, registry), _config(tid))
-    without = await init_context_node(AgentState(), _runtime(True), _config(tid))
-
-    declared: list[AnyMessage] = with_plugin.update["messages"]  # type: ignore[index]
-    bare: list[AnyMessage] = without.update["messages"]  # type: ignore[index]
-    assert "## Declared by a plugin" in str(declared[0].content)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
-    assert "declared" in _tags(declared)  # pyright: ignore[reportUnknownArgumentType]
-    assert "## Declared by a plugin" not in str(bare[0].content)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
-    assert "declared" not in _tags(bare)  # pyright: ignore[reportUnknownArgumentType]
+    assert "## Declared by a plugin" in messages_of(with_plugin)[0].text
+    assert "## Declared by a plugin" not in messages_of(without)[0].text
 
 
 # meiva:note
@@ -254,7 +195,7 @@ async def test_intact_window_is_a_pass_through() -> None:
         cwd=str(Path.home()),
     )
 
-    cmd = await init_context_node(state, _runtime(True, _registry("memory")), _config(tid))
+    cmd = await init_context_node(state, _runtime(True), _config(tid))
 
     assert cmd.update is None
     assert cmd.goto == "claim"
@@ -264,7 +205,6 @@ async def test_parked_tail_lands_behind_the_head() -> None:
     """What a compaction parks — the summary, then any chats co-batched with it —
     is laid down after the notes, and the requester's resume is honoured."""
     tid = _TID
-    notes = _notes("memory", "agent_id")
     summary = HumanMessage(content="THE-SUMMARY")
     chat = HumanMessage(content="a chat that arrived with the compact")
     state = AgentState(
@@ -273,15 +213,15 @@ async def test_parked_tail_lands_behind_the_head() -> None:
 
     cmd = await init_context_node(
         state,
-        _runtime(True, _registry("memory", "agent_id")),
+        _runtime(True, pins=_BROKEN_EXPAND),
         _config(tid),
     )
 
     assert cmd.update is not None
 
-    msgs = _ours(cast("list[AnyMessage]", cmd.update["messages"]))
+    msgs = cast("list[AnyMessage]", cmd.update["messages"])
     assert isinstance(msgs[0], SystemMessage)
-    assert msgs[1:3] == notes
+    assert _tags(msgs[1:3]) == list(_HEAD)
     assert msgs[3] is summary
     assert msgs[4] is chat
     assert cmd.goto == "before_turn"
@@ -295,7 +235,7 @@ async def test_consumed_reset_is_cleared() -> None:
         context_reset=ContextReset(tail=[HumanMessage(content="s")], resume="llm"),
     )
 
-    cmd = await init_context_node(state, _runtime(True, _registry("memory")), _config(tid))
+    cmd = await init_context_node(state, _runtime(True), _config(tid))
 
     reset = cmd.update["context_reset"]  # type: ignore[index]
     assert reset.tail == []  # pyright: ignore[reportUnknownMemberType]
@@ -307,11 +247,7 @@ async def test_container_mode_head_is_the_bare_prompt() -> None:
     describe — its head is the system prompt alone, so an eval's context stays
     deterministic."""
     tid = _TID
-    # meiva:note
-    # These notes would be injected if the node consulted its registry.
-    registry = _registry("memory", "agent_id")
-
-    cmd = await init_context_node(AgentState(), _runtime(False, registry), _config(tid))
+    cmd = await init_context_node(AgentState(), _runtime(False, pins=_BROKEN_EXPAND), _config(tid))
 
     assert cmd.update is not None
 
@@ -330,40 +266,21 @@ async def test_head_is_identical_whether_or_not_the_window_had_history() -> None
     an auto-compaction kept it. With one owner and one condition (an empty
     window), every path that empties the window gets the same head.
     """
-    tid = _TID
-    tags = (
-        "memory_discipline",
-        "memory",
-        "agent_id",
-        "agent_memory",
-        "exec_timeout",
-        "preloaded_skills",
-    )
-    registry = _registry(*tags)
+    runtime = _runtime(True, pins=_BROKEN_EXPAND)
 
-    cold = await init_context_node(AgentState(), _runtime(True, registry), _config(tid))
+    cold = await init_context_node(AgentState(), runtime, _config(_TID))
     # A compaction reaches this node the same way: the window is already empty
     # (RemoveMessage(REMOVE_ALL) applied), with the summary parked.
     post_compact = await init_context_node(
         AgentState(context_reset=ContextReset(tail=[HumanMessage(content="sum")], resume="llm")),
-        _runtime(True, registry),
-        _config(tid),
+        runtime,
+        _config(_TID),
     )
 
-    assert cold.update is not None
-
-    cold_msgs = _ours(cast("list[AnyMessage]", cold.update["messages"]))
-    assert post_compact.update is not None
-    compact_msgs = _ours(cast("list[AnyMessage]", post_compact.update["messages"]))
-    assert _tags(cold_msgs) == [None, *tags]
+    assert _tags(messages_of(cold)) == [None, *_HEAD]
     # meiva:note
     # Same head, then the summary.
-    assert _tags(compact_msgs) == [
-        None,
-        *tags,
-        None,
-    ]
-    assert "preloaded_skills" in _tags(compact_msgs)
+    assert _tags(messages_of(post_compact)) == [None, *_HEAD, None]
 
 
 @pytest.mark.usefixtures("skills_unit")
@@ -379,7 +296,6 @@ async def test_established_head_records_what_the_capability_index_lists() -> Non
         AgentState(),
         _runtime(
             True,
-            _registry("memory"),
             pins={"skills_to_inject_into_system_prompt": ["*"]},
         ),
         _config(tid),
@@ -409,7 +325,6 @@ async def test_a_skill_installed_after_establishment_reaches_the_next_turn() -> 
         AgentState(),
         _runtime(
             True,
-            _registry("memory"),
             pins={"skills_to_inject_into_system_prompt": ["*"]},
         ),
         _config(tid),
@@ -428,7 +343,6 @@ async def test_a_skill_installed_after_establishment_reaches_the_next_turn() -> 
         state,
         _runtime(
             True,
-            _registry("memory"),
             pins={"skills_to_inject_into_system_prompt": ["*"]},
         ),
         _config(tid),
@@ -462,7 +376,6 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
 
     _install_skill("alpha", "Alpha desc")
     tid = _TID
-    registry = _registry("memory")
     pins = {"skills_to_inject_into_system_prompt": ["*"]}
     catalog = with_compact_tuning(build_model_catalog(home=meiva_home()), hard=1e-6, soft=1e-6)
 
@@ -470,7 +383,6 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
         AgentState(),
         _runtime(
             True,
-            registry,
             resources=hosted_resources,
             pins=pins,
             catalog=catalog,
@@ -497,7 +409,6 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
         state,
         _runtime(
             True,
-            registry,
             resources=hosted_resources,
             pins=pins,
             catalog=catalog,
@@ -517,7 +428,6 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
         state,
         _runtime(
             True,
-            registry,
             resources=hosted_resources,
             pins=pins,
             catalog=catalog,
@@ -541,7 +451,6 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
         AgentState(messages=committed, context_reset=cmd.update["context_reset"]),  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
         _runtime(
             True,
-            registry,
             resources=hosted_resources,
             pins=pins,
             catalog=catalog,

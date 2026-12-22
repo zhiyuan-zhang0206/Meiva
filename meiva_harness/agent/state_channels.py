@@ -4,9 +4,6 @@ from meiva_harness.context.external_attachment.state_channels import (
     CapabilitiesState,
     CompactState,
     ContextReset,
-    MemoryState,
-    SkillRecallState,
-    memory_state_merge,
 )
 
 __all__ = [
@@ -15,7 +12,4 @@ __all__ = [
     "CapabilitiesState",
     "CompactState",
     "ContextReset",
-    "MemoryState",
-    "SkillRecallState",
-    "memory_state_merge",
 ]

@@ -42,7 +42,7 @@ from meiva_harness.agent.preparation.prompt.compaction import compact_contract
 from meiva_harness.agent.preparation.question_context import read_agent_open_questions
 from meiva_harness.agent.state import AgentState, CompactState, ContextReset
 from meiva_harness.input_composer.prompt.live import read_compact_doc
-from meiva_harness.lm.attach.context_budget import latest_input_tokens, resolve_context_budget
+from meiva_harness.lm.attach.context_budget import context_occupancy, resolve_context_budget
 from meiva_harness.lm.catalog import ModelCatalog, require_model_catalog
 from meiva_harness.lm.errors import ErrorClass, classify_error, is_retryable_provider_error
 from meiva_harness.messages.kwargs import MeivaMsgType, read_meiva_kwargs
@@ -207,19 +207,6 @@ async def generate_summary(
     return SummaryText(summary, closing)
 
 
-def _estimate_tokens(messages: list[AnyMessage]) -> int:
-    total_chars = sum(
-        len(m.content) if isinstance(m.content, str) else len(str(m.content)) for m in messages
-    )
-    return total_chars // 4
-
-
-# meiva:link meiva_harness/agent/graph/docs/context-window/preparation.md
-def _context_occupancy(messages: list[AnyMessage]) -> int:
-    tokens = latest_input_tokens(messages)
-    return tokens if tokens is not None else _estimate_tokens(messages)
-
-
 # meiva:link meiva_harness/agent/graph/docs/context-window/preparation.md
 def _summary_awaits_reply(messages: list[AnyMessage]) -> bool:
     for message in reversed(messages):
@@ -239,7 +226,7 @@ def auto_compact_will_fire(state: AgentState, agent: AgentSlices, *, catalog: Mo
     if _summary_awaits_reply(state.messages):
         return False
     budget = resolve_context_budget(agent.brain.llm_model, catalog=catalog)
-    if _context_occupancy(state.messages) <= budget.hard_compact_tokens:
+    if context_occupancy(state.messages) <= budget.hard_compact_tokens:
         return False
     return bool(conversation_messages(state.messages))
 
@@ -309,7 +296,7 @@ async def auto_compact_for_llm(
     del config
     if _summary_awaits_reply(state.messages):
         return None
-    occupancy = _context_occupancy(state.messages)
+    occupancy = context_occupancy(state.messages)
     agent = runtime.context.require_agent()
     catalog = require_model_catalog(runtime.context.require_catalog())
     budget = resolve_context_budget(agent.brain.llm_model, catalog=catalog)
@@ -453,6 +440,8 @@ def replace_history(
         inputs=ctx.timestamp_policy(),
     )
     transition["compact"] = state.compact.next_segment()
+    if ctx.observe_compaction is not None:
+        ctx.observe_compaction()
     return transition
 
 
@@ -509,7 +498,7 @@ def _reminder_content(
 # conversation, and the reminder was not already shown for this compaction version.
 # meiva:link meiva_harness/agent/graph/docs/context-window/preparation.md
 def reminder_due(state: AgentState, agent: AgentSlices, *, catalog: ModelCatalog) -> bool:
-    occupancy = _context_occupancy(state.messages)
+    occupancy = context_occupancy(state.messages)
     soft = resolve_context_budget(agent.brain.llm_model, catalog=catalog).soft_compact_tokens
     if occupancy <= soft or not conversation_messages(state.messages):
         return False
@@ -537,7 +526,7 @@ def compact_reminder_update(
         "[{label}] {body}",
         label="compact-reminder",
         event="compact_reminder",
-        body=f"injecting wind-down note, tokens≈{_context_occupancy(state.messages)}",
+        body=f"injecting wind-down note, tokens≈{context_occupancy(state.messages)}",
     )
     note = harness_reminder_message(
         content=_reminder_content(

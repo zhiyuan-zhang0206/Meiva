@@ -56,6 +56,9 @@ def _is_any_message(msg: BaseMessage) -> TypeGuard[AnyMessage]:
     return not isinstance(msg, RemoveMessage)
 
 
+# meiva:note
+# Nobody waits for an answer to a compact request, so the new window is laid down and the agent idles;
+# the next message opens it.
 # meiva:link meiva_harness/agent/graph/docs/context-window/replacement.md
 async def _compact_outcome(
     ctx: MeivaContext, state: _state.AgentState, agent_id: UUID, st: BatchState
@@ -93,7 +96,7 @@ async def _compact_outcome(
     }
     transition = build_compact_transition(
         summary_text,
-        resume=st.next_goto,
+        resume=CLAIM,
         extra_msgs=extra_msgs,
         summary_kwargs={"additional_kwargs": summary_kwargs},
         inputs=ctx.timestamp_policy(),
@@ -103,7 +106,7 @@ async def _compact_outcome(
             update={
                 "messages": transition["messages"],
                 "context_reset": transition["context_reset"],
-                "halted": False,
+                "halted": True,
                 "compact": state.compact.next_segment(),
             },
             goto=INIT_CONTEXT,
@@ -120,22 +123,21 @@ def _defer_compacted_chats(ctx: MeivaContext, row_ids: list[int]) -> None:
 
 
 def _fallthrough_outcome(st: BatchState, *, agent_idle: bool) -> _Outcome:
-    halted = False
-    goto = BEFORE_TURN if st.committed_chat_ids and st.next_goto == CLAIM else st.next_goto
     # meiva:note
-    # A batch whose only messages are quiet notes (a failed compaction request, a stop's passive
-    # interrupt note) has nothing to answer: an agent that was idle stays idle, the notes now in its
-    # history, until the next inbound. An agent in the middle of a turn goes on to read them and decide.
-    if agent_idle and goto == BEFORE_TURN and st.quiet_notes and len(st.new_msgs) == st.quiet_notes:
-        goto = CLAIM
-        halted = True
+    # A batch whose only messages are quiet notes has nothing to answer. After a compact request that
+    # changed nothing the agent idles, also when its last process died inside a turn. After a stop's
+    # passive interrupt note an idle agent stays idle, and one in the middle of a turn goes on to read
+    # the note and decide.
+    idles = len(st.new_msgs) == st.quiet_notes and (
+        st.compact_requested or (agent_idle and st.quiet_notes > 0)
+    )
     return _Outcome(
         command=Command[ClaimGoto](
             update={
                 "messages": st.new_msgs,
-                "halted": halted,
+                "halted": idles,
             },
-            goto=goto,
+            goto=CLAIM if idles else BEFORE_TURN,
         ),
     )
 

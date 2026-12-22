@@ -22,6 +22,8 @@ class SessionStarted:
     api_key_source: str | None = None
     resumed: bool | None = field(default=None, kw_only=True)
     turn_id: str | None = None
+    # Whether the resumed window still holds MMH's standing context; None when the harness cannot tell.
+    standing_context: bool | None = field(default=None, kw_only=True)
     type: Literal["session_started"] = field(default="session_started", kw_only=True)
 
 

@@ -12,7 +12,6 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.clock import Clock
 from base.clock.tests.fakes import system_clock
-from base.clock.tests.seeded_rng import seeded_rng
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.base_session import SessionBinding, SessionClock
 from base.lm.harness.codex import CodexConfig, JsonRpcError
@@ -20,6 +19,7 @@ from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.codex.tests.fake_app_server import CODEX_PID, FakeAppServer
 from base.lm.harness.codex.tests.support import ScriptedProbe, turn_text
 from base.lm.system_note import context_window_key
+from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
 from meiva_meta_harness.agent_host.invocation.composer.tests.recall_fixture import (
     DecisionServer,
     write_credentials,
@@ -282,8 +282,9 @@ def _codex_delivery(
         {AGENT: config},
         writes,
         clock=clock,
-        rng=seeded_rng(),
-        recall_transport=None if decisions is None else decisions.transport,
+        input_context=input_context(
+            writes, clock, None if decisions is None else decisions.transport
+        ),
         open_codex=open_codex,
     )
     driver = external_driver(writes, clock, adapter, config)

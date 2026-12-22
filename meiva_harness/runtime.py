@@ -4,39 +4,34 @@ from __future__ import annotations
 
 import math
 import random
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, aclosing, contextmanager
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from sqlite3 import Connection
-from typing import Literal
+from typing import Literal, Protocol
 from uuid import UUID
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
     BaseMessage,
-    HumanMessage,
 )
 from langchain_core.runnables import RunnableConfig
 
 from base.agents.messages.inbound import ClaimedInbound, InboundKind
 from base.api_contracts.harness.arp.jsonl import (
-    AncestorFrame,
     CompactFrame,
-    HostedContextFrame,
     MeivaPrompt,
 )
 from base.api_contracts.harness.launch import HarnessLaunchSpec
 from base.api_contracts.harness.values import NoteTag, OpenQuestion
-from base.api_contracts.host.host_capability_wire import BornAncestor
 from base.api_contracts.machine_identity import MachineFacts
 from base.clock import Clock
 from base.clock.ids import new_uuid
 from base.host.boundary.untyped import object_mapping
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from base.host.env.agent_slices import AgentSlices
-from base.lm.provider_keys import ProviderKeys
 from base.native_process.runtime_incarnation import (
     MEIVA_HARNESS_CHECKPOINT_CHANNEL,
     CheckpointSeal,
@@ -52,7 +47,7 @@ from base.packages.composer_commands import CommandCatalog
 from base.packages.skills.tree import Skill
 from base.toolchain.editable_install import current_interpreter_source_root
 from meiva import skills as meiva_skills
-from meiva.support.context import HostedContext, MeivaContext, MeivaHarnessHostPrompt
+from meiva.support.context import MeivaContext, MeivaHarnessHostPrompt
 from meiva.support.context.clients import ClientSet
 from meiva.support.context.identity import AgentIdentity
 from meiva.support.turn_resources import HostedServiceResources, HostedTurnResources
@@ -78,8 +73,7 @@ from meiva_harness.agent.runtime.stop import LocalStopAuthority
 from meiva_harness.agent.turn.runloop import graph_config
 from meiva_harness.features.registry import builtin_registry
 from meiva_harness.history.live_events import MessageEvents
-from meiva_harness.input_composer.message import opening_note_message
-from meiva_harness.lm.attach.context_budget import latest_input_tokens
+from meiva_harness.lm.attach.context_budget import context_occupancy
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.messages.kwargs import read_meiva_kwargs
 from meiva_harness.record_wire import database_path
@@ -100,14 +94,18 @@ class DeliveredInput:
     claimed: ClaimedInbound
 
 
+class ClaimProvider(Protocol):
+    def __call__(self, *, ending: bool) -> Awaitable[list[DeliveredInput]]: ...
+
+
 @dataclass(frozen=True, slots=True)
 class HarnessOutcome:
     status: Literal["completed", "interrupted"]
     checkpoint_id: str
     turn: int
     input_keys: tuple[str, ...]
+    used_tokens: int
     detail: str | None = None
-    used_tokens: int | None = None
 
 
 class _GraphHooks:
@@ -156,26 +154,6 @@ def harness_environment(spec: HarnessLaunchSpec) -> dict[str, str]:
     return environment
 
 
-def _born_ancestor(item: AncestorFrame) -> BornAncestor:
-    return BornAncestor(
-        uuid=item.uuid, alias=item.alias, label=item.label, host=item.host, depth=item.depth
-    )
-
-
-def hosted_context(hosted: HostedContextFrame) -> HostedContext:
-    ancestors = tuple((_born_ancestor(item), item.workspace) for item in hosted.ancestors)
-    return HostedContext(
-        hosted.local_host,
-        hosted.shared_memory,
-        lambda: ancestors,
-        builtin_registry().hosted_prompt(),
-    )
-
-
-def _opening_notes(frame: MeivaPrompt) -> tuple[HumanMessage, ...]:
-    return tuple(opening_note_message(note) for note in frame.opening_notes)
-
-
 class HarnessRuntime:
     def __init__(
         self,
@@ -186,13 +164,13 @@ class HarnessRuntime:
         catalog: ModelCatalog,
         slices: AgentSlices,
         llm: BaseChatModel,
-        provider_keys: ProviderKeys,
         rng: random.Random,
         first: MeivaPrompt | CompactFrame,
-        claim_provider: Callable[[], list[DeliveredInput]],
+        claim_provider: ClaimProvider,
         questions_provider: Callable[[], Sequence[OpenQuestion]],
         stop_authority: LocalStopAuthority,
         observer: MessageEvents | None,
+        on_compaction: Callable[[], None],
     ) -> None:
         self._spec = spec
         self._executable = str(executable)
@@ -200,7 +178,6 @@ class HarnessRuntime:
         self._catalog = catalog
         self._slices = slices
         self._llm = llm
-        self._provider_keys = provider_keys
         self._rng = rng
         self._features = builtin_registry()
         self._first = first
@@ -209,6 +186,7 @@ class HarnessRuntime:
         self._questions_provider = questions_provider
         self._stops = stop_authority
         self._observer = observer
+        self._on_compaction = on_compaction
         self._inputs: dict[int, DeliveredInput] = {}
         self._order: list[DeliveredInput] = []
         self._final: tuple[str, CheckpointSeal, tuple[str, ...]] | None = None
@@ -262,7 +240,7 @@ class HarnessRuntime:
             keys = tuple(item.key for item in self._order if item.claimed.id in consumed_ids)
             self._final = (checkpoint_id, seal, keys)
 
-    async def _claim(self) -> list[ClaimedInbound]:
+    async def _claim(self, *, ending: bool) -> list[ClaimedInbound]:
         first = self._first
         if isinstance(first, CompactFrame):
             if self._compact_claimed:
@@ -278,10 +256,11 @@ class HarnessRuntime:
                     claimed_at=first.claimed_at,
                 )
             ]
-        batch = self._claim_provider()
+        batch = await self._claim_provider(ending=ending)
         for item in batch:
-            self._inputs[item.claimed.id] = item
-            self._order.append(item)
+            if item.claimed.kind != InboundKind.CONTEXT:
+                self._inputs[item.claimed.id] = item
+                self._order.append(item)
         return [item.claimed for item in batch]
 
     async def _open_questions(self) -> Sequence[OpenQuestion]:
@@ -307,11 +286,6 @@ class HarnessRuntime:
 
     def _context(self, resources: HostedTurnResources) -> MeivaContext:
         spec = self._spec
-        hosted = (
-            None
-            if self._first.hosted_context is None
-            else hosted_context(self._first.hosted_context)
-        )
         environment = self._environment()
         observer = self._observer
         skills: Callable[[], Sequence[Skill]] = (
@@ -324,24 +298,15 @@ class HarnessRuntime:
             hosted_resources=resources,
             original_incarnation=self._incarnation,
             claim_meiva_harness_inbox=self._claim,
-            meiva_harness_host_prompt=MeivaHarnessHostPrompt(
-                self._first.label,
-                self._open_questions,
-                inbound_notes=(
-                    _opening_notes(self._first) if isinstance(self._first, MeivaPrompt) else ()
-                ),
-                alias=self._first.alias,
-            ),
+            meiva_harness_host_prompt=MeivaHarnessHostPrompt(self._open_questions),
             agent=self._slices,
             extensions=self._features,
-            hosted_context=hosted,
             commands=CommandCatalog.system(
                 skills=skills,
                 home=spec.meiva_home,
                 read_field=self._slices.read,
             ),
             catalog=self._catalog,
-            provider_keys=self._provider_keys,
             identity=AgentIdentity(spec.agent, owns_loop=True, workspace=spec.workspace),
             machine=MachineFacts.of(name=spec.node),
             clients=ClientSet(),
@@ -353,6 +318,7 @@ class HarnessRuntime:
             llm=self._llm,
             observe_message=None if observer is None else observer.observe,
             observe_context=None if observer is None else observer.observe_context,
+            observe_compaction=self._on_compaction,
         )
 
     def _parent(self) -> ParentFacts:
@@ -437,18 +403,15 @@ class HarnessRuntime:
             seal.turn,
             keys,
             detail=detail,
-            used_tokens=latest_input_tokens(messages),
+            used_tokens=context_occupancy(messages),
         )
 
     def _checkpoint_messages(self, checkpoint_id: str | None = None) -> list[BaseMessage]:
-        with self._read() as conn:
-            checkpoint = read_meiva_harness_checkpoint(
-                conn, thread_id=self._spec.thread_id, checkpoint_id=checkpoint_id
-            )
-        if checkpoint is None:
-            return []
-        values = object_mapping(checkpoint.checkpoint.get("channel_values"))
-        return as_messages(values["messages"]) if "messages" in values else []
+        return checkpoint_messages(
+            database_path(self._spec.meiva_home, self._spec.agent),
+            self._spec.thread_id,
+            checkpoint_id,
+        )
 
     def _compact_failure_notes(self) -> set[str | None]:
         return {message.id for message in _compact_failure_messages(self._checkpoint_messages())}
@@ -480,6 +443,20 @@ class HarnessRuntime:
         )
 
 
+def checkpoint_messages(
+    database: Path, thread_id: str, checkpoint_id: str | None = None
+) -> list[BaseMessage]:
+    """The conversation a checkpoint holds, the last one when none is named."""
+    with MEIVA_HARNESS_DB.read(database, timeout_s=_SQLITE_TIMEOUT_S) as conn:
+        checkpoint = read_meiva_harness_checkpoint(
+            conn, thread_id=thread_id, checkpoint_id=checkpoint_id
+        )
+    if checkpoint is None:
+        return []
+    values = object_mapping(checkpoint.checkpoint.get("channel_values"))
+    return as_messages(values["messages"]) if "messages" in values else []
+
+
 def _compact_failure_messages(messages: Sequence[BaseMessage]) -> list[BaseMessage]:
     return [
         msg
@@ -501,5 +478,6 @@ __all__ = [
     "HarnessOutcome",
     "HarnessRuntime",
     "build_slices",
+    "checkpoint_messages",
     "harness_environment",
 ]

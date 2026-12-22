@@ -2,6 +2,5 @@ exports = ["__init__.py", "node.py", "tests", "turn_end.py"]
 
 [uses]
 "_decide.py" = ["_dispatch.py", "_routing.py"]
-"_dispatch.py" = ["_routing.py"]
 "node.py" = ["_decide.py", "_dispatch.py", "_present.py", "_routing.py", "turn_end.py"]
 "tests" = ["_dispatch.py", "node.py", "turn_end.py"]

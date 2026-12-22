@@ -54,12 +54,6 @@ class RefreshPoint(Enum):
 
 
 @dataclass(frozen=True, slots=True)
-class WindowRequest:
-    render: WindowRenderer
-    prefilled: bool
-
-
-@dataclass(frozen=True, slots=True)
 class _Offer:
     revision: int
     boundary: int | None = None
@@ -99,6 +93,11 @@ class ContextWindow:
         return self._delivered
 
     @property
+    def fresh(self) -> bool:
+        """Whether the window is new and no input before this one has opened it."""
+        return self._delivered < 0 and self.due
+
+    @property
     def due(self) -> bool:
         """Whether the next input must carry the standing context."""
         return self.revision > self._delivered and not any(
@@ -116,23 +115,22 @@ class ContextWindow:
             self.compacted()
         return boundary
 
-    async def prepare(
+    async def offer(
         self,
-        entry: HarnessInput,
-        request: WindowRequest,
+        key: str,
+        render: WindowRenderer,
         *,
         boundary: int | None,
         read_compaction: ReadCompaction,
-    ) -> HarnessInput:
-        self._source = (request.render, read_compaction)
-        revision = self.revision
+    ) -> str | None:
+        """The standing context the input `key` must carry, or None when the window has it."""
+        self._source = (render, read_compaction)
         if not self.due:
-            return entry
-        if not request.prefilled or revision:
-            text = await request.render(revision)
-            entry = entry.with_lead_text(lambda rest: f"{text}\n\n{rest}" if rest else text)
-        self._offered[entry.key] = _Offer(revision, boundary)
-        return entry
+            return None
+        revision = self.revision
+        text = await render(revision)
+        self._offered[key] = _Offer(revision, boundary)
+        return text
 
     def withdraw(self, key: str) -> None:
         """Forget the offer of an input the harness never took."""

@@ -20,7 +20,10 @@ from meiva_meta_harness.agent_host.invocation.external.host_commands import (
     SkillLoader,
     list_host_commands,
 )
-from meiva_meta_harness.agent_host.invocation.external.host_input import ExternalInputComposer
+from meiva_meta_harness.agent_host.invocation.external.host_input import (
+    ExternalInputComposer,
+    led_input,
+)
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
     record_local,
 )
@@ -187,7 +190,7 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
         )
 
     skill_req = _turn_input("/demo-skill check the diff")
-    skill_prompt = await adapter.prepare(skill_req, config)
+    skill_prompt = led_input(skill_req.key, "", await adapter.members(skill_req, config))
     assert f"skill directory: {skill_dir}" in skill_prompt.text
     assert "Do the demo." in skill_prompt.text
     assert "Additional message: check the diff" in skill_prompt.text
@@ -195,11 +198,11 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
     assert skill_req.inbound.content == "/demo-skill check the diff"
 
     cmd_req = _turn_input("/recap only PRs")
-    cmd_prompt = await adapter.prepare(cmd_req, config)
+    cmd_prompt = led_input(cmd_req.key, "", await adapter.members(cmd_req, config))
     assert "Command /recap:\nSummarize everything.\nAdditional message: only PRs" in cmd_prompt.text
 
     compact_req = _turn_input("/compact")
-    compact_prompt = await adapter.prepare(compact_req, config)
+    compact_prompt = led_input(compact_req.key, "", await adapter.members(compact_req, config))
     assert "Command /compact:\nCompact this context now." in compact_prompt.text
 
 
@@ -287,7 +290,7 @@ async def test_hosted_harness_receives_an_mmh_envelope(
         members=(fact,),
         sender_lookup=lambda _: ("Research", 42),
     )
-    prompt = await adapter.prepare(request, config)
+    prompt = led_input(request.key, "", await adapter.members(request, config))
     stamp = "[2026-12-18 Fri 09:00:00]"
     if heading is None:
         assert prompt.text == f"{stamp}\n\nInbound body"

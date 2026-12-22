@@ -38,7 +38,6 @@ from base.api_contracts.harness.arp.jsonl import (
     MAX_HARNESS_FRAME_BYTES,
     ArpCommand,
     CompactFrame,
-    HostedContextFrame,
     InterruptFrame,
     dump_command,
     parse_event,
@@ -75,17 +74,13 @@ class MeivaHarnessSession:
         *,
         executable: Path,
         clock: Clock,
-        label: Callable[[], str | None],
         questions: Callable[[], tuple[OpenQuestion, ...]],
-        hosted_context: HostedContextFrame | None,
         register: RegisterHarnessProcess | None,
     ) -> None:
         self._spec = spec
         self._spec_path = spec_path
         self._clock = clock
-        self.label = label
         self.questions = questions
-        self._hosted_context = hosted_context
         self._executable = executable
         self._register = register
         self._registration = ExitStack()
@@ -94,7 +89,8 @@ class MeivaHarnessSession:
         self._reader = False
         self._closing: str | None = None
         self._write_lock = asyncio.Lock()
-        self._offered: dict[str, int] = {}
+        # The inbox row of each offered input; a note MMH adds by itself has none.
+        self._offered: dict[str, int | None] = {}
         self._turn_id: str | None = None
         self._context: ContextUsage | None = None
         self._compact_id = 0
@@ -103,6 +99,11 @@ class MeivaHarnessSession:
     @property
     def session_id(self) -> str:
         return str(self._spec.thread_id)
+
+    @property
+    def has_standing_context(self) -> bool:
+        """Whether the window the session resumed still holds MMH's standing context."""
+        return self._started is not None and self._started.standing_context is True
 
     async def start(self, *, resume: str | None = None) -> None:
         if self._process is not None or self._closing is not None:
@@ -208,20 +209,14 @@ class MeivaHarnessSession:
 
     def _observe(self, event: ArpEvent) -> None:
         match event:
-            case InputReceived(key=key):
-                self._check_offered(key)
+            case InputReceived() | InputInContext() | InputRejected() | InputLost():
+                self._observe_input(event)
             case TurnStarted(turn_id=turn_id, keys=keys):
                 if self._turn_id is not None:
                     raise ValueError("Meiva Harness started overlapping turns")
                 for key in keys:
                     self._check_offered(key)
                 self._turn_id = turn_id
-            case InputInContext(key=key, turn_id=turn_id):
-                self._check_turn(turn_id)
-                self._check_offered(key)
-            case InputRejected(key=key) | InputLost(key=key):
-                self._check_offered(key)
-                del self._offered[key]
             case TextDelta() | ReasoningDelta() | TextBlockCompleted() | TimelineItemAdded():
                 self._check_turn(event.turn_id)
             case TurnCompleted():
@@ -232,12 +227,25 @@ class MeivaHarnessSession:
                 self._context = event
             case ContextCompacted(command_id=command_id) if command_id is not None:
                 self._complete_compact(command_id, None)
+            case ContextCompacted(turn_id=turn_id) if turn_id is not None:
+                self._check_turn(turn_id)
             case CompactionFailed(command_id=command_id, error=error):
                 self._complete_compact(command_id, error)
             case SessionStarted():
                 raise ValueError("Meiva Harness emitted duplicate readiness")
             case _:
                 pass
+
+    def _observe_input(
+        self, event: InputReceived | InputInContext | InputRejected | InputLost
+    ) -> None:
+        key = event.key
+        if isinstance(event, InputInContext):
+            self._check_turn(event.turn_id)
+        self._check_offered(key)
+        read_note = isinstance(event, InputInContext) and self._offered[key] is None
+        if read_note or isinstance(event, InputRejected | InputLost):
+            del self._offered[key]
 
     def _complete_turn(self, event: TurnCompleted) -> None:
         self._check_turn(event.turn_id)
@@ -287,12 +295,12 @@ class MeivaHarnessSession:
     async def _send_input(self, command: HarnessInput | SteerCommand) -> None:
         entry = command.input if isinstance(command, SteerCommand) else command
         prompt = entry.prompt
-        if prompt is None or entry.key in self._offered:
+        joins = isinstance(command, SteerCommand)
+        if (prompt is None and not joins) or entry.key in self._offered:
             raise ValueError(f"Meiva Harness input {entry.key!r} is not ready for delivery")
         writer = self._writer(frozenset({entry.key}))
         line = dump_command(command)
-        self._offered[entry.key] = prompt.inbox_id
-        self._hosted_context = prompt.hosted_context
+        self._offered[entry.key] = None if prompt is None else prompt.inbox_id
         writer.write(line)
         await writer.drain()
 
@@ -330,9 +338,7 @@ class MeivaHarnessSession:
             frame = CompactFrame(
                 command_id=self._compact_id,
                 claimed_at=self._clock.now(),
-                label=self.label(),
                 open_questions=self.questions(),
-                hosted_context=self._hosted_context,
             )
             try:
                 await self._send_control(frame)

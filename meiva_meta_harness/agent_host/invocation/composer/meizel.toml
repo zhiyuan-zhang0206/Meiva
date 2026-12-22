@@ -1,9 +1,10 @@
-exports = ["recall.py", "recall_record.py", "standing.py", "tests"]
+exports = ["input_context.py", "recall.py", "tests"]
 
 [uses]
+"input_context.py" = ["recall.py", "recall_record.py", "standing.py"]
 "memory_notes.py" = ["inherited_blocks.py"]
 "memory_recall.py" = ["recall_record.py"]
 "recall.py" = ["judge.py", "memory_recall.py", "recall_record.py", "skill_recall.py"]
 "skill_recall.py" = ["judge.py", "recall_record.py", "skills.py"]
 "standing.py" = ["guidelines.py", "memory_notes.py", "skills.py"]
-"tests" = ["guidelines.py", "recall.py", "recall_record.py", "skills.py"]
+"tests" = ["guidelines.py", "inherited_blocks.py", "input_context.py", "judge.py", "memory_notes.py", "recall.py", "recall_record.py", "skills.py"]

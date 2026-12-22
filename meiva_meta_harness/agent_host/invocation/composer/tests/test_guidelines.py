@@ -7,10 +7,9 @@ from meiva_meta_harness.agent_host.invocation.composer.guidelines import startup
 from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 
 _TONE = "# Communicating with the user"
-_EXTERNAL = (Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY)
 
 
-@pytest.mark.parametrize("harness", _EXTERNAL)
+@pytest.mark.parametrize("harness", list(Harness))
 def test_every_harness_gets_the_same_working_rules(harness: Harness) -> None:
     text = startup_guidelines(prompt_settings().slices, harness=harness, model=None)
     headings = [line for line in text.splitlines() if line.startswith("# ")]
@@ -31,6 +30,8 @@ def test_user_tone_follows_the_harness_and_the_model() -> None:
         return startup_guidelines(slices, harness=harness, model=model)
 
     assert _TONE in text(Harness.ANTIGRAVITY, "gemini-3.8-flash")
+    assert _TONE in text(Harness.MEIVA, "gemini-3.8-flash")
+    assert _TONE not in text(Harness.MEIVA, "claude-opus-5-6")
     assert _TONE not in text(Harness.ANTIGRAVITY, "claude-opus-5-6")
     assert _TONE not in text(Harness.CLAUDE_CODE, "claude-opus-5-6")
 

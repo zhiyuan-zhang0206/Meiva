@@ -2,19 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from datetime import datetime
-from sqlite3 import Error as SQLiteError
-from uuid import UUID
+from collections.abc import Sequence
 
 from base.agents.messages.timestamp_policy import TimestampPolicy, TimestampSource
-from base.agents.prompt.compose import inbox_text, note
-from base.agents.to_user.steps.model import EMPTY_STEPS, AgentSteps
-from base.agents.to_user.steps.render import STEPS_COMPACT_REMINDER, steps_context_text
+from base.agents.prompt.compose import inbox_text
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.quote import host_chat_quote, quoted_context
-from base.api_contracts.harness.arp.jsonl import OpeningNote
-from base.api_contracts.harness.values import AttachmentInfo, NoteTag
+from base.api_contracts.harness.values import AttachmentInfo
 from base.clock import Clock
 from base.host.boundary.image_probe import verified_image_dimensions
 from base.lm.harness.antigravity.transcript.input_store import MAX_SCAN_BYTES
@@ -28,7 +23,6 @@ from base.lm.harness.delivery import (
     TextBlock,
 )
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
-from meiva_meta_harness.agent_host.invocation.composer.standing import standing_notes
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalWrites,
@@ -38,9 +32,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     inbound_source,
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
-from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact, read_inbound_fact
-from meiva_meta_harness.domain.to_user.steps.host_store import read_agent_steps
 from meiva_meta_harness.domain.upload_delivery.host_attachments import (
     attachment_notice,
     inbound_attachments,
@@ -63,13 +55,6 @@ class ExternalInputComposer:
         self._clock = clock
         self._timestamps = timestamps
         self._load_skills = load_skills
-
-    def _read_steps(self, agent: UUID) -> AgentSteps:
-        try:
-            with self._writes.local_turn_transaction(agent, write=False) as (conn, _):
-                return read_agent_steps(conn)
-        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-            return EMPTY_STEPS
 
     async def _member_prompt(
         self,
@@ -107,66 +92,13 @@ class ExternalInputComposer:
         blocks.extend(images)
         return blocks
 
-    async def _steps_context(
-        self, request: HarnessTurn, config: HostHarnessConfig, *, fresh: bool
-    ) -> str | None:
-        if not (
-            fresh
-            and not request.opening_notes
-            and config.display_to_user
-            and (config.tools is None or config.tools.may_set_steps)
-        ):
-            return None
-        steps = await asyncio.to_thread(self._read_steps, request.agent)
-        rendered = steps_context_text(steps)
-        return None if not rendered else f"{rendered}\n\n{STEPS_COMPACT_REMINDER}"
-
-    @staticmethod
-    def _typed_blocks(blocks: list[InputBlock], lead: str) -> tuple[InputBlock, ...]:
-        typed: list[InputBlock] = []
-        for index, block in enumerate(blocks):
-            match block:
-                case TextBlock() as text_block:
-                    if index == 0 and lead:
-                        typed.append(TextBlock(f"{lead}\n\n{text_block.text}"))
-                    else:
-                        typed.append(text_block)
-                case ImageBlock() as image:
-                    typed.append(image)
-        if lead and (not blocks or not isinstance(blocks[0], TextBlock)):
-            typed.insert(0, TextBlock(lead))
-        return tuple(typed)
-
-    async def prepare(
-        self,
-        request: HarnessTurn,
-        config: HostHarnessConfig,
-        *,
-        fresh_session: bool = False,
-        recalled: tuple[str, ...] = (),
-    ) -> HarnessInput:
-        blocks: list[InputBlock] = []
+    async def members(self, request: HarnessTurn, config: HostHarnessConfig) -> list[InputBlock]:
+        """The messages of the input, each with the images that belong to it."""
         policy = TimestampPolicy.off() if self._timestamps is None else self._timestamps.policy()
+        blocks: list[InputBlock] = []
         for fact in request.members:
             blocks.extend(await self._member_prompt(request, config, fact, policy))
-        now = self._clock.now()
-        notes = (
-            await standing_notes(
-                request, config, node=self._writes.node.local_node, now=now, inputs=policy
-            )
-            if fresh_session
-            else []
-        )
-        notes.extend(recalled)
-        steps_context = await self._steps_context(request, config, fresh=fresh_session)
-        lead = _turn_notes(
-            policy=policy,
-            now=now,
-            notes=notes,
-            opening=request.opening_notes,
-            steps_context=steps_context,
-        )
-        return HarnessInput(request.key, self._typed_blocks(blocks, lead))
+        return blocks
 
     def _render_inbound(
         self,
@@ -235,14 +167,11 @@ class ExternalInputComposer:
         return tuple(blocks)
 
 
-def _turn_notes(
-    *,
-    policy: TimestampPolicy,
-    now: datetime,
-    notes: list[str],
-    opening: tuple[OpeningNote, ...],
-    steps_context: str | None,
-) -> str:
-    if steps_context is not None:
-        notes.append(note(steps_context, NoteTag.CONTEXT, now=now, inputs=policy).text)
-    return "\n\n".join((*(item.text for item in opening), *notes))
+def led_input(key: str, lead: str, blocks: Sequence[InputBlock]) -> HarnessInput:
+    """One input whose text opens with `lead`."""
+    if not lead:
+        return HarnessInput(key, tuple(blocks))
+    first = blocks[0] if blocks else None
+    if isinstance(first, TextBlock):
+        return HarnessInput(key, (TextBlock(f"{lead}\n\n{first.text}"), *blocks[1:]))
+    return HarnessInput(key, (TextBlock(lead), *blocks))

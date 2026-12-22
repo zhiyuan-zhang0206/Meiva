@@ -29,7 +29,6 @@ from base.api_contracts.harness.arp.jsonl import (
     CommittedInput,
     CommittedTurn,
     MeivaPrompt,
-    OpeningNote,
     TurnRef,
     dump_command,
     dump_event,
@@ -38,7 +37,6 @@ from base.api_contracts.harness.arp.jsonl import (
     parse_event,
 )
 from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spec
-from base.api_contracts.harness.values import NoteTag
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from meiva_harness.process import load_launch_spec
 from meiva_harness.tests.spec_fixture import AGENT, MODEL, THREAD, default_settings
@@ -129,31 +127,6 @@ def test_arp_events_round_trip_and_validate_strictly() -> None:
         parse_event(line.replace(b'"strong"', b'"unknown"'))
     with pytest.raises(ValidationError):
         parse_event(line.replace(b'"key":"key"', b'"key":"key","extra":1'))
-
-
-def test_opening_notes_are_closed_human_message_models() -> None:
-    prompt = MeivaPrompt(
-        inbox_id=9,
-        text="hello",
-        source="user",
-        claimed_at=datetime(2026, 1, 1, 0, 1, tzinfo=UTC),
-        opening_notes=(
-            OpeningNote(
-                text="A predecessor's letter",
-                tag=NoteTag.HARNESS_SWITCH,
-                picked_up_at=datetime(2026, 1, 1, tzinfo=UTC),
-                created_at=None,
-            ),
-        ),
-    )
-    frame = HarnessInput("c" * 64, (), prompt=prompt)
-    assert parse_command(dump_command(frame)) == frame
-    raw = json.loads(dump_command(frame))
-    raw["command"]["prompt"]["opening_notes"][0]["extra"] = True
-    with pytest.raises(ValidationError):
-        parse_command(json.dumps(raw).encode())
-    with pytest.raises(ValidationError):
-        OpeningNote.model_validate({"text": 1})
 
 
 def _spec_dict(root: Path, **overrides: object) -> dict[str, object]:

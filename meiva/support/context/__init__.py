@@ -43,8 +43,7 @@ import random
 from collections.abc import Awaitable, Callable, Mapping, Sequence, Sized
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import TYPE_CHECKING, Self
-from uuid import UUID
+from typing import TYPE_CHECKING, Protocol, Self
 
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
@@ -55,7 +54,6 @@ from base.api_contracts.operation_ids import OperationIds
 from base.clock import Clock
 from base.clock.ids import new_uuid
 from base.host.boundary.untyped import object_mapping
-from base.lm.provider_keys import ProviderKeys
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from meiva.support.context.clients import ClientSet
 from meiva.support.context.identity import AgentIdentity, ContextDescription, IdentityDescription
@@ -64,7 +62,6 @@ from meiva.support.turn_progress import TurnProgress
 from meiva.support.turn_resources import HostedTurnResources, MeivaHarnessTurn
 
 __all__ = [
-    "HostedContext",
     "MeivaContext",
     "MeivaHarnessHostPrompt",
 ]
@@ -72,17 +69,17 @@ __all__ = [
 # The handle types are annotations only: the exec child builds this same type from its request
 # envelope, and its start must not import psycopg / redis / langchain for handles it never holds.
 if TYPE_CHECKING:
+    from uuid import UUID
+
     from langchain_core.language_models.chat_models import BaseChatModel
     from langchain_core.messages import (
         AIMessage,
         AIMessageChunk,
         BaseMessage,
-        HumanMessage,
         ToolMessage,
     )
 
     from base.api_contracts.harness.values import OpenQuestion
-    from base.api_contracts.host.host_capability_wire import BornAncestor
     from base.host.env.agent_slices import AgentSlices
     from base.packages.composer_commands import CommandCatalog
     from meiva.support.context.extensions import ExtensionRegistry
@@ -107,20 +104,15 @@ def _printed_value(value: object) -> str:
     return f"<{type(value).__name__}>"
 
 
+class ClaimInbox(Protocol):
+    def __call__(self, *, ending: bool) -> Awaitable[list[ClaimedInbound]]:
+        """Take what arrived; `ending` says the turn ends here unless a message continues it."""
+        ...
+
+
 @dataclass(frozen=True, slots=True)
 class MeivaHarnessHostPrompt:
-    label: str | None
     open_questions: Callable[[], Awaitable[Sequence[OpenQuestion]]]
-    inbound_notes: tuple[HumanMessage, ...] = ()
-    alias: int | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class HostedContext:
-    local_host: str
-    shared_memory: Path
-    ancestors: Callable[[], tuple[tuple[BornAncestor, Path | None], ...]]
-    extensions: ExtensionRegistry | None = None
 
 
 @dataclass(frozen=True)
@@ -145,13 +137,11 @@ class MeivaContext:
     )
     """Optional observer of the messages each model call is about to read."""
 
+    observe_compaction: Callable[[], None] | None = field(default=None, kw_only=True, repr=False)
+    """Optional observer of a compaction inside a running turn."""
+
     catalog: ModelFacts | None = None
     """Provider facts built and retained by this run's process composition root."""
-
-    # meiva:note
-    # The provider API keys this run's process composition root holds, for the decision calls
-    # a node makes.
-    provider_keys: ProviderKeys | None = None
 
     @property
     def meiva_harness_turn(self) -> MeivaHarnessTurn | None:
@@ -286,9 +276,8 @@ class MeivaContext:
     original_incarnation: RuntimeIncarnation | None = None
     """The exact admission this run received; never refreshed from a replacement row."""
 
-    claim_meiva_harness_inbox: Callable[[], Awaitable[list[ClaimedInbound]]] | None = None
+    claim_meiva_harness_inbox: ClaimInbox | None = None
     meiva_harness_host_prompt: MeivaHarnessHostPrompt | None = None
-    hosted_context: HostedContext | None = None
 
     def builds_standing_context(self) -> bool:
         if self.meiva_harness_host_prompt is None:
@@ -401,15 +390,6 @@ class MeivaContext:
         if self.commands is None:
             raise RuntimeError("this MeivaContext carries no CommandCatalog (ctx.commands is None)")
         return self.commands
-
-    # meiva:note
-    # The process-held provider keys; a run without them fails explicitly.
-    def require_provider_keys(self) -> ProviderKeys:
-        if self.provider_keys is None:
-            raise RuntimeError(
-                "this MeivaContext carries no ProviderKeys (ctx.provider_keys is None)"
-            )
-        return self.provider_keys
 
     def require_catalog(self) -> ModelFacts:
         """The process-owned provider catalog; a run without one fails explicitly."""

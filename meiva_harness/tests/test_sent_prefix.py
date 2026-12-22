@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from langchain_anthropic import ChatAnthropic
+from langchain_core.language_models import BaseChatModel
 from PIL import Image
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER
@@ -36,7 +37,7 @@ from base.paths import skills_dir
 from meiva_harness.agent.execution.tests.launch import install_harness_entrypoint
 from meiva_harness.lm.attach.context_budget import resolve_context_budget
 from meiva_harness.lm.catalog import ModelCatalog
-from meiva_harness.lm.hosted_model import BoundModel, bind_harness_model
+from meiva_harness.lm.hosted_model import bind_harness_model
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.process import run_harness
 from meiva_harness.tests.prefix_checking_api import (
@@ -99,11 +100,11 @@ async def _session(
 ) -> list[TimelineItem]:
     """One harness process over the stored conversation; the timeline items of its turns."""
 
-    def bind(spec: HarnessLaunchSpec, slices: AgentSlices, catalog: ModelCatalog) -> BoundModel:
-        bound = bind_harness_model(spec, slices, catalog)
-        assert isinstance(bound.llm, ChatAnthropic)
+    def bind(spec: HarnessLaunchSpec, slices: AgentSlices, catalog: ModelCatalog) -> BaseChatModel:
+        llm = bind_harness_model(spec, slices, catalog)
+        assert isinstance(llm, ChatAnthropic)
         local = {"anthropic_api_url": api.url, "max_retries": 0}
-        return BoundModel(bound.llm.model_copy(update=local), bound.provider_keys)
+        return llm.model_copy(update=local)
 
     host = _Host(list(commands))
     code = await run_harness(
@@ -152,7 +153,6 @@ async def test_every_request_repeats_what_was_sent_before_it(tmp_path: Path) -> 
         Say(_DONE, input_tokens=_soft_compact_tokens(spec)),
         Say(_DONE),
         Say("A summary of the work. " * 40),
-        Say(_DONE),
     ]
     with prefix_checking_api(script) as api:
         _ = await _session(spec, api, _turn(1, "look"), _turn(2, "and this"))
@@ -164,8 +164,8 @@ async def test_every_request_repeats_what_was_sent_before_it(tmp_path: Path) -> 
         _ = await _session(spec, api, _turn(3, "go on"), compact)
 
     assert api.refused == []
-    # Six model calls and the compaction request over them; the last one starts from the summary.
-    *history, _after_compaction = api.requests
+    # Six model calls and the compaction request over them.
+    history = api.requests
     assert len(history) == 7
     assert api.checked == sum(range(7))
     for earlier, later in itertools.pairwise(history):

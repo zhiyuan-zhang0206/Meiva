@@ -1,9 +1,8 @@
 # meiva:note
-# The wording of the framework context notes, as functions of the values they state. The note
-# builders in `context_notes.py` read the turn's context (the database row, the machine
-# identity, the clock, the workspace folder) and hand the facts here; nothing in this module
-# reads the process. The timezone note states the IANA name plus the offset in force at `now`,
-# so a zone with daylight saving is correct on the day the window is established.
+# The wording of the context notes, as functions of the values they state. Meiva Harness writes the
+# execution timeout; MMH writes the rest. Nothing in this module reads the process. The timezone note
+# states the IANA name plus the offset in force at `now`, so a zone with daylight saving is correct on
+# the day the window is established.
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -50,10 +49,6 @@ def exec_timeout_text(timeout_s: float) -> str:
 def timezone_text(name: str, now: datetime) -> str:
     raw = now.strftime("%z")
     return _TIMEZONE_FRAMING.format(name=name, offset=f"{raw[:3]}:{raw[3:]}")
-
-
-def machine_name_text(name: str) -> str | None:
-    return " ".join(name.split()) or None
 
 
 def workspace_display(workspace: Path, home: Path) -> str:

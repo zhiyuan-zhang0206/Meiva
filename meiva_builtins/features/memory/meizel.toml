@@ -1,4 +1,4 @@
-exports = ["pool_ops.py", "preparation", "skills", "template"]
+exports = ["pool_ops.py", "skills", "template"]
 
 [uses]
 "skills" = ["pool_ops.py", "template"]

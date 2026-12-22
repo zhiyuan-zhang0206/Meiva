@@ -1,15 +1,12 @@
 from __future__ import annotations
 
 import asyncio
-import random
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from uuid import UUID
 
-import httpx
-
-from base.agents.messages.timestamp_policy import TimestampPolicy, TimestampSource
+from base.agents.messages.timestamp_policy import TimestampSource
 from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
 from base.lm.harness import (
@@ -19,9 +16,6 @@ from base.lm.harness import (
     FileSessionRegistry,
     HarnessInput,
     HarnessSession,
-    InputInContext,
-    InputLost,
-    InputRejected,
     RateLimitObserved,
     SessionRecord,
     SessionStarted,
@@ -31,20 +25,16 @@ from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.session import ResumeIdentityMismatchError
 from base.paths import harness_sessions_dir
-from meiva_meta_harness.agent_host.invocation.composer.recall import InputRecall
-from meiva_meta_harness.agent_host.invocation.composer.recall_record import (
-    NOTHING_OFFERED,
-    RecallOffer,
-    RecallRecords,
+from meiva_meta_harness.agent_host.invocation.composer.input_context import (
+    InputContext,
+    SessionContext,
 )
-from meiva_meta_harness.agent_host.invocation.composer.standing import window_note
 from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.projected_turn import RecordScan
 from meiva_meta_harness.agent_host.invocation.provider.context_window import (
     ContextUsageStore,
     ContextWindow,
     RefreshPoint,
-    WindowRequest,
 )
 from meiva_meta_harness.agent_host.invocation.provider.record_analysis import RecordAnalysisBatch
 from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import (
@@ -72,7 +62,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
 
 from .harness_process import HarnessProcessRecord
 from .host_commands import SkillLoader
-from .host_input import ExternalInputComposer
+from .host_input import ExternalInputComposer, led_input
 from .host_projection import (
     ExternalRecordSource,
     external_record_signature,
@@ -90,16 +80,12 @@ _REFRESH_AT = {
 
 
 @dataclass(slots=True)
-class _SessionContext:
+class _OpenSession:
     session: ExternalSession
     config: HostHarnessConfig
     identity: str
-    window: ContextWindow
+    given: SessionContext
     registration: ProcessSDKRegistration
-    fresh: bool
-    initial: bool = True
-    # Recall offers of inputs the harness has not accepted yet, by input key.
-    offers: dict[str, RecallOffer] = field(default_factory=dict[str, RecallOffer])
     record: WindowRecord = field(default_factory=WindowRecord)
 
     def compaction_boundary(self) -> int | None:
@@ -124,29 +110,25 @@ class HostHarnessAdapter:
         writes: HostLocalWrites,
         *,
         clock: Clock,
-        rng: random.Random,
+        input_context: InputContext,
         register_tools: Callable[[UUID, HostHarnessConfig], HostToolLaunch] | None = None,
         load_skills: SkillLoader | None = None,
         timestamps: TimestampSource | None = None,
         context_usage: ContextUsageStore | None = None,
-        recall_records: RecallRecords | None = None,
-        recall_transport: httpx.AsyncBaseTransport | None = None,
         open_codex: OpenCodexSession = open_host_codex_session,
     ) -> None:
         self._configs = dict(configs)
         self._writes = writes
         self._clock = clock
-        self._timestamps = timestamps
         self._register_tools = register_tools
         self._input = ExternalInputComposer(writes, clock, timestamps, load_skills)
-        self._recall = InputRecall(writes, rng, recall_transport)
-        self._recall_records = recall_records or RecallRecords()
+        self.input_context = input_context
         self._open_codex = open_codex
         self._context_usage = context_usage or ContextUsageStore()
         self._processes = HarnessProcessRecord(writes)
         # UUID integers keep the registry key stable even when an agent has no numeric alias.
         self._registry = FileSessionRegistry(harness_sessions_dir(home=writes.node.host_db.parent))
-        self._contexts: dict[HarnessSession, _SessionContext] = {}
+        self._contexts: dict[HarnessSession, _OpenSession] = {}
 
     def register_birth(self, agent: UUID, config: HostHarnessConfig) -> None:
         if agent in self._configs:
@@ -186,13 +168,14 @@ class HostHarnessAdapter:
                     await self.reap_process(agent)
             raise
         self._context_usage.clear(agent)
-        self._contexts[session] = _SessionContext(
+        self._contexts[session] = _OpenSession(
             session,
             config,
             identity,
-            ContextWindow(resumed=resume is not None, refresh_at=_REFRESH_AT[config.harness]),
+            SessionContext(
+                ContextWindow(resumed=resume is not None, refresh_at=_REFRESH_AT[config.harness])
+            ),
             registration,
-            resume is None,
         )
         return session
 
@@ -337,51 +320,19 @@ class HostHarnessAdapter:
             raise ValueError("The input targets a different Agent")
         context = self._contexts[session]
         config = context.config
-        fresh = context.initial and context.fresh
-        inputs = TimestampPolicy.off() if self._timestamps is None else self._timestamps.policy()
 
         async def read_compaction() -> int | None:
             return await asyncio.to_thread(context.compaction_boundary)
 
-        async def render_window(revision: int) -> str:
-            return await window_note(
-                turn,
-                config,
-                revision,
-                node=self._writes.node.local_node,
-                now=self._clock.now(),
-                inputs=inputs,
-            )
-
-        boundary = await context.window.check(read_compaction)
-        offer = await self._recall.offer(
-            turn, config, self._seen(agent, context), now=self._clock.now(), inputs=inputs
-        )
-        entry = await self._input.prepare(turn, config, fresh_session=fresh, recalled=offer.notes)
-        entry = await context.window.prepare(
-            entry,
-            WindowRequest(render_window, prefilled=fresh),
-            boundary=boundary,
-            read_compaction=read_compaction,
-        )
-        context.offers[entry.key] = offer
+        messages = await self._input.members(turn, config)
+        lead = await self.input_context.lead(context.given, turn, config, read_compaction)
+        entry = led_input(turn.key, lead, messages)
         if isinstance(context.session, AgySession):
             entry = agy_sdk_input(entry, config.tools, display_to_user=config.display_to_user)
         return entry
 
     def withdraw_input(self, session: HarnessSession, key: str) -> None:
-        context = self._contexts[session]
-        context.window.withdraw(key)
-        _ = context.offers.pop(key, None)
-
-    def _seen(self, agent: UUID, context: _SessionContext) -> RecallOffer:
-        """What Recall must leave out: nothing for an input that opens a new window."""
-        if context.window.due:
-            return NOTHING_OFFERED
-        seen = self._recall_records.seen(agent)
-        for offer in context.offers.values():
-            seen |= offer
-        return seen
+        self.input_context.withdraw(self._contexts[session].given, key)
 
     async def observe_event(
         self,
@@ -394,17 +345,8 @@ class HostHarnessAdapter:
             raise ResumeIdentityMismatchError("Provider reported an unexpected session")
         if isinstance(event, ContextUsage):
             self._context_usage.record(agent, event)
-        if isinstance(event, InputInContext):
-            context.initial = False
         if not (isinstance(event, ContextCompacted) and isinstance(session, AgySession)):
-            delivered = context.window.delivered
-            await context.window.observe(event, session.steer)
-            if context.window.delivered != delivered:
-                self._recall_records.clear(agent)
-        if isinstance(event, InputInContext | InputLost | InputRejected):
-            offer = context.offers.pop(event.key, None)
-            if offer is not None and isinstance(event, InputInContext):
-                self._recall_records.add(agent, offer)
+            await self.input_context.observe(agent, context.given, event, session.steer)
         if (
             isinstance(event, RateLimitObserved)
             and event.session_id == context.identity

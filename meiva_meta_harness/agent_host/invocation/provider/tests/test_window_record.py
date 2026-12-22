@@ -19,7 +19,6 @@ from base.lm.system_note import context_window_key, context_window_note, wrap_sy
 from meiva_meta_harness.agent_host.invocation.provider.context_window import (
     ContextWindow,
     RefreshPoint,
-    WindowRequest,
 )
 from meiva_meta_harness.agent_host.invocation.provider.window_record import WindowRecord
 
@@ -91,11 +90,10 @@ async def test_accepted_window_is_remembered_until_the_record_catches_up(
     async def render(revision: int) -> str:
         return context_window_note(revision, "Standing context")
 
-    request = WindowRequest(render, prefilled=False)
-
     async def prepare(window: ContextWindow, entry: HarnessInput) -> HarnessInput:
         found = await window.check(pending)
-        return await window.prepare(entry, request, boundary=found, read_compaction=pending)
+        lead = await window.offer(entry.key, render, boundary=found, read_compaction=pending)
+        return entry if lead is None else HarnessInput.of(entry.key, f"{lead}\n\n{entry.text}")
 
     first = HarnessInput.of("opening", "First")
     sent = await prepare(resident, first)
@@ -137,12 +135,8 @@ class _Turns:
         async def boundary() -> int | None:
             return None
 
-        request = WindowRequest(render, prefilled=False)
-        entry = HarnessInput.of(key, "Chat")
-        prepared = await self.window.prepare(
-            entry, request, boundary=None, read_compaction=boundary
-        )
-        return prepared.text
+        lead = await self.window.offer(key, render, boundary=None, read_compaction=boundary)
+        return lead or ""
 
     async def steer(self, command: SteerCommand) -> bool:
         # The lane can prepare another input while the harness answers this one.

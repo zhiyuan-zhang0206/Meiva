@@ -379,7 +379,7 @@ class TestWeekdayAlwaysShown:
 
     def test_no_timezone_suffix(self) -> None:
         """No `%Z` — the timezone is declared once, in the
-        standing context note (`meiva_harness.input_composer.prompt.context_notes.timezone_note`),
+        standing context (`base.agents.prompt.note_text.timezone_text`),
         not repeated on every stamp. `_TIMEZONE` is
         cluster-pinned, so the suffix was a constant, and an ambiguous one
         (`PDT` vs `PST` for one unchanged setting; `CST` for two zones)."""

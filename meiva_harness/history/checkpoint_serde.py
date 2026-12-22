@@ -43,10 +43,8 @@ STATIC_CHECKPOINT_MSGPACK_TYPES: frozenset[tuple[str, str]] = frozenset(
         ("meiva_harness.agent.state_channels", "AttachState"),
         ("meiva_harness.agent.state_channels", "AttachEntry"),
         ("meiva_harness.agent.state_channels", "CompactState"),
-        ("meiva_harness.agent.state_channels", "MemoryState"),
         ("meiva_harness.agent.state_channels", "ContextReset"),
         ("meiva_harness.agent.state_channels", "CapabilitiesState"),
-        ("meiva_harness.agent.state_channels", "SkillRecallState"),
     }
 )
 
@@ -89,6 +87,20 @@ class RetiredCheckpointType:
 
 
 RETIRED_CHECKPOINT_MSGPACK_TYPES: tuple[RetiredCheckpointType, ...] = (
+    RetiredCheckpointType(
+        module="meiva_harness.agent.state_channels",
+        name="MemoryState",
+        retired_in="an earlier PR (squash)",
+        retired_at=datetime(2026, 12, 23, tzinfo=UTC),
+        note="The `memory` channel: notes Memory Recall had shown. MMH runs Recall now.",
+    ),
+    RetiredCheckpointType(
+        module="meiva_harness.agent.state_channels",
+        name="SkillRecallState",
+        retired_in="an earlier PR (squash)",
+        retired_at=datetime(2026, 12, 23, tzinfo=UTC),
+        note="The `skill_recall` channel: skills Skill Recall had offered. MMH runs Recall now.",
+    ),
     RetiredCheckpointType(
         module="base.agents.messages.security_finding",
         name="SecurityFindingEntry",

@@ -14,7 +14,6 @@ from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import skills_dir
 from base.tests.langgraph_views import command_update
 from meiva.support.context import MeivaContext, MeivaHarnessHostPrompt
-from meiva.support.context.extensions import ContextNote, ExtensionRegistry, FeatureContributions
 from meiva.support.context.tests.agents import fixture_identity
 from meiva_harness.agent.graph._init_context import init_context_node
 from meiva_harness.agent.graph.hooks.framework import framework_hooks
@@ -22,27 +21,11 @@ from meiva_harness.agent.state import AgentState, ContextReset
 from meiva_harness.lm.providers.registry import build_model_catalog
 
 
-def _write_project_skills(home: Path, workspace: Path) -> None:
-    _ = (workspace / ".git").write_text("gitdir: fixture\n", encoding="utf-8")
-    project_skills = workspace / ".agents" / "skills"
-    for root, name, description in (
-        (skills_dir(home), "shared-skill", "Skill already indexed by the SDK."),
-        (project_skills, "shared-skill", "Skill already indexed by the SDK."),
-        (project_skills, "project-only", "Skill only available in the project."),
-    ):
-        path = root / name
-        path.mkdir(parents=True)
-        _ = (path / "SKILL.md").write_text(
-            f"---\nname: {name}\ndescription: {description}\n---\n\nBODY\n",
-            encoding="utf-8",
-        )
-
-
-def _skill_occurrences(messages: list[AnyMessage]) -> tuple[int, int]:
-    text = "\n".join(message.text for message in messages)
-    return (
-        text.count("Skill already indexed by the SDK."),
-        text.count("Skill only available in the project."),
+def _install_skill(home: Path, name: str, description: str) -> None:
+    path = skills_dir(home) / name
+    path.mkdir(parents=True)
+    _ = (path / "SKILL.md").write_text(
+        f"---\nname: {name}\ndescription: {description}\n---\n\nBODY\n", encoding="utf-8"
     )
 
 
@@ -54,24 +37,13 @@ async def test_meiva_harness_host_establishes_and_rebuilds_the_standing_head(
     home = tmp_path / "node"
     home.mkdir()
 
-    _write_project_skills(home, workspace)
+    _install_skill(home, "shared-skill", "Skill already indexed by the SDK.")
 
-    def plugin_note(_ctx: MeivaContext) -> HumanMessage:
-        return HumanMessage(
-            content="Host plugin guidance",
-            additional_kwargs={
-                "meiva_msg_type": "system_note",
-                "meiva_note_tag": "meiva-harness-plugin",
-            },
-        )
-
-    registry = ExtensionRegistry(
-        (("proof", FeatureContributions(context_notes=(ContextNote(plugin_note, rank=0),))),)
-    )
     config: RunnableConfig = {"configurable": {"thread_id": "7"}}
     clock = system_clock()
 
-    async def claim() -> list[ClaimedInbound]:
+    async def claim(*, ending: bool) -> list[ClaimedInbound]:
+        del ending
         raise AssertionError("building context must not claim input")
 
     async def open_questions() -> list[OpenQuestion]:
@@ -94,9 +66,8 @@ async def test_meiva_harness_host_establishes_and_rebuilds_the_standing_head(
         ),
         catalog=build_model_catalog(home=home),
         clock_factory=lambda: clock,
-        extensions=registry,
         claim_meiva_harness_inbox=claim,
-        meiva_harness_host_prompt=MeivaHarnessHostPrompt("Host-local label", open_questions),
+        meiva_harness_host_prompt=MeivaHarnessHostPrompt(open_questions),
     )
     runtime = Runtime(context=ctx)
 
@@ -108,22 +79,14 @@ async def test_meiva_harness_host_establishes_and_rebuilds_the_standing_head(
     established = command_update(first)
     first_messages = cast("list[AnyMessage]", established["messages"])
     assert established["cwd"] == str(workspace)
-    assert _skill_occurrences(first_messages) == (1, 1)
-    assert [m.additional_kwargs.get("meiva_note_tag") for m in first_messages[:4]] == [
+    assert "Skill already indexed by the SDK." in first_messages[0].text
+    assert [m.additional_kwargs.get("meiva_note_tag") for m in first_messages] == [
         None,
-        "meiva-harness-plugin",
         "exec_timeout",
-        "timezone",
     ]
-    assert any("Host-local label" in message.text for message in first_messages)
     assert all("Host-local open question" not in message.text for message in first_messages)
 
-    skill = skills_dir(home) / "late-skill"
-    skill.mkdir(parents=True)
-    _ = (skill / "SKILL.md").write_text(
-        "---\nname: late-skill\ndescription: Late capability\n---\n\nBODY\n",
-        encoding="utf-8",
-    )
+    _install_skill(home, "late-skill", "Late capability")
     drift = framework_hooks()["before_turn"][-1]
     update = await drift(AgentState.model_validate(established), runtime, config)
     assert update is not None
@@ -135,7 +98,7 @@ async def test_meiva_harness_host_establishes_and_rebuilds_the_standing_head(
         config,
     )
     rebuilt_messages = cast("list[AnyMessage]", command_update(rebuilt)["messages"])
-    assert _skill_occurrences(rebuilt_messages) == (1, 1)
+    assert "Late capability" in rebuilt_messages[0].text
     assert rebuilt_messages[-2].text == "summary"
     assert "Host-local open question" in rebuilt_messages[-1].text
     assert "read from your host state" in rebuilt_messages[-1].text

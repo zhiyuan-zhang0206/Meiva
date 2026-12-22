@@ -31,6 +31,14 @@ class HostHarnessConfig:
     display_to_user: bool = True
     label: str | None = None
 
+    @property
+    def user_home(self) -> Path:
+        return Path(self.environ["HOME"])
+
+    @property
+    def reports_steps(self) -> bool:
+        return self.display_to_user and (self.tools is None or self.tools.may_set_steps)
+
     def record_provider_home(self, harness: str) -> Path | None:
         return self.provider_home if harness == self.harness.value else None
 

@@ -19,7 +19,7 @@ from base.host.env.agent_slices import SkillRecall
 from base.lm.decision_types import DecisionError
 from base.log import logger
 
-from ..provider.session_config import HostHarnessConfig
+from ..provider.prompt_settings import AgentProfile
 from .judge import Judge
 from .recall_record import NOTHING_OFFERED, RecallOffer
 from .skills import offerable_skills
@@ -29,7 +29,7 @@ async def recall_skills(
     conversation: Sequence[str],
     latest: str,
     *,
-    config: HostHarnessConfig,
+    config: AgentProfile,
     judge: Judge,
     seen: RecallOffer,
     peer: bool,

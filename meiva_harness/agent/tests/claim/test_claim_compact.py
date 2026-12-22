@@ -15,7 +15,7 @@ from meiva_harness.agent.graph.claim.tests.claim_support import (
     thread_config,
 )
 from meiva_harness.agent.graph.hooks.compact import compose_summary_message
-from meiva_harness.agent.state import AgentState, CompactState
+from meiva_harness.agent.state import AgentState, CompactState, ContextReset
 from meiva_harness.agent.tests.claim.claim_status_support import compact_tail
 from meiva_harness.agent.tests.scripted_model import ScriptedChatModel
 
@@ -80,6 +80,11 @@ async def test_claim_compact_request_calls_backend_llm():
     assert tail[0].content == compose_summary_message(
         "LLM-generated summary", inputs=TimestampPolicy.off()
     )  # pyright: ignore[reportUnknownMemberType]
+    # Nobody waits for an answer: the new window is laid down and the agent idles.
+    update = command_update(cmd)
+    reset = update["context_reset"]
+    assert isinstance(reset, ContextReset)
+    assert (reset.resume, update["halted"]) == ("claim", True)
 
 
 async def test_claim_two_compact_requests_second_replaces_first():
@@ -169,6 +174,7 @@ async def test_claim_compact_request_empty_conversation_consumed_as_noop():
     )
 
     assert fake_llm.requests == []
+    assert (cmd.goto, command_update(cmd)["halted"]) == ("claim", True)
     assert not any(isinstance(m, RemoveMessage) for m in cmd.update["messages"])  # type: ignore[index]
 
 

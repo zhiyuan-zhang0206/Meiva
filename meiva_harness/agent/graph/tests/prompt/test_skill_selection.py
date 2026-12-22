@@ -19,8 +19,10 @@ from base.agents.prompt.skill_selection import (
     index_drift,
     indexed_skill_identifiers,
     indexed_skills,
+    resolve_prompt_skills,
     skill_identifiers,
 )
+from base.packages.skills.tree import identifier
 from meiva_harness.agent.graph.tests.prompt.skill_support import skill_view, write_skill
 
 
@@ -145,3 +147,84 @@ def test_a_bulk_install_is_capped_with_a_counted_tail(tmp_path: Path) -> None:
     assert lines[-1].startswith(f"- … and {extra} more")
     assert "meiva.help(meiva.skills)" in lines[-1]
     assert len(skill_identifiers(added)) == NEW_SKILLS_MAX_ENTRIES + extra
+
+
+def test_resolve_by_bare_name(tmp_path: Path) -> None:
+    write_skill(tmp_path, "ultra_speed", "ultra_speed", "go fast")
+
+    resolved = resolve_prompt_skills(["ultra_speed"], skill_view(tmp_path))
+
+    assert [s["name"] for s in resolved.skills] == ["ultra_speed"]
+    assert resolved.unresolved == ()
+
+
+def test_resolve_by_dotted_identifier(tmp_path: Path) -> None:
+    """A namespaced skill resolves by its `.`-identifier, not just bare name."""
+    write_skill(tmp_path / "meiva-memory", "consolidation", "consolidation", "merge notes")
+
+    resolved = resolve_prompt_skills(["meiva-memory.consolidation"], skill_view(tmp_path))
+
+    assert [identifier(s) for s in resolved.skills] == ["meiva-memory:consolidation"]
+
+
+def test_resolve_accepts_the_python_spelling_of_a_dash_skill(tmp_path: Path) -> None:
+    """A config value still written in the underscore (Python) form resolves to
+    the dash-named skill — the backcompat that keeps a preset row written before
+    the rename working."""
+    write_skill(tmp_path / "meiva-memory", "consolidation", "consolidation", "merge notes")
+
+    resolved = resolve_prompt_skills(["meiva_memory.consolidation"], skill_view(tmp_path))
+
+    assert [identifier(s) for s in resolved.skills] == ["meiva-memory:consolidation"]
+
+
+def test_resolve_accepts_the_plugin_colon_spelling(tmp_path: Path) -> None:
+    """An ecosystem-style `plugin:skill` reference folds to the `.` form."""
+    write_skill(tmp_path / "meiva-memory", "consolidation", "consolidation", "merge notes")
+
+    resolved = resolve_prompt_skills(["meiva-memory:consolidation"], skill_view(tmp_path))
+
+    assert [identifier(s) for s in resolved.skills] == ["meiva-memory:consolidation"]
+
+
+def test_resolve_wildcard_selects_whole_catalog(tmp_path: Path) -> None:
+    write_skill(tmp_path, "alpha", "alpha", "a")
+    write_skill(tmp_path, "beta", "beta", "b")
+
+    resolved = resolve_prompt_skills(["*"], skill_view(tmp_path))
+
+    assert {s["name"] for s in resolved.skills} == {"alpha", "beta"}
+
+
+def test_resolve_unknown_name_is_returned_not_selected(tmp_path: Path) -> None:
+    write_skill(tmp_path, "real", "real", "r")
+
+    resolved = resolve_prompt_skills(["real", "does_not_exist"], skill_view(tmp_path))
+
+    assert [s["name"] for s in resolved.skills] == ["real"]
+    assert resolved.unresolved == ("does_not_exist",)
+
+
+def test_resolve_keeps_the_requested_order(tmp_path: Path) -> None:
+    write_skill(tmp_path, "first", "first", "1")
+    write_skill(tmp_path, "second", "second", "2")
+
+    resolved = resolve_prompt_skills(["second", "first"], skill_view(tmp_path))
+
+    assert [s["name"] for s in resolved.skills] == ["second", "first"]
+
+
+def test_resolve_empty_list_returns_empty(tmp_path: Path) -> None:
+    write_skill(tmp_path, "real", "real", "r")
+
+    resolved = resolve_prompt_skills([], skill_view(tmp_path))
+
+    assert (resolved.skills, resolved.unresolved) == ((), ())
+
+
+def test_resolve_returns_empty_when_skills_sdk_disabled(tmp_path: Path) -> None:
+    write_skill(tmp_path, "real", "real", "r")
+
+    resolved = resolve_prompt_skills(["real"], skill_view(tmp_path, disabled=["skills"]))
+
+    assert (resolved.skills, resolved.unresolved) == ((), ())

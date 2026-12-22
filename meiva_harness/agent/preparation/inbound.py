@@ -2,19 +2,19 @@ from langchain_core.messages import BaseMessage
 
 from base.agents.messages.envelope import sender_class
 from base.agents.messages.inbound import ClaimedInbound, InboundKind
+from base.api_contracts.harness.arp.jsonl import OpeningNote
 from meiva.support.context import MeivaContext
 from meiva_harness.agent.messages import NoteTag, system_note_message
 from meiva_harness.input_composer.chat_inbound import build_chat_inbound
+from meiva_harness.input_composer.message import opening_note_message
 
 
 # meiva:link meiva_harness/agent/messages/docs/message-format.md
 def prepare_chat_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[BaseMessage]:
-    prompt = ctx.meiva_harness_host_prompt
-    notes = () if prompt is None else prompt.inbound_notes
-    if item.source == "system:harness_switch" and notes:
-        return list(notes)
+    if not item.content.strip() and item.attachment_notice is None:
+        # A harness switch: the handoff is the context that came with it.
+        return []
     return [
-        *notes,
         build_chat_inbound(
             item,
             picked_up_at=ctx.require_clock().now(),
@@ -22,6 +22,17 @@ def prepare_chat_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[BaseMe
             expand_command=ctx.require_commands().expand,
         ),
     ]
+
+
+def context_message(ctx: MeivaContext, item: ClaimedInbound) -> BaseMessage:
+    """What MMH says in front of an input, already rendered."""
+    note = OpeningNote(
+        text=item.content,
+        tag=NoteTag.CONTEXT,
+        picked_up_at=ctx.require_clock().now(),
+        created_at=None,
+    )
+    return opening_note_message(note)
 
 
 def prepare_system_note_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[BaseMessage]:
@@ -48,19 +59,6 @@ def prepare_heartbeat_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[B
             inputs=ctx.timestamp_policy(),
         )
     ]
-
-
-def prepare_steered_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[BaseMessage]:
-    kind = InboundKind(item.kind)
-    match kind:
-        case InboundKind.CHAT:
-            return prepare_chat_inbound(ctx, item)
-        case InboundKind.SYSTEM_NOTE:
-            return prepare_system_note_inbound(ctx, item)
-        case InboundKind.HEARTBEAT:
-            return prepare_heartbeat_inbound(ctx, item)
-        case _:
-            raise ValueError(f"Inbound kind is not steerable: {item.kind!r} (id={item.id})")
 
 
 def system_note_tag(payload: dict[str, object] | None) -> NoteTag:

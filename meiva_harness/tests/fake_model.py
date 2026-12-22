@@ -18,6 +18,7 @@ from langchain_core.outputs import ChatResult
 from pydantic import Field
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER, HIDE_FROM_USER
+from base.lm.system_note import has_standing_context
 from meiva_harness.agent.graph.hooks.compact import (
     COMPACT_MIN_SUMMARY_CHARS,
     COMPACTION_INSTRUCTION,
@@ -143,8 +144,8 @@ def _kind(message: BaseMessage) -> str:
 
 # meiva:note
 # Works one step, in which its context is compacted, and after that answers with what its request
-# holds: the kind of each message in order, runs of one kind counted once. The reply is the only
-# thing that comes back from the harness process.
+# holds: the kind of each message in order, runs of one kind counted once, and what of the turn
+# before is in it. The reply is the only thing that comes back from the harness process.
 class CompactedModel(ScriptedHarnessModel):
     async def _agenerate(
         self,
@@ -161,7 +162,8 @@ class CompactedModel(ScriptedHarnessModel):
         else:
             kinds = ",".join(kind for kind, _run in groupby(messages, key=_kind))
             answer = _response(
-                f"{kinds} summary={COMPACT_SUMMARY in text} old={COMPACTED_AWAY in text}"
+                f"{kinds} summary={COMPACT_SUMMARY in text} old={COMPACTED_AWAY in text} "
+                f"standing={any(has_standing_context(message.text) for message in messages)}"
             )
         self.responses, self.i = [answer], 0
         return await super()._agenerate(messages, stop, run_manager, **kwargs)

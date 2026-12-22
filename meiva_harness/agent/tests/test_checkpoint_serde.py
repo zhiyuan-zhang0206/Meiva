@@ -34,8 +34,6 @@ from meiva_harness.agent.state import (
     CapabilitiesState,
     CompactState,
     ContextReset,
-    MemoryState,
-    SkillRecallState,
     build_checkpoint_serde,
     checkpoint_msgpack_allowlist,
 )
@@ -55,7 +53,7 @@ def _warning_messages(caplog: pytest.LogCaptureFixture) -> list[str]:
     ]
 
 
-# ── the five nested sub-states round-trip silently under the allowlist ────
+# ── the nested sub-states round-trip silently under the allowlist ────
 
 
 @pytest.mark.parametrize(
@@ -64,10 +62,8 @@ def _warning_messages(caplog: pytest.LogCaptureFixture) -> list[str]:
         AttachEntry(path="/example/render.png", label="render"),
         AttachState(pending=[AttachEntry(path="/example/render.png", label="render")]),
         CompactState(version=3, reminder_shown=True, reminder_seen_version=2),
-        MemoryState(injected_paths={"a.md", "b.md"}, window=2),
         ContextReset(resume="claim"),
         CapabilitiesState(indexed={"meiva.skills.gmail", "meiva.skills.wechat"}),
-        SkillRecallState(prompted={"web-ai:deep-research"}, window=2),
     ],
 )
 def test_allowlist_round_trip_is_silent(state: object, caplog: pytest.LogCaptureFixture) -> None:
@@ -84,7 +80,7 @@ def test_allowlist_round_trip_is_silent(state: object, caplog: pytest.LogCapture
 #
 # LangGraph dedups warnings in a process-global set (`_warned_unregistered_types`); a sibling test
 # that round-tripped one of these types through a permissive serde first would prime it and this
-# test would see fewer than 6 warnings — order-dependent.
+# test would see fewer than 5 warnings — order-dependent.
 #
 # Freshly-written checkpoints carry the models' real module
 # (`meiva_harness.agent.state_channels`); the legacy `agent.state` names only appear in checkpoints written
@@ -100,20 +96,18 @@ def test_default_permissive_serde_warns_for_same_types(caplog: pytest.LogCapture
         ContextReset(),
         CapabilitiesState(),
         CompactState(),
-        MemoryState(),
     ]
     with caplog.at_level(logging.WARNING, logger=_SERDE_LOGGER):
         for s in states:
             serde.loads_typed(serde.dumps_typed(s))
     msgs = _warning_messages(caplog)
-    assert len(msgs) == 6
+    assert len(msgs) == 5
     for name in (
         "AttachEntry",
         "AttachState",
         "ContextReset",
         "CapabilitiesState",
         "CompactState",
-        "MemoryState",
     ):
         assert any(f"meiva_harness.agent.state_channels.{name}" in m for m in msgs)
 
@@ -143,7 +137,6 @@ def test_allowlist_static_entries_always_present() -> None:
         "CompactState",
         "AttachState",
         "AttachEntry",
-        "MemoryState",
         "ContextReset",
         "CapabilitiesState",
     ):

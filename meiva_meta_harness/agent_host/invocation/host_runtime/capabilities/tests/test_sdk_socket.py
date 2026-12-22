@@ -177,17 +177,13 @@ async def test_meiva_schedules_create_and_run_now_reach_the_host_service(tmp_pat
     assert answer["missing"] == "schedule 4242 does not exist"
 
 
-async def test_the_client_searches_memory_and_reads_its_birth_chain(tmp_path: Path) -> None:
+async def test_the_client_searches_memory(tmp_path: Path) -> None:
     async with _serving(tmp_path) as (path, _host):
         client = HostSDKClient(path)
         request = SearchMemory(query="CI gate", k=3, purpose="search")
         hits = await asyncio.to_thread(client.search_memory, request)
-        chain = await asyncio.to_thread(client.born_chain)
     assert [hit.path for hit in hits] == ["ci.md"]
     assert "how the CI gate runs" in hits[0].chunk
-    lead = chain.ancestors[0]
-    assert (lead.alias, lead.label, lead.host, lead.depth) == (406, "lead", "mini", 1)
-    assert set(chain.workspaces) == {lead.uuid}
 
 
 async def test_the_socket_lists_and_reads_the_callers_schedules(tmp_path: Path) -> None:

@@ -1,4 +1,4 @@
-exports = ["claim", "exec", "hooks", "interrupt", "llm", "llm_stream", "node_log", "recall", "tests"]
+exports = ["claim", "exec", "hooks", "interrupt", "llm", "llm_stream", "node_log", "tests"]
 
 [uses]
 "__init__.py" = ["_build.py", "claim", "exec", "llm"]
@@ -8,7 +8,7 @@ exports = ["claim", "exec", "hooks", "interrupt", "llm", "llm_stream", "node_log
 "exec" = ["_attach_drain.py", "_attach_merge.py", "_shared.py", "hooks", "interrupt", "node_log", "tool_calls.py"]
 "hooks" = ["_shared.py", "interrupt", "llm_stream", "node_log"]
 "llm" = ["_callbacks.py", "_shared.py", "hooks", "interrupt", "llm_stream", "node_log", "tool_calls.py"]
-"tests" = ["__init__.py", "_attach_drain.py", "_attach_merge.py", "_callbacks.py", "_init_context.py", "claim", "exec", "hooks", "interrupt", "llm", "recall"]
+"tests" = ["__init__.py", "_attach_drain.py", "_attach_merge.py", "_callbacks.py", "_init_context.py", "claim", "exec", "hooks", "interrupt", "llm"]
 
 [purity]
 "_shared.py" = "strict"

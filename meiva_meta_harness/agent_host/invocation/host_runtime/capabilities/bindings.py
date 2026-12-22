@@ -13,12 +13,10 @@ from pydantic import BaseModel
 from base.api_contracts.host.agent_roster import AgentDirectoryPage, AgentDirectoryQuery
 from base.api_contracts.host.host_capability_wire import (
     AliasClaimed,
-    BornChainRead,
     ClaimAlias,
     CreateSchedule,
     ManageSchedule,
     MemorySearchRead,
-    ReadBornChain,
     ScheduleWritten,
     SearchMemory,
     SendFromSchedule,
@@ -122,7 +120,6 @@ from .handlers import (
     allocate_shell_sdk,
     ask_mcp,
     ask_user_sdk,
-    born_chain_sdk,
     claim_alias_mcp,
     claim_alias_sdk,
     close_question_mcp,
@@ -390,17 +387,6 @@ MEMORY_READ = OperationBinding(
     mcp=mcp_binding(MemoryReadQuery, MemoryReadResult, read_memory_mcp),
 )
 
-BORN_CHAIN = OperationBinding(
-    key="born_chain",
-    family="lineage",
-    description="Read the immutable birth chain above the calling agent, nearest first.",
-    sdk=sdk_binding(
-        ReadBornChain,
-        result=BornChainRead,
-        call=born_chain_sdk,
-    ),
-)
-
 IDENTITY = OperationBinding(
     key="identity",
     family="self",
@@ -649,7 +635,6 @@ OPERATIONS = OperationTable(
         SCHEDULE_SEND,
         MEMORY_SEARCH,
         MEMORY_READ,
-        BORN_CHAIN,
         IDENTITY,
         CLAIM_ALIAS,
         SET_LABEL,

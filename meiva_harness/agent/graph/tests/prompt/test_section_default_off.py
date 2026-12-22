@@ -26,12 +26,6 @@ def _full_prompt(**changes: object) -> str:
     )
 
 
-def test_output_shape_and_ui_delivery_default_off_and_explicit_on_injects():
-    default = _full_prompt()
-    assert "# Output shape" not in default
-    assert "# Deliver through the UI" not in default
-    enabled = _full_prompt(
-        agent__prompt_output_conciseness_enabled=True, agent__prompt_ui_delivery_enabled=True
-    )
-    assert "# Output shape" in enabled
-    assert "# Deliver through the UI" in enabled
+def test_ui_delivery_is_off_by_default() -> None:
+    assert "# Deliver through the UI" not in _full_prompt()
+    assert "# Deliver through the UI" in _full_prompt(agent__prompt_ui_delivery_enabled=True)

@@ -84,7 +84,8 @@ def _runtime(
 ) -> Runtime[MeivaContext]:
     pending = deque(inbox)
 
-    async def claim() -> list[ClaimedInbound]:
+    async def claim(*, ending: bool) -> list[ClaimedInbound]:
+        del ending
         return pending.popleft() if pending else []
 
     ctx = MeivaContext(

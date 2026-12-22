@@ -14,12 +14,10 @@ from base.api_contracts.host.agent_roster import (
 )
 from base.api_contracts.host.host_capability_wire import (
     AliasClaimed,
-    BornChainRead,
     ClaimAlias,
     CreateSchedule,
     ManageSchedule,
     MemorySearchRead,
-    ReadBornChain,
     ScheduleWritten,
     SearchMemory,
     SendFromSchedule,
@@ -375,8 +373,6 @@ async def search_memory_sdk(
         request.query,
         k=request.k,
         purpose=request.purpose,
-        exclude=frozenset(request.exclude),
-        context_blocks=request.context_blocks,
         deadline_s=request.deadline_seconds,
     )
     return MemorySearchRead(hits=memory_hits(rows, k=request.k))
@@ -394,16 +390,6 @@ async def read_memory_mcp(
 ) -> MemoryReadResult:
     row = await service.memory_read(query.path)
     return MemoryReadResult.model_validate(row)
-
-
-async def born_chain_sdk(
-    service: HostCapabilityService, caller: AgentCaller, _request: ReadBornChain
-) -> HostSDKResult | HostSDKRefusal:
-    chain = service.born_chain(caller.agent)
-    workspaces = service.ancestor_workspaces(chain)
-    return BornChainRead(
-        ancestors=chain, workspaces={agent: str(path) for agent, path in workspaces.items()}
-    )
 
 
 async def send_from_schedule_sdk(

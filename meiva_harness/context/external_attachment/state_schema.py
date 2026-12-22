@@ -1,4 +1,3 @@
-import operator
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -24,9 +23,6 @@ from meiva_harness.context.external_attachment.state_channels import (
     CapabilitiesState,
     CompactState,
     ContextReset,
-    MemoryState,
-    SkillRecallState,
-    memory_state_merge,
 )
 from meiva_harness.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 from meiva_harness.messages.guard import guarded_add_messages, guarded_delta_reducer
@@ -53,7 +49,6 @@ class BaseAgentState(BaseModel):
         default_factory=_new_any_messages
     )
     pending_exec_notes: list[AnyMessage] = Field(default_factory=_new_any_messages)
-    skill_reads: Annotated[list[str], operator.add] = Field(default_factory=list)
     halted: bool = False
     # meiva:note
     # Why this turn ended (`base/api_contracts/ended_with.py`): the agent's own
@@ -73,10 +68,8 @@ class BaseAgentState(BaseModel):
 
     compact: CompactState = Field(default_factory=CompactState)
     attach: AttachState = Field(default_factory=AttachState)
-    memory: Annotated[MemoryState, memory_state_merge] = Field(default_factory=MemoryState)
     context_reset: ContextReset = Field(default_factory=ContextReset)
     capabilities: CapabilitiesState = Field(default_factory=CapabilitiesState)
-    skill_recall: SkillRecallState = Field(default_factory=SkillRecallState)
 
 
 BaseAgentState.__module__ = "meiva_harness.agent.state"
@@ -313,9 +306,7 @@ __all__ = [
     "CapabilitiesState",
     "CompactState",
     "ContextReset",
-    "MemoryState",
     "PluginStateSchema",
-    "SkillRecallState",
     "accumulate_delta",
     "build_agent_state",
     "build_checkpoint_serde",
@@ -324,7 +315,6 @@ __all__ = [
     "guarded_add_messages",
     "guarded_delta_reducer",
     "is_messages_reducer_form",
-    "memory_state_merge",
     "messages_annotation_key",
     "plugin_state_schema",
     "resolve_reducer",

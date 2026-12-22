@@ -48,15 +48,16 @@ def _failure_notes(update: dict[str, object]) -> list[BaseMessage]:
 
 
 # meiva:note
-# A transient provider failure on every attempt: the claim retries as the auto path does, then records why the request was not applied. It raises nothing, so the host sees an ordinary turn boundary (the agent idles, no crash marker) and the history is untouched.
-async def test_compact_request_failing_on_every_attempt_idles_with_a_note():
+# A transient provider failure on every attempt, also after a process that died inside a turn: the claim retries as the auto path does, then records why the request was not applied. It raises nothing, so the host sees an ordinary turn boundary (the agent idles, no crash marker) and the history is untouched.
+@pytest.mark.parametrize("halted", [True, False], ids=["idle", "killed-mid-turn"])
+async def test_compact_request_failing_on_every_attempt_idles_with_a_note(halted: bool):
     tid = _TID
     rows: list[ClaimedInbound] = []
     queue_inbound(rows, tid, "", "compact_request")
     llm = ScriptedChatModel(replies=[httpx.ConnectError("wire lost")])
 
     cmd = await claim_node(
-        _history(),
+        _history(halted=halted),
         make_runtime(
             inbox=rows,
             llm=llm,
@@ -137,26 +138,6 @@ async def test_compact_request_failure_still_delivers_the_chat_claimed_beside_it
     messages = update_messages(update)
     assert len(_failure_notes(update)) == 1
     assert any("answer me anyway" in str(message.content) for message in messages)
-    assert cmd.goto == "before_turn"
-    assert update["halted"] is False
-
-
-# meiva:note
-# A request that fails while the agent is in the middle of a turn must not stop that turn: the agent goes on to read the note and decide. An idle agent, as in the first test, stays idle.
-async def test_compact_request_failure_in_a_running_turn_wakes_the_agent_to_read_it():
-    tid = _TID
-    rows: list[ClaimedInbound] = []
-    queue_inbound(rows, tid, "", "compact_request")
-    llm = ScriptedChatModel(replies=[httpx.ConnectError("wire lost")])
-
-    cmd = await claim_node(
-        _history(halted=False),
-        make_runtime(inbox=rows, llm=llm),
-        thread_config(tid),
-    )
-
-    update = command_update(cmd)
-    assert len(_failure_notes(update)) == 1
     assert cmd.goto == "before_turn"
     assert update["halted"] is False
 

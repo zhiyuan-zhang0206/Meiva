@@ -95,7 +95,8 @@ def test_drain_is_noop_without_pending_attachments() -> None:
 # meiva:note
 # A hosted claim whose inbox is empty: the attach drain runs before the turn-boundary wait.
 def _claiming(model_name: str) -> Runtime[MeivaContext]:
-    async def empty_inbox() -> list[ClaimedInbound]:
+    async def empty_inbox(*, ending: bool) -> list[ClaimedInbound]:
+        del ending
         return []
 
     return Runtime(context=replace(_context(model_name), claim_meiva_harness_inbox=empty_inbox))

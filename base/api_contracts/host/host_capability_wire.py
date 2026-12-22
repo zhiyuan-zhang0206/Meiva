@@ -20,10 +20,7 @@ from base.api_contracts.host.schedule_capability import (
     ScheduleTriggerKind,
 )
 from base.api_contracts.memory_search import (
-    MEMORY_CONTEXT_MAX_BLOCKS,
-    MEMORY_SEARCH_MAX_EXCLUDE,
     MEMORY_SEARCH_MAX_PATH_CHARS,
-    MemoryContextBlock,
     MemorySearchPurpose,
 )
 from base.api_contracts.runtime_event import AgentAlias
@@ -100,10 +97,6 @@ class SearchMemory(SdkWire):
     query: Annotated[str, Field(min_length=1, max_length=16_384, pattern=r"\S")]
     k: Annotated[int, Field(ge=1, le=MEMORY_SEARCH_MAX_K)] = 5
     purpose: MemorySearchPurpose
-    exclude: tuple[PoolPath, ...] = Field(default=(), max_length=MEMORY_SEARCH_MAX_EXCLUDE)
-    context_blocks: tuple[MemoryContextBlock, ...] = Field(
-        default=(), max_length=MEMORY_CONTEXT_MAX_BLOCKS
-    )
     deadline_seconds: Annotated[float, Field(gt=0, le=15)] | None = None
 
     def sdk_timeout(self) -> float:
@@ -127,12 +120,6 @@ class MemorySearchRead(SdkWire):
     hits: tuple[MemoryHit, ...]
 
 
-class ReadBornChain(SdkWire):
-    sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
-    sdk_read_limit_bytes: ClassVar[int] = HOST_SDK_READ_LIMIT
-    action: Literal["born_chain"] = "born_chain"
-
-
 class ClaimAlias(SdkWire):
     sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
     action: Literal["claim_alias"] = "claim_alias"
@@ -151,14 +138,7 @@ class BornAncestor(SdkWire):
     depth: Annotated[int, Field(ge=1)]
 
 
-class BornChainRead(SdkWire):
-    result: Literal["born_chain"] = "born_chain"
-    ancestors: tuple[BornAncestor, ...]
-    # The registered workspace of each ancestor this host runs.
-    workspaces: dict[UUID7, str]
-
-
 type HostCapabilityCall = (
-    CreateSchedule | ManageSchedule | SendFromSchedule | SearchMemory | ReadBornChain | ClaimAlias
+    CreateSchedule | ManageSchedule | SendFromSchedule | SearchMemory | ClaimAlias
 )
-type HostCapabilityResult = ScheduleWritten | MemorySearchRead | BornChainRead | AliasClaimed
+type HostCapabilityResult = ScheduleWritten | MemorySearchRead | AliasClaimed

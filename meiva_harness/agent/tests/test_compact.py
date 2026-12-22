@@ -407,7 +407,8 @@ COMPACT_SECTIONS = (
 def owning_inbox(ctx: MeivaContext, batch: list[ClaimedInbound]) -> Runtime[MeivaContext]:
     pending = deque([batch])
 
-    async def claim() -> list[ClaimedInbound]:
+    async def claim(*, ending: bool) -> list[ClaimedInbound]:
+        del ending
         return pending.popleft() if pending else []
 
     ctx = replace(ctx, identity=ctx.identity or AgentIdentity(batch[0].agent_id, owns_loop=True))

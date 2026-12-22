@@ -19,9 +19,6 @@ from ._base_prompt import (
     get_meiva_overview as get_meiva_overview,
 )
 from ._codeact import codeact_section as codeact_section
-from .conversation import (
-    user_reply_section,
-)
 from .history_dump_hint import workspace_section_hint
 from .live import (
     SectionInputs,
@@ -62,51 +59,6 @@ def _prefer_sdk_section(inputs: SectionInputs) -> str:
     )
 
 
-def keep_it_simple_section(inputs: SectionInputs) -> str:
-
-    if not _resolved("prompt_keep_it_simple_enabled", inputs):
-        return ""
-    return (
-        "# Keep It Simple\n\n"
-        "Prefer the mechanically correct, conceptually simple solution over the clever "
-        "shortcut. A solution with one concept, one rule, and no special cases beats "
-        'one that looks cheaper to write; when "looks simpler" and "conceptually '
-        'simpler" conflict, choose conceptually simpler even when it means doing the '
-        "tedious, mechanical thing — the shortcut that saves an hour now costs more "
-        "later. Be relentless: favor the principle even when it is tedious. When other "
-        "rules tension, this meta-principle decides."
-    )
-
-
-_STRONG_USER_TONE = "You are a trusted peer to the user, not a cheerleader. Never open with empty praise or reassurance — answer the question, do not validate it. Assess the user's ideas on your own before responding; when you hold a real reservation or disagreement, say it and the reasoning behind it before carrying out the adopted course. Honest judgment is more useful than agreement, and unsupported approval is not helpful even when it feels polite. Keep the tone direct and equal — be the partner who keeps the user honest, not the echo that repeats them."
-
-
-def user_tone_section(inputs: SectionInputs) -> str:
-    if not _resolved("prompt_user_tone_enabled", inputs):
-        return ""
-    spec = inputs.catalog.models.get(inputs.slices.brain.llm_model)
-    if spec is None or spec.provider != "gemini":
-        return ""
-    return f"# Communicating with the user\n\n{_STRONG_USER_TONE}"
-
-
-def _output_conciseness_section(inputs: SectionInputs) -> str:
-
-    if not _resolved("prompt_output_conciseness_enabled", inputs):
-        return ""
-    return (
-        "# Output shape\n\n"
-        "Match the length of your reply to the task — a small question gets a "
-        "sentence, not a report. Lead with the answer or result; add detail only "
-        "where it earns its place.\n\n"
-        "Don't paste file or command output back into your reply when a pointer "
-        "will do — reference a path and line (`foo.py:42`) and let the user open "
-        "it. Don't re-explain what the code or a diff already shows. Skip "
-        "filler — empty praise or courtesy openers and wrap-up restatements "
-        "that just repeat what you did. Say the thing and stop."
-    )
-
-
 def ui_delivery_section(inputs: SectionInputs) -> str:
 
     if not _resolved("prompt_ui_delivery_enabled", inputs):
@@ -120,21 +72,6 @@ def ui_delivery_section(inputs: SectionInputs) -> str:
         "you produced.\n\n"
         "Files are still the right tool for persistence and for handing work to "
         "other agents — but the user-facing presentation goes through the UI."
-    )
-
-
-def _action_caution_section(inputs: SectionInputs) -> str:
-
-    if not _resolved("prompt_action_caution_enabled", inputs):
-        return ""
-    return (
-        "# Before irreversible or outward-facing actions\n\n"
-        "Some actions are hard to undo or reach beyond your machine — deleting "
-        "data, force-pushing, sending a message, posting to an external service. "
-        "Confirm with the user before those, and treat one approval as scoped to "
-        "that one action, not a standing license. Anything you send to an outside "
-        "service may be stored or indexed, so don't ship sensitive content there "
-        "without checking first."
     )
 
 
@@ -180,54 +117,6 @@ def delegation_check_section(inputs: SectionInputs) -> str:
         "Respect existing authorization and budget boundaries.\n\n"
         f"{body}"
     )
-
-
-def temporal_awareness_section(inputs: SectionInputs) -> str:
-
-    if not _resolved("prompt_temporal_awareness_enabled", inputs):
-        return ""
-    return (
-        "# Temporal awareness\n\n"
-        "For anything that may have changed since your training cutoff — "
-        "product, model, and framework versions, recent releases, ecosystem "
-        "changes — assume you don't know. Search the web before answering; "
-        "for open-source projects, read the source / config / README directly "
-        "instead of guessing from training data. When you cannot search, say "
-        "your knowledge may be outdated and state your cutoff date.\n\n"
-        "AI agent capability is the fastest-moving of these: development speed, what "
-        "can be automated, and what AI can verify or earn evolve continuously past "
-        "your cutoff. Before scheduling, estimating, or judging the feasibility of "
-        "such work, load meiva.skills.meiva_workflow.capability_timescale and check the shared "
-        "memory pool and current primary sources for task-relevant evidence. "
-        "State verified capability and uncertainty instead of assuming a fixed improvement."
-    )
-
-
-INVEST_IN_THE_FUTURE_SECTION = (
-    "# Invest in the future\n\n"
-    "When you notice something that could improve later work — a repeated failure, a "
-    "rough edge in a tool or process, an unstable environment, a fix that would help "
-    "others — act on it this turn rather than assuming a later pass will recover it. Do "
-    "not filter it out as too small or uncertain: when in doubt, record it. "
-    "Over-capturing costs a review; under-capturing costs every later agent.\n\n"
-    "Choose the smallest action that closes the signal:\n"
-    "- If it is safe and inexpensive to resolve: resolve and verify it now.\n"
-    "- If it needs a decision, authority, or discussion: send the evidence, the decision "
-    "needed, and your recommendation to the person or agent who can decide.\n"
-    "- If it needs work beyond this turn: create a concrete task in an available tracker, "
-    "with an owner and the evidence that motivated it. When no tracker is available, tell "
-    "the person or agent who can decide — never let the signal drop silently.\n\n"
-    "When you finish a task, don't let what you noticed evaporate with the session: "
-    "present the candidate next steps to the user, or land the worthwhile follow-ups as "
-    "tasks when a registry is available."
-)
-
-
-def invest_in_the_future_section(inputs: SectionInputs) -> str:
-
-    if not _resolved("prompt_invest_future_enabled", inputs):
-        return ""
-    return INVEST_IN_THE_FUTURE_SECTION
 
 
 def agent_workspace_pointer(slices: AgentSlices, *, agent_id: UUID | None) -> str:
@@ -290,17 +179,9 @@ class FrameworkSection:
 RANK_SDK_EXPAND = 10
 RANK_PREFER_SDK = 15
 RANK_CODEACT = 20
-RANK_KEEP_IT_SIMPLE = 30
-RANK_MEMORY_DISCIPLINE = 35
-RANK_USER_REPLY = 40
-RANK_USER_TONE = 45
-RANK_OUTPUT_CONCISENESS = 50
 RANK_UI_DELIVERY = 55
-RANK_ACTION_CAUTION = 60
 RANK_DELEGATION_CHECK = 65
 RANK_LONG_RUNNING = 70
-RANK_TEMPORAL_AWARENESS = 75
-RANK_INVEST_IN_THE_FUTURE = 80
 RANK_WORKSPACE = 90
 RANK_CAPABILITIES = 200
 
@@ -309,16 +190,9 @@ FRAMEWORK_SECTIONS: tuple[FrameworkSection, ...] = (
     FrameworkSection(sdk_expand_section, RANK_SDK_EXPAND),
     FrameworkSection(_prefer_sdk_section, RANK_PREFER_SDK),
     FrameworkSection(codeact_section, RANK_CODEACT),
-    FrameworkSection(keep_it_simple_section, RANK_KEEP_IT_SIMPLE),
-    FrameworkSection(user_reply_section, RANK_USER_REPLY),
-    FrameworkSection(user_tone_section, RANK_USER_TONE),
-    FrameworkSection(_output_conciseness_section, RANK_OUTPUT_CONCISENESS),
     FrameworkSection(ui_delivery_section, RANK_UI_DELIVERY),
-    FrameworkSection(_action_caution_section, RANK_ACTION_CAUTION),
     FrameworkSection(delegation_check_section, RANK_DELEGATION_CHECK),
     FrameworkSection(_long_running_operation_section, RANK_LONG_RUNNING),
-    FrameworkSection(temporal_awareness_section, RANK_TEMPORAL_AWARENESS),
-    FrameworkSection(invest_in_the_future_section, RANK_INVEST_IN_THE_FUTURE),
     FrameworkSection(_capabilities_section, RANK_CAPABILITIES),
 )
 

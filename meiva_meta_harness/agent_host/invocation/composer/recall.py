@@ -25,7 +25,7 @@ from base.lm.usage.recording import CallRecorder
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 
 from ..host_local import HarnessTurn, HostLocalWrites, inbound_content
-from ..provider.session_config import HostHarnessConfig
+from ..provider.prompt_settings import AgentProfile
 from ..settlement.model_calls import book_reported_calls
 from .judge import judge_for
 from .memory_recall import recall_memory
@@ -69,7 +69,7 @@ class InputRecall:
     async def offer(
         self,
         turn: HarnessTurn,
-        config: HostHarnessConfig,
+        config: AgentProfile,
         seen: RecallOffer,
         *,
         now: datetime,

@@ -10,6 +10,7 @@ from uuid import UUID
 
 from pydantic import JsonValue, TypeAdapter
 
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.launch import HarnessLaunchSpec
 from base.host.env.agent_env import ModelOverrides
 from base.host.env.agent_slices import (
@@ -22,6 +23,7 @@ from base.host.env.agent_slices import (
     Sandbox,
     SkillRecall,
 )
+from meiva_meta_harness.agent_host.invocation.provider.prompt_settings import PromptSettings
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,18 +40,29 @@ class MeivaHarnessConfig:
     node: str
     darwin: bool
     environment: Mapping[str, str] = field(repr=False)
-    settings: Mapping[str, JsonValue]
+    settings: PromptSettings
     model: str
-    credentials_file: Path | None = None
-    credentials_uid: int | None = None
     llm_override: str = ""
     sdk_disable: tuple[str, ...] = ()
-    birth_label: str | None = None
+    label: str | None = None
 
     def __post_init__(self) -> None:
         _ = self.launch_spec(host_sdk_socket=None)
 
+    @property
+    def harness(self) -> Harness:
+        return Harness.MEIVA
+
+    @property
+    def reasoning_effort(self) -> str | None:
+        return self.settings.slices.overrides.reasoning_effort or None
+
+    @property
+    def reports_steps(self) -> bool:
+        return "ui" not in self.sdk_disable
+
     def launch_spec(self, *, host_sdk_socket: Path | None) -> HarnessLaunchSpec:
+        credentials = self.settings.credentials_file
         return HarnessLaunchSpec(
             version=3,
             agent=self.agent,
@@ -61,10 +74,10 @@ class MeivaHarnessConfig:
             node=self.node,
             darwin=self.darwin,
             environment=dict(self.environment),
-            settings=dict(self.settings),
+            settings=resolved_settings(self.settings.slices),
             model=self.model,
-            credentials_file=self.credentials_file,
-            credentials_uid=self.credentials_uid,
+            credentials_file=credentials,
+            credentials_uid=None if credentials is None else self.settings.credentials_uid,
             llm_override=self.llm_override,
             host_sdk_socket=host_sdk_socket,
             sdk_disable=self.sdk_disable,

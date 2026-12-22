@@ -20,19 +20,13 @@ from base.api_contracts.harness.arp.commands import HarnessInput
 from base.api_contracts.harness.arp.events import TurnCompleted
 from base.api_contracts.harness.arp.jsonl import MeivaPrompt, dump_command, parse_event
 from base.api_contracts.harness.launch import HarnessLaunchSpec
-from base.api_contracts.host.host_capability_wire import BornAncestor, BornChainRead
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.seeded_rng import seeded_rng
 from base.host.boundary.untyped import object_mapping
-from base.lm.provider_keys import ProviderKeys
-from meiva.support.context.tests.agents import agent_uuid
-from meiva.support.host_sdk import HostSDKRequest
-from meiva.support.tests.host_sdk.host_sdk_stub import host_sdk_stub
 from meiva_harness.agent.runtime.meiva_harness.sqlite_checkpoint import (
     read_meiva_harness_checkpoint,
 )
 from meiva_harness.lm.attach.context_budget import resolve_context_budget
-from meiva_harness.lm.hosted_model import BoundModel
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.process import run_harness
 from meiva_harness.record_wire import database_path
@@ -114,7 +108,7 @@ async def _run_turn(spec: HarnessLaunchSpec, model: ScriptedHarnessModel) -> Non
         rng=seeded_rng(),
         reader=reader,
         output=output,
-        bind_model=lambda _spec, _slices, _catalog: BoundModel(model, ProviderKeys({})),
+        bind_model=lambda _spec, _slices, _catalog: model,
     )
     result = parse_event(output.getvalue().splitlines()[-1])
     assert isinstance(result, TurnCompleted), result
@@ -164,7 +158,6 @@ async def test_the_model_request_carries_every_feature_section(tmp_path: Path) -
         "# Coding tools",
         "## Resolving issues and debugging",
         "# Working with other agents",
-        "# Remembering across sessions",
     )
     assert {heading: system.text.count(f"\n{heading}\n") for heading in headings} == dict.fromkeys(
         headings, 1
@@ -190,28 +183,3 @@ async def test_the_lesson_file_is_seeded_in_the_workspace_the_host_named(tmp_pat
     turn = await _project_turn(tmp_path)
     assert (turn.spec.workspace / "to_do_better.md").is_file()
     assert not (turn.spec.meiva_home / "workspaces").exists()
-
-
-# meiva:note
-# A session's first frame can lack the hosted context (a compaction right after the Host restarts),
-# and the memory notes then read the birth chain from the Host and compare it with this machine.
-async def test_a_turn_without_hosted_context_reads_its_birth_chain(tmp_path: Path) -> None:
-    lead = agent_uuid(7)
-    workspace = tmp_path / "lead-workspace"
-    inherited = workspace / "memory" / "INHERIT.md"
-    inherited.parent.mkdir(parents=True)
-    _ = inherited.write_text("Inherited rule: name the owner.", encoding="utf-8")
-
-    def answer(_request: HostSDKRequest) -> BornChainRead:
-        return BornChainRead(
-            ancestors=(BornAncestor(uuid=lead, alias=7, label="Lead", host="mini", depth=1),),
-            workspaces={lead: str(workspace)},
-        )
-
-    with host_sdk_stub(answer) as stub:
-        spec = _spec(tmp_path, host_sdk_socket=stub.path)
-        model = ScriptedHarnessModel(responses=[_reply()])
-        await _run_turn(spec, model)
-
-    [request] = model.requests
-    _ = _index_of(request, "Inherited rule: name the owner.")

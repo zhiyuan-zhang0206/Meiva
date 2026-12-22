@@ -1,8 +1,0 @@
-exports = ["memory_note.py", "memory_recall.py"]
-
-[uses]
-"memory_recall.py" = ["memory_note.py"]
-
-[purity]
-"__init__.py" = "strict"
-"memory_note.py" = "strict"

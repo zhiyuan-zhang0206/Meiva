@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 from langchain_core.language_models import BaseChatModel
 
 from base.api_contracts.harness.launch import HarnessLaunchSpec
@@ -16,12 +14,6 @@ from meiva_harness.lm.factory import build_chat_model_bound
 
 class HarnessModelUnavailableError(RuntimeError):
     """The launch spec cannot bind a chat model; the turn is refused before submission."""
-
-
-@dataclass(frozen=True, slots=True)
-class BoundModel:
-    llm: BaseChatModel
-    provider_keys: ProviderKeys
 
 
 def model_key_alias(model: str, catalog: ModelCatalog) -> str | None:
@@ -51,7 +43,7 @@ def read_spec_credentials(spec: HarnessLaunchSpec) -> HostCredentials:
 
 def bind_harness_model(
     spec: HarnessLaunchSpec, slices: AgentSlices, catalog: ModelCatalog
-) -> BoundModel:
+) -> BaseChatModel:
     alias = model_key_alias(spec.model, catalog)
     if alias is None:
         raise HarnessModelUnavailableError(
@@ -83,11 +75,10 @@ def bind_harness_model(
         raise HarnessModelUnavailableError(
             f"Meiva Harness model profile {spec.model} is unavailable ({type(error).__name__})"
         ) from error
-    return BoundModel(llm, keys)
+    return llm
 
 
 __all__ = [
-    "BoundModel",
     "HarnessModelUnavailableError",
     "bind_harness_model",
     "model_key_alias",

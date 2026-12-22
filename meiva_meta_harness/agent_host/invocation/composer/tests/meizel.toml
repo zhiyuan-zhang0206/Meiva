@@ -1,5 +1,6 @@
-exports = ["recall_fixture.py"]
+exports = ["input_contexts.py", "recall_fixture.py"]
 
 [uses]
 "test_recall.py" = ["recall_fixture.py"]
+"test_memory_notes.py" = ["recall_fixture.py"]
 "test_skills.py" = ["recall_fixture.py"]
