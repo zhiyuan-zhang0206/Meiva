@@ -11,6 +11,7 @@ from base.agents.prompt.compose import inbox_text, note
 from base.agents.to_user.steps.model import EMPTY_STEPS, AgentSteps
 from base.agents.to_user.steps.render import STEPS_COMPACT_REMINDER, steps_context_text
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.quote import host_chat_quote, quoted_context
 from base.api_contracts.harness.arp.jsonl import OpeningNote
 from base.api_contracts.harness.values import AttachmentInfo, NoteTag
@@ -28,8 +29,6 @@ from base.lm.harness.delivery import (
 )
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from meiva_meta_harness.agent_host.invocation.host_local import (
-    CHAT_INBOUND_KINDS,
-    HARNESS_HANDOFF_KIND,
     HarnessTurn,
     HostLocalWrites,
     inbound_content,
@@ -81,12 +80,12 @@ class ExternalInputComposer:
     ) -> tuple[list[InputBlock], str, str]:
         raw_content = await _expand_slash(
             inbound_content(fact),
-            "chat" if fact.kind in CHAT_INBOUND_KINDS else fact.kind,
+            fact.kind,
             config,
             self._load_skills,
         )
         files = inbound_attachments(fact.payload_json)
-        if fact.kind not in CHAT_INBOUND_KINDS or (not raw_content.strip() and not files):
+        if fact.kind is InboxKind.RETIRED or (not raw_content.strip() and not files):
             raise ValueError("Host harness accepts text chat input")
         source = inbound_source(fact)
         quoted = quoted_context(raw_content, host_chat_quote(fact.payload_json))
@@ -99,7 +98,7 @@ class ExternalInputComposer:
             source,
             attachment_notice(files),
         )
-        if fact.kind == HARNESS_HANDOFF_KIND:
+        if fact.kind is InboxKind.HARNESS_HANDOFF:
             content = ""
         images = await self._inline_images(request, fact, config.harness, files)
         blocks: list[InputBlock] = []

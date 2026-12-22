@@ -12,6 +12,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, JsonValue
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.host.env.agent_slices import agent_default_reader
 from base.packages.composer_commands import CommandCatalog
 from base.packages.skills.tree import Skill
@@ -126,12 +127,12 @@ class _ExternalSlashConfig(Protocol):
 
 async def expand_external_slash_input(
     content: str,
-    kind: str,
+    kind: InboxKind,
     config: _ExternalSlashConfig,
     load_skills: SkillLoader | None = None,
 ) -> str:
     meiva_home = config.meiva_home
-    if kind != "chat" or meiva_home is None or not content.startswith("/"):
+    if kind is InboxKind.RETIRED or meiva_home is None or not content.startswith("/"):
         return content
     loader = _default_load_skills if load_skills is None else load_skills
     catalog = CommandCatalog.system(

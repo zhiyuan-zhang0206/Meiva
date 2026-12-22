@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import delivery_argument
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.live_chat import LiveHostModel
 from base.api_contracts.conversation.quote import host_chat_payload
 from base.api_contracts.conversation.timeline_v4 import TimelineItemV4, TimelinePageV4
@@ -474,7 +475,7 @@ class LocalRoutes(UserRouteActions):
                 agent,
                 self.local_principal,
                 operation_key,
-                "chat",
+                InboxKind.USER,
                 message.content,
                 host_chat_payload(message.quote),
                 **delivery_argument(delivery),
@@ -505,7 +506,7 @@ class LocalRoutes(UserRouteActions):
                 agent,
                 self.local_principal,
                 operation_key,
-                "chat",
+                InboxKind.USER,
                 message.content,
                 host_chat_payload(message.quote),
                 **delivery_argument(delivery),
@@ -678,21 +679,14 @@ class LocalRoutes(UserRouteActions):
         source = self.require_agent(message.source)
         target = parse_agent_uuid(message.agent)
         key = OperationKey(message.operation_key)
-        result = await asyncio.to_thread(
-            delivery.enqueue, source, target, key, message.content, kind="chat"
-        )
+        receipt = await delivery.send(source, target, key, message.content, kind=InboxKind.PEER)
         return _json(
             200,
             {
-                "source": str(result.source),
-                "agent": str(result.target),
-                "operation_key": result.operation_key.value,
-                "queued": result.receipt is None,
-                "receipt": (
-                    None
-                    if result.receipt is None
-                    else _receipt(result.receipt).model_dump(mode="json")
-                ),
+                "source": str(source),
+                "agent": str(target),
+                "operation_key": key.value,
+                "receipt": _receipt(receipt).model_dump(mode="json"),
             },
         )
 

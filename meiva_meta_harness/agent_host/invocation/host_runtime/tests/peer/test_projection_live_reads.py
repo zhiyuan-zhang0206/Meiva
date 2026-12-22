@@ -17,7 +17,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection imp
     RecordProfile,
     write_projection,
 )
-from meiva_meta_harness.domain.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 
@@ -115,42 +115,6 @@ async def test_projection_reads_reply_in_timeline_and_last_message(
     ]
     assert items[1]["payload"] == "Projected reply"
     assert await reader.read_latest_reply(AGENT, authorize=lambda _state: None) == "Projected reply"
-
-
-async def test_timeline_preserves_historical_quota_entries(tmp_path: Path) -> None:
-    writes = fixture_host(tmp_path)
-    warning = InboundRequest(
-        AGENT,
-        OriginPrincipal("system"),
-        OperationKey("quota-warning:old"),
-        "quota_warning",
-        "Previous window warning",
-        None,
-    )
-    retry = InboundRequest(
-        AGENT, _USER, OperationKey("quota-retry:old"), "quota_retry", "Earlier retry", None
-    )
-    _ = writes.accept(warning)
-    inbox_id = writes.accept(retry).receipt.inbox_id
-    _record_turn(writes, "retried", inbox_id)
-    reader = ProjectionReader(writes, now=fixed_now)
-
-    status, raw, _ = await _routes(writes, reader).apply_user(
-        "timeline",
-        AGENT,
-        _OBJECT.dump_json({"agent": str(AGENT)}),
-        lambda _state: None,
-    )
-
-    assert status == 200
-    warning_row, retry_row, reply_row = _ITEMS.validate_python(_OBJECT.validate_json(raw)["items"])
-    assert (warning_row["kind"], warning_row["source"], warning_row["status"]) == (
-        "system_note",
-        "quota_warning",
-        "pending",
-    )
-    assert (retry_row["kind"], retry_row["status"]) == ("user_message", "completed")
-    assert (reply_row["kind"], reply_row["payload"]) == ("assistant_message", "Projected reply")
 
 
 async def test_published_reply_without_body_is_unavailable(tmp_path: Path) -> None:

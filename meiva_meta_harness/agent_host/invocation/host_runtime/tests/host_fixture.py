@@ -7,6 +7,7 @@ from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.clock import Clock
 from base.clock.tests.fakes import system_clock
 from base.lm.pricing import PriceBook
@@ -160,7 +161,7 @@ def submit_chat(writes: HostLocalWrites, content: str) -> int:
             AGENT,
             OriginPrincipal("user:fixture"),
             OperationKey(f"node-send-v2:{key}"),
-            "chat",
+            InboxKind.USER,
             content,
         )
     ).receipt.inbox_id

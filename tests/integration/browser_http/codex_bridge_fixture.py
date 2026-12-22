@@ -16,6 +16,7 @@ from fastapi import FastAPI
 from pydantic import TypeAdapter
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline_v4 import TimelineItemV4
 from base.api_contracts.external_bridge.wire import (
     BRIDGE_ACK,
@@ -133,7 +134,12 @@ class HostFixture:
     def inbox(self, text: str, mode: InboxDelivery = InboxDelivery.QUEUE) -> int:
         return self.host.writes.accept(
             InboundRequest(
-                ROOT, OriginPrincipal("user"), OperationKey(text), "chat", text, delivery=mode
+                ROOT,
+                OriginPrincipal("user"),
+                OperationKey(text),
+                InboxKind.USER,
+                text,
+                delivery=mode,
             )
         ).receipt.inbox_id
 
@@ -176,7 +182,8 @@ class HostFixture:
         with self.host.writes.local_turn_transaction(ROOT, write=False) as (conn, _):
             rows = object_of(
                 conn.execute(
-                    "SELECT inbox_id, provider, native_key FROM host_client_admission ORDER BY inbox_id"
+                    "SELECT inbox_id, provider, native_key FROM host_client_inbox_ack "
+                    "WHERE provider IS NOT NULL ORDER BY inbox_id"
                 ).fetchall
             )
             return TypeAdapter(list[tuple[int, str, str]]).validate_python(rows, strict=True)

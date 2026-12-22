@@ -172,6 +172,20 @@ export const TIMELINE_NOTE_REGISTRY = {
       "note_type": "platform_notice",
       "label": "Platform notice",
       "icon": "info"
+    },
+    "background_task": {
+      "layer": "meta_harness",
+      "harness": null,
+      "note_type": "background_task",
+      "label": "Background task",
+      "icon": "cog"
+    },
+    "scheduled_wake": {
+      "layer": "meta_harness",
+      "harness": null,
+      "note_type": "scheduled_wake",
+      "label": "Scheduled wake",
+      "icon": "clock"
     }
   },
   "harnesses": {
@@ -196,23 +210,9 @@ export const TIMELINE_NOTE_REGISTRY = {
         "note_type": "compact_request",
         "label": "Compact request",
         "icon": "minimize-2"
-      },
-      "background_task": {
-        "layer": "harness",
-        "harness": "meiva",
-        "note_type": "background_task",
-        "label": "Background task",
-        "icon": "cog"
       }
     },
     "claude_code": {
-      "background_task": {
-        "layer": "harness",
-        "harness": "claude_code",
-        "note_type": "background_task",
-        "label": "Background task",
-        "icon": "cog"
-      },
       "compact_summary": {
         "layer": "harness",
         "harness": "claude_code",
@@ -238,26 +238,12 @@ export const TIMELINE_NOTE_REGISTRY = {
         "label": "Context summary",
         "icon": "archive"
       },
-      "background_task": {
-        "layer": "harness",
-        "harness": "antigravity",
-        "note_type": "background_task",
-        "label": "Background task",
-        "icon": "cog"
-      },
       "subagent_message": {
         "layer": "harness",
         "harness": "antigravity",
         "note_type": "subagent_message",
         "label": "Sub-agent message",
         "icon": "messages-square"
-      },
-      "scheduled_wake": {
-        "layer": "harness",
-        "harness": "antigravity",
-        "note_type": "scheduled_wake",
-        "label": "Scheduled wake",
-        "icon": "clock"
       }
     }
   }

@@ -29,6 +29,7 @@ import httpx
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.ask import AskBatch
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.user_delivery import AgentStepsSnapshot, StepItemIn
 from base.api_contracts.host.agent_roster import (
     AgentDirectoryPage,
@@ -426,9 +427,8 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         )
 
     # meiva:note
-    # One send path: an SDK agent and an external MCP agent both write their own outbox as
-    # `agent:<caller>`, and the outbox delivers, so both are answered "accepted" whether or not
-    # the target's host is reachable.
+    # One send path: an SDK agent and an external MCP agent send as `agent:<caller>`, and both are
+    # answered "delivered" once the target's inbox holds the message, or get the reason it did not.
     async def send_message(
         self,
         target: int | str | UUID,
@@ -439,21 +439,20 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         delivery: InboxDelivery | None = None,
     ) -> None:
         source, authorize_source = self._message_source(caller)
-        outbox = self._peer.delivery
-        if outbox is None:
+        sender = self._peer.delivery
+        if sender is None:
             raise NotCurrentHostError("This host has no agent delivery configured")
         if operation_key is None:
             if isinstance(caller, AgentCaller):
                 raise ValueError("An agent message requires an operation key")
             operation_key = spawn_op_key(self._peer.allocate_uuid, "ext-mcp")
         resolved = await self._agent_peer_target(target)
-        _ = await asyncio.to_thread(
-            outbox.enqueue,
+        _ = await sender.send(
             source,
             resolved,
             OperationKey(operation_key),
             content,
-            kind="chat",
+            kind=InboxKind.PEER,
             delivery=delivery,
             authorize_source=authorize_source,
         )

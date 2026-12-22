@@ -6,6 +6,7 @@ from hashlib import sha256
 from uuid import UUID
 
 from base.api_contracts.agent_liveness import derive_state
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.harness.values import (
     AgentRunStatus,
     AttachedRunStatus,
@@ -144,7 +145,11 @@ class LocalAgentCalls:
             return InterruptResult(interrupted=stopped, inbox_id=inbox_id if stopped else None)
         key = sha256(operation.operation_key.encode()).hexdigest()
         request = InboundRequest(
-            target, principal, OperationKey(f"peer-interrupt:{key}"), "chat", operation.message
+            target,
+            principal,
+            OperationKey(f"peer-interrupt:{key}"),
+            InboxKind.PEER,
+            operation.message,
         )
         interrupted, inbox_id = self.turns.interrupt_with_reason(
             request, selected=turn_id, authorize=authorize

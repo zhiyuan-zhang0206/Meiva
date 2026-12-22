@@ -5,6 +5,7 @@ from threading import Lock
 from uuid import UUID
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
     record_local,
 )
@@ -32,7 +33,7 @@ def _accept(writes: HostLocalWrites, key: str, delivery: InboxDelivery) -> int:
             AGENT,
             OriginPrincipal("user"),
             OperationKey(key),
-            "chat",
+            InboxKind.USER,
             f"Ledger {key}",
             delivery=delivery,
         )
@@ -85,7 +86,7 @@ def test_record_free_inbox_renders_delivery_immediately(tmp_path: Path) -> None:
     assert event.delivery is InboxDelivery.QUEUE
     assert event.created_at
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = conn.execute("DELETE FROM host_inbox_received WHERE inbox_id = ?", (queued,))
+        _ = conn.execute("UPDATE host_inbox SET received_at = NULL WHERE id = ?", (queued,))
     fallback = inbox.event(
         AGENT,
         queued,

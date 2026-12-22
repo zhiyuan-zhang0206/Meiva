@@ -13,6 +13,7 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.daemon.http_transport import start_daemon_http
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import (
@@ -33,7 +34,9 @@ from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixtu
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.domain.inbox.host_write import (
+    DeliveryReceipt,
     InboundRequest,
+    MessageNotDeliveredError,
     NotCurrentHostError,
     NotHomeError,
     OperationKey,
@@ -46,6 +49,7 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
     CLUSTER,
     OTHER_AGENT,
 )
+from meiva_meta_harness.domain.peer_contract.trust import PeerContractError
 from meiva_meta_harness.fleet.agents.agent_message_http import (
     AGENT_MESSAGE_PEER_PATH,
     MAX_AGENT_MESSAGE_PACKET_BYTES,
@@ -60,6 +64,7 @@ from meiva_meta_harness.host.net.peer_exchange import (
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 _KEY = OperationKey("operation-1")
+_GONE = UUID("0190a000-0000-7000-8000-000000000003")
 _PACKET = TypeAdapter(dict[str, str])
 
 
@@ -126,13 +131,6 @@ def _pair(path: Path) -> tuple[AgentMessageDelivery, AgentMessageDelivery, _Dire
     return source, target, directory
 
 
-def _restart(delivery: AgentMessageDelivery) -> AgentMessageDelivery:
-    return replace(
-        delivery,
-        writes=replace(delivery.writes, node=replace(delivery.writes.node, commit_gate=Lock())),
-    )
-
-
 def _facts(delivery: AgentMessageDelivery, agent: UUID = AGENT) -> list[HostInboundFact]:
     with AGENT_DB.read(_database(delivery, agent), timeout_s=2) as conn:
         return read_inbound_facts(conn, agent, after_id=0, limit=10)
@@ -180,58 +178,39 @@ async def _serve(delivery: AgentMessageDelivery, *, port: int = 0) -> AsyncGener
         yield server
 
 
-async def test_empty_outbox_scan_leaves_the_outbox_empty(tmp_path: Path) -> None:
-    source, _, _ = _pair(tmp_path)
-
-    async def unexpected(_packet: AgentMessagePacket) -> AgentMessagePacket:
-        pytest.fail("an empty outbox cannot send")
-
-    assert await source.dispatch_pending(OTHER_AGENT, unexpected) == 0
-    with AGENT_DB.read(_database(source, OTHER_AGENT), timeout_s=2) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM agent_message_outbox").fetchone() == (0,)
+def _over_http(client: httpx.AsyncClient, port: int) -> AgentMessagePeerExchange:
+    url = httpx.URL(f"http://127.0.0.1:{port}")
+    return AgentMessagePeerExchange(client, lambda _node: url)
 
 
-async def test_http_restart_partition_and_lost_ack_replay_from_durable_outbox(
-    tmp_path: Path,
-) -> None:
+async def _send(
+    source: AgentMessageDelivery,
+    content: str,
+    *,
+    target: UUID = AGENT,
+    key: OperationKey = _KEY,
+    delivery: InboxDelivery | None = None,
+) -> DeliveryReceipt:
+    return await source.send(
+        OTHER_AGENT, target, key, content, kind=InboxKind.PEER, delivery=delivery
+    )
+
+
+async def test_a_send_returns_once_the_remote_inbox_holds_the_message(tmp_path: Path) -> None:
     source, target, _ = _pair(tmp_path)
-    hints: list[UUID] = []
+    async with _serve(target) as listener, httpx.AsyncClient(timeout=2, trust_env=False) as client:
+        source = replace(source, exchange=_over_http(client, _port(listener)))
 
-    def hint(agent: UUID) -> None:
-        assert _facts(target)[0].content == "hello"
-        hints.append(agent)
+        receipt = await _send(source, "hello")
 
-    target = replace(target, writes=replace(target.writes, hint_client=hint))
-    async with _serve(target) as listener:
-        port = _port(listener)
-    assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "hello").receipt is None
-    with pytest.raises(OperationKeyConflictError):
-        _ = source.enqueue(OTHER_AGENT, AGENT, _KEY, "different text")
-
-    source = _restart(source)
-    async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
-        exchange = AgentMessagePeerExchange(
-            client, lambda _node: httpx.URL(f"http://127.0.0.1:{port}")
-        )
-        assert await source.dispatch_pending(OTHER_AGENT, exchange) == 0
-        assert _facts(target) == []
-
-        async def lose_committed_reply(packet: AgentMessagePacket) -> AgentMessagePacket:
-            _ = await exchange(packet)
-            raise ConnectionError("response lost before sender settlement")
-
-        async with _serve(_restart(target), port=port):
-            assert await source.dispatch_pending(OTHER_AGENT, lose_committed_reply) == 0
-            (committed,) = _facts(target)
-            assert committed.content == "hello"
-            assert committed.receipt.principal.value == f"agent:{OTHER_AGENT}"
-            source = _restart(source)
-            assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "hello").receipt is None
-            assert await source.dispatch_pending(OTHER_AGENT, exchange) == 1
-            assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "hello").receipt == committed.receipt
-            assert await source.dispatch_pending(OTHER_AGENT, exchange) == 0
-            assert _facts(target) == [committed]
-            assert hints == [AGENT]
+        (fact,) = _facts(target)
+        assert (fact.content, fact.receipt) == ("hello", receipt)
+        assert fact.receipt.principal.value == f"agent:{OTHER_AGENT}"
+        # Sending the same operation again finds the same row; other content is a conflict.
+        assert await _send(source, "hello") == receipt
+        with pytest.raises(OperationKeyConflictError):
+            _ = await _send(source, "different text")
+    assert _facts(target) == [fact]
 
 
 @pytest.mark.parametrize(
@@ -246,26 +225,142 @@ async def test_local_and_remote_targets_store_the_chosen_delivery(
     tmp_path: Path, delivery: InboxDelivery | None, stored: InboxDelivery
 ) -> None:
     source, target, _ = _pair(tmp_path)
-    local_key = OperationKey("local-delivery")
-    remote_key = OperationKey("remote-delivery")
-    assert (
-        source.enqueue(OTHER_AGENT, OTHER_AGENT, local_key, "local", delivery=delivery).receipt
-        is None
-    )
-    assert (
-        source.enqueue(OTHER_AGENT, AGENT, remote_key, "remote", delivery=delivery).receipt is None
-    )
-    source = _restart(source)
-    assert await source.dispatch_pending(OTHER_AGENT, _unexpected, limit=1) == 1
-    (local,) = _facts(source, OTHER_AGENT)
-    assert (local.content, local.delivery) == ("local", stored)
 
     async def exchange(packet: AgentMessagePacket) -> AgentMessagePacket:
         return target.receive(packet)
 
-    assert await source.dispatch_pending(OTHER_AGENT, exchange) == 1
+    source = replace(source, exchange=exchange)
+    local_key = OperationKey("local-delivery")
+    _ = await _send(source, "local", target=OTHER_AGENT, key=local_key, delivery=delivery)
+    _ = await _send(source, "remote", delivery=delivery)
+
+    (local,) = _facts(source, OTHER_AGENT)
     (remote,) = _facts(target)
+    assert (local.content, local.delivery) == ("local", stored)
     assert (remote.content, remote.delivery) == ("remote", stored)
+
+
+async def test_an_unreachable_machine_fails_the_send_and_nothing_is_sent_later(
+    tmp_path: Path,
+) -> None:
+    source, target, _ = _pair(tmp_path)
+    async with _serve(target) as listener:
+        port = _port(listener)
+    async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
+        source = replace(source, exchange=_over_http(client, port))
+        with pytest.raises(MessageNotDeliveredError, match=r"machine air.*cannot be reached"):
+            _ = await _send(source, "hello")
+    assert _facts(target) == []
+
+
+async def test_a_lost_receipt_says_the_message_may_have_arrived_and_a_resend_adds_nothing(
+    tmp_path: Path,
+) -> None:
+    source, target, _ = _pair(tmp_path)
+
+    async def lose_reply(packet: AgentMessagePacket) -> AgentMessagePacket:
+        _ = target.receive(packet)
+        raise ConnectionError("response lost")
+
+    async def valid(packet: AgentMessagePacket) -> AgentMessagePacket:
+        return target.receive(packet)
+
+    with pytest.raises(MessageNotDeliveredError, match="may have been delivered") as raised:
+        _ = await _send(replace(source, exchange=lose_reply), "hello")
+    assert repr(_KEY.value) in str(raised.value)
+    (committed,) = _facts(target)
+
+    assert await _send(replace(source, exchange=valid), "hello") == committed.receipt
+    assert _facts(target) == [committed]
+
+
+async def test_a_reply_for_another_attempt_or_from_another_node_is_no_receipt(
+    tmp_path: Path,
+) -> None:
+    source, target, _ = _pair(tmp_path)
+
+    async def substitute_sender(packet: AgentMessagePacket) -> AgentMessagePacket:
+        return replace(target.receive(packet), sender="laptop-air")
+
+    async def substitute_attempt(packet: AgentMessagePacket) -> AgentMessagePacket:
+        reply = target.receive(packet)
+        incorrect = AckBody.decode(reply.body).model_copy(update={"attempt": "0" * 64})
+        return AgentMessagePacket("air", "mini", AGENT, INBOX_ACK, incorrect.body())
+
+    for exchange in (substitute_sender, substitute_attempt):
+        with pytest.raises(MessageNotDeliveredError, match="may have been delivered"):
+            _ = await _send(replace(source, exchange=exchange), "secure")
+    assert len(_facts(target)) == 1
+
+
+async def test_a_target_no_machine_hosts_is_told_apart_from_a_silent_machine(
+    tmp_path: Path,
+) -> None:
+    source, _, directory = _pair(tmp_path)
+    directory.silent.add("ubuntu")
+    with pytest.raises(MessageNotDeliveredError, match="cannot tell which machine"):
+        _ = await _send(source, "hello", target=_GONE)
+    directory.silent.clear()
+    with pytest.raises(MessageNotDeliveredError, match=f"no machine hosts agent {_GONE}"):
+        _ = await _send(source, "hello", target=_GONE)
+
+
+async def test_only_an_agent_hosted_here_with_a_live_claim_can_send(tmp_path: Path) -> None:
+    source, target, _ = _pair(tmp_path)
+
+    def refuse(_conn: sqlite3.Connection) -> None:
+        raise PermissionError("caller is gone")
+
+    with pytest.raises(PermissionError, match="caller is gone"):
+        _ = await source.send(
+            OTHER_AGENT, AGENT, _KEY, "x", kind=InboxKind.PEER, authorize_source=refuse
+        )
+    record_host(
+        source.writes.node.host_db, OTHER_AGENT, "air", local_node=source.writes.node.local_node
+    )
+    with pytest.raises(NotCurrentHostError):
+        _ = await _send(source, "moved")
+    assert _facts(target) == []
+
+
+async def test_a_moved_target_is_located_again_once(tmp_path: Path) -> None:
+    source, target, directory = _pair(tmp_path)
+    source = replace(
+        source,
+        writes=replace(
+            source.writes,
+            node=replace(source.writes.node, known_hosts=frozenset({"mini", "air", "laptop-air"})),
+        ),
+    )
+    successor = _delivery(tmp_path / "laptop-air", "laptop-air")
+    _move(target, successor)
+    addressed: list[str] = []
+
+    async with _serve(target) as old, _serve(successor) as new:
+        ports = {"air": _port(old), "laptop-air": _port(new)}
+        async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
+
+            async def exchange(packet: AgentMessagePacket) -> AgentMessagePacket:
+                addressed.append(packet.audience)
+                try:
+                    return await _over_http(client, ports[packet.audience])(packet)
+                finally:
+                    directory.homes[AGENT] = AgentHome("laptop-air")
+
+            receipt = await _send(replace(source, exchange=exchange), "moving target")
+            assert addressed == ["air", "laptop-air"]
+            assert [fact.receipt for fact in _facts(successor)] == [receipt]
+
+            directory.homes[AGENT] = AgentHome("air")
+            addressed.clear()
+
+            async def stale(packet: AgentMessagePacket) -> AgentMessagePacket:
+                addressed.append(packet.audience)
+                return await _over_http(client, ports[packet.audience])(packet)
+
+            with pytest.raises(MessageNotDeliveredError, match="is moving between machines"):
+                _ = await _send(replace(source, exchange=stale), "stale", key=OperationKey("k2"))
+    assert addressed == ["air", "air"]
 
 
 def test_peer_inbound_rejects_an_unknown_delivery() -> None:
@@ -273,7 +368,7 @@ def test_peer_inbound_rejects_an_unknown_delivery() -> None:
         {
             "agent": str(AGENT),
             "operation_key": "unknown-delivery",
-            "kind": "message",
+            "kind": "peer",
             "content": "hi",
             "payload_json": None,
             "delivery": "later",
@@ -281,53 +376,6 @@ def test_peer_inbound_rejects_an_unknown_delivery() -> None:
     ).encode()
     with pytest.raises(ValidationError):
         _ = PeerInbound.model_validate_json(body)
-
-
-async def test_reusing_an_outbox_key_with_another_delivery_conflicts(tmp_path: Path) -> None:
-    source, _, _ = _pair(tmp_path)
-    assert (
-        source.enqueue(OTHER_AGENT, AGENT, _KEY, "hello", delivery=InboxDelivery.QUEUE).receipt
-        is None
-    )
-    assert (
-        source.enqueue(OTHER_AGENT, AGENT, _KEY, "hello", delivery=InboxDelivery.QUEUE).receipt
-        is None
-    )
-    with pytest.raises(OperationKeyConflictError):
-        _ = source.enqueue(OTHER_AGENT, AGENT, _KEY, "hello", delivery=InboxDelivery.STEER)
-    omitted = OperationKey("omitted-delivery")
-    assert source.enqueue(OTHER_AGENT, AGENT, omitted, "hello").receipt is None
-    with pytest.raises(OperationKeyConflictError):
-        _ = source.enqueue(OTHER_AGENT, AGENT, omitted, "hello", delivery=InboxDelivery.QUEUE)
-
-
-@pytest.mark.parametrize(
-    ("stored", "retry"),
-    [(None, InboxDelivery.STEER), (InboxDelivery.STEER, None)],
-)
-async def test_omitted_and_explicit_steer_retry_the_same_outbox_entry(
-    tmp_path: Path, stored: InboxDelivery | None, retry: InboxDelivery | None
-) -> None:
-    source, target, _ = _pair(tmp_path)
-    assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "hello", delivery=stored).receipt is None
-    source = _restart(source)
-    assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "hello", delivery=retry).receipt is None
-    with AGENT_DB.read(_database(source, OTHER_AGENT), timeout_s=2) as conn:
-        raw = object_of(
-            conn.execute(
-                "SELECT delivery FROM agent_message_outbox WHERE operation_key = ?",
-                (_KEY.value,),
-            ).fetchone
-        )
-    assert raw == (None if stored is None else stored.value,)
-
-    async def exchange(packet: AgentMessagePacket) -> AgentMessagePacket:
-        return target.receive(packet)
-
-    assert await source.dispatch_pending(OTHER_AGENT, exchange) == 1
-    (fact,) = _facts(target)
-    assert (fact.content, fact.delivery) == ("hello", InboxDelivery.STEER)
-    assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "hello", delivery=retry).receipt == fact.receipt
 
 
 def test_ordinary_commit_hints_once_and_managed_wake_still_handles_replay(tmp_path: Path) -> None:
@@ -340,7 +388,9 @@ def test_ordinary_commit_hints_once_and_managed_wake_still_handles_replay(tmp_pa
             wakes.append(agent)
 
     writes = replace(target.writes, waker=Wake(), hint_client=hints.append)
-    request = InboundRequest(AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), _KEY, "chat", "hello")
+    request = InboundRequest(
+        AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), _KEY, InboxKind.PEER, "hello"
+    )
     assert writes.accept(request).inserted
     assert not writes.accept(request).inserted
     assert hints == [AGENT]
@@ -354,7 +404,7 @@ async def test_route_refuses_a_non_member_sender_and_a_packet_for_another_node(
     _activate(target, AGENT)
     body = (
         b'{"agent":"' + str(AGENT).encode() + b'","operation_key":"k",'
-        b'"kind":"message","content":"hi","payload_json":null}'
+        b'"kind":"peer","content":"hi","payload_json":null}'
     )
     async with _serve(target) as listener, httpx.AsyncClient(timeout=2, trust_env=False) as client:
         port = _port(listener)
@@ -372,12 +422,27 @@ async def test_route_refuses_a_non_member_sender_and_a_packet_for_another_node(
         assert len(_facts(target)) == 1
 
 
+@pytest.mark.parametrize(
+    ("action", "kind"),
+    [(INBOX_ACCEPT, InboxKind.USER), (INBOX_ACCEPT_NODE, InboxKind.PEER)],
+)
+def test_another_host_cannot_send_a_kind_its_sender_does_not_produce(
+    tmp_path: Path, action: str, kind: InboxKind
+) -> None:
+    target = _delivery(tmp_path / "air", "air")
+    origin = OTHER_AGENT if action == INBOX_ACCEPT else AGENT
+    packet = AgentMessagePacket("mini", "air", origin, action, _inbound("forged", kind))
+    with pytest.raises(PeerContractError, match="cannot use"):
+        _ = target.receive(packet)
+
+
 @pytest.mark.parametrize("action", [INBOX_ACCEPT, INBOX_ACCEPT_NODE])
 async def test_moved_agent_accept_returns_not_home(tmp_path: Path, action: str) -> None:
     target = _delivery(tmp_path / "air", "air")
     record_host(target.writes.node.host_db, AGENT, "laptop-air", local_node="air")
     origin = OTHER_AGENT if action == INBOX_ACCEPT else AGENT
-    packet = AgentMessagePacket("mini", "air", origin, action, _inbound("moved"))
+    kind = InboxKind.PEER if action == INBOX_ACCEPT else InboxKind.SCHEDULE
+    packet = AgentMessagePacket("mini", "air", origin, action, _inbound("moved", kind))
     async with _serve(target) as listener, httpx.AsyncClient(timeout=2, trust_env=False) as client:
         url = httpx.URL(f"http://127.0.0.1:{_port(listener)}")
         exchange = AgentMessagePeerExchange(client, lambda _node: url)
@@ -387,148 +452,8 @@ async def test_moved_agent_accept_returns_not_home(tmp_path: Path, action: str) 
         assert PeerNotHomeReply.model_validate_json(refused.value.body).host == "laptop-air"
 
 
-async def test_failed_recipient_transaction_keeps_outbox_pending(tmp_path: Path) -> None:
-    source, target, _ = _pair(tmp_path)
-    assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "rollback").receipt is None
-    with AGENT_DB.write(_database(target, AGENT), darwin=False, timeout_s=2) as conn:
-        _ = conn.execute("""
-            CREATE TRIGGER fail_receipt BEFORE INSERT ON host_inbox_receipts BEGIN
-                SELECT RAISE(ABORT, 'injected receipt failure');
-            END
-        """)
-    async with _serve(target) as listener, httpx.AsyncClient(timeout=2, trust_env=False) as client:
-        port = _port(listener)
-        exchange = AgentMessagePeerExchange(
-            client, lambda _node: httpx.URL(f"http://127.0.0.1:{port}")
-        )
-        assert await source.dispatch_pending(OTHER_AGENT, exchange) == 0
-        assert _facts(target) == []
-        assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "rollback").receipt is None
-        with AGENT_DB.write(_database(target, AGENT), darwin=False, timeout_s=2) as conn:
-            _ = conn.execute("DROP TRIGGER fail_receipt")
-        assert await source.dispatch_pending(OTHER_AGENT, exchange) == 1
-
-
-async def test_rejects_an_ack_for_another_attempt_or_from_another_node(tmp_path: Path) -> None:
-    source, target, _ = _pair(tmp_path)
-    assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "secure").receipt is None
-
-    async def substitute_sender(packet: AgentMessagePacket) -> AgentMessagePacket:
-        return replace(target.receive(packet), sender="laptop-air")
-
-    async def substitute_attempt(packet: AgentMessagePacket) -> AgentMessagePacket:
-        reply = target.receive(packet)
-        incorrect = AckBody.decode(reply.body).model_copy(update={"attempt": "0" * 64})
-        return AgentMessagePacket("air", "mini", AGENT, INBOX_ACK, incorrect.body())
-
-    for exchange in (substitute_sender, substitute_attempt):
-        assert await source.dispatch_pending(OTHER_AGENT, exchange) == 0
-        assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "secure").receipt is None
-
-    async def valid(packet: AgentMessagePacket) -> AgentMessagePacket:
-        return target.receive(packet)
-
-    assert await source.dispatch_pending(OTHER_AGENT, valid) == 1
-    assert len(_facts(target)) == 1
-
-
-async def test_moved_target_is_located_again_and_keeps_its_original_receipt(
-    tmp_path: Path,
-) -> None:
-    source, target, directory = _pair(tmp_path)
-    source = replace(
-        source,
-        writes=replace(
-            source.writes,
-            node=replace(source.writes.node, known_hosts=frozenset({"mini", "air", "laptop-air"})),
-        ),
-    )
-    successor = _delivery(tmp_path / "laptop-air", "laptop-air")
-    assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "moving target").receipt is None
-
-    async def commit_and_lose_reply(packet: AgentMessagePacket) -> AgentMessagePacket:
-        _ = target.receive(packet)
-        raise ConnectionError("response lost")
-
-    assert await source.dispatch_pending(OTHER_AGENT, commit_and_lose_reply) == 0
-    (committed,) = _facts(target)
-    _move(target, successor)
-    addressed: list[str] = []
-
-    async def exchange(packet: AgentMessagePacket) -> AgentMessagePacket:
-        addressed.append(packet.audience)
-        return {"air": target, "laptop-air": successor}[packet.audience].receive(packet)
-
-    assert await source.dispatch_pending(OTHER_AGENT, exchange) == 0
-    directory.homes[AGENT] = AgentHome("laptop-air")
-    assert await source.dispatch_pending(OTHER_AGENT, exchange) == 1
-    assert addressed == ["air", "laptop-air"]
-    assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "moving target").receipt == committed.receipt
-    assert _facts(successor) == [committed]
-
-
-async def test_same_node_and_fair_retry_when_first_target_has_no_host(tmp_path: Path) -> None:
-    source, target, directory = _pair(tmp_path)
-    directory.silent.add("ubuntu")  # a peer that may host it does not answer: keep retrying
-    unreachable = UUID("0190a000-0000-7000-8000-000000000003")
-    assert source.enqueue(OTHER_AGENT, unreachable, _KEY, "later").receipt is None
-    other_key = OperationKey("local")
-    assert source.enqueue(OTHER_AGENT, OTHER_AGENT, other_key, "local").receipt is None
-
-    async def unexpected(packet: AgentMessagePacket) -> AgentMessagePacket:
-        raise AssertionError("no peer exchange expected")
-
-    assert await source.dispatch_pending(OTHER_AGENT, unexpected, limit=1) == 0
-    assert await source.dispatch_pending(OTHER_AGENT, unexpected, limit=1) == 1
-    (local,) = _facts(source, OTHER_AGENT)
-    assert local.content == "local"
-    assert _facts(target) == []
-    record_host(
-        source.writes.node.host_db,
-        OTHER_AGENT,
-        "air",
-        local_node=source.writes.node.local_node,
-    )
-    assert await source.dispatch_pending(OTHER_AGENT, unexpected) == 0
-    with pytest.raises(NotCurrentHostError):
-        _ = source.enqueue(OTHER_AGENT, OTHER_AGENT, OperationKey("too late"), "moved")
-
-
-_GONE = UUID("0190a000-0000-7000-8000-000000000003")
-
-
-async def _unexpected(packet: AgentMessagePacket) -> AgentMessagePacket:
-    raise AssertionError("no peer exchange expected")
-
-
-@pytest.mark.parametrize("node_outbox", [False, True])
-async def test_unroutable_message_fails_once_after_every_peer_answers(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, *, node_outbox: bool
-) -> None:
-    service, _, directory = _pair(tmp_path)
-    source = None if node_outbox else OTHER_AGENT
-    if source is None:
-        _ = service.enqueue_from_node(_GONE, _KEY, "to a deleted agent")
-    else:
-        _ = service.enqueue(source, _GONE, _KEY, "to a deleted agent")
-    directory.silent.add("ubuntu")
-
-    assert await service.dispatch_pending(source, _unexpected) == 0
-    assert service.pending(source) == ((_GONE, 1),)
-    assert not caplog.messages
-
-    directory.silent.clear()
-    assert await service.dispatch_pending(source, _unexpected) == 1
-    assert service.pending(source) == ()
-    assert await service.dispatch_pending(source, _unexpected) == 0
-    (failure,) = caplog.messages
-    assert f"from {source or service.writes.node.local_node} to agent {_GONE}" in failure
-    assert _KEY.value in failure
-    assert "no host in the cluster hosts this agent" in failure
-
-
-def _inbound(key: str) -> bytes:
-    fields = {"agent": str(AGENT), "operation_key": key, "kind": "message", "content": key}
+def _inbound(key: str, kind: InboxKind = InboxKind.PEER) -> bytes:
+    fields = {"agent": str(AGENT), "operation_key": key, "kind": kind.value, "content": key}
     return json.dumps({**fields, "payload_json": None}).encode()
 
 

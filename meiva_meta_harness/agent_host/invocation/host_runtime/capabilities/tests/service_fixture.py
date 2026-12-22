@@ -16,6 +16,7 @@ from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.harness.values import AgentRunStatus, AttachedRunStatus
 from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.host.status import LiveHostState
@@ -381,18 +382,18 @@ class RecordedBirths:
 
 @dataclass
 class RecordedDelivery:
-    enqueued: list[tuple[UUID, UUID, OperationKey, str, str, InboxDelivery | None]] = field(
+    sent: list[tuple[UUID, UUID, OperationKey, str, str, InboxDelivery | None]] = field(
         default_factory=list[tuple[UUID, UUID, OperationKey, str, str, InboxDelivery | None]]
     )
 
-    def enqueue(
+    async def send(
         self,
         source: UUID,
         target: UUID,
         operation_key: OperationKey,
         content: str,
         *,
-        kind: str = "message",
+        kind: InboxKind,
         payload_json: str | None = None,
         delivery: InboxDelivery | None = None,
         authorize_source: Callable[[Connection], None] | None = None,
@@ -400,7 +401,7 @@ class RecordedDelivery:
         del payload_json
         if authorize_source is not None:
             _claim(authorize_source)
-        self.enqueued.append((source, target, operation_key, content, kind, delivery))
+        self.sent.append((source, target, operation_key, content, kind, delivery))
         return None
 
 

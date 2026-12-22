@@ -16,6 +16,7 @@ from typing import Literal
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.identity import build_agent_uuid, parse_agent_uuid
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.atomic_io import fsync_parent
@@ -589,7 +590,7 @@ class ManagedBirthService:
                         entry.agent,
                         OriginPrincipal(f"agent:{parent}"),
                         OperationKey(f"birth-prompt:{entry.agent}"),
-                        "chat",
+                        InboxKind.PEER,
                         request.prompt,
                     ),
                 )

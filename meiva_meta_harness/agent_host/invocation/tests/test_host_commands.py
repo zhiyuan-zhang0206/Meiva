@@ -11,6 +11,7 @@ import pytest
 from base.agents.messages.timestamp_policy import TimestampSource
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.fakes import system_clock
 from base.packages.skills.tree import Skill
@@ -172,7 +173,7 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
         )
         inbound = HostInboundFact(
             receipt=receipt,
-            kind="chat",
+            kind=InboxKind.USER,
             content=content,
             payload_json="{}",
             delivery=InboxDelivery.STEER,
@@ -202,44 +203,52 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
 
 @pytest.mark.parametrize("harness", [Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY])
 @pytest.mark.parametrize(
-    ("principal", "key", "payload", "heading"),
+    ("principal", "key", "kind", "payload", "heading"),
     [
-        (f"user:{CLUSTER}", "human-chat", None, None),
-        (f"user:{CLUSTER}", "answer", '{"source":"reply"}', "Reply from the human"),
-        ("user", "answer-bare", '{"source":"reply"}', "Reply from the human"),
+        (f"user:{CLUSTER}", "human-chat", InboxKind.USER, None, None),
+        (f"user:{CLUSTER}", "answer", InboxKind.QUESTION_ANSWER, None, "Reply from the human"),
         (
             f"agent:{_CODEX_AGENT}",
             "peer",
+            InboxKind.PEER,
             None,
             f'Peer message from agent "Research" #42 ({_CODEX_AGENT})',
         ),
         (
             f"external:{_CODEX_AGENT}",
             "mcp-peer",
+            InboxKind.PEER,
             None,
             f'Peer message from agent "Research" #42 ({_CODEX_AGENT})',
         ),
         (
             "external:mcp",
             "mcp-anonymous",
+            InboxKind.PEER,
             None,
             "Peer message from an unidentified agent",
         ),
         (
             "machine-schedule:air",
             "schedule:node:8:2026-12-18T09:00:00Z",
+            InboxKind.SCHEDULE,
             None,
             "Schedule fire from MMH schedule #8",
         ),
         (
             f"agent:{_CODEX_AGENT}",
             f"schedule:{_CODEX_AGENT}:4:2026-12-18T09:00:00Z",
+            InboxKind.SCHEDULE,
             None,
             f'Schedule #4 fire from agent "Research" #42 ({_CODEX_AGENT})',
         ),
-        ("watcher:2", "watch", None, "Watcher notice from MMH watcher #2"),
-        ("system", "shell-bg-complete:5", None, "Shell notice from MMH shell session #5"),
-        ("system:restart", "restart", None, "Notice from MMH (restart)"),
+        (
+            "system",
+            "shell-bg-complete:5",
+            InboxKind.BACKGROUND_TASK,
+            None,
+            "Shell notice from MMH shell session #5",
+        ),
     ],
 )
 async def test_hosted_harness_receives_an_mmh_envelope(
@@ -247,6 +256,7 @@ async def test_hosted_harness_receives_an_mmh_envelope(
     harness: Harness,
     principal: str,
     key: str,
+    kind: InboxKind,
     payload: str | None,
     heading: str | None,
 ) -> None:
@@ -263,7 +273,7 @@ async def test_hosted_harness_receives_an_mmh_envelope(
     receipt = DeliveryReceipt(
         _CODEX_AGENT, OriginPrincipal(principal), OperationKey(key), "0" * 64, 1
     )
-    fact = HostInboundFact(receipt, "chat", "Inbound body", payload, InboxDelivery.STEER)
+    fact = HostInboundFact(receipt, kind, "Inbound body", payload, InboxDelivery.STEER)
     request = HarnessTurn(
         key=fact.receipt.inbox_operation_id,
         members=(fact,),

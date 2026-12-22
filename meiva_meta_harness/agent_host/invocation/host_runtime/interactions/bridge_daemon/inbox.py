@@ -5,6 +5,7 @@ from sqlite3 import Connection, IntegrityError
 from base.agents.messages.envelope import wrap_inbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.quote import host_chat_quote, quoted_context
 from base.api_contracts.external_bridge.wire import (
     BridgeAck,
@@ -60,12 +61,12 @@ def _pending_ids(conn: Connection, body: BridgePull) -> list[int]:
     rows = conn.execute(
         """
         SELECT i.id FROM host_inbox AS i
-        WHERE i.id > ? AND i.id <= ? AND NOT EXISTS (
+        WHERE i.id > ? AND i.id <= ? AND i.kind <> ? AND NOT EXISTS (
             SELECT 1 FROM host_client_inbox_ack WHERE inbox_id = i.id
         )
         ORDER BY i.id LIMIT ?
         """,
-        (body.cursor, _upper_bound(conn, body), body.limit + 1),
+        (body.cursor, _upper_bound(conn, body), InboxKind.RETIRED.value, body.limit + 1),
     )
     ids: list[int] = []
     for row in object_sequence(rows.fetchall()):
@@ -188,7 +189,7 @@ def _existing_ack(conn: Connection, inbox_id: int) -> object:
         conn.execute(
             """
             SELECT binding_id, generation, operation_id, provider, native_key
-            FROM host_client_inbox_ack LEFT JOIN host_client_admission USING (inbox_id)
+            FROM host_client_inbox_ack
             WHERE inbox_id = ?
             """,
             (inbox_id,),
@@ -202,7 +203,7 @@ def acknowledge(conn: Connection, body: BridgeAck) -> BridgeAckResult:
     if (
         fact is None
         or fact.receipt.inbox_operation_id != body.operation_id
-        or offered != body.content
+        or offered is None
         or body.receipt.provider != body.provider
     ):
         raise BridgeRequestError(409, "ack_conflict", "Bridge ACK does not match the inbox offer")
@@ -224,14 +225,11 @@ def acknowledge(conn: Connection, body: BridgeAck) -> BridgeAckResult:
     try:
         _ = conn.execute(
             """
-            INSERT INTO host_client_inbox_ack (inbox_id, binding_id, generation, operation_id)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO host_client_inbox_ack
+                (inbox_id, binding_id, generation, operation_id, provider, native_key)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (body.inbox_id, body.binding_id, body.generation, body.operation_id),
-        )
-        _ = conn.execute(
-            "INSERT INTO host_client_admission (inbox_id, provider, native_key) VALUES (?, ?, ?)",
-            (body.inbox_id, body.receipt.provider, body.receipt.native_key),
+            (body.inbox_id, *expected),
         )
     except IntegrityError as error:
         raise BridgeRequestError(

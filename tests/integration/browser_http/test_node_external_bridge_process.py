@@ -235,9 +235,8 @@ def _admissions(home: Path, claimed: BridgeClaimResult) -> list[str]:
     with AGENT_DB.write(database, darwin=False, timeout_s=2) as conn:
         rows = object_of(
             conn.execute(
-                "SELECT r.native_key FROM host_client_inbox_ack AS a "
-                "JOIN host_client_admission AS r USING(inbox_id) "
-                "WHERE a.binding_id = ? AND a.generation = ? ORDER BY inbox_id",
+                "SELECT native_key FROM host_client_inbox_ack "
+                "WHERE binding_id = ? AND generation = ? ORDER BY inbox_id",
                 (claimed.binding_id, claimed.generation),
             ).fetchall
         )

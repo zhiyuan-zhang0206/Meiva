@@ -15,6 +15,7 @@ from uuid import UUID
 
 from pydantic import TypeAdapter
 
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.host.boundary.untyped import object_of, object_sequence
 from base.paths import run_dir
 from meiva.support.host_sdk import (
@@ -529,7 +530,7 @@ class HostShells:
                 agent=agent,
                 principal=OriginPrincipal("system"),
                 operation_key=OperationKey(f"shell-bg-complete:{session_id}"),
-                kind="chat",
+                kind=InboxKind.BACKGROUND_TASK,
                 content=content,
             )
             receipt = sqlite_store.read_receipt(

@@ -84,6 +84,7 @@ class ReserveScheduleCall(SdkWire):
 
 
 class SendFromSchedule(SdkWire):
+    sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
     action: Literal["schedule_send"] = "schedule_send"
     target: AgentAlias
     ordinal: ScheduleCallOrdinal

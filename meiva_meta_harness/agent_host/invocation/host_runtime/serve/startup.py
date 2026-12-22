@@ -12,6 +12,7 @@ from uuid import UUID
 
 from base.agents.messages.envelope import sender_class
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.clock import Clock
 from base.host.boundary.untyped import object_of
 from base.lm.pricing import PriceBook
@@ -225,7 +226,7 @@ def _stage_reply_correction(
             agent=agent,
             principal=OriginPrincipal("system"),
             operation_key=OperationKey(f"reply-visibility:{inbound.receipt.inbox_operation_id}"),
-            kind="chat",
+            kind=InboxKind.REPLY_VISIBILITY,
             content=REPLY_VISIBILITY_RESEND,
         ),
         target=agent,

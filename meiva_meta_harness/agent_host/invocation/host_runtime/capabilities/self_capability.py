@@ -95,7 +95,6 @@ class SelfAccess:
     record_free_check: QuestionClaim
     bridge_inbox: SelfInbox | None = None
     require_claimed: Callable[[UUID], None] | None = None
-    pull_observed: Callable[[str, UUID, Sequence[int]], Awaitable[None]] | None = None
     publish_reply: Callable[[str, dict[str, object]], Awaitable[None]] | None = None
     notify: Callable[[UUID], None] | None = None
 
@@ -194,14 +193,6 @@ class SelfCapability:
             limit=query.limit,
         )
         messages = [HostInboxMessage.model_validate(item) for item in items]
-        if (
-            caller.cloud_client_id is not None
-            and messages
-            and self._access.pull_observed is not None
-        ):
-            await self._access.pull_observed(
-                caller.cloud_client_id, UUID(caller_uuid), tuple(item.id for item in messages)
-            )
         return InboxPageResult(agent_uuid=caller_uuid, messages=messages)
 
     async def ack_inbox(self, query: AckInboxQuery, caller: ExternalCaller) -> InboxAckResult:

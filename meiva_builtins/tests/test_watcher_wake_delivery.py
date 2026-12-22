@@ -26,7 +26,7 @@ from meiva.support.host_sdk import (
     HostSDKRequest,
     HostSDKResult,
     IdentifyCaller,
-    SendAccepted,
+    SendDelivered,
     SendToAgent,
 )
 from meiva.support.tests.host_sdk.host_sdk_stub import HostSDKStub
@@ -82,7 +82,7 @@ def _accept(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
     if isinstance(request, IdentifyCaller):
         return _identity()
     assert isinstance(request, SendToAgent)
-    return SendAccepted()
+    return SendDelivered()
 
 
 def _refuse(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:

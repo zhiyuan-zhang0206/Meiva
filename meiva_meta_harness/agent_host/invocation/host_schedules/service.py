@@ -52,7 +52,6 @@ class SchedulePeers(Protocol):
 _log = logging.getLogger(__name__)
 
 type _AgentDbStamp = tuple[int, int, int, int]
-type Undelivered = Callable[[ScheduleScope], Sequence[tuple[UUID, int]]]
 type _AgentCacheKey = tuple[_AgentDbStamp, int | None]
 
 
@@ -68,10 +67,6 @@ def _agent_db_stamp(agent_state_dir: Path, agent: UUID) -> _AgentDbStamp | None:
     except OSError:
         wal = (0, 0)
     return (db_stat.st_mtime_ns, db_stat.st_size, wal[0], wal[1])
-
-
-def _nothing_undelivered(_scope: ScheduleScope) -> Sequence[tuple[UUID, int]]:
-    return ()
 
 
 @dataclass(slots=True)
@@ -98,7 +93,6 @@ class HostSchedulesService:
     agents: Callable[[], Sequence[UUID]]
     agent_alias: Callable[[UUID], int | None]
     peer: SchedulePeers | None = None
-    undelivered: Undelivered = _nothing_undelivered
     snapshot_issues: (
         Callable[[Sequence[HostScheduleEntry]], Sequence[HostScheduleScopeIssue]] | None
     ) = None
@@ -201,37 +195,11 @@ class HostSchedulesService:
         local = _Local()
         try:
             local.entries.extend(self._entries(None, None))
-            waiting = tuple(self.undelivered(None))
         except (SQLiteError, OSError, NotCurrentHostError) as exc:
             _log.warning("Node schedules are unreadable: %s", exc)
             local.issues.append(self._issue(None, f"node schedules are unreadable: {exc}"))
-            waiting = ()
-        if waiting:
-            local.issues.append(self._issue(None, self._undelivered_reason(None, waiting)))
         self._read_local_agent_entries(local)
-        self._read_agent_outboxes(local)
         return local
-
-    def _undelivered_reason(self, scope: ScheduleScope, waiting: Sequence[tuple[UUID, int]]) -> str:
-        sender = "node" if scope is None else "agent"
-        targets = ", ".join(self._count(target, count) for target, count in waiting)
-        return f"{sender} messages not delivered yet (the {sender} outbox retries): {targets}"
-
-    def _count(self, target: UUID, count: int) -> str:
-        return f"{count} to agent {self.agent_alias(target) or target}"
-
-    def _read_agent_outboxes(self, local: _Local) -> None:
-        for agent in sorted(self.agents(), key=str):
-            if _agent_db_stamp(self.agent_state_dir, agent) is None:
-                continue
-            try:
-                waiting = tuple(self.undelivered(agent))
-            except (NotCurrentHostError, SQLiteError, OSError) as exc:
-                _log.warning("The outbox of agent %s is unreadable: %s", agent, exc)
-                local.issues.append(self._issue(agent, f"outbox is unreadable: {exc}"))
-                continue
-            if waiting:
-                local.issues.append(self._issue(agent, self._undelivered_reason(agent, waiting)))
 
     def _issue(self, scope: ScheduleScope, reason: str) -> HostScheduleScopeIssue:
         if scope is None:

@@ -82,9 +82,9 @@ class ScheduleDatabases(Protocol):
 
 
 # meiva:note
-# Where a fire's message goes. An AgentSchedule sends from its owner's outbox; a NodeSchedule
-# hands the message to a local agent as `machine-schedule:<node>`. Both are idempotent by `key`,
-# so a fire repeated after a crash before its cursor advanced delivers once.
+# Where a fire's message goes. An AgentSchedule sends as its owner, a NodeSchedule as
+# `machine-schedule:<node>`; each raises when the target's inbox did not take it. Both are
+# idempotent by `key`, so a fire repeated after a crash before its cursor advanced delivers once.
 class MessageSink(Protocol):
     def from_agent(self, owner: UUID, target: UUID, key: str, content: str) -> None: ...
 

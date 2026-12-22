@@ -89,7 +89,7 @@ async def test_peer_tool_results_use_the_strict_contract_shapes_unit() -> None:
             {"caller": fixture_agent_uuid(1), "to": 405, "content": "ping"},
             session_hdrs,
         )
-        assert sent["structuredContent"] == {"result": "accepted"}
+        assert sent["structuredContent"] == {"result": "delivered"}
         interrupted = await call_tool(
             client,
             4,

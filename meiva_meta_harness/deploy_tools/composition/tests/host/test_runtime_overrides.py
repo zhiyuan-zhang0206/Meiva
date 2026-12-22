@@ -14,6 +14,7 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemKind,
     TimelineItemV4,
@@ -26,7 +27,6 @@ from base.api_contracts.host.status import (
 )
 from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
 from base.clock.tests.fakes import system_clock
-from meiva_meta_harness.agent_host.invocation.host_local import HARNESS_HANDOFF_KIND
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import read_config
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity import (
     prepare_host_balances,
@@ -158,7 +158,7 @@ async def test_host_runtime_changes_live_and_survives_restart(
         await _assert_roster(client, Harness.CODEX, "gpt-6.3-astra", "xhigh")
         handoff = _inbox_entries(await _read_timeline(client, agent))
         assert [(row.kind, row.source) for row in handoff] == [
-            (TimelineItemKind.SYSTEM_NOTE, HARNESS_HANDOFF_KIND)
+            (TimelineItemKind.SYSTEM_NOTE, InboxKind.HARNESS_HANDOFF.value)
         ]
         assert "Harness switched from claude_code to codex" in handoff[0].payload
         reply = await client.post(
@@ -363,7 +363,10 @@ async def test_sdk_restart_delivers_handoff_without_another_user_input(
             assert "Harness switch queued" in queued
             assert await _read_roster(client) == {agent: Harness.CLAUDE_CODE}
             pending = await _await_entry(client, agent, handoff_text, "pending")
-            assert pending.source == HARNESS_HANDOFF_KIND or pending.note_type == "platform_notice"
+            assert (
+                pending.source == InboxKind.HARNESS_HANDOFF.value
+                or pending.note_type == "platform_notice"
+            )
         finally:
             (entry.workspace / "release-restart").touch()
 
@@ -381,7 +384,10 @@ async def test_sdk_restart_delivers_handoff_without_another_user_input(
             await asyncio.sleep(0.05)
         assert found_queued, f"Expected assistant_message {queued!r}"
         successor = await _await_entry(client, agent, handoff_text, "completed")
-        assert successor.source == HARNESS_HANDOFF_KIND or successor.note_type == "platform_notice"
+        assert (
+            successor.source == InboxKind.HARNESS_HANDOFF.value
+            or successor.note_type == "platform_notice"
+        )
         assert await _read_roster(client) == {agent: Harness.ANTIGRAVITY}
         (transcript,) = (request.home / ".gemini/antigravity-cli/brain").glob(
             "*/.system_generated/logs/transcript_full.jsonl"
@@ -513,7 +519,7 @@ async def test_attached_home_boot_and_restart_keep_managed_runtime_disabled(
             entry.agent,
             OriginPrincipal(f"agent:{OTHER_AGENT}"),
             OperationKey("pending"),
-            "message",
+            InboxKind.PEER,
             "the attached client owns this",
         )
     )

@@ -11,7 +11,8 @@ from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter
 
 from base.db.sqlite.schema import SqliteSchema
 from base.host.boundary.untyped import object_of
-from meiva_meta_harness.storage.schemas.shared import AGENT_MESSAGE_OUTBOX_DDL, SCHEDULES_DDL
+from meiva_meta_harness.storage.schemas.inbox_migration import drop_outbox
+from meiva_meta_harness.storage.schemas.shared import SCHEDULES_DDL
 
 _REGISTRY_DDL: Final[str] = """
 CREATE TABLE host_agent_registry (
@@ -294,21 +295,26 @@ CREATE TABLE mcp_event_subscriptions (
     prev_secret_until TEXT
 ) STRICT;
 
-CREATE TABLE mcp_inbox_observations (
-    client_id TEXT NOT NULL REFERENCES mcp_oauth_clients(client_id) ON DELETE CASCADE,
-    agent_uuid TEXT NOT NULL,
-    inbox_id INTEGER NOT NULL CHECK (inbox_id > 0),
-    webhook_delivered_at TEXT,
-    pulled_at TEXT,
-    PRIMARY KEY (client_id, agent_uuid, inbox_id)
-) STRICT, WITHOUT ROWID;
-
 {_AGENT_CONTACTS_DDL.strip()};
 
 {SCHEDULES_DDL}
-{AGENT_MESSAGE_OUTBOX_DDL}
 """
 
+
+def _one_inbox(conn: Connection) -> None:
+    """Drop the outbox, as `agent.db` does, and the write-only Inbox observations."""
+    drop_outbox(conn)
+    _ = conn.execute("DROP TABLE mcp_inbox_observations")
+
+
+HOST_DB_VERSION: Final = 7
+
 HOST_DB: Final[SqliteSchema] = SqliteSchema(
-    version=6, ddl=_DDL, migrations=((4, 5, _one_number_table), (5, 6, _agent_contacts))
+    version=HOST_DB_VERSION,
+    ddl=_DDL,
+    migrations=(
+        (4, 5, _one_number_table),
+        (5, 6, _agent_contacts),
+        (HOST_DB_VERSION - 1, HOST_DB_VERSION, _one_inbox),
+    ),
 )

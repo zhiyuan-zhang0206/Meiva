@@ -9,6 +9,7 @@ from uuid import UUID
 from pydantic import UUID7, BaseModel, ConfigDict, JsonValue, TypeAdapter
 
 from base.api_contracts.conversation.inbox_delivery import StrictInboxDelivery, delivery_argument
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.quote import HostChatQuote, host_chat_payload
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
@@ -110,7 +111,7 @@ class UserAttachments:
             self.agent,
             self.principal,
             OperationKey(message.operation_key),
-            "chat",
+            InboxKind.USER,
             message.content,
             payload,
             **delivery_argument(message.delivery),

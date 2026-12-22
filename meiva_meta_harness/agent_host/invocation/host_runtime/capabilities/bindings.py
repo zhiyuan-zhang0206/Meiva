@@ -99,7 +99,7 @@ from meiva.support.host_sdk import (
     RestartSelf,
     ScheduleDirectoryRead,
     SelfTimelineRead,
-    SendAccepted,
+    SendDelivered,
     SendToAgent,
     SetSteps,
     ShellSessionAllocated,
@@ -261,8 +261,11 @@ SEND_MESSAGE = OperationBinding(
     family="peer",
     description=(
         "Send an agent-to-agent message to any agent by numeric alias or UUID string. "
-        "The answer is `accepted`: the message is stored in the sender's outbox, which delivers it "
-        "to the target's inbox, at once or when the target's host is reachable again. "
+        "The answer is `delivered`: the target's inbox holds the message (whether it has been "
+        "read is separate). The send is one direct call: if the target does not exist or its "
+        "machine cannot be reached, it fails with the reason and nothing is sent later. When the "
+        "failure says the message may have been delivered, sending again with the same "
+        "operation_key is safe. "
         "Every send is appended to the target's pending queue in arrival order. Optional delivery "
         "is steer (default) to also ask a running turn to flush all pending messages together at "
         "its next tool-call boundary, or queue to only enqueue for the next steer or turn end. An "
@@ -273,10 +276,10 @@ SEND_MESSAGE = OperationBinding(
     ),
     sdk=sdk_binding(
         SendToAgent,
-        result=SendAccepted,
+        result=SendDelivered,
         call=send_message_sdk,
     ),
-    mcp=mcp_binding(SendMessageQuery, SendAccepted, send_message_mcp, caller="required"),
+    mcp=mcp_binding(SendMessageQuery, SendDelivered, send_message_mcp, caller="required"),
 )
 
 SPAWN_AGENT = OperationBinding(
@@ -526,7 +529,7 @@ SCHEDULE_SEND = OperationBinding(
     ),
     sdk=schedule_sdk_binding(
         SendFromSchedule,
-        result=SendAccepted,
+        result=SendDelivered,
         call=send_from_schedule_sdk,
         recheck_active=True,
     ),

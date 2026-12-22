@@ -16,7 +16,7 @@ from meiva.support.host_sdk import (
     HostSDKRefusal,
     HostSDKRequest,
     HostSDKResult,
-    SendAccepted,
+    SendDelivered,
     SendToAgent,
     SpawnAccepted,
     SpawnAgent,
@@ -30,7 +30,7 @@ def _answer(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
     if isinstance(request, SpawnAgent):
         return SpawnAccepted(alias=42)
     if isinstance(request, SendToAgent):
-        return SendAccepted()
+        return SendDelivered()
     raise AssertionError(f"invalid input reached the host: {request!r}")
 
 

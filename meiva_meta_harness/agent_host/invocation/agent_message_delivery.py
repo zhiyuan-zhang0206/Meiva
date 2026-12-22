@@ -1,38 +1,37 @@
 # meiva:link meiva_meta_harness/agent_host/invocation/docs/agent-message-delivery.md
 
 import asyncio
-import logging
-from collections.abc import Awaitable, Callable, Generator
-from contextlib import AbstractContextManager, contextmanager
+from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from sqlite3 import Connection
 from typing import Protocol
 from uuid import UUID
 
-from base.api_contracts.conversation.inbox_delivery import (
-    InboxDelivery,
-    delivery_argument,
-    effective_inbox_delivery,
-)
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery, delivery_argument
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.identity import parse_agent_uuid
-from base.host.boundary.untyped import object_of, object_sequence
 from meiva_meta_harness.domain.inbox.host_write import (
     DeliveryReceipt,
     InboundRequest,
+    MessageNotDeliveredError,
     NotCurrentHostError,
     NotHomeError,
     OperationKey,
     OperationKeyConflictError,
     OriginPrincipal,
-    PrincipalNotAuthorizedError,
     machine_schedule_principal,
     request_digest,
 )
 from meiva_meta_harness.domain.peer_contract.authority import AuthorityStatus
 from meiva_meta_harness.domain.peer_contract.trust import PeerContractError
+from meiva_meta_harness.host.net.peer_exchange import (
+    NOT_HOME_STATUS,
+    PeerHTTPStatusError,
+    PeerUnreachableError,
+)
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
-from meiva_meta_harness.storage.schemas.host import HOST_DB
 
 from .agent_message_wire import (
     INBOX_ACCEPT,
@@ -45,209 +44,14 @@ from .agent_message_wire import (
 )
 from .host_local import HostLocalWrites
 
-_log = logging.getLogger(__name__)
-
-# The outbox of the node itself, in `host.db`: what a node schedule sends. Its messages carry the
-# principal `machine-schedule:<node>`, which a receiving host derives from the member that sent
-# the packet, never from the packet.
-NODE_OUTBOX = None
-type OutboxSource = UUID | None
-# Pending message count by target.
-type UndeliveredTarget = tuple[UUID, int]
-_NOWHERE = "no host in the cluster hosts this agent"
-
-
-@dataclass(frozen=True, slots=True)
-class QueuedAgentMessage:
-    source: OutboxSource
-    target: UUID
-    operation_key: OperationKey
-    receipt: DeliveryReceipt | None
-
-
-@dataclass(frozen=True, slots=True)
-class AgentMessage:
-    source: OutboxSource
-    target: UUID
-    operation_key: OperationKey
-    kind: str
-    content: str
-    payload_json: str | None
-    principal: OriginPrincipal
-    delivery: InboxDelivery | None = None
-
-    def as_peer_inbound(self) -> PeerInbound:
-        return PeerInbound(
-            agent=str(self.target),
-            operation_key=self.operation_key.value,
-            kind=self.kind,
-            content=self.content,
-            payload_json=self.payload_json,
-            delivery=self.delivery,
-        )
-
-    def request(self) -> InboundRequest:
-        return InboundRequest(
-            self.target,
-            self.principal,
-            self.operation_key,
-            self.kind,
-            self.content,
-            self.payload_json,
-            **delivery_argument(self.delivery),
-        )
-
-
-def enqueue_message(conn: Connection, message: AgentMessage) -> QueuedAgentMessage:
-    request = message.request()
-    digest = request_digest(request)
-    delivery = None if message.delivery is None else message.delivery.value
-    _ = conn.execute(
-        """
-        INSERT INTO agent_message_outbox
-            (operation_key, target, kind, content, payload_json, delivery, digest)
-        VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(operation_key) DO NOTHING
-        """,
-        (
-            message.operation_key.value,
-            str(message.target),
-            message.kind,
-            message.content,
-            message.payload_json,
-            delivery,
-            digest,
-        ),
-    )
-    row = conn.execute(
-        "SELECT digest, inbox_id, delivery FROM agent_message_outbox WHERE operation_key = ?",
-        (message.operation_key.value,),
-    )
-    match object_of(row.fetchone):
-        case (str() as stored, None, (str() | None) as stored_delivery):
-            receipt = None
-        case (str() as stored, int() as inbox_id, (str() | None) as stored_delivery):
-            receipt = DeliveryReceipt(
-                message.target,
-                request.principal,
-                message.operation_key,
-                stored,
-                inbox_id,
-            )
-        case _:
-            raise ValueError("invalid persisted agent message receipt")
-    if stored != digest or effective_inbox_delivery(stored_delivery) is not request.delivery:
-        raise OperationKeyConflictError(
-            "operation key already identifies a different agent message"
-        )
-    return QueuedAgentMessage(message.source, message.target, message.operation_key, receipt)
-
-
-def has_pending_messages(conn: Connection) -> bool:
-    return (
-        conn.execute("""
-        SELECT 1 FROM agent_message_outbox WHERE inbox_id IS NULL LIMIT 1
-    """).fetchone()
-        is not None
-    )
-
-
-def pending_targets(conn: Connection) -> tuple[UndeliveredTarget, ...]:
-    rows = conn.execute(
-        "SELECT target, count(*) FROM agent_message_outbox WHERE inbox_id IS NULL "
-        "GROUP BY target ORDER BY target"
-    )
-    found: list[UndeliveredTarget] = []
-    for row in object_sequence(rows.fetchall()):
-        match row:
-            case (str() as target, int() as count):
-                found.append((parse_agent_uuid(target), count))
-            case _:
-                raise ValueError("invalid agent outbox target count")
-    return tuple(found)
-
-
-def pending_batch(
-    conn: Connection, source: OutboxSource, principal: OriginPrincipal, *, limit: int
-) -> list[AgentMessage]:
-    rows = conn.execute(
-        """
-        SELECT operation_key, target, kind, content, payload_json, delivery, digest
-        FROM agent_message_outbox WHERE inbox_id IS NULL
-        ORDER BY last_attempt, queue_id LIMIT ?
-        """,
-        (limit,),
-    )
-    messages = [
-        _pending_message(source, principal, row) for row in object_sequence(rows.fetchall())
-    ]
-    if messages:
-        _ = conn.executemany(
-            """
-            UPDATE agent_message_outbox
-            SET last_attempt = (SELECT max(last_attempt) + 1 FROM agent_message_outbox WHERE inbox_id IS NULL)
-            WHERE operation_key = ?
-            """,
-            [(message.operation_key.value,) for message in messages],
-        )
-    return messages
-
-
-def settle_message(
-    conn: Connection, message: AgentMessage, receipt: DeliveryReceipt, *, ack_digest: str
-) -> bool:
-    result = conn.execute(
-        """
-        UPDATE agent_message_outbox SET inbox_id = ?, ack_digest = ?
-        WHERE operation_key = ? AND digest = ? AND inbox_id IS NULL
-        """,
-        (
-            receipt.inbox_id,
-            ack_digest,
-            message.operation_key.value,
-            receipt.digest,
-        ),
-    )
-    return result.rowcount == 1
-
-
-def _pending_message(source: OutboxSource, principal: OriginPrincipal, row: object) -> AgentMessage:
-    match row:
-        case (
-            str() as key,
-            str() as target,
-            str() as kind,
-            str() as content,
-            (str() | None) as payload,
-            (str() | None) as delivery,
-            str() as digest,
-        ):
-            message = AgentMessage(
-                source,
-                parse_agent_uuid(target),
-                OperationKey(key),
-                kind,
-                content,
-                payload,
-                principal,
-                None if delivery is None else InboxDelivery(delivery),
-            )
-            if request_digest(message.request()) == digest:
-                return message
-        case _:
-            pass
-    raise ValueError("invalid persisted agent outbox entry")
-
+# What another host may send for its node, and for one of its Agents.
+_NODE_KINDS = frozenset({InboxKind.SCHEDULE})
+_AGENT_KINDS = frozenset({InboxKind.PEER, InboxKind.SCHEDULE})
+# The statuses with which a receiving host says it took nothing: refused, not its Agent, or
+# unable to write.
+_REFUSALS = frozenset({403, 422, 503})
 
 PeerMessageExchange = Callable[[AgentMessagePacket], Awaitable[AgentMessagePacket]]
-
-_RETRYABLE = (
-    NotCurrentHostError,
-    NotHomeError,
-    PrincipalNotAuthorizedError,
-    OperationKeyConflictError,
-    PeerContractError,
-    ConnectionError,
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -264,139 +68,168 @@ class AgentLocator(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
-class AgentMessageBatch:
-    attempted: int
-    settled: int  # delivered or permanently failed
+class _Outgoing:
+    """One message on its way: the sending Agent, or None for this node's schedules."""
+
+    sender: UUID | None
+    request: InboundRequest
+
+    def packet(self, local: str, audience: str) -> AgentMessagePacket:
+        request = self.request
+        body = PeerInbound(
+            agent=str(request.agent),
+            operation_key=request.operation_key.value,
+            kind=request.kind,
+            content=request.content,
+            payload_json=request.payload_json,
+            delivery=request.delivery,
+        ).body()
+        if self.sender is None:
+            return AgentMessagePacket(local, audience, request.agent, INBOX_ACCEPT_NODE, body)
+        return AgentMessagePacket(local, audience, self.sender, INBOX_ACCEPT, body)
 
 
+# meiva:note
+# A send is one direct call: it returns once the message is in the target's inbox and raises
+# otherwise. Nothing is queued on the sending side and nothing is sent later. The receiver
+# deduplicates by sending principal and operation key, so sending again with the same key is
+# safe when the outcome is unknown.
 @dataclass(frozen=True, slots=True)
 class AgentMessageDelivery:
     writes: HostLocalWrites
-    wake_outbox: Callable[[OutboxSource], None] | None = None
     locator: AgentLocator | None = None
+    exchange: PeerMessageExchange | None = None
 
-    def enqueue(
+    async def send(
         self,
         source: UUID,
         target: UUID,
         operation_key: OperationKey,
         content: str,
         *,
-        kind: str = "message",
+        kind: InboxKind,
         payload_json: str | None = None,
         delivery: InboxDelivery | None = None,
         authorize_source: Callable[[Connection], None] | None = None,
-    ) -> QueuedAgentMessage:
-        agent = parse_agent_uuid(source)
-        message = AgentMessage(
-            agent,
+    ) -> DeliveryReceipt:
+        """Put an Agent's message in the target's inbox."""
+        sender = parse_agent_uuid(source)
+        request = InboundRequest(
             parse_agent_uuid(target),
+            OriginPrincipal(f"agent:{sender}"),
             operation_key,
             kind,
             content,
             payload_json,
-            OriginPrincipal(f"agent:{agent}"),
-            delivery,
+            **delivery_argument(delivery),
         )
-        return self._enqueue(message, authorize_source)
+        outgoing = _Outgoing(sender, request)
+        _ = outgoing.packet(self.writes.node.local_node, "")  # refuse an oversized body first
+        await asyncio.to_thread(self._authorize_sender, sender, authorize_source)
+        return await self._send(outgoing)
 
-    def enqueue_from_node(
-        self,
-        target: UUID,
-        operation_key: OperationKey,
-        content: str,
-        *,
-        kind: str = "chat",
-    ) -> QueuedAgentMessage:
-        """Queue a node schedule's message in the node outbox, for a local or remote Agent."""
-        message = AgentMessage(
-            NODE_OUTBOX,
+    async def send_from_node(
+        self, target: UUID, operation_key: OperationKey, content: str
+    ) -> DeliveryReceipt:
+        """Put a node schedule's message in the target's inbox."""
+        request = InboundRequest(
             parse_agent_uuid(target),
+            machine_schedule_principal(self.writes.node.local_node),
             operation_key,
-            kind,
+            InboxKind.SCHEDULE,
             content,
-            None,
-            self._principal(NODE_OUTBOX),
         )
-        return self._enqueue(message, None)
+        return await self._send(_Outgoing(None, request))
 
-    def pending(self, source: OutboxSource) -> tuple[UndeliveredTarget, ...]:
-        """What an outbox (the node's, or an agent's) has not delivered, by target."""
-        with self._source_transaction(source, write=False) as conn:
-            return pending_targets(conn)
+    def _authorize_sender(
+        self, sender: UUID, authorize_source: Callable[[Connection], None] | None
+    ) -> None:
+        with self.writes.node.commit_gate:
+            database = self._database(sender)
+            if not database.is_file():
+                raise NotCurrentHostError(f"no agent database for agent {sender}")
+            with AGENT_DB.read(database, timeout_s=self.writes.node.timeout_s) as conn:
+                if not self.writes.authority(conn, sender).writable:
+                    raise NotCurrentHostError(f"agent {sender} has no active local host")
+                if authorize_source is not None:
+                    authorize_source(conn)
 
-    def _enqueue(
-        self,
-        message: AgentMessage,
-        authorize_source: Callable[[Connection], None] | None,
-    ) -> QueuedAgentMessage:
-        _ = message.as_peer_inbound().body()
-        with self._source_transaction(message.source) as conn:
-            if authorize_source is not None:
-                authorize_source(conn)
-            queued = enqueue_message(conn, message)
-        if self.wake_outbox is not None and queued.receipt is None:
-            self.wake_outbox(queued.source)
-        return queued
-
-    def _principal(self, source: OutboxSource) -> OriginPrincipal:
-        if source is None:
-            return machine_schedule_principal(self.writes.node.local_node)
-        return OriginPrincipal(f"agent:{source}")
-
-    async def dispatch_pending(
-        self, source: OutboxSource, exchange: PeerMessageExchange, *, limit: int = 32
-    ) -> int:
-        return (await self.dispatch_batch(source, exchange, limit=limit)).settled
-
-    async def dispatch_batch(
-        self, source: OutboxSource, exchange: PeerMessageExchange, *, limit: int
-    ) -> AgentMessageBatch:
-        if type(limit) is not int or not 1 <= limit <= 256:
-            raise ValueError("agent message dispatch limit must be between 1 and 256")
+    # A target that just moved answers `not_home`: nothing was taken there, so the directory is
+    # asked once more.
+    async def _send(self, outgoing: _Outgoing) -> DeliveryReceipt:
+        target = outgoing.request.agent
+        with suppress(NotHomeError):
+            return await self._send_to(await self._target_home(target), outgoing)
         try:
-            messages = await asyncio.to_thread(
-                self._pending, None if source is None else parse_agent_uuid(source), limit
-            )
-        except NotCurrentHostError:
-            return AgentMessageBatch(0, 0)
-        settled = 0
-        for message in messages:
-            try:
-                home = await self.home_of(message.target)
-                if home is None:
-                    if await asyncio.to_thread(self.local_home, message.target) is None:
-                        settled += int(await asyncio.to_thread(self._fail_unroutable, message))
-                    continue
-                attempt = await asyncio.to_thread(self._prepare, message, home)
-                if attempt.audience == self.writes.node.local_node:
-                    reply = await asyncio.to_thread(self.receive, attempt)
-                else:
-                    reply = await exchange(attempt)
-                settled += await asyncio.to_thread(self._settle_ack, message, attempt, reply)
-            except _RETRYABLE:
-                continue
-        return AgentMessageBatch(len(messages), settled)
+            return await self._send_to(await self._target_home(target), outgoing)
+        except NotHomeError as error:
+            raise MessageNotDeliveredError(
+                f"Not delivered: agent {target} is moving between machines ({error})."
+            ) from error
 
-    def _fail_unroutable(self, message: AgentMessage) -> bool:
-        with self._source_transaction(message.source) as conn:
-            removed = (
-                conn.execute(
-                    "DELETE FROM agent_message_outbox "
-                    "WHERE operation_key = ? AND digest = ? AND inbox_id IS NULL",
-                    (message.operation_key.value, request_digest(message.request())),
-                ).rowcount
-                == 1
-            )
-        if removed:
-            _log.warning(
-                "Message delivery failed from %s to agent %s (operation %s): %s",
-                message.source or self.writes.node.local_node,
-                message.target,
-                message.operation_key.value,
-                _NOWHERE,
-            )
-        return removed
+    async def _target_home(self, target: UUID) -> AgentHome:
+        try:
+            home = await self.home_of(target)
+        except ConnectionError as error:
+            raise MessageNotDeliveredError(
+                f"Not delivered: cannot tell which machine hosts agent {target} ({error})."
+            ) from error
+        if home is None:
+            raise MessageNotDeliveredError(f"Not delivered: no machine hosts agent {target}.")
+        return home
+
+    async def _send_to(self, home: AgentHome, outgoing: _Outgoing) -> DeliveryReceipt:
+        request, local = outgoing.request, self.writes.node.local_node
+        if home.node == local:
+            return (await asyncio.to_thread(self.writes.accept, request)).receipt
+        self.writes.require_known_host(home.node)
+        attempt = outgoing.packet(local, home.node)
+        unknown = (
+            f"No receipt from machine {home.node}: the message to agent {request.agent} may have "
+            "been delivered. Sending it again with operation_key "
+            f"{request.operation_key.value!r} is safe."
+        )
+        unreachable = (
+            f"Not delivered: machine {home.node}, which hosts agent {request.agent}, "
+            "cannot be reached."
+        )
+        if self.exchange is None:
+            raise MessageNotDeliveredError(unreachable)
+        try:
+            return self._receipt(request, attempt, await self.exchange(attempt))
+        except PeerUnreachableError as error:
+            raise MessageNotDeliveredError(f"{unreachable} ({error})") from error
+        except PeerHTTPStatusError as error:
+            if error.status == NOT_HOME_STATUS:
+                raise NotHomeError(request.agent, None) from error
+            if error.status == 409:
+                raise OperationKeyConflictError(
+                    "operation key already identifies a different agent message"
+                ) from error
+            if error.status in _REFUSALS:
+                raise MessageNotDeliveredError(
+                    f"Not delivered: machine {home.node} refused the message (HTTP {error.status})."
+                ) from error
+            raise MessageNotDeliveredError(f"{unknown} ({error})") from error
+        except (ConnectionError, PeerContractError) as error:
+            raise MessageNotDeliveredError(f"{unknown} ({error})") from error
+
+    def _receipt(
+        self, request: InboundRequest, attempt: AgentMessagePacket, reply: AgentMessagePacket
+    ) -> DeliveryReceipt:
+        if (reply.action, reply.sender, reply.audience, reply.agent) != (
+            INBOX_ACK,
+            attempt.audience,
+            self.writes.node.local_node,
+            request.agent,
+        ):
+            raise PeerContractError("agent message reply is from a different target or node")
+        ack = AckBody.decode(reply.body)
+        if ack.attempt != attempt.attempt_digest or ack.digest != request_digest(request):
+            raise PeerContractError("agent message acknowledgement does not match the attempt")
+        return DeliveryReceipt(
+            request.agent, request.principal, request.operation_key, ack.digest, ack.inbox_id
+        )
 
     async def home_of(self, agent: UUID) -> AgentHome | None:
         """This node when it hosts the Agent, else the host the cluster directory reports."""
@@ -431,6 +264,8 @@ class AgentMessageDelivery:
             principal = machine_schedule_principal(packet.sender)
         else:
             raise PeerContractError("agent message peer request has an unknown action")
+        if inbound.kind not in (_NODE_KINDS if principal.is_host_schedule() else _AGENT_KINDS):
+            raise PeerContractError("agent message peer request has a kind its sender cannot use")
         request = inbound.inbound(principal)
         host = self.writes.read_route_snapshot(request.agent).host_node
         if host != self.writes.node.local_node:
@@ -447,87 +282,8 @@ class AgentMessageDelivery:
             self.writes.node.local_node, packet.sender, request.agent, INBOX_ACK, body
         )
 
-    def _pending(self, source: OutboxSource, limit: int) -> list[AgentMessage]:
-        with self._source_transaction(source, write=False) as conn:
-            if not has_pending_messages(conn):
-                return []
-        with self._source_transaction(source) as conn:
-            return pending_batch(conn, source, self._principal(source), limit=limit)
-
-    def _prepare(self, message: AgentMessage, home: AgentHome) -> AgentMessagePacket:
-        with self._source_transaction(message.source, write=False):
-            self.writes.require_known_host(home.node)
-        body = message.as_peer_inbound().body()
-        local = self.writes.node.local_node
-        if message.source is None:
-            return AgentMessagePacket(local, home.node, message.target, INBOX_ACCEPT_NODE, body)
-        return AgentMessagePacket(local, home.node, message.source, INBOX_ACCEPT, body)
-
-    def _settle_ack(
-        self, message: AgentMessage, attempt: AgentMessagePacket, reply: AgentMessagePacket
-    ) -> bool:
-        if (reply.action, reply.sender, reply.audience, reply.agent) != (
-            INBOX_ACK,
-            attempt.audience,
-            self.writes.node.local_node,
-            message.target,
-        ):
-            raise PeerContractError("agent message reply is from a different target or node")
-        ack = AckBody.decode(reply.body)
-        request = message.request()
-        if ack.attempt != attempt.attempt_digest or ack.digest != request_digest(request):
-            raise PeerContractError("agent message acknowledgement does not match the attempt")
-        receipt = DeliveryReceipt(
-            message.target,
-            request.principal,
-            request.operation_key,
-            ack.digest,
-            ack.inbox_id,
-        )
-        with self._source_transaction(message.source) as conn:
-            return settle_message(conn, message, receipt, ack_digest=reply.attempt_digest)
-
-    @contextmanager
-    def _source_transaction(
-        self, source: OutboxSource, *, write: bool = True
-    ) -> Generator[Connection]:
-        if source is None:
-            with self._host_transaction(write=write) as found:
-                yield found
-            return
-        with self.writes.node.commit_gate:
-            database = self._database(source)
-            if not database.is_file():
-                raise NotCurrentHostError(f"no agent database for agent {source}")
-            transaction = (
-                self._write(database)
-                if write
-                else AGENT_DB.read(database, timeout_s=self.writes.node.timeout_s)
-            )
-            with transaction as conn:
-                state = self.writes.authority(conn, source)
-                if not state.writable:
-                    raise NotCurrentHostError(f"agent {source} has no active local host")
-                yield conn
-
-    @contextmanager
-    def _host_transaction(self, *, write: bool) -> Generator[Connection]:
-        node = self.writes.node
-        with node.commit_gate:
-            transaction = (
-                HOST_DB.write(node.host_db, darwin=node.darwin, timeout_s=node.timeout_s)
-                if write
-                else HOST_DB.read(node.host_db, timeout_s=node.timeout_s)
-            )
-            with transaction as conn:
-                yield conn
-
     def _database(self, agent: UUID) -> Path:
         database = self.writes.node.agent_state_dir / str(parse_agent_uuid(agent)) / "agent.db"
         if database.resolve() != database:
             raise ValueError("agent database must belong to the locked daemon home")
         return database
-
-    def _write(self, database: Path) -> AbstractContextManager[Connection]:
-        node = self.writes.node
-        return AGENT_DB.write(database, darwin=node.darwin, timeout_s=node.timeout_s)

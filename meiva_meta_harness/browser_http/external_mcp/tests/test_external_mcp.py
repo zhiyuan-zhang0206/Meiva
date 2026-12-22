@@ -417,7 +417,7 @@ async def test_mcp_agent_listing_messaging_and_interrupt_tools_unit() -> None:
             },
             session_hdrs,
         )
-        assert sent_res["structuredContent"] == {"result": "accepted"}
+        assert sent_res["structuredContent"] == {"result": "delivered"}
         assert backend.peer_calls[-1] == (
             "send_message",
             {"caller": claimed_uuid, "to": 405, "content": "ping", "operation_key": "msg-1"},

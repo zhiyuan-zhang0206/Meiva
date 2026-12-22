@@ -16,6 +16,7 @@ from uuid import UUID
 from base.agents.messages.envelope import REPLY_SOURCE, validate_source
 from base.agents.messages.inbound import InboundPeer
 from base.agents.messages.reply_intent import parse_reply_visibility, resolve_agent_reply
+from base.api_contracts.conversation.inbox_kind import DELIVERABLE_INBOX_KINDS, InboxKind
 from base.api_contracts.conversation.quote import host_chat_quote
 from base.api_contracts.harness.arp.jsonl import OpeningNote
 from base.api_contracts.identity import parse_agent_uuid
@@ -60,9 +61,6 @@ from meiva_meta_harness.domain.upload_delivery.host_attachments import inbound_a
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
-HARNESS_HANDOFF_KIND = "harness_handoff"
-HARNESS_HANDOFF_DELIVERED_KIND = "harness_handoff_delivered"
-CHAT_INBOUND_KINDS = frozenset({"chat", HARNESS_HANDOFF_KIND})
 COMPACT_PROVIDER_TURN_ID = "compact"
 
 type SenderLookup = Callable[[UUID], tuple[str | None, int | None]]
@@ -90,43 +88,40 @@ class InboundTurn(Protocol):
     def inbound(self) -> HostInboundFact: ...
 
 
-def _user_source(payload_json: str | None) -> str:
-    if payload_json is None:
-        return "user"
-    payload = object_of(json.loads, payload_json)
-    if is_object_dict(payload) and "source" in payload:
-        if payload["source"] != REPLY_SOURCE:
-            raise ValueError("Invalid user reply source")
-        return REPLY_SOURCE
-    return "user"
-
-
-def inbound_source_from_origin(principal: OriginPrincipal, operation_key: str) -> str:
-    source = principal.value
-    if source == "user" or source.startswith("user:"):
-        return "user"
-    if source == "system" and operation_key.startswith("reply-visibility:"):
-        return "system:reply_visibility"
-    if source == "system" and operation_key.startswith("shell-bg-complete:"):
-        return f"shell:{operation_key.removeprefix('shell-bg-complete:')}"
+def _principal_source(principal: OriginPrincipal) -> str:
     if principal == EXTERNAL_MCP_PRINCIPAL:
         return "external_agent:mcp"
-    if source.startswith("external:"):
-        return f"agent:{source.removeprefix('external:')}"
-    if principal.is_host_schedule():
-        schedule_id = inbound_schedule_id(operation_key, owner="node")
-        return f"schedule:{schedule_id}" if schedule_id is not None else "system:schedule"
-    return source
+    if principal.value.startswith("external:"):
+        return f"agent:{principal.value.removeprefix('external:')}"
+    return principal.value
 
 
 def inbound_source(fact: HostInboundFact) -> str:
+    """The envelope source the Agent reads this message under."""
     principal = fact.receipt.principal
-    if principal.value == "user" or principal.value.startswith("user:"):
-        source = _user_source(fact.payload_json)
-    elif principal.value == "system" and fact.kind == HARNESS_HANDOFF_KIND:
-        source = "system:harness_switch"
-    else:
-        source = inbound_source_from_origin(principal, fact.receipt.operation_key.value)
+    key = fact.receipt.operation_key.value
+    match fact.kind:
+        case InboxKind.USER:
+            source = "user"
+        case InboxKind.QUESTION_ANSWER:
+            source = REPLY_SOURCE
+        case InboxKind.PEER:
+            source = _principal_source(principal)
+        case InboxKind.SCHEDULE if principal.is_host_schedule():
+            ident = inbound_schedule_id(key, owner="node")
+            source = f"schedule:{ident}" if ident is not None else "system:schedule"
+        case InboxKind.SCHEDULE:
+            source = principal.value
+        case InboxKind.BACKGROUND_TASK:
+            source = f"shell:{key.removeprefix('shell-bg-complete:')}"
+        case InboxKind.REPLY_VISIBILITY:
+            source = "system:reply_visibility"
+        case InboxKind.SYSTEM_NOTICE:
+            source = "system"
+        case InboxKind.HARNESS_HANDOFF:
+            source = "system:harness_switch"
+        case InboxKind.RETIRED:
+            raise ValueError("A retired message type is never delivered")
     validate_source(source)
     return source
 
@@ -251,10 +246,9 @@ def validate_client_input(request: InboundRequest) -> None:
         {} if request.payload_json is None else object_of(json.loads, request.payload_json)
     )
     if (
-        request.kind not in {"chat", "message"}
+        request.kind not in DELIVERABLE_INBOX_KINDS
         or not is_object_dict(payload)
-        or payload.keys() - {"quote", "source", "attachments"}
-        or ("source" in payload and payload["source"] != REPLY_SOURCE)
+        or payload.keys() - {"quote", "attachments"}
     ):
         raise ValueError("An attached Antigravity session accepts text chat only")
     attachments = inbound_attachments(request.payload_json)

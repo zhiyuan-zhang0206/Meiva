@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from contextlib import AbstractContextManager, suppress
 from datetime import datetime
 from sqlite3 import Connection
@@ -9,7 +9,7 @@ from uuid import UUID
 
 from base.api_contracts.host.self_capability import canonical_agent_uuid
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
-from meiva_meta_harness.browser_http.external_mcp import EventHub, SubscriptionTarget, WebhookEvent
+from meiva_meta_harness.browser_http.external_mcp import EventHub, SubscriptionTarget
 
 from ...host_db import mcp_subscriptions
 from ...host_db.agent_numbers import AgentNumbers
@@ -105,37 +105,6 @@ class HostScheduleSubscriptionMixin:
             with self.open_db() as conn:
                 mcp_subscriptions.record_agent_contact(
                     conn, canonical_agent_uuid(agent_uuid), self.now_iso()
-                )
-
-        await asyncio.to_thread(run)
-
-    async def record_cloud_pull(
-        self, client_id: str, agent: UUID, inbox_ids: Sequence[int]
-    ) -> None:
-        def run() -> None:
-            with self.open_db() as conn:
-                mcp_subscriptions.record_inbox_observations(
-                    conn, client_id, str(agent), inbox_ids, pulled_at=self.now_iso()
-                )
-
-        await asyncio.to_thread(run)
-
-    async def record_notification_delivery(
-        self, event: WebhookEvent, target: SubscriptionTarget
-    ) -> None:
-        client_id = target.client_id
-        inbox_id = event.payload.get("inbox_id")
-        if client_id is None or not isinstance(inbox_id, int):
-            return
-
-        def run() -> None:
-            with self.open_db() as conn:
-                mcp_subscriptions.record_inbox_observations(
-                    conn,
-                    client_id,
-                    event.agent_uuid,
-                    (inbox_id,),
-                    webhook_delivered_at=self.now_iso(),
                 )
 
         await asyncio.to_thread(run)

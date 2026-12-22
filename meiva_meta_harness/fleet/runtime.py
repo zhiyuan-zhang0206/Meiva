@@ -13,7 +13,6 @@ import httpx
 from base.native_process.loaded_commit import LoadedCommit
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import (
     AgentMessageDelivery,
-    OutboxSource,
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
@@ -71,7 +70,6 @@ async def start_peer_worker(
     writes: HostLocalWrites,
     home: Path,
     *,
-    wake_outbox: Callable[[OutboxSource], None],
     timeout_s: float = 5.0,
     clock: Callable[[], datetime] | None = None,
 ) -> PeerWorker | None:
@@ -89,7 +87,7 @@ async def start_peer_worker(
         bearer_token=bearer_token,
     )
     directory = PeerDirectory(exchange, writes.node.local_node, writes.node.known_hosts)
-    delivery = AgentMessageDelivery(writes, wake_outbox, directory)
+    delivery = AgentMessageDelivery(writes, directory, exchange)
     status = None
     if clock is not None:
         rank = probe_rank(

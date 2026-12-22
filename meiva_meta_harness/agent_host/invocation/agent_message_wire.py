@@ -8,6 +8,7 @@ from uuid import UUID
 from pydantic import UUID7, BaseModel, ConfigDict, Field, ValidationError
 
 from base.api_contracts.conversation.inbox_delivery import StrictInboxDelivery, delivery_argument
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.identity import parse_agent_uuid
 from base.api_contracts.runtime_event import MAX_SEQ
 from meiva_meta_harness.domain.inbox.host_write import (
@@ -36,7 +37,7 @@ class PeerInbound(BaseModel):
 
     agent: str
     operation_key: str
-    kind: str
+    kind: InboxKind
     content: str
     payload_json: str | None = None
     delivery: StrictInboxDelivery | None = None

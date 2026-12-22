@@ -5,6 +5,7 @@ from __future__ import annotations
 from sqlite3 import Connection
 from uuid import UUID
 
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.lm.system_note import wrap_system_note
 from meiva_meta_harness.domain.inbox import sqlite_store
 from meiva_meta_harness.domain.inbox.host_write import (
@@ -84,7 +85,7 @@ def stage_stop_note(
         agent=agent,
         principal=RESTART_NOTE_PRINCIPAL,
         operation_key=OperationKey(operation),
-        kind="chat",
+        kind=InboxKind.SYSTEM_NOTICE,
         content=stop_note_text(
             interrupted=None if interrupted is None else interrupted.receipt.inbox_id,
             resuming=notes > 0,

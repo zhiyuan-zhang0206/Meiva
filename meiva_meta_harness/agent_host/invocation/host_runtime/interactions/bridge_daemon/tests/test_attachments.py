@@ -16,6 +16,7 @@ import pytest
 from fastapi import FastAPI
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline_v4 import TimelineItemKind
 from base.api_contracts.external_bridge.wire import (
     BRIDGE_ACK,
@@ -141,7 +142,7 @@ def _accept(
             AGENT,
             OriginPrincipal("user"),
             OperationKey(key),
-            "chat",
+            InboxKind.USER,
             content,
             payload,
             delivery=InboxDelivery.STEER,
@@ -303,7 +304,7 @@ async def test_bridge_home_claims_workspace_less_attachments_and_streams_chunks(
         assert second.inbox_id == sent_two.result.receipt.inbox_id
         assert [a.id for a in second.attachments] == [other_file_id]
 
-        ack = first.model_dump(exclude={"delivery_mode", "attachments"}, mode="json")
+        ack = first.model_dump(exclude={"content", "delivery_mode", "attachments"}, mode="json")
         ack["receipt"] = {"provider": "antigravity", "native_key": "att-1"}
         assert (await _post(client, BRIDGE_ACK, ack)).json() == {"already_acked": False}
 

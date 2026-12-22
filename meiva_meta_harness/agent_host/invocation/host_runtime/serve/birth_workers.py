@@ -8,19 +8,12 @@ from base.api_contracts.agent_contract import Harness
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers import (
     QueueWake,
-    run_outbox,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     WorkerIdentity,
     worker_identity,
 )
 
-from ...agent_message_delivery import (
-    NODE_OUTBOX,
-    AgentMessageDelivery,
-    OutboxSource,
-    PeerMessageExchange,
-)
 from ..birth import ManagedBirthService, ManagedBirthState, fresh_agent
 from ..config import AgentConfig
 from ..host_db.agent_numbers import AgentNumbers
@@ -40,9 +33,6 @@ class BirthWorkers:
     stop: asyncio.Event
     active: set[UUID]
     inbox: QueueWake
-    outbox: QueueWake
-    delivery: AgentMessageDelivery | None
-    exchange: PeerMessageExchange
     harness: RuntimeHarnesses
     delivery_service: DeliveryService
     roster: dict[UUID, Harness]
@@ -51,36 +41,13 @@ class BirthWorkers:
     bridged: set[UUID]
 
     def start_active(self, attached: frozenset[UUID]) -> None:
-        for agent in self.active:
-            if agent not in attached:
-                self.start_managed(agent)
-            self.start_sender(agent)
-        self.start_node_outbox()
+        for agent in self.active - attached:
+            self.start_managed(agent)
 
     def start_managed(self, agent: UUID) -> None:
         _ = self.tasks.create_task(
             self.delivery_service.run_inbox(agent, self.inbox.register(agent), self.stop)
         )
-
-    def start_sender(self, agent: UUID) -> None:
-        self._start_outbox(agent)
-
-    # The node's own outbox (`host.db`) carries what its node schedules send.
-    def start_node_outbox(self) -> None:
-        self._start_outbox(NODE_OUTBOX)
-
-    def _start_outbox(self, source: OutboxSource) -> None:
-        if self.delivery is not None:
-            _ = self.tasks.create_task(
-                run_outbox(
-                    self.delivery,
-                    self.exchange,
-                    source,
-                    self.outbox.register(source),
-                    self.stop,
-                    poll_s=self.process.config.poll_s,
-                )
-            )
 
     async def register(self, entry: AgentConfig) -> None:
         if entry.agent in self.active:
@@ -106,7 +73,6 @@ class BirthWorkers:
             self.bridged.add(entry.agent)
         else:
             self.start_managed(entry.agent)
-        self.start_sender(entry.agent)
 
 
 async def start_birth_service(

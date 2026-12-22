@@ -17,6 +17,7 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.harness.values import AttachedRunStatus
 from base.clock.tests.fakes import system_clock
 from base.daemon.http_transport import start_daemon_http
@@ -446,14 +447,20 @@ async def test_cross_machine_spawn_bidirectional_messaging(tmp_path: Path) -> No
             AGENT, _CHILD_ONE, ReadAgentLastMessage(target=alias), require_claim
         ) == AgentLastMessageRead(text="reply:Initial task")
         assert mini.calls.exchange is not None and air.calls.exchange is not None
-        _ = mini.delivery.enqueue(
-            AGENT, _CHILD_ONE, OperationKey("parent-to-child-1"), "Ping from mini", kind="chat"
+        _ = await mini.delivery.send(
+            AGENT,
+            _CHILD_ONE,
+            OperationKey("parent-to-child-1"),
+            "Ping from mini",
+            kind=InboxKind.PEER,
         )
-        assert await mini.delivery.dispatch_pending(AGENT, mini.calls.exchange) == 1
-        _ = air.delivery.enqueue(
-            _CHILD_ONE, AGENT, OperationKey("child-to-parent-1"), "Report from air", kind="chat"
+        _ = await air.delivery.send(
+            _CHILD_ONE,
+            AGENT,
+            OperationKey("child-to-parent-1"),
+            "Report from air",
+            kind=InboxKind.PEER,
         )
-        assert await air.delivery.dispatch_pending(_CHILD_ONE, air.calls.exchange) == 1
         with mini.writes.local_turn_transaction(AGENT, write=False) as (conn, _state):
             parent_facts = read_inbound_facts(conn, AGENT, after_id=0, limit=10)
         assert [f.content for f in parent_facts] == ["Report from air"]

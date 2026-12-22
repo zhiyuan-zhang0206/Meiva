@@ -381,7 +381,7 @@ async def test_run_background_delivers_completion_inbox_and_wakes(short_tmp: Pat
         assert len(messages) == 1, log_path.read_text()
         principal, kind, content = messages[0]
         assert principal == "system"
-        assert kind == "chat"
+        assert kind == "background_task"
         assert "build-job" in content
         assert "exit code 0" in content
         assert "LINE_TWO" in content

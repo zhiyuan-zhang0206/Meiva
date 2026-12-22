@@ -60,7 +60,7 @@ from meiva.support.host_sdk import (
     InterruptAgent,
     ReadAgentLastMessage,
     ReadAgentStatus,
-    SendAccepted,
+    SendDelivered,
     SendToAgent,
     SpawnAgent,
 )
@@ -246,7 +246,9 @@ _READ_SDK_KEYS = frozenset(
         "self_timeline",
     }
 )
-_SLOW_SDK_KEYS = frozenset({"interrupt_agent", "spawn_agent", "manage_schedule"})
+_SLOW_SDK_KEYS = frozenset(
+    {"interrupt_agent", "spawn_agent", "manage_schedule", "send_message", "schedule_send"}
+)
 
 
 def _expected_sdk_limits(key: str) -> tuple[float, int]:
@@ -341,7 +343,7 @@ def test_mcp_shared_contracts_and_create_caller_schema(tmp_path: Path) -> None:
         ("get_status", AgentStatusRow),
         ("get_last_message", AgentMessageRow),
         ("list_machines", HostListResult),
-        ("send_message", SendAccepted),
+        ("send_message", SendDelivered),
         ("spawn_agent", SpawnAgentResult),
         ("interrupt_agent", InterruptAgentResult),
         ("set_label", SetLabelResult),

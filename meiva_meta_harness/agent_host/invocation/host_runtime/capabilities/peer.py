@@ -22,6 +22,7 @@ from uuid import UUID
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_liveness import AgentLivenessState
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.harness.values import (
     AgentRunStatus,
     AttachedRunStatus,
@@ -125,14 +126,14 @@ class PeerBirths(Protocol):
 
 
 class PeerDelivery(Protocol):
-    def enqueue(
+    async def send(
         self,
         source: UUID,
         target: UUID,
         operation_key: OperationKey,
         content: str,
         *,
-        kind: str = "message",
+        kind: InboxKind,
         payload_json: str | None = None,
         delivery: InboxDelivery | None = None,
         authorize_source: Callable[[Connection], None] | None = None,
@@ -388,7 +389,7 @@ async def interrupt_external_agent(
             cluster_uuid,
             EXTERNAL_MCP_PRINCIPAL,
             OperationKey(f"ext-interrupt:{digest}"),
-            "chat",
+            InboxKind.PEER,
             reason,
         )
         interrupted, inbox_id = turns.interrupt_with_reason(

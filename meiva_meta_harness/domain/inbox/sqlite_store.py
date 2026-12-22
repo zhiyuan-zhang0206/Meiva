@@ -6,6 +6,7 @@ from sqlite3 import Connection
 from uuid import UUID
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
 from meiva_meta_harness.domain.inbox.host_write import (
@@ -25,34 +26,17 @@ from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 def read_receipt(
     conn: Connection, agent: UUID, principal: OriginPrincipal, operation_key: OperationKey
 ) -> DeliveryReceipt | None:
-    operation_id = inbox_operation_id(agent, principal, operation_key)
     query = conn.execute(
-        """
-        WITH inbox_ids(id) AS (
-            SELECT inbox_id FROM host_inbox_receipts WHERE principal = ? AND operation_key = ?
-            UNION
-            SELECT id FROM host_inbox WHERE inbox_operation_id = ?
-        )
-        SELECT inbox_ids.id, receipts.principal, receipts.operation_key,
-               receipts.digest, receipts.inbox_operation_id,
-               inbox.principal, inbox.inbox_operation_id,
-               inbox.kind, inbox.content, inbox.payload_json, inbox.delivery
-        FROM inbox_ids
-        LEFT JOIN host_inbox AS inbox ON inbox.id = inbox_ids.id
-        LEFT JOIN host_inbox_receipts AS receipts ON receipts.inbox_id = inbox_ids.id
-        """,
-        (principal.value, operation_key.value, operation_id),
+        "SELECT id, digest FROM host_inbox WHERE principal = ? AND operation_key = ?",
+        (principal.value, operation_key.value),
     )
-    match object_sequence(query.fetchall()):
-        case []:
+    match object_of(query.fetchone):
+        case None:
             return None
-        case [row]:
-            receipt = _inbound_fact(agent, row).receipt
-            if receipt.inbox_operation_id != operation_id:
-                raise ValueError("committed inbox fact belongs to a different operation")
-            return receipt
+        case (int() as inbox_id, str() as digest):
+            return DeliveryReceipt(agent, principal, operation_key, digest, inbox_id)
         case _:
-            raise ValueError("inbox operation has conflicting committed rows")
+            raise ValueError("malformed committed inbox row")
 
 
 def read_inbound_replay(conn: Connection, request: InboundRequest) -> DeliveryResult | None:
@@ -69,54 +53,27 @@ def insert_inbound(conn: Connection, request: InboundRequest, *, digest: str) ->
     query = conn.execute(
         """
         INSERT INTO host_inbox
-            (inbox_operation_id, principal, kind, content, payload_json, delivery)
-        VALUES (?, ?, ?, ?, ?, ?)
-        RETURNING id
+            (inbox_operation_id, principal, operation_key, digest, kind, content, payload_json,
+             delivery, received_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'))
+        RETURNING id, received_at
         """,
         (
             operation_id,
             request.principal.value,
-            request.kind,
+            request.operation_key.value,
+            digest,
+            request.kind.value,
             request.content,
             request.payload_json,
             request.delivery.value,
         ),
     )
     match object_of(query.fetchone):
-        case (int() as inbox_id,):
+        case (int() as inbox_id, str() as received_at):
             pass
         case _:
-            raise RuntimeError("host inbox insert did not return an id")
-    receipt = DeliveryReceipt(
-        request.agent, request.principal, request.operation_key, digest, inbox_id
-    )
-    _ = conn.execute(
-        """
-        INSERT INTO host_inbox_receipts
-            (principal, operation_key, digest, inbox_id, inbox_operation_id)
-        VALUES (?, ?, ?, ?, ?)
-        """,
-        (
-            request.principal.value,
-            request.operation_key.value,
-            digest,
-            inbox_id,
-            operation_id,
-        ),
-    )
-    received_row = object_of(
-        conn.execute(
-            "INSERT INTO host_inbox_received (inbox_id, received_at) "
-            "VALUES (?, strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')) "
-            "RETURNING received_at",
-            (inbox_id,),
-        ).fetchone
-    )
-    match received_row:
-        case (str() as received_at,):
-            pass
-        case _:
-            raise RuntimeError("host inbox received insert did not return a timestamp")
+            raise RuntimeError("host inbox insert did not return its row")
     _ = TimelineStoreV4().append_item(
         conn,
         inbox_item_write(
@@ -130,13 +87,15 @@ def insert_inbound(conn: Connection, request: InboundRequest, *, digest: str) ->
             received_at=received_at,
         ),
     )
-    return receipt
+    return DeliveryReceipt(
+        request.agent, request.principal, request.operation_key, digest, inbox_id
+    )
 
 
 def read_inbound_received_times(conn: Connection, inbox_ids: tuple[int, ...]) -> dict[int, str]:
     rows = conn.execute(
-        "SELECT inbox_id, received_at FROM host_inbox_received "
-        "WHERE inbox_id IN (SELECT value FROM json_each(?))",
+        "SELECT id, received_at FROM host_inbox "
+        "WHERE received_at IS NOT NULL AND id IN (SELECT value FROM json_each(?))",
         (json.dumps(inbox_ids),),
     )
     times: dict[int, str] = {}
@@ -152,7 +111,7 @@ def read_inbound_received_times(conn: Connection, inbox_ids: tuple[int, ...]) ->
 @dataclass(frozen=True, slots=True)
 class HostInboundFact:
     receipt: DeliveryReceipt
-    kind: str
+    kind: InboxKind
     content: str
     payload_json: str | None
     delivery: InboxDelivery
@@ -166,7 +125,6 @@ def read_inbound_facts(
     limit: int,
     before_id: int | None = None,
     descending: bool = False,
-    exclude_kind: str | None = None,
 ) -> list[HostInboundFact]:
     if (
         type(after_id) is not int
@@ -187,7 +145,6 @@ def read_inbound_facts(
         through_id=MAX_SEQ if before_id is None else before_id - 1,
         limit=limit,
         descending=descending,
-        exclude_kind=exclude_kind,
     )
 
 
@@ -199,30 +156,8 @@ def read_inbound_fact(conn: Connection, agent: UUID, inbox_id: int) -> HostInbou
 
 
 _INBOX_FACT_QUERY = """
-WITH input_ids(id) AS (
-    SELECT id FROM host_inbox
-    WHERE id > ? AND id <= ? AND (? IS NULL OR kind <> ?) ORDER BY id {order} LIMIT ?
-), receipt_ids(id) AS (
-    SELECT inbox_id FROM host_inbox_receipts
-    WHERE inbox_id > ? AND inbox_id <= ?
-      AND (? IS NULL OR NOT EXISTS (
-          SELECT 1 FROM host_inbox WHERE id = inbox_id AND kind = ?
-      ))
-    ORDER BY inbox_id {order} LIMIT ?
-), inbox_ids(id) AS (
-    SELECT id FROM input_ids
-    UNION
-    SELECT id FROM receipt_ids
-    ORDER BY id {order} LIMIT ?
-)
-SELECT inbox_ids.id, receipts.principal, receipts.operation_key,
-       receipts.digest, receipts.inbox_operation_id,
-       inbox.principal, inbox.inbox_operation_id,
-       inbox.kind, inbox.content, inbox.payload_json, inbox.delivery
-FROM inbox_ids
-LEFT JOIN host_inbox AS inbox ON inbox.id = inbox_ids.id
-LEFT JOIN host_inbox_receipts AS receipts ON receipts.inbox_id = inbox_ids.id
-ORDER BY inbox_ids.id {order}
+SELECT id, principal, operation_key, digest, kind, content, payload_json, delivery
+FROM host_inbox WHERE id > ? AND id <= ? ORDER BY id {order} LIMIT ?
 """
 _INBOX_FACT_ASC, _INBOX_FACT_DESC = (
     _INBOX_FACT_QUERY.format(order=order) for order in ("ASC", "DESC")
@@ -237,13 +172,11 @@ def _read_inbound_facts(
     through_id: int,
     limit: int,
     descending: bool = False,
-    exclude_kind: str | None = None,
 ) -> list[HostInboundFact]:
     if not conn.in_transaction:
         raise RuntimeError("inbox facts must share the owner snapshot transaction")
-    cursor = (after_id, through_id, exclude_kind, exclude_kind, limit)
     query = _INBOX_FACT_DESC if descending else _INBOX_FACT_ASC
-    rows = conn.execute(query, (*cursor, *cursor, limit))
+    rows = conn.execute(query, (after_id, through_id, limit))
     return [_inbound_fact(agent, row) for row in object_sequence(rows.fetchall())]
 
 
@@ -254,9 +187,6 @@ def _inbound_fact(agent: UUID, row: object) -> HostInboundFact:
             str() as principal,
             str() as key,
             str() as digest,
-            str() as operation_id,
-            str() as inbox_principal,
-            str() as inbox_identity,
             str() as kind,
             str() as content,
             (str() | None) as payload,
@@ -269,22 +199,8 @@ def _inbound_fact(agent: UUID, row: object) -> HostInboundFact:
                 digest,
                 inbox_id,
             )
-            if receipt.inbox_operation_id != operation_id or operation_id != inbox_identity:
-                raise ValueError("stored inbox operation identity does not match its receipt")
-            if inbox_principal != principal:
-                raise ValueError("stored inbox principal does not match its receipt")
-            choice = InboxDelivery(delivery)
-            request = InboundRequest(
-                agent,
-                receipt.principal,
-                receipt.operation_key,
-                kind,
-                content,
-                payload,
-                choice,
+            return HostInboundFact(
+                receipt, InboxKind(kind), content, payload, InboxDelivery(delivery)
             )
-            if request_digest(request) != digest:
-                raise ValueError("stored inbox request digest does not match its receipt")
-            return HostInboundFact(receipt, kind, content, payload, choice)
         case _:
-            raise ValueError("incomplete or malformed committed inbox and receipt pair")
+            raise ValueError("malformed committed inbox row")

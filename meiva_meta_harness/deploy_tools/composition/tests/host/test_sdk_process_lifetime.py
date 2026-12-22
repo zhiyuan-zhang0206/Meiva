@@ -17,6 +17,7 @@ from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.ask import parse_ask_items
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
 from base.api_contracts.conversation.user_delivery import parse_set_steps
 from base.api_contracts.harness.values import AttachedRunStatus
@@ -128,10 +129,10 @@ async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> Attac
 
 class _Wake:
     def wake(self, agent: UUID) -> None:
-        assert agent == AGENT
+        assert agent in (AGENT, OTHER_AGENT)
 
 
-def _host(home: Path, *, timeout_s: float = 0) -> HostLocalWrites:
+def _host(home: Path, *, timeout_s: float = 0, peer: bool = False) -> HostLocalWrites:
     (home / str(AGENT)).mkdir()
     (home / "run").mkdir()
     node = HostLocalNode(
@@ -144,15 +145,18 @@ def _host(home: Path, *, timeout_s: float = 0) -> HostLocalWrites:
         timeout_s,
         Lock(),
     )
-    writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, _Wake())
-    writes.activate(AGENT)
-    record_local(writes.node.host_db, writes.node.local_node, AGENT)
+    hosted = (AGENT, OTHER_AGENT) if peer else (AGENT,)
+    writes = HostLocalWrites(node, lambda _origin, agent: agent in hosted, _Wake())
+    for agent in hosted:
+        (home / str(agent)).mkdir(exist_ok=True)
+        writes.activate(agent)
+        record_local(writes.node.host_db, writes.node.local_node, agent)
     _ = writes.accept(
         InboundRequest(
             AGENT,
             OriginPrincipal("user:fixture"),
             OperationKey("node-send-v2:00000000-0000-4000-9000-00000000f01a"),
-            "chat",
+            InboxKind.USER,
             "request",
         )
     )
@@ -272,7 +276,7 @@ def _register_process(
 
 async def test_sdk_follows_the_provider_process_after_its_turn_settled(tmp_path: Path) -> None:
     home = tmp_path.resolve()
-    writes = _host(home)
+    writes = _host(home, peer=True)
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         delivery = AgentMessageDelivery(writes)
@@ -311,7 +315,7 @@ async def test_sdk_follows_the_provider_process_after_its_turn_settled(tmp_path:
         # The provider's background process keeps the SDK registration past the turn.
         assert await _request(cli, b"identity") == str(AGENT)
         assert await _request(cli, b"set_steps") == "1"
-        assert await _request(cli, b"send") == "accepted"
+        assert await _request(cli, b"send") == "delivered"
         assert (await _request(outsider, b"identity")).endswith("unauthorized")
 
         registration.close()
@@ -757,7 +761,13 @@ def _verify_successor_handoff(
 ) -> None:
     assert transition is not None and transition.inbox_id is not None
     new_input = writes.accept(
-        InboundRequest(AGENT, OriginPrincipal("system"), OperationKey("next"), "chat", "Next input")
+        InboundRequest(
+            AGENT,
+            OriginPrincipal("system"),
+            OperationKey("next"),
+            InboxKind.SYSTEM_NOTICE,
+            "Next input",
+        )
     ).receipt
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         handoff = read_inbound_fact(conn, AGENT, transition.inbox_id)

@@ -18,6 +18,7 @@ import pytest
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.compose import note
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.harness.arp.commands import SteerCommand
 from base.api_contracts.harness.arp.events import (
     ArpEvent,
@@ -196,7 +197,7 @@ def _chat(writes: HostLocalWrites, text: str, delivery: object | None = None) ->
             AGENT,
             OriginPrincipal("user:fixture"),
             OperationKey(f"node-send-v2:{text}"),
-            "chat",
+            InboxKind.USER,
             text,
             delivery=InboxDelivery.STEER if delivery is None else delivery,  # pyright: ignore[reportArgumentType]
         )

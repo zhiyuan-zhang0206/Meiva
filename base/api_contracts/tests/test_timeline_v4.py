@@ -82,27 +82,22 @@ def test_two_layer_note_registry_layers() -> None:
         "peer_message",
         "question_answer",
         "platform_notice",
+        "background_task",
+        "scheduled_wake",
     }
     assert lookup_note_descriptor("peer_message").layer == "meta_harness"
     assert lookup_note_descriptor("question_answer").icon == "message-circle-check"
     assert lookup_note_descriptor("platform_notice").icon == "info"
     meiva_notes = {d.note_type for d in HARNESS_NOTE_DESCRIPTORS if d.harness is Harness.MEIVA}
-    assert meiva_notes == {"attach", "compact_summary", "compact_request", "background_task"}
+    assert meiva_notes == {"attach", "compact_summary", "compact_request"}
     assert lookup_note_descriptor("attach", Harness.MEIVA).icon == "paperclip"
-    assert (
-        lookup_note_descriptor("background_task", Harness.CLAUDE_CODE).harness
-        is Harness.CLAUDE_CODE
-    )
+    # Every harness renders the core note the same way.
+    assert lookup_note_descriptor("background_task", Harness.CLAUDE_CODE).layer == "meta_harness"
 
 
 def test_antigravity_note_registry_entries() -> None:
     agy_notes = {d.note_type for d in HARNESS_NOTE_DESCRIPTORS if d.harness is Harness.ANTIGRAVITY}
-    assert agy_notes == {
-        "compact_summary",
-        "background_task",
-        "subagent_message",
-        "scheduled_wake",
-    }
+    assert agy_notes == {"compact_summary", "subagent_message"}
     assert lookup_note_descriptor("subagent_message", Harness.ANTIGRAVITY).icon == "messages-square"
     assert lookup_note_descriptor("scheduled_wake", Harness.ANTIGRAVITY).icon == "clock"
 

@@ -182,13 +182,13 @@ def send_message(
 ) -> None:
     """Send a message to a peer and wake it if idle.
 
-    A Node turn uses a UUID or a verified Agent number. The message is accepted
-    by the machine's durable outbox before returning, which is before it reaches
-    the peer's inbox and before the peer reads it. Pass the same
-    operation_key when retrying the same send across calls; when omitted, the
-    runtime supplies one.
-    A registered Node schedule uses an approved Agent number and returns
-    after its local inbox commits the message.
+    A Node turn uses a UUID or a verified Agent number. The call returns once
+    the message is in the peer's inbox, which is before the peer reads it. It
+    raises, with the reason, when the peer does not exist or its machine cannot
+    be reached; nothing is sent later. When the error says the message may have
+    been delivered, send it again with the same operation_key, which is safe.
+    When omitted, the runtime supplies a key. A registered Node schedule uses an
+    approved Agent number.
     Every message is appended to the peer's pending queue in arrival order.
     `delivery` is "steer" (the default) to also ask a running turn to flush
     all pending messages together at its next tool-call boundary, or "queue"

@@ -206,7 +206,6 @@ class EventHub:
     retry_base_s: float = 0.5
     on_gone: Callable[[str], Awaitable[object] | object] | None = None
     mint_secret: Callable[[], str] | None = None
-    on_delivered: Callable[[WebhookEvent, SubscriptionTarget], Awaitable[None]] | None = None
     _streams: dict[str, set[asyncio.Queue[None]]] = field(default_factory=dict)
     _pending_webhooks: asyncio.Queue[tuple[WebhookEvent, tuple[SubscriptionTarget, ...]]] = field(
         default_factory=asyncio.Queue
@@ -552,8 +551,6 @@ class EventHub:
                 body=body,
                 active_prev=active_prev,
             )
-            if outcome == "ok" and self.on_delivered is not None:
-                await self.on_delivered(event, target)
             if outcome != "retry":
                 return
             if attempt < 2:

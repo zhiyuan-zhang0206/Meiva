@@ -9,6 +9,7 @@ import pytest
 from fastapi import HTTPException
 from starlette.requests import Request
 
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.quote import HostChatQuote
 from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemKind,
@@ -65,7 +66,9 @@ def test_parse_after_rev_prefers_last_event_id_and_fails_closed() -> None:
 async def test_single_table_page_and_quote_admission(tmp_path: Path) -> None:
     writes = fixture_host(tmp_path.resolve())
     _ = writes.accept(
-        InboundRequest(AGENT, OriginPrincipal("user"), OperationKey("op-1"), "chat", "hello")
+        InboundRequest(
+            AGENT, OriginPrincipal("user"), OperationKey("op-1"), InboxKind.USER, "hello"
+        )
     )
     now = datetime(2026, 12, 21, tzinfo=UTC)
     store = TimelineStoreV4()

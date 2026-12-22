@@ -1,4 +1,4 @@
-exports = ["ask.py", "context_breakdown.py", "inbox_delivery.py", "live_chat.py", "live_cursor.py", "open_question.py", "quote.py", "timeline_note_registry.py", "timeline_v4.py", "user_delivery.py"]
+exports = ["ask.py", "context_breakdown.py", "inbox_delivery.py", "inbox_kind.py", "live_chat.py", "live_cursor.py", "open_question.py", "quote.py", "timeline_note_registry.py", "timeline_v4.py", "user_delivery.py"]
 
 [uses]
 "timeline_v4.py" = ["inbox_delivery.py", "quote.py", "timeline_note_registry.py"]
@@ -7,6 +7,7 @@ exports = ["ask.py", "context_breakdown.py", "inbox_delivery.py", "live_chat.py"
 "ask.py" = "strict"
 "context_breakdown.py" = "strict"
 "inbox_delivery.py" = "strict"
+"inbox_kind.py" = "strict"
 "live_chat.py" = "strict"
 "live_cursor.py" = "strict"
 "open_question.py" = "strict"

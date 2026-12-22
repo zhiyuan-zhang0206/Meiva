@@ -1,7 +1,8 @@
 """Two-layer declarative registry for `system_note` types and rendering icons.
 
 Layer 1 belongs to Meta Harness core (cross-harness notes such as peer agent messages,
-structured question answers, and platform notices). Layer 2 holds declarative descriptors
+structured question answers, platform notices,
+background task results and scheduled wakes). Layer 2 holds declarative descriptors
 registered by individual harnesses (`Harness.MEIVA` for the `meiva_harness/` package,
 `Harness.CLAUDE_CODE`, `Harness.CODEX`, and `Harness.ANTIGRAVITY`) so clients can render
 each note with its own label and icon without hardcoding harness internals in core.
@@ -86,6 +87,20 @@ CORE_NOTE_DESCRIPTORS: Final[tuple[HarnessNoteDescriptor, ...]] = (
         label="Platform notice",
         icon="info",
     ),
+    HarnessNoteDescriptor(
+        layer="meta_harness",
+        harness=None,
+        note_type="background_task",
+        label="Background task",
+        icon="cog",
+    ),
+    HarnessNoteDescriptor(
+        layer="meta_harness",
+        harness=None,
+        note_type="scheduled_wake",
+        label="Scheduled wake",
+        icon="clock",
+    ),
 )
 
 HARNESS_NOTE_DESCRIPTORS: Final[tuple[HarnessNoteDescriptor, ...]] = (
@@ -113,20 +128,6 @@ HARNESS_NOTE_DESCRIPTORS: Final[tuple[HarnessNoteDescriptor, ...]] = (
     ),
     HarnessNoteDescriptor(
         layer="harness",
-        harness=Harness.MEIVA,
-        note_type="background_task",
-        label="Background task",
-        icon="cog",
-    ),
-    HarnessNoteDescriptor(
-        layer="harness",
-        harness=Harness.CLAUDE_CODE,
-        note_type="background_task",
-        label="Background task",
-        icon="cog",
-    ),
-    HarnessNoteDescriptor(
-        layer="harness",
         harness=Harness.CLAUDE_CODE,
         note_type="compact_summary",
         label="Context summary",
@@ -149,23 +150,9 @@ HARNESS_NOTE_DESCRIPTORS: Final[tuple[HarnessNoteDescriptor, ...]] = (
     HarnessNoteDescriptor(
         layer="harness",
         harness=Harness.ANTIGRAVITY,
-        note_type="background_task",
-        label="Background task",
-        icon="cog",
-    ),
-    HarnessNoteDescriptor(
-        layer="harness",
-        harness=Harness.ANTIGRAVITY,
         note_type="subagent_message",
         label="Sub-agent message",
         icon="messages-square",
-    ),
-    HarnessNoteDescriptor(
-        layer="harness",
-        harness=Harness.ANTIGRAVITY,
-        note_type="scheduled_wake",
-        label="Scheduled wake",
-        icon="clock",
     ),
 )
 

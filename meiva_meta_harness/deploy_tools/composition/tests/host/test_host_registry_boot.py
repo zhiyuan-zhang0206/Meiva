@@ -1,10 +1,7 @@
-import asyncio
 import json
-import os
 import sqlite3
-import sys
-from collections.abc import AsyncGenerator, Callable
-from contextlib import asynccontextmanager, closing
+from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 from uuid import UUID
 
@@ -25,8 +22,6 @@ from base.api_contracts.harness.values import AttachedRunStatus
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
-    HostConfig,
-    NodeConfig,
     read_config,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import host_db_connection
@@ -48,19 +43,17 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import
     birth_writer,
     fixture_registry,
 )
+from meiva_meta_harness.deploy_tools.composition.tests.host.boot_fixture import (
+    TOKEN,
+    booted_host,
+    write_bootstrap,
+)
 from meiva_meta_harness.deploy_tools.composition.tests.host.registry_fixture import seeded_home
 from meiva_meta_harness.host.host_bootstrap import local_mcp_token_file, meiva_token_file
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
-_TOKEN = "fixture-only-local-token-bbbbbbbbbbbbbbbb"  # noqa: S105
-_HOST = "meiva_meta_harness.deploy_tools.composition.host_runtime"
 _ROSTER = TypeAdapter(dict[str, list[dict[str, JsonValue]]])
 _MCP = TypeAdapter(dict[str, object])
-
-
-def _write_bootstrap(path: Path, config: HostConfig) -> None:
-    bootstrap = config.model_dump_json(include=set(NodeConfig.model_fields))
-    _ = path.write_text(bootstrap, encoding="utf-8")
 
 
 def _upsert_agents(home: Path, entries: list[AgentConfig]) -> None:
@@ -71,73 +64,6 @@ def _upsert_agents(home: Path, entries: list[AgentConfig]) -> None:
             [agent_row(entry, "configured") for entry in entries],
             recorded_at=registry.recorded_at(),
         )
-
-
-@asynccontextmanager
-async def _host(
-    home: Path, config: Path, port: int, log: str, *, browser: int | None = None
-) -> AsyncGenerator[httpx.AsyncClient]:
-    origin = f"http://127.0.0.1:{port if browser is None else browser}"
-    browser_args = (
-        ()
-        if browser is None
-        else (
-            "--browser-port",
-            str(browser),
-            "--browser-origin",
-            origin,
-        )
-    )
-    with (home / log).open("wb") as output:
-        process = await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-m",
-            _HOST,
-            "--home",
-            str(home),
-            "--config",
-            str(config),
-            *browser_args,
-            stdout=output,
-            stderr=asyncio.subprocess.STDOUT,
-            env={
-                "HOME": str(home),
-                "PATH": os.defpath,
-                "MEIVA_HOME": str(home),
-                "MEIVA_CONFIG_FETCH": "skip",
-            },
-        )
-        try:
-            async with httpx.AsyncClient(
-                base_url=origin,
-                timeout=30,
-                trust_env=False,
-                headers={"Authorization": f"Bearer {_TOKEN}", "X-Meiva-Browser-Origin": origin},
-            ) as client:
-                for _ in range(2400):
-                    assert process.returncode is None
-                    try:
-                        reply = await client.get("/healthz")
-                    except httpx.RequestError:
-                        await asyncio.sleep(0.05)
-                        continue
-                    assert reply.status_code == 200
-                    break
-                else:
-                    pytest.fail("Agent Host listener is unavailable")
-                yield client
-        except BaseException as error:
-            error.add_note((home / log).read_text(errors="replace")[-8000:])
-            raise
-        finally:
-            if process.returncode is None:
-                process.terminate()
-                try:
-                    _ = await asyncio.wait_for(process.wait(), 60)
-                except TimeoutError:
-                    process.kill()
-                    _ = await process.wait()
-                    raise
 
 
 async def _roster(client: httpx.AsyncClient) -> dict[str, JsonValue]:
@@ -151,20 +77,20 @@ async def test_seeded_home_boots_with_the_roster_and_aliases_from_host_db(
     tmp_path: Path, unused_tcp_port: int
 ) -> None:
     request, legacy = seeded_home(tmp_path, agents=200, routes=200, active=20)
-    _ = meiva_token_file(request.home).write_text(_TOKEN)
+    _ = meiva_token_file(request.home).write_text(TOKEN)
     meiva_token_file(request.home).chmod(0o600)
     config = legacy.model_copy(update={"port": unused_tcp_port})
-    _write_bootstrap(request.config, config)
+    write_bootstrap(request.config, config)
     home = request.home.resolve()
     bootstrap = request.config.read_bytes()
     assert len(bootstrap) < 2048
     assert read_config(request.config, home=home) == config
 
-    async with _host(home, request.config, config.port, "host-seeded.log") as client:
+    async with booted_host(home, request.config, config.port, "host-seeded.log") as client:
         before = await _roster(client)
     assert len(before) == 21
     assert before[str(legacy.agents[20].agent)] == 1019
-    async with _host(home, request.config, config.port, "host-seeded-again.log") as client:
+    async with booted_host(home, request.config, config.port, "host-seeded-again.log") as client:
         after = await _roster(client)
     assert after == before
     assert request.config.read_bytes() == bootstrap
@@ -175,10 +101,10 @@ async def test_a_host_updated_from_the_previous_release_keeps_every_number_and_p
 ) -> None:
     request, seeded = seeded_home(tmp_path, agents=2, routes=1, active=2)
     parent, child, other = (entry.agent for entry in seeded.agents)
-    _ = meiva_token_file(request.home).write_text(_TOKEN)
+    _ = meiva_token_file(request.home).write_text(TOKEN)
     meiva_token_file(request.home).chmod(0o600)
     config = seeded.model_copy(update={"port": unused_tcp_port})
-    _write_bootstrap(request.config, config)
+    write_bootstrap(request.config, config)
     home = request.home.resolve()
     host_db = home / "state" / "host.db"
     downgrade_to_version_4(host_db)
@@ -191,7 +117,7 @@ async def test_a_host_updated_from_the_previous_release_keeps_every_number_and_p
             (json.dumps(facts), str(child)),
         )
 
-    async with _host(home, request.config, config.port, "host-updated.log") as client:
+    async with booted_host(home, request.config, config.port, "host-updated.log") as client:
         roster = await _roster(client)
     assert roster == {str(parent): 42, str(child): 1000, str(other): 1001}
     entries = {entry.agent: entry for entry in read_config(request.config, home=home).agents}
@@ -201,7 +127,7 @@ async def test_a_host_updated_from_the_previous_release_keeps_every_number_and_p
         False,
         "Old label",
     )
-    async with _host(home, request.config, config.port, "host-updated-again.log") as client:
+    async with booted_host(home, request.config, config.port, "host-updated-again.log") as client:
         assert await _roster(client) == roster
 
 
@@ -239,12 +165,14 @@ async def test_bad_external_agent_stays_offline_while_host_serves(
             "workspace_root": request.workspace_root,
         }
     )
-    _ = meiva_token_file(request.home).write_text(_TOKEN)
+    _ = meiva_token_file(request.home).write_text(TOKEN)
     meiva_token_file(request.home).chmod(0o600)
-    _write_bootstrap(request.config, config)
+    write_bootstrap(request.config, config)
     _upsert_agents(home, [healthy, broken])
 
-    async with _host(home, request.config, config.port, "host-with-broken-agent.log") as client:
+    async with booted_host(
+        home, request.config, config.port, "host-with-broken-agent.log"
+    ) as client:
         assert set(await _roster(client)) == {str(healthy.agent)}
         log = (home / "logs" / "host.jsonl").read_text()
         assert f"Agent {broken.agent} stays inactive" in log and diagnostic in log
@@ -346,16 +274,18 @@ async def test_attached_home_serves_bridge_status_projection(
     config = legacy.model_copy(
         update={"agents": [attached], "port": host_port, "antigravity": Path("/usr/bin/false")}
     )
-    _write_bootstrap(request.config, config)
+    write_bootstrap(request.config, config)
     _upsert_agents(home, [attached])
-    _ = meiva_token_file(request.home).write_text(_TOKEN)
+    _ = meiva_token_file(request.home).write_text(TOKEN)
     meiva_token_file(request.home).chmod(0o600)
 
     writes = birth_writer(request, config)
     (writes.node.agent_state_dir / str(attached.agent)).mkdir()
     writes.activate(attached.agent)
     binding = _stage_bridge(writes, attached.agent)
-    async with _host(home, request.config, host_port, "host.log", browser=browser_port) as client:
+    async with booted_host(
+        home, request.config, host_port, "host.log", browser=browser_port
+    ) as client:
         token = local_mcp_token_file(home).read_text().strip()
         assert await _agent_status(client, attached.agent) == "unavailable"
         statuses: tuple[tuple[AttachedRunStatus, str], ...] = (
@@ -386,9 +316,9 @@ async def test_a_host_updated_from_version_5_agent_databases_boots_and_records_t
     config = legacy.model_copy(
         update={"agents": [attached], "port": host_port, "antigravity": Path("/usr/bin/false")}
     )
-    _write_bootstrap(request.config, config)
+    write_bootstrap(request.config, config)
     _upsert_agents(home, [attached])
-    _ = meiva_token_file(request.home).write_text(_TOKEN)
+    _ = meiva_token_file(request.home).write_text(TOKEN)
     meiva_token_file(request.home).chmod(0o600)
 
     writes = birth_writer(request, config)
@@ -399,7 +329,9 @@ async def test_a_host_updated_from_version_5_agent_databases_boots_and_records_t
     downgrade_to_version_5(database)
     assert _schema_version(database) == (5,)
 
-    async with _host(home, request.config, host_port, "host.log", browser=browser_port) as client:
+    async with booted_host(
+        home, request.config, host_port, "host.log", browser=browser_port
+    ) as client:
         assert _schema_version(database) == (AGENT_DB.version,)
         token = local_mcp_token_file(home).read_text().strip()
         await _push_status(client, binding, token, "running", 1)

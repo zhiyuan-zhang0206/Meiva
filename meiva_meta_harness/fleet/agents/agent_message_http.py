@@ -28,6 +28,7 @@ from meiva_meta_harness.host.net.peer_exchange import (
     PeerErrorReply,
     PeerNotHomeReply,
     PeerReplyTooLargeError,
+    PeerUnreachableError,
     open_peer_stream,
     post_peer_bytes,
 )
@@ -51,10 +52,6 @@ def _admit_member(delivery: AgentMessageDelivery, packet: AgentMessagePacket) ->
     )
 
 
-async def unconfigured_exchange(_packet: AgentMessagePacket) -> AgentMessagePacket:
-    raise ConnectionError("No peer connection is configured")
-
-
 @dataclass(frozen=True, slots=True)
 class AgentMessagePeerExchange:
     client: httpx.AsyncClient
@@ -75,11 +72,14 @@ class AgentMessagePeerExchange:
         try:
             endpoint = self.endpoint_for(node)
         except KeyError as exc:
-            raise ConnectionError("target has no configured peer endpoint") from exc
+            raise PeerUnreachableError("target has no configured peer endpoint") from exc
         if endpoint.scheme not in {"http", "https"} or not endpoint.host or endpoint.userinfo:
             raise PeerContractError("invalid peer endpoint")
         if self.resolve_endpoint is not None:
-            endpoint = await self.resolve_endpoint(endpoint)
+            try:
+                endpoint = await self.resolve_endpoint(endpoint)
+            except OSError as exc:
+                raise PeerUnreachableError(str(exc)) from exc
         return endpoint.copy_with(path=path, query=None, fragment=None)
 
     async def stream_peer(

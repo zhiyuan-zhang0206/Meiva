@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -251,30 +250,3 @@ def read_last_contact(host_db: Path, agent: UUID) -> datetime | None:
             return datetime.fromisoformat(contacted_at)
         case _:
             raise ValueError("an Agent contact row is malformed")
-
-
-def record_inbox_observations(
-    conn: sqlite3.Connection,
-    client_id: str,
-    agent_uuid: str,
-    inbox_ids: Sequence[int],
-    *,
-    webhook_delivered_at: str | None = None,
-    pulled_at: str | None = None,
-) -> None:
-    _ = conn.executemany(
-        """
-        INSERT INTO mcp_inbox_observations (
-            client_id, agent_uuid, inbox_id, webhook_delivered_at, pulled_at
-        ) VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT (client_id, agent_uuid, inbox_id) DO UPDATE SET
-            webhook_delivered_at = coalesce(
-                mcp_inbox_observations.webhook_delivered_at, excluded.webhook_delivered_at
-            ),
-            pulled_at = coalesce(mcp_inbox_observations.pulled_at, excluded.pulled_at)
-        """,
-        (
-            (client_id, agent_uuid, inbox_id, webhook_delivered_at, pulled_at)
-            for inbox_id in inbox_ids
-        ),
-    )

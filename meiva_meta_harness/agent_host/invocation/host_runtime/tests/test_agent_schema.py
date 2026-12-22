@@ -28,7 +28,6 @@ from .host_fixture import fixture_host, submit_chat
 
 _TABLES = frozenset(
     [
-        "agent_message_outbox",
         "timeline_items",
         "timeline_meta",
         "host_agent_steps",
@@ -38,14 +37,11 @@ _TABLES = frozenset(
         "host_bridge_home",
         "host_bridge_inbox_offer",
         "host_bridge_status",
-        "host_client_admission",
         "host_client_inbox_ack",
         "host_delivery_batch",
         "host_delivery_interrupt_result",
         "host_harness_process",
         "host_inbox",
-        "host_inbox_receipts",
-        "host_inbox_received",
         "host_llm_usage_ledger",
         "host_open_turn",
         "host_projected_turn_inputs",
@@ -61,7 +57,6 @@ _TABLES = frozenset(
 )
 _INDEXES = frozenset(
     [
-        "agent_message_outbox_pending",
         "idx_timeline_items_active",
         "idx_timeline_items_note_type",
         "idx_timeline_items_parent",
@@ -131,11 +126,11 @@ def test_activation_and_local_opens_reject_an_unstamped_database(tmp_path: Path)
     database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
     with closing(sqlite3.connect(database)) as conn:
         _ = conn.execute("PRAGMA user_version = 0")
-    with pytest.raises(SchemaVersionError, match="version 0, expected 7"):
+    with pytest.raises(SchemaVersionError, match="version 0, expected 8"):
         writes.activate(AGENT)
     for write in (False, True):
         with (
-            pytest.raises(SchemaVersionError, match="version 0, expected 7"),
+            pytest.raises(SchemaVersionError, match="version 0, expected 8"),
             writes.local_turn_transaction(AGENT, write=write),
         ):
             pytest.fail("An unstamped database reached the caller")
@@ -151,6 +146,6 @@ def test_a_version_5_database_migrates_to_the_fresh_schema(tmp_path: Path) -> No
 
     assert AGENT_DB.migrate_existing(database, darwin=False, timeout_s=0)
     with AGENT_DB.read(database, timeout_s=0) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone() == (7,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (8,)
         assert _objects(conn) == fresh
         assert conn.execute("PRAGMA table_info(host_bridge_status)").fetchall() == columns

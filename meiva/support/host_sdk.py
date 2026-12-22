@@ -148,6 +148,7 @@ class SpawnAccepted(_Wire):
 
 
 class SendToAgent(_Wire):
+    sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
     action: Literal["send"] = "send"
     target: UUID7 | AgentAlias
     operation_key: str
@@ -378,8 +379,10 @@ class CallerIdentity(_Wire):
     alias: AgentAlias | None = None
 
 
-class SendAccepted(_Wire):
-    result: Literal["accepted"] = "accepted"
+class SendDelivered(_Wire):
+    """The target's inbox holds the message."""
+
+    result: Literal["delivered"] = "delivered"
 
 
 class HostSDKRefusal(_Wire):
@@ -396,7 +399,9 @@ class HostSDKRefusal(_Wire):
         "question_not_found",
         "shell_not_found",
         "shell_expired",
+        "not_delivered",
     ]
+    detail: str | None = Field(default=None, exclude_if=_missing)
     candidates: tuple[str, ...] | None = Field(default=None, exclude_if=_missing)
 
 
@@ -420,7 +425,7 @@ type HostSDKRequest = (
 )
 type HostSDKResult = (
     CallerIdentity
-    | SendAccepted
+    | SendDelivered
     | AgentDirectoryRead
     | ScheduleDirectoryRead
     | SpawnAccepted
@@ -481,9 +486,12 @@ class HostSDKClient:
         )
         try:
             reply = self._request(request)
-        except _HostSDKTransportError:
-            reply = self._request(request)
-        if not isinstance(reply, SendAccepted):
+        except _HostSDKTransportError as exc:
+            raise HostSDKError(
+                f"{exc}: the message may have been delivered. Sending it again with "
+                f"operation_key {operation_key!r} is safe."
+            ) from exc
+        if not isinstance(reply, SendDelivered):
             raise HostSDKError("Node host SDK returned another response")
 
     def ask(self, body: AskBatch, *, operation_key: str) -> list[int]:
@@ -530,10 +538,8 @@ class HostSDKClient:
     def send_from_schedule(self, target: int, content: str, *, ordinal: int | None = None) -> None:
         if ordinal is None:
             ordinal = self.reserve_schedule_call(target)
-        reply = self._schedule_request(
-            SendFromSchedule(target=target, content=content, ordinal=ordinal)
-        )
-        if not isinstance(reply, SendAccepted):
+        reply = self._request(SendFromSchedule(target=target, content=content, ordinal=ordinal))
+        if not isinstance(reply, SendDelivered):
             raise HostSDKError("Node host SDK returned another response")
 
     def read_agents(self, request: ReadAgentDirectory) -> AgentDirectoryRead:
@@ -676,7 +682,7 @@ class HostSDKClient:
             raise HostSDKError("Node host SDK returned another response")
         return response.delivered
 
-    def _schedule_request(self, request: ReserveScheduleCall | SendFromSchedule) -> HostSDKResult:
+    def _schedule_request(self, request: ReserveScheduleCall) -> HostSDKResult:
         try:
             return self._request(request)
         except _HostSDKTransportError:
@@ -707,6 +713,8 @@ class HostSDKClient:
             if reply.candidates is not None:
                 candidates = ", ".join(reply.candidates)
                 raise HostSDKError(f"Agent alias is ambiguous: {candidates}; address by UUID.")
+            if reply.detail is not None:
+                raise HostSDKError(reply.detail)
             self._raise_refusal(request, reply.reason)
         return reply
 

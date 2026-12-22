@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.harness.values import AttachedRunStatus
 from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.host.peer_capability import (
@@ -258,7 +259,7 @@ def _agent_caller(
     return AgentCaller(agent, lambda: None, authorize, scope)
 
 
-async def test_sdk_send_enqueues_through_the_agent_outbox_with_its_claim(tmp_path: Path) -> None:
+async def test_sdk_send_goes_to_delivery_with_the_caller_claim(tmp_path: Path) -> None:
     claims: list[object] = []
     host = capability_host(
         tmp_path, peer=RecordedPeer(delivery=RecordedDelivery(), allocate_uuid=lambda: UUID(int=1))
@@ -267,8 +268,8 @@ async def test_sdk_send_enqueues_through_the_agent_outbox_with_its_claim(tmp_pat
     result = await host.service.send_message(405, "hello", caller, operation_key="sdk-op")
     assert result is None
     assert host.peer.delivery is not None
-    assert host.peer.delivery.enqueued == [
-        (CHILD, ROOT, OperationKey("sdk-op"), "hello", "chat", None)
+    assert host.peer.delivery.sent == [
+        (CHILD, ROOT, OperationKey("sdk-op"), "hello", InboxKind.PEER, None)
     ]
     assert len(claims) == 1
     with pytest.raises(LookupError, match="Unknown agent: 999"):
@@ -293,8 +294,8 @@ async def test_sdk_peer_effects_trust_a_remote_uuid_unknown_to_routing(tmp_path:
         await host.service.send_message(REMOTE, "hello", caller, operation_key="remote-send")
         is None
     )
-    assert delivery.enqueued == [
-        (CHILD, REMOTE, OperationKey("remote-send"), "hello", "chat", None)
+    assert delivery.sent == [
+        (CHILD, REMOTE, OperationKey("remote-send"), "hello", InboxKind.PEER, None)
     ]
     assert (
         await host.service.interrupt_agent(
@@ -308,26 +309,26 @@ async def test_sdk_peer_effects_trust_a_remote_uuid_unknown_to_routing(tmp_path:
     assert (
         await host.service.send_message("405", "alias", caller, operation_key="alias-send") is None
     )
-    assert delivery.enqueued[-1] == (
+    assert delivery.sent[-1] == (
         CHILD,
         ROOT,
         OperationKey("alias-send"),
         "alias",
-        "chat",
+        InboxKind.PEER,
         None,
     )
-    # An external agent's send is trusted the same way: the outbox finds the host later.
+    # An external agent's send is trusted the same way: delivery finds the host.
     await host.service.send_message(
         str(REMOTE), "hello", ExternalCaller(str(CHILD)), operation_key="ext-send"
     )
-    assert delivery.enqueued[-1][:2] == (CHILD, REMOTE)
+    assert delivery.sent[-1][:2] == (CHILD, REMOTE)
     with pytest.raises(LookupError, match=f"Unknown agent: {REMOTE}"):
         _ = await host.service.interrupt_agent(
             str(REMOTE), ExternalCaller(None), message=None, operation_key=None
         )
 
 
-async def test_an_external_agent_sends_through_its_own_outbox_like_an_sdk_agent(
+async def test_an_external_agent_sends_like_an_sdk_agent(
     tmp_path: Path,
 ) -> None:
     allocated = UUID("0190a000-0000-7000-8000-000000000900")
@@ -336,22 +337,29 @@ async def test_an_external_agent_sends_through_its_own_outbox_like_an_sdk_agent(
         tmp_path, peer=RecordedPeer(delivery=delivery, allocate_uuid=lambda: allocated)
     )
     caller = ExternalCaller(str(CHILD))
-    # A local target and one on another host are accepted the same way: nothing is sent inline.
+    # A local target and one on another host go the same way.
     assert (
         await host.service.send_message(405, "local ping", caller, operation_key="mcp-local")
         is None
     )
     assert await host.service.send_message(407, "remote ping", caller, operation_key=None) is None
-    assert delivery.enqueued == [
-        (CHILD, ROOT, OperationKey("mcp-local"), "local ping", "chat", None),
-        (CHILD, GRANDCHILD, OperationKey(f"ext-mcp:{allocated}"), "remote ping", "chat", None),
+    assert delivery.sent == [
+        (CHILD, ROOT, OperationKey("mcp-local"), "local ping", InboxKind.PEER, None),
+        (
+            CHILD,
+            GRANDCHILD,
+            OperationKey(f"ext-mcp:{allocated}"),
+            "remote ping",
+            InboxKind.PEER,
+            None,
+        ),
     ]
     with pytest.raises(PermissionError, match="verified caller"):
         _ = await host.service.send_message(405, "anon", ExternalCaller(None), operation_key="k")
 
 
 @pytest.mark.parametrize("delivery", [None, InboxDelivery.STEER, InboxDelivery.QUEUE])
-async def test_sdk_send_carries_the_delivery_choice_to_the_agent_outbox(
+async def test_sdk_send_carries_the_delivery_choice_to_delivery(
     tmp_path: Path, delivery: InboxDelivery | None
 ) -> None:
     recorded = RecordedDelivery()
@@ -360,13 +368,13 @@ async def test_sdk_send_carries_the_delivery_choice_to_the_agent_outbox(
         405, "hello", _agent_caller(CHILD), operation_key="sdk-delivery", delivery=delivery
     )
     assert result is None
-    assert recorded.enqueued == [
-        (CHILD, ROOT, OperationKey("sdk-delivery"), "hello", "chat", delivery)
+    assert recorded.sent == [
+        (CHILD, ROOT, OperationKey("sdk-delivery"), "hello", InboxKind.PEER, delivery)
     ]
 
 
 @pytest.mark.parametrize("delivery", [None, InboxDelivery.STEER, InboxDelivery.QUEUE])
-async def test_external_send_carries_the_chosen_delivery_into_the_outbox(
+async def test_external_send_carries_the_chosen_delivery_into_delivery(
     tmp_path: Path, delivery: InboxDelivery | None
 ) -> None:
     recorded = RecordedDelivery()
@@ -374,7 +382,7 @@ async def test_external_send_carries_the_chosen_delivery_into_the_outbox(
     await host.service.send_message(
         407, "ping", ExternalCaller(str(CHILD)), operation_key="mcp-ping", delivery=delivery
     )
-    assert [sent[-1] for sent in recorded.enqueued] == [delivery]
+    assert [sent[-1] for sent in recorded.sent] == [delivery]
 
 
 async def test_sdk_spawn_uses_the_live_scope_for_local_and_remote_children(
@@ -520,7 +528,7 @@ async def test_external_interrupt_runs_the_local_message_and_cancel_paths(
     assert request.agent == ROOT
     assert request.principal == EXTERNAL_MCP_PRINCIPAL
     assert request.operation_key == OperationKey(f"ext-interrupt:{digest}")
-    assert (request.kind, request.content, selected) == ("chat", "stop", "harness-started")
+    assert (request.kind, request.content, selected) == (InboxKind.PEER, "stop", "harness-started")
 
     allocated = UUID("0190a000-0000-7000-8000-000000000900")
     generated = capability_host(

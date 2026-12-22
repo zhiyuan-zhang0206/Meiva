@@ -17,6 +17,7 @@ from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.ask import AnswerQuestions, AskBatch
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.external_bridge.wire import (
     BRIDGE_ACK,
     BRIDGE_PULL,
@@ -188,7 +189,6 @@ def make_bridge(
         bridge.loop = asyncio.get_running_loop()
         bridge.writes = replace(writes, notify_delivery=bridge.inbox_committed)
     hub.on_gone = bridge.delete_subscription
-    hub.on_delivered = bridge.record_notification_delivery
     auth = McpAuthService(
         AuthConfig(
             hashlib.sha256(bearer_token.encode()).hexdigest(), lambda: now, lambda: next(secrets)
@@ -326,17 +326,17 @@ async def test_attached_home_round_trip_and_scoped_ack(tmp_path: Path) -> None:
     (air.writes.node.agent_state_dir / str(OTHER_AGENT)).mkdir()
     air.writes.activate(OTHER_AGENT)
     record_local(air.writes.node.host_db, "air", OTHER_AGENT)
-    sender = AgentMessageDelivery(air.writes, locator=_Homes())
-    attached = AgentMessageDelivery(mini.writes, locator=_Homes())
     key = OperationKey("cross-peer")
 
     async def exchange(packet: AgentMessagePacket) -> AgentMessagePacket:
         return (attached if packet.audience == "mini" else sender).receive(packet)
 
+    sender = AgentMessageDelivery(air.writes, locator=_Homes(), exchange=exchange)
+    attached = AgentMessageDelivery(mini.writes, locator=_Homes(), exchange=exchange)
+
     stream_key = bridge_hint_key(AGENT)
     queue = mini.hub.subscribe_stream(stream_key)
-    _ = sender.enqueue(OTHER_AGENT, AGENT, key, "first")
-    assert await sender.dispatch_pending(OTHER_AGENT, exchange) == 1
+    _ = await sender.send(OTHER_AGENT, AGENT, key, "first", kind=InboxKind.PEER)
     assert await asyncio.wait_for(queue.get(), timeout=2) is None
     mini.hub.unsubscribe_stream(stream_key, queue)
     with pytest.raises(ClientOwnedError):
@@ -350,8 +350,7 @@ async def test_attached_home_round_trip_and_scoped_ack(tmp_path: Path) -> None:
     ) as daemon:
         await _assert_daemon_inbox_round_trip(daemon)
 
-    _ = attached.enqueue(AGENT, OTHER_AGENT, key, "return")
-    assert await attached.dispatch_pending(AGENT, exchange) == 1
+    _ = await attached.send(AGENT, OTHER_AGENT, key, "return", kind=InboxKind.PEER)
     with air.writes.local_turn_transaction(OTHER_AGENT, write=False) as (conn, _):
         (reply,) = read_inbound_facts(conn, OTHER_AGENT, after_id=0, limit=10)
     assert (reply.content, reply.receipt.principal.value) == ("return", f"agent:{AGENT}")
@@ -373,7 +372,6 @@ async def _assert_daemon_inbox_round_trip(daemon: httpx.AsyncClient) -> None:
         native_session_id=_SCOPE.native_session_id,
         inbox_id=item.inbox_id,
         operation_id=item.operation_id,
-        content=item.content,
         receipt=AdmissionReceipt(provider="antigravity", native_key="cross-peer-native"),
     )
     for replay in (False, True):
@@ -386,14 +384,14 @@ async def _assert_daemon_inbox_round_trip(daemon: httpx.AsyncClient) -> None:
 
 
 def _assert_rejects_invalid_attached_payloads(writes: HostLocalWrites) -> None:
-    for payload in ('{"attachments":[{}]}', '{"quote":{}}', '{"source":"invalid"}'):
+    for payload in ('{"attachments":[{}]}', '{"quote":{}}', '{"source":"reply"}'):
         with pytest.raises(ValueError):
             _ = writes.accept(
                 InboundRequest(
                     AGENT,
                     OriginPrincipal(f"agent:{OTHER_AGENT}"),
                     OperationKey("invalid-payload"),
-                    "chat",
+                    InboxKind.USER,
                     "invalid payload fixture",
                     payload,
                 )
@@ -406,7 +404,7 @@ def inbound(writes: HostLocalWrites, key: str) -> int:
             AGENT,
             OriginPrincipal("user"),
             OperationKey(key),
-            "chat",
+            InboxKind.USER,
             f"Ledger {key}",
         )
     ).receipt.inbox_id
@@ -416,18 +414,8 @@ def _assert_delivery_facts(
     bridge: HostExternalMcpBridge,
     inbox_id: int,
     *,
-    pulled: bool,
     consumed: bool,
 ) -> None:
-    with bridge.open_db(read_only=True) as conn:
-        observed = object_of(
-            conn.execute(
-                "SELECT webhook_delivered_at, pulled_at FROM mcp_inbox_observations "
-                "WHERE client_id=? AND agent_uuid=? AND inbox_id=?",
-                (_OAUTH_CLIENT, str(AGENT), inbox_id),
-            ).fetchone
-        )
-    assert observed == (bridge.now_iso(), bridge.now_iso() if pulled else None)
     with bridge.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         ack = object_of(
             conn.execute(
@@ -442,13 +430,13 @@ async def _assert_cloud_consumption(
     mcp: httpx.AsyncClient,
     inbox_id: int,
 ) -> None:
-    _assert_delivery_facts(bridge, inbox_id, pulled=False, consumed=False)
+    _assert_delivery_facts(bridge, inbox_id, consumed=False)
     pending = await client_call(mcp, "get_inbox", {})
     assert pending["isError"] is False
-    _assert_delivery_facts(bridge, inbox_id, pulled=True, consumed=False)
+    _assert_delivery_facts(bridge, inbox_id, consumed=False)
     ack = await client_call(mcp, "ack_inbox", {"inbox_ids": [inbox_id]})
     assert _OBJ.validate_python(ack["structuredContent"])["acked"] == 1
-    _assert_delivery_facts(bridge, inbox_id, pulled=True, consumed=True)
+    _assert_delivery_facts(bridge, inbox_id, consumed=True)
 
 
 async def test_record_free_oauth_question_replay_and_local_webhook(tmp_path: Path) -> None:

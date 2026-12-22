@@ -13,6 +13,7 @@ from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemKind,
     TimelineItemStatus,
@@ -115,7 +116,7 @@ def _accept(writes: HostLocalWrites, text: str, delivery: InboxDelivery) -> int:
             AGENT,
             OriginPrincipal("user:fixture"),
             OperationKey(f"node-send-v2:{text}"),
-            "chat",
+            InboxKind.USER,
             text,
             delivery=delivery,
         )
@@ -726,7 +727,7 @@ async def test_inbound_marks_completed_on_delivery_despite_projection_gap(tmp_pa
             AGENT,
             OriginPrincipal(f"agent:{AGENT}"),
             OperationKey("node-send-v2:peer-346"),
-            "chat",
+            InboxKind.PEER,
             "peer ping 346",
             delivery=InboxDelivery.STEER,
         )

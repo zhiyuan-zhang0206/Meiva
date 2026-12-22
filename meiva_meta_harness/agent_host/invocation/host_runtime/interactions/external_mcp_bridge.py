@@ -97,7 +97,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     projection: ProjectionReader | None = None
     loop: asyncio.AbstractEventLoop | None = None
     agent_calls: PeerCalls | None = None
-    message_outbox: PeerDelivery | None = None
+    message_delivery: PeerDelivery | None = None
     peer_status: PeerStatusReader | None = None
     peer_directory: ReadPeerDirectory | None = None
     available_harnesses: tuple[str, ...] = ("meiva", "claude_code", "codex", "antigravity")
@@ -123,7 +123,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             turns=self.delivery,
             latest_reply=self._latest_reply,
             births=self.birth_service,
-            delivery=self.message_outbox,
+            delivery=self.message_delivery,
             calls=self.agent_calls,
             read_running=self._read_cluster_turn_id,
             read_attached=self.attached_run_status.read_if_attached,
@@ -144,7 +144,6 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             require_claimed=None
             if self.bridge_identity is None
             else self.bridge_identity.require_active,
-            pull_observed=self.record_cloud_pull,
             publish_reply=self._publish_agent_reply,
             notify=self._notify_snapshot,
         )
@@ -273,7 +272,7 @@ def build_external_mcp_router(
     issuer_url: str | None = None,
     allow_fake_ip_webhooks: bool = False,
     agent_calls: PeerCalls | None = None,
-    message_outbox: PeerDelivery | None = None,
+    message_delivery: PeerDelivery | None = None,
     peer_status: PeerStatusReader | None = None,
     peer_directory: ReadPeerDirectory | None = None,
     available_harnesses: tuple[str, ...] = ("meiva", "claude_code", "codex", "antigravity"),
@@ -315,7 +314,7 @@ def build_external_mcp_router(
         projection=projection,
         loop=loop,
         agent_calls=agent_calls,
-        message_outbox=message_outbox,
+        message_delivery=message_delivery,
         peer_status=peer_status,
         peer_directory=peer_directory,
         available_harnesses=available_harnesses,
@@ -339,7 +338,6 @@ def build_external_mcp_router(
     )
     auth = McpAuthService(cfg, bridge)
     hub.on_gone = bridge.delete_subscription
-    hub.on_delivered = bridge.record_notification_delivery
     mcp_service = McpService(
         bridge,
         tools=mcp_tools(bridge.capabilities),

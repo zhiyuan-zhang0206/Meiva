@@ -6,6 +6,7 @@ from dataclasses import replace
 import pytest
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.identity import InvalidAgentIdentityError
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -36,7 +37,7 @@ def _request(
         agent=uuid.UUID(AGENT),
         principal=OriginPrincipal(principal),
         operation_key=OperationKey(key),
-        kind="chat",
+        kind=InboxKind.USER,
         content=content,
         delivery=InboxDelivery(delivery),
     )
@@ -124,7 +125,7 @@ def test_request_for_another_agent_is_rejected() -> None:
         agent=uuid.UUID("0190a000-0000-7000-8000-00000000f005"),
         principal=OriginPrincipal("user:u1"),
         operation_key=OperationKey("op-1"),
-        kind="chat",
+        kind=InboxKind.USER,
         content="hello",
     )
     with pytest.raises(WrongTargetError):
@@ -136,7 +137,7 @@ def test_delivery_defaults_to_steer_and_accepts_queue() -> None:
         agent=uuid.UUID(AGENT),
         principal=OriginPrincipal("user:u1"),
         operation_key=OperationKey("op-1"),
-        kind="chat",
+        kind=InboxKind.USER,
         content="hello",
     )
     assert request.delivery is InboxDelivery.STEER

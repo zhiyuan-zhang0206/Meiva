@@ -12,7 +12,7 @@ from meiva.support.host_sdk import (
     HostSDKRefusal,
     HostSDKRequest,
     HostSDKResult,
-    SendAccepted,
+    SendDelivered,
     SendToAgent,
 )
 from meiva.support.tests.host_sdk.host_sdk_stub import HostSDKStub
@@ -39,7 +39,7 @@ def _checkpoint(
 
 def _accept(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
     assert isinstance(request, SendToAgent)
-    return SendAccepted()
+    return SendDelivered()
 
 
 @pytest.fixture

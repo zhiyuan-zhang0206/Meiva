@@ -203,7 +203,7 @@ async def test_codeact_sdk_without_settings_or_postgres(tmp_path: Path) -> None:
             "text": "last",
             "agent": {"uuid": "0190a000-0000-7000-8000-000000000043", "alias": 43, "label": "Peer"},
         },
-        "send": {"result": "accepted"},
+        "send": {"result": "delivered"},
         "spawn": {"result": "spawned", "alias": 44},
         "agent_interrupt": {"result": "agent_interrupt", "interrupted": True},
         "ask_user": {"result": "questions_asked", "ids": [1]},

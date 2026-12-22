@@ -21,7 +21,7 @@ from meiva.support.host_sdk import (
     HostSDKResult,
     IdentifyCaller,
     ReadAgentStatus,
-    SendAccepted,
+    SendDelivered,
     SendToAgent,
 )
 from meiva.support.tests.host_sdk.host_sdk_stub import HostSDKStub, host_sdk_stub
@@ -54,7 +54,7 @@ def _host(statuses: list[Answer]) -> Callable[[HostSDKRequest], Answer]:
         if isinstance(request, IdentifyCaller):
             return CallerIdentity(agent=_LAUNCHER, workspace=Path("/workspace"), alias=7)
         if isinstance(request, SendToAgent):
-            return SendAccepted()
+            return SendDelivered()
         return HostSDKRefusal(reason="invalid_request")
 
     return answer

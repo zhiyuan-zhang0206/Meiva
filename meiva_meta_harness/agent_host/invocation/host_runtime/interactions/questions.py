@@ -6,8 +6,8 @@ from uuid import UUID
 
 from pydantic import TypeAdapter
 
-from base.agents.messages.envelope import REPLY_SOURCE
 from base.api_contracts.conversation.ask import AnswerQuestions, AskBatch, AskResult, QuestionResult
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.open_question import PendingQuestion
 from base.api_contracts.harness.values import (
     answer_reply,
@@ -209,9 +209,8 @@ class HostQuestions:
                     agent,
                     principal,
                     key,
-                    "chat",
+                    InboxKind.QUESTION_ANSWER,
                     "\n\n".join(blocks),
-                    canonical_json({"source": REPLY_SOURCE}).decode(),
                 )
                 accepted = self.writes.stage_inbound(conn, request, target=agent)
                 if not accepted.inserted:

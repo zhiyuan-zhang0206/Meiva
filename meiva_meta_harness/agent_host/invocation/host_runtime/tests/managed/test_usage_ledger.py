@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.clock.tests.fakes import clock_at
 from base.lm.harness.antigravity.transcript.input_store import (
     BoundInput,
@@ -110,7 +111,7 @@ def _inbox_key(writes: HostLocalWrites, text: str) -> str:
         _AGENT,
         OriginPrincipal(f"user:{CLUSTER}"),
         OperationKey(f"node-send-v2:{uuid4()}"),
-        "chat",
+        InboxKind.USER,
         text,
     )
     return writes.accept(inbound).receipt.inbox_operation_id
@@ -521,12 +522,11 @@ async def test_projections_commit_claude_codex_and_antigravity_call_usage(tmp_pa
 
     with writes.local_turn_transaction(_AGENT, write=False) as (conn, _):
         assert conn.execute(
-            "SELECT count(*) FROM host_inbox_receipts WHERE operation_key = ?",
+            "SELECT count(*) FROM host_inbox WHERE operation_key = ?",
             (f"reply-visibility:{claude_key}",),
         ).fetchone() == (1,)
         assert conn.execute(
-            "SELECT content FROM host_inbox WHERE id = (SELECT inbox_id FROM host_inbox_receipts "
-            "WHERE operation_key = ?)",
+            "SELECT content FROM host_inbox WHERE operation_key = ?",
             (f"reply-visibility:{claude_key}",),
         ).fetchone() == (REPLY_VISIBILITY_RESEND,)
 

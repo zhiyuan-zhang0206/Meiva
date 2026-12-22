@@ -129,7 +129,6 @@ class BridgePage(BridgeWire):
 class BridgeAck(BridgeBinding):
     inbox_id: PositiveSeq
     operation_id: NativeKey
-    content: str
     receipt: AdmissionReceipt
 
 

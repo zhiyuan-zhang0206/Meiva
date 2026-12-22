@@ -14,6 +14,7 @@ from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND, REPLY_VIS
 from base.agents.to_user.steps.render import STEPS_COMPACT_REMINDER, USER_MESSAGE_STEPS_REMINDER
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.user_delivery import StepItemIn
 from base.api_contracts.host.host_capability_wire import BornAncestor
 from base.clock.tests.fakes import system_clock
@@ -211,13 +212,13 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
             AGENT,
             OriginPrincipal("user:fixture"),
             OperationKey("node-send-v2:00000000-0000-4000-a000-00000000f024"),
-            "chat",
+            InboxKind.USER,
             "Please ship this",
         )
     )
     user_req = _turn(
         HostInboundFact(
-            user_delivery.receipt, "chat", "Please ship this", None, InboxDelivery.STEER
+            user_delivery.receipt, InboxKind.USER, "Please ship this", None, InboxDelivery.STEER
         )
     )
     prompt_fresh = await adapter.prepare(user_req, visible_cfg, fresh_session=True)
@@ -271,13 +272,13 @@ async def test_host_harness_prepare_input_hides_steps_context(tmp_path: Path) ->
             AGENT,
             OriginPrincipal("user:fixture"),
             OperationKey("node-send-v2:00000000-0000-4000-a000-00000000f024"),
-            "chat",
+            InboxKind.USER,
             "Please ship this",
         )
     )
     user_req = _turn(
         HostInboundFact(
-            user_delivery.receipt, "chat", "Please ship this", None, InboxDelivery.STEER
+            user_delivery.receipt, InboxKind.USER, "Please ship this", None, InboxDelivery.STEER
         )
     )
     prompt_hidden = await adapter.prepare(user_req, hidden_cfg, fresh_session=True)
@@ -290,12 +291,14 @@ async def test_host_harness_prepare_input_hides_steps_context(tmp_path: Path) ->
             AGENT,
             OriginPrincipal(f"agent:{OTHER_AGENT}"),
             OperationKey("op-peer-1"),
-            "chat",
+            InboxKind.PEER,
             "Peer ping",
         )
     )
     peer_req = _turn(
-        HostInboundFact(peer_delivery.receipt, "chat", "Peer ping", None, InboxDelivery.STEER)
+        HostInboundFact(
+            peer_delivery.receipt, InboxKind.PEER, "Peer ping", None, InboxDelivery.STEER
+        )
     )
     prompt_peer = await adapter.prepare(peer_req, visible_cfg, fresh_session=False)
     assert USER_MESSAGE_STEPS_REMINDER not in prompt_peer.text
@@ -369,7 +372,11 @@ async def test_external_startup_delivers_ranked_meiva_memory(
     host = ExternalInputComposer(writes, system_clock(), None, None)
     delivery = writes.accept(
         InboundRequest(
-            AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey("task"), "chat", "Continue"
+            AGENT,
+            OriginPrincipal(f"agent:{OTHER_AGENT}"),
+            OperationKey("task"),
+            InboxKind.PEER,
+            "Continue",
         )
     )
     standing = HostedContext(
@@ -379,7 +386,7 @@ async def test_external_startup_delivers_ranked_meiva_memory(
         lambda: ((BornAncestor(agent_id=42, label="Parent", host="mini", depth=1), ancestor),),
     )
     turn = _turn(
-        HostInboundFact(delivery.receipt, "chat", "Continue", None, InboxDelivery.STEER),
+        HostInboundFact(delivery.receipt, InboxKind.USER, "Continue", None, InboxDelivery.STEER),
         hosted_context=standing,
     )
     prompt = (await host.prepare(turn, config, fresh_session=True)).text

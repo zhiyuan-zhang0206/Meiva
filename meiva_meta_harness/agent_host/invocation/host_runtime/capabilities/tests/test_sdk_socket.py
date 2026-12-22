@@ -19,6 +19,7 @@ import pytest
 
 from base.api_contracts.conversation.ask import parse_ask_items
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.user_delivery import parse_set_steps
 from base.api_contracts.host.host_capability_wire import (
     BornAncestor,
@@ -462,8 +463,8 @@ async def test_the_socket_sends_spawns_and_interrupts_through_the_capability_ser
             client.interrupt, 405, "stop", operation_key="sdk-interrupt"
         )
     assert peer.delivery is not None
-    assert peer.delivery.enqueued == [
-        (GRANDCHILD, ROOT, OperationKey("sdk-send"), "hello", "chat", None)
+    assert peer.delivery.sent == [
+        (GRANDCHILD, ROOT, OperationKey("sdk-send"), "hello", InboxKind.PEER, None)
     ]
     assert local_alias == 501
     assert remote_alias == 601
@@ -491,8 +492,8 @@ async def test_the_socket_sends_and_interrupts_an_unknown_remote_uuid(tmp_path: 
             client.interrupt, REMOTE, "stop", operation_key="sdk-remote-interrupt"
         )
     assert interrupted is True
-    assert delivery.enqueued == [
-        (GRANDCHILD, REMOTE, OperationKey("sdk-remote-send"), "hi", "chat", None)
+    assert delivery.sent == [
+        (GRANDCHILD, REMOTE, OperationKey("sdk-remote-send"), "hi", InboxKind.PEER, None)
     ]
     assert calls.requests == [
         (
@@ -520,8 +521,8 @@ async def test_the_socket_carries_send_message_delivery(
         await asyncio.to_thread(
             client.send, 405, "hi", operation_key="sdk-delivery", delivery=delivery
         )
-    assert recorded.enqueued == [
-        (GRANDCHILD, ROOT, OperationKey("sdk-delivery"), "hi", "chat", stored)
+    assert recorded.sent == [
+        (GRANDCHILD, ROOT, OperationKey("sdk-delivery"), "hi", InboxKind.PEER, stored)
     ]
 
 
@@ -590,14 +591,14 @@ async def test_peer_effects_report_unavailable_without_their_service_handles(
 
 
 class _InternalLookupDelivery(RecordedDelivery):
-    def enqueue(
+    async def send(
         self,
         source: UUID,
         target: UUID,
         operation_key: OperationKey,
         content: str,
         *,
-        kind: str = "message",
+        kind: InboxKind,
         payload_json: str | None = None,
         delivery: InboxDelivery | None = None,
         authorize_source: Callable[[Connection], None] | None = None,

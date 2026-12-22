@@ -105,7 +105,6 @@ class PreparedHost:
     writes: HostLocalWrites
     active: set[UUID]
     inbox: QueueWake
-    outbox: QueueWake
     user: OriginPrincipal
     clients: PreparedClients
     runtime: RuntimeStore
@@ -136,7 +135,7 @@ async def prepare_host(
     config = process.config
     active: set[UUID] = set()
     loop = asyncio.get_running_loop()
-    inbox, outbox = QueueWake(loop), QueueWake(loop)
+    inbox = QueueWake(loop)
     mint_secret = process.read_nonce or (lambda: str(fresh_agent(process.clock)))
     mcp_hub = EventHub(
         clock=process.clock.now,
@@ -222,7 +221,6 @@ async def prepare_host(
         writes,
         active,
         inbox,
-        outbox,
         user,
         clients,
         runtime,

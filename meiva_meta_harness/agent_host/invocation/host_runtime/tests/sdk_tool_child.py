@@ -84,7 +84,7 @@ def main() -> None:
                 reply = str(client.identity().agent)
             elif action.startswith("schedule-send"):
                 client.send_from_schedule(43 if action.endswith("-remote") else 42, "tick")
-                reply = "accepted"
+                reply = "delivered"
             elif action == "spawn-flexible":
                 reply = str(
                     client.spawn(
@@ -99,7 +99,7 @@ def main() -> None:
                 reply = _agent_call(client, action)
             else:
                 client.send(target, "stale host write", operation_key="stale-host")
-                reply = "accepted"
+                reply = "delivered"
         except (HostSDKError, ValueError) as exc:
             reply = str(exc)
         _ = sys.stdout.write(reply + "\n")

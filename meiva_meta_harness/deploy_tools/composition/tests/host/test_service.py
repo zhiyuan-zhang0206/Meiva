@@ -6,7 +6,6 @@ from collections.abc import Callable, Generator, Iterable
 from contextlib import AbstractContextManager, closing, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
-from functools import partial
 from pathlib import Path
 from uuid import UUID
 
@@ -181,10 +180,6 @@ def test_every_reason_a_schedule_does_not_fire_is_visible(
     assert (entry.status, entry.last_error) == (status, error)
 
 
-def _waiting(failed: UUID, scope: UUID | None) -> tuple[tuple[UUID, int], ...]:
-    return ((_OWNER, 2),) if scope is None else ((failed, 3),)
-
-
 def _alias(agent: UUID) -> int | None:
     return 405 if agent == _OWNER else None
 
@@ -195,34 +190,16 @@ async def test_a_scope_that_cannot_be_listed_is_listed_as_an_issue(
     (tmp_path / str(_OWNER)).mkdir()
     _ = (tmp_path / str(_OWNER) / "agent.db").write_bytes(b"")
     (tmp_path / f"{_OWNER}.db").mkdir()  # what the engine opens for _OWNER: unreadable
-    failed = UUID(int=7)
-    listing = replace(
-        service,
-        agents=lambda: (_OWNER,),
-        agent_alias=_alias,
-        undelivered=partial(_waiting, failed),
-    )
+    listing = replace(service, agents=lambda: (_OWNER,), agent_alias=_alias)
 
     status, raw, _ = await listing.execute_local(HostSchedulePeerRequest(action="list"))
 
     snapshot = HostSchedulesSnapshot.model_validate_json(raw)
     assert status == 200 and [entry.name for entry in snapshot.schedules] == ["report"]
     issues = [(i.scope_agent, i.agent_id, i.reason) for i in snapshot.unavailable_scopes]
-    machine = issues.pop()
-    assert machine == (
-        None,
-        None,
-        "node messages not delivered yet (the node outbox retries): 2 to an agent",
-    )
-    assert issues[0][:2] == (str(_OWNER), 405)
-    assert issues[0][2].startswith("schedules are unreadable:")
-    # An agent's own outbox holding messages it has not delivered is an issue of that agent.
-    assert issues[1] == (
-        str(_OWNER),
-        405,
-        f"agent messages not delivered yet (the agent outbox retries): 3 to agent {failed}",
-    )
-    assert len(issues) == 2
+    ((scope_agent, alias, reason),) = issues
+    assert (scope_agent, alias) == (str(_OWNER), 405)
+    assert reason.startswith("schedules are unreadable:")
 
 
 class _FailingEngine:

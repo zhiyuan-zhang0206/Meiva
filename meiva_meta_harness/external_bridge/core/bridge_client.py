@@ -234,7 +234,7 @@ class BridgeClient:
         query = BridgeAck.model_validate(
             {
                 **self._scope(),
-                **item.model_dump(exclude={"delivery_mode", "attachments"}),
+                **item.model_dump(exclude={"content", "delivery_mode", "attachments"}),
                 "receipt": receipt,
             }
         )

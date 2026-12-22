@@ -8,6 +8,7 @@ from uuid import UUID
 
 from base.agents.messages.envelope import wrap_inbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.quote import HostChatQuote, host_chat_quote, quoted_context
 from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus
 from base.api_contracts.host.self_capability import InboxMessageEvent
@@ -120,9 +121,9 @@ class ClientInbox:
         with self.open(agent, write=False) as conn:
             rows = object_sequence(
                 conn.execute(
-                    "SELECT i.id FROM host_inbox i WHERE i.id>? AND (? OR NOT EXISTS "
+                    "SELECT i.id FROM host_inbox i WHERE i.id>? AND i.kind<>? AND (? OR NOT EXISTS "
                     "(SELECT 1 FROM host_client_inbox_ack a WHERE a.inbox_id=i.id)) ORDER BY i.id LIMIT ?",
-                    (after_id, not unread_only, limit),
+                    (after_id, InboxKind.RETIRED.value, not unread_only, limit),
                 ).fetchall()
             )
             ids: list[int] = []

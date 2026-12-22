@@ -79,7 +79,6 @@ class _Host:
                 return httpx.Response(200, content=page.model_dump_json())
             case str(path) if path == BRIDGE_ACK:
                 ack = BridgeAck.model_validate_json(request.content)
-                assert ack.content == _ITEM.content
                 assert ack.operation_id == _ITEM.operation_id
                 assert ack.generation == _BINDING.generation
                 self.requests.append(ack)

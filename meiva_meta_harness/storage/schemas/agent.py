@@ -4,13 +4,18 @@ from sqlite3 import Connection
 from typing import Final
 
 from base.db.sqlite.schema import SqliteSchema
-from meiva_meta_harness.storage.schemas.shared import AGENT_MESSAGE_OUTBOX_DDL, SCHEDULES_DDL
+from meiva_meta_harness.storage.schemas.inbox_migration import (
+    HOST_CLIENT_INBOX_ACK_DDL,
+    HOST_INBOX_DDL,
+    migrate_agent_inbox,
+)
+from meiva_meta_harness.storage.schemas.shared import SCHEDULES_DDL
 from meiva_meta_harness.storage.schemas.timeline_v4 import (
     HOST_PROJECTED_TURNS_V4_DDL,
     TIMELINE_V4_TABLES_DDL,
 )
 
-AGENT_DB_VERSION: Final[int] = 7
+AGENT_DB_VERSION: Final[int] = 8
 
 # The turn record's open part, and the index that dates an Agent by its turns.
 _OPEN_TURN_DDL: Final[tuple[str, ...]] = (
@@ -56,33 +61,7 @@ CREATE TABLE host_authority (
     agent TEXT NOT NULL
 ) STRICT;
 
-CREATE TABLE host_inbox (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    inbox_operation_id TEXT NOT NULL UNIQUE,
-    principal TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    content TEXT NOT NULL,
-    payload_json TEXT,
-    delivery TEXT NOT NULL CHECK (delivery IN ('steer', 'queue'))
-) STRICT;
-
-CREATE TABLE host_inbox_received (
-    inbox_id INTEGER PRIMARY KEY REFERENCES host_inbox (id) ON DELETE CASCADE,
-    received_at TEXT NOT NULL
-) STRICT;
-
-CREATE TABLE host_inbox_receipts (
-    principal TEXT NOT NULL,
-    operation_key TEXT NOT NULL,
-    digest TEXT NOT NULL,
-    inbox_id INTEGER NOT NULL UNIQUE CHECK (inbox_id > 0),
-    inbox_operation_id TEXT NOT NULL UNIQUE,
-    PRIMARY KEY (principal, operation_key)
-) STRICT, WITHOUT ROWID;
-
-CREATE INDEX idx_host_inbox_delivery_id
-ON host_inbox (delivery, id);
-
+{HOST_INBOX_DDL}
 CREATE TABLE host_delivery_batch (
     input_key TEXT PRIMARY KEY CHECK (length(input_key) = 64),
     inbox_ids TEXT NOT NULL CHECK (json_valid(inbox_ids)),
@@ -191,20 +170,7 @@ CREATE TABLE host_bridge_home (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1)
 ) STRICT;
 
-CREATE TABLE host_client_inbox_ack (
-    inbox_id INTEGER PRIMARY KEY REFERENCES host_inbox(id),
-    binding_id TEXT CHECK (binding_id IS NULL OR length(binding_id) = 32),
-    generation INTEGER CHECK (generation IS NULL OR (binding_id IS NOT NULL AND generation > 0)),
-    operation_id TEXT CHECK (operation_id IS NULL OR operation_id <> '')
-) STRICT;
-
-CREATE TABLE host_client_admission (
-    inbox_id INTEGER PRIMARY KEY REFERENCES host_client_inbox_ack(inbox_id),
-    provider TEXT NOT NULL CHECK (provider <> ''),
-    native_key TEXT NOT NULL CHECK (length(native_key) BETWEEN 1 AND 256),
-    UNIQUE (provider, native_key)
-) STRICT;
-
+{HOST_CLIENT_INBOX_ACK_DDL}
 CREATE TABLE host_bridge_inbox_offer (
     binding_id TEXT NOT NULL,
     generation INTEGER NOT NULL CHECK (generation > 0),
@@ -238,11 +204,14 @@ CREATE TABLE host_record_free_client (
 
 {SCHEDULES_DDL}
 
-{AGENT_MESSAGE_OUTBOX_DDL}
 """
 
 AGENT_DB: Final[SqliteSchema] = SqliteSchema(
     version=AGENT_DB_VERSION,
     ddl=_DDL,
-    migrations=((5, 6, _one_turn_record), (6, 7, _gaps_only_in_the_timeline)),
+    migrations=(
+        (5, 6, _one_turn_record),
+        (6, 7, _gaps_only_in_the_timeline),
+        (7, AGENT_DB_VERSION, migrate_agent_inbox),
+    ),
 )

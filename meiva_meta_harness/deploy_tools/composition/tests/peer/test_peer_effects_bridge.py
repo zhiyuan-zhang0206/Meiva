@@ -35,13 +35,11 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import
 )
 from meiva_meta_harness.deploy_tools.composition.tests.managed.test_external_mcp_bridge import (
     mcp_client,
-    send_outbox,
     setup_bridge_app,
     tool_call,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
-from meiva_meta_harness.fleet.agents.agent_message_http import unconfigured_exchange
 
 _OBJ = TypeAdapter(dict[str, object])
 _ROWS = TypeAdapter(list[dict[str, object]])
@@ -84,8 +82,7 @@ async def test_bridge_peer_send_and_interrupt_validate_strict_outputs(tmp_path: 
             "interrupt_agent",
             {"agent": 405, "message": "stop", "operation_key": "peer-int-1"},
         )
-        assert sent == {"result": "accepted"}
-        await send_outbox(bridge, AGENT)
+        assert sent == {"result": "delivered"}
         assert idle_interrupt == {
             "uuid": str(AGENT),
             "alias": 405,
@@ -130,8 +127,7 @@ async def test_bridge_peer_send_stores_the_chosen_delivery(
         }
         if delivery is not None:
             arguments["delivery"] = delivery
-        assert await tool_call(client, "send_message", arguments) == {"result": "accepted"}
-        await send_outbox(bridge, AGENT)
+        assert await tool_call(client, "send_message", arguments) == {"result": "delivered"}
     with bridge.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         facts = read_inbound_facts(conn, AGENT, after_id=0, limit=20)
     assert [(fact.content, fact.delivery) for fact in facts if fact.content == "delivery ping"] == [
@@ -287,7 +283,7 @@ async def test_bridge_peer_effects_reach_a_remote_host_through_peer_calls(
         ]
 
 
-async def test_bridge_send_is_accepted_while_the_target_host_is_unreachable(
+async def test_bridge_send_reaches_a_remote_inbox_before_it_answers(
     tmp_path: Path,
 ) -> None:
     async with two_node_birth_cluster(tmp_path) as (mini, air):
@@ -307,18 +303,9 @@ async def test_bridge_send_is_accepted_while_the_target_host_is_unreachable(
                 return [f.content for f in read_inbound_facts(conn, child, after_id=0, limit=10)]
 
         await mini_bridge.capabilities.send_message(
-            child, "when you are back", ExternalCaller(str(AGENT)), operation_key=None
+            child, "are you there", ExternalCaller(str(AGENT)), operation_key=None
         )
-        outbox, mini_exchange = mini.calls.delivery, mini.calls.exchange
-        assert outbox is not None and mini_exchange is not None
-        # No host answers: the message stays in the sender's outbox.
-        assert await outbox.dispatch_pending(AGENT, unconfigured_exchange) == 0
-        assert outbox.pending(AGENT) == ((child, 1),)
-        assert received() == []
-
-        assert await outbox.dispatch_pending(AGENT, mini_exchange) == 1
-        assert outbox.pending(AGENT) == ()
-        assert received() == ["when you are back"]
+        assert received() == ["are you there"]
 
 
 async def test_bridge_status_and_interrupt_read_the_delivery_loop(tmp_path: Path) -> None:

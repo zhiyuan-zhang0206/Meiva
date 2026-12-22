@@ -10,6 +10,7 @@ from uuid import UUID
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER, HIDE_FROM_USER
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.harness.arp.events import ArpEvent, TurnCompleted
 from base.clock.tests.fakes import system_clock
 from base.lm.harness import HarnessSession
@@ -82,7 +83,7 @@ def _agy_executable(home: Path) -> Path:
 def _enqueue(writes: HostLocalWrites, name: str, text: str) -> HarnessTurn:
     receipt = writes.accept(
         InboundRequest(
-            AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(name), "chat", text
+            AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(name), InboxKind.PEER, text
         )
     ).receipt
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):

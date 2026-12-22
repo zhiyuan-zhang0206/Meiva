@@ -36,32 +36,3 @@ CREATE TABLE schedules (
     CHECK (enabled = (next_fire_at IS NOT NULL))
 ) STRICT;
 """
-
-AGENT_MESSAGE_OUTBOX_TABLE_DDL: Final[str] = """
-CREATE TABLE agent_message_outbox (
-    queue_id INTEGER PRIMARY KEY,
-    operation_key TEXT NOT NULL UNIQUE,
-    target TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    content TEXT NOT NULL,
-    payload_json TEXT,
-    delivery TEXT CHECK (delivery IN ('steer', 'queue')),
-    digest TEXT NOT NULL,
-    last_attempt INTEGER NOT NULL DEFAULT 0,
-    inbox_id INTEGER CHECK (inbox_id > 0),
-    ack_digest TEXT,
-    CHECK ((inbox_id IS NULL) = (ack_digest IS NULL))
-) STRICT;
-"""
-
-AGENT_MESSAGE_OUTBOX_PENDING_INDEX_DDL: Final[str] = """
-CREATE INDEX agent_message_outbox_pending
-    ON agent_message_outbox (last_attempt, queue_id) WHERE inbox_id IS NULL;
-"""
-
-AGENT_MESSAGE_OUTBOX_DDL: Final[str] = "\n".join(
-    (
-        AGENT_MESSAGE_OUTBOX_TABLE_DDL,
-        AGENT_MESSAGE_OUTBOX_PENDING_INDEX_DDL,
-    )
-)

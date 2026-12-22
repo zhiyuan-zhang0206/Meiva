@@ -13,7 +13,13 @@ from meiva import agents
 from meiva.sdk_surface import process_context
 from meiva.support.context import MeivaContext
 from meiva.support.context.identity import AgentIdentity
-from meiva.support.host_sdk import HostSDKRequest, HostSDKResult, SendAccepted, SendToAgent
+from meiva.support.host_sdk import (
+    HostSDKError,
+    HostSDKRequest,
+    HostSDKResult,
+    SendDelivered,
+    SendToAgent,
+)
 from meiva.support.tests.host_sdk.host_sdk_stub import HostSDKStub, host_sdk_stub
 
 
@@ -36,7 +42,7 @@ def _exec_host(*, drop: int = 0) -> Generator[tuple[HostSDKStub, MeivaContext]]:
         if len(dropped) < drop:
             dropped.append(request)
             return None
-        return SendAccepted()
+        return SendDelivered()
 
     with host_sdk_stub(answer) as stub:
         identity = AgentIdentity(agent_id=41, owns_loop=True)
@@ -65,9 +71,10 @@ def test_each_send_has_its_own_key_and_a_replayed_execution_repeats_them() -> No
 
 
 @pytest.mark.usefixtures("restore_context")
-def test_a_lost_reply_is_retried_with_the_same_key() -> None:
+def test_a_lost_reply_raises_with_the_key_that_is_safe_to_send_again() -> None:
     with _exec_host(drop=1) as (stub, context):
         _execution(context)
-        agents.send_message(7, "hi")
-        first, second = _keys(stub)
-    assert first == second
+        with pytest.raises(HostSDKError, match="may have been delivered") as raised:
+            agents.send_message(7, "hi")
+        (key,) = _keys(stub)
+    assert repr(key) in str(raised.value)

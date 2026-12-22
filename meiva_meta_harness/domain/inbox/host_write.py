@@ -15,6 +15,7 @@ from base.api_contracts.conversation.inbox_delivery import (
     HOST_SCHEDULE_PREFIX,
     InboxDelivery,
 )
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.identity import parse_agent_uuid
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -27,6 +28,7 @@ __all__ = [
     "HostWake",
     "InboundRequest",
     "Insert",
+    "MessageNotDeliveredError",
     "NotCurrentHostError",
     "NotHomeError",
     "OperationKey",
@@ -97,25 +99,27 @@ class InboundRequest:
     agent: uuid.UUID
     principal: OriginPrincipal
     operation_key: OperationKey
-    kind: str
+    kind: InboxKind
     content: str
     payload_json: str | None = None
     delivery: InboxDelivery = DEFAULT_INBOX_DELIVERY
 
     def __post_init__(self) -> None:
         _ = parse_agent_uuid(self.agent)
-        _ = _token("inbound kind", self.kind)
+        object.__setattr__(self, "kind", InboxKind(self.kind))
+        if self.kind is InboxKind.RETIRED:
+            raise ValueError("a retired message type is not accepted")
         object.__setattr__(self, "delivery", InboxDelivery(self.delivery))
-        if self.kind == "chat" and self.payload_json is not None:
+        if self.kind is not InboxKind.HARNESS_HANDOFF and self.payload_json is not None:
             payload = object_of(json.loads, self.payload_json)
             if not is_object_dict(payload):
-                raise ValueError("chat payload must be an object")
+                raise ValueError("inbound payload must be an object")
             _ = inbound_image_uploads(payload)
 
 
 def request_digest(request: InboundRequest) -> str:
     canonical = json.dumps(
-        [str(request.agent), request.kind, request.content, request.payload_json],
+        [str(request.agent), request.content, request.payload_json],
         ensure_ascii=False,
         separators=(",", ":"),
     )
@@ -150,6 +154,10 @@ class DeliveryResult:
 
 
 class OperationKeyConflictError(ValueError): ...
+
+
+class MessageNotDeliveredError(RuntimeError):
+    """A send did not return a receipt; the message says whether it can have been delivered."""
 
 
 @dataclass(frozen=True, slots=True)

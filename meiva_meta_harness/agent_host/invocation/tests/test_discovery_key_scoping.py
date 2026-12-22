@@ -10,6 +10,7 @@ from uuid import UUID
 
 import pytest
 
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.lm.harness.antigravity.transcript.input_store import (
     BoundInput,
     input_row_digest,
@@ -58,7 +59,7 @@ def _database() -> sqlite3.Connection:
 
 
 def _fact(conn: sqlite3.Connection, key: str, text: str) -> tuple[int, str]:
-    request = InboundRequest(_AGENT, _USER, OperationKey(key), "chat", text)
+    request = InboundRequest(_AGENT, _USER, OperationKey(key), InboxKind.USER, text)
     receipt = insert_inbound(conn, request, digest=request_digest(request))
     return receipt.inbox_id, receipt.inbox_operation_id
 

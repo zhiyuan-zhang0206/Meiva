@@ -101,7 +101,7 @@ from meiva.support.host_sdk import (
     RestartSelf,
     ScheduleDirectoryRead,
     SelfTimelineRead,
-    SendAccepted,
+    SendDelivered,
     SendToAgent,
     SetSteps,
     ShellSessionReleased,
@@ -110,6 +110,7 @@ from meiva.support.host_sdk import (
     StepsUpdatedResult,
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules import ScheduleNotFoundError
+from meiva_meta_harness.domain.inbox.host_write import MessageNotDeliveredError
 
 from .callers import AgentCaller, DetachedShellCaller, ExternalCaller, ScheduleProcessCaller
 from .decisions import ScheduleSpec, schedule_spec, sdk_schedule_row
@@ -204,12 +205,14 @@ async def send_message_sdk(
         )
     except UnknownAgentError:
         return HostSDKRefusal(reason="unknown_alias")
-    return SendAccepted()
+    except MessageNotDeliveredError as error:
+        return HostSDKRefusal(reason="not_delivered", detail=str(error))
+    return SendDelivered()
 
 
 async def send_message_mcp(
     service: HostCapabilityService, query: SendMessageQuery, caller: ExternalCaller
-) -> SendAccepted:
+) -> SendDelivered:
     await service.send_message(
         query.to,
         query.content,
@@ -217,7 +220,7 @@ async def send_message_mcp(
         operation_key=query.operation_key,
         delivery=query.delivery,
     )
-    return SendAccepted()
+    return SendDelivered()
 
 
 async def spawn_agent_sdk(
@@ -400,9 +403,11 @@ async def send_from_schedule_sdk(
         )
     except UnknownAgentError:
         return HostSDKRefusal(reason="unknown_alias")
+    except MessageNotDeliveredError as error:
+        return HostSDKRefusal(reason="not_delivered", detail=str(error))
     if not accepted:
         return HostSDKRefusal(reason="unauthorized")
-    return SendAccepted()
+    return SendDelivered()
 
 
 async def identity_sdk(

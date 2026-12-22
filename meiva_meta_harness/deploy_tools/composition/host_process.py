@@ -159,7 +159,6 @@ from meiva_meta_harness.browser_http.server import BrowserListenerConfig, maybe_
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.fleet.activity import activity_peer_route, pull_activity
 from meiva_meta_harness.fleet.agents.agent_calls import AgentPeerCalls
-from meiva_meta_harness.fleet.agents.agent_message_http import unconfigured_exchange
 from meiva_meta_harness.fleet.config import PeerConfig
 from meiva_meta_harness.fleet.host_status import HostStatusPeer
 from meiva_meta_harness.fleet.listener import PeerRoute, StreamPeerRoute
@@ -272,7 +271,7 @@ def _steps_publisher(watch: ConversationStreams) -> Callable[[UUID], None]:
 
 def _live_extra_routes(
     local_routes: LocalRoutes,
-    delivery: AgentMessageDelivery | None,
+    delivery: AgentMessageDelivery,
     relay: UserRelay | None,
     local: HostLocalAPI,
     quiesce: QuiesceGate,
@@ -327,17 +326,10 @@ async def serve_host(
             peer_config,
             writes,
             home,
-            wake_outbox=local.outbox.wake,
             timeout_s=_PEER_TIMEOUT_S,
             clock=process.clock.now,
         )
-        delivery = (
-            peer.delivery
-            if peer is not None
-            else None
-            if local.managed is None and not client_owned
-            else AgentMessageDelivery(writes, local.outbox.wake)
-        )
+        delivery = AgentMessageDelivery(writes) if peer is None else peer.delivery
         watch = ConversationStreams()
         shells = HostShells(writes, home, process.clock.now, token_factory=process.read_nonce)
         lifecycle = LifecycleAccess(shells=shells)
@@ -387,7 +379,6 @@ async def serve_host(
             stop,
             local.active,
             local.inbox,
-            local.outbox,
             local.user,
             delivery,
             sdk,
@@ -457,9 +448,8 @@ async def _run_live_services(
     stop: asyncio.Event,
     active: set[UUID],
     inbox: QueueWake,
-    outbox: QueueWake,
     user: OriginPrincipal,
-    delivery: AgentMessageDelivery | None,
+    delivery: AgentMessageDelivery,
     sdk: HostSDKServer,
     peer: PeerWorker | None,
     harness: RuntimeHarnesses,
@@ -485,9 +475,6 @@ async def _run_live_services(
             stop,
             active,
             inbox,
-            outbox,
-            delivery,
-            unconfigured_exchange if peer is None else peer.exchange,
             harness,
             delivery_service,
             provider_roster,
@@ -552,7 +539,7 @@ async def _run_live_services(
         builtins = await _reconcile_builtins(process, writes)
         engine = HostScheduleEngine(
             HostScheduleDatabases(writes, lambda: tuple(active)),
-            HostScheduleSink(writes, delivery),
+            HostScheduleSink(delivery, asyncio.get_running_loop()),
             script_launch(process.schedules, sdk_socket=sdk.path, builtins=builtins),
             process.clock.now,
             timers=process.clock.timers,
@@ -587,7 +574,7 @@ async def _run_live_services(
             issuer_url=config.external_mcp_issuer_url,
             allow_fake_ip_webhooks=config.external_mcp_allow_fake_ip_webhooks,
             agent_calls=agent_calls,
-            message_outbox=delivery,
+            message_delivery=delivery,
             peer_status=live_status.peer,
             peer_directory=None if peer is None else peer.directory,
             available_harnesses=config.available_harnesses(),
@@ -608,7 +595,7 @@ async def _run_live_services(
             ),
             attached_status=clients.status,
             read_liveness=liveness_link,
-            send_schedule_message=HostScheduleSink(writes, delivery).from_node,
+            send_schedule_message=HostScheduleSink(delivery, asyncio.get_running_loop()).from_node,
             steps_notify=_steps_publisher(watch),
             lifecycle=lifecycle,
             workspaces=workers.workspaces,
@@ -677,7 +664,6 @@ async def _run_live_services(
             process.clock.now,
             agents=lambda: tuple(provider_roster),
             agent_alias=numbers.number,
-            delivery=delivery,
         )
         sched_service, sched_peer = _schedule_routes(sched_service, peer)
         _wire_user_access(
@@ -720,7 +706,6 @@ async def _run_live_services(
             workers,
             provisioned,
             inbox,
-            outbox,
             shells,
             live_status,
             mcp_bridge.hub,
@@ -747,7 +732,6 @@ async def _run_live_services(
         quiesce.shutdown(delivery_service.cancel_for_shutdown)
         await listeners.aclose()
         inbox.stop()
-        outbox.stop()
 
 
 def _start_host_background(
@@ -755,7 +739,6 @@ def _start_host_background(
     workers: BirthWorkers,
     provisioned: ProvisionedHost,
     inbox: QueueWake,
-    outbox: QueueWake,
     shells: HostShells,
     live_status: HostStatusService,
     hub: EventHub,
@@ -763,7 +746,7 @@ def _start_host_background(
     stop: asyncio.Event,
 ) -> None:
     workers.start_active(provisioned.attached_agents | provisioned.record_free_agents)
-    _ = tasks.create_task(sweep_queues(inbox, outbox, stop))
+    _ = tasks.create_task(sweep_queues(inbox, stop))
     _ = tasks.create_task(shells.sweep_loop(stop))
     _ = tasks.create_task(live_status.sync_loop(stop))
     _ = tasks.create_task(hub.run_webhook_worker(stop))
@@ -800,7 +783,7 @@ async def _start_sdk(
     process: HostProcess,
     writes: HostLocalWrites,
     home: Path,
-    delivery: AgentMessageDelivery | None,
+    delivery: AgentMessageDelivery,
 ) -> HostSDKServer:
     authority = HostSDKServer(
         host_sdk_socket_path(home, serving),
@@ -816,7 +799,7 @@ def _register_agent_calls(
     process: HostProcess,
     writes: HostLocalWrites,
     turns: DeliveryService,
-    delivery: AgentMessageDelivery | None,
+    delivery: AgentMessageDelivery,
     sdk: HostSDKServer | None,
     peer: PeerWorker | None,
     *,

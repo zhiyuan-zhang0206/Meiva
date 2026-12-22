@@ -12,6 +12,7 @@ from uuid import UUID, uuid5
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.clock.tests.fakes import system_clock
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
@@ -90,7 +91,7 @@ def _host(path: Path, wake: _Wake) -> HostLocalWrites:
 
 def _inbound(text: str) -> InboundRequest:
     return InboundRequest(
-        AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), "chat", text
+        AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), InboxKind.PEER, text
     )
 
 

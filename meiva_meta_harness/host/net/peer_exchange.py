@@ -58,6 +58,10 @@ class PeerHTTPStatusError(ConnectionError):
         self.body = body
 
 
+class PeerUnreachableError(ConnectionError):
+    """No connection to the peer was made, so it received nothing."""
+
+
 class PeerReplyTooLargeError(ValueError): ...
 
 
@@ -111,8 +115,10 @@ async def post_peer_bytes(
                 if len(raw) + len(part) > limit:
                     raise PeerReplyTooLargeError("peer reply exceeds the limit")
                 raw.extend(part)
+    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+        raise PeerUnreachableError(str(exc) or type(exc).__name__) from exc
     except httpx.RequestError as exc:
-        raise ConnectionError(str(exc)) from exc
+        raise ConnectionError(str(exc) or type(exc).__name__) from exc
     return bytes(raw)
 
 

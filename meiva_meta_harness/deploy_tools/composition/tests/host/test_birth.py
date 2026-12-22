@@ -91,7 +91,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
 )
 from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering, PeerContractError
 from meiva_meta_harness.domain.to_user.host_workspace import HostWorkspaceRead
-from meiva_meta_harness.fleet.agents.agent_message_http import unconfigured_exchange
 from meiva_meta_harness.host.host_bootstrap import meiva_token_file
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
@@ -664,9 +663,6 @@ async def test_birth_workers_register_workspace_for_live_document_and_file_reads
             stop=stop,
             active=active,
             inbox=QueueWake(loop),
-            outbox=QueueWake(loop),
-            delivery=None,
-            exchange=unconfigured_exchange,
             harness=cast(RuntimeHarnesses, harness),
             delivery_service=cast(DeliveryService, delivery),
             roster=roster,
@@ -757,9 +753,6 @@ async def test_user_created_meiva_agent_runs_live_and_reopens_after_restart(
             stop=stop,
             active=active,
             inbox=QueueWake(loop),
-            outbox=QueueWake(loop),
-            delivery=None,
-            exchange=unconfigured_exchange,
             harness=harness,
             delivery_service=cast(DeliveryService, delivery),
             roster=roster,

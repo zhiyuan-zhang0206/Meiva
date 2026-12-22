@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
-from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Generator, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Final
 from uuid import UUID
 
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.host.env.processes import ProcessHomes
 from meiva_meta_harness.agent_host.daemon.schedules.builtin_schedules import (
     BuiltinSchedule,
@@ -33,10 +34,8 @@ from meiva_meta_harness.agent_host.invocation.host_schedules import (
     reconcile_builtins,
 )
 from meiva_meta_harness.domain.inbox.host_write import (
-    InboundRequest,
-    NotCurrentHostError,
+    DeliveryReceipt,
     OperationKey,
-    machine_schedule_principal,
 )
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
@@ -160,41 +159,25 @@ class HostScheduleDatabases:
 
 
 # meiva:note
-# Where a fire's message goes, on the path agent-to-agent messages take. An AgentSchedule
-# enqueues into its owner's outbox; a NodeSchedule (and a node schedule script's send) into the
-# node's own outbox in `host.db`, as `machine-schedule:<node>`. Either outbox delivers to a local
-# agent here or to the host that runs a remote one, once per operation key. A host without
-# message delivery (no peers and no managed agents) accepts a node message for a local agent
-# directly and refuses any other target, which the schedule records as its `last_error`.
+# Where a fire's message goes, on the path agent-to-agent messages take: an AgentSchedule sends as
+# its owner, a NodeSchedule (and a node schedule script's send) as `machine-schedule:<node>`. The
+# send is one direct call; the engine calls from a worker thread and waits for it on the host's
+# event loop, and a failure raises here, which the schedule records as its `last_error`.
 @dataclass(frozen=True, slots=True)
 class HostScheduleSink:
-    writes: HostLocalWrites
-    delivery: AgentMessageDelivery | None
+    delivery: AgentMessageDelivery
+    loop: asyncio.AbstractEventLoop
 
     def from_agent(self, owner: UUID, target: UUID, key: str, content: str) -> None:
-        if self.delivery is None:
-            raise RuntimeError("this host has no agent message delivery")
-        _ = self.delivery.enqueue(owner, target, OperationKey(key), content, kind="chat")
+        self._wait(
+            self.delivery.send(owner, target, OperationKey(key), content, kind=InboxKind.SCHEDULE)
+        )
 
     def from_node(self, target: UUID, key: str, content: str) -> None:
-        if self.delivery is not None:
-            _ = self.delivery.enqueue_from_node(target, OperationKey(key), content)
-            return
-        node = self.writes.node.local_node
-        route = self.writes.read_route_snapshot(target)
-        if route.host_node != node:
-            raise NotCurrentHostError(
-                f"agent {target} is hosted on {route.host_node}; this host has no peer delivery"
-            )
-        _ = self.writes.accept(
-            InboundRequest(
-                target,
-                machine_schedule_principal(node),
-                OperationKey(key),
-                "chat",
-                content,
-            )
-        )
+        self._wait(self.delivery.send_from_node(target, OperationKey(key), content))
+
+    def _wait(self, send: Coroutine[object, object, DeliveryReceipt]) -> None:
+        _ = asyncio.run_coroutine_threadsafe(send, self.loop).result()
 
 
 # meiva:note
@@ -239,10 +222,6 @@ async def _wait_any(stop: asyncio.Event, changed: asyncio.Event, *, timeout: flo
 # meiva:note
 # The CLI and web routes of the schedule engine, and the peer route another member's request
 # arrives on.
-def _nothing_undelivered(_source: UUID | None) -> tuple[tuple[UUID, int], ...]:
-    return ()
-
-
 def build_schedule_service(
     writes: HostLocalWrites,
     node: str,
@@ -252,7 +231,6 @@ def build_schedule_service(
     *,
     agents: Callable[[], Sequence[UUID]],
     agent_alias: Callable[[UUID], int | None],
-    delivery: AgentMessageDelivery | None = None,
 ) -> HostSchedulesService:
     return HostSchedulesService(
         node=node,
@@ -263,5 +241,4 @@ def build_schedule_service(
         work_root=home / "state" / WORK_DIRECTORY,
         agents=agents,
         agent_alias=agent_alias,
-        undelivered=_nothing_undelivered if delivery is None else delivery.pending,
     )

@@ -13,6 +13,7 @@ from pydantic import TypeAdapter
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.handoff import RECENT_EXCHANGES, HandoffFacts, HumanExchange, handoff_notes
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.inbox_kind import DELIVERABLE_INBOX_KINDS, InboxKind
 from base.api_contracts.conversation.timeline_v4 import (
     TimelineBodyState,
     TimelineItemKind,
@@ -25,7 +26,6 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection_reads imp
     ProjectionReader,
 )
 from meiva_meta_harness.agent_host.invocation.host_local import (
-    HARNESS_HANDOFF_KIND,
     HarnessTurn,
     HostLocalWrites,
 )
@@ -66,8 +66,10 @@ def _pending_inbox_count(conn: Connection, running: frozenset[int] = frozenset()
     )
     if running:
         excluded.append("host_inbox.id NOT IN (SELECT value FROM json_each(?))")
-    where = " AND ".join(("kind IN ('chat', 'message')", *excluded))
-    values: tuple[object, ...] = (json.dumps(sorted(running)),) if running else ()
+    where = " AND ".join(("kind IN (SELECT value FROM json_each(?))", *excluded))
+    values: tuple[object, ...] = (json.dumps(sorted(DELIVERABLE_INBOX_KINDS)),)
+    if running:
+        values += (json.dumps(sorted(running)),)
     match object_of(
         conn.execute(
             f"SELECT count(*) FROM host_inbox WHERE {where}",  # noqa: S608
@@ -202,7 +204,7 @@ async def prepare_handoff(
         agent,
         OriginPrincipal("system"),
         OperationKey(f"harness-switch:{sha256(identity.encode()).hexdigest()}"),
-        HARNESS_HANDOFF_KIND,
+        InboxKind.HARNESS_HANDOFF,
         wrap_system_note(
             f"Harness switched from {facts.before.value} to {facts.after.value} because {facts.reason}."
         ),

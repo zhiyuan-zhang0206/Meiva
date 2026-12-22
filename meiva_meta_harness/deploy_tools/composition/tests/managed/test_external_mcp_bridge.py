@@ -103,7 +103,6 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
 )
 from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
-from meiva_meta_harness.fleet.agents.agent_message_http import unconfigured_exchange
 
 _OBJ = TypeAdapter(dict[str, object])
 _ROWS = TypeAdapter(list[dict[str, object]])
@@ -261,7 +260,7 @@ def setup_bridge_app(
         attached_run_status=AttachedRunStatusReader(writes, lambda _: None),
         birth_service=birth,
         memory_root=memory_root,
-        message_outbox=AgentMessageDelivery(writes),
+        message_delivery=AgentMessageDelivery(writes),
     )
     hub.on_gone = bridge.delete_subscription
     auth = McpAuthService(
@@ -287,13 +286,6 @@ def setup_bridge_app(
         )
     )
     return app, bridge, registered
-
-
-async def send_outbox(bridge: HostExternalMcpBridge, source: UUID) -> None:
-    """Run the Host's outbox worker once: an accepted message leaves the sender's outbox."""
-    outbox = bridge.message_outbox
-    assert isinstance(outbox, AgentMessageDelivery)
-    assert await outbox.dispatch_pending(source, unconfigured_exchange) > 0
 
 
 async def _mcp_rpc(
@@ -817,7 +809,7 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         allow_fake_ip_webhooks=over.external_mcp_allow_fake_ip_webhooks,
         workspaces=workspaces,
         birth_service=bridge.birth_service,
-        message_outbox=bridge.message_outbox,
+        message_delivery=bridge.message_delivery,
     )
     assert b2.hub.allow_fake_ip_webhooks is True
     browser = build_browser_listener(
@@ -920,7 +912,6 @@ async def _exchange_one_message(
         "send_message",
         {"caller": other, "to": first["agent_alias"], "content": "Hello, Reviewer"},
     )
-    await send_outbox(bridge, UUID(other))
     pulled = await _local_ok(client, "get_inbox", {"caller": me})
     (message,) = _ROWS.validate_python(pulled["messages"])
     assert "Hello, Reviewer" in str(message["content"])

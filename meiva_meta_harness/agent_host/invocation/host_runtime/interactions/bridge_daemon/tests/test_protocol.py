@@ -14,6 +14,7 @@ import pytest
 from fastapi import FastAPI
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
 from base.api_contracts.external_bridge.wire import (
     BRIDGE_ACK,
@@ -144,7 +145,7 @@ def _accept(
             AGENT,
             OriginPrincipal(origin),
             OperationKey(key),
-            "chat",
+            InboxKind.PEER if origin.startswith("agent:") else InboxKind.USER,
             key if content is None else content,
             delivery=mode,
         )
@@ -214,6 +215,15 @@ async def test_every_route_requires_the_machine_token(tmp_path: Path) -> None:
         assert bad.status_code == 400
 
 
+async def test_a_retired_message_type_is_never_offered(tmp_path: Path) -> None:
+    client, writes, _hub, _grant = _fixture(tmp_path)
+    retired, kept = _accept(writes, "old"), _accept(writes, "new")
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = conn.execute("UPDATE host_inbox SET kind = 'retired' WHERE id = ?", (retired,))
+    async with client:
+        assert [item.inbox_id for item in (await _page(client)).items] == [kept]
+
+
 async def test_pull_rescans_pending_and_ack_commits_receipt_atomically(tmp_path: Path) -> None:
     client, writes, _hub, _grant = _fixture(tmp_path)
     ids = [_accept(writes, key) for key in ("first", "second", "third")]
@@ -229,10 +239,9 @@ async def test_pull_rescans_pending_and_ack_commits_receipt_atomically(tmp_path:
         assert first_page.next_cursor == ids[1]
         assert [item.inbox_id for item in (await _page(client, cursor=ids[1])).items] == ids[2:]
         first, second = first_page.items
-        ack = first.model_dump(exclude={"delivery_mode", "attachments"}, mode="json")
+        ack = first.model_dump(exclude={"content", "delivery_mode", "attachments"}, mode="json")
         receipt = {"provider": "antigravity", "native_key": "native-first"}
         ack["receipt"] = receipt
-        assert (await _post(client, BRIDGE_ACK, {**ack, "content": "changed"})).status_code == 409
         assert (
             await _post(client, BRIDGE_ACK, {**ack, "operation_id": "other"})
         ).status_code == 409
@@ -244,7 +253,7 @@ async def test_pull_rescans_pending_and_ack_commits_receipt_atomically(tmp_path:
             )
         ).status_code == 409
         other = {
-            **second.model_dump(exclude={"delivery_mode", "attachments"}, mode="json"),
+            **second.model_dump(exclude={"content", "delivery_mode", "attachments"}, mode="json"),
             "receipt": receipt,
         }
         assert (await _post(client, BRIDGE_ACK, other)).status_code == 409
@@ -387,7 +396,6 @@ async def test_stream_reports_durable_watermark_and_stops_after_revoke(tmp_path:
                     payload = {
                         "inbox_id": inbox_id,
                         "operation_id": "pending",
-                        "content": "pending",
                         "receipt": {"provider": "antigravity", "native_key": "pending"},
                     }
                 case _:
@@ -582,7 +590,7 @@ async def _ack_all(client: httpx.AsyncClient, *, prefix: str = "native") -> list
     page = await _page(client)
     acked: list[int] = []
     for item in page.items:
-        ack = item.model_dump(exclude={"delivery_mode", "attachments"}, mode="json")
+        ack = item.model_dump(exclude={"content", "delivery_mode", "attachments"}, mode="json")
         ack["receipt"] = {"provider": "antigravity", "native_key": f"{prefix}-{item.inbox_id}"}
         reply = await _post(client, BRIDGE_ACK, ack)
         _ = reply.raise_for_status()
@@ -853,7 +861,7 @@ async def test_projection_before_ack_completes_cleanly_and_strips_whitespace(
             item = TimelineStoreV4().get_item_by_inbox_id(conn, inbox_id)
             assert item is not None
             assert item.status is TimelineItemStatus.COMPLETED
-        ack = offered.model_dump(exclude={"delivery_mode", "attachments"}, mode="json")
+        ack = offered.model_dump(exclude={"content", "delivery_mode", "attachments"}, mode="json")
         ack["receipt"] = {"provider": "antigravity", "native_key": "race-key"}
         assert (await _post(client, BRIDGE_ACK, ack)).json() == {"already_acked": False}
         assert _user_items(writes) == [(f"inbox:{inbox_id}", "hello race\n", "user", "main:agy:9")]
@@ -886,7 +894,7 @@ async def test_bridge_input_in_context_completes_and_promotes_unmatched_ack(
     async with client:
         inbox_id = _accept(writes, "op-unmatched", content="original UI text")
         (offered,) = (await _page(client)).items
-        ack = offered.model_dump(exclude={"delivery_mode", "attachments"}, mode="json")
+        ack = offered.model_dump(exclude={"content", "delivery_mode", "attachments"}, mode="json")
         ack["receipt"] = {"provider": "antigravity", "native_key": "unmatched-key"}
         assert (await _post(client, BRIDGE_ACK, ack)).json() == {"already_acked": False}
         await _post_events_ok(

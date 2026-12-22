@@ -11,6 +11,7 @@ import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.host.status import LiveHostUsage
 from meiva.support.host_sdk import HostSDKClient, HostSDKError
 from meiva_meta_harness.domain.inbox.host_write import (
@@ -88,21 +89,15 @@ _PAGE = TypeAdapter(_Page)
 def _seed_existing_user_receipt(home: Path) -> None:
     principal = OriginPrincipal(f"user:{CLUSTER}")
     key = OperationKey("existing-node-key")
-    request = InboundRequest(AGENT, principal, key, "chat", "already committed")
+    request = InboundRequest(AGENT, principal, key, InboxKind.USER, "already committed")
     operation = inbox_operation_id(AGENT, principal, key)
     database = home / "state" / "agents" / str(AGENT) / "agent.db"
     with AGENT_DB.write(database, timeout_s=2, darwin=False) as conn:
         _ = conn.execute(
             "INSERT INTO host_inbox "
-            "(id, inbox_operation_id, principal, kind, content, delivery) "
-            "VALUES (1, ?, ?, 'chat', ?, 'steer')",
-            (operation, principal.value, request.content),
-        )
-        _ = conn.execute(
-            "INSERT INTO host_inbox_receipts "
-            "(principal, operation_key, digest, inbox_id, inbox_operation_id) "
-            "VALUES (?, ?, ?, 1, ?)",
-            (principal.value, key.value, request_digest(request), operation),
+            "(id, inbox_operation_id, principal, operation_key, digest, kind, content, delivery) "
+            "VALUES (1, ?, ?, ?, ?, 'user', ?, 'steer')",
+            (operation, principal.value, key.value, request_digest(request), request.content),
         )
         _ = conn.execute(
             "INSERT INTO timeline_items "
@@ -825,9 +820,7 @@ async def _probe_harness_sdk(home: Path, unused_tcp_port_factory: Callable[[], i
         assert {entry["note_type"] for entry in notes} == {"peer_message"}
         database = home / "state" / "agents" / str(OTHER_AGENT) / "agent.db"
         with AGENT_DB.read(database, timeout_s=3) as conn:
-            assert conn.execute(
-                "SELECT principal, operation_key FROM host_inbox_receipts"
-            ).fetchall() == [
+            assert conn.execute("SELECT principal, operation_key FROM host_inbox").fetchall() == [
                 (f"agent:{AGENT}", "fixture-sdk-send"),
             ]
             assert conn.execute("SELECT content FROM host_inbox").fetchall() == [

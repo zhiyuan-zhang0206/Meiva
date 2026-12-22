@@ -15,6 +15,7 @@ import pytest
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.ask import parse_ask_items
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.harness.values import AttachedRunStatus
 from base.api_contracts.host.agent_roster import (
     AgentDirectoryQuery,
@@ -143,7 +144,7 @@ def _host(home: Path, *, pending: bool = True) -> HostLocalWrites:
                 AGENT,
                 OriginPrincipal("user:fixture"),
                 OperationKey("node-send-v2:00000000-0000-4000-a000-00000000f01b"),
-                "chat",
+                InboxKind.USER,
                 "request",
             )
         )
@@ -217,7 +218,8 @@ async def test_live_sdk_lease_refuses_writes_after_handoff_and_revokes(
             assert (await _request(caller, b"send")).endswith("unavailable")
         assert (await _request(caller, b"identity")).endswith("unauthorized")
     with AGENT_DB.read(home / str(AGENT) / "agent.db", timeout_s=3) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM agent_message_outbox").fetchone() == (0,)
+        # Only the message pending before the run is there: the refused sends wrote nothing.
+        assert conn.execute("SELECT COUNT(*) FROM host_inbox").fetchone() == (1,)
 
 
 def _sdk_test_bridge(
@@ -615,8 +617,8 @@ async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_
                 b'wire:{"action":"schedule_send","target":43,"ordinal":1,"content":"tick"}',
             ),
         ) == {"result": "refused", "reason": "operation_conflict"}
-        assert await _request(caller, b"schedule-send") == "accepted"
-        assert await _request(caller, b"schedule-send-remote") == "accepted"
+        assert await _request(caller, b"schedule-send") == "delivered"
+        assert await _request(caller, b"schedule-send-remote") == "delivered"
         assert [(target, content) for target, _key, content in sent] == [
             (AGENT, "tick"),
             (OTHER_AGENT, "tick"),

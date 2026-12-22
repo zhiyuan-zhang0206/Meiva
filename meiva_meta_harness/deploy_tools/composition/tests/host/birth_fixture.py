@@ -162,7 +162,7 @@ def capability_bridge(
         attached_run_status=AttachedRunStatusReader(writes, lambda _agent: None),
         birth_service=birth_service,
         agent_calls=agent_calls,
-        message_outbox=None if agent_calls is None else agent_calls.delivery,
+        message_delivery=None if agent_calls is None else agent_calls.delivery,
         send_schedule_message=send_schedule_message,
         steps_notify=steps_notify,
         lifecycle=LifecycleAccess() if lifecycle is None else lifecycle,
@@ -416,7 +416,7 @@ async def _start_peer_node(
         peer_nodes=frozenset({peer_name}),
     )
     directory = PeerDirectory(exchange, name, frozenset({peer_name}))
-    delivery = AgentMessageDelivery(writes, locator=directory)
+    delivery = AgentMessageDelivery(writes, locator=directory, exchange=exchange)
 
     turns = RecordedTurns()
     activity = UserActivity(

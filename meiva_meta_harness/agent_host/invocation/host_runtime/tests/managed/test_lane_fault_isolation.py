@@ -8,6 +8,7 @@ from uuid import UUID
 import pytest
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.harness.arp.commands import SteerCommand
 from base.api_contracts.harness.arp.events import ArpEvent, ContextUsage
 from base.clock.tests.fakes import system_clock
@@ -143,7 +144,7 @@ def _request(text: str) -> InboundRequest:
         AGENT,
         OriginPrincipal("user:fixture"),
         OperationKey(text),
-        "chat",
+        InboxKind.USER,
         text,
         delivery=InboxDelivery.QUEUE,
     )

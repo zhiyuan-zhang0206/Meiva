@@ -56,7 +56,7 @@ async def test_every_unanswered_peer_is_warned_with_its_name_elapsed_time_and_re
         assert matched, message
         logged[matched[1]] = (float(matched[2]), matched[3])
     assert {node: reason for node, (_, reason) in logged.items()} == {
-        "down": "ConnectionError (ConnectError)",
+        "down": "PeerUnreachableError (ConnectError)",
         "failing": "PeerHTTPStatusError 503",
         "impostor": "returned a different Host identity",
         "slow": "deadline exceeded",

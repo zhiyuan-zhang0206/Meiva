@@ -16,6 +16,7 @@ import pytest
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.untyped import object_of
 from base.lm.pricing import PriceBook
@@ -108,7 +109,7 @@ class _Host:
             AGENT,
             OriginPrincipal("user:fixture"),
             OperationKey(f"node-send-v2:{text}"),
-            "chat",
+            InboxKind.USER,
             text,
             delivery=delivery,
         )

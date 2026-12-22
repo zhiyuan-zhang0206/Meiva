@@ -100,10 +100,6 @@ class _NoWake:
         del agent
 
 
-def _no_wake_outbox(_source: object) -> None:
-    return None
-
-
 async def _unused_apply(
     _action: object, _agent: UUID, _raw: bytes, _authorize: object
 ) -> tuple[int, bytes, str]:
@@ -220,7 +216,6 @@ class _Host:
             peer_config,
             self.writes,
             self.home,
-            wake_outbox=_no_wake_outbox,
             timeout_s=2.0,
         )
         if worker is None:

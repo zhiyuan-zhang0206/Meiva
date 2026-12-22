@@ -1,9 +1,10 @@
 """Schedule messages take the agent message path to an agent another host runs."""
 
+import asyncio
 from asyncio import Server
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
@@ -16,7 +17,6 @@ from base.daemon.http_transport import start_daemon_http
 from base.host.boundary.untyped import object_of
 from base.host.env.processes import ProcessHomes
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import (
-    NODE_OUTBOX,
     AgentHome,
     AgentMessageDelivery,
 )
@@ -34,7 +34,6 @@ from meiva_meta_harness.agent_host.invocation.host_schedules import (
     ScriptLaunch,
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules.plan import ScheduleTrigger
-from meiva_meta_harness.domain.inbox.host_write import OperationKey
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
 from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
@@ -46,7 +45,6 @@ from meiva_meta_harness.fleet.agents.agent_message_http import (
     MAX_AGENT_MESSAGE_PACKET_BYTES,
     AgentMessagePeerExchange,
     agent_message_peer_route,
-    unconfigured_exchange,
 )
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
@@ -102,7 +100,7 @@ def _engine(delivery: AgentMessageDelivery, work: Path) -> HostScheduleEngine:
     writes = delivery.writes
     engine = HostScheduleEngine(
         HostScheduleDatabases(writes, lambda: (OTHER_AGENT,)),
-        HostScheduleSink(writes, delivery),
+        HostScheduleSink(delivery, asyncio.get_running_loop()),
         ScriptLaunch(
             interpreter=Path("python"),
             environ={},
@@ -166,15 +164,10 @@ async def test_a_node_message_schedule_reaches_a_remote_agent_through_the_peer(
     tmp_path: Path,
 ) -> None:
     mini, air = _cluster(tmp_path)
-    engine = _engine(mini, tmp_path)
-    row = engine.create(None, _message(AGENT, "arbitrate", "machine-schedule:mini"))
-
-    _ = engine.tick()
-    assert mini.pending(None) == ((AGENT, 1),)
     async with _peer(air) as exchange:
-        assert await mini.dispatch_pending(NODE_OUTBOX, exchange) == 1
-        assert await mini.dispatch_pending(NODE_OUTBOX, exchange) == 0
-    assert mini.pending(None) == ()
+        engine = _engine(replace(mini, exchange=exchange), tmp_path)
+        row = engine.create(None, _message(AGENT, "arbitrate", "machine-schedule:mini"))
+        _ = await asyncio.to_thread(engine.tick)
 
     assert _inbox(air, AGENT) == [("machine-schedule:mini", "arbitrate")]
     assert engine.read(None, row.id).last_error is None
@@ -184,42 +177,50 @@ async def test_a_node_script_send_reaches_a_remote_agent_once_per_operation_key(
     tmp_path: Path,
 ) -> None:
     mini, air = _cluster(tmp_path)
-    sink = HostScheduleSink(mini.writes, mini)
-
-    # What the host SDK hands the sink for one `send_message` of a script run.
-    sink.from_node(AGENT, "schedule-sdk:" + "a" * 64, "tab guard tripped")
-    sink.from_node(AGENT, "schedule-sdk:" + "a" * 64, "tab guard tripped")
     async with _peer(air) as exchange:
-        assert await mini.dispatch_pending(NODE_OUTBOX, exchange) == 1
+        sink = HostScheduleSink(replace(mini, exchange=exchange), asyncio.get_running_loop())
+        # What the host SDK hands the sink for one `send_message` of a script run.
+        for _ in range(2):
+            await asyncio.to_thread(
+                sink.from_node, AGENT, "schedule-sdk:" + "a" * 64, "tab guard tripped"
+            )
 
     assert _inbox(air, AGENT) == [("machine-schedule:mini", "tab guard tripped")]
-    receipt = mini.enqueue_from_node(
-        AGENT, OperationKey("schedule-sdk:" + "a" * 64), "tab guard tripped"
-    ).receipt
-    assert receipt is not None and receipt.principal.value == "machine-schedule:mini"
 
 
 async def test_a_node_message_to_a_local_agent_is_accepted_here(tmp_path: Path) -> None:
     mini, _air = _cluster(tmp_path)
-    sink = HostScheduleSink(mini.writes, mini)
+    sink = HostScheduleSink(mini, asyncio.get_running_loop())
 
-    sink.from_node(OTHER_AGENT, "schedule:node:1:2026-12-18T12:00:00+00:00", "local tick")
+    # A local target takes no peer exchange: this delivery has none.
+    await asyncio.to_thread(
+        sink.from_node, OTHER_AGENT, "schedule:node:1:2026-12-18T12:00:00+00:00", "local tick"
+    )
 
-    # A local target is accepted in process; this exchange would refuse any peer send.
-    assert await mini.dispatch_pending(NODE_OUTBOX, unconfigured_exchange) == 1
     assert _inbox(mini, OTHER_AGENT) == [("machine-schedule:mini", "local tick")]
 
 
-async def test_an_agent_schedule_wakes_a_remote_agent_through_its_outbox(tmp_path: Path) -> None:
+async def test_an_agent_schedule_wakes_a_remote_agent(tmp_path: Path) -> None:
     mini, air = _cluster(tmp_path)
-    engine = _engine(mini, tmp_path)
-    row = engine.create(OTHER_AGENT, _message(AGENT, "wake up", f"agent:{OTHER_AGENT}"))
-
-    _ = engine.tick()
-    assert mini.pending(OTHER_AGENT) == ((AGENT, 1),)
     async with _peer(air) as exchange:
-        assert await mini.dispatch_pending(OTHER_AGENT, exchange) == 1
-    assert mini.pending(OTHER_AGENT) == ()
+        engine = _engine(replace(mini, exchange=exchange), tmp_path)
+        row = engine.create(OTHER_AGENT, _message(AGENT, "wake up", f"agent:{OTHER_AGENT}"))
+        _ = await asyncio.to_thread(engine.tick)
 
     assert _inbox(air, AGENT) == [(f"agent:{OTHER_AGENT}", "wake up")]
     assert engine.read(OTHER_AGENT, row.id).last_error is None
+
+
+async def test_a_fire_to_an_unreachable_machine_is_recorded_and_not_sent_later(
+    tmp_path: Path,
+) -> None:
+    mini, air = _cluster(tmp_path)
+    engine = _engine(mini, tmp_path)  # no connection to any peer
+    row = engine.create(None, _message(AGENT, "arbitrate", "machine-schedule:mini"))
+
+    _ = await asyncio.to_thread(engine.tick)
+
+    failed = engine.read(None, row.id)
+    assert failed.last_error is not None and "machine air" in failed.last_error
+    assert failed.next_fire_at is not None and failed.next_fire_at > _NOW
+    assert _inbox(air, AGENT) == []

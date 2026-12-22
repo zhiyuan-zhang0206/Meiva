@@ -12,6 +12,7 @@ from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import DELIVERABLE_INBOX_KINDS, InboxKind
 from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemKind,
     TimelineItemMeta,
@@ -41,8 +42,6 @@ from base.log import logger
 from meiva.support.context import HostedContext
 from meiva_meta_harness.agent_host.invocation.external.resident_policy import ResidentPolicy
 from meiva_meta_harness.agent_host.invocation.host_local import (
-    CHAT_INBOUND_KINDS,
-    HARNESS_HANDOFF_KIND,
     HarnessTurn,
     HostLocalWrites,
     HostScopeCheck,
@@ -83,7 +82,6 @@ from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inlin
 from .delivery_session import AgentLane, Compact, LiveTurn, SessionDriver, Terminal
 
 _PAGE = 128
-_DELIVERABLE = CHAT_INBOUND_KINDS | {"message"}
 _DEFAULT_POLICY = ResidentPolicy()
 
 
@@ -202,11 +200,11 @@ class DeliveryService:
         inbox_id = fact.receipt.inbox_id
         if inbox_id in state.parked or read_projected_turn_for_inbox(conn, inbox_id) is not None:
             return
-        if fact.kind == HARNESS_HANDOFF_KIND:
+        if fact.kind is InboxKind.HARNESS_HANDOFF:
             handoff = (None, False) if self._active_handoff is None else self._active_handoff(agent)
             if handoff[0] == inbox_id:
                 state.handoff, state.handoff_wake = fact, handoff[1]
-        elif fact.kind in _DELIVERABLE:
+        elif fact.kind in DELIVERABLE_INBOX_KINDS:
             state.pending[inbox_id] = fact
             if fact.delivery is InboxDelivery.STEER:
                 state.flush = True

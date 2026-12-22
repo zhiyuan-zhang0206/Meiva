@@ -4,8 +4,31 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+# The queue of unsent messages every earlier release kept, in host.db and in each agent.db.
+OUTBOX_DDL = """
+CREATE TABLE agent_message_outbox (
+    queue_id INTEGER PRIMARY KEY,
+    operation_key TEXT NOT NULL UNIQUE,
+    target TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    content TEXT NOT NULL,
+    payload_json TEXT,
+    delivery TEXT CHECK (delivery IN ('steer', 'queue')),
+    digest TEXT NOT NULL,
+    last_attempt INTEGER NOT NULL DEFAULT 0,
+    inbox_id INTEGER CHECK (inbox_id > 0),
+    ack_digest TEXT,
+    CHECK ((inbox_id IS NULL) = (ack_digest IS NULL))
+) STRICT;
+CREATE INDEX agent_message_outbox_pending
+    ON agent_message_outbox (last_attempt, queue_id) WHERE inbox_id IS NULL;
+"""
+
 _V4_TABLES = """
 DROP TABLE mcp_agent_contacts;
+CREATE TABLE mcp_inbox_observations (
+    client_id TEXT, agent_uuid TEXT, inbox_id INTEGER, webhook_delivered_at TEXT, pulled_at TEXT
+);
 DROP INDEX idx_host_agent_registry_kind;
 ALTER TABLE host_agent_registry RENAME TO current_registry;
 CREATE TABLE host_agent_registry (
@@ -44,4 +67,4 @@ PRAGMA user_version = 4;
 def downgrade_to_version_4(host_db: Path) -> None:
     """Turn a current host.db back into a version 4 one that holds its numbers as imported ones."""
     with closing(sqlite3.connect(host_db)) as conn, conn:
-        _ = conn.executescript(_V4_TABLES)
+        _ = conn.executescript(OUTBOX_DDL + _V4_TABLES)

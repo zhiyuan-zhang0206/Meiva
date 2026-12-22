@@ -10,6 +10,7 @@ from typing import Literal
 from base.agents.messages.envelope import REPLY_SOURCE
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.quote import HostChatQuote
 from base.api_contracts.conversation.timeline_v4 import (
     TimelineBodyState,
@@ -53,22 +54,29 @@ def _parse_payload(payload_json: str | None) -> dict[str, object]:
 
 
 def _inbox_classification(
-    *,
-    principal: str,
-    kind: str,
-    payload: Mapping[str, object],
+    kind: InboxKind, principal: str
 ) -> tuple[TimelineItemKind, str | None, str]:
-    if kind == "quota_warning":
-        return TimelineItemKind.SYSTEM_NOTE, "platform_notice", "quota_warning"
-    if kind == "harness_handoff":
-        return TimelineItemKind.SYSTEM_NOTE, "platform_notice", "harness_handoff"
-    if principal == "user" or principal.startswith("user:"):
-        if payload.get("source") == REPLY_SOURCE:
-            return TimelineItemKind.SYSTEM_NOTE, "question_answer", REPLY_SOURCE
-        return TimelineItemKind.USER_MESSAGE, None, "user"
-    if principal.startswith(("agent:", "external:")):
-        return TimelineItemKind.SYSTEM_NOTE, "peer_message", principal
-    return TimelineItemKind.SYSTEM_NOTE, "platform_notice", principal
+    """The timeline kind, note type and source of a stored message of this kind."""
+    note = TimelineItemKind.SYSTEM_NOTE
+    match kind:
+        case InboxKind.USER:
+            return TimelineItemKind.USER_MESSAGE, None, "user"
+        case InboxKind.QUESTION_ANSWER:
+            return note, "question_answer", REPLY_SOURCE
+        case InboxKind.PEER:
+            return note, "peer_message", principal
+        case InboxKind.SCHEDULE:
+            return note, "scheduled_wake", principal
+        case InboxKind.BACKGROUND_TASK:
+            return note, "background_task", "background_task"
+        case InboxKind.REPLY_VISIBILITY:
+            return note, "platform_notice", "reply_visibility"
+        case InboxKind.SYSTEM_NOTICE:
+            return note, "platform_notice", "system"
+        case InboxKind.HARNESS_HANDOFF:
+            return note, "platform_notice", "harness_handoff"
+        case InboxKind.RETIRED:
+            raise ValueError("A retired message type is never stored again")
 
 
 def _inbox_meta(
@@ -109,7 +117,7 @@ def inbox_item_write(
     inbox_id: int,
     principal: str,
     operation_key: str,
-    kind: str,
+    kind: InboxKind,
     content: str,
     payload_json: str | None,
     delivery: InboxDelivery,
@@ -119,9 +127,7 @@ def inbox_item_write(
 ) -> TimelineItemWrite:
     """Convert a newly inserted `host_inbox` row into a `TimelineItemWrite`."""
     payload = _parse_payload(payload_json)
-    item_kind, note_type, source = _inbox_classification(
-        principal=principal, kind=kind, payload=payload
-    )
+    item_kind, note_type, source = _inbox_classification(kind, principal)
     normalized_at = normalize_utc_iso(received_at)
     return TimelineItemWrite(
         item_id=f"inbox:{inbox_id}",

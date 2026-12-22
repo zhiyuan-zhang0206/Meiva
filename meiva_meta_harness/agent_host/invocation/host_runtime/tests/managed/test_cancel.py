@@ -6,6 +6,7 @@ from pathlib import Path
 from uuid import UUID
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.harness.arp.commands import SteerCommand
 from base.api_contracts.harness.arp.events import (
     ArpEvent,
@@ -119,7 +120,12 @@ class _Driver:
 
 def _request(text: str, delivery: InboxDelivery) -> InboundRequest:
     return InboundRequest(
-        AGENT, OriginPrincipal("user:fixture"), OperationKey(text), "chat", text, delivery=delivery
+        AGENT,
+        OriginPrincipal("user:fixture"),
+        OperationKey(text),
+        InboxKind.USER,
+        text,
+        delivery=delivery,
     )
 
 
