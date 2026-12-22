@@ -6,12 +6,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { errMsg } from "@/lib/contracts/errors";
 import { isHostQuote, type AnswerQuestions, type ChatQuote, type QuestionDisplay } from "@/lib/contracts/types";
-import { FLEX } from "@/lib/layout/layout";
 import { CONVERSATION_RETENTION_MS } from "@/lib/layout/switch-budget";
 import { useStore } from "@/lib/state/store";
 import type { LiveChatClient, LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
-import { ApiError } from "@/lib/transport/api";
 import { questionBatchIntent, useWallNow, type QuestionSubmitFeedback } from "@/lib/transport/transport-context";
 
 import { orderedTimelineItems } from "./timeline/timeline";
@@ -41,15 +39,12 @@ export function useLiveConversation(
 ) {
   const wallNow = useWallNow();
   const queryClient = useQueryClient();
-  const [sendErrors, setSendErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [olderRequest, setOlderRequest] = useState<{ scope: string; cursor: string; reader: boolean }>();
   const [inFlightQuestions, setInFlightQuestions] = useState<ReadonlyMap<string, readonly number[]>>(() => new Map());
   const [questionFeedbacks, setQuestionFeedbacks] = useState<ReadonlyMap<string, QuestionSubmitFeedback>>(() => new Map());
 
-  const agent = row?.agent;
   const scope = row ? `${row.node}:${row.agent}:${row.harness}:${row.alias ?? ""}` : undefined;
   const canSend = row?.capabilities.submit === true;
-  const sendError = agent === undefined ? undefined : sendErrors.get(agent);
 
   const timelineKey = useMemo(() => timelineQueryKey(scope), [scope]);
   const timeline = useQuery({
@@ -228,6 +223,7 @@ export function useLiveConversation(
       reloadSnapshot();
       refreshRoster();
     },
+    onError: (error) => console.warn("[live-chat] stop failed", error),
   });
 
   const itemsById = cached?.itemsById;
@@ -245,17 +241,6 @@ export function useLiveConversation(
   const available = cached !== undefined && !loadFailed;
   const hasActive = available && (working || activeTurnId !== null || hasActiveItem(ordered));
   const canStop = available && row?.capabilities.stop === true && activeTurnId !== null;
-  const stopUnconfirmed = stop.isError && stop.variables.grant.agent === agent;
-
-  function setSendError(targetAgent: string, error?: string) {
-    setSendErrors((current) => {
-      if (current.get(targetAgent) === error) return current;
-      const next = new Map(current);
-      if (error === undefined) next.delete(targetAgent);
-      else next.set(targetAgent, error);
-      return next;
-    });
-  }
 
   async function submit(content: string, files: string[], clientMessageId: string, quote?: ChatQuote) {
     if (!row || !canSend || (files.length > 0 && row.capabilities.attachments !== true) ||
@@ -267,11 +252,10 @@ export function useLiveConversation(
       const send = client.prepareSubmit(row);
       await send(USER_SEND_OPERATION_PREFIX + clientMessageId, content, reference, files, "steer");
     } catch (error: unknown) {
-      const detail = error instanceof ApiError ? ` ${error.message}` : "";
-      setSendError(row.agent, `Could not confirm the send.${detail} You can edit the draft or try again.`);
+      // No banner: the Composer keeps the draft when this returns false.
+      console.warn("[live-chat] send failed", error);
       return false;
     }
-    setSendError(row.agent);
     reloadSnapshot();
     refreshRoster();
     return true;
@@ -332,24 +316,5 @@ export function useLiveConversation(
     stop: () => {
       if (row && activeTurnId !== null && canStop) stop.mutate({ grant: row, turnId: activeTurnId });
     },
-    status: (
-      <>
-        {loadFailed && <p role="alert" className="px-4 pt-2 text-sm text-destructive">The conversation is unavailable.</p>}
-        {stepsQuery.isError && <p role="alert" className="px-4 pt-2 text-sm text-destructive">Agent steps are unavailable.</p>}
-        {(sendError !== undefined || stopUnconfirmed) && (
-          <div className="px-4 py-1 text-sm text-muted-foreground">
-            {stopUnconfirmed && <p role="alert">The stop request could not be confirmed. You can retry it.</p>}
-            {sendError !== undefined && agent !== undefined && (
-              <div className={`${FLEX} items-start gap-2`}>
-                <p role="alert">{sendError}</p>
-                <button type="button" className="pointer-events-auto shrink-0 underline" onClick={() => setSendError(agent)}>
-                  Dismiss send error
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-      </>
-    ),
   };
 }

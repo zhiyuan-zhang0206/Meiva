@@ -68,7 +68,6 @@ function Harness({
       <button type="button" onClick={() => conv.loadOlder(true)}>Older</button>
       <button type="button" onClick={() => conv.stop()}>Stop</button>
       <button type="button" onClick={() => void conv.submit("hi", [], "msg-1")}>Send</button>
-      {conv.status}
       <UnifiedComposerDock
         agentId={row.agent}
         pendingMessages={withoutTimelineDuplicates(conv.pendingMessages, conv.items)}

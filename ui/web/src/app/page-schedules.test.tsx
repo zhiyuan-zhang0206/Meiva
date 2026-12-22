@@ -44,7 +44,7 @@ it.each([true, false])("opens and focuses the selected Agent's schedule list (de
     const continuation: LiveContinuationView | undefined = agent && address !== null ? {
       address, agent: agent.agent, label: agent.label, inspector: agent,
       readDocument: () => Promise.resolve({ content: null, modified_at: null }),
-      available: true, loading: false, items: [], status: null, hasActiveWork: false, canSend: false, canStop: false,
+      available: true, loading: false, items: [], hasActiveWork: false, canSend: false, canStop: false,
       hasMoreOlder: false, loadingOlder: false, readerLoadingOlder: false, loadOlder: vi.fn(),
       submit: () => Promise.resolve(false), stop: vi.fn(),
     } : undefined;

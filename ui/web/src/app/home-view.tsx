@@ -444,7 +444,6 @@ function HomeContent({
               data-testid="composer-bottom-dock"
               className="pointer-events-none absolute inset-x-0 bottom-0"
             >
-              {resumed?.status}
               {resumed && (
                 <UnifiedComposerDock
                   key={`dock:${resumed.agent}`}

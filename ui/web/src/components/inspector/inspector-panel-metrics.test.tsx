@@ -57,7 +57,6 @@ function makeLiveContinuation(
     available: true,
     loading: false,
     items: [],
-    status: null,
     hasActiveWork: false,
     canSend: true,
     canStop: true,

@@ -89,7 +89,7 @@ function mount() {
         <div data-testid="rows">{rows.join("|")}</div>
         <div data-testid="loading">{String(conv.loading)}</div>
         <button type="button" onClick={() => conv.loadOlder(true)}>Older</button>
-        {conv.status}
+        <div data-testid="available">{String(conv.available)}</div>
       </>
     );
   }
@@ -209,7 +209,7 @@ describe("useLiveConversation switch-back", () => {
       await Promise.resolve();
     });
 
-    expect((await screen.findByRole("alert")).textContent).toBe("The conversation is unavailable.");
+    await waitFor(() => expect(screen.getByTestId("available").textContent).toBe("false"));
     for (const frame of view.renders) expect(frame.rows).toEqual(["first"]);
   });
 

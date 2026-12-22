@@ -183,7 +183,7 @@ it("opens a reply file from Inspector and remembers it when toggling Inspector",
     },
     openWorkspaceFile,
     readDocument: () => Promise.resolve({ content: null, modified_at: null }),
-    available: true, loading: false, items: [], status: null, hasActiveWork: false, canSend: false, canStop: false,
+    available: true, loading: false, items: [], hasActiveWork: false, canSend: false, canStop: false,
     hasMoreOlder: false, loadingOlder: false, readerLoadingOlder: false, loadOlder: vi.fn(),
     submit: () => Promise.resolve(false), stop: vi.fn(),
   };
@@ -425,7 +425,6 @@ it("shows external agent label without header badges and passes display_to_user 
     available: true,
     loading: false,
     items: [makeItem({ item_id: "1", kind: "assistant_message", payload: "Ready for review", reply_mode: "naive" })],
-    status: null,
     hasActiveWork: false,
     canSend: true,
     canStop: false,
@@ -464,7 +463,6 @@ function renderStepsHome(pending: boolean) {
     available: true,
     loading: false,
     items: [],
-    status: null,
     hasActiveWork: true,
     canSend: true,
     canStop: true,
@@ -530,13 +528,12 @@ it("renders no composer dock bar when an agent has no active dock items", () => 
   expect(screen.queryByTestId("composer-dock")).toBeNull();
 });
 
-it("unmounts the previous agent dock cleanly when switching agents and keeps status above the single dock", () => {
+it("unmounts the previous agent dock cleanly when switching agents and keeps a single dock", () => {
   const props = homePageProps();
   const agentA = makeContinuation({
     address: 101,
     agent: "0190a000-0000-7000-8000-000000000101",
     label: "an agent",
-    status: null,
     inspector: {
       node: "fixture-node",
       harness: "claude_code",
@@ -567,7 +564,6 @@ it("unmounts the previous agent dock cleanly when switching agents and keeps sta
     address: 202,
     agent: "0190a000-0000-7000-8000-000000000202",
     label: "an agent",
-    status: null,
     steps: {
       goal: "Ship bug fix",
       steps: [
@@ -586,17 +582,6 @@ it("unmounts the previous agent dock cleanly when switching agents and keeps sta
   expect(screen.getAllByTestId("composer-dock")).toHaveLength(1);
   expect(screen.queryByTestId("dock-tab-running")).toBeNull();
   expect(screen.getByTestId("dock-tab-steps")).toBeTruthy();
-
-  const agentBWithStatus = {
-    ...agentBBase,
-    status: <p role="alert">Could not confirm the send.</p>,
-  };
-  view.rerender(<HomePageView {...props} selectedAddress={202} continuation={agentBWithStatus} />);
-  const docks = screen.getAllByTestId("composer-dock");
-  expect(docks).toHaveLength(1);
-  expect(screen.queryByTestId("dock-tab-running")).toBeNull();
-  expect(screen.getByTestId("dock-tab-steps")).toBeTruthy();
-  expect(follows(screen.getByRole("alert"), docks[0])).toBe(true);
 });
 
 // meiva:note
