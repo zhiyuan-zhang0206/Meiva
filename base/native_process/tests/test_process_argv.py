@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
+from pathlib import Path
 
 import psutil
 import pytest
 
 from base.native_process.ownership import process_argv, process_environment
+
+_CHILD = Path(__file__).with_name("_argv_child.py")
 
 
 class _RacingProcess:
@@ -46,14 +50,20 @@ def test_a_system_error_without_an_os_cause_is_not_swallowed() -> None:
 
 
 def test_a_readable_process_returns_its_real_argv_and_environment() -> None:
-    child = subprocess.Popen(
-        ["sleep", "30"],
+    argv = [sys.executable, str(_CHILD), "an argument"]
+    child = subprocess.Popen(  # noqa: S603 - the interpreter that runs this test
+        argv,
         env={**os.environ, "MEIVA_PROCARGS_CANARY": "expected"},
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
     )
     try:
+        # Popen returns while exec still runs, and Linux shows an empty argv until exec has set it.
+        assert child.stdout is not None
+        assert child.stdout.readline() == b"ready\n"
         process = psutil.Process(child.pid)
-        assert process_argv(process) == ["sleep", "30"]
+        assert process_argv(process) == argv
         assert process_environment(process)["MEIVA_PROCARGS_CANARY"] == "expected"
     finally:
         child.kill()
-        _ = child.wait()
+        _ = child.communicate()
