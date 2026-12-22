@@ -81,7 +81,6 @@ async def _run(
         config,
         system_clock(),
         fresh=expected if resume is None else None,
-        live_reply=False,
     )
     await session.start(resume=resume)
     try:
@@ -113,7 +112,7 @@ async def test_resident_claude_delivers_successive_inputs_on_one_event_stream(
     config: HostHarnessConfig,
 ) -> None:
     identity = key_uuid("host-session:one")
-    session = open_host_claude_session(config, system_clock(), fresh=identity, live_reply=False)
+    session = open_host_claude_session(config, system_clock(), fresh=identity)
     await session.start()
     pid = session.cli_pid
     assert pid is not None

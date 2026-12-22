@@ -266,10 +266,8 @@ def _codex_delivery(
     probe.alive.add(CODEX_PID)
     server.probe = probe
 
-    def open_codex(
-        config: HostHarnessConfig, clock: SessionClock, *, live_reply: bool
-    ) -> CodexSession:
-        del config, live_reply
+    def open_codex(config: HostHarnessConfig, clock: SessionClock) -> CodexSession:
+        del config
         return CodexSession(
             CodexConfig(cwd=workspace),
             environ={"HOME": str(root)},

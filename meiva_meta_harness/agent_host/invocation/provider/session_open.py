@@ -25,7 +25,6 @@ from base.lm.harness.wiring import cli_timezone, open_antigravity_session
 from base.lm.system_note import wrap_system_note
 
 from .desktop_mcps import desktop_mcp_environment, desktop_mcp_scopes
-from .reply_stream import REPLY_DRAFT_INSTRUCTION
 from .sdk_tools import HostToolLaunch
 from .session_config import HostHarnessConfig
 
@@ -33,9 +32,7 @@ type ExternalSession = ClaudeSession | CodexSession | AgySession
 
 
 class OpenCodexSession(Protocol):
-    def __call__(
-        self, config: HostHarnessConfig, clock: SessionClock, *, live_reply: bool
-    ) -> CodexSession: ...
+    def __call__(self, config: HostHarnessConfig, clock: SessionClock) -> CodexSession: ...
 
 
 def _require_session_id(value: str) -> str:
@@ -70,10 +67,9 @@ def _closed_environment(config: HostHarnessConfig) -> dict[str, str]:
 def provider_instructions(
     tools: HostToolLaunch | None,
     *,
-    live_reply: bool = False,
     display_to_user: bool = True,
 ) -> str | None:
-    parts = [REPLY_DRAFT_INSTRUCTION] if live_reply else []
+    parts: list[str] = []
     if tools is not None and tools.enabled:
         show_steps = tools.may_set_steps and display_to_user
         examples = (
@@ -124,7 +120,7 @@ def agy_sdk_input(
 
 
 def open_host_claude_session(
-    config: HostHarnessConfig, clock: SessionClock, *, fresh: str | None, live_reply: bool
+    config: HostHarnessConfig, clock: SessionClock, *, fresh: str | None
 ) -> ClaudeSession:
     environ = _provider_environment(config)
     bypass = config.harness_skip_permissions
@@ -138,7 +134,7 @@ def open_host_claude_session(
         new_session_id=fresh,
         local_mcp=None,
         system_prompt_append=provider_instructions(
-            config.tools, live_reply=live_reply, display_to_user=config.display_to_user
+            config.tools, display_to_user=config.display_to_user
         ),
     )
     if config.model is not None:
@@ -151,13 +147,11 @@ def open_host_claude_session(
     )
 
 
-def open_host_codex_session(
-    config: HostHarnessConfig, clock: SessionClock, *, live_reply: bool
-) -> CodexSession:
+def open_host_codex_session(config: HostHarnessConfig, clock: SessionClock) -> CodexSession:
     full_access = config.harness_skip_permissions
     settings = CodexConfig(
         developer_instructions=provider_instructions(
-            config.tools, live_reply=live_reply, display_to_user=config.display_to_user
+            config.tools, display_to_user=config.display_to_user
         ),
         cwd=config.workspace,
         binary=str(config.executable),

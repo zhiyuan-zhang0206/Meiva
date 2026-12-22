@@ -48,7 +48,6 @@ def test_host_codex_bypass_requires_full_access_opt_in(executable: Path, full_ac
             settings=prompt_settings(),
         ),
         system_clock(),
-        live_reply=False,
     ).config
 
     assert config.approval_policy == "never"
@@ -117,7 +116,6 @@ def test_codex_session_runs_on_the_default_home_and_no_credential(
             settings=prompt_settings(),
         ),
         system_clock(),
-        live_reply=False,
     )
     transport = session._transport
     child = cast(_TransportWithEnviron, transport)._environ
@@ -145,7 +143,6 @@ def test_codex_inherits_the_turn_bound_sdk_environment(executable: Path) -> None
             settings=prompt_settings(),
         ),
         system_clock(),
-        live_reply=False,
     )
 
     env = cast(_TransportWithEnviron, session._transport)._environ

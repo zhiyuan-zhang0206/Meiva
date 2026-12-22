@@ -11,6 +11,7 @@ from uuid import UUID
 import pytest
 
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND, REPLY_VISIBILITY_RULE
+from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.to_user.steps.render import STEPS_COMPACT_REMINDER, USER_MESSAGE_STEPS_REMINDER
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
@@ -18,6 +19,7 @@ from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.user_delivery import StepItemIn
 from base.api_contracts.host.host_capability_wire import BornAncestor
 from base.clock.tests.fakes import system_clock
+from meiva_meta_harness.agent_host.invocation.composer.standing import window_note
 from meiva_meta_harness.agent_host.invocation.composer.tests.recall_fixture import no_hits
 from meiva_meta_harness.agent_host.invocation.external.host_input import ExternalInputComposer
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
@@ -108,16 +110,13 @@ def test_provider_instructions_advertise_set_steps_only_when_enabled(tmp_path: P
         settings=prompt_settings(),
     )
     assert "meiva.ui.set_steps" not in (
-        open_host_codex_session(cfg_disabled, clock, live_reply=False).config.developer_instructions
-        or ""
+        open_host_codex_session(cfg_disabled, clock).config.developer_instructions or ""
     )
     assert USER_MESSAGE_STEPS_REMINDER not in (
-        open_host_codex_session(cfg_disabled, clock, live_reply=False).config.developer_instructions
-        or ""
+        open_host_codex_session(cfg_disabled, clock).config.developer_instructions or ""
     )
     enabled_instructions = (
-        open_host_codex_session(cfg_enabled, clock, live_reply=False).config.developer_instructions
-        or ""
+        open_host_codex_session(cfg_enabled, clock).config.developer_instructions or ""
     )
     assert "meiva.ui.set_steps" in enabled_instructions
     assert USER_MESSAGE_STEPS_REMINDER in enabled_instructions
@@ -134,8 +133,7 @@ def test_provider_instructions_advertise_set_steps_only_when_enabled(tmp_path: P
         settings=prompt_settings(),
     )
     hidden_instructions = (
-        open_host_codex_session(cfg_hidden, clock, live_reply=False).config.developer_instructions
-        or ""
+        open_host_codex_session(cfg_hidden, clock).config.developer_instructions or ""
     )
     assert "meiva.ui.set_steps" not in hidden_instructions
     assert USER_MESSAGE_STEPS_REMINDER not in hidden_instructions
@@ -397,3 +395,8 @@ async def test_external_startup_delivers_ranked_meiva_memory(
     assert prompt.count(REPLY_VISIBILITY_RULE) == 1
     resumed = (await host.prepare(turn, config)).text
     assert not any(marker in resumed for marker in (*markers, REPLY_VISIBILITY_RULE))
+    compacted = await window_note(
+        turn, config, 1, node="mini", now=system_clock().now(), inputs=TimestampPolicy.off()
+    )
+    assert all(marker in compacted for marker in markers)
+    assert compacted.count(REPLY_VISIBILITY_RULE) == 1

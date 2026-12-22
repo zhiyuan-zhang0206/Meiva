@@ -7,12 +7,6 @@ from base.agents.messages.reply_intent import DISPLAY_TO_USER
 from base.api_contracts.agent_contract import Harness
 from base.lm.harness import ArpEvent, AssistantText, TextBlockCompleted, TextDelta
 
-REPLY_DRAFT_INSTRUCTION = (
-    f"For a final answer meant for the user, write {DISPLAY_TO_USER} on the first line "
-    "of the answer text block, followed by a newline and the answer. "
-    "Leave commentary, tool details, and internal reasoning unmarked."
-)
-
 _MAX_UNATTRIBUTED_BYTES = 64 << 10
 
 type VisibleDraft = Callable[[str, str], None]

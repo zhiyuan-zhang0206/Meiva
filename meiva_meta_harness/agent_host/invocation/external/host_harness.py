@@ -283,7 +283,6 @@ class HostHarnessAdapter:
         *,
         own_agy_process: Callable[[int], Awaitable[None]],
     ) -> tuple[ExternalSession, str | None]:
-        live_reply = config.display_to_user
         match config.harness:
             case Harness.CLAUDE_CODE:
                 expected = resume
@@ -298,10 +297,9 @@ class HostHarnessAdapter:
                     config,
                     self._clock,
                     fresh=expected if resume is None else None,
-                    live_reply=live_reply,
                 ), expected
             case Harness.CODEX:
-                return self._open_codex(config, self._clock, live_reply=live_reply), resume
+                return self._open_codex(config, self._clock), resume
             case Harness.ANTIGRAVITY:
                 return open_host_agy_session(
                     config, self._clock, on_process=own_agy_process
