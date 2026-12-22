@@ -98,6 +98,7 @@ from base.lm.harness.session import (
 from base.lm.harness.session.failure import (
     CompactWhileRunningError,
     HarnessCompactError,
+    HarnessConfigurationError,
 )
 
 # meiva:note
@@ -178,7 +179,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         resolved_resume = await self._resolve_resume(resume)
         _ = await self._call(*initialize_request())
         await self._transport.notify(INITIALIZED)
-        result = await self._call(*open_thread_request(resolved_resume, self.config))
+        result = await self._open_or_resume(resolved_resume)
         opened = OpenedThread.of(
             result, resume=resolved_resume, model=self.config.model, cwd=str(self.config.cwd)
         )
@@ -733,6 +734,14 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
 
     def _turn_record(self, turn_id: str) -> TurnRecord:
         return self._records.get(turn_id) or TurnRecord()
+
+    async def _open_or_resume(self, resume: str | None) -> JsonObject:
+        try:
+            return await self._call(*open_thread_request(resume, self.config))
+        except JsonRpcError as error:
+            if resume is None or f"no rollout found for thread id {resume}" not in error.message:
+                raise
+            raise HarnessConfigurationError(f"codex cannot resume the thread: {error}") from error
 
     async def _call(self, method: str, params: RequestParams) -> JsonObject:
         return await self._transport.request(

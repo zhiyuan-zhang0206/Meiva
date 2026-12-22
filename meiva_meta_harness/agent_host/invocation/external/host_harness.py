@@ -61,7 +61,11 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
 from .harness_process import HarnessProcessRecord
 from .host_commands import SkillLoader
 from .host_input import ExternalInputComposer
-from .host_projection import ExternalRecordSource, scan_external_record
+from .host_projection import (
+    ExternalRecordSource,
+    external_record_signature,
+    scan_external_record,
+)
 from .input_context import (
     external_handoff_context,
     render_external_window,
@@ -133,9 +137,7 @@ class HostHarnessAdapter:
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
         config = self._configs[agent]
         validate_directories(config)
-        binding = await asyncio.to_thread(
-            self._read_binding, agent, config.harness.value, config.workspace
-        )
+        binding = await asyncio.to_thread(self._resumable_binding, agent, config)
         resume, handoff, history = await asyncio.to_thread(
             self._resume_context, agent, first, config, binding
         )
@@ -191,6 +193,18 @@ class HostHarnessAdapter:
         ):
             raise ValueError("The provider session binding does not match the Agent")
         return record
+
+    # meiva:note
+    # A binding is written when the session opens, before the first input. The provider records a
+    # conversation only once it has an input (`claude` and `codex` then refuse to resume the id), so
+    # a Host that stops in between leaves a binding that names nothing; the next open starts fresh.
+    # meiva:link meiva_meta_harness/docs/agents/harness/availability.md
+    def _resumable_binding(self, agent: UUID, config: HostHarnessConfig) -> SessionRecord | None:
+        binding = self._read_binding(agent, config.harness.value, config.workspace)
+        if binding is None:
+            return None
+        signature = external_record_signature(_record_source(config), binding.session_id)
+        return None if signature is None else binding
 
     def bound_sessions(self, agent: UUID, source: ExternalRecordSource) -> tuple[str, ...]:
         binding = self._read_binding(agent, source.harness, source.workspace)
@@ -373,10 +387,7 @@ class HostHarnessAdapter:
         analyses: RecordAnalysisBatch | None = None,
     ) -> RecordScan:
         config = self._configs[agent]
-        harness = config.harness.value
-        if harness not in ("claude_code", "codex", "antigravity"):
-            raise ValueError(f"Unsupported external record harness: {harness}")
-        source = ExternalRecordSource(harness, config.provider_home, config.workspace)
+        source = _record_source(config)
         keys = await asyncio.to_thread(self._record_keys, agent)
         return await asyncio.to_thread(
             scan_external_record,
@@ -419,3 +430,10 @@ class HostHarnessAdapter:
     def _record_keys(self, agent: UUID) -> tuple[str, ...]:
         with self._writes.local_turn_transaction(agent, write=False) as (conn, _):
             return record_input_keys(conn)
+
+
+def _record_source(config: HostHarnessConfig) -> ExternalRecordSource:
+    harness = config.harness.value
+    if harness not in ("claude_code", "codex", "antigravity"):
+        raise ValueError(f"Unsupported external record harness: {harness}")
+    return ExternalRecordSource(harness, config.provider_home, config.workspace)

@@ -60,6 +60,7 @@ from base.lm.harness.claude.delivery import (
     user_message,
 )
 from base.lm.harness.claude.fields import origin_kind, task_id
+from base.lm.harness.claude.frames import TransportClosedError
 from base.lm.harness.claude.inbound import (
     AwaitedAnswer,
     BackgroundTasks,
@@ -102,6 +103,7 @@ from base.lm.harness.session import (
 from base.lm.harness.session.failure import (
     CompactWhileRunningError,
     HarnessCompactError,
+    HarnessConfigurationError,
 )
 from base.log import logger
 
@@ -161,7 +163,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         transport = self._build_transport(resume)
         try:
             await transport.start()
-            info = await transport.request("initialize", {"hooks": None})
+            info = await _initialize(transport, resume)
         except BaseException:
             await _close_quietly(transport)
             raise
@@ -704,6 +706,19 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         if self._transport is None:
             raise SessionClosedError("session is not started")
         return self._transport
+
+
+async def _initialize(
+    transport: ClaudeTransportProtocol, resume: str | None
+) -> Mapping[str, object]:
+    try:
+        return await transport.request("initialize", {"hooks": None})
+    except TransportClosedError as error:
+        if resume is None or f"No conversation found with session ID: {resume}" not in str(error):
+            raise
+        raise HarnessConfigurationError(
+            f"claude cannot resume the conversation: {error}"
+        ) from error
 
 
 async def _close_quietly(transport: ClaudeTransportProtocol) -> None:

@@ -94,6 +94,7 @@ __all__ = [
     "ExternalRecordReader",
     "ExternalRecordSource",
     "discover_external_sessions",
+    "external_record_signature",
     "follow_external_record",
     "read_discovery_key_scope",
     "scan_external_record",
@@ -130,6 +131,21 @@ def _claude_workspace(source: ExternalRecordSource) -> Path:
     if source.workspace is None:
         raise ValueError("A Claude record source needs its workspace")
     return source.workspace
+
+
+def external_record_signature(
+    source: ExternalRecordSource, session_id: str
+) -> tuple[int, ...] | None:
+    """Stat identity of one session's provider record; None when the provider holds no record."""
+    match source.harness:
+        case "claude_code":
+            return claude_record_signature(
+                source.provider_home, _claude_workspace(source), session_id
+            )
+        case "codex":
+            return codex_record_signature(source.provider_home, session_id)
+        case "antigravity":
+            return agy_record_signature(source.provider_home, session_id)
 
 
 def _scan_source(
@@ -751,20 +767,9 @@ class ExternalRecordReader(ProjectedTurnEvidence):
         self._sources = {} if sources is None else dict(sources)
         self._cache = ExternalRecordCache() if cache is None else cache
 
-    def _signature(self, source: ExternalRecordSource, session_id: str) -> tuple[int, ...] | None:
-        match source.harness:
-            case "claude_code":
-                return claude_record_signature(
-                    source.provider_home, _claude_workspace(source), session_id
-                )
-            case "codex":
-                return codex_record_signature(source.provider_home, session_id)
-            case "antigravity":
-                return agy_record_signature(source.provider_home, session_id)
-
     def _context(self, source: ExternalRecordSource, session_id: str) -> _Context:
         key = (source.harness, session_id)
-        signature = self._signature(source, session_id)
+        signature = external_record_signature(source, session_id)
         cached = self._cache.get(key, signature)
         if cached is not None:
             return cached

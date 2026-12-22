@@ -710,6 +710,10 @@ def raw_peer(*, version: str, large_frames: bool) -> None:
 
 def setup_session(method: str, request: int) -> None:
     if method == "session/load":
+        if "--test-missing-session" in sys.argv:
+            error = {"code": -32002, "message": f"Session not found: {SID}"}
+            frame({"id": request, "error": error})
+            return
         if "--test-stall-load" in sys.argv:
             threading.Event().wait()
         if "--test-gate-load" in sys.argv:

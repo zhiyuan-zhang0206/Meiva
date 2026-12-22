@@ -51,6 +51,9 @@ CANCEL_POLL_SECONDS = 0.02
 # JSON-RPC 2.0 "Invalid params": the CLI's answer when `session/set_model` names a model ID
 # outside its catalogue (`Unknown model ID: <id>`).
 _JSONRPC_INVALID_PARAMS = -32602
+# ACP "resource not found": the CLI's answer when `session/load` names a session it does not hold
+# (`Session not found: <id>`).
+_ACP_RESOURCE_NOT_FOUND = -32002
 
 
 def _permission_outcome(params: dict[str, object]) -> dict[str, object]:
@@ -271,9 +274,14 @@ class AgyTransport:
         _ = await self.initialize()
         initialized_at = self._clock.monotonic()
         mcp_servers, metadata = self._session_setup(mcp_servers)
-        session_id = await self.acp.open_session(
-            resume=resume, mcp_servers=mcp_servers, metadata=metadata
-        )
+        try:
+            session_id = await self.acp.open_session(
+                resume=resume, mcp_servers=mcp_servers, metadata=metadata
+            )
+        except AcpRequestError as exc:
+            if resume is None or exc.code != _ACP_RESOURCE_NOT_FOUND:
+                raise
+            raise HarnessConfigurationError(f"agy cannot resume the session: {exc}") from exc
         opened_at = self._clock.monotonic()
         _ = await self._set_model(session_id)
         configured_at = self._clock.monotonic()

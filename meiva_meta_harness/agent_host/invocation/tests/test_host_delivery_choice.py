@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
@@ -20,18 +21,25 @@ from base.host.boundary.untyped import object_of
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from meiva_meta_harness.agent_host.invocation.external.host_projection import ExternalRecordSource
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
     record_local,
 )
-from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_local import (
+    HostLocalNode,
+    HostLocalWrites,
+    PreviousTurn,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.routes import LocalRoutes
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_driver import HostDrivers
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import external_driver
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import read_delivery_batches
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    latest_projected_turn,
     read_projected_turn_for_inbox,
     read_projected_turn_inputs,
     read_projection_gaps,
@@ -85,6 +93,7 @@ class _Host:
         writes: HostLocalWrites,
         config: HostHarnessConfig,
         adapter: HostHarnessAdapter,
+        driver: HostDrivers,
         delivery: DeliveryService,
         wake: asyncio.Event,
         stop: asyncio.Event,
@@ -92,7 +101,7 @@ class _Host:
     ) -> None:
         self.reader: ProjectionReader
         self.root, self.writes, self.config = root, writes, config
-        self.adapter, self.delivery = adapter, delivery
+        self.adapter, self.driver, self.delivery = adapter, driver, delivery
         self.wake, self.stop, self.worker = wake, stop, worker
 
     def accept(self, text: str, delivery: InboxDelivery = InboxDelivery.STEER) -> int:
@@ -122,10 +131,17 @@ class _Host:
         (self.config.provider_home / "projects" / slug / name).touch()
 
 
-@asynccontextmanager
-async def _hosted(
-    tmp_path: Path,
-) -> AsyncGenerator[_Host]:
+@dataclass(frozen=True)
+class _Machine:
+    """What outlives a Host process: its root, databases, wake channel and Agent profile."""
+
+    root: Path
+    writes: HostLocalWrites
+    config: HostHarnessConfig
+    wake: asyncio.Event
+
+
+def _machine(tmp_path: Path) -> _Machine:
     root = tmp_path.resolve()
     host_dir = root / "host"
     host_dir.mkdir()
@@ -137,27 +153,110 @@ async def _hosted(
             del agent
             _ = loop.call_soon_threadsafe(wake.set)
 
-    writes = _host(host_dir, _QueuedWake())
-    config = _config(root)
+    return _Machine(root, _host(host_dir, _QueuedWake()), _config(root), wake)
+
+
+@asynccontextmanager
+async def _process(
+    machine: _Machine, *, block_new_claims: Callable[[], bool] | None = None
+) -> AsyncGenerator[_Host]:
+    """One Host process over the machine; leaving the block is its shutdown."""
+    writes, config, wake = machine.writes, machine.config, machine.wake
     clock = system_clock()
     adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
     prices = PriceBook(load_archive(), {})
     driver = external_driver(writes, clock, adapter, config, prices=prices)
+
+    async def previous_turn(agent: UUID) -> PreviousTurn | None:
+        with writes.local_turn_transaction(agent, write=False) as (conn, _):
+            turn = latest_projected_turn(conn)
+        return None if turn is None else PreviousTurn(turn.result, None)
+
     delivery = DeliveryService(
         writes,
         clock,
         driver,
         mint_selection=lambda: UUID(int=123).hex,
         sender_lookup=lambda _agent: lambda _uuid: (None, None),
+        previous_turn=previous_turn,
+        admit=driver.ready,
+        block_new_claims=block_new_claims,
     )
     stop = asyncio.Event()
+    wake.set()
     worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
-    host = _Host(root, writes, config, adapter, delivery, wake, stop, worker)
+    host = _Host(machine.root, writes, config, adapter, driver, delivery, wake, stop, worker)
     host.reader = driver.harness.projection
     try:
         yield host
     finally:
         await host.close()
+
+
+@asynccontextmanager
+async def _hosted(
+    tmp_path: Path,
+) -> AsyncGenerator[_Host]:
+    async with _process(_machine(tmp_path)) as host:
+        yield host
+
+
+async def _wait_until(predicate: Callable[[], bool], message: str) -> None:
+    for _ in range(500):
+        if predicate():
+            return
+        await asyncio.sleep(0.02)
+    pytest.fail(message)
+
+
+def _launches(config: HostHarnessConfig) -> list[tuple[str, str]]:
+    path = config.provider_home / "launches"
+    if not path.exists():
+        return []
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return [(mode, session) for mode, session, _pid in (line.split() for line in lines)]
+
+
+async def test_a_session_stopped_before_its_first_input_starts_fresh(tmp_path: Path) -> None:
+    machine = _machine(tmp_path)
+    config = machine.config
+    source = ExternalRecordSource("claude_code", config.provider_home, config.workspace)
+    # The Host starts draining while the session opens: it is bound and never sent an input.
+    async with _process(machine, block_new_claims=lambda: bool(_launches(config))) as first:
+        only = first.accept("First input", InboxDelivery.STEER)
+        await _wait_until(
+            lambda: bool(first.adapter.bound_sessions(AGENT, source)), "the session never bound"
+        )
+    ((mode, session),) = _launches(config)
+    assert mode == "new"
+
+    async with _process(machine) as second:
+        turn = await _wait_turn(second.writes, only)
+        assert turn.status is ProjectedTurnStatus.COMPLETED
+    assert _launches(config)[1:] == [("new", session)]
+
+
+async def test_a_lost_conversation_halts_after_one_resume(tmp_path: Path) -> None:
+    machine = _machine(tmp_path)
+    async with _process(machine) as first:
+        done = first.accept("First input", InboxDelivery.STEER)
+        _ = await _wait_turn(first.writes, done)
+    ((_, session),) = _launches(machine.config)
+    (record,) = (machine.config.provider_home / "projects").glob(f"*/{session}.jsonl")
+    record.unlink()
+
+    async with _process(machine) as second:
+        pending = second.accept("Second input", InboxDelivery.STEER)
+        await _wait_until(lambda: AGENT in second.driver.config_halts, "no halt")
+        for _ in range(3):
+            second.wake.set()
+            await asyncio.sleep(0.1)
+        assert _launches(machine.config)[1:] == [("resume", session)]
+        assert not await second.driver.ready(AGENT)
+        with AGENT_DB.read(
+            second.writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
+        ) as conn:
+            assert read_projected_turn_for_inbox(conn, pending) is None
 
 
 async def _wait_turn(

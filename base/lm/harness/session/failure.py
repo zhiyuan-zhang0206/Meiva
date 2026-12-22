@@ -52,9 +52,10 @@ class HarnessTurnStalledError(HarnessTurnFaultedError):
 
 
 # meiva:note
-# The provider CLI answered and refused the session's configuration (its model or reasoning
-# effort). Opening again with the same configuration fails the same way, so the host halts the
-# Agent until its configuration changes instead of retrying.
+# The provider CLI answered and refused to open the session: its model or reasoning effort, or
+# the conversation it was asked to resume, which it does not hold. Opening again with the same
+# configuration fails the same way, so the host halts the Agent until its configuration changes
+# instead of retrying.
 # meiva:link meiva_meta_harness/docs/agents/harness/availability.md
 class HarnessConfigurationError(RuntimeError):
     pass

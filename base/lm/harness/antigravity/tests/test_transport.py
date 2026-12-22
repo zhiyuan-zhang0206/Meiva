@@ -184,6 +184,21 @@ async def test_other_set_model_failure_is_not_a_configuration_error(tmp_path: Pa
         await transport.close()
 
 
+async def test_loading_a_session_agy_does_not_hold_is_a_refused_open(tmp_path: Path) -> None:
+    config = AntigravityConfig(
+        cwd=tmp_path,
+        executable=(sys.executable, str(FAKE_CLI)),
+        extra_args=("--test-missing-session",),
+    )
+    transport = _transport(config)
+    await transport.start()
+    try:
+        with pytest.raises(HarnessConfigurationError, match="Session not found"):
+            _ = await transport.open_session(resume="conv-gone")
+    finally:
+        await transport.close()
+
+
 async def test_acp_child_receives_closed_cli_environment(
     tmp_path: Path, loguru_records: LogRecords
 ) -> None:

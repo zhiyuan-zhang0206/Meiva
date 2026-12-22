@@ -764,13 +764,18 @@ def main() -> None:
         raise RuntimeError("Claude config directory must be absolute")
     slug = re.sub(r"[^A-Za-z0-9]", "-", str(workspace))
     record = config / "projects" / slug / f"{session}.jsonl"
-    if resumed != record.exists() or "--replay-user-messages" not in sys.argv:
-        raise RuntimeError("unexpected resume or delivery flags")
-    record.parent.mkdir(parents=True, exist_ok=True)
-    mismatch = resumed and (config / "resume-mismatch").is_file()
     mode = "resume" if resumed else "new"
+    record.parent.mkdir(parents=True, exist_ok=True)
     with (config / "launches").open("a", encoding="utf-8") as stream:
         _ = stream.write(f"{mode} {session} {os.getpid()}\n")
+    if resumed and not record.exists():
+        # Like the real CLI, which holds no conversation until it has taken an input.
+        _ = sys.stdin.readline()
+        _ = sys.stderr.write(f"No conversation found with session ID: {session}\n")
+        raise SystemExit(1)
+    if resumed != record.exists() or "--replay-user-messages" not in sys.argv:
+        raise RuntimeError("unexpected resume or delivery flags")
+    mismatch = resumed and (config / "resume-mismatch").is_file()
     for line in sys.stdin:
         _stdin_frame(
             _decode(line),

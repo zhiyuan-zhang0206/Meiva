@@ -20,7 +20,7 @@ from base.api_contracts.harness.arp.events import (
     TurnCompleted,
     TurnStarted,
 )
-from base.lm.harness.codex.frames import JsonRpcError
+from base.lm.harness.codex.frames import JsonObject, JsonRpcError, RequestParams
 from base.lm.harness.codex.tests.fake_app_server import FakeAppServer
 from base.lm.harness.codex.tests.support import start
 from base.lm.harness.delivery.tests.sent import send
@@ -28,6 +28,7 @@ from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.lm.harness.session.failure import (
     CompactWhileRunningError,
     HarnessCompactError,
+    HarnessConfigurationError,
 )
 
 
@@ -308,6 +309,28 @@ async def test_a_resume_failure_is_raised_and_the_record_kept(
     assert record is not None
     assert record.session_id == "thread-gone"
     assert record.resumes == 0
+
+
+async def test_resuming_a_thread_codex_does_not_hold_is_a_refused_open(tmp_path: Path) -> None:
+    class NoRollout(FakeAppServer):
+        def _resume_thread(self, params: RequestParams) -> JsonObject:
+            raise JsonRpcError(-32600, f"no rollout found for thread id {params['threadId']}")
+
+    registry = FileSessionRegistry(tmp_path / "registry")
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+    registry.save(
+        SessionRecord(
+            agent_id=7,
+            session_id="thread-gone",
+            cwd=str(tmp_path),
+            model="",
+            created_at=now,
+            updated_at=now,
+            harness="codex",
+        )
+    )
+    with pytest.raises(HarnessConfigurationError, match="no rollout found"):
+        await start(tmp_path, server=NoRollout(), registry=registry, agent_id=7)
 
 
 async def test_thread_id_is_written_to_the_registry(tmp_path: Path) -> None:
