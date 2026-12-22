@@ -68,7 +68,6 @@ class _Host:
                     binding_id=_BINDING.binding_id,
                     generation=_BINDING.generation,
                     inbox_watermark=_ITEM.inbox_id,
-                    unread=1,
                     event_watermark=self.watermark,
                 )
                 return httpx.Response(200, text=f"data: {hint.model_dump_json()}\n\n")

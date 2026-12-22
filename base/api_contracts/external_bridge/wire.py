@@ -245,5 +245,4 @@ class BridgeHint(BridgeWire):
     binding_id: BindingId
     generation: PositiveSeq
     inbox_watermark: Watermark
-    unread: Annotated[int, Field(ge=0)]
     event_watermark: Watermark

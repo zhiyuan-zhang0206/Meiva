@@ -160,8 +160,7 @@ async def test_local_bridge_instructions_point_to_guide_and_environment() -> Non
         assert "dedicated Meiva workspace" in instructions
         assert "to_user.md" in instructions and "uploads/" in instructions
         assert "separate from the repository" in instructions
-        assert "meiva bridge wait" in instructions
-        assert "get_inbox" in instructions and "ack_inbox" in instructions
+        assert "Bridge puts them into this session" in instructions
         assert "memory_search" in instructions and "memory_read" in instructions
 
 

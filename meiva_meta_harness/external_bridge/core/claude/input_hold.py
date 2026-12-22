@@ -7,6 +7,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from base.host.boundary.json_values import is_object_dict
+from base.lm.harness.claude.peer import peer_message
 from base.lm.harness.session.transcript.drafts import DraftKind, Projection, TimelineDraft
 from base.lm.harness.session.transcript.record_file import Block, FileRow
 
@@ -17,6 +18,9 @@ _INTERRUPT_PREFIX = "[Request interrupted by user"
 def row_wire_id(row: FileRow) -> str | None:
     """Extract the stable Claude wire UUID identifying a user message row."""
     raw = row.row
+    peer = peer_message(raw)
+    if peer is not None:
+        return peer.message_id
     row_type = raw.get("type")
     if row_type == "user":
         uuid = raw.get("uuid")

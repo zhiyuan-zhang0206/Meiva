@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TypedDict
 
 from base.api_contracts.harness.arp.events import Usage
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.claude.delivery import harness_cause, key_uuid
+from base.lm.harness.claude.peer import PeerMessage, peer_message
 from base.lm.harness.session.transcript.entries import (
     MAIN_RECORD,
     AgentText,
@@ -42,7 +43,7 @@ from base.lm.system_note import window_note_key
 # `attachment/queued_command` of an input absorbed mid-turn, whose `prompt` is the text of the input or, for an input
 # of several blocks (two texts, a text and an image; seen on CLI 2.1.290 to 2.1.322), the list of its content blocks,
 # read like a user row's content. Rows ignored on purpose: the bookkeeping types
-# and context attachments listed below, the `isMeta` rows other than a fired timer's and the compact-summary rows, the CLI's synthetic
+# and context attachments listed below, the `isMeta` rows other than a fired timer's and another session's message, the compact-summary rows, the CLI's synthetic
 # `<synthetic>` assistant row ("No response requested.") and a sub-agent's prompt echo. A synthetic assistant row
 # with `isApiErrorMessage` is the CLI's record of an API error (`error`, `apiErrorStatus`): a `Failure`.
 # Observed on a long real session and ignored on purpose too: title, link and rename rows, file-history deltas, the
@@ -288,6 +289,9 @@ def _attachment(
     if isinstance(located, Anomaly):
         return state, (located,)
     row, state = located
+    peer = peer_message(raw)
+    if peer is not None:
+        return state, (replace(_peer_input(row, peer), joined_running_turn=True),)
     source, prompt = attachment.get("source_uuid"), _text(attachment.get("prompt"))
     if prompt is None:
         return state, (_missing(row, "attachment.prompt"),)
@@ -446,6 +450,11 @@ def _user(
 ) -> tuple[ParseState, tuple[AnyEntry, ...]]:
     if raw.get("isMeta") is True and raw.get("turnOrigin") == _SCHEDULED_TURN:
         return state, _scheduled_wake(row, raw, message)
+    peer = peer_message(raw)
+    if peer is not None:
+        turn = raw.get("promptId")
+        opened = _peer_input(row, peer)
+        return state, (replace(opened, turn=turn if isinstance(turn, str) else None),)
     if raw.get("isMeta") is True or raw.get("isCompactSummary") is True:
         return state, ()
     content = message.get("content")
@@ -457,6 +466,16 @@ def _user(
     if text is None:
         return state, (_missing(row, "message.content"),)
     return state, _user_text(row, raw, text)
+
+
+# The message another session or program put into this one, under the id its sender gave it.
+def _peer_input(row: _Row, peer: PeerMessage) -> HumanInput:
+    return HumanInput(
+        **_entry_fields(row),
+        wire_id=peer.message_id,
+        text=peer.body,
+        origin=HumanOrigin(kind="peer", cause=harness_cause("peer"), text=peer.body),
+    )
 
 
 def _text(content: object) -> str | None:

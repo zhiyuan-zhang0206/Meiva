@@ -1,4 +1,4 @@
-exports = ["delivery.py", "frames.py", "options.py", "session.py", "transcript", "transport.py"]
+exports = ["delivery.py", "frames.py", "options.py", "peer.py", "session.py", "transcript", "transport.py"]
 
 [uses]
 "__init__.py" = ["config.py"]
@@ -8,8 +8,8 @@ exports = ["delivery.py", "frames.py", "options.py", "session.py", "transcript",
 "options.py" = ["config.py"]
 "session.py" = ["client.py", "config.py", "context.py", "delivery.py", "fields.py", "frames.py", "inbound.py", "mapping.py", "options.py", "settle.py", "transcript", "transport.py"]
 "settle.py" = ["mapping.py"]
-"tests" = ["config.py", "context.py", "frames.py", "inbound.py", "mapping.py", "options.py", "session.py", "settle.py", "transport.py"]
-"transcript" = ["delivery.py"]
+"tests" = ["config.py", "context.py", "frames.py", "inbound.py", "mapping.py", "options.py", "peer.py", "session.py", "settle.py", "transcript", "transport.py"]
+"transcript" = ["delivery.py", "peer.py"]
 "transport.py" = ["frames.py"]
 "usage.py" = ["fields.py"]
 
@@ -24,6 +24,7 @@ exports = ["delivery.py", "frames.py", "options.py", "session.py", "transcript",
 "inbound.py" = "strict"
 "mapping.py" = "strict"
 "options.py" = "strict"
+"peer.py" = "strict"
 "session.py" = { mode = "off", why = "the effect shell of one Claude session: it drives the stream-json transport, reads inbound JSON frames, awaits control requests and writes, and holds the state those calls change; frame classification, message meaning, CLI argv/env, and result settlement are decided in frames.py, inbound.py, options.py and settle.py" }
 "settle.py" = "strict"
 "transport.py" = { mode = "off", why = "the shell that owns one Claude CLI child process: it spawns the subprocess, writes NDJSON lines to stdin, reads stdout with iter_lines, drains and redacts stderr, correlates control responses, refuses unexpected inbound control requests, and stops the process tree on close; frame encoding, classification and builders live in frames.py" }

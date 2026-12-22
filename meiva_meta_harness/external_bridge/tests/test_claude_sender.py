@@ -1,9 +1,12 @@
-"""Tests for Claude Code session discovery, Option B ownership guard, delivery, and runner."""
+"""Tests for Claude Code session discovery, delivery to open and closed sessions, and the runner."""
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import UUID
 
 import httpx
@@ -18,10 +21,12 @@ from base.api_contracts.external_bridge.wire import (
     BridgeBinding,
     BridgeEvents,
     BridgeInboxItem,
+    BridgeProjection,
     BridgeStatus,
 )
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.frames import TransportClosedError
+from base.lm.harness.claude.peer import PeerMessage
 from base.lm.harness.delivery import HarnessInput, TextBlock
 from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
 from meiva_meta_harness.external_bridge.core.claude.runner import (
@@ -30,6 +35,7 @@ from meiva_meta_harness.external_bridge.core.claude.runner import (
     run_resume_turn,
 )
 from meiva_meta_harness.external_bridge.core.claude.sender import ClaudeSender
+from meiva_meta_harness.external_bridge.core.claude.session_socket import post_message
 from meiva_meta_harness.external_bridge.core.claude.sessions import (
     cwd_from_transcript,
     live_session_owners,
@@ -86,7 +92,9 @@ class _MockHost:
         return httpx.Response(404)
 
 
-def _write_session_file(claude_home: Path, pid: int, status: str) -> None:
+def _write_session_file(
+    claude_home: Path, pid: int, status: str, *, socket: Path | None = None
+) -> None:
     sessions = claude_home / "sessions"
     sessions.mkdir(parents=True, exist_ok=True)
     _ = (sessions / f"{pid}.json").write_text(
@@ -98,6 +106,7 @@ def _write_session_file(claude_home: Path, pid: int, status: str) -> None:
                 "status": status,
                 "kind": "interactive",
                 "entrypoint": "claude-desktop",
+                "messagingSocketPath": None if socket is None else str(socket),
             }
         ),
         encoding="utf-8",
@@ -200,7 +209,7 @@ def _make_resume_stub(
     return fake_run_turn
 
 
-async def test_claude_sender_holds_inbox_when_owned_and_delivers_when_unowned(
+async def test_claude_sender_holds_inbox_without_a_socket_and_resumes_a_closed_session(
     tmp_path: Path,
 ) -> None:
     claude_home = tmp_path / ".claude"
@@ -252,7 +261,7 @@ async def test_claude_sender_holds_inbox_when_owned_and_delivers_when_unowned(
         )
         wake = asyncio.Event()
 
-        # Owned session: projects status & model, never spawns --resume.
+        # Open without an inbox socket: projects status & model, never spawns --resume.
         async with asyncio.TaskGroup() as tasks:
             await sender.cycle(wake, tasks=tasks)
         assert started_turns == []
@@ -274,6 +283,163 @@ async def test_claude_sender_holds_inbox_when_owned_and_delivers_when_unowned(
         assert any(ev.payload.kind == "arp" for batch in host.events for ev in batch.events)
         last_status = _status_events(host)[-1]
         assert (last_status.status, last_status.working) == ("idle", False)
+
+
+def _peer_row(message: PeerMessage, *, mid_turn: bool) -> dict[str, object]:
+    origin = {"kind": "peer", "msg_id": message.message_id, "name": "Meiva", "body": message.body}
+    row: dict[str, object] = {"uuid": "p1", "timestamp": "2026-12-22T09:58:03Z"}
+    if mid_turn:
+        queued = {"type": "queued_command", "source_uuid": "s1", "prompt": "…", "origin": origin}
+        return row | {"type": "attachment", "attachment": queued}
+    return row | {
+        "type": "user",
+        "isMeta": True,
+        "promptId": "turn-2",
+        "message": {"role": "user", "content": "…"},
+        "origin": origin,
+    }
+
+
+_ANSWER: dict[str, object] = {
+    "type": "assistant",
+    "uuid": "a1",
+    "timestamp": "2026-12-22T09:58:09Z",
+    "message": {
+        "id": "m1",
+        "role": "assistant",
+        "model": "claude-opus-5-6",
+        "content": [{"type": "text", "text": "Replied"}],
+    },
+}
+
+
+@dataclass
+class _OpenSession:
+    """A claimed session with an item waiting for it, and what its Bridge sent where."""
+
+    home: Path
+    host: _MockHost
+    sender: ClaudeSender
+    alive: set[int]
+    posts: list[tuple[Path, PeerMessage]]
+    resumed: list[HarnessInput]
+    refuse: bool = False
+
+    async def cycle(self) -> None:
+        async with asyncio.TaskGroup() as tasks:
+            await self.sender.cycle(asyncio.Event(), tasks=tasks)
+
+
+@asynccontextmanager
+async def _open_session(tmp_path: Path) -> AsyncGenerator[_OpenSession]:
+    home = tmp_path / ".claude"
+    transcript = _write_transcript(home, [_ANSWER | {"uuid": "a0", "cwd": "/work/claude-proj"}])
+    item = BridgeInboxItem(
+        inbox_id=1, operation_id="op-1", content="Follow up", delivery_mode=InboxDelivery.STEER
+    )
+    host = _MockHost([item])
+    resumed: list[HarnessInput] = []
+
+    async def post(socket: Path, message: PeerMessage) -> None:
+        if session.refuse:
+            raise ConnectionRefusedError
+        session.posts.append((socket, message))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http:
+        sender = ClaudeSender(
+            BridgeClient(
+                BridgeHost("https://bridge.example.test/bridge/v1", lambda: "tok", http), _BINDING
+            ),
+            open_state(tmp_path / "state.db", _BINDING, darwin=False),
+            home,
+            _SESSION_ID,
+            lambda: ClaudeResumeOptions(
+                cli_path=tmp_path / "claude", session_id=_SESSION_ID, environ={}
+            ),
+            pid_alive=lambda pid: pid in session.alive,
+            run_turn=_make_resume_stub(transcript, resumed),
+            post=post,
+        )
+        session = _OpenSession(home, host, sender, {4242}, [], resumed)
+        yield session
+
+
+@pytest.mark.parametrize("mid_turn", [False, True])
+async def test_an_open_session_gets_a_message_once_and_its_transcript_is_the_receipt(
+    tmp_path: Path, mid_turn: bool
+) -> None:
+    async with _open_session(tmp_path) as session:
+        socket = tmp_path / "4242.sock"
+        _write_session_file(session.home, 4242, "busy", socket=socket)
+        await session.cycle()
+        await session.cycle()
+        ((where, message),) = session.posts
+        assert (where, message.sender, message.body) == (socket, "Meiva", "Follow up")
+        assert session.host.acks == []
+
+        transcript = session.home / "projects" / "demo" / f"{_SESSION_ID}.jsonl"
+        with transcript.open("a", encoding="utf-8") as out:
+            for row in (_peer_row(message, mid_turn=mid_turn), _ANSWER):
+                _ = out.write(json.dumps(row) + "\n")
+        await session.cycle()
+        await session.cycle()
+        assert [ack.operation_id for ack in session.host.acks] == ["op-1"]
+        assert len(session.posts) == 1 and session.resumed == []
+        shown = [
+            (event.payload.item.payload, event.payload.item.source)
+            for batch in session.host.events
+            for event in batch.events
+            if isinstance(event.payload, BridgeProjection)
+            and event.payload.item.kind == "user_message"
+        ]
+        assert shown == [("Follow up", "bridge")]
+
+
+async def test_a_message_the_closed_process_never_took_goes_to_the_next_one(
+    tmp_path: Path,
+) -> None:
+    async with _open_session(tmp_path) as session:
+        _write_session_file(session.home, 4242, "busy", socket=tmp_path / "4242.sock")
+        await session.cycle()
+        session.alive = {5151}
+        _write_session_file(session.home, 5151, "idle", socket=tmp_path / "5151.sock")
+        await session.cycle()
+        assert [socket.name for socket, _ in session.posts] == ["4242.sock", "5151.sock"]
+        assert session.posts[0][1] == session.posts[1][1]
+
+        session.alive = set()
+        await session.cycle()
+        (resumed,) = session.resumed
+        assert key_uuid(resumed.key) == session.posts[0][1].message_id
+
+
+async def test_a_session_that_refuses_the_connection_is_tried_again(tmp_path: Path) -> None:
+    async with _open_session(tmp_path) as session:
+        _write_session_file(session.home, 4242, "idle", socket=tmp_path / "4242.sock")
+        session.refuse = True
+        await session.cycle()
+        assert session.posts == []
+        session.refuse = False
+        await session.cycle()
+        await session.cycle()
+        assert len(session.posts) == 1
+
+
+async def test_post_message_writes_one_line_and_leaves() -> None:
+    received: asyncio.Queue[bytes] = asyncio.Queue()
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await received.put(await reader.read())
+        writer.close()
+
+    with TemporaryDirectory(prefix="ccs-") as short_dir:
+        socket = Path(short_dir) / "s.sock"
+        with pytest.raises(OSError, match="No such file"):
+            await post_message(socket, PeerMessage("m-1", "Meiva", "Hello"))
+        async with await asyncio.start_unix_server(serve, path=str(socket)):
+            await post_message(socket, PeerMessage("m-1", "Meiva", "Hello"))
+            line = await received.get()
+    assert json.loads(line)["msg_id"] == "m-1" and line.count(b"\n") == 1
 
 
 async def test_claude_sender_reconciles_uncertain_attempt_and_handles_conflict(

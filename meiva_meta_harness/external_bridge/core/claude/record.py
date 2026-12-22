@@ -25,10 +25,11 @@ from base.api_contracts.harness.arp.events import HarnessCause
 from base.api_contracts.harness.values import TimelineItem
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.claude.delivery import key_uuid
+from base.lm.harness.claude.peer import peer_message
 from base.lm.harness.claude.transcript.parse import ParseState, parse_row
 from base.lm.harness.session.transcript import stamp_of
 from base.lm.harness.session.transcript.drafts import DraftKind, TimelineDraft
-from base.lm.harness.session.transcript.entries import AnyEntry
+from base.lm.harness.session.transcript.entries import AnyEntry, HumanInput
 from base.lm.harness.session.transcript.projection import COMPACTION_MARKER, Projector
 from base.lm.harness.session.transcript.record_file import (
     BLOCK_BYTES,
@@ -47,6 +48,7 @@ from .liveness import ClaudeLivenessTracker
 from .runner import validate_claude_effort
 
 _log = logging.getLogger(__name__)
+BRIDGE_SENDER = "Meiva"
 _ANCHOR_BYTES = 4096
 _MAX_PAYLOAD_BYTES = 128 * 1024
 _ITEMS_PER_ROW = 1_000_000
@@ -151,6 +153,17 @@ def _user_image_refs(source_row: FileRow | None) -> list[tuple[Literal["url", "l
         if is_object_dict(attachment) and attachment.get("type") == "queued_command":
             return _image_blocks_from_content(attachment.get("prompt"))
     return []
+
+
+# A message this Bridge delivered to the open session is an input of the conversation; one that another
+# session sent keeps its origin, and the projection decides what to show for it.
+def _as_input(raw: Mapping[str, object], entries: Sequence[AnyEntry]) -> Sequence[AnyEntry]:
+    peer = peer_message(raw)
+    if peer is None or peer.sender != BRIDGE_SENDER:
+        return entries
+    return [
+        replace(entry, origin=None) if isinstance(entry, HumanInput) else entry for entry in entries
+    ]
 
 
 def _note_metadata(draft: TimelineDraft) -> tuple[str | None, str | None, str | None]:
@@ -437,7 +450,7 @@ class ClaudeRecord:
             if usage is not None:
                 usages.append(usage)
             self.parse_state, row_entries = parse_row(self.parse_state, raw, line=row.offset)
-            entries.extend(row_entries)
+            entries.extend(_as_input(raw, row_entries))
         projection = self.projector.feed(entries, release_held=release_held)
         ready_items = self._held_inputs.consume_block(
             block, projection, emit=emit, match_wire_id=match_wire_id

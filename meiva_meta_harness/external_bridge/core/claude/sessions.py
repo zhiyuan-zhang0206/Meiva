@@ -33,6 +33,7 @@ class ClaudeSessionRecord:
     entrypoint: str | None
     name: str | None
     started_at_ms: int | None
+    inbox_socket: Path | None
 
 
 def validate_session_id(session_id: str) -> str:
@@ -99,6 +100,7 @@ def _parse_session_file(path: Path, *, expected_session_id: str) -> ClaudeSessio
     if pid is None or pid <= 0:
         return None
     cwd_raw = _opt_str(raw.get("cwd"))
+    socket = _opt_str(raw.get("messagingSocketPath"))
     return ClaudeSessionRecord(
         pid=pid,
         session_id=expected_session_id,
@@ -108,6 +110,7 @@ def _parse_session_file(path: Path, *, expected_session_id: str) -> ClaudeSessio
         entrypoint=_opt_str(raw.get("entrypoint")),
         name=_opt_str(raw.get("name")),
         started_at_ms=_opt_int(raw.get("startedAt")),
+        inbox_socket=Path(socket) if socket is not None else None,
     )
 
 

@@ -1,18 +1,12 @@
-"""`meiva bridge install|chatgpt|wait` parser (settings-free)."""
+"""`meiva bridge install|chatgpt` parser (settings-free)."""
 
 from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
 from typing import Literal
-from uuid import UUID
 
 from base.host.boundary.options import options
-
-
-@dataclass(frozen=True)
-class _WaitOptions:
-    agent_uuid: UUID
 
 
 @dataclass(frozen=True)
@@ -32,13 +26,6 @@ def _h_bridge_chatgpt(args: argparse.Namespace) -> int:
     from meiva_meta_harness.cli.database.runtime import runtime_of
 
     return cmd_bridge_chatgpt(runtime_of(args), options(args, _ChatGptOptions).connect)
-
-
-def _h_bridge_wait(args: argparse.Namespace) -> int:
-    from meiva_meta_harness.cli.commands.bridge import cmd_bridge_wait
-    from meiva_meta_harness.cli.database.runtime import runtime_of
-
-    return cmd_bridge_wait(runtime_of(args), options(args, _WaitOptions).agent_uuid)
 
 
 def add_bridge_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -65,10 +52,3 @@ def add_bridge_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
         "also after a restart of the machine; never: undo `always`",
     )
     chatgpt_p.set_defaults(func=_h_bridge_chatgpt)
-
-    wait_p = bridge_sub.add_parser(
-        "wait",
-        help="block until a claimed session has unread Inbox messages, then exit 0",
-    )
-    _ = wait_p.add_argument("agent_uuid", type=UUID, help="the Agent claim_identity returned")
-    wait_p.set_defaults(func=_h_bridge_wait)

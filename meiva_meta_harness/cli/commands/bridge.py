@@ -1,14 +1,10 @@
-"""`meiva bridge install|chatgpt|wait`: this machine's Bridge, and what reaches it."""
+"""`meiva bridge install|chatgpt`: this machine's Bridge, and what reaches it."""
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 from subprocess import TimeoutExpired
 from typing import Literal
-from uuid import UUID
-
-import httpx
 
 from base.host.atomic_io import write_text_atomic
 from meiva_meta_harness.cli.database.runtime import CommandRuntime
@@ -18,10 +14,7 @@ from meiva_meta_harness.external_bridge.chatgpt_launch import (
     render_chatgpt_plist,
     render_codex_command,
 )
-from meiva_meta_harness.external_bridge.cli import make_token_provider
-from meiva_meta_harness.external_bridge.core.bridge_client import BridgeHost
 from meiva_meta_harness.external_bridge.core.codex_socket import chatgpt_sockets_dir
-from meiva_meta_harness.external_bridge.core.inbox_wait import NotClaimedError, wait_for_inbox
 from meiva_meta_harness.external_bridge.launch_agent import (
     BRIDGE_LABEL,
     BridgeLaunch,
@@ -160,24 +153,4 @@ def cmd_bridge_chatgpt(runtime: CommandRuntime, connect: Literal["once", "always
     return 0
 
 
-async def _wait(config: RootConfig, agent: UUID) -> int:
-    async with httpx.AsyncClient(trust_env=False) as http:
-        token = make_token_provider(local_mcp_token_file(config.host_home))
-        return await wait_for_inbox(BridgeHost(_bridge_url(config), token, http), agent)
-
-
-def cmd_bridge_wait(runtime: CommandRuntime, agent: UUID) -> int:
-    try:
-        unread = asyncio.run(_wait(_config(runtime), agent))
-    except (NotClaimedError, OSError, ValueError, httpx.HTTPStatusError) as exc:
-        print(f"meiva bridge wait: {exc}", file=runtime.terminal.stderr)
-        return 1
-    print(
-        f"{unread} unread Meiva message(s): read them with get_inbox, acknowledge each with "
-        "ack_inbox once handled, then start this wait again.",
-        file=runtime.terminal.stdout,
-    )
-    return 0
-
-
-__all__ = ["cmd_bridge_chatgpt", "cmd_bridge_install", "cmd_bridge_wait"]
+__all__ = ["cmd_bridge_chatgpt", "cmd_bridge_install"]

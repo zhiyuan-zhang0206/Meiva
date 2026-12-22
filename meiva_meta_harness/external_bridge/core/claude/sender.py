@@ -1,4 +1,4 @@
-"""Deliver pending Inbox items when unowned and project Claude Code JSONL transcripts."""
+"""Deliver pending Inbox items to a Claude Code session and project its JSONL transcript."""
 
 from __future__ import annotations
 
@@ -23,13 +23,15 @@ from base.api_contracts.external_bridge.wire import (
 from base.api_contracts.harness.values import AttachedRunStatus
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.frames import TransportClosedError
-from base.lm.harness.delivery import HarnessInput, TextBlock
+from base.lm.harness.claude.peer import PeerMessage
+from base.lm.harness.delivery import HarnessInput, ImageBlock, TextBlock
 
 from ..bridge_attachments import combine_prompt_and_notice, stage_bridge_attachments
 from ..bridge_client import BridgeClient, EventConflictError
 from ..state import BridgeState, Checkpoint, NativeOpening
-from .record import ClaudeRecord
+from .record import BRIDGE_SENDER, ClaudeRecord
 from .runner import ClaudeResumeOptions, run_resume_turn
+from .session_socket import post_message
 from .sessions import (
     ClaudeSessionRecord,
     cwd_from_transcript,
@@ -46,6 +48,8 @@ ResumeTurnFn = Callable[
     [ClaudeResumeOptions, Path, HarnessInput, Callable[[], Awaitable[None]], Callable[[], None]],
     Awaitable[None],
 ]
+PostFn = Callable[[Path, PeerMessage], Awaitable[None]]
+_Process = tuple[int, int | None]
 
 
 async def _default_run_turn(
@@ -66,7 +70,7 @@ async def _default_run_turn(
 
 @dataclass(slots=True)
 class ClaudeSender:
-    """Option B Bridge daemon: continuous JSONL projection + safe `--resume` when unowned."""
+    """Continuous JSONL projection, and delivery to the open session or, when closed, by `--resume`."""
 
     bridge: BridgeClient
     state: BridgeState
@@ -76,8 +80,10 @@ class ClaudeSender:
     pid_alive: Callable[[int], bool] | None = None
     clock: Callable[[], float] | None = None
     run_turn: ResumeTurnFn = _default_run_turn
+    post: PostFn = post_message
     _record: ClaudeRecord | None = field(default=None, init=False)
     _active_turn: asyncio.Task[None] | None = field(default=None, init=False)
+    _posted: dict[str, _Process | None] = field(default_factory=dict, init=False)
     _hint_watermark: int | None = field(default=None, init=False)
     _last_background: tuple[BridgeBackgroundItem, ...] | None = field(default=None, init=False)
     _last_model: tuple[str | None, str | None] | None = field(default=None, init=False)
@@ -208,32 +214,70 @@ class ClaudeSender:
         )
         self.state.acknowledge(item.operation_id)
 
+    async def _build_prompt(
+        self, item: BridgeInboxItem, *, inline_images: bool
+    ) -> tuple[str, tuple[ImageBlock, ...]] | None:
+        if not item.attachments:
+            return item.content, ()
+        try:
+            prepared = await stage_bridge_attachments(
+                self.bridge,
+                item,
+                uploads_dir=self.state.database.parent / "uploads",
+                allow_inline_images=inline_images,
+            )
+        except (OSError, RuntimeError, TimeoutError, ValueError, httpx.TransportError) as error:
+            _log.warning(
+                "Failed to stage attachments for inbox %d (%s)",
+                item.inbox_id,
+                type(error).__name__,
+            )
+            return None
+        text = combine_prompt_and_notice(item.content, prepared.notice_text)
+        return text, prepared.image_blocks()
+
     async def _build_input(self, item: BridgeInboxItem, key: str) -> HarnessInput | None:
-        prompt_text = item.content
-        image_blocks = ()
-        if item.attachments:
-            try:
-                prepared = await stage_bridge_attachments(
-                    self.bridge,
-                    item,
-                    uploads_dir=self.state.database.parent / "uploads",
-                    allow_inline_images=True,
-                )
-            except (OSError, RuntimeError, TimeoutError, ValueError, httpx.TransportError) as error:
-                _log.warning(
-                    "Failed to stage attachments for inbox %d (%s)",
-                    item.inbox_id,
-                    type(error).__name__,
-                )
-                return None
-            prompt_text = combine_prompt_and_notice(item.content, prepared.notice_text)
-            image_blocks = prepared.image_blocks()
-        blocks = (
-            (TextBlock(prompt_text), *image_blocks)
-            if prompt_text or not image_blocks
-            else image_blocks
-        )
+        prompt = await self._build_prompt(item, inline_images=True)
+        if prompt is None:
+            return None
+        text, images = prompt
+        blocks = (TextBlock(text), *images) if text or not images else images
         return HarnessInput(key=key, blocks=blocks)
+
+    # meiva:note
+    # An open session gets each message once per process: the socket answers nothing, and the message may wait
+    # there for a long tool call to end. The transcript row that carries its id is the only receipt. A
+    # process that ends without that row never took the message, so the next one gets it again under the same id.
+    async def _post_to_open_session(
+        self, item: BridgeInboxItem, key: str, owners: tuple[ClaudeSessionRecord, ...]
+    ) -> None:
+        operation = item.operation_id
+        if self._posted.get(operation) in {(owner.pid, owner.started_at_ms) for owner in owners}:
+            return
+        owner = next((owner for owner in owners if owner.inbox_socket is not None), None)
+        if owner is None or owner.inbox_socket is None:
+            return
+        prompt = await self._build_prompt(item, inline_images=False)
+        if prompt is None:
+            return
+        if self.state.attempt(operation) is None:
+            self.state.start_attempt(operation, key)
+        first_try = operation not in self._posted
+        self._posted[operation] = None
+        message = PeerMessage(message_id=key_uuid(key), sender=BRIDGE_SENDER, body=prompt[0])
+        try:
+            await self.post(owner.inbox_socket, message)
+        except OSError as error:
+            _log.log(
+                logging.WARNING if first_try else logging.DEBUG,
+                "Claude Code PID %d did not accept inbox %d (%s)",
+                owner.pid,
+                item.inbox_id,
+                type(error).__name__,
+            )
+            return
+        self._posted[operation] = (owner.pid, owner.started_at_ms)
+        _log.info("Sent inbox %d to Claude Code PID %d", item.inbox_id, owner.pid)
 
     async def _launch_turn(
         self,
@@ -279,6 +323,7 @@ class ClaudeSender:
     ) -> bool:
         operation = item.operation_id
         prior = self.state.attempt(operation)
+        key = self._native_key(item)
         if prior is not None:
             key, admitted = prior
             observed: frozenset[str] = (
@@ -286,15 +331,21 @@ class ClaudeSender:
             )
             if admitted or key in observed:
                 await self._ack_item(item, key)
+                _ = self._posted.pop(operation, None)
                 return True
+        if self._turn_running():
             return False
-        if owners or self._turn_running() or cwd is None:
+        if owners:
+            await self._post_to_open_session(item, key, owners)
             return False
-        key = self._native_key(item)
+        if cwd is None or (prior is not None and operation not in self._posted):
+            return False
         harness_input = await self._build_input(item, key)
         if harness_input is None:
             return False
-        self.state.start_attempt(operation, key)
+        if prior is None:
+            self.state.start_attempt(operation, key)
+        _ = self._posted.pop(operation, None)
         self._active_turn = tasks.create_task(
             self._launch_turn(item, key, cwd, harness_input, wake)
         )

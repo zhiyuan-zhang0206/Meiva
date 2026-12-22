@@ -1,4 +1,4 @@
-"""One Bridge per machine: its unit, the sessions it follows, and waiting for a message."""
+"""One Bridge per machine: its unit and the sessions it follows."""
 
 from __future__ import annotations
 
@@ -12,17 +12,11 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.api_contracts.external_bridge.wire import (
-    BRIDGE_BINDINGS,
-    BRIDGE_HINTS,
     BridgeBinding,
-    BridgeBindings,
-    BridgeHint,
 )
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.external_bridge.cli import build_parser, make_token_provider
-from meiva_meta_harness.external_bridge.core.bridge_client import BridgeHost
 from meiva_meta_harness.external_bridge.core.follow import follow_bindings
-from meiva_meta_harness.external_bridge.core.inbox_wait import NotClaimedError, wait_for_inbox
 from meiva_meta_harness.external_bridge.launch_agent import (
     BRIDGE_LABEL,
     BridgeLaunch,
@@ -131,51 +125,3 @@ async def test_sessions_come_and_go_without_disturbing_each_other() -> None:
     with pytest.raises(asyncio.CancelledError):
         await follower
     assert log[-1] == ("stop", "session-2")
-
-
-class _HintHost:
-    """A Host that restarts once while the wait is open, then reports a message."""
-
-    def __init__(self) -> None:
-        self.streams = 0
-
-    def handle(self, request: httpx.Request) -> httpx.Response:
-        assert request.headers["authorization"] == "Bearer machine"
-        if request.url.path == BRIDGE_BINDINGS:
-            if self.streams == 1:
-                self.streams += 1
-                return httpx.Response(502)
-            return httpx.Response(
-                200, text=BridgeBindings(bindings=[_binding(1)]).model_dump_json()
-            )
-        assert request.url.path == BRIDGE_HINTS
-        self.streams += 1
-        unread = [0, 0] if self.streams == 1 else [0, 2]
-        frames = "".join(
-            "data: "
-            + BridgeHint(
-                binding_id=_binding(1).binding_id,
-                generation=1,
-                inbox_watermark=index,
-                unread=count,
-                event_watermark=0,
-            ).model_dump_json()
-            + "\n\n"
-            for index, count in enumerate(unread)
-        )
-        return httpx.Response(200, text=frames)
-
-
-async def test_wait_ends_with_the_first_unread_message_across_a_host_restart() -> None:
-    server = _HintHost()
-    pauses: list[float] = []
-
-    async def sleep(seconds: float) -> None:
-        pauses.append(seconds)
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(server.handle)) as http:
-        host = BridgeHost(_URL, lambda: "machine", http)
-        assert await wait_for_inbox(host, _binding(1).agent_uuid, sleep=sleep) == 2
-        assert len(pauses) == 2
-        with pytest.raises(NotClaimedError):
-            _ = await wait_for_inbox(host, _binding(9).agent_uuid, sleep=sleep)

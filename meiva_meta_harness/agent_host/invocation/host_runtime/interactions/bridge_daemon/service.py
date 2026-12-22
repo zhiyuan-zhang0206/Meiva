@@ -40,7 +40,6 @@ from .inbox import (
     inbox_watermark,
     read_inbox_attachment,
     read_inbox_page,
-    unread_count,
 )
 
 
@@ -149,7 +148,6 @@ class HostBridgeProtocol:
                     binding_id=binding.binding_id,
                     generation=binding.generation,
                     inbox_watermark=inbox_watermark(conn),
-                    unread=unread_count(conn),
                     event_watermark=event_watermark(conn, binding),
                 )
 
