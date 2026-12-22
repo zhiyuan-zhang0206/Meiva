@@ -133,6 +133,7 @@ def make_sdk_members_model(model: str, *, agent_id: int | None = None) -> Script
 
 COMPACTED_AWAY = "a detail only the old history holds"
 COMPACT_SUMMARY = "the summary the Agent wrote"
+BEFORE_COMPACTION = "a reply from before the compaction"
 
 
 def _kind(message: BaseMessage) -> str:
@@ -151,7 +152,7 @@ class CompactedModel(ScriptedHarnessModel):
         run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: object,
     ) -> ChatResult:
-        if not self.requests:
+        if len(self.requests) < len(self.responses):
             return await super()._agenerate(messages, stop, run_manager, **kwargs)
         text = "\n".join(message.text for message in messages)
         if COMPACTION_INSTRUCTION in messages[-1].text:
@@ -165,20 +166,24 @@ class CompactedModel(ScriptedHarnessModel):
         return await super()._agenerate(messages, stop, run_manager, **kwargs)
 
 
+def _compacted_model(step: AIMessageChunk) -> CompactedModel:
+    return CompactedModel(responses=[_response(BEFORE_COMPACTION), step])
+
+
 def make_self_compacting_model(model: str, *, agent_id: int | None = None) -> CompactedModel:
     _ = model, agent_id
     code = f"import meiva\nmeiva.self.compact({COMPACT_SUMMARY!r})"
-    return CompactedModel(responses=[_execute_code(code)])
+    return _compacted_model(_execute_code(code))
 
 
 # meiva:note
-# Its first step reports more input tokens than any context window holds, so the harness compacts
+# Its step reports more input tokens than any context window holds, so the harness compacts
 # before the next call.
 def make_auto_compacted_model(model: str, *, agent_id: int | None = None) -> CompactedModel:
     _ = model, agent_id
     full = {"input_tokens": 100_000_000, "output_tokens": 1, "total_tokens": 100_000_001}
     step = _execute_code("print('worked')").model_copy(update={"usage_metadata": full})
-    return CompactedModel(responses=[step])
+    return _compacted_model(step)
 
 
 OVERRIDE = f"{__name__}:make_model"

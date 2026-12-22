@@ -47,7 +47,7 @@ from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
 from meiva_harness.process import load_launch_spec
 from meiva_harness.record_wire import database_path
 from meiva_harness.storage.schema import MEIVA_HARNESS_DB
-from meiva_harness.tests.fake_model import COMPACTED_AWAY
+from meiva_harness.tests.fake_model import BEFORE_COMPACTION, COMPACTED_AWAY
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness import (
     MeivaHarnessSessions,
     clean_stale_run_files,
@@ -322,16 +322,17 @@ async def test_a_compacted_agent_goes_on_from_its_summary(tmp_path: Path, model:
     factory = MeivaHarnessSessions(lambda _agent: config, writes, clock=_clock())
     compacted = "system,system_note,compact_summary,system_note"
     turns = (
-        (_offer(writes, COMPACTED_AWAY), compacted),
-        (_offer(writes, "Go on"), f"{compacted},ai,inbound"),
+        (_offer(writes, COMPACTED_AWAY), BEFORE_COMPACTION),
+        (_offer(writes, "Work"), f"{compacted} summary=True old=False"),
+        (_offer(writes, "Go on"), f"{compacted},ai,inbound summary=True old=False"),
     )
     session = await factory.open_session(AGENT, turns[0][0])
     try:
         async with aclosing(session.events()) as events:
-            for offer, seen in turns:
+            for offer, reply in turns:
                 await _deliver(factory, session, offer)
                 turn = await _wait_for(events, TurnCompleted)
-                assert turn.text == f"{seen} summary=True old=False"
+                assert turn.text == reply
                 assert turn.committed is not None
                 assert [item.input_key for item in turn.committed.inputs] == [offer.key]
     finally:

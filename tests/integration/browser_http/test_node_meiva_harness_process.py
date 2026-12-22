@@ -6,8 +6,10 @@ from functools import partial
 from pathlib import Path
 
 import httpx
+import pytest
 from pydantic import JsonValue, TypeAdapter
 
+from meiva_harness.tests.fake_model import BEFORE_COMPACTION, COMPACT_SUMMARY, COMPACTED_AWAY
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
 from tests.integration.browser_http.node_fixture import (
@@ -121,6 +123,58 @@ async def test_each_step_has_one_row_and_a_peer_reads_the_hidden_reply(tmp_path:
         outputs = [str(row["payload"]) for row in rows if row["kind"] == "tool_call_output"]
         assert "worked 42" in outputs[0]
         assert "Handed to the delegator" in outputs[1]
+
+
+@pytest.mark.parametrize("model", ["make_self_compacting_model", "make_auto_compacted_model"])
+async def test_a_compaction_adds_its_summary_and_keeps_the_history_it_replaced(
+    tmp_path: Path, model: str
+) -> None:
+    home = tmp_path.resolve()
+    port, browser_port = lease_fixture_ports(2)
+    config = _configure_meiva(home, port, f"meiva_harness.tests.fake_model:{model}")
+    base = f"http://127.0.0.1:{browser_port}/api/agents/{AGENT}"
+    timeline = f"{base}/timeline?limit=256"
+    turns: list[list[dict[str, JsonValue]]] = []
+    async with (
+        serve_fixture(
+            home, "host.log", partial(start_host, home, config, browser_port=browser_port)
+        ),
+        httpx.AsyncClient(
+            trust_env=False, timeout=10, headers={"Authorization": f"Bearer {HOST_TOKEN}"}
+        ) as client,
+    ):
+        _ = await get_when(client, timeline, lambda response: response.status_code == 200)
+        for turn, prompt in enumerate((COMPACTED_AWAY, "Work", "Go on"), start=1):
+            sent = await client.post(
+                f"{base}/inbox", json={"operation_key": user_key(prompt), "content": prompt}
+            )
+            assert sent.status_code == 200, sent.text
+            turns.append(_rows(await get_when(client, timeline, partial(_projected, replies=turn))))
+    before, compacted, after = turns
+    assert [row["payload"] for row in before if row["kind"] != "system_note"] == [
+        COMPACTED_AWAY,
+        BEFORE_COMPACTION,
+    ]
+    # Every row shown before a turn stays, unchanged and in place, once that turn has ended.
+    assert compacted[: len(before)] == before
+    assert after[: len(compacted)] == compacted
+    steps = [
+        row["note_type"] or row["kind"]
+        for row in after[len(before) :]
+        if row["note_type"] != "platform_notice"
+    ]
+    assert steps == [
+        "user_message",
+        "tool_call",
+        "tool_call_output",
+        "compact_summary",
+        "assistant_message",
+        "user_message",
+        "assistant_message",
+    ]
+    (summary,) = [row for row in after if row["note_type"] == "compact_summary"]
+    assert COMPACT_SUMMARY in str(summary["payload"])
+    assert len({str(row["item_id"]) for row in after}) == len(after)
 
 
 async def test_a_missing_model_credential_is_named_at_creation_and_in_the_timeline(
