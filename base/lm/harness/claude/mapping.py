@@ -69,11 +69,19 @@ class AssistantError:
     api_error_status: int | None
 
 
+# meiva:note
+# An `assistant` frame carries one finished block and no index, and a message is several
+# frames. `next_index` is the API index of the block the next frame reports: the stream sets
+# it when a block opens (a blank text block opens and gets no frame, so counting frames alone
+# drifts), and each frame moves it on, which is all there is when the CLI fell back to a
+# request that does not stream.
+# meiva:link base/lm/harness/docs/streaming-reconciliation.md
 class StreamedMessage:
     def __init__(self) -> None:
         self.message_id: str | None = None
+        self.next_index = 0
         self.kinds: dict[str, Literal["reasoning", "reply"]] = {}
-        self.seen: set[Literal["reasoning", "reply"]] = set()
+        self.seen: set[str] = set()
 
     def block(self, index: object) -> str | None:
         if self.message_id is None or not isinstance(index, int) or isinstance(index, bool):
@@ -83,10 +91,22 @@ class StreamedMessage:
     def begin(self, message: dict[str, object]) -> None:
         ident = message.get("id")
         self.message_id = ident if isinstance(ident, str) and ident else None
+        self.next_index = 0
         self.kinds.clear()
         self.seen.clear()
 
-    def note_block(self, block: str, content: dict[str, object]) -> None:
+    def finished_blocks(self, message: dict[str, object], count: int) -> list[str | None]:
+        if text(message.get("id")) != self.message_id:
+            self.begin(message)
+        first = self.next_index
+        self.next_index += count
+        return [self.block(index) for index in range(first, self.next_index)]
+
+    def open_block(self, index: object, content: dict[str, object]) -> None:
+        block = self.block(index)
+        if block is None or not isinstance(index, int):
+            return
+        self.next_index = index
         kind = content.get("type")
         if kind == "thinking":
             self.kinds[block] = "reasoning"
@@ -95,9 +115,8 @@ class StreamedMessage:
 
     def deltas(self, delta: dict[str, object], turn: str, block: str | None) -> list[ArpEvent]:
         events = _delta(delta, turn, block)
-        if block is not None:
-            for event in events:
-                self.seen.add("reasoning" if isinstance(event, ReasoningDelta) else "reply")
+        if block is not None and events:
+            self.seen.add(block)
         return events
 
 
@@ -112,9 +131,9 @@ def map_message(
     if not is_task_notification and is_subagent_message(message):
         return []
     if frame_type == "stream_event":
-        return _stream(message, turn_id, streamed)
+        return _stream(message, turn_id, streamed or StreamedMessage())
     if frame_type == "assistant":
-        return _assistant(message, turn_id, streamed)
+        return _assistant(message, turn_id, streamed or StreamedMessage())
     if frame_type == "system":
         return _system(message, turn_id)
     if frame_type == "user":
@@ -222,29 +241,23 @@ def _system(message: Mapping[str, object], turn_id: str | None) -> list[ArpEvent
 
 
 def _stream(
-    message: Mapping[str, object], turn_id: str | None, streamed: StreamedMessage | None
+    message: Mapping[str, object], turn_id: str | None, streamed: StreamedMessage
 ) -> list[ArpEvent]:
     event = _as_dict(message.get("event"))
     if event.get("type") == "message_start":
-        if streamed is not None:
-            streamed.begin(_as_dict(event.get("message")))
+        streamed.begin(_as_dict(event.get("message")))
         return []
     if turn_id is None:
         return []
-    block = None if streamed is None else streamed.block(event.get("index"))
+    block = streamed.block(event.get("index"))
     kind = event.get("type")
     if kind == "content_block_delta":
-        delta = _as_dict(event.get("delta"))
-        return (
-            _delta(delta, turn_id, block)
-            if streamed is None
-            else streamed.deltas(delta, turn_id, block)
-        )
-    if streamed is not None and block is not None:
-        if kind == "content_block_start":
-            streamed.note_block(block, _as_dict(event.get("content_block")))
-        elif kind == "content_block_stop" and (lane := streamed.kinds.pop(block, None)) is not None:
-            return [TextBlockCompleted(turn_id, block, lane)]
+        return streamed.deltas(_as_dict(event.get("delta")), turn_id, block)
+    if kind == "content_block_start":
+        streamed.open_block(event.get("index"), _as_dict(event.get("content_block")))
+    elif kind == "content_block_stop" and block is not None:
+        lane = streamed.kinds.pop(block, None)
+        return [] if lane is None else [TextBlockCompleted(turn_id, block, lane)]
     return []
 
 
@@ -260,12 +273,8 @@ def _delta(delta: dict[str, object], turn_id: str, block: str | None) -> list[Ar
     return []
 
 
-def _assistant_block_id(message_id: str | None, index: int) -> str | None:
-    return f"{message_id}:{index}" if message_id else None
-
-
 def _assistant(
-    message: Mapping[str, object], turn_id: str | None, streamed: StreamedMessage | None
+    message: Mapping[str, object], turn_id: str | None, streamed: StreamedMessage
 ) -> list[ArpEvent]:
     if turn_id is None:
         return []
@@ -276,17 +285,14 @@ def _assistant(
         return []
     events: list[ArpEvent] = []
     blocks = _as_list(body.get("content"))
-    message_id = text(body.get("id"))
-    covered = streamed.seen if streamed is not None and streamed.message_id == message_id else ()
-    for index, block in enumerate(blocks):
+    for block, block_id in zip(blocks, streamed.finished_blocks(body, len(blocks)), strict=True):
         if not is_object_dict(block):
             continue
-        block_id = _assistant_block_id(message_id, index) if len(blocks) > 1 else None
         kind = block.get("type")
         if kind == "thinking":
             thinking = text(block.get("thinking"))
             if thinking:
-                events.append(ReasoningText(turn_id, thinking, block_id, "reasoning" in covered))
+                events.append(ReasoningText(turn_id, thinking, block_id, block_id in streamed.seen))
         elif kind == "text":
             block_text = text(block.get("text"))
             if block_text:
@@ -294,8 +300,8 @@ def _assistant(
                     AssistantText(
                         turn_id,
                         block_text,
-                        block=_assistant_block_id(message_id, index),
-                        already_streamed="reply" in covered,
+                        block=block_id,
+                        already_streamed=block_id in streamed.seen,
                     )
                 )
         elif kind == "tool_use":
