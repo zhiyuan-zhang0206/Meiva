@@ -166,15 +166,19 @@ def _switch_host_release(args: _CliArgs, deployer: NodeDeployer, argv: Sequence[
             "meiva_meta_harness.deploy_tools",
             *(arg for arg in argv if arg != "--detached"),
         ]
-    result = activate_prepared_release(
-        deployer,
-        release_id,
-        drain_timeout_s=args.drain_timeout_s,
-        health_timeout_s=args.health_timeout_s,
-        force=args.force,
-        detached_command=detached_command,
-        port=args.port,
-    )
+    try:
+        result = activate_prepared_release(
+            deployer,
+            release_id,
+            drain_timeout_s=args.drain_timeout_s,
+            health_timeout_s=args.health_timeout_s,
+            force=args.force,
+            detached_command=detached_command,
+            port=args.port,
+        )
+    except NotImplementedError as exc:
+        _ = sys.stderr.write(f"{exc}\n")
+        return 1
     _emit_deploy_result(result)
     return int(result.status == "failed")
 

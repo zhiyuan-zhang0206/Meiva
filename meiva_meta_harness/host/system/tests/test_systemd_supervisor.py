@@ -10,10 +10,12 @@ from meiva_meta_harness.host.system.process_supervisor import (
     ServiceRef,
     UnitSpec,
 )
-from meiva_meta_harness.host.system.systemd_supervisor import SystemdSupervisor
+from meiva_meta_harness.host.system.systemd_supervisor import (
+    SYSTEMD_NOT_IMPLEMENTED,
+    SystemdSupervisor,
+)
 
 _SERVICE = ServiceRef("meiva.test", 501)
-_MESSAGE = "systemd supervision is not implemented yet"
 _PORT_METHODS = tuple(
     name
     for name, _ in inspect.getmembers(ProcessSupervisor, inspect.isfunction)
@@ -47,4 +49,4 @@ def test_systemd_supervisor_raises_for_every_port_method(method: str, tmp_path: 
     supervisor = SystemdSupervisor()
     with pytest.raises(NotImplementedError) as raised:
         _invoke(supervisor, method, tmp_path)
-    assert str(raised.value) == _MESSAGE
+    assert str(raised.value) == SYSTEMD_NOT_IMPLEMENTED

@@ -11,6 +11,7 @@ from base.native_process.loaded_commit import read_release_record
 from base.native_process.os_platform import Platform
 from base.paths.home import user_home as resolve_user_home
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import read_bootstrap_config
+from meiva_meta_harness.host.system.process_supervisor import ServiceRef
 from meiva_meta_harness.host_deploy import (
     Clock,
     CoreHostDeployer,
@@ -89,6 +90,8 @@ def activate_prepared_release(
     cfg = host.deploy
     if cfg is None:
         raise ValueError("a prepared fleet release requires a host deploy configuration")
+    # A platform whose supervisor is not implemented refuses here, before anything changes.
+    _ = deployer.supervisor.status(ServiceRef(cfg.host_label, deployer.uid))
     if detached_command is not None:
         pid = deployer.spawn_detached(
             detached_command,

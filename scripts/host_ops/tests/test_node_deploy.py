@@ -15,6 +15,7 @@ from meiva_meta_harness.deploy_tools.node_deploy import (
     activate_prepared_release,
 )
 from meiva_meta_harness.entrypoints.node_entry import build_entry_env, resolve_entry_target
+from meiva_meta_harness.host.system.systemd_supervisor import SystemdSupervisor
 from meiva_meta_harness.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from meiva_meta_harness.host_deploy import ActivateSpec, DeployResult
 
@@ -223,14 +224,50 @@ def test_stage_sha_and_prune_preserves_current_and_previous(tmp_path: Path) -> N
     }
 
 
-def test_local_prepared_release_uses_the_fleet_updater_and_web_config(tmp_path: Path) -> None:
-    home = tmp_path / "host"
+def _staged_release(home: Path, commit: str) -> Path:
     release = home / "releases" / "rel-ready"
     release.mkdir(parents=True)
-    commit = "a" * 40
     _ = (release / RELEASE_RECORD).write_text(
         ReleaseRecord(commit=commit, code_version=1, committed_at="2026-12-18T00:00:00Z").to_json()
     )
+    return release
+
+
+@pytest.mark.parametrize("detached", [False, True])
+def test_activation_without_a_supervisor_refuses_before_any_change(
+    tmp_path: Path, detached: bool
+) -> None:
+    home = tmp_path / "host"
+    release = _staged_release(home, "a" * 40)
+    config = home / "host.json"
+    _ = config.write_text(_host_json(home))
+    before = sorted(home.rglob("*"))
+
+    def spawn(command: Sequence[str], log: Path) -> int:
+        raise AssertionError(f"spawned {command} with {log}")
+
+    with pytest.raises(NotImplementedError, match="run the Host process yourself"):
+        _ = activate_prepared_release(
+            NodeDeployer(
+                home=home,
+                config_path=config,
+                user_home=tmp_path,
+                supervisor=SystemdSupervisor(),
+                spawn_detached=spawn,
+            ),
+            release.name,
+            drain_timeout_s=10.0,
+            health_timeout_s=10.0,
+            force=True,
+            detached_command=["activate"] if detached else None,
+        )
+    assert sorted(home.rglob("*")) == before
+
+
+def test_local_prepared_release_uses_the_fleet_updater_and_web_config(tmp_path: Path) -> None:
+    home = tmp_path / "host"
+    commit = "a" * 40
+    release = _staged_release(home, commit)
     config = home / "host.json"
     doc: dict[str, object] = {
         "node": "mini",

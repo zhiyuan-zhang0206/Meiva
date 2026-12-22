@@ -16,7 +16,10 @@ from meiva_meta_harness.host.system.process_supervisor import (
     no_phase,
 )
 
-SYSTEMD_NOT_IMPLEMENTED = "systemd supervision is not implemented yet"
+SYSTEMD_NOT_IMPLEMENTED = (
+    "systemd supervision is not implemented yet: on Linux, run the Host process yourself "
+    "(QUICKSTART.md, Step 4)"
+)
 
 
 class SystemdSupervisor:

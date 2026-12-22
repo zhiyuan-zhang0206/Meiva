@@ -17,7 +17,7 @@ from meiva_meta_harness.host.net.read_snapshot import PeerRead
 
 from ..birth import ManagedBirthService
 from ..capabilities.user.contracts import JSONAnswer, user_json
-from ..provider_settings import HarnessRestartCatalogue
+from ..provider_settings import CREATION_DISABLED, HarnessRestartCatalogue
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,7 +35,7 @@ class HostCreateAgentService:
 
     async def create_local(self, submission: CreateAgentSubmission) -> CreateAgentResult:
         if self.birth_service is None:
-            raise RuntimeError("Agent creation is not enabled on this host")
+            raise RuntimeError(CREATION_DISABLED)
         canonical_model, effort = await self.catalogue.validate_creation(
             submission.harness, submission.model, submission.reasoning_effort
         )

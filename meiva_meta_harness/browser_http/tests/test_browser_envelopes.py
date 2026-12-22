@@ -1,6 +1,8 @@
+import logging
 from hashlib import sha256
 
 import httpx
+import pytest
 
 from meiva_meta_harness.browser_http.app import build_browser_fastapi_app
 from meiva_meta_harness.browser_http.contracts.session import AuthAck, AuthCheck, BrowserError
@@ -46,3 +48,26 @@ async def test_browser_session_replies_and_http_errors_use_owned_envelopes() -> 
         assert logout.status_code == 200 and AuthAck.model_validate_json(logout.content).ok
         check = await client.get("/api/auth/check")
         assert not AuthCheck.model_validate_json(check.content).authenticated
+
+
+async def test_a_failed_host_action_keeps_its_reason_and_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def fail(_body: bytes) -> tuple[int, bytes, str]:
+        return 503, b'{"error":"no harness is configured"}', "application/json"
+
+    async def unreadable(_body: bytes) -> tuple[int, bytes, str]:
+        return 500, b"private detail", "text/plain"
+
+    call = local_route_caller(
+        {("POST", "/host-local/create-agent"): fail, ("POST", "/host-local/roster"): unreadable}
+    )
+    with caplog.at_level(logging.WARNING):
+        reply = await call("create-agent", {})
+        hidden = await call("roster", {})
+
+    assert reply.status_code == 503
+    assert BrowserError.model_validate_json(bytes(reply.body)).error == "no harness is configured"
+    assert BrowserError.model_validate_json(bytes(hidden.body)).error == "Host request failed"
+    assert "create-agent failed (HTTP 503)" in caplog.text
+    assert "no harness is configured" in caplog.text and "private detail" in caplog.text

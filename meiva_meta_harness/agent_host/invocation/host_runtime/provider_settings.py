@@ -39,6 +39,11 @@ from .config import (
     require_external_directory,
 )
 
+CREATION_DISABLED = (
+    "Agent creation is not enabled on this host: host.json needs "
+    '"enable_sdk": true and the path of at least one harness executable'
+)
+
 
 def default_provider_home(harness: Harness | str, user_home: Path) -> Path:
     name = harness.value if isinstance(harness, Harness) else harness
@@ -420,7 +425,7 @@ class HarnessRestartCatalogue:
                 CreateAgentHarnessOption(
                     harness=harness,
                     launchable=False,
-                    reason="Agent creation is not enabled on this host",
+                    reason=CREATION_DISABLED,
                 )
                 for harness in Harness
             )

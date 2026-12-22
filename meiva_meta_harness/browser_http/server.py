@@ -23,6 +23,8 @@ from .live_chat import OpenConversationStream
 
 _log = logging.getLogger(__name__)
 _SHUTDOWN_TIMEOUT_S = 5.0
+# Enough for any error a Host route writes; a longer body is not one.
+_LOGGED_FAILURE_BYTES = 1000
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,10 +109,13 @@ def local_route_caller(routes: Mapping[tuple[str, str], RouteHandler]) -> CallHo
         if (
             status_code == 401
             or 300 <= status_code < 400
-            or status_code >= 500
             or (status_code < 400 and content_type.partition(";")[0] != "application/json")
         ):
+            _log.warning("Host action %s gave an unusable reply (HTTP %d)", path, status_code)
             raise HTTPException(503, "Local agent host is unavailable")
+        if status_code >= 500:
+            reason = body[:_LOGGED_FAILURE_BYTES].decode(errors="replace")
+            _log.warning("Host action %s failed (HTTP %d): %s", path, status_code, reason)
         if status_code >= 400:
             body = _browser_failure(status_code, body)
         return Response(

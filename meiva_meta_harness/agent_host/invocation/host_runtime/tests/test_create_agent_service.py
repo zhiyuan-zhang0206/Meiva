@@ -35,6 +35,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.cap
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import HostConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.provider_settings import (
+    CREATION_DISABLED,
     HarnessRestartCatalogue,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.create_agent import (
@@ -273,4 +274,4 @@ async def test_meiva_create_options_fail_closed_without_a_readable_catalog(
         )
 
     disabled = await _meiva_catalogue(broken_home, script="exit 3").inspect_all(birth_enabled=False)
-    assert {row.reason for row in disabled} == {"Agent creation is not enabled on this host"}
+    assert {row.reason for row in disabled} == {CREATION_DISABLED}

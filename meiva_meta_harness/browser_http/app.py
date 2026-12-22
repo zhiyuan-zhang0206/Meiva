@@ -78,12 +78,10 @@ type _InvokeFn = Callable[[UserAction, AgentRef, dict[str, object]], Awaitable[R
 
 
 async def _workspace_read(read: Awaitable[Response]) -> Response:
-    try:
-        return await read
-    except HTTPException as error:
-        if error.status_code != 503:
-            raise
-        return JSONResponse(BrowserError(code="file_host_unreachable").wire(), status_code=503)
+    reply = await read
+    if reply.status_code != 503:
+        return reply
+    return JSONResponse(BrowserError(code="file_host_unreachable").wire(), status_code=503)
 
 
 def _register_question_and_display_routes(router: APIRouter, invoke: _InvokeFn) -> None:
