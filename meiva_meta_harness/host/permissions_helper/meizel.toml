@@ -6,9 +6,6 @@ exports = ["client.py", "grants", "wire.py"]
 "grants" = ["client.py", "wire.py"]
 "tests" = ["client.py"]
 
-[roots]
-"client.py" = { kinds = ["monotonic"], why = "_ping_within() times a wait on the helper's socket and not an event: it compares `clock() < deadline` against a deadline it wrote itself and never records the value, so a duration read here has no better provider. The kind is the narrow one; `time.time()` or `datetime.now()` in this file still fails" }
-
 [purity]
 "__init__.py" = "strict"
 "client_stateful.py" = "strict"

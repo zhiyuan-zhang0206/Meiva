@@ -1,4 +1,4 @@
-exports = ["atomic_io.py", "boundary", "converge", "env", "exit_codes.py", "net", "private_storage.py", "proc.py", "remote_hosts", "resource", "runtime_interpreter.py", "system"]
+exports = ["atomic_io.py", "boundary", "env", "exit_codes.py", "net", "private_storage.py", "proc.py", "remote_hosts", "resource", "runtime_interpreter.py", "system"]
 
 [roots]
 "private_storage.py" = { kinds = ["pid"], why = "open_private_file checks ownership against the current effective user at the file-open boundary before chmod or truncation" }

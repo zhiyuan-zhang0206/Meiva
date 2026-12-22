@@ -156,26 +156,6 @@ class FileSessionRegistry:
         return removed
 
 
-# meiva:note
-# What the registry would refuse in `root`, one line per file: a record still in the single-slot
-# layout, or one the current code cannot read (a missing or unknown field, malformed JSON). Empty
-# on a current home. `meiva harness verify-sessions` calls it; nothing else in the tree runs it.
-# meiva:link base/lm/harness/docs/harness.md
-def unreadable_records(root: Path) -> list[str]:
-    if not root.is_dir():
-        return []
-    problems: list[str] = []
-    for entry in sorted(root.iterdir()):
-        if _SINGLE_SLOT.fullmatch(entry.name) is not None:
-            problems.append(f"{entry}: single-slot layout")
-        elif re.fullmatch(r"\d+\.[a-z][a-z0-9_]*\.json", entry.name) is not None:
-            try:
-                _ = FileSessionRegistry._read(entry)
-            except (ValueError, TypeError) as exc:
-                problems.append(str(exc))
-    return problems
-
-
 def _write_document(path: Path, document: dict[str, object]) -> None:
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".session-", suffix=".json")
     try:

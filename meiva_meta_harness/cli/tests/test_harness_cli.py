@@ -6,32 +6,9 @@ from pathlib import Path
 import pytest
 
 from meiva_meta_harness.cli import main as _main
-from meiva_meta_harness.cli.commands.harness import cmd_harness_verify_sessions
 from meiva_meta_harness.cli.database.runtime import CommandRuntime
 from meiva_meta_harness.cli.database.tests.command_inputs import command_runtime as command_runtime
 from meiva_meta_harness.cli.parsers import build_parser
-
-
-def test_verify_sessions_fails_naming_a_record_left_in_the_old_layout(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    from base import paths
-
-    assert cmd_harness_verify_sessions(home=tmp_path) == 0
-    sessions = paths.harness_sessions_dir(home=tmp_path)
-    sessions.mkdir(parents=True)
-    (sessions / "7509.json").write_text("{}", encoding="utf-8")
-
-    assert cmd_harness_verify_sessions(home=tmp_path) == 1
-
-    err = capsys.readouterr().err
-    assert (
-        "7509.json: single-slot layout" in err
-        and "old-layout records are converted by the one-time migration" in err
-    )
-    assert (
-        build_parser().parse_args(["harness", "verify-sessions"]).harness_cmd == "verify-sessions"
-    )
 
 
 def test_harness_status_is_registered() -> None:

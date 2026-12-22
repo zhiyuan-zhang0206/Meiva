@@ -1,12 +1,10 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
 import shutil
 from collections.abc import Callable, Mapping
-from contextlib import AbstractContextManager, nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 from urllib.parse import urlsplit
@@ -17,26 +15,15 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.env.process_lifecycle import DeployOperation, ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
-from base.native_process.loaded_commit import read_release_record
 from meiva.support.credentials import relative_credentials_path
 from meiva_meta_harness.host.host_bootstrap import DEFAULT_HOST_PORT, meiva_token_file
-from meiva_meta_harness.host.net.peer_exchange import (
-    HOST_QUIESCE_PATH,
-    HostQuiesceReply,
-    HostQuiesceRequest,
-)
-from meiva_meta_harness.host.system.process_supervisor import (
-    ProcessSupervisor,
-    ServiceRef,
-    ServiceState,
-)
+from meiva_meta_harness.host.system.process_supervisor import ProcessSupervisor
 
 from .config import DEFAULT_EXTRA_PATH, LocalDeployConfig
 from .contracts import (
     Clock,
     DeployResult,
     DetachedSpawner,
-    HealthProbe,
     HostLayout,
     Monotonic,
     PruneResult,
@@ -46,8 +33,6 @@ from .contracts import (
     format_release_id,
 )
 from .fs_ops import (
-    atomic_symlink,
-    default_health_probe,
     default_probe_url,
     default_run_subprocess,
     default_spawn_detached,
@@ -59,8 +44,6 @@ from .meiva_entry import write_release_entry
 from .plist import web_plist_label
 from .shared_pools import install_unit_venv, install_web_output
 
-_log = logging.getLogger(__name__)
-DEFAULT_HOST_LABEL: Final[str] = "meiva.agent-host"
 PREFLIGHT_SCRIPT: Final[str] = (
     "import pathlib, sys; "
     "from meiva_meta_harness.fleet.config import read_fleet_bootstrap as read_bootstrap_config; "
@@ -226,26 +209,15 @@ class CoreHostDeployer:
     home: Path
     config_path: Path
     user_home: Path
-    port: int
     supervisor: ProcessSupervisor
     clock: Clock
     monotonic: Monotonic
     sleep: Sleep
     uid: int
-    browser_port: int | None = None
-    label: str = DEFAULT_HOST_LABEL
     run_subprocess: SubprocessRunner = default_run_subprocess
     probe_url: UrlProbe = default_probe_url
-    probe_health: HealthProbe | None = None
     spawn_detached: DetachedSpawner = default_spawn_detached
-    graceful_timeout_s: float = 30.0
     path_env: str = DEFAULT_EXTRA_PATH
-    python_executable: Path | None = None
-    stage_scope: Callable[[str], AbstractContextManager[dict[str, object]]] | None = None
-    http_post: HttpPost = field(default_factory=lambda: default_http_post)
-
-    def _stage(self, name: str) -> AbstractContextManager[dict[str, object]]:
-        return nullcontext({}) if self.stage_scope is None else self.stage_scope(name)
 
     @property
     def releases_dir(self) -> Path:
@@ -341,204 +313,6 @@ class CoreHostDeployer:
         )
         self._write_status(result)
         return result
-
-    def _restart_service(
-        self, release: Path | None = None, *, restart_running: bool = True
-    ) -> None:
-        service = ServiceRef(self.label, self.uid)
-        plist = self.user_home / "Library" / "LaunchAgents" / f"{self.label}.plist"
-        if release is not None:
-            prepared = host_plist_path(HostLayout(self.home), release.name)
-            if not prepared.is_file():
-                raise FileNotFoundError(
-                    f"No prepared host plist for release {release.name}: {prepared}"
-                )
-            plist = prepared
-        if restart_running:
-            self.supervisor.restart(
-                service,
-                timeout_s=self.graceful_timeout_s,
-                unit_path=plist,
-                phase=self._stage,
-            )
-        else:
-            self.supervisor.start(service, unit_path=plist, phase=self._stage)
-
-    def start(self, *, health_timeout_s: float = 30.0) -> None:
-        """Start the installed host job and wait for its listeners."""
-        self._restart_service(restart_running=False)
-        if not self._wait_healthy(health_timeout_s):
-            raise RuntimeError(f"Health probe failed for {self.label}")
-
-    def stop(self) -> None:
-        """Unload the installed host job and wait for its process to exit."""
-        self.supervisor.stop(ServiceRef(self.label, self.uid), timeout_s=self.graceful_timeout_s)
-
-    def _wait_for_drain(self, timeout_s: float, *, poll_s: float = 0.5) -> None:
-        state = self.supervisor.status(ServiceRef(self.label, self.uid)).state
-        if state in (ServiceState.STOPPED, ServiceState.NOT_LOADED):
-            return
-        url = f"http://127.0.0.1:{self.port}{HOST_QUIESCE_PATH}"
-        request = HostQuiesceRequest(status_only=True).model_dump(exclude_defaults=True)
-        token = read_local_token(self.config_path)
-        deadline = self.monotonic() + max(0.0, timeout_s)
-        while True:
-            status, body = self.http_post(url, request, token, 5.0)
-            if status != 200:
-                raise RuntimeError(f"Host drain status rejected (HTTP {status})")
-            reply = HostQuiesceReply.model_validate(body)
-            if not reply.ok:
-                raise RuntimeError("Host refused drain status")
-            running = reply.running_turns
-            if running == 0:
-                return
-            if self.monotonic() >= deadline:
-                raise TimeoutError(f"Drain timeout exceeded with {running} active turn(s) running")
-            self.sleep(poll_s)
-
-    def _probe_single_url(self, url: str, *, expected_sha: str | None) -> bool:
-        if expected_sha is None:
-            if self.probe_health is not None:
-                ok, _sha = self.probe_health(url, 2.0)
-                return ok
-            return self.probe_url(url, 2.0)
-        health_fn = default_health_probe if self.probe_health is None else self.probe_health
-        ok, sha = health_fn(url, 2.0)
-        return ok and sha == expected_sha
-
-    def _wait_healthy(
-        self,
-        timeout_s: float,
-        *,
-        poll_s: float = 0.25,
-        expected_sha: str | None = None,
-    ) -> bool:
-        urls = [f"http://127.0.0.1:{self.port}/healthz"]
-        if self.browser_port is not None:
-            urls.append(f"http://127.0.0.1:{self.browser_port}/healthz")
-        deadline = self.monotonic() + max(0.0, timeout_s)
-        while True:
-            if all(self._probe_single_url(url, expected_sha=expected_sha) for url in urls):
-                return True
-            if self.monotonic() >= deadline:
-                return False
-            self.sleep(poll_s)
-
-    def _spawn_detached_activate(
-        self, release_id: str, *, drain_timeout_s: float, health_timeout_s: float, force: bool
-    ) -> DeployResult:
-        cmd = [
-            str(self.releases_dir / release_id / ".venv/bin/python"),
-            "-I",
-            "-B",
-            "-m",
-            "meiva_meta_harness.deploy_tools",
-            "host",
-            "activate",
-            "--home",
-            str(self.home.resolve()),
-            "--config",
-            str(self.config_path.resolve()),
-            "--user-home",
-            str(self.user_home.resolve()),
-            "--port",
-            str(self.port),
-            "--label",
-            self.label,
-            "--release",
-            release_id,
-            "--drain-timeout-s",
-            str(drain_timeout_s),
-            "--health-timeout-s",
-            str(health_timeout_s),
-        ]
-        if self.browser_port is not None:
-            cmd.extend(["--browser-port", str(self.browser_port)])
-        if force:
-            cmd.append("--force")
-        pid = self.spawn_detached(cmd, self.home / "logs" / f"deploy-{release_id}.log")
-        scheduled = DeployResult(
-            release_id=release_id,
-            status="scheduled_detached",
-            current_target=str(cur) if (cur := read_symlink_target(self.current_link)) else None,
-            previous_target=str(prev)
-            if (prev := read_symlink_target(self.previous_link))
-            else None,
-            message=f"Spawned detached activation process pid={pid}",
-        )
-        self._write_status(scheduled)
-        return scheduled
-
-    def activate(
-        self,
-        release_id: str,
-        *,
-        drain_timeout_s: float = 120.0,
-        health_timeout_s: float = 30.0,
-        poll_s: float = 0.25,
-        force: bool = False,
-        detached: bool = False,
-        expected_sha: str | None = None,
-        write_status: bool = True,
-    ) -> DeployResult:
-        release_dir = (self.releases_dir / release_id).resolve()
-        record = read_release_record(release_dir)
-        if record is None or not (release_dir / ".venv/bin/python").is_file():
-            raise FileNotFoundError(f"Staged release not found: {release_dir}")
-        if expected_sha is None:
-            expected_sha = record.commit
-
-        if detached:
-            return self._spawn_detached_activate(
-                release_id,
-                drain_timeout_s=drain_timeout_s,
-                health_timeout_s=health_timeout_s,
-                force=force,
-            )
-
-        if not force:
-            with self._stage("drain"):
-                self._wait_for_drain(drain_timeout_s, poll_s=poll_s)
-
-        prior_target = read_symlink_target(self.current_link)
-        if prior_target is not None:
-            atomic_symlink(self.previous_link, prior_target)
-        atomic_symlink(self.current_link, release_dir)
-
-        try:
-            self._restart_service(release_dir)
-            with self._stage("healthz") as healthz_meta:
-                healthy = self._wait_healthy(
-                    health_timeout_s, poll_s=poll_s, expected_sha=expected_sha
-                )
-                if not healthy:
-                    healthz_meta["status"] = "failed"
-        except Exception as exc:
-            _log.warning("Activation health check failed for %s: %s", release_id, exc)
-            healthy = False
-
-        if not healthy:
-            failed = DeployResult(
-                release_id=release_id,
-                status="failed",
-                current_target=str(release_dir),
-                previous_target=str(prior_target) if prior_target else None,
-                message=f"Health probe failed for {release_id}; the update stays where it stopped",
-            )
-            if write_status:
-                self._write_status(failed)
-            raise RuntimeError(failed.message)
-
-        active = DeployResult(
-            release_id=release_id,
-            status="active",
-            current_target=str(release_dir),
-            previous_target=str(prior_target) if prior_target else None,
-            message=f"Activated release {release_id}",
-        )
-        if write_status:
-            self._write_status(active)
-        return active
 
     def prune(self, *, keep: int = 5, dry_run: bool = False) -> PruneResult:
         return prune_releases(

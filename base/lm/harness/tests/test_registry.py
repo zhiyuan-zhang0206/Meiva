@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 from base.lm.harness import FileSessionRegistry, SessionRecord
-from base.lm.harness.registry import unreadable_records
 
 HARNESS = "claude_code"
 
@@ -189,23 +188,6 @@ def test_the_record_carries_no_generation_and_a_record_carrying_it_is_refused(
         _ = registry.load(6984, harness=HARNESS)
 
 
-def test_a_home_with_a_single_slot_record_or_an_unreadable_one_is_reported(tmp_path: Path) -> None:
-    root = tmp_path / "sessions"
-    assert unreadable_records(root) == []
-    old = single_slot(root)
-    (root / "7.codex.json").write_text(json.dumps({"agent_id": 7}), encoding="utf-8")
-
-    problems = unreadable_records(root)
-
-    assert len(problems) == 2
-    assert f"{old}: single-slot layout" in problems
-    assert any("7.codex.json" in line and "misses" in line for line in problems)
-
-    old.unlink()
-    (root / "7.codex.json").unlink()
-    assert unreadable_records(root) == []
-
-
 # meiva:note
 # A record written while `background` and `context_digests` were still kept is refused; the final
 # migration strips those keys.
@@ -223,4 +205,3 @@ def test_a_record_still_carrying_retired_fields_is_refused(
 
     with pytest.raises(ValueError, match=r"unknown fields.*background.*context_digests"):
         registry.load(6984, harness=HARNESS)
-    assert any("unknown fields" in line for line in unreadable_records(root))

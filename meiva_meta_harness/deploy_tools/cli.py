@@ -24,7 +24,6 @@ from meiva_meta_harness.deploy_tools.node_deploy import (
     build_default_deployer,
 )
 from meiva_meta_harness.deploy_tools.plist import run_host_preflight
-from meiva_meta_harness.host_deploy import DEFAULT_BROWSER_PORT
 
 
 def _emit_deploy_result(res: DeployResult) -> None:
@@ -40,9 +39,6 @@ def _add_host_flags(sub: argparse.ArgumentParser, default_home: Path) -> None:
     _ = sub.add_argument("--config", type=Path, default=None)
     _ = sub.add_argument("--user-home", type=Path, default=None)
     _ = sub.add_argument("--port", type=int, default=None)
-    _ = sub.add_argument("--browser-port", type=int, default=DEFAULT_BROWSER_PORT)
-    _ = sub.add_argument("--label", default=None)
-    _ = sub.add_argument("--node", dest="node_name", default=None)
 
 
 def _register_host_commands(
@@ -110,9 +106,6 @@ class _CliArgs(argparse.Namespace):
     user_home: Path | None
     launch_agents_dir: Path | None
     port: int | None
-    browser_port: int | None
-    label: str | None
-    node_name: str | None
     source: Path
     release: str | None
     sha: str | None
@@ -142,10 +135,6 @@ def _run_host_command(args: _CliArgs, user_home: Path, argv: Sequence[str]) -> i
         home=args.home,
         config=args.config,
         user_home=user_home if args.user_home is None else args.user_home,
-        port=18281 if args.port is None else args.port,
-        browser_port=args.browser_port,
-        label=args.label,
-        node_name=args.node_name,
     )
     if args.subcommand == "prune":
         _emit_prune_result(deployer.prune(keep=args.keep, dry_run=not args.apply))
@@ -186,14 +175,6 @@ def _switch_host_release(args: _CliArgs, deployer: NodeDeployer, argv: Sequence[
         detached_command=detached_command,
         port=args.port,
     )
-    if result is None:
-        result = deployer.activate(
-            release_id,
-            drain_timeout_s=args.drain_timeout_s,
-            health_timeout_s=args.health_timeout_s,
-            force=args.force,
-            detached=args.detached,
-        )
     _emit_deploy_result(result)
     return int(result.status == "failed")
 

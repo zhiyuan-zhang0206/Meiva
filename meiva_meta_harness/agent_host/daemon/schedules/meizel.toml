@@ -1,7 +1,7 @@
-exports = ["builtin_schedules.py", "heartbeat.py", "inputs.py"]
+exports = ["builtin_schedules.py", "inputs.py"]
 
 [uses]
-"tests" = ["builtin_schedules.py", "heartbeat.py"]
+"tests" = ["builtin_schedules.py"]
 
 [purity]
 "__init__.py" = "strict"

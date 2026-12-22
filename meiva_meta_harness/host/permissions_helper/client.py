@@ -6,18 +6,12 @@ desktop (screen capture, clicks, keystrokes, window geometry) call these
 functions instead of shelling out to screencapture / posting CGEvents
 themselves -- so the privileged, permission-granted work happens in the one
 signed helper process, not in every caller.
-
-Because the helper is that single process, it is also the only place the
-desktop permission grants can be read from; `check_screen_capture` and
-`check_accessibility` are the interpreted calls here, turning a `ping` into the
-statuses the converge preflight reports.
 """
 
 from __future__ import annotations
 
 import json
 import socket
-import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,8 +19,6 @@ from typing import Literal, Protocol, overload
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.host.converge.accessibility import AccessibilityState, AccessibilityStatus
-from base.host.converge.screen_capture import ScreenCaptureState, ScreenCaptureStatus
 from base.host.env.port_table import FIXED_PORTS
 from base.host.net.resilience import Policy, retry, retry_sleep
 from base.native_process.os_platform import Platform
@@ -127,11 +119,6 @@ LINE_LIMIT = (
 _CONNECT_ATTEMPTS = 5
 CONNECT_DELAY_S = 0.2
 CALL_TIMEOUT_S = 30.0  # bound a connected read so a stalled helper surfaces as an error, not a hang
-# A helper launchd has only just bootstrapped may not have bound its socket yet.
-# Keep retrying the preflight ping for this long so a cold start is not reported
-# as a dead helper -- a false alarm is the exact failure this probe replaced.
-_PROBE_SETTLE_S = 5.0
-PROBE_RETRY_DELAY_S = 0.25  # a ping can also fail instantly, so pace the retry
 
 
 class PermissionsHelperError(RuntimeError):
@@ -249,26 +236,6 @@ def parse_reply(buf: bytes, method: str) -> Mapping[str, object]:
     if not is_object_dict(result):
         raise PermissionsHelperError(f"permissions helper result for {method!r} is not an object")
     return result
-
-
-_NO_GRANT_DIAGNOSTIC = (
-    "The permissions helper is running but holds no Screen Recording grant, so OS-level "
-    "screen capture returns the wallpaper or a black image. This affects skills that "
-    "capture the macOS desktop through the helper; browser screenshots are taken over "
-    "Chrome DevTools and are unaffected. Fix: System Settings > Privacy & Security > "
-    "Screen Recording, enable MeivaPermissionsHelper, then restart its launchd job "
-    "(`launchctl list | grep com.meiva.permissions-helper` for the label, then "
-    "`launchctl kickstart -k gui/$(id -u)/<label>`)."
-)
-
-_NO_AX_GRANT_DIAGNOSTIC = (
-    "The permissions helper is running but holds no Accessibility grant, so macOS silently "
-    "drops the synthetic clicks and keystrokes it posts (calls return success but the desktop "
-    "never sees them). Screen Recording is a separate grant and is unaffected. Fix: System "
-    "Settings > Privacy & Security > Accessibility, enable MeivaPermissionsHelper — rebuilding "
-    "or re-signing the helper resets this grant once. The grant applies to the running helper "
-    "immediately; no launchd restart is needed."
-)
 
 
 class PermissionsHelperClient(StatefulCalls):
@@ -604,83 +571,10 @@ class PermissionsHelperClient(StatefulCalls):
         """Report the frontmost application's display name ("" when none)."""
         return self.call("frontmost_app")
 
-    def _ping_within(self, settle_s: float) -> PingResult | PermissionsHelperError:
-        clock = time.monotonic
-        deadline = clock() + settle_s
-        while True:
-            try:
-                return self.ping()
-            except PermissionsHelperError as exc:
-                if clock() < deadline:
-                    time.sleep(PROBE_RETRY_DELAY_S)
-                    continue
-                return exc
-
-    def check_screen_capture(self, *, settle_s: float = _PROBE_SETTLE_S) -> ScreenCaptureStatus:
-        """Report whether OS-level screen capture works, by asking the helper.
-
-        The grant that decides this belongs to the helper, since the helper is the
-        process that runs `screencapture_region`. Preflighting the calling process
-        instead would report the grant it inherited from whatever started it, which
-        for a terminal session started over SSH is none -- a permanent false alarm on a
-        host whose helper is perfectly authorized.
-
-        A helper that never answers gets its own state rather than being folded into
-        "no permission": the grant was not read, so claiming it is missing would be
-        a guess, and the fix is a launchd one, not a System Settings one.
-        """
-        result = self._ping_within(settle_s)
-        if isinstance(result, PermissionsHelperError):
-            return ScreenCaptureStatus(
-                state=ScreenCaptureState.HELPER_UNREACHABLE,
-                diagnostic=(
-                    f"The permissions helper did not answer on its socket ({result}), so its "
-                    "Screen Recording grant could not be read -- this is a helper "
-                    "liveness problem, not a permission one. While it is down every "
-                    "desktop action it performs fails: OS-level screenshots, clicks, "
-                    "keystrokes, window geometry. Check its launchd job "
-                    "(`launchctl list | grep com.meiva.permissions-helper`) and "
-                    "$MEIVA_HOME/logs/permissions-helper.log."
-                ),
-            )
-        if result["preflight_screen"]:
-            return ScreenCaptureStatus(state=ScreenCaptureState.AVAILABLE)
-        return ScreenCaptureStatus(
-            state=ScreenCaptureState.NO_GRANT, diagnostic=_NO_GRANT_DIAGNOSTIC
-        )
-
     def request_grants(self) -> RequestGrantsResult:
         self.require_capability("request_grants_v1", "grant requests")
         result: RequestGrantsResult = self.call("request_grants")
         return result
-
-    def check_accessibility(self, *, settle_s: float = _PROBE_SETTLE_S) -> AccessibilityStatus:
-        """Report whether the helper holds the Accessibility grant.
-
-        The helper posts the synthetic input and reads the accessibility tree, so a
-        caller-side probe would report a different process's grant. An unreachable
-        helper is distinct from a missing grant: its answer was never read and the
-        repair is its launchd job, not System Settings.
-        """
-        result = self._ping_within(settle_s)
-        if isinstance(result, PermissionsHelperError):
-            return AccessibilityStatus(
-                state=AccessibilityState.HELPER_UNREACHABLE,
-                diagnostic=(
-                    f"The permissions helper did not answer on its socket ({result}), so its "
-                    "Accessibility grant could not be read -- this is a helper liveness "
-                    "problem, not a permission one. While it is down every desktop action "
-                    "it performs fails: OS-level screenshots, clicks, keystrokes, window "
-                    "geometry. Check its launchd job "
-                    "(`launchctl list | grep com.meiva.permissions-helper`) and "
-                    "$MEIVA_HOME/logs/permissions-helper.log."
-                ),
-            )
-        if result["ax_trusted"] is True:
-            return AccessibilityStatus(state=AccessibilityState.GRANTED)
-        return AccessibilityStatus(
-            state=AccessibilityState.NOT_GRANTED, diagnostic=_NO_AX_GRANT_DIAGNOSTIC
-        )
 
 
 HelperFactory = Callable[[], PermissionsHelperClient]

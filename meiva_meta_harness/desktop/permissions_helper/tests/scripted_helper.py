@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-from base.host.converge.accessibility import AccessibilityStatus
-from base.host.converge.screen_capture import ScreenCaptureStatus
 from meiva_meta_harness.host.permissions_helper.client import (
     HelperAtSocket,
     HelperFactory,
@@ -32,12 +30,6 @@ class ScriptedHelper:
 
     def ping(self) -> PingResult:
         return self._answer("ping")
-
-    def check_screen_capture(self, *, settle_s: float = 0.0) -> ScreenCaptureStatus:
-        return self._answer("check_screen_capture")
-
-    def check_accessibility(self, *, settle_s: float = 0.0) -> AccessibilityStatus:
-        return self._answer("check_accessibility")
 
 
 def serve(helper: ScriptedHelper | PermissionsHelperClient) -> HelperFactory:

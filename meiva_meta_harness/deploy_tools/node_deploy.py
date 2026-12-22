@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import sys
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -13,11 +12,9 @@ from base.native_process.os_platform import Platform
 from base.paths.home import user_home as resolve_user_home
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import read_bootstrap_config
 from meiva_meta_harness.host_deploy import (
-    DEFAULT_HOST_LABEL,
     Clock,
     CoreHostDeployer,
     DetachedSpawner,
-    HealthProbe,
     Monotonic,
     Sleep,
     SubprocessRunner,
@@ -25,7 +22,6 @@ from meiva_meta_harness.host_deploy import (
     default_probe_url,
     default_run_subprocess,
     default_spawn_detached,
-    host_plist_label,
     read_symlink_target,
     run_transient_update,
     select_deployment,
@@ -46,11 +42,8 @@ class NodeDeployer(CoreHostDeployer):
     sleep: Sleep = time.sleep
     run_subprocess: SubprocessRunner = default_run_subprocess
     probe_url: UrlProbe = default_probe_url
-    probe_health: HealthProbe | None = None
     spawn_detached: DetachedSpawner = default_spawn_detached
-    graceful_timeout_s: float = 30.0
     path_env: str = os.environ.get("PATH", "/usr/bin:/bin")  # type: ignore[assignment]
-    python_executable: Path | None = Path(sys.executable)
 
 
 def build_default_deployer(
@@ -58,26 +51,14 @@ def build_default_deployer(
     home: Path,
     config: Path | None = None,
     user_home: Path | None = None,
-    port: int = 18281,
-    browser_port: int | None = None,
-    label: str | None = None,
-    node_name: str | None = None,
 ) -> NodeDeployer:
     resolved_home = home.resolve()
-    resolved_label = (
-        label
-        if label is not None
-        else (host_plist_label(node_name) if node_name is not None else DEFAULT_HOST_LABEL)
-    )
     return NodeDeployer(
         home=resolved_home,
         config_path=(
             resolve_host_config_path(resolved_home) if config is None else config.resolve()
         ),
         user_home=(resolve_user_home() if user_home is None else user_home).resolve(),
-        port=port,
-        browser_port=browser_port,
-        label=resolved_label,
         uid=os.geteuid(),
         supervisor=select_deployment(
             platform=Platform.current().system,
@@ -98,11 +79,12 @@ def activate_prepared_release(
     detached_command: Sequence[str] | None,
     port: int | None = None,
     update: Callable[[ActivateSpec], DeployResult] | None = None,
-) -> DeployResult | None:
-    """Use the fleet activation for a release that carries a release record."""
-    record = read_release_record(deployer.releases_dir / validate_release_id(release_id))
+) -> DeployResult:
+    """Use the fleet activation for a staged release."""
+    release_dir = deployer.releases_dir / validate_release_id(release_id)
+    record = read_release_record(release_dir)
     if record is None:
-        return None
+        raise FileNotFoundError(f"Staged release not found: {release_dir}")
     host = read_bootstrap_config(deployer.config_path, home=deployer.home)
     cfg = host.deploy
     if cfg is None:

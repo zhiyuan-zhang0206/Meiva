@@ -62,7 +62,6 @@ from .launchd import (
 )
 from .meiva_entry import write_release_entry
 from .node_deploy import (
-    DEFAULT_HOST_LABEL,
     AgentRegistryMissingError,
     CoreHostDeployer,
     DeployHostInputs,
@@ -110,7 +109,6 @@ from .updater import (
 __all__ = [
     "DEFAULT_BROWSER_PORT",
     "DEFAULT_EXTRA_PATH",
-    "DEFAULT_HOST_LABEL",
     "DEFAULT_WEB_PORT",
     "LAUNCHD_SIGTERM_RESTART_SH",
     "SIDECAR_MODULES",
