@@ -101,7 +101,8 @@ class _Node:
         return serve_fixture(self.home, "host.log", start)
 
     async def ready(self, client: httpx.AsyncClient) -> None:
-        url = f"http://127.0.0.1:{self.port}"
+        # The Host opens this port last, and every call below goes to it.
+        url = f"http://127.0.0.1:{self.gateway_port}"
         _ = await get_when(client, f"{url}/healthz", lambda r: r.status_code == 200)
 
     async def tool(
