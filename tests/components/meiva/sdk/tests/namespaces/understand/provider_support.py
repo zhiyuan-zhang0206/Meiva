@@ -27,6 +27,7 @@ from meiva.tests.fixtures.scripted_chat_model import OVERRIDE, Script, ScriptedM
 from meiva.understand import plans
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.tests.packages.model_catalog import inert_keys
+from meiva_harness.sdk.targets import TargetFailure
 from meiva_harness.sdk.understand import answer, wiring
 from meiva_harness.sdk.understand.answer import OutputSite, UnderstandDeps
 
@@ -53,9 +54,9 @@ def image_block(data: bytes, mime: str = "image/png") -> dict[str, Any]:
 def run_understand(
     deps: UnderstandDeps,
     targets: list[dict[str, Any]],
-    effort: str | ReasoningEffort = ReasoningEffort.MAX,
+    effort: str | ReasoningEffort | None = None,
     max_concurrent: int | None = DEFAULT_BATCH_MAX_CONCURRENT,
-) -> list[str]:
+) -> list[str | TargetFailure]:
     return answer.run(plans.normalize(targets, effort, max_concurrent), deps)
 
 
@@ -120,9 +121,9 @@ class UnderstandHarness:
     def understand(
         self,
         targets: list[dict[str, Any]],
-        effort: str | ReasoningEffort = ReasoningEffort.MAX,
+        effort: str | ReasoningEffort | None = None,
         max_concurrent: int | None = DEFAULT_BATCH_MAX_CONCURRENT,
-    ) -> list[str]:
+    ) -> list[str | TargetFailure]:
         return run_understand(self.deps, targets, effort, max_concurrent)
 
     # meiva:note

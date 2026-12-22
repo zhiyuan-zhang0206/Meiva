@@ -12,17 +12,17 @@ from base.api_contracts.harness.arp.jsonl import (
     UnderstandRequest,
     UnderstandTarget,
 )
-from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort
 from base.clock import Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
 from base.clock.tests.seeded_rng import seeded_rng
 from base.host.env.tests.configuration import model_overrides
-from meiva_harness.sdk.model import run_model
+from meiva_harness.sdk.model import outgoing_answers, run_model
+from meiva_harness.sdk.targets import TargetFailure
 
 KEY = "sk-not-a-real-key"
 
 
-def _refused(home: Path, target: UnderstandTarget, effort: ReasoningEffort) -> SDKModelResult:
+def _run(home: Path, *targets: UnderstandTarget) -> SDKModelResult:
     timers = ManualTimers()
     return run_model(
         UnderstandRequest(
@@ -32,32 +32,40 @@ def _refused(home: Path, target: UnderstandTarget, effort: ReasoningEffort) -> S
             credentials={"DEEPSEEK_API_KEY": KEY},
             overrides=model_overrides(),
             timezone="UTC",
-            effort=effort,
+            effort=None,
             max_concurrent=1,
             workspace=home,
             output_directory=None,
-            targets=(target,),
+            targets=targets,
         ),
         Clock(ClockConfig("UTC", "UTC"), timers=timers, now=timers.now),
         seeded_rng(),
     )
 
 
-def test_an_effort_the_model_does_not_have_is_named(tmp_path: Path) -> None:
-    result = _refused(
-        tmp_path, UnderstandTarget(prompt="x", text="y", paths=None), ReasoningEffort.LOW
-    )
-
-    assert result.error is not None
-    assert "unsupported reasoning effort" in result.error
-
-
 def test_a_missing_file_is_named_and_a_key_is_not(tmp_path: Path) -> None:
-    result = _refused(
-        tmp_path,
-        UnderstandTarget(prompt="x", text=None, paths=(f"missing-{KEY}.md",)),
-        ReasoningEffort.MAX,
-    )
+    result = _run(tmp_path, UnderstandTarget(prompt="x", text=None, paths=(f"missing-{KEY}.md",)))
 
     assert result.error is not None
     assert "'missing-[redacted].md' does not name an existing file" in result.error
+
+
+def test_when_every_target_fails_the_reason_of_each_is_given(tmp_path: Path) -> None:
+    result = _run(
+        tmp_path,
+        UnderstandTarget(prompt="x", text=None, paths=("first.md",)),
+        UnderstandTarget(prompt="x", text=None, paths=(f"second-{KEY}.md",)),
+    )
+
+    assert result.answers == ()
+    assert result.error is not None
+    assert "targets[0]: path 'first.md'" in result.error
+    assert "targets[1]: path 'second-[redacted].md'" in result.error
+
+
+def test_a_failed_target_is_marked_in_its_place_without_the_key() -> None:
+    answers = outgoing_answers(
+        ["an answer", TargetFailure(f"key {KEY} was refused")], {"DEEPSEEK_API_KEY": KEY}
+    )
+
+    assert answers == ("an answer", "[failed] key [redacted] was refused")

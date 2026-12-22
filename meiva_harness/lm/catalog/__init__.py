@@ -23,8 +23,14 @@ from dataclasses import dataclass
 from functools import cached_property
 from types import MappingProxyType
 
-from base.api_contracts.harness.model.model_catalog import ModelSpec, validate_models, validate_spec
+from base.api_contracts.harness.model.model_catalog import (
+    ModelSpec,
+    resolve_available_model,
+    validate_models,
+    validate_spec,
+)
 from base.api_contracts.harness.model.operations import ModelFacts
+from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort, nearest_effort
 from base.lm.decision.catalog import DecisionCatalog
 from base.lm.decision.provider import (
     ProviderRegistrationError,
@@ -98,6 +104,16 @@ class ModelCatalog:
                 if spec.model_identity is not None
             }
         )
+
+    # meiva:note
+    # The effort to run `model` at when the caller chose the effort but not the model, as in
+    # `meiva.understand` and `meiva.web.fetch`: the nearest level the model has. `none` stays
+    # `none`, the providers' own switch for no thinking; it is not one of a model's levels.
+    def effort_for(self, model: str, effort: str) -> str:
+        spec = self.models.get(resolve_available_model(model, models=self.models))
+        if effort == ReasoningEffort.NONE or spec is None or not spec.effort_levels:
+            return effort
+        return nearest_effort(effort, spec.effort_levels)
 
     # meiva:note
     # The env name of every provider key, chat and decision, each once in install order.

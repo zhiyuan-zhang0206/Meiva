@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import assert_never
 
-from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort
+from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort, effort_note
 from base.host.net.resilience import Policy
 from meiva.web import deepseek, transport, wire
 from meiva.web.deps import ReaderProvider
@@ -49,7 +49,8 @@ def read_page(
 
 
 # meiva:note
-# Have the web-fetch model answer the prompt about the page. A model that cannot be built, a
+# Have the web-fetch model answer the prompt about the page, at the nearest effort that model has:
+# the caller chose the effort, not the model. A model that cannot be built, a
 # typed provider failure that exhausted its retries, or an empty answer raises `FetchError`;
 # an unknown invocation error keeps its own type and is not retried.
 def _answer(
@@ -60,11 +61,12 @@ def _answer(
 ) -> str:
     fm = deps.fetch_model
     request = wire.plan_answer(fm.model, fm.reasoning, page, prompt, effort)
-    return answer_text(
+    used = fm.catalog.effort_for(request.model, request.effort)
+    answer = answer_text(
         request.prompt,
         request.material,
         model=request.model,
-        effort=request.effort,
+        effort=used,
         error_type=FetchError,
         desc=request.desc,
         build_error=lambda m, reason: FetchError(
@@ -83,6 +85,7 @@ def _answer(
         now=fm.now,
         rng=deps.rng,
     )
+    return answer + effort_note(request.model, request.effort, used)
 
 
 # meiva:note

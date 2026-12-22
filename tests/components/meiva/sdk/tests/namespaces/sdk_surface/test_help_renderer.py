@@ -737,7 +737,8 @@ def test_understand_and_web_help_surfaces_have_no_enum_or_internal_leaks() -> No
     assert "TargetValue" not in understand_out
     assert "targets: list[dict[str, str | list[str]]]" in understand_out
     assert (
-        "effort: Literal['none', 'low', 'medium', 'high', 'xhigh', 'max'] = 'max'" in understand_out
+        "effort: Literal['none', 'low', 'medium', 'high', 'xhigh', 'max'] | None = None"
+        in understand_out
     )
     assert not hasattr(meiva.understand, "ReasoningEffort")
 

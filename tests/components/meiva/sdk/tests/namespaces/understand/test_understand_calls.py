@@ -19,7 +19,13 @@ from meiva.understand.outputs import output_file, result_source, slugify, stale_
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.tests.packages.model_catalog import AddModels
 from meiva_harness.sdk.understand import wiring
-from meiva_harness.sdk.understand.calls import MediaSettings, media_mime, plan_call, plan_text_call
+from meiva_harness.sdk.understand.calls import (
+    EffortChoice,
+    MediaSettings,
+    media_mime,
+    plan_call,
+    plan_text_call,
+)
 from meiva_harness.sdk.understand.content import MediaPart, TextPart, content_for, content_types
 from meiva_harness.sdk.understand.routing import (
     ROUTE_ORDER,
@@ -43,10 +49,8 @@ def media_model() -> str:
     return wiring.MODELS.video
 
 
-def _settings(
-    *, resolution: str = "high", thinking_level: str | None = "medium", base_url: str | None = None
-) -> MediaSettings:
-    return MediaSettings(resolution, thinking_level, base_url)
+def _settings(*, resolution: str = "high", base_url: str | None = None) -> MediaSettings:
+    return MediaSettings(resolution, base_url)
 
 
 def _call(
@@ -54,7 +58,7 @@ def _call(
     model: str,
     *,
     types: frozenset[str] = frozenset({"image"}),
-    effort: str | ReasoningEffort = ReasoningEffort.MAX,
+    effort: str | None = None,
     settings: MediaSettings | None = None,
     timeout: float = 5.0,
 ):
@@ -63,56 +67,79 @@ def _call(
         model,
         types,
         timeout=timeout,
-        effort=effort,
+        effort=EffortChoice(effort, wiring.EFFORTS),
         settings=settings or _settings(),
     )
 
 
-def test_a_text_call_names_the_model_and_carries_the_effort() -> None:
-    call = plan_text_call("deepseek-flash", 30.0, "low")
+def _text_call(catalog: ModelCatalog, effort: str | None, timeout: float = 1.0):
+    return plan_text_call(
+        catalog, "deepseek-flash", timeout=timeout, effort=EffortChoice(effort, wiring.EFFORTS)
+    )
+
+
+def test_a_text_call_names_the_model_and_carries_the_nearest_effort_it_has(
+    model_catalog: ModelCatalog,
+) -> None:
+    call = _text_call(model_catalog, "low", timeout=30.0)
 
     assert call.model == "deepseek-flash"
     assert call.desc == "deepseek-flash, text"
     assert call.usage_source == "understand"
-    assert call.build.reasoning_effort == "low"
+    assert call.build.reasoning_effort == "high"
+    assert "no 'low', so it ran at 'high'" in call.effort_note
     assert call.build.timeout == 30.0
     assert (call.build.media_resolution, call.build.media_thinking_level) == (None, None)
     assert call.build.base_url is None
 
 
-def test_an_effort_enum_member_is_the_same_string_as_its_value() -> None:
-    effort = plan_text_call("m", 1.0, ReasoningEffort.XHIGH).build.reasoning_effort
+@pytest.mark.parametrize("effort", ["none", "high", "max", ReasoningEffort.MAX])
+def test_an_effort_the_model_has_is_kept_and_needs_no_note(
+    model_catalog: ModelCatalog, effort: str
+) -> None:
+    call = _text_call(model_catalog, effort)
 
-    assert effort == "xhigh"
-    assert isinstance(effort, str)
+    assert call.build.reasoning_effort == effort
+    assert call.effort_note == ""
 
 
 @pytest.mark.parametrize(
     ("effort", "level"),
-    [("none", "low"), ("low", "low"), ("medium", "medium"), ("high", "high")],
+    [
+        ("none", "low"),
+        ("low", "low"),
+        ("medium", "medium"),
+        ("high", "high"),
+        ("xhigh", "high"),
+        ("max", "high"),
+    ],
 )
-def test_gemini_media_effort_preserves_the_supported_levels(
+def test_a_gemini_media_call_thinks_at_the_nearest_level_and_notes_a_change(
     model_catalog: ModelCatalog, media_model: str, effort: str, level: str
 ) -> None:
     call = _call(model_catalog, media_model, effort=effort)
 
     assert call.build.media_thinking_level == level
+    assert bool(call.effort_note) == (effort != level)
 
 
-def test_gemini_media_effort_rejects_an_unsupported_grade(
-    model_catalog: ModelCatalog, media_model: str
+@pytest.mark.parametrize(
+    ("model", "types", "effort"),
+    [
+        ("deepseek-flash", {"text"}, "max"),
+        ("deepseek-flash", {"image", "text"}, "max"),
+        ("gemini-3.8-flash", {"pdf", "image"}, "medium"),
+        ("gemini-3.8-flash", {"audio"}, "medium"),
+        ("gemini-3.8-flash", {"video"}, "medium"),
+    ],
+)
+def test_without_an_effort_the_richest_types_configured_one_is_used_and_needs_no_note(
+    model_catalog: ModelCatalog, model: str, types: set[str], effort: str
 ) -> None:
-    with pytest.raises(UnderstandError, match="unsupported reasoning effort"):
-        _call(model_catalog, media_model, effort="xhigh")
+    call = _call(model_catalog, model, types=frozenset(types))
 
-
-@pytest.mark.parametrize("configured", ["medium", "high"])
-def test_the_default_max_effort_keeps_the_configured_thinking_level(
-    model_catalog: ModelCatalog, media_model: str, configured: str
-) -> None:
-    call = _call(model_catalog, media_model, settings=_settings(thinking_level=configured))
-
-    assert call.build.media_thinking_level == configured
+    assert call.build.reasoning_effort == effort
+    assert call.effort_note == ""
 
 
 def test_a_gemini_media_call_carries_the_configured_knobs(
@@ -141,7 +168,7 @@ def test_a_non_gemini_media_call_carries_the_effort_and_none_of_the_gemini_knobs
         model_catalog,
         "deepseek-flash",
         effort="high",
-        settings=_settings(resolution="low", thinking_level="low", base_url="http://relay"),
+        settings=_settings(resolution="low", base_url="http://relay"),
     )
 
     assert call.model == "deepseek-flash"

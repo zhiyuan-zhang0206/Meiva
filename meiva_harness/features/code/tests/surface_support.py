@@ -16,6 +16,7 @@ from meiva.understand.plans import Plan, TargetSpec
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.catalog.provider_contract import BuildContext
 from meiva_harness.lm.tests.packages.model_catalog import inert_keys
+from meiva_harness.sdk.model import outgoing_answers
 from meiva_harness.sdk.understand import answer, wiring
 
 
@@ -50,7 +51,7 @@ class _UnderstandEndpoint:
             request.effort,
             request.max_concurrent,
         )
-        return answer.run(plan, deps)
+        return list(outgoing_answers(answer.run(plan, deps), request.credentials))
 
 
 # meiva:note

@@ -320,7 +320,7 @@ def test_understand_wrap_forwards_effort(
         "max",
         "high",
     ]
-    assert inspect.signature(meiva.understand).parameters["effort"].default == "max"
+    assert inspect.signature(meiva.understand).parameters["effort"].default is None
 
 
 # meiva:note

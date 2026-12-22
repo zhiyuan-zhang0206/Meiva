@@ -20,6 +20,7 @@ from pydantic import SecretStr
 import meiva
 from meiva.sdk_surface.pure.plans.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
 from meiva.web import FetchError, WebError
+from meiva_harness.sdk.targets import TargetFailure
 from tests.components.meiva.sdk.tests.namespaces.web._web_helpers import (
     WAITED_ATTEMPTS,
     Received,
@@ -215,8 +216,36 @@ def test_fetch_batch_returns_results_in_input_order(web_harness: WebHarness) -> 
     results = web_harness.fetch([(f"https://{site}", prompt) for site, prompt in sent])
 
     for result, (site, prompt) in zip(results, sent, strict=True):
+        assert isinstance(result, str)
         assert f"content of {site}" in result
         assert prompt in result
+
+
+def test_a_page_that_cannot_be_read_leaves_the_others_alone(web_harness: WebHarness) -> None:
+    def answer(request: Received) -> Reply:
+        if "gone.com" in request.target:
+            return Reply(b"no such page", 404)
+        return Reply(_page(content="ok"))
+
+    web_harness.loopback.respond(answer)
+    web_harness.script("ANSWER")
+
+    first, failed = web_harness.fetch([("https://a.com", "p"), ("https://gone.com", "p")])
+
+    assert first == "ANSWER"
+    assert isinstance(failed, TargetFailure)
+    assert "404" in failed.reason
+
+
+def test_an_effort_the_fetch_model_does_not_have_runs_at_its_nearest_and_says_so(
+    web_harness: WebHarness,
+) -> None:
+    web_harness.loopback.answer(_page(content="ok"))
+    web_harness.script("ANSWER")
+
+    [answer] = web_harness.fetch([("https://a.com", "p")], effort="low")
+
+    assert answer == "ANSWER\n\n[effort: deepseek-flash has no 'low', so it ran at 'high']"
 
 
 def test_fetch_batch_runs_concurrently(web_harness: WebHarness) -> None:

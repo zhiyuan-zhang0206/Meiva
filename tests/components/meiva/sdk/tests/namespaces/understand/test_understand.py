@@ -59,13 +59,15 @@ def test_effort_invalid_value_raises(understand_harness: UnderstandHarness) -> N
     assert understand_harness.text.requests == []
 
 
-def test_gemini_media_effort_rejects_an_unsupported_grade_before_asking_the_model(
+def test_an_effort_the_chosen_models_do_not_have_runs_at_their_nearest_and_says_so(
     understand_harness: UnderstandHarness, fake_pdf: Path
 ) -> None:
-    with pytest.raises(UnderstandError, match="unsupported reasoning effort"):
-        understand_harness.understand([{"prompt": "x", "paths": [str(fake_pdf)]}], effort="xhigh")
+    text, pdf = understand_harness.understand(
+        [{"prompt": "x", "text": "y"}, {"prompt": "x", "paths": [str(fake_pdf)]}], effort="xhigh"
+    )
 
-    assert understand_harness.pdf.requests == []
+    assert text == ("fake answer\n\n[effort: deepseek-flash has no 'xhigh', so it ran at 'high']")
+    assert pdf == "fake answer\n\n[effort: gemini-3.8-flash has no 'xhigh', so it ran at 'high']"
 
 
 def test_existing_text_file_goes_to_the_text_model(
@@ -449,5 +451,5 @@ def test_signature_is_targets_effort_max_concurrent() -> None:
 
     sig = inspect.signature(understand)
     assert list(sig.parameters) == ["targets", "effort", "max_concurrent"]
-    assert sig.parameters["effort"].default == "max"
+    assert sig.parameters["effort"].default is None
     assert sig.parameters["max_concurrent"].default == DEFAULT_BATCH_MAX_CONCURRENT

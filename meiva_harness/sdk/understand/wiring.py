@@ -26,8 +26,9 @@ MODELS = UnderstandModels(
     audio="gemini-3.8-flash",
     video="gemini-3.8-flash",
 )
+# The effort of each content type when the caller names none.
+EFFORTS = {"text": "max", "image": "max", "pdf": "medium", "audio": "medium", "video": "medium"}
 MEDIA_RESOLUTION = "high"
-MEDIA_THINKING_LEVEL = "medium"
 TIMEOUT_S = 60.0
 RETRY = RetryPolicy(attempts=1, delay_seconds=2.0, max_delay_seconds=30.0)
 
@@ -50,8 +51,8 @@ def understand_deps_for(
         keys=keys,
         overrides=overrides,
         models=MODELS,
+        efforts=EFFORTS,
         media_resolution=MEDIA_RESOLUTION,
-        media_thinking_level=MEDIA_THINKING_LEVEL,
         media_base_url=None,
         llm_override="",
         timeout_seconds=TIMEOUT_S,

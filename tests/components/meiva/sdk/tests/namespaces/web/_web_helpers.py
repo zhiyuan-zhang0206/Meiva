@@ -29,6 +29,7 @@ from meiva.web.policy import WEB_READ_POLICY
 from meiva.web.wire import Hit
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.tests.packages.model_catalog import inert_keys
+from meiva_harness.sdk.targets import TargetFailure
 from meiva_harness.sdk.web import runner as fetch_runner
 from meiva_harness.sdk.web import wiring as fetch_wiring
 from meiva_harness.sdk.web.deps import FetchDeps
@@ -208,7 +209,7 @@ class WebHarness:
         max_chars: int = 50_000,
         effort: str = "none",
         max_concurrent: int | None = DEFAULT_BATCH_MAX_CONCURRENT,
-    ) -> list[str]:
+    ) -> list[str | TargetFailure]:
         return fetch_runner.run_fetch(
             plans.plan_fetch(targets, max_chars, effort, max_concurrent),
             self.fetch_deps,

@@ -3,8 +3,9 @@
 Split out of `meiva_harness/lm/factory.py` (its companion module — factory re-exports
 these names, so callers and tests keep importing from factory). Provider plugins
 own endpoint vocabularies and wire switches. This module keeps only the shared
-``reasoning_effort`` vocabulary, its public SDK enum/coercion surface, and
-validation against a plugin's declared levels without remapping the selection.
+``reasoning_effort`` vocabulary, its public SDK enum/coercion surface,
+validation against a plugin's declared levels without remapping the selection, and
+the nearest declared level for a caller that did not choose the model.
 """
 
 from __future__ import annotations
@@ -69,6 +70,20 @@ def coerce_effort(effort: object, *, example: str) -> ReasoningEffort | None:
             f"{'/'.join(e.value for e in ReasoningEffort)}. "
             f"Example: {example}"
         ) from None
+
+
+def nearest_effort(effort: str, levels: tuple[str, ...]) -> str:
+    """The strongest of `levels` that is not above `effort`, else the weakest of them."""
+    ranked = sorted(levels, key=EFFORT_VOCAB.index)
+    at_most = [level for level in ranked if EFFORT_VOCAB.index(level) <= EFFORT_VOCAB.index(effort)]
+    return at_most[-1] if at_most else ranked[0]
+
+
+def effort_note(model: str, asked: str, used: str) -> str:
+    """The line that ends an answer whose model does not have the `asked` effort, else empty."""
+    if asked == used:
+        return ""
+    return f"\n\n[effort: {model} has no {str(asked)!r}, so it ran at {str(used)!r}]"
 
 
 def validate_effort(effort: str, allowed: tuple[str, ...], *, target: str) -> str:

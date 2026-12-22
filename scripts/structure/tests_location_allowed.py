@@ -147,14 +147,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "integration",
         "proves SDK autosave over answers from the MH model adapter",
     ),
-    "tests/components/meiva/sdk/tests/namespaces/understand/test_understand_batch.py": (
-        "integration",
-        "drives SDK batch concurrency and result ordering through the MH model adapter",
-    ),
-    "tests/components/meiva/sdk/tests/namespaces/web/test_web.py": (
-        "integration",
-        "drives the SDK fetch call through MMH HTTP fixtures and the MH model adapter",
-    ),
     "tests/components/meiva/sdk/tests/test_generate_sdk_changelog.py": (
         "contract",
         "exercises the SDK surface changelog script on temporary Git history",

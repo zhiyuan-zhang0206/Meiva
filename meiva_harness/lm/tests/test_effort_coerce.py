@@ -9,7 +9,11 @@ from __future__ import annotations
 
 import pytest
 
-from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort, coerce_effort
+from base.api_contracts.harness.model.reasoning_effort import (
+    ReasoningEffort,
+    coerce_effort,
+    nearest_effort,
+)
 
 
 def test_coerce_effort_passes_none_through() -> None:
@@ -45,3 +49,19 @@ def test_coerce_effort_message_names_the_calling_api() -> None:
         coerce_effort("ultra", example="meiva.web.fetch(targets, effort='high')")
     with pytest.raises(TypeError, match=r"meiva\.understand\(targets, effort='low'\)"):
         coerce_effort(3, example="meiva.understand(targets, effort='low')")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("effort", "levels", "nearest"),
+    [
+        ("low", ("high", "max"), "high"),
+        ("xhigh", ("high", "max"), "high"),
+        ("max", ("minimal", "low", "medium", "high"), "high"),
+        ("low", ("minimal", "low", "medium", "high"), "low"),
+        ("medium", ("max", "low"), "low"),
+    ],
+)
+def test_nearest_effort_does_not_exceed_the_request_unless_every_level_does(
+    effort: str, levels: tuple[str, ...], nearest: str
+) -> None:
+    assert nearest_effort(effort, levels) == nearest

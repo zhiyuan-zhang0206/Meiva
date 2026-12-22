@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import asyncio
-
 from base.clock import Timers
 from base.host.net.resilience import Policy
-from meiva.sdk_surface.batch import run_batch
+from meiva.web.errors import FetchError
 from meiva.web.plans import FetchPlan
 from meiva.web.policy import WEB_READ_POLICY
 from meiva.web.transport import RateLimiter
+from meiva_harness.sdk.targets import TargetFailure, run_targets
 from meiva_harness.sdk.web import reader
 from meiva_harness.sdk.web.deps import FetchDeps
 
@@ -24,14 +23,13 @@ def run_fetch(
     *,
     timers: Timers,
     policy: Policy = WEB_READ_POLICY,
-) -> list[str]:
+) -> list[str | TargetFailure]:
     pacer = RateLimiter(deps.deepseek.qps, timers=timers)
-    return asyncio.run(
-        run_batch(
-            plan.targets,
-            lambda pair: reader.fetch_one(
-                pair[0], pair[1], plan.max_chars, plan.effort, deps, pacer, policy=policy
-            ),
-            plan.max_concurrent,
-        )
+    return run_targets(
+        plan.targets,
+        lambda pair: reader.fetch_one(
+            pair[0], pair[1], plan.max_chars, plan.effort, deps, pacer, policy=policy
+        ),
+        plan.max_concurrent,
+        error_type=FetchError,
     )

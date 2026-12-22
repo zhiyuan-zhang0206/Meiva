@@ -8,9 +8,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
-from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort, validate_effort
+from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort, effort_note
 from base.lm.attach.constants import ATTACH_MEDIA_MIME
 from meiva.understand.errors import UnderstandError
 from meiva_harness.lm.catalog import ModelCatalog
@@ -18,6 +19,7 @@ from meiva_harness.sdk.understand.routing import ROUTE_ORDER
 
 __all__ = [
     "BuildOptions",
+    "EffortChoice",
     "MediaSettings",
     "ModelCall",
     "media_mime",
@@ -33,14 +35,21 @@ _MEDIA_RESOLUTION_LEVELS = frozenset({"low", "medium", "high"})
 
 
 # meiva:note
-# The configured Gemini media knobs: resolution, the thinking level the default effort selects,
-# and an optional endpoint override for a self-hosted relay. They apply only to a media call a
-# Gemini model answers.
+# The configured Gemini media knobs: resolution and an optional endpoint override for a self-hosted
+# relay. They apply only to a media call a Gemini model answers.
 @dataclass(frozen=True)
 class MediaSettings:
     resolution: str
-    thinking_level: str | None
     base_url: str | None
+
+
+# meiva:note
+# The effort the caller asked for, None when it named none, and the one configured for each content
+# type.
+@dataclass(frozen=True)
+class EffortChoice:
+    asked: str | None
+    configured: Mapping[str, str]
 
 
 # meiva:note
@@ -48,7 +57,7 @@ class MediaSettings:
 # unless a Gemini model answers a media call, which is what the factory defaults them to.
 @dataclass(frozen=True)
 class BuildOptions:
-    reasoning_effort: str | ReasoningEffort
+    reasoning_effort: str
     timeout: float
     media_resolution: str | None
     media_thinking_level: str | None
@@ -58,13 +67,14 @@ class BuildOptions:
 # meiva:note
 # One model call: the model, how it is built, how a failure labels itself, and the usage source
 # of the `llm_usage` row (`understand` for text, `understand.<type>` for media, named by the
-# richest type of the content).
+# richest type of the content). `effort_note` ends the answer when the model ran at another effort.
 @dataclass(frozen=True)
 class ModelCall:
     model: str
     desc: str
     usage_source: str
     build: BuildOptions
+    effort_note: str
 
 
 # meiva:note
@@ -79,98 +89,82 @@ def supported_media_suffixes() -> list[str]:
 
 
 # meiva:note
-# The call over a text-only content list: `effort` rides the build options, and the exact
-# per-model validation in the factory rejects unsupported graded values.
-def plan_text_call(text_model: str, timeout: float, effort: str | ReasoningEffort) -> ModelCall:
+# The effort `model` runs at over content of `content_type`, and the line that tells the caller about
+# a change. A caller that named no effort gets the configured one, with nothing to tell; an effort
+# the model does not have becomes its nearest one, since the caller did not choose the model.
+def _effort(
+    catalog: ModelCatalog, model: str, content_type: str, effort: EffortChoice, *, can_stop: bool
+) -> tuple[str, str]:
+    asked = effort.asked
+    used = catalog.effort_for(model, effort.configured[content_type] if asked is None else asked)
+    if used == ReasoningEffort.NONE and not can_stop:
+        used = (catalog.models[model].effort_levels or (used,))[0]
+    return used, "" if asked is None else effort_note(model, asked, used)
+
+
+# meiva:note
+# The call over a text-only content list.
+def plan_text_call(
+    catalog: ModelCatalog,
+    text_model: str,
+    *,
+    timeout: float,
+    effort: EffortChoice,
+) -> ModelCall:
+    used, note = _effort(catalog, text_model, "text", effort, can_stop=True)
     return ModelCall(
         model=text_model,
         desc=f"{text_model}, text",
         usage_source="understand",
         build=BuildOptions(
-            reasoning_effort=effort,
+            reasoning_effort=used,
             timeout=timeout,
             media_resolution=None,
             media_thinking_level=None,
             base_url=None,
         ),
+        effort_note=note,
     )
 
 
 # meiva:note
-# The call `model` (chosen by `route`) makes over content of `types`; the types label a failure.
-# All-text content is a text call. A media call on a Gemini model carries the Gemini knobs; on
-# any other model `effort` rides the build options like a text call, validated by the factory
-# against the model's own levels.
+# The call `model` (chosen by `route`) makes over content of `types`; the types label a failure, and
+# the richest of them names the configured effort. All-text content is a text call. A media call on a
+# Gemini model carries the Gemini knobs, with the effort as its thinking level: Gemini cannot turn
+# thinking off, so `none` is its lowest level. On any other model `effort` rides the build options
+# like a text call.
 #
 # Raises:
-#     UnderstandError: a Gemini media call's configured resolution is not one of low/medium/high,
-#         the model declares no effort vocabulary, or `effort` is not one of its levels.
+#     UnderstandError: a Gemini media call's configured resolution is not one of low/medium/high.
 def plan_call(
     catalog: ModelCatalog,
     model: str,
     types: frozenset[str],
     *,
     timeout: float,
-    effort: str | ReasoningEffort,
+    effort: EffortChoice,
     settings: MediaSettings,
 ) -> ModelCall:
     richest = next(t for t in ROUTE_ORDER if t in types)
     if richest == "text":
-        return plan_text_call(model, timeout, effort)
-    if catalog.provider_key_of(model) == "gemini":
-        build = _gemini_media_build(
-            catalog, model, timeout=timeout, effort=effort, settings=settings
-        )
-    else:
-        build = BuildOptions(
-            reasoning_effort=effort,
-            timeout=timeout,
-            media_resolution=None,
-            media_thinking_level=None,
-            base_url=None,
-        )
-    return ModelCall(
-        model=model,
-        desc=f"{model}, {'+'.join(t for t in ROUTE_ORDER if t in types)}",
-        usage_source=f"understand.{richest}",
-        build=build,
-    )
-
-
-# meiva:note
-# A Gemini media call's build options. Graded efforts must be exact model-supported values: the
-# default `max` selects the configured thinking level, and an explicit `none` selects the
-# model's lowest level because Gemini cannot turn thinking off.
-def _gemini_media_build(
-    catalog: ModelCatalog,
-    model: str,
-    *,
-    timeout: float,
-    effort: str | ReasoningEffort,
-    settings: MediaSettings,
-) -> BuildOptions:
-    if settings.resolution not in _MEDIA_RESOLUTION_LEVELS:
+        return plan_text_call(catalog, model, timeout=timeout, effort=effort)
+    gemini = catalog.provider_key_of(model) == "gemini"
+    if gemini and settings.resolution not in _MEDIA_RESOLUTION_LEVELS:
         raise UnderstandError(
             f"invalid MEDIA_RESOLUTION={settings.resolution!r} — "
             f"must be one of {sorted(_MEDIA_RESOLUTION_LEVELS)}"
         )
-    thinking_level = settings.thinking_level
-    if effort != ReasoningEffort.MAX:
-        levels = catalog.models[model].effort_levels
-        if not levels:
-            raise UnderstandError(f"model {model!r} does not declare a reasoning-effort vocabulary")
-        try:
-            thinking_level = (
-                levels[0]
-                if effort == ReasoningEffort.NONE
-                else validate_effort(effort, levels, target=model)
-            )
-        except ValueError as error:
-            raise UnderstandError(str(error)) from error
-    return BuildOptions(
-        reasoning_effort=effort,
-        timeout=timeout,
-        media_resolution=settings.resolution,
-        media_thinking_level=thinking_level,
-        base_url=settings.base_url,
+    used, note = _effort(catalog, model, richest, effort, can_stop=not gemini)
+    return ModelCall(
+        model=model,
+        desc=f"{model}, {'+'.join(t for t in ROUTE_ORDER if t in types)}",
+        usage_source=f"understand.{richest}",
+        build=BuildOptions(
+            reasoning_effort=used,
+            timeout=timeout,
+            media_resolution=settings.resolution if gemini else None,
+            media_thinking_level=used if gemini else None,
+            base_url=settings.base_url if gemini else None,
+        ),
+        effort_note=note,
     )

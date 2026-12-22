@@ -71,11 +71,14 @@ def fetch(
     model answers `prompt` against its content; `max_chars` caps how much of
     each page the model reads.
 
-    `effort` sets the summarizing model's reasoning depth (default `none`);
-    `max_concurrent` (default 12) caps parallel fetches.
+    `effort` sets the summarizing model's reasoning depth (default `none`); a model
+    without that level runs at its nearest one, and the answer ends with a line
+    saying so. `max_concurrent` (default 12) caps parallel fetches.
 
     Returns:
-        One answer per pair, in input order.
+        One answer per pair, in input order. A pair that failed has
+        `[failed] <reason>` in its place; when every pair failed, `FetchError` is
+        raised instead.
     """
     plan = plans.plan_fetch(targets, max_chars, effort, max_concurrent)
     from base.api_contracts.harness.arp.jsonl import WebReadRequest

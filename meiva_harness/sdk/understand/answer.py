@@ -8,20 +8,17 @@
 
 from __future__ import annotations
 
-import asyncio
 import random
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort
 from base.clock import Clock
 from base.host.boundary.image_probe import image_dimensions
 from base.host.env.agent_slices import ModelOverrides
 from base.lm.attach.constants import media_type_for_mime
 from base.lm.provider_keys import ProviderKeys
-from meiva.sdk_surface.batch import run_batch
 from meiva.sdk_surface.pure.media.attach.attach_plan import resolve_in
 from meiva.understand import outputs
 from meiva.understand.errors import UnderstandError
@@ -31,8 +28,9 @@ from meiva_harness.lm.call import invoke_text
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.errors import build_refusal_reason
 from meiva_harness.lm.usage.metering import unmeter
+from meiva_harness.sdk.targets import TargetFailure, run_targets
 from meiva_harness.sdk.understand import calls, routing
-from meiva_harness.sdk.understand.calls import MediaSettings, ModelCall
+from meiva_harness.sdk.understand.calls import EffortChoice, MediaSettings, ModelCall
 from meiva_harness.sdk.understand.content import (
     MediaPart,
     Part,
@@ -74,16 +72,16 @@ class OutputSite:
 
 # meiva:note
 # Everything `run` reads that is not its plan: the model facts, the configured model of each
-# content type and the Gemini media knobs, the directory relative paths resolve against, and
-# where answers are saved.
+# content type and the effort it runs at when the caller names none, the Gemini media knobs, the
+# directory relative paths resolve against, and where answers are saved.
 @dataclass(frozen=True)
 class UnderstandDeps:
     catalog: ModelCatalog
     keys: ProviderKeys
     overrides: ModelOverrides
     models: UnderstandModels
+    efforts: Mapping[str, str]
     media_resolution: str
-    media_thinking_level: str | None
     media_base_url: str | None
     llm_override: str
     timeout_seconds: float
@@ -103,18 +101,18 @@ class UnderstandDeps:
 # batch-layer wait_for: asyncio.run's loop close waits for to_thread executor threads, so a
 # wait_for timeout would not return until the wedged SDK call finished anyway. The SDK timeout
 # makes the worker thread end on its own, and invoke_text's retry restarts the bounded call.
-def run(plan: Plan, deps: UnderstandDeps) -> list[str]:
-    answers = asyncio.run(
-        run_batch(
-            list(plan.targets),
-            lambda t: _understand_one(
-                deps, prompt=t.prompt, text=t.text, paths=t.paths, effort=plan.effort
-            ),
-            plan.max_concurrent,
-        )
+def run(plan: Plan, deps: UnderstandDeps) -> list[str | TargetFailure]:
+    answers = run_targets(
+        plan.targets,
+        lambda t: _understand_one(
+            deps, prompt=t.prompt, text=t.text, paths=t.paths, effort=plan.effort
+        ),
+        plan.max_concurrent,
+        error_type=UnderstandError,
     )
     for target, result in zip(plan.targets, answers, strict=True):
-        _save_result(deps, target, result)
+        if isinstance(result, str):
+            _save_result(deps, target, result)
     return answers
 
 
@@ -127,7 +125,7 @@ def _understand_one(
     prompt: str,
     text: str | None,
     paths: tuple[str | Path, ...] | None,
-    effort: str | ReasoningEffort,
+    effort: str | None,
 ) -> str:
     if text is not None:
         return _call_text(
@@ -169,13 +167,13 @@ def _read_part(deps: UnderstandDeps, path: str | Path) -> Part:
 # meiva:note
 # Answer `prompt` over several files in ONE model call. The content types present pick the one
 # model (`routing.route`), whose provider receives the media blocks built for it; text files become
-# text parts. Part order follows `paths`, prompt last. Routing, effort, size and image-dimension
+# text parts. Part order follows `paths`, prompt last. Routing, size and image-dimension
 # refusals happen before any model is built.
 def _understand_paths(
     deps: UnderstandDeps,
     paths: tuple[str | Path, ...],
     prompt: str,
-    effort: str | ReasoningEffort,
+    effort: str | None,
 ) -> str:
     parts = [_read_part(deps, path) for path in paths]
     return _call_paths(deps, parts, prompt, effort=effort)
@@ -207,16 +205,18 @@ def _call_text(
     deps: UnderstandDeps,
     content: list[dict[str, object]],
     *,
-    effort: str | ReasoningEffort,
+    effort: str | None,
 ) -> str:
-    return _invoke(
-        deps, calls.plan_text_call(deps.models.text, deps.timeout_seconds, effort), content
+    call = calls.plan_text_call(
+        deps.catalog,
+        deps.models.text,
+        timeout=deps.timeout_seconds,
+        effort=EffortChoice(effort, deps.efforts),
     )
+    return _invoke(deps, call, content)
 
 
-def _call_paths(
-    deps: UnderstandDeps, parts: list[Part], prompt: str, *, effort: str | ReasoningEffort
-) -> str:
+def _call_paths(deps: UnderstandDeps, parts: list[Part], prompt: str, *, effort: str | None) -> str:
     types = content_types(parts)
     model = routing.route(deps.catalog, deps.models, types)
     call = calls.plan_call(
@@ -224,17 +224,15 @@ def _call_paths(
         model,
         types,
         timeout=deps.timeout_seconds,
-        effort=effort,
-        settings=MediaSettings(
-            deps.media_resolution, deps.media_thinking_level, deps.media_base_url
-        ),
+        effort=EffortChoice(effort, deps.efforts),
+        settings=MediaSettings(deps.media_resolution, deps.media_base_url),
     )
     return _invoke(deps, call, content_for(deps.catalog, model, parts, prompt))
 
 
 # meiva:note
 # Build the planned model through the real provider factory and invoke it once on `content`. A
-# build failure (missing API key, an effort the model does not have) surfaces as `UnderstandError`.
+# build failure (a missing API key) surfaces as `UnderstandError`.
 def _invoke(deps: UnderstandDeps, call: ModelCall, content: list[dict[str, object]]) -> str:
     options = call.build
     try:
@@ -252,7 +250,7 @@ def _invoke(deps: UnderstandDeps, call: ModelCall, content: list[dict[str, objec
         )
     except (RuntimeError, ValueError) as e:
         raise UnderstandError(build_refusal_reason(e)) from e
-    return invoke_text(
+    answer = invoke_text(
         unmeter(llm),
         content,
         desc=call.desc,
@@ -266,3 +264,4 @@ def _invoke(deps: UnderstandDeps, call: ModelCall, content: list[dict[str, objec
         now=deps.now,
         rng=deps.rng,
     )
+    return answer + call.effort_note

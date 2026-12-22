@@ -13,6 +13,7 @@ from langchain_core.messages import BaseMessage
 
 from meiva.sdk_surface.pure.plans.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
 from meiva.understand import understand
+from meiva_harness.sdk.targets import TargetFailure
 from tests.components.meiva.sdk.tests.namespaces.understand.provider_support import (
     UnderstandHarness,
 )
@@ -155,12 +156,17 @@ def test_max_concurrent_one_serializes(understand_harness: UnderstandHarness) ->
     assert peak.peak == 1
 
 
-def test_batch_error_propagates(understand_harness: UnderstandHarness, tmp_path: Path) -> None:
+def test_a_failed_target_leaves_the_others_alone(
+    understand_harness: UnderstandHarness, tmp_path: Path
+) -> None:
     targets: list[dict[str, str | list[str]]] = [
         {"prompt": "q1", "text": "ok"},
         {"prompt": "q2", "paths": [str(tmp_path / "nonexistent.txt")]},
         {"prompt": "q3", "text": "also ok"},
     ]
 
-    with pytest.raises(FileNotFoundError):
-        understand_harness.understand(targets)
+    first, failed, last = understand_harness.understand(targets)
+
+    assert (first, last) == ("fake answer", "fake answer")
+    assert isinstance(failed, TargetFailure)
+    assert "does not name an existing file" in failed.reason

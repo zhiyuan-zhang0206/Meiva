@@ -1,7 +1,7 @@
 """Meiva Harness implementations of SDK model requests."""
 
 import random
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from base.api_contracts.harness.arp.jsonl import (
     ModelCatalogView,
@@ -14,6 +14,7 @@ from base.clock import Clock
 from base.lm.provider_keys import ProviderKeys
 from meiva_harness.lm.hosted_model import model_key_alias
 from meiva_harness.lm.providers.registry import build_model_catalog
+from meiva_harness.sdk.targets import TargetFailure
 
 # The most of a refusal's own words the result repeats.
 _REASON_CHARS = 1_000
@@ -66,9 +67,9 @@ def run_model(request: SDKModelRequest, clock: Clock, rng: random.Random) -> SDK
                 request.effort,
                 request.max_concurrent,
             )
-            answers = answer.run(plan, deps)
+            outcomes = answer.run(plan, deps)
         else:
-            answers = runner.run_fetch(
+            outcomes = runner.run_fetch(
                 FetchPlan(
                     list(request.targets), request.max_chars, request.effort, request.max_concurrent
                 ),
@@ -84,7 +85,25 @@ def run_model(request: SDKModelRequest, clock: Clock, rng: random.Random) -> SDK
             answers=(),
             error=_outgoing_reason(str(error), request.credentials),
         )
-    return SDKModelResult(version=3, type="sdk_model_result", answers=tuple(answers), error=None)
+    return SDKModelResult(
+        version=3,
+        type="sdk_model_result",
+        answers=outgoing_answers(outcomes, request.credentials),
+        error=None,
+    )
+
+
+# meiva:note
+# What the caller gets in each target's place: its answer, or `[failed]` and the reason.
+def outgoing_answers(
+    outcomes: Sequence[str | TargetFailure], credentials: Mapping[str, str]
+) -> tuple[str, ...]:
+    return tuple(
+        outcome
+        if isinstance(outcome, str)
+        else f"[failed] {_outgoing_reason(outcome.reason, credentials)}"
+        for outcome in outcomes
+    )
 
 
 # meiva:note

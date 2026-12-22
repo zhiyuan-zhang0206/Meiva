@@ -297,7 +297,7 @@ def answer_text(
 
     The shared tail of `meiva.web.fetch`'s answer step and `meiva.understand`'s
     text path: `build_chat_model(model, reasoning_effort=effort)` then
-    `invoke_text`. A build failure (missing API key, an effort the model does not have)
+    `invoke_text`. A build failure (missing API key, an unsupported effort)
     raises `error_type` — `build_error(model, reason)` when given (caller-specific
     message), else `error_type(reason)`. `retry_attempts` / `retry_delay_seconds` /
     `retry_max_delay_seconds` pass through to `invoke_text`'s

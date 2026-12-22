@@ -59,7 +59,6 @@ class _SDKModelRequest(HarnessWire):
     credentials: dict[str, str] = Field(repr=False)
     overrides: ModelOverrides
     timezone: str
-    effort: ReasoningEffort
     max_concurrent: Annotated[int, Field(gt=0)] | None
 
     @model_validator(mode="after")
@@ -71,6 +70,8 @@ class _SDKModelRequest(HarnessWire):
 
 class UnderstandRequest(_SDKModelRequest):
     type: Literal["understand"]
+    # None leaves each target at the effort configured for its content type.
+    effort: ReasoningEffort | None
     targets: tuple[UnderstandTarget, ...]
     workspace: Path
     output_directory: Path | None
@@ -86,6 +87,7 @@ class UnderstandRequest(_SDKModelRequest):
 
 class WebReadRequest(_SDKModelRequest):
     type: Literal["web_read"]
+    effort: ReasoningEffort
     targets: tuple[tuple[str, str], ...]
     max_chars: int
 

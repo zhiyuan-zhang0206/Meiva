@@ -8,7 +8,6 @@ from typing import TypeGuard
 
 from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort, coerce_effort
 from meiva.sdk_surface.pure.plans.batch_plan import validate_max_concurrent
-from meiva.sdk_surface.validation import coerce_str
 
 __all__ = ["Plan", "TargetSpec", "normalize"]
 
@@ -30,10 +29,12 @@ class TargetSpec:
 
 @dataclass(frozen=True)
 class Plan:
-    """What one `meiva.understand` call answers: its targets, reasoning effort and concurrency."""
+    """What one `meiva.understand` call answers: its targets, reasoning effort and concurrency.
+
+    `effort` None leaves each target at the effort configured for its content type."""
 
     targets: tuple[TargetSpec, ...]
-    effort: str | ReasoningEffort
+    effort: ReasoningEffort | None
     max_concurrent: int | None
 
 
@@ -89,7 +90,9 @@ def _parse_target(i: int, raw_t: object) -> TargetSpec:
     )
 
 
-def normalize(targets: object, effort: str | ReasoningEffort, max_concurrent: int | None) -> Plan:
+def normalize(
+    targets: object, effort: str | ReasoningEffort | None, max_concurrent: int | None
+) -> Plan:
     """Check the targets and coerce the effort; raise on the first invalid input."""
     if not _is_object_list(targets):
         raise TypeError(
@@ -97,9 +100,7 @@ def normalize(targets: object, effort: str | ReasoningEffort, max_concurrent: in
             "Example: meiva.understand([{'prompt': 'summarize this', 'paths': ['notes.md']}])"
         )
     parsed_targets = [_parse_target(i, raw_t) for i, raw_t in enumerate(targets)]
-    effort = coerce_str(effort, "effort")
     normalized = coerce_effort(effort, example="meiva.understand(targets, effort='low')")
-    assert normalized is not None  # noqa: S101 — understand's default is MAX, never None
     validate_max_concurrent(max_concurrent, example="meiva.understand(targets, max_concurrent=4)")
     return Plan(
         targets=tuple(parsed_targets),
