@@ -245,9 +245,25 @@ export function useViewportAnchor({
     }
   }, [markFree, naturalEnd, readRow, setAnchor]);
 
+  // meiva:note
+  // How far the reader moved since the last write. A browser clamp (content shrank, or the viewport
+  // grew, under the last position) is not the reader's: the writer keeps the anchor's offset for when
+  // it can restore it. Only the scroll range the browser clamped against tells the two apart, so this
+  // is read before the bands around the log are sized: a closing phone keyboard grows the viewport,
+  // which clamps a tail and then grows the runway in the same pass.
+  // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
+  const readerDrift = useCallback((vp: HTMLElement) => {
+    const last = lastWrittenRef.current;
+    if (last === null) return 0;
+    const max = Math.max(0, vp.scrollHeight - vp.clientHeight);
+    const clamped = last > max + 0.5 && Math.abs(vp.scrollTop - max) < 0.5;
+    return clamped ? 0 : vp.scrollTop - last;
+  }, []);
+
   const applyOnce = useCallback(() => {
     const vp = viewport();
     if (!vp) return;
+    const drift = readerDrift(vp);
     sizeBands(vp);
     if (scrollbarDraggingRef.current) {
       refreshEnd(vp);
@@ -275,13 +291,6 @@ export function useViewportAnchor({
     // this commit, then derive the reader's live anchor so `onScroll` does not skip `derive` and
     // leave `anchor.row` / `pin` stale.
     // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
-    // meiva:note
-    // A browser clamp (content shrank, or the viewport grew, under the last position) is not the
-    // reader's: the writer keeps the anchor's offset for when it can restore it.
-    const max = Math.max(0, vp.scrollHeight - vp.clientHeight);
-    const last = lastWrittenRef.current;
-    const clamped = last !== null && last > max + 0.5 && Math.abs(vp.scrollTop - max) < 0.5;
-    const drift = last === null || clamped ? 0 : vp.scrollTop - last;
     const hasDrift = Math.abs(drift) >= 0.5;
     const syncReaderAfterDrift = () => {
       if (touchingRef.current) {
@@ -351,7 +360,7 @@ export function useViewportAnchor({
       }
     }
     refreshEnd(vp);
-  }, [derive, markFree, naturalEnd, readRow, refreshEnd, setAnchor, sizeBands, viewport, write]);
+  }, [derive, markFree, naturalEnd, readerDrift, readRow, refreshEnd, setAnchor, sizeBands, viewport, write]);
 
   // meiva:note
   // The held position can carry a closing runway out of view (the last page landed above the
@@ -425,7 +434,7 @@ export function useViewportAnchor({
     const onScroll = () => {
       const top = vp.scrollTop;
       if (rideRef.current) return;
-      if (scrollbarDraggingRef.current || (lastWrittenRef.current !== null && Math.abs(top - lastWrittenRef.current) < 1)) {
+      if (scrollbarDraggingRef.current || (lastWrittenRef.current !== null && Math.abs(readerDrift(vp)) < 1)) {
         refreshEnd(vp);
         return;
       }
@@ -571,7 +580,7 @@ export function useViewportAnchor({
       observer.disconnect();
       cancelRide();
     };
-  }, [apply, cancelRide, contentRef, derive, naturalEnd, noteReader, refreshEnd, releaseTailAt, runwayDue, viewport, viewportObserverFactory, wrapperRef]);
+  }, [apply, cancelRide, contentRef, derive, naturalEnd, noteReader, readerDrift, refreshEnd, releaseTailAt, runwayDue, viewport, viewportObserverFactory, wrapperRef]);
 
   const current = useCallback(() => anchorRef.current, []);
   const riding = useCallback(() => rideRef.current !== null, []);
