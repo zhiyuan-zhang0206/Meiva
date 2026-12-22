@@ -18,6 +18,7 @@ from base.api_contracts.harness.arp.drafts import ReasoningDelta as ReasoningDel
 from base.api_contracts.harness.arp.drafts import ReasoningText as ReasoningText
 from base.api_contracts.harness.arp.drafts import TextBlockCompleted as TextBlockCompleted
 from base.api_contracts.harness.arp.drafts import TextDelta as TextDelta
+from base.api_contracts.harness.arp.drafts import TimelineItemAdded as TimelineItemAdded
 from base.api_contracts.harness.arp.drafts import ToolResult as ToolResult
 from base.api_contracts.harness.arp.drafts import ToolUse as ToolUse
 from base.api_contracts.harness.arp.drafts import command_output_text as command_output_text
@@ -54,6 +55,7 @@ ArpEvent = (
     | TextDelta
     | TextBlockCompleted
     | AssistantText
+    | TimelineItemAdded
     | ToolUse
     | ToolResult
     | TurnCompleted

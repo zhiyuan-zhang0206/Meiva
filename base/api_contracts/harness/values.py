@@ -28,3 +28,4 @@ from base.api_contracts.harness.question import question_instructions as questio
 from base.api_contracts.harness.question import validate_answer as validate_answer
 from base.api_contracts.harness.timeline_item import ResolvedTimelineBody as ResolvedTimelineBody
 from base.api_contracts.harness.timeline_item import TimelineItem as TimelineItem
+from base.api_contracts.harness.timeline_item import work_item_id as work_item_id

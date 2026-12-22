@@ -54,7 +54,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
-from meiva_meta_harness.domain.timeline.visibility import evaluate_item_visibility
 
 from ..interactions.usage_ledger import default_price_book, price_meiva_call
 
@@ -168,12 +167,7 @@ def _meiva_evidence_plan(
         )
         for call in committed.usage
     )
-    work = tuple(
-        item
-        for item in committed.items
-        if item.kind in ("reasoning", "tool_call", "tool_call_output", "system_note")
-        or (item.kind == "assistant_message" and not evaluate_item_visibility(item).user_facing)
-    )
+    work = tuple(item for item in committed.items if item.kind != "user_message")
     return TurnEvidencePlan(work, committed.reply is not None, "naive", usage, committed.reply)
 
 

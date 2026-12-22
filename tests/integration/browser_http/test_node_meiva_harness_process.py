@@ -1,0 +1,118 @@
+"""A real Host process runs a real Meiva Harness child; only the chat model is scripted."""
+
+import sys
+from collections import Counter
+from functools import partial
+from pathlib import Path
+
+import httpx
+from pydantic import JsonValue, TypeAdapter
+
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
+from tests.integration.browser_http.node_fixture import (
+    HOST_TOKEN,
+    configure_node,
+    get_when,
+    lease_fixture_ports,
+    read_node_document,
+    save_node_config,
+    serve_fixture,
+    start_host,
+    user_key,
+)
+
+_OBJECT = TypeAdapter(dict[str, JsonValue])
+_ROWS = TypeAdapter(list[dict[str, JsonValue]])
+_MODEL = "claude-haiku-4-5-20251001"
+_STEPS = ("reasoning", "tool_call", "tool_call_output", "assistant_message")
+# The Host starts this in place of `meiva-harness`; it names the scripted model in the launch
+# spec and becomes the real executable.
+_SCRIPTED_HARNESS = """#!{python}
+import json, os, sys
+if sys.argv[1] == "session":
+    path = sys.argv[sys.argv.index("--spec") + 1]
+    with open(path) as source:
+        spec = json.load(source)
+    with open(path, "w") as target:
+        json.dump(spec | {{"llm_override": {model!r}}}, target)
+os.execv({harness!r}, [{harness!r}, *sys.argv[1:]])
+"""
+
+
+def _configure_meiva(home: Path, port: int, model: str) -> Path:
+    config = configure_node(home, port, numbered=True)
+    executable = home / "scripted-harness"
+    _ = executable.write_text(
+        _SCRIPTED_HARNESS.format(
+            python=sys.executable,
+            model=model,
+            harness=str(Path(sys.executable).with_name("meiva-harness")),
+        ),
+        encoding="utf-8",
+    )
+    executable.chmod(0o700)
+    credentials = home / "credentials"
+    _ = credentials.write_text("ANTHROPIC_API_KEY=fixture-model-key\n", encoding="utf-8")
+    credentials.chmod(0o600)
+    document = read_node_document(home, config)
+    (agent,) = _ROWS.validate_python(document["agents"])
+    agent.update(
+        harness="meiva", model=_MODEL, meiva_harness={"thread_id": 42, "delivery": "prefix"}
+    )
+    document.update(
+        agents=[agent],
+        meiva_harness_executable=str(executable),
+        credentials_file=credentials.name,
+        enable_sdk=True,
+    )
+    save_node_config(home, config, document)
+    return config
+
+
+def _rows(response: httpx.Response) -> list[dict[str, JsonValue]]:
+    return _ROWS.validate_python(_OBJECT.validate_json(response.content)["items"])
+
+
+def _projected(response: httpx.Response, replies: int) -> bool:
+    """Idle, and the record has completed the turn: only the record dates a row's creation."""
+    if response.status_code != 200:
+        return False
+    rows = _rows(response)
+    done = [row for row in rows if row["kind"] == "assistant_message" and row["created_at"]]
+    return _OBJECT.validate_json(response.content)["run_status"] == "idle" and len(done) >= replies
+
+
+def _assert_one_row_per_step(rows: list[dict[str, JsonValue]], turns: int) -> None:
+    kinds = [row["kind"] for row in rows if row["kind"] in _STEPS]
+    assert kinds == list(_STEPS) * turns
+    assert rows[-1]["kind"] == "assistant_message"
+    notes = Counter(row["payload"] for row in rows if row["kind"] == "system_note")
+    assert notes and set(notes.values()) == {1}
+
+
+async def test_each_step_has_one_row_and_a_peer_reads_the_hidden_reply(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    port, browser_port = lease_fixture_ports(2)
+    config = _configure_meiva(home, port, "meiva_harness.tests.fake_model:make_working_model")
+    base = f"http://127.0.0.1:{browser_port}/api/agents/{AGENT}"
+    timeline = f"{base}/timeline?limit=256"
+    async with (
+        serve_fixture(
+            home, "host.log", partial(start_host, home, config, browser_port=browser_port)
+        ),
+        httpx.AsyncClient(
+            trust_env=False, timeout=10, headers={"Authorization": f"Bearer {HOST_TOKEN}"}
+        ) as client,
+    ):
+        _ = await get_when(client, timeline, lambda response: response.status_code == 200)
+        rows: list[dict[str, JsonValue]] = []
+        for turn, prompt in enumerate(("Do the work", "Read your reply"), start=1):
+            sent = await client.post(
+                f"{base}/inbox", json={"operation_key": user_key(prompt), "content": prompt}
+            )
+            assert sent.status_code == 200, sent.text
+            rows = _rows(await get_when(client, timeline, partial(_projected, replies=turn)))
+            _assert_one_row_per_step(rows, turn)
+        outputs = [str(row["payload"]) for row in rows if row["kind"] == "tool_call_output"]
+        assert "worked 42" in outputs[0]
+        assert "Handed to the delegator" in outputs[1]

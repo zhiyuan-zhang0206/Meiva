@@ -1,7 +1,7 @@
 exports = ["arp", "launch.py", "model", "values.py"]
 
 [uses]
-"arp" = ["inputs.py", "model", "notes.py", "prompt.py", "records.py", "results.py", "version.py"]
+"arp" = ["inputs.py", "model", "notes.py", "prompt.py", "records.py", "results.py", "timeline_item.py", "version.py"]
 "inputs.py" = ["notes.py", "question.py", "version.py"]
 "launch.py" = ["version.py"]
 "model" = ["version.py"]

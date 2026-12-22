@@ -74,7 +74,13 @@ __all__ = [
 # envelope, and its start must not import psycopg / redis / langchain for handles it never holds.
 if TYPE_CHECKING:
     from langchain_core.language_models.chat_models import BaseChatModel
-    from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
+    from langchain_core.messages import (
+        AIMessage,
+        AIMessageChunk,
+        BaseMessage,
+        HumanMessage,
+        ToolMessage,
+    )
     from langchain_core.runnables import RunnableConfig
 
     from base.api_contracts.harness.values import OpenQuestion
@@ -155,6 +161,11 @@ class MeivaContext:
         default=None, kw_only=True, repr=False
     )
     """Optional live graph message observer for the resident Meiva Harness stream."""
+
+    observe_context: Callable[[Sequence[BaseMessage]], None] | None = field(
+        default=None, kw_only=True, repr=False
+    )
+    """Optional observer of the messages each model call is about to read."""
 
     catalog: ModelFacts | None = None
     """Provider facts built and retained by this run's process composition root."""

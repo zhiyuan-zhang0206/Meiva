@@ -302,7 +302,8 @@ def write_projection(
         filtered_steps, preferred_reply_id, matched_raw = _split_published_reply(
             work_steps, reply_text, mode
         )
-        stored_reply = matched_raw if matched_raw is not None else reply_text
+        # A naive reply is stored as shown; only a prefixed one keeps its raw marker.
+        stored_reply = reply_text if mode == "naive" or matched_raw is None else matched_raw
     else:
         filtered_steps, preferred_reply_id, stored_reply = work_steps, None, reply_text
     stored = write_projected_turn(conn, turn, inbox_ids=member_ids, work_steps=filtered_steps)

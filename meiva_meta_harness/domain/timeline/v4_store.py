@@ -637,7 +637,9 @@ class TimelineStoreV4:
             raw = object_of(
                 conn.execute(
                     f"SELECT {_SELECT_COLUMNS} FROM timeline_items "  # noqa: S608
-                    "WHERE kind = 'assistant_message' ORDER BY seq DESC LIMIT 1"
+                    "WHERE kind = 'assistant_message' "
+                    "AND (payload <> '' OR body_state = 'unavailable') "
+                    "ORDER BY seq DESC LIMIT 1"
                 ).fetchone
             )
             return None if raw is None else _row_to_item(raw)[0]

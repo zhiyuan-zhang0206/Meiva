@@ -41,12 +41,22 @@ class ProjectionReader:
     running_inputs: Callable[[UUID], tuple[int, ...]] | None = None
 
     async def read_latest_reply(self, agent: UUID, *, authorize: HostScopeCheck) -> str | None:
+        """The latest reply shown to the user, for the user's previews and handoffs."""
+        return await self._read_latest(agent, authorize, user_facing_only=True)
+
+    async def read_latest_output(self, agent: UUID, *, authorize: HostScopeCheck) -> str | None:
+        """The latest text the Agent wrote, also when it is hidden from the user: what a peer reads."""
+        return await self._read_latest(agent, authorize, user_facing_only=False)
+
+    async def _read_latest(
+        self, agent: UUID, authorize: HostScopeCheck, *, user_facing_only: bool
+    ) -> str | None:
         def snapshot() -> str | None:
             with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
                 conn,
                 _,
             ):
-                item = _STORE.latest_assistant_message(conn, user_facing_only=True)
+                item = _STORE.latest_assistant_message(conn, user_facing_only=user_facing_only)
                 if item is None or item.body_state is TimelineBodyState.UNAVAILABLE:
                     return None
                 return evaluate_assistant_visibility(item).display_text

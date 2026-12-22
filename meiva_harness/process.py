@@ -52,10 +52,10 @@ from base.host.env.agent_slices import AgentSlices
 from base.log import logger
 from base.paths.private_dir import ensure_private_dir
 from meiva_harness.agent.runtime.stop import LocalStopAuthority
+from meiva_harness.history.live_events import MessageEvents
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.hosted_model import BoundModel, bind_harness_model
 from meiva_harness.lm.providers.registry import build_model_catalog
-from meiva_harness.messages.events import MessageEvents
 from meiva_harness.record_wire import database_path, read_committed_turn
 from meiva_harness.runtime import (
     DeliveredInput,
@@ -216,7 +216,7 @@ class _Resources:
             claim_provider=claim,
             questions_provider=lambda: command.questions,
             stop_authority=command.stop,
-            observe_message=None if observer is None else observer.observe,
+            observer=observer,
         )
 
 

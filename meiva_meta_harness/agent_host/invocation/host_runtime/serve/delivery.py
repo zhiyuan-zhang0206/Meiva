@@ -33,7 +33,7 @@ from base.api_contracts.harness.arp.events import (
     TurnFaulted,
     TurnStarted,
 )
-from base.api_contracts.harness.values import TimelineItem
+from base.api_contracts.harness.values import TimelineItem, work_item_id
 from base.clock import Clock
 from base.host.boundary.untyped import object_of
 from base.lm.harness.protocol import HarnessSession
@@ -51,10 +51,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     require_managed,
 )
 from meiva_meta_harness.agent_host.invocation.provider.reply_stream import ProviderReplyDrafts
-from meiva_meta_harness.agent_host.invocation.provider.work_steps import (
-    ProviderWorkSteps,
-    work_item_id,
-)
+from meiva_meta_harness.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
     read_delivery_interrupt,

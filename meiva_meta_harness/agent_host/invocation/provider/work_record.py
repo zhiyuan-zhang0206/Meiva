@@ -2,7 +2,7 @@ from collections import Counter
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
-from base.api_contracts.harness.values import TimelineItem
+from base.api_contracts.harness.values import TimelineItem, work_item_id
 from base.lm.harness.session.evidence.record import RecordRow
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows, scrub
 from meiva_meta_harness.agent_host.history.transcript_timeline.items import (
@@ -14,7 +14,7 @@ from meiva_meta_harness.agent_host.history.transcript_timeline.record.read impor
     project_record_rows,
 )
 
-from .work_steps import bounded_work_item, work_chat_visibility, work_item_id
+from .work_steps import bounded_work_item, work_chat_visibility
 
 
 def project_work_record(

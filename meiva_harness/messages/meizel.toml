@@ -1,4 +1,4 @@
-exports = ["events.py", "guard.py", "identity.py", "kwargs.py", "token_estimate.py"]
+exports = ["guard.py", "identity.py", "kwargs.py", "token_estimate.py"]
 
 [purity]
 "guard.py" = "strict"

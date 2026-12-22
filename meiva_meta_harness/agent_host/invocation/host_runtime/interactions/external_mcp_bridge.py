@@ -174,7 +174,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     async def _latest_reply(self, agent: UUID, *, authorize: HostScopeCheck) -> str | None:
         if self.projection is None:
             raise RuntimeError("External MCP last message requires the Host projection reader")
-        return await self.projection.read_latest_reply(agent, authorize=authorize)
+        return await self.projection.read_latest_output(agent, authorize=authorize)
 
     def now_iso(self) -> str:
         return self.clock().astimezone(UTC).isoformat()

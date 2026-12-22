@@ -124,7 +124,7 @@ class LocalAgentCalls:
         if isinstance(operation, LastMessage):
             if self.projection is None:
                 raise RuntimeError("Agent peer last message requires the Host projection reader")
-            text = await self.projection.read_latest_reply(target, authorize=authorize)
+            text = await self.projection.read_latest_output(target, authorize=authorize)
             return LastMessageResult(text=text)
         return self._interrupt_selected(target, operation, principal, authorize)
 

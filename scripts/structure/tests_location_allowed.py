@@ -315,6 +315,10 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "integration",
         "real-process proof of user history reads across agent_host and browser_http",
     ),
+    "tests/integration/browser_http/test_node_meiva_harness_process.py": (
+        "integration",
+        "real-process proof of Meiva Harness timelines and peer reads across agent_host, meiva_harness, and browser_http",
+    ),
     "tests/integration/browser_http/test_node_message_files_process.py": (
         "integration",
         "real-process proof of message attachments across agent_host, user relay, and browser_http",

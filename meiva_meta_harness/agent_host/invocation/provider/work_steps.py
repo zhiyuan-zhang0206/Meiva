@@ -1,10 +1,10 @@
 from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from hashlib import sha256
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER, parse_reply_visibility
-from base.api_contracts.harness.values import TimelineItem
+from base.api_contracts.harness.arp.events import TimelineItemAdded
+from base.api_contracts.harness.values import TimelineItem, work_item_id
 from base.clock import utc_now
 from base.lm.harness import (
     ArpEvent,
@@ -27,10 +27,6 @@ from meiva_meta_harness.agent_host.history.transcript_timeline.items import (
 )
 
 _BODY_LIMIT = 32_768
-
-
-def work_item_id(kind: str, key: str) -> str:
-    return f"{kind}:{sha256(key.encode(errors='surrogatepass')).hexdigest()}"
 
 
 def bounded_work_item(item: TimelineItem) -> TimelineItem:
@@ -96,7 +92,9 @@ class ProviderWorkSteps:
         input_keys: Collection[str] | None,
         reply_proven: bool,
     ) -> None:
-        if isinstance(event, (ToolUse, ToolResult)):
+        if isinstance(event, TimelineItemAdded):
+            await self._keep(bounded_work_item(event.item))
+        elif isinstance(event, (ToolUse, ToolResult)):
             await self._tool(event, input_key, input_keys)
         elif isinstance(event, (ReasoningDelta, ReasoningText, TextDelta, AssistantText)):
             await self._text(event, public_complete=admitted and reply_proven)
@@ -304,9 +302,6 @@ class ProviderWorkSteps:
         proven: bool = False,
     ) -> None:
         item_id = work_item_id(kind, key)
-        if item_id not in self._ordinals:
-            self._ordinals[item_id] = self._next_ordinal
-            self._next_ordinal += 1
         draft = TimelineDraft(
             key=key,
             kind=kind,
@@ -328,6 +323,13 @@ class ProviderWorkSteps:
                 update={"item_id": item_id, **self._timing(kind, item_id, pending=pending)}
             )
         )
+        await self._keep(item, proven=proven)
+
+    async def _keep(self, item: TimelineItem, *, proven: bool = False) -> None:
+        item_id = item.item_id
+        if item_id not in self._ordinals:
+            self._ordinals[item_id] = self._next_ordinal
+            self._next_ordinal += 1
         self._items[item_id] = item
         if proven:
             self._proven.add(item_id)

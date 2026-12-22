@@ -320,6 +320,8 @@ async def _llm_node_impl(
     chunks: list[AIMessageChunk] = []
 
     messages = list(state.messages)
+    if ctx.observe_context is not None:
+        ctx.observe_context(messages)
 
     cancelled_cmd = await race_stream_vs_cancel(
         ctx,

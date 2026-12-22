@@ -9,10 +9,9 @@ from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
 
-from langchain_core.messages import BaseMessage
+from langchain_core.messages import AIMessage, BaseMessage
 
 from base.agents.messages.reply_intent import evaluate_assistant_payload_visibility
-from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.harness.arp.jsonl import (
     CommittedInput,
     CommittedTurn,
@@ -35,7 +34,7 @@ from meiva_harness.agent.runtime.meiva_harness.checkpoint_messages import as_mes
 from meiva_harness.agent.runtime.meiva_harness.sqlite_checkpoint import (
     read_meiva_harness_checkpoint,
 )
-from meiva_harness.history.timeline import build_timeline_items
+from meiva_harness.history.live_items import record_items
 from meiva_harness.lm.attach.context_budget import latest_input_tokens
 from meiva_harness.lm.content import message_addl_kwargs
 from meiva_harness.storage.record import (
@@ -94,7 +93,7 @@ def read_committed_turn(
     selected, reply = _timeline_evidence(
         messages,
         {item.inbox_id for item in inputs},
-        include_prefix=seal.turn == 1 or not inputs,
+        include_prefix=_owns_prefix(messages, {item.inbox_id for item in inputs}),
         interrupted=interrupted,
     )
     ended = datetime.fromisoformat(checkpoint.checkpoint["ts"])
@@ -119,6 +118,20 @@ def read_committed_turn(
     )
 
 
+def _owns_prefix(messages: list[BaseMessage], inbox_ids: set[int | None]) -> bool:
+    """Whether what stands before the turn's first input is the turn's own.
+
+    It is an earlier turn's once a reply or another turn's input precedes that input. A turn
+    whose inputs were all compacted away owns what the compaction left."""
+    earlier = False
+    for message in messages:
+        inbox = message_addl_kwargs(message).get("meiva_inbound_id")
+        if type(inbox) is int and inbox in inbox_ids:
+            return not earlier
+        earlier = earlier or type(inbox) is int or isinstance(message, AIMessage)
+    return True
+
+
 def _timeline_evidence(
     messages: list[BaseMessage],
     inbox_ids: set[int | None],
@@ -126,11 +139,9 @@ def _timeline_evidence(
     include_prefix: bool,
     interrupted: bool,
 ) -> tuple[tuple[TimelineItem, ...], str | None]:
-    # Build against the full checkpoint so the canonical message/block coordinates stay stable.
-    items, _ = build_timeline_items(messages, inputs=TimestampPolicy.off())
     selected: list[TimelineItem] = []
     included = include_prefix
-    for item in items:
+    for item in record_items(messages):
         if item.kind == "user_message":
             included = item.inbound_id in inbox_ids
         if included:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from collections.abc import Sequence
 from pathlib import Path
@@ -14,7 +15,7 @@ from langchain_core.messages import AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatResult
 from pydantic import Field
 
-from base.agents.messages.reply_intent import DISPLAY_TO_USER
+from base.agents.messages.reply_intent import DISPLAY_TO_USER, HIDE_FROM_USER
 
 
 class ScriptedHarnessModel(FakeMessagesListChatModel):
@@ -184,3 +185,41 @@ class TwoStepGatedModel(ScriptedHarnessModel):
 def make_two_step_gated_model(model: str, *, agent_id: int | None = None) -> ScriptedHarnessModel:
     _ = model, agent_id
     return TwoStepGatedModel(responses=[_response("First reply"), _response("Merged reply")])
+
+
+def _code_step(call_id: str, code: str) -> AIMessageChunk:
+    args = {"code": code}
+    return AIMessageChunk(
+        content=[
+            {"type": "thinking", "thinking": f"thinking before {call_id}", "index": 0},
+            {
+                "type": "tool_use",
+                "id": call_id,
+                "name": "execute_code",
+                "input": args,
+                "index": 1,
+            },
+        ],
+        tool_call_chunks=[
+            {"name": "execute_code", "args": json.dumps(args), "id": call_id, "index": 1}
+        ],
+        response_metadata={"model_provider": "anthropic", "stop_reason": "tool_use"},
+        usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+    )
+
+
+def make_working_model(model: str, *, agent_id: int | None = None) -> ScriptedHarnessModel:
+    """One turn that works and ends with a hidden reply, then one that reads that reply back."""
+    _ = model, agent_id
+    hidden = _response("ignored").model_copy(
+        update={"content": f"{HIDE_FROM_USER}\nHanded to the delegator"}
+    )
+    read_back = "import meiva\nprint(meiva.agents.get_last_message(meiva.self.AGENT_ID).text)"
+    return ScriptedHarnessModel(
+        responses=[
+            _code_step("call_work", "print('worked', 6 * 7)"),
+            hidden,
+            _code_step("call_read", read_back),
+            _response("Read it back"),
+        ]
+    )

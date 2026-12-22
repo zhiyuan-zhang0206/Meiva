@@ -6,6 +6,7 @@ The projection logic stays in `meiva_harness/history/timeline.py`.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from hashlib import sha256
 from typing import Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
@@ -22,6 +23,11 @@ from base.api_contracts.runtime_event import (
 
 def _omitted_when_none(value: object) -> bool:
     return value is None
+
+
+def work_item_id(kind: str, key: str) -> str:
+    """The id of a work item, the same for its live events and its record."""
+    return f"{kind}:{sha256(key.encode(errors='surrogatepass')).hexdigest()}"
 
 
 class TimelineItem(BaseModel):

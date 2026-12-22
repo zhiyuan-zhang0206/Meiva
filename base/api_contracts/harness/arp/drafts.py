@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import with_config
 
+from base.api_contracts.harness.timeline_item import TimelineItem
 from base.api_contracts.harness.version import ARP_CONFIG, Nonempty
 
 
@@ -88,6 +89,16 @@ class ToolResult:
     parent_tool_use_id: str | None = None
     block: Nonempty | None = None
     type: Literal["tool_result"] = field(default="tool_result", kw_only=True)
+
+
+@with_config(ARP_CONFIG)
+@dataclass(frozen=True, slots=True)
+class TimelineItemAdded:
+    """A finished item in the form and under the id its record will carry."""
+
+    turn_id: Nonempty
+    item: TimelineItem
+    type: Literal["timeline_item_added"] = field(default="timeline_item_added", kw_only=True)
 
 
 def command_output_text(output: str, exit_code: int | None) -> str:

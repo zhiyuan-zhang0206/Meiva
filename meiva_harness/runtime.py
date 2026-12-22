@@ -14,11 +14,8 @@ from typing import Literal
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
-    AIMessage,
-    AIMessageChunk,
     BaseMessage,
     HumanMessage,
-    ToolMessage,
 )
 from langchain_core.runnables import RunnableConfig
 
@@ -79,6 +76,7 @@ from meiva_harness.agent.runtime.meiva_harness_faults import TurnStallTimeoutErr
 from meiva_harness.agent.runtime.stop import LocalStopAuthority
 from meiva_harness.agent.turn.runloop import graph_config
 from meiva_harness.features.registry import builtin_registry
+from meiva_harness.history.live_events import MessageEvents
 from meiva_harness.input_composer.message import opening_note_message
 from meiva_harness.lm.attach.context_budget import latest_input_tokens
 from meiva_harness.lm.catalog import ModelCatalog
@@ -192,7 +190,7 @@ class HarnessRuntime:
         claim_provider: Callable[[], list[DeliveredInput]],
         questions_provider: Callable[[], Sequence[OpenQuestion]],
         stop_authority: LocalStopAuthority,
-        observe_message: Callable[[str, AIMessageChunk | AIMessage | ToolMessage], None] | None,
+        observer: MessageEvents | None,
     ) -> None:
         self._spec = spec
         self._executable = str(executable)
@@ -208,7 +206,7 @@ class HarnessRuntime:
         self._claim_provider = claim_provider
         self._questions_provider = questions_provider
         self._stops = stop_authority
-        self._observe_message = observe_message
+        self._observer = observer
         self._inputs: dict[int, DeliveredInput] = {}
         self._order: list[DeliveredInput] = []
         self._final: tuple[str, CheckpointSeal, tuple[str, ...]] | None = None
@@ -314,6 +312,7 @@ class HarnessRuntime:
             else hosted_context(self._first.hosted_context)
         )
         environment = self._environment()
+        observer = self._observer
         skills: Callable[[], Sequence[Skill]] = (
             _no_skills
             if "skills" in self._slices.prompt.sdk_disable
@@ -352,7 +351,8 @@ class HarnessRuntime:
             environ=environment,
             rng=self._rng,
             llm=self._llm,
-            observe_message=self._observe_message,
+            observe_message=None if observer is None else observer.observe,
+            observe_context=None if observer is None else observer.observe_context,
         )
 
     def _parent(self) -> ParentFacts:
