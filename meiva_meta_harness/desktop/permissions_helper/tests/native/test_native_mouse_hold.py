@@ -66,7 +66,7 @@ def _run(tmp_path: Path, name: str, checks: str) -> str:
         + between(source, "/// A bounded straight-line", "/// Post a single key")
         + between(source, "func key(", "/// Report the geometry")
         + dispatch_stubs(_STUBBED)
-        + between(source, "func dispatch(", "// MARK: - Panel mode")
+        + between(source, "func dispatch(", "// MARK: - Held mouse monitor")
         + _PRELUDE
         + checks
     )

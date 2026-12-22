@@ -19,7 +19,7 @@ def test_native_input_events_validation_and_release(tmp_path: Path) -> None:
     helpers = input_bodies(source)
     click = between(source, "func click(", "/// A bounded straight-line")
     actions = between(source, "func key(", "/// Report the geometry")
-    dispatch = between(source, "func dispatch(", "// MARK: - Panel mode")
+    dispatch = between(source, "func dispatch(", "// MARK: - Held mouse monitor")
     stubs = dispatch_stubs(
         [
             "requestGrants",

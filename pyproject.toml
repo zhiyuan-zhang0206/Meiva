@@ -170,11 +170,6 @@ check-typed-exception = true
 # or the `{owner}/{repo}` placeholder gh resolves, so S603 (untrusted subprocess input)
 # has nothing to flag.
 "scripts/ci/pull_requests/gate/merge_gate.py" = ["S603"]
-# This user tool inserts the repository root on sys.path before importing
-# first-party modules, so it can run from any working directory with the
-# checkout venv. The bootstrap is a code statement ahead of those imports by
-# design; E402 records that ordering, not a stray import.
-"scripts/host_ops/tcc/onboard-helper-grants.py" = ["E402"]
 # These are the helper-spawned child programs: each one performs a single fixed
 # OS action (list a folder, send one AppleEvent, query tccd) and reports the
 # outcome verbatim. S603 records the fixed argv built here; BLE001 is the point
@@ -752,9 +747,6 @@ root = "scripts/host_ops/onboarding/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "scripts/host_ops/release/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/host_ops/tcc/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "scripts/host_ops/tests"

@@ -70,7 +70,6 @@ usage-ledger-writer-owners = "names"
 "meiva_builtins/skills/tests/skill_script.py" = ["meiva_builtins/skills"]
 "meiva_builtins/tests/test_watcher_wake_delivery.py" = ["meiva_builtins/skills"]
 "schedules/tests/children/run_scripts.py" = ["schedules"]
-"scripts/host_ops/tcc/tests/test_tcc_onboard_helper_grants.py" = ["scripts/host_ops/tcc"]
 "tests/ci/test_path_scopes.py" = ["tests/path_scoped"]
 "tests/components/schedules/test_goal_watch_filter.py" = ["meiva_builtins/skills"]
 "tests/fixtures/path_scopes.py" = ["tests/path_scoped"]
