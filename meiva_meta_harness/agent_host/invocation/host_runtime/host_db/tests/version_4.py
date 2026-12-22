@@ -5,6 +5,7 @@ from contextlib import closing
 from pathlib import Path
 
 _V4_TABLES = """
+DROP TABLE mcp_agent_contacts;
 DROP INDEX idx_host_agent_registry_kind;
 ALTER TABLE host_agent_registry RENAME TO current_registry;
 CREATE TABLE host_agent_registry (

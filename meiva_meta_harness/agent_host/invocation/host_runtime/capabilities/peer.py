@@ -13,6 +13,7 @@ import logging
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from datetime import datetime
 from hashlib import sha256
 from sqlite3 import Connection
 from typing import Protocol, TypedDict
@@ -179,6 +180,7 @@ class PeerAccess:
     allocate_uuid: Callable[[], UUID]
     directory: ReadPeerDirectory | None = None
     read_active: Callable[[UUID], Awaitable[bool]] | None = None
+    last_contact: Callable[[UUID], datetime | None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,6 +189,7 @@ class PeerStatusSnapshot:
     working: bool
     active: bool
     liveness: AgentLivenessState
+    last_seen_at: datetime | None = None
 
 
 def spawn_op_key(allocate_uuid: Callable[[], UUID], prefix: str) -> str:
@@ -213,6 +216,7 @@ async def _local_peer_liveness(
     read_running: Callable[[UUID], str | None],
     read_attached: Callable[[UUID], Awaitable[AttachedRunStatus | None]] | None,
     read_active: Callable[[UUID], Awaitable[bool]] | None,
+    last_contact: Callable[[UUID], datetime | None] | None,
 ) -> PeerStatusSnapshot:
     if read_attached is not None:
         attached = await read_attached(cluster_uuid)
@@ -220,7 +224,15 @@ async def _local_peer_liveness(
             status = agent_run_status_from_attached(attached)
             if attached == "unavailable":
                 return PeerStatusSnapshot(
-                    status, working=False, active=False, liveness="unavailable"
+                    status,
+                    working=False,
+                    active=False,
+                    liveness="unavailable",
+                    last_seen_at=(
+                        None
+                        if last_contact is None
+                        else await asyncio.to_thread(last_contact, cluster_uuid)
+                    ),
                 )
             working = attached == "running"
             active = working or (False if read_active is None else await read_active(cluster_uuid))
@@ -244,7 +256,11 @@ async def _local_peer_liveness(
 def _snapshot_from_agent_status(res: AgentStatusRead) -> PeerStatusSnapshot:
     if res.working is not None and res.active is not None and res.liveness is not None:
         return PeerStatusSnapshot(
-            res.status, working=res.working, active=res.active, liveness=res.liveness
+            res.status,
+            working=res.working,
+            active=res.active,
+            liveness=res.liveness,
+            last_seen_at=res.last_seen_at,
         )
     working = res.status == "running"
     attached_state: AttachedRunStatus = (
@@ -262,6 +278,7 @@ async def read_peer_liveness(
     read_running: Callable[[UUID], str | None],
     read_attached: Callable[[UUID], Awaitable[AttachedRunStatus | None]] | None = None,
     read_active: Callable[[UUID], Awaitable[bool]] | None = None,
+    last_contact: Callable[[UUID], datetime | None] | None = None,
     agent_calls: PeerCalls | None,
     source: UUID | None = None,
     authorize_source: Callable[[Connection], None] = no_claim,
@@ -272,6 +289,7 @@ async def read_peer_liveness(
             read_running=read_running,
             read_attached=read_attached,
             read_active=read_active,
+            last_contact=last_contact,
         )
     if agent_calls is None:
         return PeerStatusSnapshot(

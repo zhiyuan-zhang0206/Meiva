@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
@@ -37,6 +38,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.se
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.contracts import (
     UserTimelinePage,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import host_db_connection
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.mcp_subscriptions import (
+    read_last_contact,
+    record_agent_contact,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import HostLocalAPI
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
@@ -364,6 +370,43 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
     with nullcontext():
         _, unavailable_body, _ = await relay.live_roster(b"{}")
         assert _rows_by_id(unavailable_body)[str(_ROOT_228)]["liveness"] == "unavailable"
+
+
+async def test_roster_gives_the_last_contact_of_a_cloud_agent_only(tmp_path: Path) -> None:
+    writes = _writes(tmp_path.resolve(), (_ROOT_228, _CHILD_2697))
+    with writes.local_turn_transaction(_ROOT_228, write=True) as (conn, _):
+        _ = conn.execute("INSERT INTO host_record_free_client VALUES (1)")
+    with writes.local_turn_transaction(_CHILD_2697, write=True) as (conn, _):
+        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+    with host_db_connection(writes.node.host_db) as conn:
+        record_agent_contact(conn, str(_ROOT_228), _NOW.isoformat())
+    activity = UserActivity(
+        writes,
+        {_ROOT_228: Harness.CODEX, _CHILD_2697: Harness.CODEX},
+        {_ROOT_228: 228, _CHILD_2697: 2697}.get,
+        lambda _agent: (),
+        {},
+        {},
+        read_attached_in_conn=AttachedRunStatusReader(writes, lambda _agent: None).read_in_conn,
+        running_turn_id=lambda _agent: None,
+        last_contact=partial(read_last_contact, writes.node.host_db),
+    )
+    relay = UserRelay(
+        HostLocalAPI(
+            writes=writes,
+            apply=_unused_apply,
+            local_agents=lambda: (_ROOT_228, _CHILD_2697),
+            activity=activity.read,
+            local_children=activity.children,
+        ),
+        exchange=None,
+    )
+    status, body, _ = await relay.live_roster(b"{}")
+    assert status == 200
+    rows = _rows_by_id(body)
+    assert {row["liveness"] for row in rows.values()} == {"unavailable"}
+    assert rows[str(_ROOT_211)]["last_seen_at"] == "2026-12-21T12:00:00Z"
+    assert "last_seen_at" not in rows[str(_CHILD_2697)]
 
 
 async def test_harness_schedule_preserves_description_until_scheduled_at_and_fallback(

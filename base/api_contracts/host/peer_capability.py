@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import AfterValidator, AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_liveness import AgentLivenessState
@@ -105,6 +105,7 @@ class AgentStatusRow(AgentDirectoryRow):
     working: bool | None = Field(default=None, exclude_if=_unset)
     active: bool | None = Field(default=None, exclude_if=_unset)
     liveness: AgentLivenessState | None = Field(default=None, exclude_if=_unset)
+    last_seen_at: AwareDatetime | None = Field(default=None, exclude_if=_unset)
 
 
 class AgentMessageRow(AgentDirectoryRow):

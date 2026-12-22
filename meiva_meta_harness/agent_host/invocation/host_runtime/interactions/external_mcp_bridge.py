@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
@@ -59,6 +60,7 @@ from ..host_db import (
 )
 from ..host_db.agent_numbers import AgentNumbers
 from ..host_db.bridge_identity import BridgeIdentityStore
+from ..host_db.mcp_subscriptions import read_last_contact
 from .bridge_daemon.events import BridgeBackgroundStore, default_bridge_prices
 from .bridge_daemon.service import HostBridgeProtocol
 from .mcp_ops.attached_status import AttachedRunStatusReader
@@ -122,6 +124,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             read_running=self._read_cluster_turn_id,
             read_attached=self.attached_run_status.read_if_attached,
             read_active=self.read_active,
+            last_contact=partial(read_last_contact, self.host_db_path),
             peer_status=self.peer_status,
             directory=self.peer_directory,
             available_harnesses=self.available_harnesses,

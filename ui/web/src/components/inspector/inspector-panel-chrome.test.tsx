@@ -200,11 +200,10 @@ it("opens the shared Inspector hover card with the sidebar delay and warm transi
   render(
     <LiveChatViewProvider value={{ loading: false, agents: [{
       agent, alias: "41", label: "Index worker", llm_model: "worker-model", reasoning_effort: "high",
-      last_seen_at: "2026-12-16T00:04:00Z",
       chat_view: { hidden: true, unread: true, seen_seq: "0", manual_unread_revision: null },
     }] }}>
       <CurrentInspector metadata={{ node: "mini", harness: "codex", subagents: [
-        { ...worker, agent },
+        { ...worker, agent, last_active_at: "2026-12-16T00:04:00Z" },
         { ...worker, agent: other, label: "Check worker", started_at: "2026-12-16T00:03:00Z" },
       ] }} />
     </LiveChatViewProvider>,

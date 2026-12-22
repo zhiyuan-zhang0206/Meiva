@@ -49,6 +49,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.con
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig, HostConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import AgentNumbers
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.mcp_subscriptions import (
+    read_last_contact,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.subscription_balances import (
     LocalSubscriptionBalances,
 )
@@ -517,6 +520,7 @@ async def _run_live_services(
             has_bridge_binding=lambda agent: clients.identity.active_binding(agent) is not None,
             running_turn_id=delivery_service.running_turn_id,
             has_workspace=lambda agent: agent in workers.workspaces,
+            last_contact=partial(read_last_contact, writes.node.host_db),
         )
         peer, agent_calls = _register_agent_calls(
             process,
@@ -850,6 +854,7 @@ def _register_agent_calls(
         learn_number=learn_number,
         read_attached_status=attached_status.read_if_attached,
         read_active=read_active,
+        last_contact=partial(read_last_contact, writes.node.host_db),
     )
     return replace(peer, agent_calls=agent_calls), agent_calls
 

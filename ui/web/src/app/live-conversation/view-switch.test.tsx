@@ -175,6 +175,8 @@ describe("useLiveConversation switch-back", () => {
   it("merges the revalidated tail into the loaded pages without blanking them", async () => {
     const view = mount();
     await view.answer(agentA, 0, page([item(5, "five")], { next_before_seq: "5" }));
+    // Older does nothing until the page it continues from is rendered.
+    await waitFor(() => expect(view.rows()).toBe("five"));
     fireEvent.click(screen.getByRole("button", { name: "Older" }));
     await view.answer(agentA, 1, page([item(4, "four")], { head_rev: "5" }));
     await waitFor(() => expect(view.rows()).toBe("four|five"));
@@ -231,6 +233,8 @@ describe("useLiveConversation switch-back", () => {
   it("puts an older page that answers after a switch into its own conversation", async () => {
     const view = mount();
     await view.answer(agentA, 0, page([item(5, "five")], { next_before_seq: "5" }));
+    // Older does nothing until the page it continues from is rendered.
+    await waitFor(() => expect(view.rows()).toBe("five"));
     fireEvent.click(screen.getByRole("button", { name: "Older" }));
     view.open(agentB);
     await view.answer(agentB, 0, page([item(9, "from B")]));

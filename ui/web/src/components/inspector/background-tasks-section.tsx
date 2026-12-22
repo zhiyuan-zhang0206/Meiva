@@ -91,7 +91,8 @@ export function SubagentsSection({ workers: liveWorkers, onInspectActivity }: {
               node: worker.node,
               llm_model: known?.llm_model ?? worker.model ?? undefined,
               reasoning_effort: known?.reasoning_effort,
-              last_seen_at: worker.last_active_at ?? known?.last_seen_at,
+              last_active_at: worker.last_active_at,
+              last_seen_at: known?.last_seen_at,
               chat_view: known?.chat_view,
               capabilities: known?.capabilities,
               active_shells_count: worker.active_shells_count,
@@ -106,7 +107,7 @@ export function SubagentsSection({ workers: liveWorkers, onInspectActivity }: {
                 rows={[{ link: agent, children: [] }]}
                 hoverDetails={
                   <SubagentHoverDetails
-                    startedAt={agent.last_seen_at ? null : worker.started_at}
+                    startedAt={agent.last_active_at ? null : worker.started_at}
                     schedules={agent.active_schedules?.length ? 0 : worker.active_schedules_count}
                   />
                 }

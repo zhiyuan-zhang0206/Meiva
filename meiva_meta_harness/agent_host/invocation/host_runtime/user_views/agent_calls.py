@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 from hashlib import sha256
 from uuid import UUID
 
@@ -48,6 +49,7 @@ class LocalAgentCalls:
     read_attached_status: ReadAttachedStatus
     projection: ProjectionReader | None
     read_active: Callable[[UUID], Awaitable[bool]] | None = None
+    last_contact: Callable[[UUID], datetime | None] | None = None
 
     def _target_scope(self, target: UUID, principal: OriginPrincipal) -> HostScopeCheck:
         def authorize(state: AuthorityState) -> None:
@@ -103,7 +105,15 @@ class LocalAgentCalls:
             status = agent_run_status_from_attached(attached)
             if attached == "unavailable":
                 return StatusResult(
-                    status=status, working=False, active=False, liveness="unavailable"
+                    status=status,
+                    working=False,
+                    active=False,
+                    liveness="unavailable",
+                    last_seen_at=(
+                        None
+                        if self.last_contact is None
+                        else await asyncio.to_thread(self.last_contact, target)
+                    ),
                 )
             working = attached == "running"
             active = working or (

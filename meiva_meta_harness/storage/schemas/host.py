@@ -31,6 +31,12 @@ CREATE TABLE host_agent_registry (
     host_node TEXT
 ) STRICT
 """
+_AGENT_CONTACTS_DDL: Final[str] = """
+CREATE TABLE mcp_agent_contacts (
+    agent_uuid TEXT PRIMARY KEY,
+    last_contact_at TEXT NOT NULL
+) STRICT, WITHOUT ROWID
+"""
 _REGISTRY_INDEX: Final[str] = (
     "CREATE INDEX idx_host_agent_registry_kind ON host_agent_registry(kind, position)"
 )
@@ -161,6 +167,16 @@ def _one_number_table(conn: Connection) -> None:
     )
 
 
+def _agent_contacts(conn: Connection) -> None:
+    """Record each Cloud Personal Agent's last contact, starting from its last Inbox pull."""
+    _ = conn.execute(_AGENT_CONTACTS_DDL)
+    _ = conn.execute(
+        "INSERT INTO mcp_agent_contacts (agent_uuid, last_contact_at) "
+        "SELECT agent_uuid, max(pulled_at) FROM mcp_inbox_observations "
+        "WHERE pulled_at IS NOT NULL GROUP BY agent_uuid"
+    )
+
+
 _DDL: Final[str] = f"""
 CREATE TABLE subscription_balances (
     provider TEXT NOT NULL,
@@ -287,10 +303,12 @@ CREATE TABLE mcp_inbox_observations (
     PRIMARY KEY (client_id, agent_uuid, inbox_id)
 ) STRICT, WITHOUT ROWID;
 
+{_AGENT_CONTACTS_DDL.strip()};
+
 {SCHEDULES_DDL}
 {AGENT_MESSAGE_OUTBOX_DDL}
 """
 
 HOST_DB: Final[SqliteSchema] = SqliteSchema(
-    version=5, ddl=_DDL, migrations=((4, 5, _one_number_table),)
+    version=6, ddl=_DDL, migrations=((4, 5, _one_number_table), (5, 6, _agent_contacts))
 )

@@ -224,6 +224,7 @@ GET_STATUS = OperationBinding(
     description=(
         "Read status of an agent by numeric alias or UUID string; status is "
         "running, idling, or unavailable when it cannot be observed. "
+        "For a Cloud Personal Agent, last_seen_at is when it last called Meiva as itself. "
         "If a numeric alias matches multiple agents, fails with candidate UUIDs so you can address by UUID."
     ),
     sdk=sdk_binding(

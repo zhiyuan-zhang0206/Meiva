@@ -153,6 +153,7 @@ async def get_status_sdk(
         working=row.working,
         active=row.active,
         liveness=row.liveness,
+        last_seen_at=row.last_seen_at,
     )
 
 

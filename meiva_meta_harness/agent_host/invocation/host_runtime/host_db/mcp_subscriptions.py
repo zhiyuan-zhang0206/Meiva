@@ -4,7 +4,10 @@ import json
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
 from typing import Final
+from uuid import UUID
 
 from base.api_contracts.host.self_capability import (
     INBOX_MESSAGE_EVENT_NAMES,
@@ -13,6 +16,8 @@ from base.api_contracts.host.self_capability import (
 )
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of, object_sequence
+
+from .migrate import host_db_connection
 
 ALLOWED_SUBSCRIPTION_EVENTS: Final[frozenset[str]] = INBOX_MESSAGE_EVENT_NAMES
 
@@ -218,6 +223,34 @@ def delete_subscription(conn: sqlite3.Connection, subscription_id: str) -> bool:
         (subscription_id,),
     )
     return cursor.rowcount > 0
+
+
+def record_agent_contact(conn: sqlite3.Connection, agent_uuid: str, contacted_at: str) -> None:
+    _ = conn.execute(
+        """
+        INSERT INTO mcp_agent_contacts (agent_uuid, last_contact_at) VALUES (?, ?)
+        ON CONFLICT (agent_uuid) DO UPDATE SET last_contact_at = excluded.last_contact_at
+        """,
+        (agent_uuid, contacted_at),
+    )
+
+
+def read_last_contact(host_db: Path, agent: UUID) -> datetime | None:
+    """When a Cloud Personal Agent last acted as itself on this Host; None for any other Agent."""
+    with host_db_connection(host_db, read_only=True) as conn:
+        found = object_of(
+            conn.execute(
+                "SELECT last_contact_at FROM mcp_agent_contacts WHERE agent_uuid = ?",
+                (str(agent),),
+            ).fetchone
+        )
+    match found:
+        case None:
+            return None
+        case (str() as contacted_at,):
+            return datetime.fromisoformat(contacted_at)
+        case _:
+            raise ValueError("an Agent contact row is malformed")
 
 
 def record_inbox_observations(

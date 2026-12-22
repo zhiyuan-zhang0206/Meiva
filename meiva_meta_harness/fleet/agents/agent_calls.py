@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Generator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field
+from datetime import datetime
 from sqlite3 import Connection
 from typing import Protocol
 from uuid import UUID
@@ -105,6 +106,7 @@ class AgentPeerCalls:
     learn_number: Callable[[UUID, int], None] = field(kw_only=True)
     read_attached_status: ReadAttachedStatus = field(kw_only=True)
     read_active: Callable[[UUID], Awaitable[bool]] | None = field(default=None, kw_only=True)
+    last_contact: Callable[[UUID], datetime | None] | None = field(default=None, kw_only=True)
     projection: ProjectionReader | None = None
 
     local: LocalAgentCalls = field(init=False, repr=False, compare=False)
@@ -119,6 +121,7 @@ class AgentPeerCalls:
                 self.read_attached_status,
                 self.projection,
                 self.read_active,
+                self.last_contact,
             ),
         )
 
@@ -143,6 +146,7 @@ class AgentPeerCalls:
                 working=reply.working,
                 active=reply.active,
                 liveness=reply.liveness,
+                last_seen_at=reply.last_seen_at,
             )
         reply = await self._call(source, target, LastMessage(), authorize_source)
         if not isinstance(reply, LastMessageResult):

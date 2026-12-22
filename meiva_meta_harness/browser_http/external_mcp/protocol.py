@@ -37,6 +37,8 @@ class ClusterMcpBackend(Protocol):
 
     async def has_mcp_inbox(self, agent_uuid: str) -> bool: ...
 
+    async def record_contact(self, agent_uuid: str) -> None: ...
+
     async def create_subscription(
         self,
         agent_uuid: str,
@@ -182,6 +184,8 @@ class McpService:
             if self.require_claimed is None:
                 raise PermissionError("This surface has no claimed sessions")
             await self.require_claimed(caller)
+        else:
+            await self.backend.record_contact(caller)
         return caller
 
     async def handle_jsonrpc(
@@ -281,6 +285,7 @@ class McpService:
             raise ValueError("Subscription target disagrees with the provisioned MCP Agent")
         if not await self.backend.has_mcp_inbox(target):
             raise ValueError(f"Unknown agent UUID {target!r}. {CALLER_IDENTITY_RECOVERY}")
+        await self.backend.record_contact(target)
         return target
 
     async def _subscribe_event(

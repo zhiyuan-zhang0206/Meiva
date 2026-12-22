@@ -126,6 +126,7 @@ def create_external_mcp_router(
             raise HTTPException(403, "The requested Agent disagrees with the MCP identity")
         if not await service.backend.has_mcp_inbox(resolved_uuid):
             raise HTTPException(403, f"Unknown agent UUID. {CALLER_IDENTITY_RECOVERY}")
+        await service.backend.record_contact(resolved_uuid)
 
         async def current() -> bool:
             try:

@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from base.api_contracts.agent_liveness import AgentLivenessState
 from base.api_contracts.conversation.live_chat import LiveTurnID
@@ -53,6 +53,7 @@ class StatusResult(_Wire):
     working: bool | None = Field(default=None, exclude_if=_unset)
     active: bool | None = Field(default=None, exclude_if=_unset)
     liveness: AgentLivenessState | None = Field(default=None, exclude_if=_unset)
+    last_seen_at: AwareDatetime | None = Field(default=None, exclude_if=_unset)
 
 
 class InterruptResult(_Wire):

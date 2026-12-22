@@ -322,6 +322,7 @@ class AgentStatusRead(_Wire):
     working: bool | None = Field(default=None, exclude_if=_missing)
     active: bool | None = Field(default=None, exclude_if=_missing)
     liveness: AgentLivenessState | None = Field(default=None, exclude_if=_missing)
+    last_seen_at: AwareDatetime | None = Field(default=None, exclude_if=_missing)
 
 
 class AgentLastMessageRead(_Wire):
@@ -545,6 +546,7 @@ class HostSDKClient:
             working=response.working,
             active=response.active,
             liveness=response.liveness,
+            last_seen_at=response.last_seen_at,
         )
 
     def agent_last_message(self, target: UUID | int) -> AgentMessageRow:

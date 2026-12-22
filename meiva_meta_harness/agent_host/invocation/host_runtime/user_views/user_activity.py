@@ -114,6 +114,7 @@ class UserActivity:
     has_bridge_binding: Callable[[UUID], bool] | None = None
     running_turn_id: Callable[[UUID], str | None] = field(kw_only=True)
     has_workspace: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
+    last_contact: Callable[[UUID], datetime | None] | None = field(default=None, kw_only=True)
     _worker_cache: dict[UUID, _WorkerCacheEntry] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
@@ -504,6 +505,9 @@ class UserActivity:
             status="running" if working else "idling",
             working=working,
             liveness=None if reachable else "unavailable",
+            last_seen_at=(
+                None if reachable or self.last_contact is None else self.last_contact(agent)
+            ),
             chat_view=self._chat_view_for(agent, conn, capabilities),
             alias=None if alias is None else str(alias),
             label=effective_label(conn, birth),

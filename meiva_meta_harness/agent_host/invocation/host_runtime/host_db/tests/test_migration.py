@@ -66,6 +66,7 @@ EXPECTED_HOST_TABLES = frozenset(
         "agent_message_outbox",
         "mcp_event_subscriptions",
         "mcp_inbox_observations",
+        "mcp_agent_contacts",
         "local_mcp_tokens",
         "bridge_bindings",
     }
@@ -123,7 +124,7 @@ def test_fresh_host_db_installs_target_schema_with_private_permissions(tmp_path:
 
     with host_db_connection(host_db, read_only=True) as conn:
         _assert_wal_and_busy_timeout(conn)
-        assert conn.execute("PRAGMA user_version").fetchone() == (5,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (6,)
         assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         tables, indexes = _schema_objects(conn)
         assert tables == EXPECTED_HOST_TABLES
@@ -203,7 +204,7 @@ def test_host_writes_do_not_create_tables_after_ensure(tmp_path: Path) -> None:
 
     with host_db_connection(host_db, read_only=True) as conn:
         assert _schema_objects(conn) == before
-        assert conn.execute("PRAGMA user_version").fetchone() == (5,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (6,)
         assert conn.execute("SELECT COUNT(*) FROM agent_message_outbox").fetchone() == (1,)
 
 
@@ -261,6 +262,29 @@ def test_oauth_wakeability_and_inbox_observations_are_independent(tmp_path: Path
             "SELECT inbox_id, webhook_delivered_at, pulled_at FROM mcp_inbox_observations "
             "ORDER BY inbox_id"
         ).fetchall() == [(1, first, second), (2, None, second)]
+
+
+def test_version_5_cloud_agents_keep_their_last_inbox_pull_as_last_contact(tmp_path: Path) -> None:
+    state_dir = tmp_path / "state"
+    host_db = ensure_host_db(state_dir)
+    pulled = "0190a000-0000-7000-8000-000000000001"
+    only_notified = "0190a000-0000-7000-8000-000000000002"
+    first, last = "2026-12-20T08:00:00+00:00", "2026-12-21T09:30:00+00:00"
+    with closing(sqlite3.connect(host_db)) as conn, conn:
+        _ = conn.execute("DROP TABLE mcp_agent_contacts")
+        _ = conn.executemany(
+            "INSERT INTO mcp_inbox_observations VALUES ('client', ?, ?, ?, ?)",
+            [(pulled, 1, None, last), (pulled, 2, None, first), (only_notified, 1, last, None)],
+        )
+        _ = conn.execute("PRAGMA user_version = 5")
+
+    assert ensure_host_db(state_dir) == host_db
+
+    assert mcp_subscriptions.read_last_contact(host_db, UUID(pulled)) == datetime(
+        2026, 12, 21, 9, 30, tzinfo=UTC
+    )
+    assert mcp_subscriptions.read_last_contact(host_db, UUID(only_notified)) is None
+    assert _schema_sql(host_db) == _schema_sql(ensure_host_db(tmp_path / "fresh"))
 
 
 @pytest.mark.parametrize("version", [0, 1, 2, 3, 7])

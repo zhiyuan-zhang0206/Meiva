@@ -127,6 +127,7 @@ async def test_cloud_oauth_is_bound_to_one_provisioned_agent_and_session() -> No
                 headers,
             )
             assert result["isError"] is not accepted
+        assert backend.contacts == [own]
         other_headers = {
             **backend.oauth_headers(other),
             "Mcp-Session-Id": headers["Mcp-Session-Id"],

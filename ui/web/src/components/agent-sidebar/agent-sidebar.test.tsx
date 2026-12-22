@@ -455,12 +455,13 @@ it("renders hosted and external roster rows, skipping a malformed row", async ()
   }
 });
 
-it("shows Active without WorkingRing when active && !working, Unavailable separately, and hidden-only Bot badge", async () => {
+it("shows Active without WorkingRing when active && !working, Unavailable or the last contact separately, and hidden-only Bot badge", async () => {
   vi.useFakeTimers();
   try {
     const activeWaiting = "0190a000-0000-7000-8000-000000000501";
     const visibleOnly = "0190a000-0000-7000-8000-000000000502";
     const unreachable = "0190a000-0000-7000-8000-000000000503";
+    const cloud = "0190a000-0000-7000-8000-000000000504";
     const { container } = wrap(
       <AgentSidebar
         {...handlers}
@@ -505,6 +506,18 @@ it("shows Active without WorkingRing when active && !working, Unavailable separa
             active: false,
             liveness: "unavailable",
           },
+          {
+            agent: cloud,
+            alias: "504",
+            label: "Cloud Duet",
+            harness: "claude_duet",
+            node: "mac-mini",
+            status: "idling",
+            working: false,
+            active: false,
+            liveness: "unavailable",
+            last_seen_at: "2026-05-19T23:55:00Z",
+          },
         ]}
       />,
     );
@@ -527,6 +540,13 @@ it("shows Active without WorkingRing when active && !working, Unavailable separa
     fireEvent.mouseEnter(within(offlineRow).getByRole("button", { name: "#503 · Offline Host" }));
     await act(() => vi.advanceTimersByTimeAsync(400));
     expect(screen.getByRole("tooltip").textContent).toContain("Unavailable");
+    fireEvent.mouseLeave(within(offlineRow).getByRole("button", { name: "#503 · Offline Host" }));
+
+    const cloudRow = container.querySelector<HTMLElement>('li[data-live-agent-alias="504"]')!;
+    fireEvent.mouseEnter(within(cloudRow).getByRole("button", { name: "#504 · Cloud Duet" }));
+    await act(() => vi.advanceTimersByTimeAsync(400));
+    expect(screen.getByRole("tooltip").textContent).toContain("Last contact 5m ago");
+    expect(screen.getByRole("tooltip").textContent).not.toContain("Unavailable");
   } finally {
     vi.useRealTimers();
   }

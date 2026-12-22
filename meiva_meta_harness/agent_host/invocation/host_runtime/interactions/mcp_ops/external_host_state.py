@@ -27,6 +27,7 @@ class HostScheduleSubscriptionMixin:
 
     def open_db(self, *, read_only: bool = False) -> AbstractContextManager[Connection]: ...
     def now_iso(self) -> str: ...
+    async def has_mcp_inbox(self, agent_uuid: str) -> bool: ...
 
     async def create_subscription(
         self,
@@ -94,6 +95,19 @@ class HostScheduleSubscriptionMixin:
             )
             for s in subs
         )
+
+    async def record_contact(self, agent_uuid: str) -> None:
+        """Remember when a Cloud Personal Agent acted as itself; nothing else shows it is there."""
+        if not await self.has_mcp_inbox(agent_uuid):
+            return
+
+        def run() -> None:
+            with self.open_db() as conn:
+                mcp_subscriptions.record_agent_contact(
+                    conn, canonical_agent_uuid(agent_uuid), self.now_iso()
+                )
+
+        await asyncio.to_thread(run)
 
     async def record_cloud_pull(
         self, client_id: str, agent: UUID, inbox_ids: Sequence[int]

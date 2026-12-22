@@ -24,7 +24,9 @@ export interface LiveConversationLink extends Partial<LiveInspectorMetadata> {
   readonly working?: boolean;
   readonly active?: boolean;
   readonly liveness?: AgentLivenessState;
+  /** When a cloud agent, which no host can observe, last called Meiva as itself. */
   readonly last_seen_at?: string | null;
+  readonly last_active_at?: string | null;
   readonly parent?: Omit<Schemas["LiveAgentParent"], "agent"> & { readonly agent: AgentUuid };
   readonly chat_view?: LiveChatViewState | null;
   readonly capabilities?: LiveChatCapabilities;

@@ -145,6 +145,7 @@ class MemoryBackend:
         self.oauth = oauth
         self.directory_reads: list[tuple[AgentDirectoryQuery, str | None]] = []
         self.subs: list[dict[str, object]] = []
+        self.contacts: list[str] = []
         self.peer_calls: list[tuple[str, dict[str, object]]] = []
         self.agents_by_uuid: dict[str, dict[str, object]] = {}
         self.labels: dict[str, str] = {}
@@ -190,6 +191,9 @@ class MemoryBackend:
 
     async def has_mcp_inbox(self, agent_uuid: str) -> bool:
         return agent_uuid in self.agents_by_uuid
+
+    async def record_contact(self, agent_uuid: str) -> None:
+        self.contacts.append(agent_uuid)
 
     async def set_label(self, agent_uuid: str, label: str) -> dict[str, object]:
         rec = self._require_agent(agent_uuid)

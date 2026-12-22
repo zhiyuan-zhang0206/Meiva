@@ -230,3 +230,27 @@ async def test_record_free_self_rows_questions_and_steps(tmp_path: Path) -> None
         cleared_steps = await client_call(mcp, "set_steps", {"steps": []})
         cleared_data = _OBJ.validate_python(cleared_steps["structuredContent"])
         assert cleared_data["goal"] is None and cleared_data["steps"] == []
+
+
+async def test_status_of_a_cloud_agent_gives_its_last_contact(tmp_path: Path) -> None:
+    _bridge, app, token = _record_free_self_app(tmp_path)
+    unobserved = {
+        "uuid": str(AGENT),
+        "alias": 405,
+        "label": None,
+        "status": "unavailable",
+        "working": False,
+        "active": False,
+        "liveness": "unavailable",
+    }
+    async with _self_mcp_client(app, token) as mcp:
+        # A read names no caller, so it is no contact.
+        for _ in range(2):
+            status = await _call(mcp, "get_status", {"agent": str(AGENT)})
+            assert status["structuredContent"] == unobserved
+        assert (await client_call(mcp, "get_inbox", {}))["isError"] is False
+        status = await _call(mcp, "get_status", {"agent": str(AGENT)})
+        assert status["structuredContent"] == {
+            **unobserved,
+            "last_seen_at": "2026-12-19T00:00:00Z",
+        }

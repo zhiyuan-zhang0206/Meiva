@@ -76,6 +76,9 @@ class _Backend:
     async def has_mcp_inbox(self, agent_uuid: str) -> bool:
         return False
 
+    async def record_contact(self, agent_uuid: str) -> None:
+        raise AssertionError(f"Local bridge records no contact for {agent_uuid}")
+
     async def create_subscription(self, *args: object, **kwargs: object) -> dict[str, object]:
         raise AssertionError("Local bridge does not create webhook subscriptions")
 

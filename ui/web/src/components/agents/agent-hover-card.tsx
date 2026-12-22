@@ -229,8 +229,11 @@ export const LIVE_LIVENESS_LABELS: Record<AgentLivenessState, string> = {
 export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConversationLink; displayLabel: string }) {
   const details = useContext(AgentHoverDetailsContext);
   const now = useWallDate();
-  const activeTime = agent.last_seen_at ? formatRelative(agent.last_seen_at, now) : null;
+  const activeTime = agent.last_active_at ? formatRelative(agent.last_active_at, now) : null;
   const liveness = agentLivenessState(agent);
+  const livenessText = liveness && (liveness === "unavailable" && agent.last_seen_at
+    ? `Last contact ${formatRelative(agent.last_seen_at, now)}`
+    : LIVE_LIVENESS_LABELS[liveness]);
   return (
     <AgentHoverContent>
       <p className="font-mono text-xs font-semibold leading-snug break-words">
@@ -239,9 +242,9 @@ export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConv
       <div className="mt-1.5 space-y-1 text-[11px]">
         {(liveness != null || Boolean(agent.harness && agent.node)) && (
           <p className={cn("items-center gap-1.5 text-muted-foreground", MIN_W_0, FLEX)}>
-            {liveness && (
+            {livenessText && (
               <>
-                <span className="text-popover-foreground">{LIVE_LIVENESS_LABELS[liveness]}</span>
+                <span className="text-popover-foreground">{livenessText}</span>
                 {Boolean(agent.harness ?? agent.node) && <span aria-hidden>·</span>}
               </>
             )}

@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from functools import partial
 from itertools import count
 from pathlib import Path
 from threading import Lock
@@ -32,9 +33,18 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
     HostScopeCheck,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer import read_peer_status
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer import (
+    PeerStatusSnapshot,
+    read_peer_liveness,
+    read_peer_status,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import host_db_connection
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.mcp_subscriptions import (
+    read_last_contact,
+    record_agent_contact,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
     append_events,
@@ -126,6 +136,7 @@ async def _wire(
     read_attached_status: Callable[
         [UUID, HostScopeCheck], Awaitable[AttachedRunStatus | None]
     ] = _no_attached_status,
+    last_contact: Callable[[UUID], datetime | None] | None = None,
     http_timeout: float = 3.0,
 ) -> AsyncGenerator[tuple[PeerMessageExchange, asyncio.Server]]:
     receiver = AgentMessageDelivery(host)
@@ -137,6 +148,7 @@ async def _wire(
         projection=ProjectionReader(host, now=_now),
         learn_number=_learns_no_number,
         read_attached_status=read_attached_status,
+        last_contact=last_contact,
     )
     route = ("POST", AGENT_MESSAGE_PEER_PATH)
     server = await start_daemon_http(
@@ -239,6 +251,43 @@ async def test_peer_status_reads_durable_bridge_projection(
         working=has_projection,
         active=has_projection,
         liveness="working" if has_projection else "unavailable",
+    )
+
+
+async def test_peer_status_carries_a_cloud_agents_last_contact(tmp_path: Path) -> None:
+    ingress = _node(tmp_path / "source", "mini", "air")
+    host = _node(tmp_path / "target", "air", "air")
+    with host.local_turn_transaction(OTHER_AGENT, write=True) as (conn, _):
+        _ = conn.execute("INSERT INTO host_record_free_client VALUES (1)")
+    with host_db_connection(host.node.host_db) as conn:
+        record_agent_contact(conn, str(OTHER_AGENT), _now().isoformat())
+    async with _wire(
+        host,
+        RecordedTurns(),
+        read_attached_status=AttachedRunStatusReader(host, lambda _agent: None).read_if_attached,
+        last_contact=partial(read_last_contact, host.node.host_db),
+    ) as (exchange, _server):
+        calls = AgentPeerCalls(
+            ingress,
+            RecordedTurns(),
+            _nonce_factory(),
+            AgentMessageDelivery(ingress, locator=_AirHostsTarget()),
+            exchange,
+            projection=ProjectionReader(ingress, now=_now),
+            learn_number=_learns_no_number,
+            read_attached_status=_no_attached_status,
+        )
+        snapshot = await read_peer_liveness(
+            cluster_uuid=OTHER_AGENT,
+            host_node="air",
+            local_node="mini",
+            read_running=_unexpected_running,
+            agent_calls=calls,
+            source=AGENT,
+            authorize_source=require_claim,
+        )
+    assert snapshot == PeerStatusSnapshot(
+        "unavailable", working=False, active=False, liveness="unavailable", last_seen_at=_now()
     )
 
 
