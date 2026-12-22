@@ -484,6 +484,8 @@ repos:
         entry: .venv/bin/python -m meizel check --changed
         language: system
         stages: [pre-push, manual]
+        # Each process loads the whole graph, so parallel batches repeat that work on every core.
+        require_serial: true
         files: ^.*\.(py|sh|toml|yaml|yml)$
 
       - id: meizel-check-full
