@@ -117,6 +117,14 @@ def node_host_client() -> HostSDKClient | None:
 
 
 # meiva:note
+# Whether this is a tool process of an external harness, such as its shell: the Host gave it the
+# SDK socket, but no context is bound. The Meiva Harness's exec child binds one, and a script or
+# schedule an agent launches builds one from the id in its environment.
+def is_external_tool_process() -> bool:
+    return process_context.ambient_context() is None and node_host_client() is not None
+
+
+# meiva:note
 # The host SDK client an SDK call that exists only on a host needs; outside a host-launched
 # process there is no capability to reach, so the call fails before it does anything. A host
 # schedule process holds only the schedule socket, which serves only schedule-process

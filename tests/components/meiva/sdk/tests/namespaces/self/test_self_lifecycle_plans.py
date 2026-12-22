@@ -32,6 +32,13 @@ def test_an_external_harness_context_is_refused_the_actions_the_meiva_harness_lo
     assert "'claude_code'" in refused
 
 
+@pytest.mark.parametrize("action", ["attach", "compact"])
+def test_an_external_harness_that_is_not_named_is_refused_too(action: str) -> None:
+    refused = meiva_harness_refusal(None, action)
+    assert refused is not None
+    assert "only supported on the Meiva Harness" in refused
+
+
 def test_the_attach_refusal_points_an_external_harness_to_its_own_read_tools() -> None:
     refused = meiva_harness_refusal("codex", "attach")
     assert refused is not None

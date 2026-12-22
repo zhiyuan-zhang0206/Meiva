@@ -2,6 +2,7 @@ exports = ["fixtures"]
 
 [uses]
 "path_scopes.toml" = ["fixtures"]
+"test_external_tool_process.py" = ["external_shell_probe.py"]
 "test_files.py" = ["fixtures"]
 "test_mcp_clients.py" = ["fixtures"]
 "test_sdk_installation.py" = ["fixtures"]

@@ -80,16 +80,23 @@ def __getattr__(name: str) -> object:
 
 
 # meiva:note
-# Refuse `action` when the harness the bound context names is not the Meiva Harness ("meiva" when
-# none is bound). The decision is `identity_plan.meiva_harness_refusal`.
+# Refuse `action` when this process does not run under the Meiva Harness: the bound context names
+# another harness, or it is a tool process of an external one, which binds no context. The
+# decision is `identity_plan.meiva_harness_refusal`.
 def _assert_meiva_harness_self_action(action: str) -> None:
     from meiva.sdk_surface import sdk_disable
     from meiva.sdk_surface.pure.caller.identity_plan import meiva_harness_refusal
 
     ctx = process_context.ambient_context()
-    if ctx is None:
+    harness: str | None
+    if ctx is not None:
+        harness = ctx.harness.value
+    elif attachment_transport.is_external_tool_process():
+        harness = None
+    else:
         sdk_disable.raise_load_failure()
-    refused = meiva_harness_refusal("meiva" if ctx is None else ctx.harness.value, action)
+        harness = "meiva"
+    refused = meiva_harness_refusal(harness, action)
     if refused is not None:
         raise RuntimeError(refused)
 

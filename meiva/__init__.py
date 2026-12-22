@@ -42,6 +42,7 @@ from .sdk_surface.help import render as _render_help
 # entry points are re-exported here; framework controls (the render
 # contextvars, the SDK-disable entries) are imported from their own module.
 from .sdk_surface.pure.render.const import const as const
+from .sdk_surface.pure.render.hidden import hidden_self_members as _hidden_self_members
 
 # ── The SDK entry's slots ───────────────────────────────────────────────────
 #
@@ -264,11 +265,13 @@ def help(*targets: object) -> None:
 
 # meiva:note
 # The facts `ModelHelpProfile.for_process` decides over. A process that cannot read settings hides
-# the harness-gated members rather than guessing a model, and no context at all is the empty
-# profile `import meiva` sees.
+# the harness-gated members rather than guessing a model. No context at all is a tool process of an
+# external harness, which hides them too, or the empty profile a bare `import meiva` sees.
 def _current_help_profile() -> _ModelHelpProfile:
     context = process_context.ambient_context()
     if context is None:
+        if attachment_transport.is_external_tool_process():
+            return _ModelHelpProfile(hidden_members=_hidden_self_members(None))
         return _ModelHelpProfile()
     from .sdk_surface import settings as sdk_settings
 

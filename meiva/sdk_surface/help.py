@@ -128,8 +128,8 @@ def _doc_for(obj: object, own_doc: str | None, render: "_Render") -> str | None:
 # meiva:note
 # What one model sees of the SDK: the members help omits, and the text style it reads.
 # `hidden_members` merges the media gate (a text-only model cannot attach media), the
-# adapter-kind gate (an external CLI harness has its own read tools, so it hides
-# `meiva.self.attach`), and the model's own `ModelSpec.sdk_hidden_members`; the prompt's SDK
+# adapter-kind gate (an external CLI harness owns its context, so it hides
+# `meiva.self.attach` and `meiva.self.compact`), and the model's own `ModelSpec.sdk_hidden_members`; the prompt's SDK
 # reference and an exec turn's `meiva.help()` both build this value, so the two paths cannot
 # disagree.
 @_dataclasses.dataclass(frozen=True)

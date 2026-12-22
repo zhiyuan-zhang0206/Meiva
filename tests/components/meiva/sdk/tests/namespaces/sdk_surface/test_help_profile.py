@@ -16,6 +16,8 @@ from base.api_contracts.harness.model.model_catalog import ModelSpec
 from meiva.sdk_surface.help import ModelHelpProfile, doc_variants, render
 from meiva.sdk_surface.pure.render.hidden import hidden_self_members
 
+EXTERNAL_HIDDEN = frozenset({"meiva.self.attach", "meiva.self.compact"})
+
 pytestmark = pytest.mark.usefixtures("sdk_model_owner")
 
 
@@ -132,10 +134,10 @@ def test_a_process_that_names_no_model_gets_the_empty_profile() -> None:
     external = ModelHelpProfile.for_process(
         harness=Harness.CLAUDE_CODE, model_setting=None, catalog=None
     )
-    assert external == ModelHelpProfile(hidden_members=frozenset({"meiva.self.attach"}))
+    assert external == ModelHelpProfile(hidden_members=EXTERNAL_HIDDEN)
 
 
-def test_external_harness_profile_hides_attach_in_self(
+def test_external_harness_profile_hides_attach_and_compact_in_self(
     model_catalog: Any,
 ) -> None:
     import meiva
@@ -147,17 +149,16 @@ def test_external_harness_profile_hides_attach_in_self(
         first_model, catalog=model_catalog, harness=Harness.CLAUDE_CODE
     )
     expected_hidden = hidden_self_members(Harness.CLAUDE_CODE)
-    assert expected_hidden == frozenset({"meiva.self.attach"})
+    assert expected_hidden == EXTERNAL_HIDDEN
     assert profile.hidden_members >= expected_hidden
 
     self_help = _render_text(meiva.self, profile=profile)
     assert "def terminate(" not in self_help
     assert "AGENT_ID" in self_help
     assert "MACHINE_SPEC" in self_help
-    assert "def compact(" in self_help
+    assert "def restart(" in self_help
+    assert "def compact(" not in self_help
     assert "def attach(" not in self_help
-    assert "Built-in Meiva harness only" in self_help
-    assert "/compact" in self_help
     overview_help = _render_text(meiva, profile=profile)
     assert "from . import self" in overview_help
 
@@ -166,9 +167,9 @@ def test_external_harness_profile_hides_attach_in_self(
     ("harness", "expected"),
     [
         (Harness.MEIVA, frozenset[str]()),
-        (Harness.CLAUDE_CODE, frozenset({"meiva.self.attach"})),
-        (Harness.CODEX, frozenset({"meiva.self.attach"})),
-        (Harness.ANTIGRAVITY, frozenset({"meiva.self.attach"})),
+        (Harness.CLAUDE_CODE, EXTERNAL_HIDDEN),
+        (Harness.CODEX, EXTERNAL_HIDDEN),
+        (Harness.ANTIGRAVITY, EXTERNAL_HIDDEN),
     ],
 )
 def test_hidden_self_members_follow_adapter_kind(
