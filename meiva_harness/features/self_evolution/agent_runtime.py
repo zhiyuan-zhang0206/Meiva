@@ -3,7 +3,6 @@ from __future__ import annotations
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
 
-from base.paths import workspace_dir
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import FeatureContributions
 from meiva_builtins.features.self_evolution.preparation import (
@@ -28,7 +27,7 @@ class SeedToDoBetterHook(Hook):
         identity = runtime.context.identity
         agent_id = None if identity is None else identity.agent_id
         if agent_id is not None:
-            ensure_to_do_better(workspace_dir(agent_id, home=runtime.context.require_meiva_home()))
+            ensure_to_do_better(runtime.context.agent_workspace(agent_id))
         return None
 
 

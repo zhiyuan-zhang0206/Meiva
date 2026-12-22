@@ -32,6 +32,7 @@ from base.api_contracts.harness.arp.jsonl import (
 from base.api_contracts.harness.launch import HarnessLaunchSpec
 from base.api_contracts.harness.values import NoteTag, OpenQuestion
 from base.api_contracts.host.host_capability_wire import BornAncestor
+from base.api_contracts.machine_identity import MachineFacts
 from base.clock import Clock
 from base.clock.ids import new_uuid
 from base.host.boundary.untyped import object_mapping
@@ -55,7 +56,6 @@ from base.toolchain.editable_install import current_interpreter_source_root
 from meiva import skills as meiva_skills
 from meiva.support.context import HostedContext, MeivaContext, MeivaHarnessHostPrompt
 from meiva.support.context.clients import ClientSet
-from meiva.support.context.extensions import EMPTY
 from meiva.support.context.identity import AgentIdentity
 from meiva.support.turn_resources import HostedServiceResources, HostedTurnResources
 from meiva_harness.agent.checkpoint import AgentGraph
@@ -78,7 +78,7 @@ from meiva_harness.agent.runtime.meiva_harness_contract import StallTiming
 from meiva_harness.agent.runtime.meiva_harness_faults import TurnStallTimeoutError
 from meiva_harness.agent.runtime.stop import LocalStopAuthority
 from meiva_harness.agent.turn.runloop import graph_config
-from meiva_harness.features.registry import builtin_registry, meiva_harness_memory_context
+from meiva_harness.features.registry import builtin_registry
 from meiva_harness.input_composer.message import opening_note_message
 from meiva_harness.lm.attach.context_budget import latest_input_tokens
 from meiva_harness.lm.catalog import ModelCatalog
@@ -202,6 +202,7 @@ class HarnessRuntime:
         self._llm = llm
         self._provider_keys = provider_keys
         self._rng = rng
+        self._features = builtin_registry()
         self._first = first
         self._compact_claimed = False
         self._claim_provider = claim_provider
@@ -333,7 +334,7 @@ class HarnessRuntime:
                 agent_uuid=spec.agent,
             ),
             agent=self._slices,
-            extensions=(EMPTY if hosted is None else meiva_harness_memory_context()),
+            extensions=self._features,
             hosted_context=hosted,
             commands=CommandCatalog.system(
                 skills=skills,
@@ -343,6 +344,7 @@ class HarnessRuntime:
             catalog=self._catalog,
             provider_keys=self._provider_keys,
             identity=AgentIdentity(spec.thread_id, owns_loop=True),
+            machine=MachineFacts.of(name=spec.node, role="agent-runner"),
             clients=ClientSet(),
             meiva_home=spec.meiva_home,
             host_home=spec.host_home,
@@ -392,7 +394,7 @@ class HarnessRuntime:
             )
         )
         ctx = self._context(scope)
-        graph = build_graph(saver, EMPTY, parent=self._parent(), rng=self._rng)
+        graph = build_graph(saver, self._features, parent=self._parent(), rng=self._rng)
         hooks = _GraphHooks()
         session = TurnCheckpoints(saver, graph, hooks).session(
             spec.thread_id,

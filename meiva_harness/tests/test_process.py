@@ -48,7 +48,13 @@ from base.api_contracts.harness.arp.jsonl import (
     parse_event,
 )
 from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spec
-from base.api_contracts.host.host_capability_wire import MemoryHit, MemorySearchRead, SearchMemory
+from base.api_contracts.host.host_capability_wire import (
+    BornChainRead,
+    MemoryHit,
+    MemorySearchRead,
+    ReadBornChain,
+    SearchMemory,
+)
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.seeded_rng import seeded_rng
 from base.db.sqlite.schema import SchemaVersionError
@@ -545,7 +551,9 @@ async def test_real_process_discovers_host_sdk_and_direct_desktop_mcp_sockets(
 ) -> None:
     seen: list[SearchMemory] = []
 
-    def answer(request: object) -> MemorySearchRead:
+    def answer(request: object) -> MemorySearchRead | BornChainRead:
+        if isinstance(request, ReadBornChain):
+            return BornChainRead(ancestors=())
         assert isinstance(request, SearchMemory)
         seen.append(request)
         return MemorySearchRead(

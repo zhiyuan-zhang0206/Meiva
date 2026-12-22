@@ -97,7 +97,7 @@ def test_enabled_fleet_preserves_parallel_work_policy(load_activity_plugin: None
         home=meiva_home(),
         environ=ENVIRON,
     )
-    assert "Use `meiva-workflow` to choose how to work" in prompt
+    assert prompt.count("use `meiva-workflow` to choose an approach") == 1
     assert prompt.count("Proactively parallelize independent work.") == 1
     assert "Do not let a separate piece of work queue behind your current one" in prompt
     assert "spawn a fresh agent with a written brief when it does not." in prompt
@@ -127,7 +127,7 @@ def test_fleet_does_not_duplicate_core_lifecycle(load_activity_plugin: None):
     assert "# Efficient long-running operation" not in section
     assert prompt.count("# Efficient long-running operation") == 1
     assert "send the result to the agent who delegated it" in section
-    assert "`meiva-fleet` for coordination" in section
+    assert "Load `meiva-fleet` before you delegate or coordinate work" in section
 
 
 def test_fleet_operating_contract_is_loaded_on_demand(load_activity_plugin: None):
@@ -139,7 +139,7 @@ def test_fleet_operating_contract_is_loaded_on_demand(load_activity_plugin: None
     skill_directory = Path(fleet_assets.__file__).parent / "skills" / "meiva-fleet"
     skill = (skill_directory / "SKILL.md").read_text()
     contract = (skill_directory / "reference" / "operating-contract.md").read_text()
-    assert "Load `meiva-fleet` for coordination" in section
+    assert "Load `meiva-fleet` before you delegate or coordinate work" in section
     assert "reference/operating-contract.md" in skill
     for obligation in (
         "When you accept delegated work",
@@ -175,7 +175,7 @@ def test_fleet_guidance_absent_without_the_feature(**changes: Any):
         environ=ENVIRON,
     )
 
-    assert "## Fleet" not in prompt
+    assert "# Working with other agents" not in prompt
     assert "One reporter per milestone" not in prompt
 
 
