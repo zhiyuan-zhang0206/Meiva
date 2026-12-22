@@ -149,6 +149,7 @@ export function StatusCards({
   }));
   // meiva:link meiva_meta_harness/domain/inbox/attention/README.md
   const attention = liveUsage?.attention;
+  const attentionUnavailable = !fetching && !attention;
   const attentionCards: { label: string; value: string }[] = [
     {
       label: "Switches",
@@ -186,11 +187,13 @@ export function StatusCards({
       <span className="truncate text-[10px] tracking-wide text-muted-foreground">
         {card.label}
       </span>
-      {fetching ? (
-        <Spinner className="size-3" />
-      ) : (
-        <span className={cn(valueClass, "truncate")}>{card.value}</span>
-      )}
+      <div className={cn("h-5 items-center", FLEX)}>
+        {fetching ? (
+          <Spinner className="size-3" />
+        ) : (
+          <span className={cn(valueClass, MIN_W_0, "truncate")}>{card.value}</span>
+        )}
+      </div>
     </div>
   );
   return (
@@ -260,9 +263,14 @@ export function StatusCards({
           <div className="pb-1 text-[10px] tracking-wide text-muted-foreground">
             {"Your attention"}
           </div>
-          {!attention
-            ? <p className="text-muted-foreground">{"Attention history is unavailable."}</p>
-            : <div className="grid grid-cols-2 gap-1">{attentionCards.map(renderUsageCard)}</div>}
+          <div className="relative">
+            <div className={cn("grid grid-cols-2 gap-1", attentionUnavailable && "invisible")}>
+              {attentionCards.map(renderUsageCard)}
+            </div>
+            {attentionUnavailable ? (
+              <p className="absolute inset-0 text-muted-foreground">{"Attention history is unavailable."}</p>
+            ) : null}
+          </div>
         </div>
       </div>
     </div>

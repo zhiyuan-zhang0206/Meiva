@@ -33,4 +33,19 @@ describe("WindowSelect", () => {
     fireEvent.change(sel, { target: { value: "all" } });
     expect(onChange).toHaveBeenCalledWith("all");
   });
+
+  it("rings for keyboard focus only, never after a pointer pick", () => {
+    render(<WindowSelect value="24h" options={OPTIONS} onChange={vi.fn()} ariaLabel="Window" />);
+    const sel = screen.getByLabelText<HTMLSelectElement>("Window");
+    const ringed = () => sel.parentElement!.className.includes("has-[:focus-visible]:ring-1");
+    expect(ringed()).toBe(true);
+    fireEvent.pointerDown(sel);
+    fireEvent.change(sel, { target: { value: "7d" } });
+    expect(ringed()).toBe(false);
+    fireEvent.keyDown(sel, { key: "ArrowDown" });
+    expect(ringed()).toBe(true);
+    fireEvent.pointerDown(sel);
+    fireEvent.blur(sel);
+    expect(ringed()).toBe(true);
+  });
 });

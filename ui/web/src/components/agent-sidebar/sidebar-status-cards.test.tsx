@@ -94,7 +94,8 @@ describe("current Host Usage popover", () => {
     expect(screen.getByText("OpenAI API").closest("div")?.textContent).toBe("OpenAI API—");
     expect(screen.getByText("Subscription balances are unavailable.")).toBeTruthy();
     expect(screen.getByText("Attention history is unavailable.")).toBeTruthy();
-    expect(screen.queryByText("Switches")).toBeNull();
+    // The empty grid only holds the block's height.
+    expect(screen.getByText("Switches").closest(".grid")!.className).toContain("invisible");
     const select = screen.getByLabelText<HTMLSelectElement>("Status time window");
     expect(select.value).toBe("24");
     expect(Array.from(select.options).map(({ text }) => text)).toEqual(["5m", "1h", "6h", "24h", "3d", "7d", "30d"]);
@@ -456,6 +457,58 @@ describe("Status popover focus and loading indicators", () => {
     const ringed = select.parentElement!.className.split(" ");
     expect(ringed).toContain("has-[:focus-visible]:ring-1");
     expect(ringed.some((name) => name.startsWith("focus-within:") || name.startsWith("focus:"))).toBe(false);
+  });
+
+  it("keeps every row in place and spins the attention cells while a new window loads", async () => {
+    let resolve6h: (value: LiveHostUsage) => void = () => undefined;
+    const snapshot = (hours: LiveHostUsage["window_hours"]): LiveHostUsage => ({
+      scope: "live_host_usage", unavailable_hosts: ["air"], node: "mini", window_hours: hours,
+      as_of: "2026-12-13T08:25:14Z", recording_since: "2026-12-13T07:10:12Z",
+      activity: null, running: 0, tokens: null, cost_usd: null, subscription_cost_usd: null,
+      attention: { switches: 5, looks: 7, glances: 2, looks_without_message: 3, focused_seconds: 840,
+        mean_look_seconds: 120, quiet_seconds: 300, messages: 4 },
+    });
+    const usage = vi.fn((hours: LiveHostUsage["window_hours"]): Promise<LiveHostUsage> =>
+      hours === 6 ? new Promise((done) => { resolve6h = done; }) : Promise.resolve(snapshot(hours)));
+    wrap(
+      <ApiProvider api={{ ...transport, nodeStatus: { ...transport.nodeStatus, usage } }}>
+        <AgentSidebar {...handlers} />
+      </ApiProvider>,
+    );
+    openStatus();
+    await screen.findByText("Switches");
+    const block = screen.getByTestId("status-attention");
+    const rows = () => [
+      screen.queryByText("Observed on mini. Provider tokens and costs are unavailable.") !== null,
+      screen.queryByText("Partial usage and attention. Unavailable hosts: air") !== null,
+      block.querySelectorAll(".grid > div").length,
+    ];
+    await waitFor(() => expect(block.querySelectorAll(".animate-spin")).toHaveLength(0));
+    expect(rows()).toEqual([true, true, 4]);
+    fireEvent.change(screen.getByLabelText("Status time window"), { target: { value: "6" } });
+    await waitFor(() => expect(block.querySelectorAll(".animate-spin")).toHaveLength(4));
+    expect(rows()).toEqual([true, true, 4]);
+    expect(screen.queryByText("Attention history is unavailable.")).toBeNull();
+    // The spinner and the value share one fixed-height slot.
+    for (const card of block.querySelectorAll(".grid > div")) {
+      expect(card.lastElementChild!.className.split(" ")).toContain("h-5");
+    }
+    resolve6h(snapshot(6));
+    await waitFor(() => expect(block.querySelectorAll(".animate-spin")).toHaveLength(0));
+    expect(rows()).toEqual([true, true, 4]);
+  });
+
+  it("shows no unavailable message before the first read settles", async () => {
+    const usage = vi.fn(() => new Promise<LiveHostUsage>(() => undefined));
+    wrap(
+      <ApiProvider api={{ ...transport, nodeStatus: { ...transport.nodeStatus, usage } }}>
+        <AgentSidebar {...handlers} />
+      </ApiProvider>,
+    );
+    openStatus();
+    const block = await screen.findByTestId("status-attention");
+    expect(block.querySelectorAll(".animate-spin")).toHaveLength(4);
+    expect(screen.queryByText("Attention history is unavailable.")).toBeNull();
   });
 
   it("spins only the Usage values, not the Status heading, while a new window loads", async () => {

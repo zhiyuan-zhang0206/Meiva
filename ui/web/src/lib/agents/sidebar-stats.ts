@@ -1,4 +1,4 @@
-import { type UseQueryResult, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, type UseQueryResult, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { STATS_WINDOW_HOURS } from "../contracts/constants-generated";
@@ -39,7 +39,12 @@ export function useStatsDashboard(windowHours: StatsWindowHours, open = true): {
     retry: 0,
     staleTime: 0,
     enabled: open,
+    // meiva:note
+    // The last snapshot keeps the panel's rows in place while another window loads; every value
+    // cell shows a spinner meanwhile (`isFetching`), so no old number is read as the new one.
+    // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
+    placeholderData: keepPreviousData,
   });
-  const stats = isFetching || error ? undefined : data;
+  const stats = error ? undefined : data;
   return { stats, error, isFetching, refetch };
 }
