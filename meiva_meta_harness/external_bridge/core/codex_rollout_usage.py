@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -100,20 +100,11 @@ class CodexRolloutUsage:
             if model is not None:
                 self.last_model = model
 
-    def _usage_from_row(
-        self,
-        row: FileRow,
-        *,
-        default_model: str | None,
-        skip_turns: Collection[str],
-    ) -> BridgeUsage | None:
+    def _usage_from_row(self, row: FileRow, *, default_model: str | None) -> BridgeUsage | None:
         if row.row.get("type") != "token_usage_record":
             return None
         payload = row.row.get("payload")
         if not is_object_dict(payload):
-            return None
-        turn_id = _nonempty_str(payload.get("turn_id")) or ""
-        if turn_id and turn_id in skip_turns:
             return None
         sample = payload.get("usage")
         if not is_object_dict(sample):
@@ -151,11 +142,7 @@ class CodexRolloutUsage:
         )
 
     def read_new(
-        self,
-        offset: int,
-        *,
-        default_model: str | None,
-        skip_turns: Collection[str] = (),
+        self, offset: int, *, default_model: str | None
     ) -> tuple[int, list[BridgeUsage]] | None:
         """Read newly appended rollout usage rows starting at `offset`.
 
@@ -176,9 +163,7 @@ class CodexRolloutUsage:
                     break
                 for row in block.rows:
                     self._observe_settings(row)
-                    usage = self._usage_from_row(
-                        row, default_model=default_model, skip_turns=skip_turns
-                    )
+                    usage = self._usage_from_row(row, default_model=default_model)
                     if usage is not None:
                         emitted.append(usage)
                 cursor = block.end

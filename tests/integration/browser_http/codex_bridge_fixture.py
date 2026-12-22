@@ -22,8 +22,8 @@ from base.api_contracts.external_bridge.wire import (
     BRIDGE_ACK,
     BRIDGE_EVENTS,
     BridgeBinding,
-    BridgeEvent,
     BridgeEvents,
+    BridgePayload,
     BridgeProjection,
 )
 from base.api_contracts.harness.values import TimelineItem
@@ -57,12 +57,12 @@ from meiva_meta_harness.browser_http.external_mcp import EventHub
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
+from meiva_meta_harness.external_bridge.core.codex_reading import CodexReading
 from meiva_meta_harness.external_bridge.core.codex_sender import CodexSender
 from meiva_meta_harness.external_bridge.core.codex_socket import (
     CodexServer,
     connect_codex_socket,
 )
-from meiva_meta_harness.external_bridge.core.codex_state import open_codex_state
 
 _GATEWAY_BEARER = "test-user-bearer"
 _LOCAL_TOKEN = "test-machine-token"  # noqa: S105
@@ -90,7 +90,7 @@ class _Backend:
 class Wire(httpx.ASGITransport):
     def __init__(self, app: FastAPI) -> None:
         super().__init__(app=app)
-        self.events: list[BridgeEvent] = []
+        self.events: list[BridgePayload] = []
         self.drop_ack = False
         self.ack_calls = 0
 
@@ -150,7 +150,6 @@ class HostFixture:
             BridgeProjection(
                 provider_turn_id=item.meta.provider_turn_id or "turn",
                 provider_item_id=item.item_id,
-                position=int(item.seq),
                 item=TimelineItem(
                     item_id=item.item_id,
                     kind=item.kind.value,
@@ -213,8 +212,13 @@ class HostFixture:
             )
             return DesktopSession(scope.native_session_id, DaemonAppServer(connect), wake)
 
-        state = open_codex_state(self.directory / f"{scope.binding_id}.db", scope, darwin=False)
-        return CodexSender(bridge, state, lambda: (CodexServer(path, False),), session)
+        return CodexSender(
+            bridge,
+            self.directory / "uploads",
+            CodexReading(scope.native_session_id),
+            lambda: (CodexServer(path, False),),
+            session,
+        )
 
 
 def _ignore_change(_agent: UUID) -> None:
@@ -229,9 +233,12 @@ def host_fixture(tmp_path: Path) -> HostFixture:
     host = capability_host(tmp_path)
     seeds = count()
     store = BridgeIdentityStore(
-        host.db, False, lambda: f"bridge-test-{next(seeds):032d}", host.writes.node.commit_gate
+        host.db,
+        False,
+        lambda: f"bridge-test-{next(seeds):032d}",
+        host.writes.node.commit_gate,
+        lambda: _LOCAL_TOKEN,
     )
-    store.accept_token(_LOCAL_TOKEN)
     with host.writes.local_turn_transaction(ROOT, write=True) as (conn, _):
         _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
     hub = EventHub(clock=lambda: _NOW)

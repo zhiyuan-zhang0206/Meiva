@@ -1,11 +1,12 @@
 """The schema owner for `state/agents/<uuid>/agent.db`."""
 
+import re
 from sqlite3 import Connection
 from typing import Final
 
 from base.db.sqlite.schema import SqliteSchema
+from base.host.boundary.untyped import object_sequence
 from meiva_meta_harness.storage.schemas.inbox_migration import (
-    HOST_CLIENT_INBOX_ACK_DDL,
     HOST_INBOX_DDL,
     migrate_agent_inbox,
 )
@@ -15,7 +16,7 @@ from meiva_meta_harness.storage.schemas.timeline_v4 import (
     TIMELINE_V4_TABLES_DDL,
 )
 
-AGENT_DB_VERSION: Final[int] = 8
+AGENT_DB_VERSION: Final[int] = 9
 
 # The turn record's open part, and the index that dates an Agent by its turns.
 _OPEN_TURN_DDL: Final[tuple[str, ...]] = (
@@ -52,6 +53,67 @@ def _one_turn_record(conn: Connection) -> None:
 def _gaps_only_in_the_timeline(conn: Connection) -> None:
     """Version 6 to 7: an unreadable record is reported by its timeline item alone."""
     _ = conn.execute("DROP TABLE host_projection_gaps")
+
+
+_CLIENT_INBOX_ACK_DDL: Final[str] = """
+CREATE TABLE host_client_inbox_ack (
+    inbox_id INTEGER PRIMARY KEY REFERENCES host_inbox(id),
+    binding_id TEXT CHECK (binding_id IS NULL OR length(binding_id) = 32),
+    operation_id TEXT CHECK (operation_id IS NULL OR operation_id <> ''),
+    provider TEXT CHECK (provider <> ''),
+    native_key TEXT CHECK (length(native_key) BETWEEN 1 AND 256),
+    CHECK ((provider IS NULL) = (native_key IS NULL)),
+    UNIQUE (provider, native_key)
+) STRICT
+"""
+
+_BRIDGE_STATUS_DDL: Final[str] = f"""
+CREATE TABLE host_bridge_status (
+    binding_id TEXT PRIMARY KEY,
+    status TEXT NOT NULL CHECK (status IN ('running', 'idle', 'unavailable')),
+    {_BACKGROUND_COLUMN}
+) STRICT, WITHOUT ROWID
+"""
+
+
+_RECORD_ITEM_ID: Final = re.compile(r"(br:[0-9a-f]{32}:).*:(h\d+\.\d+\.\d+)")
+
+
+def _key_record_items_by_offset(conn: Connection) -> None:
+    """A Claude or Antigravity item is named by its place in the record alone. The Bridge now
+    reads the whole record again, and the turn in an old name may not be the one it derives."""
+    for column in ("item_id", "source_key", "parent_item_id"):
+        rows = conn.execute(
+            f"SELECT seq, {column} FROM timeline_items WHERE {column} LIKE 'br:%' ORDER BY seq DESC"  # noqa: S608
+        ).fetchall()
+        for row in object_sequence(rows):
+            match row:
+                case (int() as seq, str() as old):
+                    found = _RECORD_ITEM_ID.fullmatch(old)
+                case _:
+                    raise ValueError("Malformed timeline item id row")
+            if found is not None:
+                # A second row of one record item keeps its name; the newest takes the short one.
+                _ = conn.execute(
+                    f"UPDATE OR IGNORE timeline_items SET {column} = ? WHERE seq = ?",  # noqa: S608
+                    (found[1] + found[2], seq),
+                )
+
+
+def _bridge_without_queue(conn: Connection) -> None:
+    """Version 8 to 9: the Bridge resends from the CLI's record, so the Host keeps no event
+    log or offered text, and a binding has no generation. The Bridge reports status again."""
+    for table in ("host_bridge_event", "host_bridge_inbox_offer", "host_bridge_status"):
+        _ = conn.execute(f"DROP TABLE {table}")
+    _ = conn.execute(_BRIDGE_STATUS_DDL)
+    _ = conn.execute("ALTER TABLE host_client_inbox_ack RENAME TO host_client_inbox_ack_7")
+    _ = conn.execute(_CLIENT_INBOX_ACK_DDL)
+    _ = conn.execute(
+        "INSERT INTO host_client_inbox_ack SELECT inbox_id, binding_id, operation_id, provider, "
+        "native_key FROM host_client_inbox_ack_7"
+    )
+    _ = conn.execute("DROP TABLE host_client_inbox_ack_7")
+    _key_record_items_by_offset(conn)
 
 
 _DDL: Final[str] = f"""
@@ -170,33 +232,9 @@ CREATE TABLE host_bridge_home (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1)
 ) STRICT;
 
-{HOST_CLIENT_INBOX_ACK_DDL}
-CREATE TABLE host_bridge_inbox_offer (
-    binding_id TEXT NOT NULL,
-    generation INTEGER NOT NULL CHECK (generation > 0),
-    inbox_id INTEGER NOT NULL REFERENCES host_inbox(id),
-    content TEXT NOT NULL,
-    PRIMARY KEY (binding_id, generation, inbox_id)
-) STRICT, WITHOUT ROWID;
+{_CLIENT_INBOX_ACK_DDL};
 
-CREATE TABLE host_bridge_event (
-    binding_id TEXT NOT NULL,
-    generation INTEGER NOT NULL CHECK (generation > 0),
-    seq INTEGER NOT NULL CHECK (seq > 0),
-    event_id TEXT NOT NULL,
-    digest BLOB NOT NULL CHECK (length(digest) = 32),
-    arp_event TEXT CHECK (arp_event IS NULL OR json_valid(arp_event)),
-    PRIMARY KEY (binding_id, generation, seq),
-    UNIQUE (binding_id, generation, event_id)
-) STRICT, WITHOUT ROWID;
-
-CREATE TABLE host_bridge_status (
-    binding_id TEXT NOT NULL,
-    generation INTEGER NOT NULL CHECK (generation > 0),
-    status TEXT NOT NULL CHECK (status IN ('running', 'idle', 'unavailable')),
-    {_BACKGROUND_COLUMN},
-    PRIMARY KEY (binding_id, generation)
-) STRICT, WITHOUT ROWID;
+{_BRIDGE_STATUS_DDL};
 
 CREATE TABLE host_record_free_client (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1)
@@ -212,6 +250,7 @@ AGENT_DB: Final[SqliteSchema] = SqliteSchema(
     migrations=(
         (5, 6, _one_turn_record),
         (6, 7, _gaps_only_in_the_timeline),
-        (7, AGENT_DB_VERSION, migrate_agent_inbox),
+        (7, 8, migrate_agent_inbox),
+        (8, AGENT_DB_VERSION, _bridge_without_queue),
     ),
 )

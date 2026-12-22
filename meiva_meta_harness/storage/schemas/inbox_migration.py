@@ -37,7 +37,8 @@ ON host_inbox (delivery, id);
 """
 HOST_INBOX_DDL: Final[str] = _HOST_INBOX_TABLE_DDL + _HOST_INBOX_INDEX_DDL
 
-HOST_CLIENT_INBOX_ACK_DDL: Final[str] = """
+# The receipt table as `migrate_agent_inbox` creates it; version 8 drops `generation`.
+_VERSION_7_CLIENT_INBOX_ACK_DDL: Final[str] = """
 CREATE TABLE host_client_inbox_ack (
     inbox_id INTEGER PRIMARY KEY REFERENCES host_inbox(id),
     binding_id TEXT CHECK (binding_id IS NULL OR length(binding_id) = 32),
@@ -158,7 +159,7 @@ def _fold_client_ack(conn: Connection) -> None:
     ).fetchall()
     _ = conn.execute("DROP TABLE host_client_admission")
     _ = conn.execute("DROP TABLE host_client_inbox_ack")
-    _ = conn.execute(HOST_CLIENT_INBOX_ACK_DDL)
+    _ = conn.execute(_VERSION_7_CLIENT_INBOX_ACK_DDL)
     _ = conn.executemany("INSERT INTO host_client_inbox_ack VALUES (?,?,?,?,?,?)", rows)
 
 

@@ -25,13 +25,11 @@ from .core.antigravity_record import AntigravityRecord
 from .core.antigravity_session import AntigravitySession
 from .core.attached_sender import AttachedSender, sender_lock
 from .core.bridge_client import BridgeClient
-from .core.state import open_state
 
 
 @dataclass(frozen=True, slots=True)
 class AntigravityEndpoint:
     home_dir: Path
-    darwin: bool
     clock: Callable[[], float]
 
 
@@ -76,11 +74,6 @@ async def run_antigravity(
         return await asyncio.to_thread(_discover_cascade, session_id, endpoint.home_dir)
 
     with sender_lock(record.with_name(".meiva-attached-sender.lock")):
-        state = open_state(
-            state_dir / f"{binding.binding_id}.{binding.generation}.db",
-            binding,
-            darwin=endpoint.darwin,
-        )
         async with httpx.AsyncClient(trust_env=False) as app:
             session = AntigravitySession(
                 session_id,
@@ -92,7 +85,7 @@ async def run_antigravity(
             )
             await AttachedSender(
                 bridge,
-                state,
+                state_dir / "uploads",
                 AntigravityRecord(record, session_id=session_id, clock=endpoint.clock),
                 session.send,
                 session.observe,

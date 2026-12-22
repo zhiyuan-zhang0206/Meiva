@@ -89,12 +89,13 @@ class FakeDaemon:
         cursor = params["cursor"]
         assert isinstance(limit, int)
         if direction == "desc":
-            assert cursor is None and limit == 1
-            index = len(self.turns) - 1
+            end = int(str(cursor).split(":")[1]) if cursor is not None else len(self.turns)
+            first = max(0, end - limit)
+            newest = len(self.turns) - 1
             return {
-                "data": self.turns[index:] if index >= 0 else [],
-                "nextCursor": None,
-                "backwardsCursor": f"previous:{index}" if index >= 0 else None,
+                "data": self.turns[first:end][::-1],
+                "nextCursor": f"older:{first}" if first > 0 else None,
+                "backwardsCursor": f"previous:{newest}" if newest >= 0 else None,
             }
         assert direction == "asc"
         start = int(str(cursor).split(":")[1]) if cursor is not None else 0

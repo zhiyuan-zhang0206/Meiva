@@ -661,7 +661,7 @@ class LocalRoutes(UserRouteActions):
                     run_status = (
                         "unavailable"
                         if binding is None
-                        else read_projected_status(conn, binding.binding_id, binding.generation)
+                        else read_projected_status(conn, binding.binding_id)
                     )
                 else:
                     run_status = "idle"

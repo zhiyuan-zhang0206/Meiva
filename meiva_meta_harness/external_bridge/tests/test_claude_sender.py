@@ -21,6 +21,7 @@ from base.api_contracts.external_bridge.wire import (
     BridgeBinding,
     BridgeEvents,
     BridgeInboxItem,
+    BridgePayload,
     BridgeProjection,
     BridgeStatus,
 )
@@ -28,6 +29,7 @@ from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.frames import TransportClosedError
 from base.lm.harness.claude.peer import PeerMessage
 from base.lm.harness.delivery import HarnessInput, TextBlock
+from base.lm.harness.session.transcript.record_file import BLOCK_BYTES
 from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
 from meiva_meta_harness.external_bridge.core.claude.runner import (
     ClaudeResumeOptions,
@@ -40,13 +42,11 @@ from meiva_meta_harness.external_bridge.core.claude.sessions import (
     cwd_from_transcript,
     live_session_owners,
 )
-from meiva_meta_harness.external_bridge.core.state import open_state
 
 _SESSION_ID = "00000000-0000-4000-b000-00000000f020"
 _BINDING = BridgeBinding(
     agent_uuid=UUID("0190a000-0000-7000-8000-000000000003"),
     binding_id="c" * 32,
-    generation=1,
     provider="claude_code",
     native_session_id=_SESSION_ID,
 )
@@ -56,9 +56,8 @@ class _MockHost:
     def __init__(self, items: list[BridgeInboxItem]) -> None:
         self.items = list(items)
         self.acks: list[BridgeAck] = []
-        self.events: list[BridgeEvents] = []
-        self.watermark = 0
-        self.conflict_once = False
+        self.events: list[BridgePayload] = []
+        self.down = False
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == BRIDGE_PULL:
@@ -75,20 +74,10 @@ class _MockHost:
             self.items = [item for item in self.items if item.operation_id != ack.operation_id]
             return httpx.Response(200, json={"already_acked": False})
         if request.url.path == BRIDGE_EVENTS:
-            batch = BridgeEvents.model_validate_json(request.content)
-            if self.conflict_once:
-                self.conflict_once = False
-                return httpx.Response(
-                    409,
-                    json={
-                        "code": "event_conflict",
-                        "message": "conflict",
-                        "watermark": self.watermark,
-                    },
-                )
-            self.events.append(batch)
-            self.watermark = batch.events[-1].seq
-            return httpx.Response(200, json={"watermark": self.watermark})
+            if self.down:
+                raise httpx.ConnectError("Host restarting")
+            self.events.extend(BridgeEvents.model_validate_json(request.content).events)
+            return httpx.Response(204)
         return httpx.Response(404)
 
 
@@ -148,11 +137,14 @@ def test_live_session_owners_filters_dead_pids_and_reads_cwd(tmp_path: Path) -> 
 
 
 def _status_events(host: _MockHost) -> list[BridgeStatus]:
+    return [event for event in host.events if isinstance(event, BridgeStatus)]
+
+
+def _user_messages(host: _MockHost) -> list[tuple[str, str | None]]:
     return [
-        ev.payload
-        for batch in host.events
-        for ev in batch.events
-        if isinstance(ev.payload, BridgeStatus)
+        (event.item.payload, event.input_key)
+        for event in host.events
+        if isinstance(event, BridgeProjection) and event.item.kind == "user_message"
     ]
 
 
@@ -243,14 +235,13 @@ async def test_claude_sender_holds_inbox_without_a_socket_and_resumes_a_closed_s
     host = _MockHost([item])
     started_turns: list[HarnessInput] = []
     owner_alive = True
-    state = open_state(tmp_path / "state.db", _BINDING, darwin=False)
     async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http:
         bridge = BridgeClient(
             BridgeHost("https://bridge.example.test/bridge/v1", lambda: "tok", http), _BINDING
         )
         sender = ClaudeSender(
             bridge,
-            state,
+            tmp_path / "uploads",
             claude_home,
             _SESSION_ID,
             lambda: ClaudeResumeOptions(
@@ -270,7 +261,7 @@ async def test_claude_sender_holds_inbox_without_a_socket_and_resumes_a_closed_s
         assert (last_status.status, last_status.working) == ("running", True)
         assert (last_status.model, last_status.reasoning_effort) == ("claude-opus-5-5", "high")
 
-        # Release owner: spawns resume turn, ACKs via echo, emits InputInContext.
+        # Release owner: spawns resume turn and ACKs via echo.
         owner_alive = False
         async with asyncio.TaskGroup() as tasks:
             await sender.cycle(wake, tasks=tasks)
@@ -280,7 +271,7 @@ async def test_claude_sender_holds_inbox_without_a_socket_and_resumes_a_closed_s
 
         async with asyncio.TaskGroup() as tasks:
             await sender.cycle(wake, tasks=tasks)
-        assert any(ev.payload.kind == "arp" for batch in host.events for ev in batch.events)
+        assert _user_messages(host) == [("Follow up", key_uuid("op-1"))]
         last_status = _status_events(host)[-1]
         assert (last_status.status, last_status.working) == ("idle", False)
 
@@ -350,7 +341,7 @@ async def _open_session(tmp_path: Path) -> AsyncGenerator[_OpenSession]:
             BridgeClient(
                 BridgeHost("https://bridge.example.test/bridge/v1", lambda: "tok", http), _BINDING
             ),
-            open_state(tmp_path / "state.db", _BINDING, darwin=False),
+            tmp_path / "uploads",
             home,
             _SESSION_ID,
             lambda: ClaudeResumeOptions(
@@ -385,14 +376,7 @@ async def test_an_open_session_gets_a_message_once_and_its_transcript_is_the_rec
         await session.cycle()
         assert [ack.operation_id for ack in session.host.acks] == ["op-1"]
         assert len(session.posts) == 1 and session.resumed == []
-        shown = [
-            (event.payload.item.payload, event.payload.item.source)
-            for batch in session.host.events
-            for event in batch.events
-            if isinstance(event.payload, BridgeProjection)
-            and event.payload.item.kind == "user_message"
-        ]
-        assert shown == [("Follow up", "bridge")]
+        assert _user_messages(session.host) == [("Follow up", message.message_id)]
 
 
 async def test_a_message_the_closed_process_never_took_goes_to_the_next_one(
@@ -442,7 +426,7 @@ async def test_post_message_writes_one_line_and_leaves() -> None:
     assert json.loads(line)["msg_id"] == "m-1" and line.count(b"\n") == 1
 
 
-async def test_claude_sender_reconciles_uncertain_attempt_and_handles_conflict(
+async def test_a_restarted_bridge_reads_the_whole_transcript_before_it_sends_anything(
     tmp_path: Path,
 ) -> None:
     claude_home = tmp_path / ".claude"
@@ -453,22 +437,19 @@ async def test_claude_sender_reconciles_uncertain_attempt_and_handles_conflict(
         delivery_mode=InboxDelivery.QUEUE,
     )
     host = _MockHost([item])
-    state = open_state(tmp_path / "state.db", _BINDING, darwin=False)
-    prior_key = "d" * 32
-    state.start_attempt("op-rec", prior_key)
-    _ = _write_transcript(
-        claude_home,
-        [
-            {
-                "type": "user",
-                "uuid": key_uuid(prior_key),
-                "timestamp": "2026-12-21T19:02:00Z",
-                "cwd": "/work/proj",
-                "message": {"role": "user", "content": "Recovered"},
-            }
-        ],
-    )
-    turn_called = False
+    delivered: dict[str, object] = {
+        "type": "user",
+        "uuid": key_uuid("op-rec"),
+        "timestamp": "2026-12-21T19:02:00Z",
+        "cwd": "/work/proj",
+        "message": {"role": "user", "content": "Recovered"},
+    }
+    # More than one read block of older rows sits before the delivered message.
+    older = [
+        _ANSWER | {"uuid": f"old-{index}", "padding": "x" * 64 * 1024}
+        for index in range(BLOCK_BYTES // (64 * 1024) * 3)
+    ]
+    _ = _write_transcript(claude_home, [*older, delivered, _ANSWER | {"uuid": "after"}])
 
     async def fail_if_called(
         _options: ClaudeResumeOptions,
@@ -477,16 +458,14 @@ async def test_claude_sender_reconciles_uncertain_attempt_and_handles_conflict(
         _admitted: Callable[[], Awaitable[None]],
         _activity: Callable[[], None],
     ) -> None:
-        nonlocal turn_called
-        turn_called = True
+        raise AssertionError("The transcript already holds the message")
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http:
-        bridge = BridgeClient(
-            BridgeHost("https://bridge.example.test/bridge/v1", lambda: "tok", http), _BINDING
-        )
         sender = ClaudeSender(
-            bridge,
-            state,
+            BridgeClient(
+                BridgeHost("https://bridge.example.test/bridge/v1", lambda: "tok", http), _BINDING
+            ),
+            tmp_path / "uploads",
             claude_home,
             _SESSION_ID,
             lambda: ClaudeResumeOptions(
@@ -495,20 +474,26 @@ async def test_claude_sender_reconciles_uncertain_attempt_and_handles_conflict(
             pid_alive=lambda _pid: False,
             run_turn=fail_if_called,
         )
-        host.watermark = 1
-        host.conflict_once = True
-        wake = asyncio.Event()
         async with asyncio.TaskGroup() as tasks:
-            await sender.cycle(wake, tasks=tasks)
-        assert not turn_called
-        assert host.acks == []
-        async with asyncio.TaskGroup() as tasks:
-            await sender.cycle(wake, tasks=tasks)
-        assert not turn_called
-        assert [ack.receipt.native_key for ack in host.acks] == [prior_key]
-        assert any(
-            ev.payload.kind == "projection_reset" for batch in host.events for ev in batch.events
-        )
+            await sender.cycle(asyncio.Event(), tasks=tasks)
+    assert [ack.receipt.native_key for ack in host.acks] == ["op-rec"]
+
+
+async def test_events_the_host_could_not_take_are_sent_again(tmp_path: Path) -> None:
+    async with _open_session(tmp_path) as session:
+        _write_session_file(session.home, 4242, "idle", socket=tmp_path / "4242.sock")
+        session.host.down = True
+        with pytest.raises(ExceptionGroup, match="TaskGroup"):
+            await session.cycle()
+        assert session.host.events == []
+        session.host.down = False
+        await session.cycle()
+        replies = [
+            event.item.payload
+            for event in session.host.events
+            if isinstance(event, BridgeProjection)
+        ]
+        assert replies == ["Replied"]
 
 
 class _FakeTransport:

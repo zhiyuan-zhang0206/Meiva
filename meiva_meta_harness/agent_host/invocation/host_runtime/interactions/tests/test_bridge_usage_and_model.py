@@ -12,7 +12,6 @@ from fastapi import FastAPI
 from base.api_contracts.external_bridge.wire import (
     BRIDGE_EVENTS,
     BridgeBinding,
-    BridgeEvent,
     BridgePayload,
     BridgeStatus,
     BridgeUsage,
@@ -35,7 +34,6 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 _SCOPE = BridgeBinding(
     agent_uuid=AGENT,
     binding_id="a" * 32,
-    generation=1,
     provider="antigravity",
     native_session_id="fixture-cascade",
 )
@@ -56,7 +54,6 @@ def _authorize(binding: BridgeBinding) -> None:
     if (
         binding.agent_uuid != _SCOPE.agent_uuid
         or binding.binding_id != _SCOPE.binding_id
-        or binding.generation != _SCOPE.generation
         or binding.provider != _SCOPE.provider
         or binding.native_session_id != _SCOPE.native_session_id
     ):
@@ -97,21 +94,11 @@ def _fixture(
     )
 
 
-def _event(seq: int, payload: BridgePayload) -> BridgeEvent:
-    return BridgeEvent(
-        binding_id=_SCOPE.binding_id,
-        generation=_SCOPE.generation,
-        event_id=str(seq),
-        seq=seq,
-        payload=payload,
-    )
-
-
 async def _post(client: httpx.AsyncClient, body: Mapping[str, object]) -> httpx.Response:
     return await client.post(BRIDGE_EVENTS, json={**_SCOPE.model_dump(mode="json"), **body})
 
 
-async def _events(client: httpx.AsyncClient, *events: BridgeEvent) -> httpx.Response:
+async def _events(client: httpx.AsyncClient, *events: BridgePayload) -> httpx.Response:
     return await _post(client, {"events": [e.model_dump(mode="json") for e in events]})
 
 
@@ -137,10 +124,8 @@ async def test_bridge_usage_ingests_idempotently_and_queries_activity(tmp_path: 
         reasoning_tokens=0,
     )
     async with client:
-        assert (await _events(client, _event(1, usage_1), _event(2, usage_2))).json() == {
-            "watermark": 2
-        }
-        assert (await _events(client, _event(3, usage_dup))).json() == {"watermark": 3}
+        assert (await _events(client, usage_1, usage_2)).status_code == 204
+        assert (await _events(client, usage_dup)).status_code == 204
         bad_ts = {
             **usage_1.model_dump(mode="json"),
             "call_id": "agy:fixture-cascade:999",
@@ -149,17 +134,7 @@ async def test_bridge_usage_ingests_idempotently_and_queries_activity(tmp_path: 
         assert (
             await _post(
                 client,
-                {
-                    "events": [
-                        {
-                            "binding_id": _SCOPE.binding_id,
-                            "generation": _SCOPE.generation,
-                            "event_id": "bad-ts",
-                            "seq": 4,
-                            "payload": bad_ts,
-                        }
-                    ]
-                },
+                {"events": [bad_ts]},
             )
         ).status_code == 400
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
@@ -196,40 +171,28 @@ async def test_bridge_status_model_updates_callback_and_validates_effort(tmp_pat
         assert (
             await _events(
                 client,
-                _event(
-                    1,
-                    BridgeStatus(status="idle", model="gemini-4-neon", reasoning_effort="high"),
-                ),
-                _event(2, BridgeStatus(status="unavailable")),
+                BridgeStatus(status="idle", model="gemini-4-neon", reasoning_effort="high"),
+                BridgeStatus(status="unavailable"),
             )
-        ).status_code == 200
+        ).status_code == 204
         assert (
             await _events(
                 client,
-                _event(
-                    3,
-                    BridgeStatus(
-                        status="running", model="gemini-pro-orchestrator", reasoning_effort=None
-                    ),
+                BridgeStatus(
+                    status="running", model="gemini-pro-orchestrator", reasoning_effort=None
                 ),
             )
-        ).status_code == 200
+        ).status_code == 204
         assert (
             await _post(
                 client,
                 {
                     "events": [
                         {
-                            "binding_id": _SCOPE.binding_id,
-                            "generation": _SCOPE.generation,
-                            "event_id": "bad-effort",
-                            "seq": 4,
-                            "payload": {
-                                "kind": "status",
-                                "status": "idle",
-                                "model": "gemini-4-neon",
-                                "reasoning_effort": "bogus",
-                            },
+                            "kind": "status",
+                            "status": "idle",
+                            "model": "gemini-4-neon",
+                            "reasoning_effort": "bogus",
                         }
                     ]
                 },

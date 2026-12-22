@@ -29,16 +29,14 @@ from base.api_contracts.external_bridge.wire import (
     BridgeAttachmentWindow,
     BridgeBinding,
     BridgeBindings,
-    BridgeEvent,
     BridgeEvents,
     BridgeHint,
     BridgeInboxItem,
     BridgePage,
+    BridgePayload,
     BridgePull,
-    BridgeWatermark,
 )
 from base.api_contracts.harness.values import AttachmentInfo
-from base.host.boundary.untyped import object_of
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,12 +162,6 @@ def _open_download(target_dir: Path, window: BridgeAttachmentWindow) -> _Attachm
     )
 
 
-class EventConflictError(RuntimeError):
-    def __init__(self, watermark: int) -> None:
-        super().__init__(f"Bridge event sequence disagrees with Host watermark {watermark}")
-        self.watermark = watermark
-
-
 @dataclass(frozen=True, slots=True)
 class BridgeHost:
     """One Meiva Host and this machine's token for it, read again on every request."""
@@ -289,19 +281,14 @@ class BridgeClient:
         finally:
             opened.cleanup()
 
-    async def events(self, events: list[BridgeEvent]) -> int:
-        query = BridgeEvents.model_validate({**self._scope(), "events": events})
-        response = await self._post(BRIDGE_EVENTS, query)
-        if response.status_code == 409:
-            conflict = object_of(response.json)
-            match conflict:
-                case {"code": "event_gap" | "event_conflict", "watermark": int() as watermark}:
-                    if events[0].seq != watermark + 1:
-                        raise EventConflictError(watermark)
-                case _:
-                    pass
-        _ = response.raise_for_status()
-        return BridgeWatermark.model_validate_json(response.content).watermark
+    async def deliver(self, unsent: list[BridgePayload]) -> None:
+        """Send `unsent` in order, dropping each batch once the Host has applied it."""
+        while unsent:
+            batch = unsent[:MAX_BRIDGE_BATCH]
+            body = BridgeEvents.model_validate({**self._scope(), "events": batch})
+            response = await self._post(BRIDGE_EVENTS, body)
+            _ = response.raise_for_status()
+            del unsent[: len(batch)]
 
     async def hints(self) -> AsyncGenerator[BridgeHint]:
         query = {key: str(value) for key, value in self._scope().items()}
@@ -319,10 +306,7 @@ class BridgeClient:
                     data.append(line.removeprefix("data:").removeprefix(" "))
                 elif not line and data:
                     hint = BridgeHint.model_validate_json("\n".join(data))
-                    if (hint.binding_id, hint.generation) != (
-                        self.binding.binding_id,
-                        self.binding.generation,
-                    ):
+                    if hint.binding_id != self.binding.binding_id:
                         raise ValueError("Bridge stream changed binding scope")
                     data.clear()
                     yield hint

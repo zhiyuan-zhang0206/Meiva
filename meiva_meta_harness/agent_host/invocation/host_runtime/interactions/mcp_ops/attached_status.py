@@ -36,7 +36,7 @@ class AttachedRunStatusReader:
         binding = self.active_binding(agent)
         if binding is None:
             return "unavailable"
-        return read_projected_status(conn, binding.binding_id, binding.generation)
+        return read_projected_status(conn, binding.binding_id)
 
     def background_work(self, agent: UUID) -> tuple[BackgroundItem, ...]:
         """The background work the attached session last reported for `agent`."""
@@ -44,7 +44,7 @@ class AttachedRunStatusReader:
         if binding is None:
             return ()
         with self.writes.read_agent(agent) as conn:
-            return read_bridge_background(conn, binding.binding_id, binding.generation)
+            return read_bridge_background(conn, binding.binding_id)
 
     def _read(self, agent: UUID, authorize: HostScopeCheck | None) -> AttachedRunStatus | None:
         with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (

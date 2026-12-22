@@ -4,6 +4,9 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_8 import (
+    downgrade_host_to_version_8,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.version_7 import (
     restore_registry_columns,
 )
@@ -70,6 +73,7 @@ PRAGMA user_version = 4;
 
 def downgrade_to_version_4(host_db: Path) -> None:
     """Turn a current host.db back into a version 4 one that holds its numbers as imported ones."""
+    downgrade_host_to_version_8(host_db)
     with closing(sqlite3.connect(host_db)) as conn, conn:
         restore_registry_columns(conn)
         _ = conn.executescript(OUTBOX_DDL + _V4_TABLES)

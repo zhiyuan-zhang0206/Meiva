@@ -4,6 +4,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from hashlib import sha256
+from hmac import compare_digest
 from pathlib import Path
 from sqlite3 import Connection
 from typing import Literal
@@ -16,7 +17,7 @@ from .bridge_contracts import BridgeClaim
 from .migrate import host_db_connection
 
 _SELECT = (
-    "SELECT agent_uuid, binding_id, generation, provider, native_session_id "
+    "SELECT agent_uuid, binding_id, provider, native_session_id "
     "FROM bridge_bindings WHERE state='active'"
 )
 
@@ -37,14 +38,12 @@ def _binding(row: object) -> BridgeBinding:
         case (
             str() as agent,
             str() as binding,
-            int() as generation,
             str() as provider,
             str() as session,
         ):
             return BridgeBinding(
                 agent_uuid=UUID(agent),
                 binding_id=binding,
-                generation=generation,
                 provider=provider,
                 native_session_id=session,
             )
@@ -62,6 +61,8 @@ class BridgeIdentityStore:
     darwin: bool
     mint_secret: Callable[[], str] = field(repr=False)
     commit_gate: AbstractContextManager[object]
+    # The content of this machine's token file, read on every check so a replaced token stops working.
+    local_token: Callable[[], str] = field(repr=False)
 
     def _open(self, *, write: bool = False) -> AbstractContextManager[Connection]:
         return host_db_connection(self.host_db, read_only=not write, darwin=self.darwin)
@@ -71,21 +72,9 @@ class BridgeIdentityStore:
             row = object_of(conn.execute(f"{_SELECT} AND {condition}", args).fetchone)
         return None if row is None else _binding(row)
 
-    def accept_token(self, token: str) -> None:
-        """Admit this machine's local token."""
-        with self._open(write=True) as conn:
-            _ = conn.execute(
-                "INSERT INTO local_mcp_tokens VALUES (?) ON CONFLICT DO NOTHING", (_digest(token),)
-            )
-
     def admits(self, token: str) -> bool:
-        with self._open() as conn:
-            return (
-                conn.execute(
-                    "SELECT 1 FROM local_mcp_tokens WHERE token_digest=?", (_digest(token),)
-                ).fetchone()
-                is not None
-            )
+        """Whether `token` is this machine's local token."""
+        return compare_digest(token.encode(), self.local_token().encode())
 
     def require_token(self, token: str) -> None:
         if not self.admits(token):
@@ -100,15 +89,12 @@ class BridgeIdentityStore:
     def bind(self, conn: Connection, agent: UUID, claim: BridgeClaim) -> None:
         """Bind a native session to its new Agent inside that Agent's birth transaction."""
         _ = conn.execute(
-            "INSERT INTO bridge_bindings VALUES (?, ?, ?, ?, "
-            "(SELECT coalesce(max(generation),0)+1 FROM bridge_bindings WHERE agent_uuid=?), "
-            "'active')",
+            "INSERT INTO bridge_bindings VALUES (?, ?, ?, ?, 'active')",
             (
                 _digest(self.mint_secret())[:32],
                 str(agent),
                 claim.provider,
                 claim.native_session_id,
-                str(agent),
             ),
         )
 
@@ -129,13 +115,12 @@ class BridgeIdentityStore:
         current = self.active_binding(binding.agent_uuid)
         if current is None or current.binding_id != binding.binding_id:
             raise BridgeIdentityError(403, "binding_denied", "Bridge binding is unavailable")
-        if (current.generation, current.provider, current.native_session_id) != (
-            binding.generation,
+        if (current.provider, current.native_session_id) != (
             binding.provider,
             binding.native_session_id,
         ):
             raise BridgeIdentityError(
-                409, "generation_mismatch", "Bridge binding scope differs from the Host"
+                409, "binding_mismatch", "Bridge binding scope differs from the Host"
             )
 
     def revoke(self, binding_id: str) -> UUID:

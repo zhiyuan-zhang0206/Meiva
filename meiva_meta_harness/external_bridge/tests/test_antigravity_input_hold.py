@@ -1,22 +1,20 @@
 import json
 from pathlib import Path
-from uuid import UUID
 
 import httpx
 
-from base.api_contracts.external_bridge.wire import BridgeBinding, BridgeProjection
+from base.api_contracts.external_bridge.wire import BridgePayload, BridgeProjection
 from base.lm.harness.antigravity.rpc import AntigravityServer
 from meiva_meta_harness.external_bridge.core.antigravity_record import AntigravityRecord
 from meiva_meta_harness.external_bridge.core.antigravity_session import AntigravitySession
-from meiva_meta_harness.external_bridge.core.state import open_state
 
-_BINDING = BridgeBinding(
-    agent_uuid=UUID("0190a000-0000-7000-8000-000000000001"),
-    binding_id="a" * 32,
-    generation=2,
-    provider="antigravity",
-    native_session_id="cascade-example",
-)
+
+def _projections(payloads: list[BridgePayload]) -> list[BridgeProjection]:
+    return [p for p in payloads if isinstance(p, BridgeProjection)]
+
+
+def _kinds(payloads: list[BridgePayload]) -> list[str]:
+    return [p.item.kind for p in _projections(payloads)]
 
 
 def test_antigravity_record_holds_user_inputs_until_planner_starts_or_error(
@@ -60,36 +58,24 @@ def test_antigravity_record_holds_user_inputs_until_planner_starts_or_error(
         "tool_calls": [],
     }
     _ = record.write_text("".join(json.dumps(r) + "\n" for r in (u1, sys_msg, u2)))
-    state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
     reader = AntigravityRecord(record, "cascade-example")
 
     # Without a subsequent PLANNER_RESPONSE (or live step > 10), both USER_INPUT rows stay held.
-    point, payloads, openings = reader.read(state.checkpoint(), live_planner_step=9)
-    assert [p.item.kind for p in payloads if isinstance(p, BridgeProjection)] == ["system_note"]
-    assert openings == []
-
-    # Restarting at the checkpoint preserves the trailing held USER_INPUT rows.
-    restarted = AntigravityRecord(record, "cascade-example")
-    point, payloads, openings = restarted.read(point, live_planner_step=10)
-    assert payloads == [] and openings == []
+    assert _kinds(reader.read(live_planner_step=9)) == ["system_note"]
+    assert reader.read(live_planner_step=10) == []
 
     # A live RPC PLANNER_RESPONSE starting at step 13 releases both queued inputs in FIFO order
     # before transcript_full.jsonl flushes the completed PLANNER_RESPONSE row.
-    point, payloads, openings = restarted.read(point, live_planner_step=13)
-    assert [p.item.payload for p in payloads if isinstance(p, BridgeProjection)] == [
-        "first queued",
-        "second queued",
+    released = _projections(reader.read(live_planner_step=13))
+    assert [(p.item.payload, p.input_key) for p in released] == [
+        ("first queued", "op-1"),
+        ("second queued", "op-2"),
     ]
-    assert [o.native_key for o in openings] == ["op-1", "op-2"]
 
     # When the completed PLANNER_RESPONSE finally hits the transcript, nothing duplicates.
     with record.open("a") as stream:
         _ = stream.write(json.dumps(planner) + "\n")
-    point, payloads, openings = restarted.read(point, live_planner_step=13)
-    assert [p.item.kind for p in payloads if isinstance(p, BridgeProjection)] == [
-        "assistant_message"
-    ]
-    assert openings == []
+    assert _kinds(reader.read(live_planner_step=13)) == ["assistant_message"]
 
     # Trailing USER_INPUT followed by ERROR_MESSAGE flushes cleanly so failed turns are never lost.
     u3: dict[str, object] = {
@@ -109,15 +95,14 @@ def test_antigravity_record_holds_user_inputs_until_planner_starts_or_error(
     }
     with record.open("a") as stream:
         _ = stream.write(json.dumps(u3) + "\n" + json.dumps(err) + "\n")
-    _, payloads, openings = restarted.read(point)
-    assert [p.item.kind for p in payloads if isinstance(p, BridgeProjection)] == [
-        "user_message",
-        "system_note",
+    failed = _projections(reader.read())
+    assert [(p.item.kind, p.input_key) for p in failed] == [
+        ("user_message", "op-3"),
+        ("system_note", None),
     ]
-    assert [o.native_key for o in openings] == ["op-3"]
 
 
-def test_antigravity_record_warmup_flushes_history_with_following_planner(tmp_path: Path) -> None:
+def test_antigravity_record_releases_history_followed_by_a_planner(tmp_path: Path) -> None:
     record = tmp_path / "transcript_full.jsonl"
     rows: list[dict[str, object]] = [
         {
@@ -137,16 +122,10 @@ def test_antigravity_record_warmup_flushes_history_with_following_planner(tmp_pa
         },
     ]
     _ = record.write_text("".join(json.dumps(r) + "\n" for r in rows))
-    state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
-    first = AntigravityRecord(record, "cascade-example")
-    point, payloads, _ = first.read(state.checkpoint())
-    assert [p.item.kind for p in payloads if isinstance(p, BridgeProjection)] == [
-        "user_message",
-        "assistant_message",
-    ]
-    restarted = AntigravityRecord(record, "cascade-example")
-    _, replay_payloads, replay_openings = restarted.read(point, live_planner_step=1)
-    assert replay_payloads == [] and replay_openings == []
+    first = AntigravityRecord(record, "cascade-example").read()
+    assert _kinds(first) == ["user_message", "assistant_message"]
+    # A restarted Bridge reads the same record and produces the same events.
+    assert AntigravityRecord(record, "cascade-example").read(live_planner_step=1) == first
 
 
 async def test_session_observe_tracks_started_planner_step_index_with_offset() -> None:

@@ -18,7 +18,6 @@ from base.api_contracts.external_bridge.wire import (
     BridgeBackgroundItem,
     BridgePayload,
     BridgeProjection,
-    BridgeProjectionReset,
     BridgeUsage,
 )
 from base.api_contracts.harness.arp.events import HarnessCause
@@ -42,7 +41,6 @@ from base.lm.harness.session.transcript.record_file import (
 from base.lm.pricing.cache_writes import cache_write_tokens, default_write_ttl
 
 from ..inline_media import ALLOWED_IMAGE_MIMES, pack_inline_refs
-from ..state import Checkpoint, NativeOpening
 from .input_hold import ClaudeInputHoldBuffer, ClaudeReadyDraft, row_wire_id
 from .liveness import ClaudeLivenessTracker
 from .runner import validate_claude_effort
@@ -51,7 +49,6 @@ _log = logging.getLogger(__name__)
 BRIDGE_SENDER = "Meiva"
 _ANCHOR_BYTES = 4096
 _MAX_PAYLOAD_BYTES = 128 * 1024
-_ITEMS_PER_ROW = 1_000_000
 _MAX_SEEN_USAGE_IDS = 4096
 _MAX_CALL_TIMESTAMPS = 4096
 _SYNTHETIC_MODEL = "<synthetic>"
@@ -235,6 +232,10 @@ class ClaudeRecord:
     session_id: str
     clock: Callable[[], float] | None = None
     offset: int = field(default=0, init=False)
+    # The last read reached the end of the complete rows that the file then held.
+    at_end: bool = field(default=False, init=False)
+    _file_id: str = field(default="", init=False)
+    _anchor: str = field(default="", init=False)
     parse_state: ParseState = field(default_factory=ParseState, init=False)
     projector: Projector = field(default_factory=Projector, init=False)
     liveness: ClaudeLivenessTracker = field(default_factory=ClaudeLivenessTracker, init=False)
@@ -256,6 +257,8 @@ class ClaudeRecord:
 
     def reset(self) -> None:
         self.offset = 0
+        self._file_id = ""
+        self._anchor = ""
         self.parse_state = ParseState()
         self.projector = Projector()
         self.liveness.clear()
@@ -268,23 +271,21 @@ class ClaudeRecord:
         self.last_effort = None
         self.last_cwd = None
 
-    def observed_keys(self, candidate_native_keys: Sequence[str]) -> frozenset[str]:
-        """Return candidate native keys whose deterministic UUIDv5 appeared in the transcript."""
-        return frozenset(
-            key for key in candidate_native_keys if key_uuid(key) in self._observed_wire_ids
-        )
+    def has_input(self, operation_id: str) -> bool:
+        """Whether a row read so far carries the message sent under `operation_id`."""
+        return key_uuid(operation_id) in self._observed_wire_ids
 
     def background_items(self, *, session_active: bool) -> tuple[BridgeBackgroundItem, ...]:
         return self.liveness.background_items(
             subagents_dir=self.subagents_dir(), session_active=session_active
         )
 
-    def _needs_reset(self, stat: stat_result, point: Checkpoint) -> bool:
-        if not point.file_id or point.offset == 0:
-            return self.offset > 0
-        if point.file_id != _file_id(stat) or stat.st_size < point.offset:
+    def _replaced(self, stat: stat_result) -> bool:
+        if not self._file_id or self.offset == 0:
+            return False
+        if self._file_id != _file_id(stat) or stat.st_size < self.offset:
             return True
-        return _anchor(self.path, point.offset) != point.anchor
+        return _anchor(self.path, self.offset) != self._anchor
 
     def _observe_cwd_and_wire(self, raw: Mapping[str, object], row: FileRow) -> None:
         if raw.get("type") == "relocated":
@@ -342,9 +343,7 @@ class ClaudeRecord:
             has_tokens=True,
         )
 
-    def _observe_assistant_meta_and_usage(
-        self, row: FileRow, *, emit_usage_from: int
-    ) -> BridgeUsage | None:
+    def _observe_assistant_meta_and_usage(self, row: FileRow) -> BridgeUsage | None:
         raw = row.row
         if raw.get("type") != "assistant" or raw.get("isApiErrorMessage") is True:
             return None
@@ -361,8 +360,6 @@ class ClaudeRecord:
             self.last_effort = validate_claude_effort(
                 raw_effort if isinstance(raw_effort, str) else None
             )
-        if row.offset < emit_usage_from:
-            return None
         return self._build_usage_event(raw, message, model)
 
     def _work_timing(self, draft: TimelineDraft) -> tuple[str | None, str | None]:
@@ -382,18 +379,12 @@ class ClaudeRecord:
             return _iso_utc(start_stamp), _iso_utc(end_stamp)
         return None, None
 
-    def _render_item(
-        self, ready: ClaudeReadyDraft
-    ) -> tuple[BridgeProjection, NativeOpening | None]:
+    def _render_item(self, ready: ClaudeReadyDraft) -> BridgeProjection:
         draft = ready.draft
-        slot = draft.order.sub * 1000 + draft.slot
-        if slot >= _ITEMS_PER_ROW:
-            raise ValueError("The Claude transcript row has too many items")
-        position = draft.order.seq * _ITEMS_PER_ROW + slot + 1
         item_id = f"h{draft.order.seq}.{draft.order.sub}.{draft.slot}"
         note_type, note_harness, source = _note_metadata(draft)
         if draft.kind is DraftKind.USER_MESSAGE:
-            source = "bridge" if ready.native_key is not None else "native"
+            source = "native"
         payload = _payload(draft)
         started_at, ended_at = self._work_timing(draft)
         images, image_dimensions = (
@@ -402,10 +393,10 @@ class ClaudeRecord:
             else (None, None)
         )
         turn_id = draft.turn or "native-initial"
-        projection = BridgeProjection(
+        return BridgeProjection(
             provider_turn_id=turn_id,
             provider_item_id=item_id,
-            position=position,
+            input_key=ready.input_key if draft.kind is DraftKind.USER_MESSAGE else None,
             item=TimelineItem(
                 item_id=item_id,
                 kind=draft.kind.value,
@@ -421,107 +412,39 @@ class ClaudeRecord:
                 image_dimensions=image_dimensions,
             ),
         )
-        opening = (
-            NativeOpening(ready.native_key, turn_id)
-            if draft.kind is DraftKind.USER_MESSAGE and ready.native_key is not None
-            else None
-        )
-        return projection, opening
 
-    def _process_block(
-        self,
-        block: Block,
-        *,
-        emit: bool,
-        emit_usage_from: int,
-        release_held: bool,
-        match_wire_id: Callable[[str], str | None],
-    ) -> tuple[list[BridgeUsage], list[BridgeProjection], list[NativeOpening]]:
+    def _process_block(self, block: Block, *, release_held: bool) -> list[BridgePayload]:
         fallback = self.clock() if self.clock is not None else self._last_row_ts
         entries: list[AnyEntry] = []
-        usages: list[BridgeUsage] = []
+        payloads: list[BridgePayload] = []
         for row in block.rows:
             raw = row.row
             self._last_row_ts = max(self._last_row_ts, _row_epoch(raw.get("timestamp"), fallback))
             self._observe_cwd_and_wire(raw, row)
             self._observe_call_started(raw)
             self.liveness.observe_row(raw, ts=self._last_row_ts or None)
-            usage = self._observe_assistant_meta_and_usage(row, emit_usage_from=emit_usage_from)
+            usage = self._observe_assistant_meta_and_usage(row)
             if usage is not None:
-                usages.append(usage)
+                payloads.append(usage)
             self.parse_state, row_entries = parse_row(self.parse_state, raw, line=row.offset)
             entries.extend(_as_input(raw, row_entries))
         projection = self.projector.feed(entries, release_held=release_held)
-        ready_items = self._held_inputs.consume_block(
-            block, projection, emit=emit, match_wire_id=match_wire_id
-        )
-        projected: list[BridgeProjection] = []
-        openings: list[NativeOpening] = []
-        if emit:
-            for ready in ready_items:
-                item, opening = self._render_item(ready)
-                projected.append(item)
-                if opening is not None:
-                    openings.append(opening)
-        return usages, projected, openings
+        ready_items = self._held_inputs.consume_block(block, projection)
+        payloads.extend(self._render_item(ready) for ready in ready_items)
+        return payloads
 
-    def read(
-        self,
-        point: Checkpoint,
-        *,
-        match_wire_id: Callable[[str], str | None] = lambda _wire_id: None,
-    ) -> tuple[Checkpoint, list[BridgePayload], list[NativeOpening]]:
+    def read(self) -> list[BridgePayload]:
+        """The next block of complete rows. A replaced transcript is read again from the start."""
+        self.at_end = False
         before = self.path.stat()
-        file_id = _file_id(before)
-        payloads: list[BridgePayload] = []
-        if self._needs_reset(before, point):
+        if self._replaced(before):
             self.reset()
-            point = replace(point, offset=0, usage_offset=0)
-            payloads.append(BridgeProjectionReset())
-        if point.usage_offset < 0 or point.usage_offset > point.offset:
-            raise ValueError("Bridge usage checkpoint is outside the transcript checkpoint")
-        while self.offset < point.offset:
-            block = _read_block_at(self.path, self.offset, point.offset)
-            if _changed(before, self.path.stat()):
-                return (
-                    point if not payloads else replace(point, file_id="", anchor=""),
-                    payloads,
-                    [],
-                )
-            if block.end == self.offset:
-                return point, [], []
-            replay_usages, _, _ = self._process_block(
-                block,
-                emit=False,
-                emit_usage_from=point.usage_offset,
-                release_held=block.end == point.offset,
-                match_wire_id=match_wire_id,
-            )
-            payloads.extend(replay_usages)
-            self.offset = block.end
         bound = before.st_size
         block = _read_block_at(self.path, self.offset, bound)
         anchor = _anchor(self.path, block.end)
         if _changed(before, self.path.stat()):
-            return point if not payloads else replace(point, file_id="", anchor=""), payloads, []
-        usages, projected, openings = self._process_block(
-            block,
-            emit=True,
-            emit_usage_from=point.usage_offset,
-            release_held=block.end == bound,
-            match_wire_id=match_wire_id,
-        )
-        self.offset = block.end
-        payloads.extend(usages)
-        payloads.extend(projected)
-        return (
-            replace(
-                point,
-                offset=block.end,
-                file_id=file_id,
-                anchor=anchor,
-                usage_offset=block.end,
-            ),
-            payloads,
-            openings,
-        )
+            return []
+        self.at_end = block.end in (self.offset, bound)
+        payloads = self._process_block(block, release_held=block.end == bound)
+        self.offset, self._file_id, self._anchor = block.end, _file_id(before), anchor
+        return payloads

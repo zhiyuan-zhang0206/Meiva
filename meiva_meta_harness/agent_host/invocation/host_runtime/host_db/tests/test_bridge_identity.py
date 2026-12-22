@@ -1,4 +1,5 @@
 import sqlite3
+from dataclasses import replace
 from itertools import count
 from pathlib import Path
 from threading import Lock
@@ -8,6 +9,7 @@ import pytest
 from pydantic import ValidationError
 
 from base.api_contracts.external_bridge.wire import BridgeBinding
+from base.host.atomic_io import write_text_atomic
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import (
     ensure_host_db,
     host_db_connection,
@@ -28,7 +30,11 @@ _SESSION = "00000000-0000-4000-b000-00000000f020"
 def _store(tmp_path: Path) -> BridgeIdentityStore:
     secrets = count()
     return BridgeIdentityStore(
-        ensure_host_db(tmp_path), False, lambda: f"fixture-{next(secrets)}", Lock()
+        ensure_host_db(tmp_path),
+        False,
+        lambda: f"fixture-{next(secrets)}",
+        Lock(),
+        lambda: "machine",
     )
 
 
@@ -64,29 +70,33 @@ def test_a_session_holds_one_agent_until_it_is_revoked(tmp_path: Path) -> None:
         store.authorize(binding)
     assert revoked.value.status == 403
     again = _bind(store, _AGENT, _claim())
-    assert (again.generation, again.binding_id != binding.binding_id) == (2, True)
+    assert again.binding_id != binding.binding_id
 
 
 def test_a_stale_scope_is_refused(tmp_path: Path) -> None:
     store = _store(tmp_path)
     binding = _bind(store, _AGENT, _claim())
     with pytest.raises(BridgeIdentityError) as stale:
-        store.authorize(binding.model_copy(update={"generation": 9}))
-    assert (stale.value.status, stale.value.code) == (409, "generation_mismatch")
+        store.authorize(binding.model_copy(update={"native_session_id": "other-session"}))
+    assert (stale.value.status, stale.value.code) == (409, "binding_mismatch")
     with pytest.raises(BridgeIdentityError) as foreign:
         store.authorize(binding.model_copy(update={"binding_id": "f" * 32}))
     assert foreign.value.status == 403
 
 
-def test_only_an_accepted_token_is_admitted(tmp_path: Path) -> None:
-    store = _store(tmp_path)
-    with pytest.raises(BridgeIdentityError) as denied:
-        store.require_token("machine")
-    assert denied.value.status == 401
-    store.accept_token("machine")
-    store.accept_token("machine")
-    store.require_token("machine")
-    assert (store.admits("machine"), store.admits("other")) == (True, False)
+def test_only_the_token_in_the_file_is_admitted(tmp_path: Path) -> None:
+    path = tmp_path / "local-mcp.token"
+    write_text_atomic(path, "a" * 40 + "\n", mode=0o600)
+    store = replace(_store(tmp_path), local_token=lambda: path.read_text().strip())
+
+    store.require_token("a" * 40)
+    assert not store.admits("b" * 40)
+
+    write_text_atomic(path, "b" * 40 + "\n", mode=0o600)
+    with pytest.raises(BridgeIdentityError) as replaced:
+        store.require_token("a" * 40)
+    assert replaced.value.status == 401
+    store.require_token("b" * 40)
 
 
 @pytest.mark.parametrize(

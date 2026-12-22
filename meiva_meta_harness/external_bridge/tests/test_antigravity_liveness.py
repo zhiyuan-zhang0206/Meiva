@@ -24,12 +24,10 @@ from meiva_meta_harness.external_bridge.core.antigravity_record import Antigravi
 from meiva_meta_harness.external_bridge.core.antigravity_session import AntigravitySession
 from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender
 from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
-from meiva_meta_harness.external_bridge.core.state import open_state
 
 _BINDING = BridgeBinding(
     agent_uuid=UUID("0190a000-0000-7000-8000-000000000003"),
     binding_id="c" * 32,
-    generation=1,
     provider="antigravity",
     native_session_id="cascade-example",
 )
@@ -38,14 +36,12 @@ _BINDING = BridgeBinding(
 class _EventSinkHost:
     def __init__(self) -> None:
         self.events: list[BridgeEvents] = []
-        self.watermark = 0
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         assert request.url.path == BRIDGE_EVENTS
         query = BridgeEvents.model_validate_json(request.content)
         self.events.append(query)
-        self.watermark = query.events[-1].seq
-        return httpx.Response(200, json={"watermark": self.watermark})
+        return httpx.Response(204)
 
 
 def _write_transcript(root: Path, cascade_id: str, rows: list[dict[str, object]]) -> Path:
@@ -306,10 +302,9 @@ async def _assert_sender_emits_five_items(
         bridge = BridgeClient(
             BridgeHost("https://host.example/bridge/v1", lambda: "tok", host_http), _BINDING
         )
-        state = open_state(tmp_path / "state.db", _BINDING, darwin=False)
         sender = AttachedSender(
             bridge,
-            state,
+            tmp_path / "uploads",
             AntigravityRecord(tmp_path / "record.jsonl", session_id=_BINDING.native_session_id),
             noop_send,
             noop_observe,
@@ -317,12 +312,7 @@ async def _assert_sender_emits_five_items(
             clock=lambda: now_ts,
         )
         await sender.publish_projection(status)
-    [emitted] = [
-        ev.payload
-        for batch in host.events
-        for ev in batch.events
-        if isinstance(ev.payload, BridgeStatus)
-    ]
+    [emitted] = [ev for batch in host.events for ev in batch.events if isinstance(ev, BridgeStatus)]
     assert (emitted.status, emitted.working) == ("idle", False)
     items = {
         item.item_id: (item.working, item.has_live_schedule, item.active_descendants_count)

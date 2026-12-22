@@ -236,8 +236,8 @@ def _admissions(home: Path, claimed: BridgeClaimResult) -> list[str]:
         rows = object_of(
             conn.execute(
                 "SELECT native_key FROM host_client_inbox_ack "
-                "WHERE binding_id = ? AND generation = ? ORDER BY inbox_id",
-                (claimed.binding_id, claimed.generation),
+                "WHERE binding_id = ? ORDER BY inbox_id",
+                (claimed.binding_id,),
             ).fetchall
         )
     return [key for (key,) in TypeAdapter(list[tuple[str]]).validate_python(rows)]

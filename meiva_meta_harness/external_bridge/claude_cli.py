@@ -11,21 +11,19 @@ from .core.bridge_client import BridgeClient
 from .core.claude.runner import ClaudeResumeOptions, resolve_claude_binary
 from .core.claude.sender import ClaudeSender
 from .core.claude.sessions import claude_home_dir, validate_session_id
-from .core.state import open_state
 
 
 @dataclass(frozen=True, slots=True)
 class ClaudeEndpoint:
     home_dir: Path
     environ: Mapping[str, str]
-    darwin: bool
     clock: Callable[[], float]
 
 
 async def run_claude(bridge: BridgeClient, endpoint: ClaudeEndpoint, state_dir: Path) -> None:
     binding = bridge.binding
     session_id = validate_session_id(binding.native_session_id)
-    path = state_dir / f"claude-{binding.binding_id}.{binding.generation}.db"
+    lock = state_dir / f"claude-{binding.binding_id}.lock"
 
     def resume_options() -> ClaudeResumeOptions:
         return ClaudeResumeOptions(
@@ -34,10 +32,10 @@ async def run_claude(bridge: BridgeClient, endpoint: ClaudeEndpoint, state_dir: 
             environ=endpoint.environ,
         )
 
-    with sender_lock(path.with_suffix(".lock")):
+    with sender_lock(lock):
         await ClaudeSender(
             bridge,
-            open_state(path, binding, darwin=endpoint.darwin),
+            state_dir / "uploads",
             claude_home_dir(endpoint.home_dir, endpoint.environ),
             session_id,
             resume_options,

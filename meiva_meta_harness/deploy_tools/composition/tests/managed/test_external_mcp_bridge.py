@@ -785,8 +785,8 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         False,
         lambda: f"fixture-router-secret-{next(sequence):032d}",
         bridge.writes.node.commit_gate,
+        lambda: _LOCAL_TOKEN,
     )
-    identity.accept_token(_LOCAL_TOKEN)
     b2, router = build_external_mcp_router(
         state_dir=sub_tmp / "host" / "state",
         local_node="mini",

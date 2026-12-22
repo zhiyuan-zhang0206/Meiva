@@ -2,7 +2,6 @@
 
 import base64
 import json
-from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
 
@@ -10,13 +9,12 @@ import pytest
 from PIL import Image
 
 from base.api_contracts.external_bridge.wire import (
+    BridgePayload,
     BridgeProjection,
-    BridgeProjectionReset,
     BridgeUsage,
 )
 from base.lm.harness.claude.delivery import key_uuid
 from meiva_meta_harness.external_bridge.core.claude.record import ClaudeRecord
-from meiva_meta_harness.external_bridge.core.state import Checkpoint
 
 _SESSION_ID = "00000000-0000-4000-b000-00000000f020"
 
@@ -41,7 +39,7 @@ def _append_jsonl(path: Path, rows: list[dict[str, object]]) -> None:
 def _assert_user_item(user_item: object) -> None:
     assert isinstance(user_item, BridgeProjection)
     item = user_item.item
-    assert item.source == "bridge"
+    assert item.source == "native"
     assert item.images is not None and item.images[0].startswith("data:image/png;base64,")
     assert item.image_dimensions is not None
     dims = item.image_dimensions[0]
@@ -81,6 +79,14 @@ def _assert_deduped_usage(payloads: list[object]) -> None:
         first.cache_write_1h,
         first.reasoning_tokens,
     ) == (1320, 150, 1000, 100, 200, 90)
+
+
+def _inputs(payloads: list[BridgePayload]) -> list[tuple[str | None, str]]:
+    return [
+        (p.input_key, p.provider_turn_id)
+        for p in payloads
+        if isinstance(p, BridgeProjection) and p.item.kind == "user_message"
+    ]
 
 
 def test_claude_record_projects_timeline_timing_images_and_deduped_usage(tmp_path: Path) -> None:
@@ -222,20 +228,17 @@ def test_claude_record_projects_timeline_timing_images_and_deduped_usage(tmp_pat
     _write_jsonl(record_path, rows)
 
     reader = ClaudeRecord(record_path, session_id=_SESSION_ID)
-    point, payloads, openings = reader.read(
-        Checkpoint(0, "", "", 0, "", 0),
-        match_wire_id=lambda wid: bridge_key if wid == bridge_uuid else None,
-    )
+    payloads = reader.read()
     assert (reader.last_model, reader.last_effort) == ("claude-opus-5-5", "xhigh")
     assert reader.last_cwd == Path("/work/old-proj")
-    assert point.usage_offset == record_path.stat().st_size
-    assert reader.observed_keys((bridge_key, "other")) == frozenset({bridge_key})
-    assert [(o.native_key, o.turn_id) for o in openings] == [(bridge_key, "turn-1")]
+    assert reader.at_end
+    assert reader.has_input(bridge_key) and not reader.has_input("other")
+    assert _inputs(payloads) == [(bridge_uuid, "turn-1")]
     _assert_rich_projections(list(payloads))
     _assert_deduped_usage(list(payloads))
 
 
-def test_claude_record_holds_user_input_until_assistant_and_backfills_usage(
+def test_claude_record_holds_user_input_until_assistant_and_repeats_after_restart(
     tmp_path: Path,
 ) -> None:
     record_path = tmp_path / "projects" / "demo" / f"{_SESSION_ID}.jsonl"
@@ -254,13 +257,8 @@ def test_claude_record_holds_user_input_until_assistant_and_backfills_usage(
         ],
     )
     reader = ClaudeRecord(record_path, session_id=_SESSION_ID)
-    point, payloads, openings = reader.read(
-        Checkpoint(0, "", "", 0, "", 0),
-        match_wire_id=lambda wid: bridge_key if wid == bridge_uuid else None,
-    )
-    assert [p for p in payloads if isinstance(p, BridgeProjection)] == []
-    assert openings == []
-    assert reader.observed_keys((bridge_key,)) == frozenset({bridge_key})
+    assert [p for p in reader.read() if isinstance(p, BridgeProjection)] == []
+    assert reader.has_input(bridge_key)
 
     _append_jsonl(
         record_path,
@@ -280,27 +278,23 @@ def test_claude_record_holds_user_input_until_assistant_and_backfills_usage(
             }
         ],
     )
-    point, payloads, openings = reader.read(
-        point, match_wire_id=lambda wid: bridge_key if wid == bridge_uuid else None
-    )
+    payloads = reader.read()
     assert [(p.item.kind, p.item.source) for p in payloads if isinstance(p, BridgeProjection)] == [
-        ("user_message", "bridge"),
+        ("user_message", "native"),
         ("assistant_message", None),
     ]
-    assert [(o.native_key, o.turn_id) for o in openings] == [(bridge_key, "p1")]
+    assert _inputs(payloads) == [(bridge_uuid, "p1")]
 
-    # A checkpoint whose usage_offset lags behind its offset.
-    backfill_reader = ClaudeRecord(record_path, session_id=_SESSION_ID)
-    _, backfill_payloads, backfill_openings = backfill_reader.read(
-        replace(point, usage_offset=0),
-    )
-    assert backfill_openings == []
-    assert [p for p in backfill_payloads if isinstance(p, BridgeProjection)] == []
-    assert [u.call_id for u in backfill_payloads if isinstance(u, BridgeUsage)] == [
+    # A restarted Bridge reads the same record and produces the same events.
+    replayed = ClaudeRecord(record_path, session_id=_SESSION_ID).read()
+    assert [p for p in replayed if isinstance(p, BridgeProjection)] == [
+        p for p in payloads if isinstance(p, BridgeProjection)
+    ]
+    assert [u.call_id for u in replayed if isinstance(u, BridgeUsage)] == [
         f"claude:{_SESSION_ID}:msg_h1"
     ]
 
-    # Truncating the file emits BridgeProjectionReset and restarts cleanly.
+    # A rewritten file is read again from the start.
     _write_jsonl(
         record_path,
         [
@@ -319,9 +313,8 @@ def test_claude_record_holds_user_input_until_assistant_and_backfills_usage(
             }
         ],
     )
-    _, reset_payloads, _ = reader.read(point)
-    assert isinstance(reset_payloads[0], BridgeProjectionReset)
-    assert [u.call_id for u in reset_payloads if isinstance(u, BridgeUsage)] == [
+    rewritten = reader.read()
+    assert [u.call_id for u in rewritten if isinstance(u, BridgeUsage)] == [
         f"claude:{_SESSION_ID}:msg_reset"
     ]
 
@@ -347,7 +340,7 @@ def test_claude_record_rejects_unknown_reasoning_effort(tmp_path: Path) -> None:
     )
     reader = ClaudeRecord(record_path, session_id=_SESSION_ID)
     with pytest.raises(ValueError, match="Unknown Claude reasoning effort"):
-        _ = reader.read(Checkpoint(0, "", "", 0, "", 0))
+        _ = reader.read()
 
 
 def test_claude_liveness_tracks_bg_commands_recursive_subagents_and_completion(
@@ -423,7 +416,7 @@ def test_claude_liveness_tracks_bg_commands_recursive_subagents_and_completion(
         _ = (subagents_dir / name).write_text(json.dumps(data), encoding="utf-8")
 
     reader = ClaudeRecord(record_path, session_id=_SESSION_ID)
-    point, _, _ = reader.read(Checkpoint(0, "", "", 0, "", 0))
+    _ = reader.read()
     assert reader.background_items(session_active=False) == ()
 
     active = reader.background_items(session_active=True)
@@ -453,7 +446,7 @@ def test_claude_liveness_tracks_bg_commands_recursive_subagents_and_completion(
             }
         ],
     )
-    point, _, _ = reader.read(point)
+    _ = reader.read()
     remaining = reader.background_items(session_active=True)
     assert [item.item_id for item in remaining] == ["root1"]
 
@@ -476,5 +469,5 @@ def test_claude_liveness_tracks_bg_commands_recursive_subagents_and_completion(
             }
         ],
     )
-    _, _, _ = reader.read(point)
+    _ = reader.read()
     assert reader.background_items(session_active=True) == ()

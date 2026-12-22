@@ -79,7 +79,7 @@ class InputHoldBuffer:
         return self._drain(ready) if ready else []
 
     def _consume_user_input(
-        self, row: FileRow, row_drafts: Sequence[TimelineDraft], *, emit: bool
+        self, row: FileRow, row_drafts: Sequence[TimelineDraft]
     ) -> list[ReadyDraft]:
         step_index = _valid_step_index(row.row.get("step_index"))
         desktop_key = desktop_input_id(row)
@@ -87,13 +87,11 @@ class InputHoldBuffer:
         for draft in row_drafts:
             if draft.kind is DraftKind.USER_MESSAGE:
                 self._held.append(_HeldUserInput(step_index, draft, row, desktop_key))
-            elif emit:
+            else:
                 non_user.append(ReadyDraft(draft=draft, source_row=row))
         return non_user
 
-    def consume_block(
-        self, block: Block, projection: Projection, *, emit: bool
-    ) -> list[ReadyDraft]:
+    def consume_block(self, block: Block, projection: Projection) -> list[ReadyDraft]:
         drafts_by_row: dict[int, list[TimelineDraft]] = defaultdict(list)
         row_offsets = {row.offset for row in block.rows}
         for draft in projection.drafts:
@@ -102,23 +100,18 @@ class InputHoldBuffer:
         for row in block.rows:
             row_drafts = drafts_by_row.get(row.offset, ())
             if row.row.get("type") == "USER_INPUT" and row.row.get("status") == "DONE":
-                out.extend(self._consume_user_input(row, row_drafts, emit=emit))
+                out.extend(self._consume_user_input(row, row_drafts))
                 continue
             if _is_input_release_row(row):
-                if emit:
-                    out.extend(self._drain())
-                else:
-                    self._held.clear()
-            if emit:
-                sender = system_message_subagent(row)
-                out.extend(
-                    ReadyDraft(draft=draft, subagent_sender=sender, source_row=row)
-                    for draft in row_drafts
-                )
-        if emit:
+                out.extend(self._drain())
+            sender = system_message_subagent(row)
             out.extend(
-                ReadyDraft(draft=draft)
-                for draft in projection.drafts
-                if draft.order.seq not in row_offsets
+                ReadyDraft(draft=draft, subagent_sender=sender, source_row=row)
+                for draft in row_drafts
             )
+        out.extend(
+            ReadyDraft(draft=draft)
+            for draft in projection.drafts
+            if draft.order.seq not in row_offsets
+        )
         return out

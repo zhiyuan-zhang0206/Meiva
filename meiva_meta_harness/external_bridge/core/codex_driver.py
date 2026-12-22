@@ -1,7 +1,7 @@
-"""Apply Codex history tail, live frames, usage, model settings, and liveness to the outbox."""
+"""Read Codex history, live frames, usage, model settings and liveness for the Host."""
 
-from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from base.api_contracts.external_bridge.wire import (
@@ -11,7 +11,6 @@ from base.api_contracts.external_bridge.wire import (
 )
 from base.api_contracts.harness.values import AttachedRunStatus
 from base.lm.harness.codex.desktop import (
-    DesktopPage,
     DesktopSession,
     DesktopTurn,
     ThreadStatus,
@@ -22,9 +21,9 @@ from base.lm.harness.codex.frames import as_object, as_text
 from base.lm.harness.codex.subagents import SubagentThreads
 from base.lm.harness.session import describe
 
-from .codex_projection import project_frame, project_token_usage, project_turn
+from .codex_projection import project_frame, project_turn
+from .codex_reading import CodexReading
 from .codex_rollout_usage import CodexRolloutUsage
-from .codex_state import CodexEdit, CodexState
 
 _COUNTED_COMMAND_SOURCES = frozenset({"agent", "unifiedExecStartup"})
 _COMMAND_LABEL_LIMIT = 100
@@ -34,7 +33,7 @@ _FINISHED_SUBAGENT_ACTIVITY = frozenset({"completed", "interrupted"})
 @dataclass(slots=True)
 class CodexDriver:
     session: DesktopSession
-    state: CodexState
+    reading: CodexReading
     clock: Callable[[], float] | None = None
     serves_cli: bool = False
     status: AttachedRunStatus = "unavailable"
@@ -80,32 +79,18 @@ class CodexDriver:
             self._rollout_usage = CodexRolloutUsage(path, self.session.thread_id, clock=self.clock)
         return self._rollout_usage
 
-    def _has_readable_rollout(self) -> bool:
-        reader = self._ensure_rollout_reader()
-        return reader is not None and reader.path.is_file()
-
     def sync_rollout_usage(self) -> None:
         reader = self._ensure_rollout_reader()
         if reader is None:
             return
-        point = self.state.checkpoint()
-        skip_turns = self.state.live_usage_turns()
-        result = reader.read_new(
-            point.usage_offset,
-            default_model=self.model,
-            skip_turns=skip_turns,
-        )
+        result = reader.read_new(self.reading.usage_offset, default_model=self.model)
         if result is None:
             return
-        next_offset, usages = result
+        self.reading.usage_offset, usages = result
         if self.model is None and reader.last_model is not None:
             self.model = reader.last_model
             self.reasoning_effort = reader.last_effort
-        if next_offset == point.usage_offset and not usages:
-            return
-        with self.state.edit() as edit:
-            edit.point = replace(edit.point, usage_offset=next_offset)
-            edit.payloads.extend(usages)
+        self.reading.unsent.extend(usages)
 
     def _background_items(self) -> tuple[BridgeBackgroundItem, ...]:
         if self.status == "unavailable":
@@ -219,22 +204,22 @@ class CodexDriver:
         working: bool | None = None if self.status == "unavailable" else self.status == "running"
         model_pair = (self.model, self.reasoning_effort)
         model_changed = model_pair not in (self._last_model, (None, None))
-        with self.state.edit() as edit:
-            if self.status == edit.point.status == "unavailable":
-                return
-            if self.status != edit.point.status or items != self._last_background or model_changed:
-                edit.payloads.append(
-                    BridgeStatus(
-                        status=self.status,
-                        working=working,
-                        background_items=list(items),
-                        model=self.model,
-                        reasoning_effort=self.reasoning_effort,
-                    )
+        reading = self.reading
+        if self.status == reading.status == "unavailable":
+            return
+        if self.status != reading.status or items != self._last_background or model_changed:
+            reading.unsent.append(
+                BridgeStatus(
+                    status=self.status,
+                    working=working,
+                    background_items=list(items),
+                    model=self.model,
+                    reasoning_effort=self.reasoning_effort,
                 )
-                edit.point = replace(edit.point, status=self.status)
-                self._last_background = items
-                self._last_model = model_pair
+            )
+            reading.status = self.status
+            self._last_background = items
+            self._last_model = model_pair
 
     async def attach(self) -> None:
         await self._catch_up(await self.session.attach())
@@ -252,36 +237,49 @@ class CodexDriver:
         self.drain()
 
     async def read_tail(self) -> None:
-        point = self.state.checkpoint()
-        thread = self.session.thread_id
-        if point.file_id not in ("", thread):
-            raise ValueError("Bridge state belongs to a different Codex thread")
         head = await self.session.history(direction="desc", cursor=None, limit=1)
         anchor = head.backwards_cursor
         if head.data and not anchor:
             raise ValueError("Codex history is missing its newest turn cursor")
-        if point.file_id and point.anchor != (anchor or ""):
-            await self._read_forward(point.anchor or None)
+        seen = self.reading.anchor
+        if seen is None and self.reading.host_turn is not None:
+            await self._read_since(self.reading.host_turn)
+        elif seen is not None and seen != (anchor or ""):
+            await self._read_forward(seen or None)
         else:
-            self._apply_page(head)
-        with self.state.edit() as edit:
-            edit.point = replace(edit.point, file_id=thread, anchor=anchor or "")
+            self._apply_turns(head.data)
+        self.reading.anchor = anchor or ""
+
+    async def _read_since(self, known: str) -> None:
+        """Read the turns from `known`, the newest one the Host holds, to the newest one."""
+        turns: list[DesktopTurn] = []
+        cursor: str | None = None
+        while True:
+            page = await self.session.history(direction="desc", cursor=cursor, limit=25)
+            turns.extend(page.data)
+            if any(turn.id == known for turn in page.data) or page.next_cursor is None:
+                break
+            if page.next_cursor == cursor or not page.data:
+                raise ValueError("Codex history cursor did not advance")
+            cursor = page.next_cursor
+        ids = [turn.id for turn in turns]
+        newest = turns[: ids.index(known) + 1] if known in ids else turns
+        self._apply_turns(newest[::-1])
 
     async def _read_forward(self, cursor: str | None) -> None:
         while True:
             page = await self.session.history(direction="asc", cursor=cursor, limit=25)
-            self._apply_page(page)
+            self._apply_turns(page.data)
             if page.next_cursor is None:
                 return
             if page.next_cursor == cursor or not page.data:
                 raise ValueError("Codex history cursor did not advance")
             cursor = page.next_cursor
 
-    def _apply_page(self, page: DesktopPage) -> None:
-        with self.state.edit() as edit:
-            for turn in page.data:
-                project_turn(edit, turn, thread_id=self.session.thread_id)
-                self._observe_turn(turn)
+    def _apply_turns(self, turns: Sequence[DesktopTurn]) -> None:
+        for turn in turns:
+            project_turn(self.reading, turn, thread_id=self.session.thread_id)
+            self._observe_turn(turn)
 
     def _observe_turn(self, turn: DesktopTurn) -> None:
         if turn.status == "inProgress":
@@ -296,25 +294,17 @@ class CodexDriver:
                 method, params, session_id=self.session.thread_id, now=now
             )
 
-    def _apply_parent_frame(self, edit: CodexEdit, method: str, params: dict[str, object]) -> None:
+    def _apply_parent_frame(self, method: str, params: dict[str, object]) -> None:
         if method == "turn/started":
             turn_id = DesktopTurn.model_validate(as_object(params.get("turn"))).id
-            if edit.turn(turn_id).completed:
+            if self.reading.turn(turn_id).completed:
                 return
         if method in {"thread/settings/updated", "model/rerouted"}:
             self._observe_settings(method, params)
             return
-        if method == "thread/tokenUsage/updated":
-            if not self._has_readable_rollout():
-                project_token_usage(
-                    edit,
-                    params,
-                    thread_id=self.session.thread_id,
-                    model=self.model,
-                    clock=self.clock,
-                )
-            return
-        project_frame(edit, (method, params), thread_id=self.session.thread_id, clock=self.clock)
+        project_frame(
+            self.reading, (method, params), thread_id=self.session.thread_id, clock=self.clock
+        )
         if method in {"item/started", "item/completed"}:
             item = as_object(params.get("item"))
             turn_id = params.get("turnId")
@@ -341,12 +331,8 @@ class CodexDriver:
     def drain(self) -> None:
         self._sync_session_metadata()
         self._drain_children()
-        frames = self.session.drain()
-        if not frames:
-            return
-        with self.state.edit() as edit:
-            for method, params in frames:
-                self._apply_parent_frame(edit, method, params)
+        for method, params in self.session.drain():
+            self._apply_parent_frame(method, params)
 
     def set_status(self, *, busy: bool) -> None:
         self.status = "running" if busy else "idle"

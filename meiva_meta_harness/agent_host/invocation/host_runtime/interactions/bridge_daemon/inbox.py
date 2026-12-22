@@ -32,7 +32,7 @@ from meiva_meta_harness.domain.upload_delivery.host_attachments import (
     read_attachment_with_digest,
 )
 
-from .events import read_projected_status
+from .events import last_recorded_turn, read_projected_status
 
 
 def inbox_watermark(conn: Connection) -> int:
@@ -48,7 +48,7 @@ def _read_maximum(conn: Connection, query: str, args: tuple[str, ...] = ()) -> i
 
 
 def _upper_bound(conn: Connection, body: BridgePull) -> int:
-    if read_projected_status(conn, body.binding_id, body.generation) == "idle":
+    if read_projected_status(conn, body.binding_id) == "idle":
         return MAX_SEQ
     return _read_maximum(
         conn,
@@ -88,44 +88,16 @@ def _render_input(fact: HostInboundFact, lookup: SenderLookup | None) -> str:
     )
 
 
-def _read_offer(conn: Connection, key: tuple[str, int, int]) -> str | None:
-    row = object_of(
-        conn.execute(
-            "SELECT content FROM host_bridge_inbox_offer "
-            "WHERE binding_id = ? AND generation = ? AND inbox_id = ?",
-            key,
-        ).fetchone
-    )
-    match row:
-        case None:
-            return None
-        case (str() as content,):
-            return content
-        case _:
-            raise ValueError("Malformed Bridge inbox offer")
-
-
 def _offer(
     conn: Connection, body: BridgePull, inbox_id: int, lookup: SenderLookup | None
 ) -> BridgeInboxItem:
     fact = read_inbound_fact(conn, body.agent_uuid, inbox_id)
     if fact is None:
         raise ValueError("Bridge inbox item is missing")
-    key = (body.binding_id, body.generation, inbox_id)
-    content = _read_offer(conn, key)
-    if content is None:
-        content = _render_input(fact, lookup)
-        _ = conn.execute(
-            """
-            INSERT INTO host_bridge_inbox_offer (binding_id, generation, inbox_id, content)
-            VALUES (?, ?, ?, ?)
-            """,
-            (*key, content),
-        )
     return BridgeInboxItem(
         inbox_id=inbox_id,
         operation_id=fact.receipt.inbox_operation_id,
-        content=content,
+        content=_render_input(fact, lookup),
         delivery_mode=fact.delivery,
         attachments=tuple(inbound_attachments(fact.payload_json)),
     )
@@ -180,7 +152,9 @@ def read_inbox_page(conn: Connection, body: BridgePull, lookup: SenderLookup | N
     ids = _pending_ids(conn, body)
     items = [_offer(conn, body, inbox_id, lookup) for inbox_id in ids[: body.limit]]
     return BridgePage(
-        items=items, next_cursor=items[-1].inbox_id if len(ids) > body.limit else None
+        items=items,
+        next_cursor=items[-1].inbox_id if len(ids) > body.limit else None,
+        last_turn_id=last_recorded_turn(conn, body.binding_id),
     )
 
 
@@ -188,7 +162,7 @@ def _existing_ack(conn: Connection, inbox_id: int) -> object:
     return object_of(
         conn.execute(
             """
-            SELECT binding_id, generation, operation_id, provider, native_key
+            SELECT binding_id, operation_id, provider, native_key
             FROM host_client_inbox_ack
             WHERE inbox_id = ?
             """,
@@ -199,17 +173,14 @@ def _existing_ack(conn: Connection, inbox_id: int) -> object:
 
 def acknowledge(conn: Connection, body: BridgeAck) -> BridgeAckResult:
     fact = read_inbound_fact(conn, body.agent_uuid, body.inbox_id)
-    offered = _read_offer(conn, (body.binding_id, body.generation, body.inbox_id))
     if (
         fact is None
         or fact.receipt.inbox_operation_id != body.operation_id
-        or offered is None
         or body.receipt.provider != body.provider
     ):
-        raise BridgeRequestError(409, "ack_conflict", "Bridge ACK does not match the inbox offer")
+        raise BridgeRequestError(409, "ack_conflict", "Bridge ACK does not match the inbox item")
     expected = (
         body.binding_id,
-        body.generation,
         body.operation_id,
         body.receipt.provider,
         body.receipt.native_key,
@@ -217,7 +188,7 @@ def acknowledge(conn: Connection, body: BridgeAck) -> BridgeAckResult:
     prior = _existing_ack(conn, body.inbox_id)
     if prior is not None:
         # A row without a binding is the session's own `ack_inbox`: it already has the message.
-        if prior not in (expected, (None, None, None, None, None)):
+        if prior not in (expected, (None, None, None, None)):
             raise BridgeRequestError(
                 409, "ack_conflict", "Bridge ACK differs from the stored receipt"
             )
@@ -226,8 +197,8 @@ def acknowledge(conn: Connection, body: BridgeAck) -> BridgeAckResult:
         _ = conn.execute(
             """
             INSERT INTO host_client_inbox_ack
-                (inbox_id, binding_id, generation, operation_id, provider, native_key)
-            VALUES (?, ?, ?, ?, ?, ?)
+                (inbox_id, binding_id, operation_id, provider, native_key)
+            VALUES (?, ?, ?, ?, ?)
             """,
             (body.inbox_id, *expected),
         )

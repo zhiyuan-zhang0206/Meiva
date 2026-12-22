@@ -46,21 +46,6 @@ def format_staged_attachment_notice(entries: Sequence[tuple[str, str, str]]) -> 
     return f"{BRIDGE_ATTACHMENT_NOTICE_HEADER}\n" + "\n".join(lines)
 
 
-def strip_staged_attachment_notice(text: str) -> tuple[str, bool]:
-    """Strip a trailing Bridge-appended attachment notice and report whether one was found."""
-    stripped = text.strip()
-    if stripped == BRIDGE_ATTACHMENT_NOTICE_HEADER or stripped.startswith(
-        f"{BRIDGE_ATTACHMENT_NOTICE_HEADER}\n"
-    ):
-        return "", True
-    for separator in ("\n\n", "\n"):
-        marker = f"{separator}{BRIDGE_ATTACHMENT_NOTICE_HEADER}\n"
-        idx = text.rfind(marker)
-        if idx != -1:
-            return text[:idx].strip(), True
-    return stripped, False
-
-
 def _unset(value: object) -> bool:
     return value is None
 
@@ -83,7 +68,6 @@ class AdmissionReceipt(BridgeWire):
 class BridgeBinding(BridgeWire):
     agent_uuid: UUID7
     binding_id: BindingId
-    generation: PositiveSeq
     provider: Provider
     native_session_id: NativeKey
 
@@ -124,6 +108,8 @@ class BridgeAttachmentWindow(AttachmentInfo):
 class BridgePage(BridgeWire):
     items: Annotated[list[BridgeInboxItem], Field(max_length=MAX_BRIDGE_BATCH)]
     next_cursor: PositiveSeq | None
+    # The newest provider turn whose items the Host holds, where a restarted Bridge reads on.
+    last_turn_id: NativeKey | None = None
 
 
 class BridgeAck(BridgeBinding):
@@ -145,12 +131,9 @@ class BridgeProjection(BridgeWire):
     kind: Literal["projection"] = "projection"
     provider_turn_id: NativeKey
     provider_item_id: NativeKey
-    position: PositiveSeq
     item: TimelineItem
-
-
-class BridgeProjectionReset(BridgeWire):
-    kind: Literal["projection_reset"] = "projection_reset"
+    # The id that the CLI's record carries for a user message: what the Host matches an Inbox row by.
+    input_key: NativeKey | None = Field(default=None, exclude_if=_unset)
 
 
 type BackgroundItemKind = Literal["command", "agent", "turn", "cron", "wakeup", "schedule"]
@@ -218,30 +201,18 @@ class BridgeUsage(BridgeWire):
 
 
 type BridgePayload = Annotated[
-    BridgeArp | BridgeProjection | BridgeProjectionReset | BridgeStatus | BridgeUsage,
+    BridgeArp | BridgeProjection | BridgeStatus | BridgeUsage,
     Field(discriminator="kind"),
 ]
 
 
-class BridgeEvent(BridgeWire):
-    binding_id: BindingId
-    generation: PositiveSeq
-    event_id: NativeKey
-    seq: PositiveSeq
-    payload: BridgePayload
-
-
 class BridgeEvents(BridgeBinding):
-    events: Annotated[list[BridgeEvent], Field(min_length=1, max_length=MAX_BRIDGE_BATCH)]
+    """What the Bridge read. Applying a payload twice leaves the Host as applying it once."""
 
-
-class BridgeWatermark(BridgeWire):
-    watermark: Watermark
+    events: Annotated[list[BridgePayload], Field(min_length=1, max_length=MAX_BRIDGE_BATCH)]
 
 
 class BridgeHint(BridgeWire):
     event_type: Literal["inbox_hint"] = INBOX_HINT
     binding_id: BindingId
-    generation: PositiveSeq
     inbox_watermark: Watermark
-    event_watermark: Watermark

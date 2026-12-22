@@ -11,7 +11,7 @@ from threading import Lock
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.external_bridge.wire import BridgeBinding, BridgeEvent, BridgeStatus
+from base.api_contracts.external_bridge.wire import BridgeBinding, BridgeStatus
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
     record_local,
@@ -24,7 +24,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.se
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import ensure_host_db
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import AgentNumbers
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
-    append_events,
+    apply_events,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
@@ -94,7 +94,6 @@ async def test_sdk_status_reads_current_bridge_projection(tmp_path: Path) -> Non
     binding = BridgeBinding(
         agent_uuid=AGENT,
         binding_id="a" * 32,
-        generation=1,
         provider="antigravity",
         native_session_id="fixture-cascade",
     )
@@ -135,16 +134,4 @@ async def test_sdk_status_reads_current_bridge_projection(tmp_path: Path) -> Non
 
 def _project_running_status(writes: HostLocalWrites, binding: BridgeBinding) -> None:
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        append_events(
-            conn,
-            binding,
-            [
-                BridgeEvent(
-                    binding_id=binding.binding_id,
-                    generation=binding.generation,
-                    event_id="running",
-                    seq=1,
-                    payload=BridgeStatus(status="running"),
-                )
-            ],
-        )
+        _ = apply_events(conn, binding, [BridgeStatus(status="running")])

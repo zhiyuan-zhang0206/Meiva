@@ -1,5 +1,6 @@
 """An attached session's turns land in the same turn record as managed turns."""
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
@@ -9,7 +10,6 @@ from base.api_contracts.external_bridge.wire import (
     BridgeArp,
     BridgeBackgroundItem,
     BridgeBinding,
-    BridgeEvent,
     BridgePayload,
     BridgeProjection,
     BridgeStatus,
@@ -23,7 +23,7 @@ from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixtu
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
-    append_events,
+    apply_events,
     read_bridge_background,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import read_open_turn
@@ -50,30 +50,19 @@ class _Session:
             {
                 "agent_uuid": AGENT,
                 "binding_id": "a" * 32,
-                "generation": 1,
                 "provider": provider,
                 "native_session_id": "session-1",
             }
         )
-        self.sent: list[BridgeEvent] = []
+        self.sent: list[BridgePayload] = []
 
     def push(self, *payloads: BridgePayload) -> None:
-        batch = [
-            BridgeEvent(
-                binding_id=self.binding.binding_id,
-                generation=1,
-                event_id=f"ev-{seq}",
-                seq=seq,
-                payload=payload,
-            )
-            for seq, payload in enumerate(payloads, start=len(self.sent) + 1)
-        ]
-        self.sent += batch
-        self.resend(batch)
+        self.sent += payloads
+        self.resend(payloads)
 
-    def resend(self, batch: list[BridgeEvent]) -> None:
+    def resend(self, batch: Sequence[BridgePayload]) -> None:
         with self.writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-            _ = append_events(conn, self.binding, batch)
+            _ = apply_events(conn, self.binding, batch)
 
     def turns(self) -> list[object]:
         with self.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
@@ -100,12 +89,11 @@ def _at(second: int) -> str:
     return f"2026-12-21T10:00:{second:02d}+00:00"
 
 
-def _item(turn: str, second: int, position: int | None = None) -> BridgeProjection:
+def _item(turn: str, second: int) -> BridgeProjection:
     item_id = f"{turn}-{second}"
     return BridgeProjection(
         provider_turn_id=turn,
         provider_item_id=item_id,
-        position=position or second + 1,
         item=TimelineItem(
             item_id=item_id, kind="assistant_message", payload=item_id, created_at=_at(second)
         ),
@@ -153,8 +141,6 @@ def test_codex_turn_events_record_one_turn_across_a_resend(tmp_path: Path) -> No
     assert session.open_turn_id() is None
 
     session.resend(session.sent)
-    # After an outbox rebase the same facts return under new sequence numbers.
-    session.push(_started("t1"), _item("t1", 1), _item("t1", 5), _completed("t1"))
     assert session.turns() == recorded
     assert session.open_turn_id() is None
 
@@ -200,7 +186,7 @@ def test_reported_background_work_is_stored_with_the_status(tmp_path: Path) -> N
 
     def stored() -> list[str]:
         with session.writes.read_agent(AGENT) as conn:
-            return [item.description for item in read_bridge_background(conn, "a" * 32, 1)]
+            return [item.description for item in read_bridge_background(conn, "a" * 32)]
 
     session.push(BridgeStatus(status="idle", background_items=[work]))
     assert stored() == ["dev server"]

@@ -64,6 +64,7 @@ from meiva_meta_harness.agent_host.lifecycle.local_token import ensure_local_mcp
 from meiva_meta_harness.browser_http.bridge.protocol import bridge_hint_key
 from meiva_meta_harness.browser_http.external_mcp import EventHub
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal, host_admits
+from meiva_meta_harness.host.host_bootstrap import local_mcp_token_file
 
 _log = logging.getLogger(__name__)
 _SQLITE_TIMEOUT_S = 5.0
@@ -114,9 +115,10 @@ class PreparedHost:
     make_settings: Callable[[AgentConfig], HostHarnessConfig]
 
 
-def _admit_local_token(identity: BridgeIdentityStore, home: Path) -> None:
-    path = ensure_local_mcp_token(home, identity.mint_secret)
-    identity.accept_token(read_local_token(path, home=home))
+def _require_local_token(identity: BridgeIdentityStore, home: Path) -> None:
+    """Write this machine's token on the first start, and fail now if it cannot be read."""
+    _ = ensure_local_mcp_token(home, identity.mint_secret)
+    _ = identity.local_token()
 
 
 async def prepare_host(
@@ -206,8 +208,9 @@ async def prepare_host(
         process.darwin,
         mint_secret,
         writes.node.commit_gate,
+        partial(read_local_token, local_mcp_token_file(home), home=home),
     )
-    await asyncio.to_thread(_admit_local_token, identity, home)
+    await asyncio.to_thread(_require_local_token, identity, home)
     clients = PreparedClients(
         identity, signals, AttachedRunStatusReader(writes, identity.active_binding)
     )

@@ -4,34 +4,19 @@ import base64
 import json
 from io import BytesIO
 from pathlib import Path
-from uuid import UUID
 
 from PIL import Image
 
 from base.api_contracts.external_bridge.wire import (
-    BridgeArp,
-    BridgeBinding,
     BridgeProjection,
-    BridgeUsage,
 )
-from base.api_contracts.harness.arp.events import InputInContext
 from base.lm.harness.codex.desktop import DesktopTurn
-from base.lm.harness.codex.frames import JsonObject
 from base.lm.harness.session.transcript.projection import COMPACTION_MARKER
 from meiva_meta_harness.external_bridge.core.codex_projection import (
     project_frame,
-    project_token_usage,
     project_turn,
 )
-from meiva_meta_harness.external_bridge.core.codex_state import open_codex_state
-
-_BINDING = BridgeBinding(
-    agent_uuid=UUID("0190a000-0000-7000-8000-000000000010"),
-    binding_id="d" * 32,
-    generation=1,
-    provider="codex",
-    native_session_id="thread-proj",
-)
+from meiva_meta_harness.external_bridge.core.codex_reading import CodexReading
 
 
 def _tiny_png_bytes() -> bytes:
@@ -40,69 +25,66 @@ def _tiny_png_bytes() -> bytes:
     return buf.getvalue()
 
 
-def test_reasoning_streams_and_finalizes_with_authoritative_timing(tmp_path: Path) -> None:
-    state = open_codex_state(tmp_path / "codex.db", _BINDING, darwin=False)
-    with state.edit() as edit:
-        project_frame(
-            edit,
-            (
-                "item/started",
-                {
-                    "turnId": "t1",
-                    "startedAtMs": 1_700_000_000_000,
-                    "item": {"type": "reasoning", "id": "rs-1", "summary": [], "content": []},
+def test_reasoning_streams_and_finalizes_with_authoritative_timing() -> None:
+    reading = CodexReading("thread-proj")
+    project_frame(
+        reading,
+        (
+            "item/started",
+            {
+                "turnId": "t1",
+                "startedAtMs": 1_700_000_000_000,
+                "item": {"type": "reasoning", "id": "rs-1", "summary": [], "content": []},
+            },
+        ),
+        thread_id="thread-proj",
+    )
+    project_frame(
+        reading,
+        (
+            "item/reasoning/summaryTextDelta",
+            {"turnId": "t1", "itemId": "rs-1", "delta": "Checking ", "summaryIndex": 0},
+        ),
+        thread_id="thread-proj",
+    )
+    project_frame(
+        reading,
+        (
+            "item/reasoning/textDelta",
+            {"turnId": "t1", "itemId": "rs-1", "delta": "facts", "contentIndex": 0},
+        ),
+        thread_id="thread-proj",
+    )
+    project_frame(
+        reading,
+        (
+            "item/completed",
+            {
+                "turnId": "t1",
+                "completedAtMs": 1_700_000_005_000,
+                "item": {
+                    "type": "reasoning",
+                    "id": "rs-1",
+                    "summary": ["Checked all facts."],
+                    "content": [],
                 },
-            ),
-            thread_id="thread-proj",
-        )
-        project_frame(
-            edit,
-            (
-                "item/reasoning/summaryTextDelta",
-                {"turnId": "t1", "itemId": "rs-1", "delta": "Checking ", "summaryIndex": 0},
-            ),
-            thread_id="thread-proj",
-        )
-        project_frame(
-            edit,
-            (
-                "item/reasoning/textDelta",
-                {"turnId": "t1", "itemId": "rs-1", "delta": "facts", "contentIndex": 0},
-            ),
-            thread_id="thread-proj",
-        )
-        project_frame(
-            edit,
-            (
-                "item/completed",
-                {
-                    "turnId": "t1",
-                    "completedAtMs": 1_700_000_005_000,
-                    "item": {
-                        "type": "reasoning",
-                        "id": "rs-1",
-                        "summary": ["Checked all facts."],
-                        "content": [],
-                    },
-                },
-            ),
-            thread_id="thread-proj",
-        )
-        # Empty encrypted reasoning from history with no prior item/started is skipped.
-        project_turn(
-            edit,
-            DesktopTurn.model_validate(
-                {
-                    "id": "t2",
-                    "status": "completed",
-                    "items": [
-                        {"type": "reasoning", "id": "rs-empty", "summary": [], "content": []}
-                    ],
-                }
-            ),
-            thread_id="thread-proj",
-        )
-        projections = [p for p in edit.payloads if isinstance(p, BridgeProjection)]
+            },
+        ),
+        thread_id="thread-proj",
+    )
+    # Empty encrypted reasoning from history with no prior item/started is skipped.
+    project_turn(
+        reading,
+        DesktopTurn.model_validate(
+            {
+                "id": "t2",
+                "status": "completed",
+                "items": [{"type": "reasoning", "id": "rs-empty", "summary": [], "content": []}],
+            }
+        ),
+        thread_id="thread-proj",
+    )
+    projections = [p for p in reading.unsent if isinstance(p, BridgeProjection)]
 
     assert [p.provider_item_id for p in projections] == ["rs-1", "rs-1", "rs-1", "rs-1"]
     assert projections[0].item.activity_pending is True
@@ -120,14 +102,6 @@ def test_reasoning_streams_and_finalizes_with_authoritative_timing(tmp_path: Pat
 
 def _projections(payloads: list[object]) -> list[BridgeProjection]:
     return [p for p in payloads if isinstance(p, BridgeProjection)]
-
-
-def _in_context_events(payloads: list[object]) -> list[InputInContext]:
-    return [
-        p.event
-        for p in payloads
-        if isinstance(p, BridgeArp) and isinstance(p.event, InputInContext)
-    ]
 
 
 def _sample_tools_turn(image_path: str) -> DesktopTurn:
@@ -234,50 +208,47 @@ def _assert_timing_and_compaction(by_id: dict[str, object]) -> None:
 
 
 def test_tools_compaction_and_timing_fallbacks(tmp_path: Path) -> None:
-    state = open_codex_state(tmp_path / "codex.db", _BINDING, darwin=False)
-    with state.edit() as edit:
-        project_frame(
-            edit,
-            (
-                "item/started",
-                {
-                    "turnId": "t1",
-                    "item": {
-                        "type": "commandExecution",
-                        "id": "cmd-1",
-                        "command": "echo hi",
-                        "cwd": "/repo",
-                        "status": "inProgress",
-                    },
+    reading = CodexReading("thread-proj")
+    project_frame(
+        reading,
+        (
+            "item/started",
+            {
+                "turnId": "t1",
+                "item": {
+                    "type": "commandExecution",
+                    "id": "cmd-1",
+                    "command": "echo hi",
+                    "cwd": "/repo",
+                    "status": "inProgress",
                 },
-            ),
-            thread_id="thread-proj",
-            clock=lambda: 1_700_000_010.0,
-        )
-        project_frame(
-            edit,
-            (
-                "item/completed",
-                {
-                    "turnId": "t1",
-                    "item": {
-                        "type": "commandExecution",
-                        "id": "cmd-1",
-                        "command": "echo hi",
-                        "cwd": "/repo",
-                        "status": "completed",
-                        "exitCode": 0,
-                        "aggregatedOutput": "hi\n",
-                        "completedAtMs": 1_700_000_009_000,
-                    },
+            },
+        ),
+        thread_id="thread-proj",
+        clock=lambda: 1_700_000_010.0,
+    )
+    project_frame(
+        reading,
+        (
+            "item/completed",
+            {
+                "turnId": "t1",
+                "item": {
+                    "type": "commandExecution",
+                    "id": "cmd-1",
+                    "command": "echo hi",
+                    "cwd": "/repo",
+                    "status": "completed",
+                    "exitCode": 0,
+                    "aggregatedOutput": "hi\n",
+                    "completedAtMs": 1_700_000_009_000,
                 },
-            ),
-            thread_id="thread-proj",
-        )
-        project_turn(edit, _sample_tools_turn(str(tmp_path / "a.png")), thread_id="thread-proj")
-        by_proj: dict[str, object] = {
-            p.provider_item_id: p for p in _projections(list(edit.payloads))
-        }
+            },
+        ),
+        thread_id="thread-proj",
+    )
+    project_turn(reading, _sample_tools_turn(str(tmp_path / "a.png")), thread_id="thread-proj")
+    by_proj: dict[str, object] = {p.provider_item_id: p for p in _projections(list(reading.unsent))}
 
     _assert_command_and_history_tools(by_proj)
     _assert_timing_and_compaction(by_proj)
@@ -289,119 +260,53 @@ def test_user_message_holds_until_completed_and_projects_images(tmp_path: Path) 
     local_img = tmp_path / "shot.png"
     _ = local_img.write_bytes(png)
 
-    state = open_codex_state(tmp_path / "codex.db", _BINDING, darwin=False)
-    native = state.record("op-1", "key-1", None)
-    with state.edit() as edit:
-        edit.receive(native, "t1")
-        edit.payloads.clear()
-        project_frame(
-            edit,
-            (
-                "item/started",
-                {
-                    "turnId": "t1",
-                    "item": {
-                        "type": "userMessage",
-                        "id": "u1",
-                        "clientId": "key-1",
-                        "content": [{"type": "text", "text": "Look"}],
-                    },
+    reading = CodexReading("thread-proj")
+    project_frame(
+        reading,
+        (
+            "item/started",
+            {
+                "turnId": "t1",
+                "item": {
+                    "type": "userMessage",
+                    "id": "u1",
+                    "clientId": "key-1",
+                    "content": [{"type": "text", "text": "Look"}],
                 },
-            ),
-            thread_id="thread-proj",
-        )
-        assert not _projections(list(edit.payloads))
-        assert not _in_context_events(list(edit.payloads))
-        project_frame(
-            edit,
-            (
-                "item/completed",
-                {
-                    "turnId": "t1",
-                    "completedAtMs": 1_700_000_002_000,
-                    "item": {
-                        "type": "userMessage",
-                        "id": "u1",
-                        "clientId": "key-1",
-                        "content": [
-                            {"type": "image", "image_url": data_uri},
-                            {"type": "localImage", "path": str(local_img)},
-                        ],
-                    },
+            },
+        ),
+        thread_id="thread-proj",
+    )
+    assert not _projections(list(reading.unsent))
+    assert reading.inputs == set()
+    project_frame(
+        reading,
+        (
+            "item/completed",
+            {
+                "turnId": "t1",
+                "completedAtMs": 1_700_000_002_000,
+                "item": {
+                    "type": "userMessage",
+                    "id": "u1",
+                    "clientId": "key-1",
+                    "content": [
+                        {"type": "image", "image_url": data_uri},
+                        {"type": "localImage", "path": str(local_img)},
+                    ],
                 },
-            ),
-            thread_id="thread-proj",
-        )
-        projections = _projections(list(edit.payloads))
-        in_ctx = _in_context_events(list(edit.payloads))
+            },
+        ),
+        thread_id="thread-proj",
+    )
+    projections = _projections(list(reading.unsent))
 
-    assert len(in_ctx) == 1 and in_ctx[0].key == "op-1"
-    assert len(projections) == 1
+    assert reading.inputs == {"key-1"}
+    assert [p.input_key for p in projections] == ["key-1"]
     item = projections[0].item
     assert item.kind == "user_message"
-    assert item.source == "bridge"
+    assert item.source == "native"
     assert item.payload == ""
     assert item.started_at is None and item.ended_at is None
     assert item.images == [data_uri, data_uri]
     assert item.image_dimensions is not None and len(item.image_dimensions) == 2
-
-
-def test_project_token_usage_skips_zeros_and_duplicate_totals(tmp_path: Path) -> None:
-    state = open_codex_state(tmp_path / "codex.db", _BINDING, darwin=False)
-    with state.edit() as edit:
-        project_token_usage(
-            edit,
-            {
-                "turnId": "t1",
-                "tokenUsage": {
-                    "last": {"inputTokens": 0, "outputTokens": 0},
-                    "total": {"inputTokens": 0, "outputTokens": 0},
-                },
-            },
-            thread_id="thread-proj",
-            model="gpt-5.6-luna",
-            clock=lambda: 1_700_000_000.0,
-        )
-        first: JsonObject = {
-            "turnId": "t1",
-            "tokenUsage": {
-                "last": {
-                    "inputTokens": 1000,
-                    "cachedInputTokens": 400,
-                    "cacheWriteInputTokens": 50,
-                    "outputTokens": 80,
-                    "reasoningOutputTokens": 20,
-                },
-                "total": {
-                    "inputTokens": 1000,
-                    "cachedInputTokens": 400,
-                    "cacheWriteInputTokens": 50,
-                    "outputTokens": 80,
-                    "reasoningOutputTokens": 20,
-                },
-            },
-        }
-        project_token_usage(
-            edit,
-            first,
-            thread_id="thread-proj",
-            model="gpt-5.6-luna",
-            clock=lambda: 1_700_000_001.0,
-        )
-        project_token_usage(
-            edit,
-            first,
-            thread_id="thread-proj",
-            model="gpt-5.6-luna",
-            clock=lambda: 1_700_000_002.0,
-        )
-        usages = [p for p in edit.payloads if isinstance(p, BridgeUsage)]
-
-    assert len(usages) == 1
-    assert usages[0].call_id == "codex:thread-proj:t1:step:1"
-    assert usages[0].model == "gpt-5.6-luna"
-    assert usages[0].input_tokens == 1000
-    assert usages[0].cache_read_tokens == 400
-    assert usages[0].output_tokens == 80
-    assert usages[0].reasoning_tokens == 20
-    assert usages[0].cache_write_5m + usages[0].cache_write_1h + usages[0].cache_write_30m == 50

@@ -86,7 +86,9 @@ async def test_a_claimed_session_gets_one_agent_that_reopens_attached(tmp_path: 
     workspaces = tmp_path / "child-workspaces"
     workspaces.mkdir(mode=0o700)
     state = _boot(request, workspaces)
-    store = BridgeIdentityStore(state.registry.database, False, lambda: "seed", nullcontext())
+    store = BridgeIdentityStore(
+        state.registry.database, False, lambda: "seed", nullcontext(), lambda: "token"
+    )
 
     def claimed() -> UUID | None:
         held = store.claimed(_SESSION)

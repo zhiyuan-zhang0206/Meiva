@@ -17,7 +17,6 @@ from fastapi import FastAPI
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.timeline_v4 import TimelineItemKind
 from base.api_contracts.external_bridge.wire import (
     BRIDGE_ACK,
     BRIDGE_ATTACHMENT_READ,
@@ -25,10 +24,8 @@ from base.api_contracts.external_bridge.wire import (
     BRIDGE_PULL,
     BridgeAttachmentWindow,
     BridgeBinding,
-    BridgeEvent,
     BridgePage,
     BridgeProjection,
-    format_staged_attachment_notice,
 )
 from base.api_contracts.harness.values import AttachmentInfo, TimelineItem
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
@@ -62,7 +59,6 @@ from meiva_meta_harness.domain.upload_delivery.host_attachments import (
 _SCOPE = BridgeBinding(
     agent_uuid=AGENT,
     binding_id="a" * 32,
-    generation=1,
     provider="antigravity",
     native_session_id="fixture-cascade",
 )
@@ -87,7 +83,6 @@ class _Grant:
         if (
             binding.agent_uuid != _SCOPE.agent_uuid
             or binding.binding_id != _SCOPE.binding_id
-            or binding.generation != _SCOPE.generation
             or binding.provider != _SCOPE.provider
             or binding.native_session_id != _SCOPE.native_session_id
         ):
@@ -148,35 +143,6 @@ def _accept(
             delivery=InboxDelivery.STEER,
         )
     ).receipt.inbox_id
-
-
-def _user_event(
-    seq: int,
-    text: str,
-    *,
-    source: str | None = "unmatched",
-    images: list[str] | None = None,
-) -> BridgeEvent:
-    turn_id = f"t{seq}"
-    item_id = f"i{seq}"
-    return BridgeEvent(
-        binding_id=_SCOPE.binding_id,
-        generation=_SCOPE.generation,
-        event_id=str(seq),
-        seq=seq,
-        payload=BridgeProjection(
-            provider_turn_id=turn_id,
-            provider_item_id=item_id,
-            position=seq,
-            item=TimelineItem(
-                item_id=item_id,
-                kind="user_message",
-                source=source,
-                payload=text,
-                images=images,
-            ),
-        ),
-    )
 
 
 def _stage_bytes(writes: HostLocalWrites, file_id: UUID, name: str, data: bytes) -> str:
@@ -343,70 +309,36 @@ async def test_bridge_home_claims_workspace_less_attachments_and_streams_chunks(
         ).status_code == 400
 
 
-async def test_attachment_reconciliation_handles_images_notices_and_preserves_native_safety(
+async def test_a_recorded_input_joins_its_row_whatever_its_attachments_look_like(
     tmp_path: Path,
 ) -> None:
     client, writes = _fixture(tmp_path)
-    png_info = AttachmentInfo(id=uuid4(), name="shot.png", size=128, content_type="image/png")
-    pdf_info = AttachmentInfo(id=uuid4(), name="spec.pdf", size=256, content_type="application/pdf")
-    pdf_notice = format_staged_attachment_notice(
-        [(str(tmp_path / "bridge" / "uploads" / "spec.pdf"), "spec.pdf", "application/pdf")]
-    )
+    png = AttachmentInfo(id=uuid4(), name="shot.png", size=128, content_type="image/png")
+    pdf = AttachmentInfo(id=uuid4(), name="spec.pdf", size=256, content_type="application/pdf")
     async with client:
-        img_text_id = _accept(writes, "op-img-text", "look at this", (png_info,))
-        img_only_id = _accept(writes, "op-img-only", "", (png_info,))
-        pdf_only_id = _accept(writes, "op-pdf-only", "", (pdf_info,))
-        pdf_text_id = _accept(writes, "op-pdf-text", "read spec", (pdf_info,))
-        combo_id = _accept(writes, "op-combo", "review both", (png_info, pdf_info))
-        text_only_id = _accept(writes, "op-text-guard", "guard text")
-        pdf_guard_id = _accept(writes, "op-pdf-guard", "guard pdf", (pdf_info,))
-        native_guard_id = _accept(writes, "op-native-guard", "guard native", (png_info,))
-        codex_img_only_id = _accept(writes, "op-codex-img", "", (png_info,))
-        _ = await _page(client)
-
-        events = [
-            _user_event(1, "look at this", images=["data:image/png;base64,aGVsbG8="]),
-            _user_event(2, "", images=["data:image/png;base64,aGVsbG8="]),
-            _user_event(3, pdf_notice),
-            _user_event(4, f"read spec\n\n{pdf_notice}"),
-            _user_event(
-                5, f"review both\n\n{pdf_notice}", images=["data:image/png;base64,aGVsbG8="]
-            ),
-            _user_event(6, "guard text", images=["data:image/png;base64,aGVsbG8="]),
-            _user_event(7, "guard pdf", images=["data:image/png;base64,aGVsbG8="]),
-            _user_event(
-                8, "guard native", source="native", images=["data:image/png;base64,aGVsbG8="]
-            ),
-            _user_event(9, f"guard text\n\n{pdf_notice}"),
-            _user_event(10, "", source="bridge"),
+        ids = [
+            _accept(writes, "op-img", "", (png,)),
+            _accept(writes, "op-both", "review both", (png, pdf)),
         ]
-        reply = await _post(
-            client, BRIDGE_EVENTS, {"events": [e.model_dump(mode="json") for e in events]}
-        )
-        assert reply.json() == {"watermark": 10}
+        recorded = [
+            BridgeProjection(
+                provider_turn_id=f"t{turn}",
+                provider_item_id=f"i{turn}",
+                input_key=item.operation_id,
+                item=TimelineItem(
+                    item_id=f"i{turn}",
+                    kind="user_message",
+                    # The CLI records the staged file notice and images, not the Inbox text.
+                    payload="Files attached to the user's message:",
+                    images=["data:image/png;base64,aGVsbG8="],
+                ),
+            ).model_dump(mode="json")
+            for turn, item in enumerate((await _page(client)).items, 1)
+        ]
+        assert (await _post(client, BRIDGE_EVENTS, {"events": recorded})).status_code == 204
 
         with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            store = TimelineStoreV4()
-            img_item = store.get_item_by_inbox_id(conn, img_text_id)
-            assert img_item is not None and img_item.meta.attachments == (png_info,)
-            page_items = [
-                (item.item_id, item.meta.provider_turn_id)
-                for item in store.read_page(conn, limit=50).items
-                if item.kind is TimelineItemKind.USER_MESSAGE
-            ]
-        br_prefix = "br:" + "a" * 32
-        assert page_items == [
-            (f"inbox:{img_text_id}", "t1"),
-            (f"inbox:{img_only_id}", "t2"),
-            (f"inbox:{pdf_only_id}", "t3"),
-            (f"inbox:{pdf_text_id}", "t4"),
-            (f"inbox:{combo_id}", "t5"),
-            (f"inbox:{text_only_id}", None),
-            (f"inbox:{pdf_guard_id}", None),
-            (f"inbox:{native_guard_id}", None),
-            (f"{br_prefix}:t6:i6", "t6"),
-            (f"{br_prefix}:t7:i7", "t7"),
-            (f"{br_prefix}:t8:i8", "t8"),
-            (f"{br_prefix}:t9:i9", "t9"),
-            (f"inbox:{codex_img_only_id}", "t10"),
-        ]
+            items = TimelineStoreV4().read_page(conn, limit=50).items
+        assert [
+            (item.item_id, item.meta.provider_turn_id, item.meta.attachments) for item in items
+        ] == [(f"inbox:{ids[0]}", "t1", (png,)), (f"inbox:{ids[1]}", "t2", (png, pdf))]

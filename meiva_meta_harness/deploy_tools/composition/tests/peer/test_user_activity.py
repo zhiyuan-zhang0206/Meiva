@@ -863,7 +863,7 @@ async def test_stored_bridge_background_feeds_user_activity_and_roster(tmp_path:
     from base.api_contracts.external_bridge import wire
     from base.api_contracts.external_bridge.wire import BridgeBackgroundItem, BridgeBinding
     from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
-        append_events,
+        apply_events,
     )
     from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_status import (
         AttachedRunStatusReader,
@@ -876,25 +876,16 @@ async def test_stored_bridge_background_feeds_user_activity_and_roster(tmp_path:
     binding = BridgeBinding(
         agent_uuid=parent.agent,
         binding_id="c" * 32,
-        generation=1,
         provider="antigravity",
         native_session_id="cascade-18",
     )
 
-    def report(seq: int, status: str, items: list[BridgeBackgroundItem]) -> None:
+    def report(status: str, items: list[BridgeBackgroundItem]) -> None:
         payload = wire.BridgeStatus.model_validate({"status": status, "background_items": items})
-        event = wire.BridgeEvent(
-            binding_id=binding.binding_id,
-            generation=1,
-            event_id=f"status-{seq}",
-            seq=seq,
-            payload=payload,
-        )
         with writes.local_turn_transaction(parent.agent, write=True) as (conn, _):
-            _ = append_events(conn, binding, [event])
+            _ = apply_events(conn, binding, [payload])
 
     report(
-        1,
         "running",
         [
             BridgeBackgroundItem(
@@ -951,7 +942,7 @@ async def test_stored_bridge_background_feeds_user_activity_and_roster(tmp_path:
     _assert_bridge_background_row(row)
 
     # Going unavailable clears counts and Inspector rows immediately.
-    report(2, "unavailable", [])
+    report("unavailable", [])
     cleared = await _only_live_row(relay)
     assert cleared.get("active_workers_count", 0) == 0
     assert cleared.get("active_shells_count", 0) == 0

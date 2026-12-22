@@ -14,7 +14,6 @@ from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
 from base.api_contracts.external_bridge.wire import (
     BRIDGE_EVENTS,
     BridgeBinding,
-    BridgeEvent,
     BridgeEvents,
     BridgeStatus,
 )
@@ -213,7 +212,7 @@ def _stage_bridge(writes: HostLocalWrites, agent: UUID) -> BridgeBinding:
     with writes.local_turn_transaction(agent, write=True) as (conn, _):
         _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
     store = BridgeIdentityStore(
-        writes.node.host_db, False, lambda: "fixture", writes.node.commit_gate
+        writes.node.host_db, False, lambda: "fixture", writes.node.commit_gate, lambda: "token"
     )
     with host_db_connection(writes.node.host_db) as conn:
         store.bind(
@@ -235,30 +234,20 @@ async def _push_status(
     binding: BridgeBinding,
     token: str,
     status: AttachedRunStatus,
-    seq: int,
 ) -> None:
     body = BridgeEvents(
         agent_uuid=binding.agent_uuid,
         binding_id=binding.binding_id,
-        generation=binding.generation,
         provider=binding.provider,
         native_session_id=binding.native_session_id,
-        events=[
-            BridgeEvent(
-                binding_id=binding.binding_id,
-                generation=binding.generation,
-                event_id=f"status-{seq}",
-                seq=seq,
-                payload=BridgeStatus(status=status),
-            )
-        ],
+        events=[BridgeStatus(status=status)],
     )
     reply = await client.post(
         BRIDGE_EVENTS,
         json=body.model_dump(mode="json"),
         headers={"Authorization": f"Bearer {token}"},
     )
-    assert reply.status_code == 200, reply.text
+    assert reply.status_code == 204, reply.text
 
 
 async def test_attached_home_serves_bridge_status_projection(
@@ -292,8 +281,8 @@ async def test_attached_home_serves_bridge_status_projection(
             ("idle", "idling"),
             ("unavailable", "unavailable"),
         )
-        for seq, (status, agent_status) in enumerate(statuses, start=1):
-            await _push_status(client, binding, token, status, seq)
+        for status, agent_status in statuses:
+            await _push_status(client, binding, token, status)
             assert await _timeline_run_status(client, attached.agent) == status
             assert await _agent_status(client, attached.agent) == agent_status
 
@@ -333,7 +322,7 @@ async def test_a_host_updated_from_version_5_agent_databases_boots_and_records_t
     ) as client:
         assert _schema_version(database) == (AGENT_DB.version,)
         token = local_mcp_token_file(home).read_text().strip()
-        await _push_status(client, binding, token, "running", 1)
+        await _push_status(client, binding, token, "running")
         assert await _agent_status(client, attached.agent) == "running"
-        await _push_status(client, binding, token, "idle", 2)
+        await _push_status(client, binding, token, "idle")
         assert await _timeline_run_status(client, attached.agent) == "idle"

@@ -62,16 +62,8 @@ async def _json_body[T: BridgeBinding](request: Request, model: type[T]) -> T:
 
 def _query_binding(request: Request) -> BridgeBinding:
     params: dict[str, object] = dict(request.query_params)
-    raw = params.get("generation")
-    if (
-        len(params) != len(request.query_params.multi_items())
-        or not isinstance(raw, str)
-        or len(raw) > 19
-        or not raw.isascii()
-        or not raw.isdecimal()
-    ):
+    if len(params) != len(request.query_params.multi_items()):
         raise BridgeRequestError(400, "bad_request", "Invalid Bridge hint parameters")
-    params["generation"] = int(raw)
     try:
         return BridgeBinding.model_validate_json(json.dumps(params))
     except ValidationError as error:
@@ -94,7 +86,7 @@ def _hint_stream(
     async def frames() -> AsyncGenerator[str]:
         queue = hub.subscribe_stream(key)
         try:
-            # Subscribe before reading the first durable watermarks so a concurrent write
+            # Subscribe before reading the first durable watermark so a concurrent write
             # either appears in that snapshot or leaves a second hint in the queue.
             yield _frame(await service.hint(binding, token))
             while not await request.is_disconnected():
@@ -142,10 +134,10 @@ def create_bridge_router(service: BridgeService, hub: EventHub) -> APIRouter:
         try:
             token = _token(request)
             body = await _json_body(request, BridgeEvents)
-            result = await service.events(body, token)
+            await service.events(body, token)
         except BridgeRequestError as error:
             return _error(error)
-        return JSONResponse(result.model_dump(mode="json"))
+        return Response(status_code=204)
 
     @router.post(BRIDGE_ATTACHMENT_READ)
     async def read_attachment(request: Request) -> Response:

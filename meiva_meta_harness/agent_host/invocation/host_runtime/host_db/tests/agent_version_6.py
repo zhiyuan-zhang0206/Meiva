@@ -7,6 +7,10 @@ from contextlib import closing
 from pathlib import Path
 
 from base.host.boundary.untyped import object_sequence
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_8 import (
+    downgrade_host_to_version_8,
+    downgrade_to_version_8,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.version_4 import OUTBOX_DDL
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.version_7 import (
     restore_registry_columns,
@@ -94,6 +98,7 @@ def queue_unsent(database: Path, target: str, operation_key: str, content: str) 
 
 def downgrade_to_version_6(database: Path) -> None:
     """Turn a current agent.db, with its rows, back into a version 6 one."""
+    downgrade_to_version_8(database)
     with closing(sqlite3.connect(database)) as conn, conn:
         # Only rows carry a digest, and a database with rows names its Agent.
         named = _rows(conn, "SELECT agent FROM host_authority")
@@ -127,6 +132,7 @@ def downgrade_to_version_6(database: Path) -> None:
 
 def downgrade_host_to_version_6(database: Path) -> None:
     """Turn a current host.db, with its rows, back into a version 6 one."""
+    downgrade_host_to_version_8(database)
     with closing(sqlite3.connect(database)) as conn, conn:
         restore_registry_columns(conn)
         _ = conn.executescript(OUTBOX_DDL)

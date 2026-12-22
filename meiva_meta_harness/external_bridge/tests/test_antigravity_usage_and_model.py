@@ -1,7 +1,6 @@
 """Tests for Antigravity Bridge model, effort, usage projection, and usage backfill."""
 
 import json
-from hashlib import sha256
 from pathlib import Path
 from uuid import UUID
 
@@ -11,7 +10,6 @@ from base.api_contracts.external_bridge.wire import (
     BRIDGE_EVENTS,
     BridgeBinding,
     BridgeEvents,
-    BridgeProjection,
     BridgeStatus,
     BridgeUsage,
 )
@@ -19,28 +17,24 @@ from base.api_contracts.harness.values import AttachedRunStatus
 from meiva_meta_harness.external_bridge.core.antigravity_record import AntigravityRecord
 from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender
 from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
-from meiva_meta_harness.external_bridge.core.state import BridgeState, Checkpoint, open_state
 
 _BINDING = BridgeBinding(
     agent_uuid=UUID("0190a000-0000-7000-8000-000000000001"),
     binding_id="a" * 32,
-    generation=2,
     provider="antigravity",
     native_session_id="cascade-example",
 )
 
 
 class _EventHost:
-    def __init__(self, *, watermark: int = 0) -> None:
+    def __init__(self) -> None:
         self.events: list[BridgeEvents] = []
-        self.watermark = watermark
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         assert request.url.path == BRIDGE_EVENTS
         batch = BridgeEvents.model_validate_json(request.content)
         self.events.append(batch)
-        self.watermark = batch.events[-1].seq
-        return httpx.Response(200, json={"watermark": self.watermark})
+        return httpx.Response(204)
 
 
 def test_antigravity_record_projects_model_effort_and_usage_excluding_checkpoint(
@@ -92,9 +86,8 @@ def test_antigravity_record_projects_model_effort_and_usage_excluding_checkpoint
     line2 = checkpoint_row + "\n"
     line3 = second_row + "\n"
     _ = record.write_text(line1 + line2 + line3)
-    state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
     reader = AntigravityRecord(record, session_id=_BINDING.native_session_id)
-    point, payloads, _ = reader.read(state.checkpoint())
+    payloads = reader.read()
     usages = [p for p in payloads if isinstance(p, BridgeUsage)]
     assert [
         (
@@ -128,7 +121,7 @@ def test_antigravity_record_projects_model_effort_and_usage_excluding_checkpoint
         ),
     ]
     assert (reader.last_model, reader.last_effort) == ("gemini-4-argon", "xhigh")
-    assert point.usage_offset == record.stat().st_size
+    assert reader.at_end
 
 
 def _usage_ids(payloads: list[object]) -> list[str]:
@@ -142,7 +135,6 @@ def _last_model(payloads: list[object]) -> tuple[str | None, str | None]:
 
 async def _publish_once(
     bridge: BridgeClient,
-    state: BridgeState,
     record: Path,
     host: _EventHost,
     *,
@@ -160,17 +152,17 @@ async def _publish_once(
         if sender is not None
         else AttachedSender(
             bridge,
-            state,
+            record.parent / "uploads",
             AntigravityRecord(record, session_id=_BINDING.native_session_id),
             send,
             observe,
         )
     )
     await active.publish_projection("idle")
-    return active, [ev.payload for batch in host.events for ev in batch.events]
+    return active, [ev for batch in host.events for ev in batch.events]
 
 
-async def test_antigravity_backfills_uncounted_usage_and_tracks_live_model_switches(
+async def test_antigravity_restart_repeats_usage_under_the_same_ids_and_tracks_model_switches(
     tmp_path: Path,
 ) -> None:
     record = tmp_path / "record.jsonl"
@@ -190,33 +182,20 @@ async def test_antigravity_backfills_uncounted_usage_and_tracks_live_model_switc
         }
     )
     _ = record.write_text(row1 + "\n")
-    stat = record.stat()
-    state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
-    # The whole record is read, and none of its usage is counted yet.
-    state.stage(
-        Checkpoint(
-            offset=stat.st_size,
-            file_id=f"{stat.st_dev}:{stat.st_ino}",
-            anchor=sha256(record.read_bytes()[-4096:]).hexdigest(),
-            seq=10,
-            status="idle",
-        ),
-        (),
-    )
+    size = record.stat().st_size
 
-    host = _EventHost(watermark=10)
+    host = _EventHost()
     async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http:
         bridge = BridgeClient(
             BridgeHost("https://host.example/bridge/v1", lambda: "fixture-daemon", http), _BINDING
         )
-        _, first_payloads = await _publish_once(bridge, state, record, host)
-        assert not any(isinstance(p, BridgeProjection) for p in first_payloads)
+        _, first_payloads = await _publish_once(bridge, record, host)
         assert _usage_ids(first_payloads) == [f"agy:{_BINDING.native_session_id}:0"]
         assert _last_model(first_payloads) == ("gemini-4-neon", "high")
-        assert state.checkpoint().usage_offset == stat.st_size
 
-        restarted, restarted_payloads = await _publish_once(bridge, state, record, host)
-        assert _usage_ids(restarted_payloads) == []
+        # A restarted Bridge sends the record again; the Host keeps one row per call id.
+        restarted, restarted_payloads = await _publish_once(bridge, record, host)
+        assert _usage_ids(restarted_payloads) == _usage_ids(first_payloads)
         assert _last_model(restarted_payloads) == ("gemini-4-neon", "high")
 
         row2 = json.dumps(
@@ -235,6 +214,6 @@ async def test_antigravity_backfills_uncounted_usage_and_tracks_live_model_switc
         )
         with record.open("a") as stream:
             _ = stream.write(row2 + "\n")
-        _, switch_payloads = await _publish_once(bridge, state, record, host, sender=restarted)
+        _, switch_payloads = await _publish_once(bridge, record, host, sender=restarted)
         assert _last_model(switch_payloads) == ("gemini-pro-orchestrator", None)
-        assert _usage_ids(switch_payloads) == [f"agy:{_BINDING.native_session_id}:{stat.st_size}"]
+        assert _usage_ids(switch_payloads) == [f"agy:{_BINDING.native_session_id}:{size}"]

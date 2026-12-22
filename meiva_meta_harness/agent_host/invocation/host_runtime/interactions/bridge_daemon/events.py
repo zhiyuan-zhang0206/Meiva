@@ -1,17 +1,21 @@
-"""Transactional Bridge event replay writing directly into Timeline v4 `timeline_items`."""
+"""Write what the Bridge read of a session into the Agent's records.
 
+The Bridge reads the CLI's own record and may send any part of it again: after a lost
+response, and from the start after it restarts. Every payload here is keyed (timeline items by
+item id, usage by call id, turns by provider turn id, status by binding), so a repeat changes
+nothing.
+"""
+
+import logging
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime
-from hashlib import sha256
-from itertools import pairwise
 from sqlite3 import Connection, IntegrityError
 
 from pydantic import TypeAdapter
 
 from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemKind,
-    TimelineItemMeta,
     TimelineItemStatus,
     TimelineItemV4,
 )
@@ -19,17 +23,14 @@ from base.api_contracts.external_bridge.wire import (
     BridgeArp,
     BridgeBackgroundItem,
     BridgeBinding,
-    BridgeEvent,
+    BridgePayload,
     BridgeProjection,
-    BridgeProjectionReset,
     BridgeStatus,
     BridgeUsage,
-    strip_staged_attachment_notice,
 )
-from base.api_contracts.harness.arp.commands import IMAGE_MIME_TYPES
-from base.api_contracts.harness.arp.events import InputInContext, is_droppable
-from base.api_contracts.harness.values import AttachedRunStatus, AttachmentInfo
+from base.api_contracts.harness.values import AttachedRunStatus
 from base.host.boundary.untyped import object_of, object_sequence
+from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_price_book
@@ -41,6 +42,7 @@ from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, Timel
 
 from .turns import observe_projection, observe_status, observe_turn_event, parse_utc
 
+_log = logging.getLogger(__name__)
 _STORE = TimelineStoreV4()
 _BACKGROUND: TypeAdapter[list[BridgeBackgroundItem]] = TypeAdapter(list[BridgeBackgroundItem])
 
@@ -75,15 +77,11 @@ def projected_status_from_bridge(event: BridgeStatus) -> AttachedRunStatus:
     return event.status
 
 
-def read_bridge_background(
-    conn: Connection, binding_id: str, generation: int
-) -> tuple[BackgroundItem, ...]:
+def read_bridge_background(conn: Connection, binding_id: str) -> tuple[BackgroundItem, ...]:
     """The background work the Bridge last reported with this binding's status."""
     row = object_of(
         conn.execute(
-            "SELECT background_json FROM host_bridge_status "
-            "WHERE binding_id = ? AND generation = ?",
-            (binding_id, generation),
+            "SELECT background_json FROM host_bridge_status WHERE binding_id = ?", (binding_id,)
         ).fetchone
     )
     match row:
@@ -96,14 +94,13 @@ def read_bridge_background(
 
 
 def latest_applied_model(
-    events: Sequence[BridgeEvent], before_seq: int
+    payloads: Sequence[BridgePayload],
 ) -> tuple[str | None, str | None] | None:
-    """Return the latest `(model, reasoning_effort)` update after `before_seq`, if any."""
+    """Return the latest `(model, reasoning_effort)` that the batch reports, if any."""
     updated: tuple[str | None, str | None] | None = None
-    for event in events:
-        if event.seq <= before_seq or not isinstance(event.payload, BridgeStatus):
+    for status in payloads:
+        if not isinstance(status, BridgeStatus):
             continue
-        status = event.payload
         if status.model is not None:
             updated = (status.model, status.reasoning_effort)
         elif status.reasoning_effort is not None:
@@ -112,26 +109,29 @@ def latest_applied_model(
     return updated
 
 
-def event_watermark(conn: Connection, binding: BridgeBinding) -> int:
+def last_recorded_turn(conn: Connection, binding_id: str) -> str | None:
+    """The provider turn of the newest timeline item that this binding's session added."""
     row = object_of(
         conn.execute(
-            "SELECT COALESCE(MAX(seq), 0) FROM host_bridge_event "
-            "WHERE binding_id = ? AND generation = ?",
-            (binding.binding_id, binding.generation),
+            # `+item_id` makes SQLite walk back from the newest row instead of sorting them all.
+            "SELECT json_extract(meta_json, '$.provider_turn_id') FROM timeline_items "
+            "WHERE +item_id >= ? AND +item_id < ? ORDER BY seq DESC LIMIT 1",
+            (f"br:{binding_id}:", f"br:{binding_id};"),
         ).fetchone
     )
     match row:
-        case (int() as watermark,):
-            return watermark
+        case None | (None,):
+            return None
+        case (str() as turn,):
+            return turn
         case _:
-            raise ValueError("Malformed Bridge event watermark")
+            raise ValueError("Malformed Bridge timeline turn")
 
 
-def read_projected_status(conn: Connection, binding_id: str, generation: int) -> AttachedRunStatus:
+def read_projected_status(conn: Connection, binding_id: str) -> AttachedRunStatus:
     row = object_of(
         conn.execute(
-            "SELECT status FROM host_bridge_status WHERE binding_id = ? AND generation = ?",
-            (binding_id, generation),
+            "SELECT status FROM host_bridge_status WHERE binding_id = ?", (binding_id,)
         ).fetchone
     )
     match row:
@@ -147,141 +147,64 @@ def read_projected_status(conn: Connection, binding_id: str, generation: int) ->
             raise ValueError("Malformed Bridge status row")
 
 
-def _existing_item_id(conn: Connection, item_id: str) -> bool:
-    return (
-        object_of(
-            conn.execute("SELECT 1 FROM timeline_items WHERE item_id = ?", (item_id,)).fetchone
-        )
-        is not None
+def _unlinked_input(
+    conn: Connection, binding: BridgeBinding, input_key: str
+) -> tuple[int, str] | None:
+    """The Inbox row whose message the record names `input_key`, not yet joined to a record item.
+
+    The Bridge sends a message under its operation id. Claude Code records the uuid derived from
+    it, the other CLIs the id itself.
+    """
+    rows = conn.execute(
+        "SELECT i.id, i.inbox_operation_id FROM timeline_items AS t "
+        "JOIN host_inbox AS i ON i.id = t.inbox_id WHERE t.source_key IS NULL ORDER BY i.id"
     )
-
-
-def _has_image_attachment(attachments: tuple[AttachmentInfo, ...]) -> bool:
-    return any(attachment.content_type in IMAGE_MIME_TYPES for attachment in attachments)
-
-
-def _offer_match_kind(
-    offered_content: str,
-    meta_json: str,
-    *,
-    projected_payload: str,
-    stripped_target: str,
-    notice_stripped: str,
-    has_notice: bool,
-    has_projected_images: bool,
-) -> str | None:
-    attachments = TimelineItemMeta.model_validate_json(meta_json).attachments or ()
-    has_attachments = bool(attachments)
-    if has_projected_images and not _has_image_attachment(attachments):
-        return None
-    offered_stripped = offered_content.strip()
-    if offered_content == projected_payload and (offered_stripped or has_attachments):
-        return "exact"
-    if (offered_stripped == stripped_target and (offered_stripped or has_attachments)) or (
-        has_attachments and has_notice and offered_stripped == notice_stripped
-    ):
-        return "stripped"
+    for row in object_sequence(rows.fetchall()):
+        match row:
+            case (int() as inbox_id, str() as operation):
+                recorded = key_uuid(operation) if binding.provider == "claude_code" else operation
+                if recorded == input_key:
+                    return inbox_id, operation
+            case _:
+                raise ValueError("Malformed Bridge input row")
     return None
 
 
-def _match_unclaimed_inbox_id(
-    conn: Connection,
-    binding: BridgeBinding,
-    projected_payload: str,
-    *,
-    has_projected_images: bool,
-) -> int | None:
-    rows = object_sequence(
-        conn.execute(
-            """
-            SELECT o.inbox_id, o.content, t.meta_json
-            FROM host_bridge_inbox_offer AS o
-            JOIN timeline_items AS t ON t.inbox_id = o.inbox_id
-            WHERE o.binding_id = ?
-              AND o.generation = ?
-              AND t.source_key IS NULL
-              AND (
-                  t.status = ?
-                  OR EXISTS (
-                      SELECT 1 FROM host_client_inbox_ack AS a
-                      WHERE a.inbox_id = o.inbox_id
-                        AND a.binding_id = ?
-                        AND a.generation = ?
-                  )
-              )
-            ORDER BY o.inbox_id ASC
-            """,
-            (
-                binding.binding_id,
-                binding.generation,
-                TimelineItemStatus.PENDING.value,
-                binding.binding_id,
-                binding.generation,
-            ),
-        ).fetchall()
-    )
-    stripped_target = projected_payload.strip()
-    notice_stripped, has_notice = strip_staged_attachment_notice(projected_payload)
-    stripped_match: int | None = None
-    for row in rows:
-        match row:
-            case (int() as inbox_id, str() as offered_content, str() as meta_json):
-                kind = _offer_match_kind(
-                    offered_content,
-                    meta_json,
-                    projected_payload=projected_payload,
-                    stripped_target=stripped_target,
-                    notice_stripped=notice_stripped,
-                    has_notice=has_notice,
-                    has_projected_images=has_projected_images,
-                )
-                if kind == "exact":
-                    return inbox_id
-                if kind == "stripped" and stripped_match is None:
-                    stripped_match = inbox_id
-            case _:
-                raise ValueError("Malformed Bridge inbox offer reconciliation row")
-    return stripped_match
-
-
-def _reconcile_projected_input(
-    conn: Connection,
-    binding: BridgeBinding,
-    item: BridgeProjection,
-    item_id: str,
+def _join_input(
+    conn: Connection, binding: BridgeBinding, item: BridgeProjection, item_id: str
 ) -> tuple[bool, TimelineItemV4 | None]:
-    """Reconcile a newly projected user-role input against the `inbox:<id>` row it was offered from.
+    """Complete the `inbox:<id>` row that a recorded user message came from.
 
-    A provider transcript records every input the Bridge delivered as user-role text, including
-    the `<system_note>` envelope of a peer, schedule or platform note. Who sent it is known only
-    to the inbox row, so the projection completes that row (keeping its kind, note type and
-    source) instead of becoming a second, human-looking `user_message`.
+    A record shows every input the Bridge delivered as user-role text, including the
+    `<system_note>` envelope of a peer, schedule or platform note. Who sent it is known only to
+    the Inbox row, so the record completes that row (keeping its kind, note type and source)
+    instead of becoming a second, human-looking `user_message`. The record also proves that the
+    session took the message, so this is its receipt.
 
-    Returns `(handled, updated_item)`. When `handled` is True, the caller must not insert a
-    duplicate `br:...` row into `timeline_items`.
+    Returns `(handled, updated_item)`; a handled item adds no `br:...` row.
     """
     if item.item.kind != TimelineItemKind.USER_MESSAGE.value:
         return False, None
-    # Proven-native items (e.g. Codex echoed no Meiva input key) must never be swallowed
-    # into a Meiva inbox row. Image-bearing items only reconcile against inbox rows that
-    # actually carry an image attachment.
-    if item.item.source == "native":
+    if _STORE.get_item(conn, item_id) is not None:
         return False, None
-    if _existing_item_id(conn, item_id):
-        return False, None
+    # Joined before; not every joined record row names an input id.
     if _STORE.get_item_by_source_key(conn, item_id) is not None:
         return True, None
-    matched_inbox_id = _match_unclaimed_inbox_id(
-        conn,
-        binding,
-        item.item.payload,
-        has_projected_images=bool(item.item.images),
-    )
-    if matched_inbox_id is None:
+    if item.input_key is None:
         return False, None
-    existing = _STORE.get_item_by_inbox_id(conn, matched_inbox_id)
+    matched = _unlinked_input(conn, binding, item.input_key)
+    if matched is None:
+        return False, None
+    inbox_id, operation = matched
+    existing = _STORE.get_item_by_inbox_id(conn, inbox_id)
     if existing is None:
         return False, None
+    _ = conn.execute(
+        "INSERT INTO host_client_inbox_ack "
+        "(inbox_id, binding_id, operation_id, provider, native_key) VALUES (?, ?, ?, ?, ?) "
+        "ON CONFLICT DO NOTHING",
+        (inbox_id, binding.binding_id, operation, binding.provider, operation),
+    )
     meta = (
         existing.meta.model_copy(update={"provider_turn_id": item.provider_turn_id})
         if existing.meta.provider_turn_id is None
@@ -313,25 +236,6 @@ def _reconcile_projected_input(
     return True, updated
 
 
-def _complete_inbox_in_context(
-    conn: Connection, binding: BridgeBinding, operation_id: str
-) -> TimelineItemV4 | None:
-    row = object_of(
-        conn.execute(
-            "SELECT inbox_id FROM host_client_inbox_ack "
-            "WHERE binding_id = ? AND generation = ? AND operation_id = ?",
-            (binding.binding_id, binding.generation, operation_id),
-        ).fetchone
-    )
-    match row:
-        case (int() as inbox_id,):
-            return _STORE.mark_inbox_completed(conn, inbox_id, promote_to_tail=True)
-        case None:
-            return None
-        case _:
-            raise ValueError("Malformed Bridge inbox ack row")
-
-
 def _non_negative_span(
     started_at: str | None, ended_at: str | None
 ) -> tuple[str | None, str | None]:
@@ -342,69 +246,76 @@ def _non_negative_span(
     return started_at, ended_at
 
 
-def _preserve_item_timing(
-    conn: Connection, item_id: str, write: TimelineItemWrite
-) -> TimelineItemWrite:
-    existing = _STORE.get_item(conn, item_id)
+def _write_item(conn: Connection, write: TimelineItemWrite) -> TimelineItemV4:
+    """Upsert a record item. An older copy of it never undoes a newer one."""
+    existing = _STORE.get_item(conn, write.item_id)
     if existing is None:
         started_at, ended_at = _non_negative_span(write.started_at, write.ended_at)
-    else:
-        started_at = existing.started_at or write.started_at
-        ended_at = write.ended_at or existing.ended_at
-        started_at, ended_at = _non_negative_span(started_at, ended_at)
-    if started_at == write.started_at and ended_at == write.ended_at:
-        return write
-    return replace(write, started_at=started_at, ended_at=ended_at)
+        return _STORE.upsert_item(conn, replace(write, started_at=started_at, ended_at=ended_at))
+    if (
+        existing.status is TimelineItemStatus.COMPLETED
+        and write.status is TimelineItemStatus.STREAMING
+    ):
+        return existing
+    started_at, ended_at = _non_negative_span(
+        existing.started_at or write.started_at, write.ended_at or existing.ended_at
+    )
+    return _STORE.upsert_item(
+        conn,
+        replace(
+            write,
+            created_at=write.created_at or existing.created_at,
+            started_at=started_at,
+            ended_at=ended_at,
+        ),
+    )
 
 
-def _apply_bridge_event(
-    conn: Connection, binding: BridgeBinding, event: BridgeEvent, *, prices: PriceBook
+def _record_item_id(binding: BridgeBinding, item: BridgeProjection) -> str:
+    """Claude and Antigravity item ids are places in the record, so they name the item alone:
+    the turn can differ between two readings. A Codex item id is unique within its turn."""
+    if binding.provider == "codex":
+        return f"br:{binding.binding_id}:{item.provider_turn_id}:{item.provider_item_id}"
+    return f"br:{binding.binding_id}:{item.provider_item_id}"
+
+
+def _apply_projection(
+    conn: Connection, binding: BridgeBinding, item: BridgeProjection
 ) -> TimelineItemV4 | None:
-    key = (binding.binding_id, binding.generation)
-    match event.payload:
-        case BridgeArp(event=InputInContext(key=operation_id)):
-            return _complete_inbox_in_context(conn, binding, operation_id)
+    observe_projection(conn, binding, item)
+    if item.item.kind not in {k.value for k in TimelineItemKind}:
+        return None
+    item_id = _record_item_id(binding, item)
+    handled, joined = _join_input(conn, binding, item, item_id)
+    if handled:
+        return joined
+    status = (
+        TimelineItemStatus.STREAMING if item.item.activity_pending else TimelineItemStatus.COMPLETED
+    )
+    return _write_item(
+        conn,
+        timeline_item_write_from_item(
+            item.item,
+            item_id=item_id,
+            turn_id=f"br:{binding.binding_id}:{item.provider_turn_id}",
+            status=status,
+            provider_turn_id=item.provider_turn_id,
+            reply_mode=(
+                "bridge" if item.item.kind == TimelineItemKind.ASSISTANT_MESSAGE.value else None
+            ),
+        ),
+    )
+
+
+def _apply(
+    conn: Connection, binding: BridgeBinding, payload: BridgePayload, *, prices: PriceBook
+) -> TimelineItemV4 | None:
+    match payload:
         case BridgeArp(event=arp):
             observe_turn_event(conn, binding, arp)
             return None
         case BridgeProjection() as item:
-            observe_projection(conn, binding, item)
-            if item.item.kind not in {k.value for k in TimelineItemKind}:
-                return None
-            item_id = f"br:{binding.binding_id}:{item.provider_turn_id}:{item.provider_item_id}"
-            handled, reconciled = _reconcile_projected_input(conn, binding, item, item_id)
-            if handled:
-                return reconciled
-            status = (
-                TimelineItemStatus.STREAMING
-                if item.item.activity_pending
-                else TimelineItemStatus.COMPLETED
-            )
-            write = timeline_item_write_from_item(
-                item.item,
-                item_id=item_id,
-                turn_id=f"br:{binding.binding_id}:{item.provider_turn_id}",
-                status=status,
-                provider_turn_id=item.provider_turn_id,
-                reply_mode=(
-                    "bridge" if item.item.kind == TimelineItemKind.ASSISTANT_MESSAGE.value else None
-                ),
-            )
-            return _STORE.upsert_item(conn, _preserve_item_timing(conn, item_id, write))
-        case BridgeProjectionReset():
-            return _STORE.upsert_item(
-                conn,
-                TimelineItemWrite(
-                    item_id=f"br:{binding.binding_id}:reset:{event.seq}",
-                    kind=TimelineItemKind.SYSTEM_NOTE,
-                    status=TimelineItemStatus.COMPLETED,
-                    note_type="platform_notice",
-                    source="projection_reset",
-                    show_timestamp=False,
-                    payload="Bridge projection reset",
-                    meta=TimelineItemMeta(source_ref=f"bridge:{binding.binding_id}:{event.seq}"),
-                ),
-            )
+            return _apply_projection(conn, binding, item)
         case BridgeStatus() as bridge_status:
             projected = projected_status_from_bridge(bridge_status)
             background = (
@@ -412,11 +323,11 @@ def _apply_bridge_event(
             )
             _ = conn.execute(
                 """
-                INSERT INTO host_bridge_status (binding_id, generation, status, background_json)
-                VALUES (?, ?, ?, ?) ON CONFLICT(binding_id, generation)
+                INSERT INTO host_bridge_status (binding_id, status, background_json)
+                VALUES (?, ?, ?) ON CONFLICT(binding_id)
                 DO UPDATE SET status = excluded.status, background_json = excluded.background_json
                 """,
-                (*key, projected, _BACKGROUND.dump_json(list(background)).decode()),
+                (binding.binding_id, projected, _BACKGROUND.dump_json(list(background)).decode()),
             )
             observe_status(conn, projected)
             return None
@@ -442,116 +353,48 @@ def _apply_bridge_event(
             return None
 
 
-def _insert_event(
-    conn: Connection,
-    binding: BridgeBinding,
-    event: BridgeEvent,
-    digest: bytes,
-    *,
-    prices: PriceBook,
-) -> TimelineItemV4 | None:
-    payload = event.payload
-    arp = (
-        payload.model_dump_json()
-        if isinstance(payload, BridgeArp) and not is_droppable(payload.event)
-        else None
-    )
-    _ = conn.execute(
-        """
-        INSERT INTO host_bridge_event (binding_id, generation, seq, event_id, digest, arp_event)
-        VALUES (?, ?, ?, ?, ?, ?)
-        """,
-        (binding.binding_id, binding.generation, event.seq, event.event_id, digest, arp),
-    )
-    return _apply_bridge_event(conn, binding, event, prices=prices)
-
-
-def _stored_event(conn: Connection, binding: BridgeBinding, seq: int) -> object:
-    return object_of(
-        conn.execute(
-            "SELECT event_id, digest FROM host_bridge_event "
-            "WHERE binding_id = ? AND generation = ? AND seq = ?",
-            (binding.binding_id, binding.generation, seq),
-        ).fetchone
-    )
-
-
-def _append(
-    conn: Connection,
-    binding: BridgeBinding,
-    event: BridgeEvent,
-    watermark: int,
-    committed: int,
-    *,
-    prices: PriceBook,
-) -> tuple[int, TimelineItemV4 | None]:
-    if (event.binding_id, event.generation) != (binding.binding_id, binding.generation):
-        raise BridgeRequestError(
-            409,
-            "generation_conflict",
-            "Bridge event binding or generation differs from its batch",
-            watermark=committed,
-        )
-    if event.seq > watermark + 1:
-        raise BridgeRequestError(
-            409,
-            "event_gap",
-            "Bridge event sequence has a gap; resume after the watermark",
-            watermark=committed,
-        )
-    digest = sha256(event.model_dump_json().encode()).digest()
-    if event.seq <= watermark:
-        if _stored_event(conn, binding, event.seq) != (event.event_id, digest):
-            raise BridgeRequestError(
-                409,
-                "event_conflict",
-                "Bridge event differs from the committed event",
-                watermark=committed,
+def _payload_identity(payload: BridgePayload) -> str:
+    """The payload's kind and ids, never its content."""
+    match payload:
+        case BridgeProjection():
+            return (
+                f"item kind={payload.item.kind} turn={payload.provider_turn_id} "
+                f"item={payload.provider_item_id}"
             )
-        return watermark, None
-    try:
-        upserted = _insert_event(conn, binding, event, digest, prices=prices)
-    except (IntegrityError, ValueError) as error:
-        raise BridgeRequestError(
-            409,
-            "event_conflict",
-            "Bridge event ID or projection position conflicts",
-            watermark=committed,
-        ) from error
-    return event.seq, upserted
+        case BridgeUsage():
+            return f"usage call={payload.call_id}"
+        case BridgeArp():
+            return f"turn event={type(payload.event).__name__}"
+        case BridgeStatus():
+            return f"status={payload.status}"
 
 
-def append_events(
+def apply_events(
     conn: Connection,
     binding: BridgeBinding,
-    events: list[BridgeEvent],
+    payloads: Sequence[BridgePayload],
     *,
     prices: PriceBook | None = None,
-) -> tuple[int, bool]:
-    watermark, changed, _ = append_events_with_items(conn, binding, events, prices=prices)
-    return watermark, changed
-
-
-def append_events_with_items(
-    conn: Connection,
-    binding: BridgeBinding,
-    events: list[BridgeEvent],
-    *,
-    prices: PriceBook | None = None,
-) -> tuple[int, bool, tuple[TimelineItemV4, ...]]:
-    committed = watermark = event_watermark(conn, binding)
-    for previous, current in pairwise(events):
-        if current.seq != previous.seq + 1:
-            raise BridgeRequestError(
-                409,
-                "event_gap",
-                "Bridge batch is not contiguous; resume after the watermark",
-                watermark=committed,
-            )
+) -> tuple[TimelineItemV4, ...]:
+    """Apply one batch in the caller's transaction and return the timeline items it wrote."""
     book = load_price_book() if prices is None else prices
     upserted: list[TimelineItemV4] = []
-    for event in events:
-        watermark, item = _append(conn, binding, event, watermark, committed, prices=book)
+    for payload in payloads:
+        try:
+            item = _apply(conn, binding, payload, prices=book)
+        except (IntegrityError, ValueError) as error:
+            # The Bridge resends from here until it is accepted. An error text may quote content.
+            _log.warning(
+                "Rejected Bridge payload: agent=%s binding=%s session=%s %s (%s)",
+                binding.agent_uuid,
+                binding.binding_id,
+                binding.native_session_id,
+                _payload_identity(payload),
+                type(error).__name__,
+            )
+            raise BridgeRequestError(
+                409, "event_rejected", "Bridge event cannot be applied"
+            ) from error
         if item is not None:
             upserted.append(item)
-    return watermark, watermark != committed, tuple(upserted)
+    return tuple(upserted)

@@ -25,6 +25,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers
     AgentNumbers,
     AgentNumberStore,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_8 import (
+    downgrade_host_to_version_8,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.version_4 import (
     OUTBOX_DDL,
     downgrade_to_version_4,
@@ -63,7 +66,6 @@ EXPECTED_HOST_TABLES = frozenset(
         "host_agent_numbers",
         "mcp_event_subscriptions",
         "mcp_agent_contacts",
-        "local_mcp_tokens",
         "bridge_bindings",
     }
 )
@@ -119,7 +121,7 @@ def test_fresh_host_db_installs_target_schema_with_private_permissions(tmp_path:
 
     with host_db_connection(host_db, read_only=True) as conn:
         _assert_wal_and_busy_timeout(conn)
-        assert conn.execute("PRAGMA user_version").fetchone() == (8,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (9,)
         assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         tables, indexes = _schema_objects(conn)
         assert tables == EXPECTED_HOST_TABLES
@@ -187,7 +189,7 @@ def test_host_writes_do_not_create_tables_after_ensure(tmp_path: Path) -> None:
 
     with host_db_connection(host_db, read_only=True) as conn:
         assert _schema_objects(conn) == before
-        assert conn.execute("PRAGMA user_version").fetchone() == (8,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (9,)
 
 
 def test_oauth_wakeability_gates_webhook_subscriptions(tmp_path: Path) -> None:
@@ -238,6 +240,7 @@ def test_version_5_cloud_agents_keep_their_last_inbox_pull_as_last_contact(tmp_p
     pulled = "0190a000-0000-7000-8000-000000000001"
     only_notified = "0190a000-0000-7000-8000-000000000002"
     first, last = "2026-12-20T08:00:00+00:00", "2026-12-21T09:30:00+00:00"
+    downgrade_host_to_version_8(host_db)
     with closing(sqlite3.connect(host_db)) as conn, conn:
         _ = conn.executescript(OUTBOX_DDL)
         _ = conn.execute("DROP TABLE mcp_agent_contacts")
@@ -261,7 +264,7 @@ def test_version_5_cloud_agents_keep_their_last_inbox_pull_as_last_contact(tmp_p
     assert _schema_sql(host_db) == _schema_sql(ensure_host_db(tmp_path / "fresh"))
 
 
-@pytest.mark.parametrize("version", [0, 1, 2, 3, 9])
+@pytest.mark.parametrize("version", [0, 1, 2, 3, 10])
 def test_wrong_version_host_db_fails_owner_readers_without_modification(
     tmp_path: Path, version: int
 ) -> None:

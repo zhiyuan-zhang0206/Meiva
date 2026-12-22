@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from base.host.boundary.json_values import is_object_dict
@@ -58,7 +58,7 @@ def _is_release_row(row: FileRow, row_drafts: Sequence[TimelineDraft]) -> bool:
 class ClaudeReadyDraft:
     draft: TimelineDraft
     source_row: FileRow | None = None
-    native_key: str | None = None
+    input_key: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,26 +77,15 @@ class ClaudeInputHoldBuffer:
     def clear(self) -> None:
         self._held.clear()
 
-    def _drain(self, match_wire_id: Callable[[str], str | None]) -> list[ClaudeReadyDraft]:
+    def _drain(self) -> list[ClaudeReadyDraft]:
         batch = self._held
         self._held = []
         return [
-            ClaudeReadyDraft(
-                draft=held.draft,
-                source_row=held.source_row,
-                native_key=(match_wire_id(held.wire_id) if held.wire_id is not None else None),
-            )
+            ClaudeReadyDraft(draft=held.draft, source_row=held.source_row, input_key=held.wire_id)
             for held in batch
         ]
 
-    def consume_block(
-        self,
-        block: Block,
-        projection: Projection,
-        *,
-        emit: bool,
-        match_wire_id: Callable[[str], str | None],
-    ) -> list[ClaudeReadyDraft]:
+    def consume_block(self, block: Block, projection: Projection) -> list[ClaudeReadyDraft]:
         drafts_by_row: dict[int, list[TimelineDraft]] = defaultdict(list)
         row_offsets = {row.offset for row in block.rows}
         for draft in projection.drafts:
@@ -105,20 +94,16 @@ class ClaudeInputHoldBuffer:
         for row in block.rows:
             row_drafts = drafts_by_row.get(row.offset, ())
             if _is_release_row(row, row_drafts):
-                if emit:
-                    out.extend(self._drain(match_wire_id))
-                else:
-                    self._held.clear()
+                out.extend(self._drain())
             wire_id = row_wire_id(row)
             for draft in row_drafts:
                 if draft.kind is DraftKind.USER_MESSAGE:
                     self._held.append(_HeldUserInput(draft, row, wire_id))
-                elif emit:
+                else:
                     out.append(ClaudeReadyDraft(draft=draft, source_row=row))
-        if emit:
-            out.extend(
-                ClaudeReadyDraft(draft=draft)
-                for draft in projection.drafts
-                if draft.order.seq not in row_offsets
-            )
+        out.extend(
+            ClaudeReadyDraft(draft=draft)
+            for draft in projection.drafts
+            if draft.order.seq not in row_offsets
+        )
         return out

@@ -1,4 +1,5 @@
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,6 +16,12 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_5 import (
     downgrade_to_version_5,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_6 import (
+    downgrade_to_version_6,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_8 import (
+    downgrade_to_version_8,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
@@ -33,9 +40,7 @@ _TABLES = frozenset(
         "host_agent_steps",
         "host_authority",
         "host_chat_attachments",
-        "host_bridge_event",
         "host_bridge_home",
-        "host_bridge_inbox_offer",
         "host_bridge_status",
         "host_client_inbox_ack",
         "host_delivery_batch",
@@ -126,26 +131,62 @@ def test_activation_and_local_opens_reject_an_unstamped_database(tmp_path: Path)
     database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
     with closing(sqlite3.connect(database)) as conn:
         _ = conn.execute("PRAGMA user_version = 0")
-    with pytest.raises(SchemaVersionError, match="version 0, expected 8"):
+    with pytest.raises(SchemaVersionError, match="version 0, expected 9"):
         writes.activate(AGENT)
     for write in (False, True):
         with (
-            pytest.raises(SchemaVersionError, match="version 0, expected 8"),
+            pytest.raises(SchemaVersionError, match="version 0, expected 9"),
             writes.local_turn_transaction(AGENT, write=write),
         ):
             pytest.fail("An unstamped database reached the caller")
 
 
-def test_a_version_5_database_migrates_to_the_fresh_schema(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "downgrade", [downgrade_to_version_5, downgrade_to_version_6, downgrade_to_version_8]
+)
+def test_an_earlier_database_migrates_to_the_fresh_schema(
+    tmp_path: Path, downgrade: Callable[[Path], None]
+) -> None:
     writes = fixture_host(tmp_path.resolve())
     database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
     with AGENT_DB.read(database, timeout_s=0) as conn:
         fresh = _objects(conn)
         columns = conn.execute("PRAGMA table_info(host_bridge_status)").fetchall()
-    downgrade_to_version_5(database)
+    downgrade(database)
 
     assert AGENT_DB.migrate_existing(database, darwin=False, timeout_s=0)
     with AGENT_DB.read(database, timeout_s=0) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone() == (8,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (9,)
         assert _objects(conn) == fresh
         assert conn.execute("PRAGMA table_info(host_bridge_status)").fetchall() == columns
+
+
+def test_migration_names_record_items_by_their_place_in_the_record(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path.resolve())
+    database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
+    b = f"br:{'a' * 32}"
+    downgrade_to_version_8(database)
+    with closing(sqlite3.connect(database)) as conn, conn:
+        for name, parent in (
+            (f"{b}:1:main:agy:0:h0.0.0", None),
+            (f"{b}:turn-a:h5.0.0", f"{b}:1:main:agy:0:h0.0.0"),
+            (f"{b}:turn-b:h5.0.0", None),
+            (f"{b}:turn-c:call_1", None),
+        ):
+            _ = conn.execute(
+                "INSERT INTO timeline_items (rev, item_id, parent_item_id, kind, status, "
+                "show_timestamp, payload, body_state, meta_json) "
+                "VALUES (1, ?, ?, 'tool_call', 'completed', 1, '', 'available', '{}')",
+                (name, parent),
+            )
+
+    assert AGENT_DB.migrate_existing(database, darwin=False, timeout_s=0)
+    with AGENT_DB.read(database, timeout_s=0) as conn:
+        rows = conn.execute("SELECT item_id, parent_item_id FROM timeline_items ORDER BY seq")
+        assert [tuple(row) for row in rows] == [
+            (f"{b}:h0.0.0", None),
+            # A second row of one record item keeps its name; the newest takes the short one.
+            (f"{b}:turn-a:h5.0.0", f"{b}:h0.0.0"),
+            (f"{b}:h5.0.0", None),
+            (f"{b}:turn-c:call_1", None),
+        ]

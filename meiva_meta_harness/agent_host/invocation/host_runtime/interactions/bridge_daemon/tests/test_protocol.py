@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
-from typing import Literal
 from uuid import UUID
 
 import httpx
@@ -22,26 +21,24 @@ from base.api_contracts.external_bridge.wire import (
     BRIDGE_EVENTS,
     BRIDGE_HINTS,
     BRIDGE_PULL,
-    BridgeArp,
     BridgeBackgroundItem,
     BridgeBinding,
     BridgeBindings,
-    BridgeEvent,
     BridgeHint,
     BridgePage,
     BridgePayload,
     BridgeProjection,
-    BridgeProjectionReset,
     BridgeStatus,
 )
-from base.api_contracts.harness.arp.events import AssistantText, InputInContext, TextDelta
 from base.api_contracts.harness.values import TimelineItem
+from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
     record_local,
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
+    apply_events,
     read_bridge_background,
     read_projected_status,
 )
@@ -62,7 +59,6 @@ from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 _SCOPE = BridgeBinding(
     agent_uuid=AGENT,
     binding_id="a" * 32,
-    generation=1,
     provider="antigravity",
     native_session_id="fixture-cascade",
 )
@@ -79,17 +75,16 @@ class _Grant:
     loop: asyncio.AbstractEventLoop
     checked: asyncio.Event = field(default_factory=asyncio.Event)
     calls: int = 0
-    generation: int = 1
+    revoked: bool = False
 
     def authenticate(self, token: str) -> None:
         if f"Bearer {token}" != _AUTH["Authorization"]:
             raise BridgeRequestError(401, "unauthorized", "Invalid local Meiva token")
 
     def authorize(self, binding: BridgeBinding) -> None:
-        if binding.generation != self.generation:
-            raise BridgeRequestError(409, "generation_conflict", "Stale generation")
         if (
-            binding.agent_uuid != _SCOPE.agent_uuid
+            self.revoked
+            or binding.agent_uuid != _SCOPE.agent_uuid
             or binding.binding_id != _SCOPE.binding_id
             or binding.provider != _SCOPE.provider
             or binding.native_session_id != _SCOPE.native_session_id
@@ -162,20 +157,19 @@ async def _page(client: httpx.AsyncClient, *, cursor: int = 0, limit: int = 100)
     return BridgePage.model_validate_json(reply.content)
 
 
-def _event(seq: int, payload: BridgePayload, *, key: str | None = None) -> BridgeEvent:
-    return BridgeEvent(
-        binding_id=_SCOPE.binding_id,
-        generation=_SCOPE.generation,
-        event_id=str(seq) if key is None else key,
-        seq=seq,
-        payload=payload,
-    )
-
-
-async def _events(client: httpx.AsyncClient, *events: BridgeEvent) -> httpx.Response:
+async def _events(client: httpx.AsyncClient, *payloads: BridgePayload) -> httpx.Response:
     return await _post(
-        client, BRIDGE_EVENTS, {"events": [e.model_dump(mode="json") for e in events]}
+        client, BRIDGE_EVENTS, {"events": [p.model_dump(mode="json") for p in payloads]}
     )
+
+
+def _operation_id(writes: HostLocalWrites, inbox_id: int) -> str:
+    """The id that the Bridge sends the message under, and the CLI records."""
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        row = conn.execute(
+            "SELECT inbox_operation_id FROM host_inbox WHERE id = ?", (inbox_id,)
+        ).fetchone()
+    return str(row[0])
 
 
 @pytest.mark.parametrize(
@@ -184,14 +178,13 @@ async def _events(client: httpx.AsyncClient, *events: BridgeEvent) -> httpx.Resp
         ({"cursor": "1"}, 400),
         ({"limit": 101}, 400),
         ({"extra": True}, 400),
-        ({"generation": True}, 400),
-        ({"generation": 2}, 409),
+        ({"generation": 1}, 400),
         ({"agent_uuid": "00000000-0000-4000-a000-00000000f022"}, 400),
         ({"agent_uuid": "00000000-0000-7000-a000-00000000f022"}, 403),
         ({"native_session_id": "other"}, 403),
     ],
 )
-async def test_pull_enforces_schema_binding_and_generation(
+async def test_pull_enforces_schema_and_binding(
     tmp_path: Path, override: dict[str, object], status: int
 ) -> None:
     client, *_ = _fixture(tmp_path)
@@ -263,7 +256,7 @@ async def test_pull_rescans_pending_and_ack_commits_receipt_atomically(tmp_path:
 async def test_running_bridge_holds_queue_after_steer_until_idle(tmp_path: Path) -> None:
     client, writes, _hub, _grant = _fixture(tmp_path)
     async with client:
-        assert (await _events(client, _event(1, BridgeStatus(status="running")))).status_code == 200
+        assert (await _events(client, BridgeStatus(status="running"))).status_code == 204
         before = _accept(writes, "queued-before", InboxDelivery.QUEUE)
         assert (await _page(client)).items == []
         steer = _accept(writes, "steering")
@@ -273,102 +266,75 @@ async def test_running_bridge_holds_queue_after_steer_until_idle(tmp_path: Path)
             (before, InboxDelivery.QUEUE),
             (steer, InboxDelivery.STEER),
         ]
-        assert (await _events(client, _event(2, BridgeStatus(status="idle")))).status_code == 200
+        assert (await _events(client, BridgeStatus(status="idle"))).status_code == 204
         assert [item.inbox_id for item in (await _page(client)).items] == [before, steer, after]
 
 
-def _projection(
-    text: str,
-    *,
-    kind: Literal["user_message", "assistant_message"] = "assistant_message",
-    reply_mode: Literal["naive", "prefix", "bridge"] | None = None,
-) -> BridgeProjection:
-    return BridgeProjection(
-        provider_turn_id="native-turn",
-        provider_item_id="native-item" if kind == "assistant_message" else f"native-{kind}",
-        position=1 if kind == "assistant_message" else 2,
-        item=TimelineItem(
-            item_id="native-item",
-            kind=kind,
-            payload=text,
-            reply_mode=reply_mode,
-        ),
-    )
-
-
-async def test_event_replay_gap_conflict_and_projection_recovery(tmp_path: Path) -> None:
-    client, writes, _hub, _grant = _fixture(tmp_path)
-    first = _event(1, _projection("reply"))
-    second = _event(2, BridgeStatus(status="idle"))
+async def test_events_reject_unknown_fields(tmp_path: Path) -> None:
+    client, *_ = _fixture(tmp_path)
+    invalid = {
+        "kind": "projection",
+        "provider_turn_id": "turn",
+        "provider_item_id": "item",
+        "item": {"item_id": "item", "kind": "agent_chat", "payload": "reply", "extra": 1},
+    }
     async with client:
-        gap = await _events(client, first, _event(3, BridgeStatus(status="idle")))
-        assert (gap.status_code, gap.json()["code"], gap.json()["watermark"]) == (
-            409,
-            "event_gap",
-            0,
-        )
-        assert (await _events(client, first, second)).json() == {"watermark": 2}
-        assert (await _events(client, first, second)).json() == {"watermark": 2}
-        conflict = await _events(client, _event(1, _projection("different")))
-        assert (conflict.status_code, conflict.json()["watermark"]) == (409, 2)
-        duplicate_id = await _events(client, _event(3, BridgeStatus(status="running"), key="2"))
-        assert (duplicate_id.status_code, duplicate_id.json()["code"]) == (409, "event_conflict")
-        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            page = TimelineStoreV4().read_page(conn, limit=10)
-            assert [item.payload for item in page.items] == ["reply"]
-            assert page.items[0].meta.reply_mode == "bridge"
-            assert read_projected_status(conn, _SCOPE.binding_id, 1) == "idle"
-        reset = _event(3, BridgeProjectionReset())
-        updated = _event(4, _projection("new record"))
-        user_msg = _event(5, _projection("hello from native", kind="user_message"))
-        assert (await _events(client, reset, updated, user_msg)).json() == {"watermark": 5}
-        assert (await _events(client, reset, updated, user_msg)).json() == {"watermark": 5}
-        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            page = TimelineStoreV4().read_page(conn, limit=10)
-            assert [item.source for item in page.items if item.source == "projection_reset"] == [
-                "projection_reset"
-            ]
-            assert [
-                (item.payload, item.meta.reply_mode)
-                for item in page.items
-                if item.kind.value == "assistant_message"
-            ] == [("new record", "bridge")]
-            assert [
-                (item.payload, item.meta.reply_mode)
-                for item in page.items
-                if item.kind.value == "user_message"
-            ] == [("hello from native", None)]
-
-
-async def test_arp_replay_retains_completed_events_and_rejects_unknown_fields(
-    tmp_path: Path,
-) -> None:
-    client, writes, _hub, _grant = _fixture(tmp_path)
-    delta = _event(1, BridgeArp(event=TextDelta(turn_id="turn", text="partial")))
-    complete = _event(2, BridgeArp(event=AssistantText(turn_id="turn", text="complete")))
-    async with client:
-        invalid = {
-            "binding_id": _SCOPE.binding_id,
-            "generation": 1,
-            "event_id": "test-extra-field",
-            "seq": 1,
-            "payload": {
-                "kind": "projection",
-                "provider_turn_id": "turn",
-                "provider_item_id": "item",
-                "position": 1,
-                "item": {"item_id": "item", "kind": "agent_chat", "payload": "reply", "extra": 1},
-            },
-        }
         assert (await _post(client, BRIDGE_EVENTS, {"events": [invalid]})).status_code == 400
-        assert (await _events(client, delta, complete)).json() == {"watermark": 2}
-        assert (await _events(client, delta, complete)).json() == {"watermark": 2}
+
+
+async def test_a_record_item_read_under_another_turn_stays_one_row(tmp_path: Path) -> None:
+    client, writes, _hub, _grant = _fixture(tmp_path)
+    item = TimelineItem(item_id="h7.0.0", kind="assistant_message", payload="reply")
+    async with client:
+        for turn in ("turn-1", "turn-2"):
+            reading = BridgeProjection(provider_turn_id=turn, provider_item_id="h7.0.0", item=item)
+            assert (await _events(client, reading)).status_code == 204
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        rows = conn.execute("SELECT arp_event FROM host_bridge_event ORDER BY seq").fetchall()
-        assert rows == [(None,), (complete.payload.model_dump_json(),)]
+        rows = conn.execute("SELECT item_id, turn_id FROM timeline_items").fetchall()
+    assert [tuple(row) for row in rows] == [
+        (f"br:{_SCOPE.binding_id}:h7.0.0", f"br:{_SCOPE.binding_id}:turn-2")
+    ]
 
 
-async def test_stream_reports_durable_watermark_and_stops_after_revoke(tmp_path: Path) -> None:
+async def test_a_joined_record_row_without_an_input_id_stays_joined(tmp_path: Path) -> None:
+    client, writes, _hub, _grant = _fixture(tmp_path)
+    inbox_id = _accept(writes, "sent")
+    item = TimelineItem(item_id="h9.0.0", kind="user_message", payload="sent")
+    async with client:
+        recorded = BridgeProjection(
+            provider_turn_id="turn-1",
+            provider_item_id="h9.0.0",
+            input_key=_operation_id(writes, inbox_id),
+            item=item,
+        )
+        assert (await _events(client, recorded)).status_code == 204
+        again = recorded.model_copy(update={"input_key": None})
+        assert (await _events(client, again)).status_code == 204
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        rows = conn.execute("SELECT item_id FROM timeline_items").fetchall()
+    assert [tuple(row) for row in rows] == [(f"inbox:{inbox_id}",)]
+
+
+async def test_a_rejected_payload_is_logged_by_its_ids_without_its_content(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    client, *_ = _fixture(tmp_path)
+
+    def projection(kind: TimelineItemKind, text: str) -> BridgeProjection:
+        item = TimelineItem(item_id="item-1", kind=kind.value, payload=text)
+        return BridgeProjection(provider_turn_id="turn-1", provider_item_id="item-1", item=item)
+
+    async with client:
+        first = projection(TimelineItemKind.ASSISTANT_MESSAGE, "private one")
+        assert (await _events(client, first)).status_code == 204
+        changed = projection(TimelineItemKind.REASONING, "private two")
+        assert (await _events(client, changed)).status_code == 409
+    assert f"binding={_SCOPE.binding_id} session={_SCOPE.native_session_id}" in caplog.text
+    assert "item kind=reasoning turn=turn-1 item=item-1 (ItemConflictError)" in caplog.text
+    assert "private" not in caplog.text
+
+
+async def test_stream_reports_the_inbox_watermark_and_stops_after_revoke(tmp_path: Path) -> None:
     client, writes, hub, grant = _fixture(tmp_path)
     inbox_id = _accept(writes, "pending-before-reconnect")
     query = {
@@ -376,18 +342,17 @@ async def test_stream_reports_durable_watermark_and_stops_after_revoke(tmp_path:
         "binding_id": _SCOPE.binding_id,
         "provider": _SCOPE.provider,
         "native_session_id": _SCOPE.native_session_id,
-        "generation": str(_SCOPE.generation),
     }
     async with client, asyncio.timeout(5):
         stream = asyncio.create_task(client.get(BRIDGE_HINTS, params=query))
         _ = await grant.checked.wait()
-        grant.generation = 2
+        grant.revoked = True
         hub.nudge(bridge_hint_key(AGENT))
         response = await stream
         assert response.status_code == 200
         [data] = [line.removeprefix("data: ") for line in response.text.splitlines() if line]
         hint = BridgeHint.model_validate_json(data)
-        assert (hint.generation, hint.inbox_watermark) == (1, inbox_id)
+        assert hint.inbox_watermark == inbox_id
         for path in (BRIDGE_PULL, BRIDGE_ACK, BRIDGE_EVENTS):
             match path:
                 case "/bridge/v1/inbox/pull":
@@ -399,10 +364,8 @@ async def test_stream_reports_durable_watermark_and_stops_after_revoke(tmp_path:
                         "receipt": {"provider": "antigravity", "native_key": "pending"},
                     }
                 case _:
-                    payload = {
-                        "events": [_event(1, BridgeStatus(status="idle")).model_dump(mode="json")]
-                    }
-            assert (await _post(client, path, payload)).status_code == 409
+                    payload = {"events": [BridgeStatus(status="idle").model_dump(mode="json")]}
+            assert (await _post(client, path, payload)).status_code == 403
 
 
 def _running_background_status() -> BridgeStatus:
@@ -432,7 +395,7 @@ def _running_background_status() -> BridgeStatus:
 
 def _pending(writes: HostLocalWrites, *, now: float) -> tuple[BackgroundItem, ...]:
     with writes.read_agent(AGENT) as conn:
-        items = read_bridge_background(conn, _SCOPE.binding_id, 1)
+        items = read_bridge_background(conn, _SCOPE.binding_id)
     return tuple(item for item in items if item.pending_at(now))
 
 
@@ -440,7 +403,7 @@ async def test_bridge_status_updates_and_expires_stored_background(tmp_path: Pat
     client, writes, _hub, _grant = _fixture(tmp_path)
     running = _running_background_status()
     async with client:
-        assert (await _events(client, _event(1, running))).status_code == 200
+        assert (await _events(client, running)).status_code == 204
         active = _pending(writes, now=100.0)
         assert [(item.kind, item.item_id, item.active_workers_count) for item in active] == [
             (BackgroundKind.AGENT, "sub-1", 1),
@@ -452,11 +415,8 @@ async def test_bridge_status_updates_and_expires_stored_background(tmp_path: Pat
             "cascade/task-8186",
         ]
         assert (
-            await _events(client, _event(2, BridgeStatus(status="idle", background_items=[])))
-        ).status_code == 200
-        assert _pending(writes, now=100.0) == ()
-        # Duplicate replay does not overwrite newer state.
-        assert (await _events(client, _event(1, running))).status_code == 200
+            await _events(client, BridgeStatus(status="idle", background_items=[]))
+        ).status_code == 204
         assert _pending(writes, now=100.0) == ()
 
 
@@ -466,13 +426,11 @@ async def test_bridge_status_clears_background_on_unavailable(
     client, writes, _hub, _grant = _fixture(tmp_path)
     running = _running_background_status()
     async with client:
-        assert (await _events(client, _event(1, running))).status_code == 200
+        assert (await _events(client, running)).status_code == 204
         assert len(_pending(writes, now=100.0)) == 3
-        assert (
-            await _events(client, _event(2, BridgeStatus(status="unavailable")))
-        ).status_code == 200
+        assert (await _events(client, BridgeStatus(status="unavailable"))).status_code == 204
         assert _pending(writes, now=100.0) == ()
-        assert (await _events(client, _event(3, running))).status_code == 200
+        assert (await _events(client, running)).status_code == 204
         assert len(_pending(writes, now=100.0)) == 3
 
 
@@ -504,9 +462,9 @@ async def test_bridge_status_working_false_allows_queue_and_preserves_liveness_a
                 ),
             ],
         )
-        assert (await _events(client, _event(1, event))).status_code == 200
+        assert (await _events(client, event)).status_code == 204
         with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            assert read_projected_status(conn, _SCOPE.binding_id, 1) == "idle"
+            assert read_projected_status(conn, _SCOPE.binding_id) == "idle"
         queued = _accept(writes, "queued-while-active", InboxDelivery.QUEUE)
         page = await _page(client)
         assert [(item.inbox_id, item.delivery_mode) for item in page.items] == [
@@ -526,32 +484,30 @@ async def test_bridge_status_working_false_allows_queue_and_preserves_liveness_a
             ("sub-1", False, True, False, 2),
             ("cmd-1", False, False, True, 0),
         ]
-        assert (
-            await _events(client, _event(2, BridgeStatus(status="idle", working=True)))
-        ).status_code == 200
+        assert (await _events(client, BridgeStatus(status="idle", working=True))).status_code == 204
         with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            assert read_projected_status(conn, _SCOPE.binding_id, 1) == "running"
+            assert read_projected_status(conn, _SCOPE.binding_id) == "running"
         _ = _accept(writes, "steering-while-working", InboxDelivery.STEER)
         blocked = _accept(writes, "queued-while-working", InboxDelivery.QUEUE)
         pulled = [item.inbox_id for item in (await _page(client)).items]
         assert blocked not in pulled
         assert (
-            await _events(client, _event(3, BridgeStatus(status="unavailable", working=False)))
-        ).status_code == 200
+            await _events(client, BridgeStatus(status="unavailable", working=False))
+        ).status_code == 204
         with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            assert read_projected_status(conn, _SCOPE.binding_id, 1) == "unavailable"
+            assert read_projected_status(conn, _SCOPE.binding_id) == "unavailable"
         assert _pending(writes, now=100.0) == ()
 
 
 async def test_legacy_bridge_status_without_working_falls_back_to_status(tmp_path: Path) -> None:
     client, writes, _hub, _grant = _fixture(tmp_path)
     async with client:
-        assert (await _events(client, _event(1, BridgeStatus(status="running")))).status_code == 200
+        assert (await _events(client, BridgeStatus(status="running"))).status_code == 204
         with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            assert read_projected_status(conn, _SCOPE.binding_id, 1) == "running"
-        assert (await _events(client, _event(2, BridgeStatus(status="idle")))).status_code == 200
+            assert read_projected_status(conn, _SCOPE.binding_id) == "running"
+        assert (await _events(client, BridgeStatus(status="idle"))).status_code == 204
         with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            assert read_projected_status(conn, _SCOPE.binding_id, 1) == "idle"
+            assert read_projected_status(conn, _SCOPE.binding_id) == "idle"
 
 
 def _user_projection(
@@ -559,14 +515,14 @@ def _user_projection(
     *,
     turn_id: str,
     item_id: str,
-    position: int,
     source: str | None = "unmatched",
     images: list[str] | None = None,
+    input_key: str | None = None,
 ) -> BridgeProjection:
     return BridgeProjection(
         provider_turn_id=turn_id,
         provider_item_id=item_id,
-        position=position,
+        input_key=input_key,
         item=TimelineItem(
             item_id=item_id,
             kind="user_message",
@@ -577,21 +533,20 @@ def _user_projection(
     )
 
 
-def _work_projection(turn_id: str, item_id: str, position: int, text: str) -> BridgeProjection:
+def _work_projection(turn_id: str, item_id: str, text: str) -> BridgeProjection:
     return BridgeProjection(
         provider_turn_id=turn_id,
         provider_item_id=item_id,
-        position=position,
         item=TimelineItem(item_id=item_id, kind="reasoning", payload=text),
     )
 
 
-async def _ack_all(client: httpx.AsyncClient, *, prefix: str = "native") -> list[int]:
+async def _ack_all(client: httpx.AsyncClient) -> list[int]:
     page = await _page(client)
     acked: list[int] = []
     for item in page.items:
         ack = item.model_dump(exclude={"content", "delivery_mode", "attachments"}, mode="json")
-        ack["receipt"] = {"provider": "antigravity", "native_key": f"{prefix}-{item.inbox_id}"}
+        ack["receipt"] = {"provider": "antigravity", "native_key": item.operation_id}
         reply = await _post(client, BRIDGE_ACK, ack)
         _ = reply.raise_for_status()
         acked.append(item.inbox_id)
@@ -617,15 +572,15 @@ async def test_idle_ui_message_reconciles_without_duplicate(tmp_path: Path) -> N
             "clean up legacy files",
             turn_id="main:agy:100",
             item_id="h100.0.0",
-            position=100,
+            input_key=_operation_id(writes, inbox_id),
         )
-        assert (await _events(client, _event(1, proj))).json() == {"watermark": 1}
+        assert (await _events(client, proj)).status_code == 204
         assert _user_items(writes) == [
             (f"inbox:{inbox_id}", "clean up legacy files", "user", "main:agy:100")
         ]
 
 
-async def _post_events_ok(client: httpx.AsyncClient, *events: BridgeEvent) -> None:
+async def _post_events_ok(client: httpx.AsyncClient, *events: BridgePayload) -> None:
     reply = await _events(client, *events)
     _ = reply.raise_for_status()
 
@@ -636,11 +591,10 @@ def _timeline_order(writes: HostLocalWrites) -> list[tuple[str, str]]:
     return [(item.item_id, item.kind.value) for item in page.items]
 
 
-def _assistant_projection(turn_id: str, item_id: str, position: int, text: str) -> BridgeProjection:
+def _assistant_projection(turn_id: str, item_id: str, text: str) -> BridgeProjection:
     return BridgeProjection(
         provider_turn_id=turn_id,
         provider_item_id=item_id,
-        position=position,
         item=TimelineItem(item_id=item_id, kind="assistant_message", payload=text),
     )
 
@@ -650,14 +604,9 @@ async def test_mid_turn_ui_message_does_not_duplicate_after_worked_steps(tmp_pat
     async with client:
         await _post_events_ok(
             client,
-            _event(1, BridgeStatus(status="running")),
-            _event(
-                2,
-                _user_projection(
-                    "first prompt", turn_id="main:agy:10", item_id="h10.0.0", position=10
-                ),
-            ),
-            _event(3, _work_projection("main:agy:10", "h11.0.0", 11, "step1")),
+            BridgeStatus(status="running"),
+            _user_projection("first prompt", turn_id="main:agy:10", item_id="h10.0.0"),
+            _work_projection("main:agy:10", "h11.0.0", "step1"),
         )
         inbox_id = _accept(writes, "op-mid", content="dispatch a worker")
         assert await _ack_all(client) == [inbox_id]
@@ -671,42 +620,38 @@ async def test_mid_turn_ui_message_does_not_duplicate_after_worked_steps(tmp_pat
             "dispatch a worker",
             turn_id="main:agy:20",
             item_id="h20.0.0",
-            position=20,
+            input_key=_operation_id(writes, inbox_id),
         )
         await _post_events_ok(
             client,
-            _event(4, _work_projection("main:agy:10", "h12.0.0", 12, "step2")),
-            _event(5, _assistant_projection("main:agy:10", "h13.0.0", 13, "turn 1 reply")),
-            _event(6, user_proj),
-            _event(7, _work_projection("main:agy:20", "h21.0.0", 21, "step3")),
+            _work_projection("main:agy:10", "h12.0.0", "step2"),
+            _assistant_projection("main:agy:10", "h13.0.0", "turn 1 reply"),
+            user_proj,
+            _work_projection("main:agy:20", "h21.0.0", "step3"),
         )
         with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
             promoted = TimelineStoreV4().get_item_by_inbox_id(conn, inbox_id)
             assert promoted is not None
             promoted_seq, promoted_rev = promoted.seq, promoted.rev
             assert promoted.status is TimelineItemStatus.COMPLETED
-        # Re-project after BridgeProjectionReset must stay idempotent (no dup, no re-promote).
-        await _post_events_ok(
-            client,
-            _event(8, BridgeProjectionReset()),
-            _event(9, user_proj),
-        )
+        # The same record row sent again neither duplicates nor promotes.
+        await _post_events_ok(client, user_proj)
         with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
             after_replay = TimelineStoreV4().get_item_by_inbox_id(conn, inbox_id)
             assert after_replay is not None
             assert (after_replay.seq, after_replay.rev) == (promoted_seq, promoted_rev)
         assert _user_items(writes) == [
-            ("br:" + "a" * 32 + ":main:agy:10:h10.0.0", "first prompt", "unmatched", "main:agy:10"),
+            ("br:" + "a" * 32 + ":h10.0.0", "first prompt", "unmatched", "main:agy:10"),
             (f"inbox:{inbox_id}", "dispatch a worker", "user", "main:agy:20"),
         ]
         br_prefix = "br:" + "a" * 32
         assert _timeline_order(writes)[:6] == [
-            (f"{br_prefix}:main:agy:10:h10.0.0", "user_message"),
-            (f"{br_prefix}:main:agy:10:h11.0.0", "reasoning"),
-            (f"{br_prefix}:main:agy:10:h12.0.0", "reasoning"),
-            (f"{br_prefix}:main:agy:10:h13.0.0", "assistant_message"),
+            (f"{br_prefix}:h10.0.0", "user_message"),
+            (f"{br_prefix}:h11.0.0", "reasoning"),
+            (f"{br_prefix}:h12.0.0", "reasoning"),
+            (f"{br_prefix}:h13.0.0", "assistant_message"),
             (f"inbox:{inbox_id}", "user_message"),
-            (f"{br_prefix}:main:agy:20:h21.0.0", "reasoning"),
+            (f"{br_prefix}:h21.0.0", "reasoning"),
         ]
 
 
@@ -715,34 +660,33 @@ async def test_mid_turn_steer_promotes_between_worked_steps(tmp_path: Path) -> N
     async with client:
         await _post_events_ok(
             client,
-            _event(1, BridgeStatus(status="running")),
-            _event(
-                2,
-                _user_projection("first", turn_id="main:agy:1", item_id="h1.0.0", position=1),
-            ),
-            _event(3, _work_projection("main:agy:1", "h2.0.0", 2, "worked 1")),
+            BridgeStatus(status="running"),
+            _user_projection("first", turn_id="main:agy:1", item_id="h1.0.0"),
+            _work_projection("main:agy:1", "h2.0.0", "worked 1"),
         )
         inbox_id = _accept(writes, "op-steer", content="steer now")
         assert await _ack_all(client) == [inbox_id]
         # Worked 1b arrives before provider injects the steer; Worked 2 + Assistant 1 follow it.
         await _post_events_ok(
             client,
-            _event(4, _work_projection("main:agy:1", "h3.0.0", 3, "worked 1b")),
-            _event(
-                5,
-                _user_projection("steer now", turn_id="main:agy:1", item_id="h4.0.0", position=4),
+            _work_projection("main:agy:1", "h3.0.0", "worked 1b"),
+            _user_projection(
+                "steer now",
+                turn_id="main:agy:1",
+                item_id="h4.0.0",
+                input_key=_operation_id(writes, inbox_id),
             ),
-            _event(6, _work_projection("main:agy:1", "h5.0.0", 5, "worked 2")),
-            _event(7, _assistant_projection("main:agy:1", "h6.0.0", 6, "done")),
+            _work_projection("main:agy:1", "h5.0.0", "worked 2"),
+            _assistant_projection("main:agy:1", "h6.0.0", "done"),
         )
         br_prefix = "br:" + "a" * 32
         assert _timeline_order(writes) == [
-            (f"{br_prefix}:main:agy:1:h1.0.0", "user_message"),
-            (f"{br_prefix}:main:agy:1:h2.0.0", "reasoning"),
-            (f"{br_prefix}:main:agy:1:h3.0.0", "reasoning"),
+            (f"{br_prefix}:h1.0.0", "user_message"),
+            (f"{br_prefix}:h2.0.0", "reasoning"),
+            (f"{br_prefix}:h3.0.0", "reasoning"),
             (f"inbox:{inbox_id}", "user_message"),
-            (f"{br_prefix}:main:agy:1:h5.0.0", "reasoning"),
-            (f"{br_prefix}:main:agy:1:h6.0.0", "assistant_message"),
+            (f"{br_prefix}:h5.0.0", "reasoning"),
+            (f"{br_prefix}:h6.0.0", "assistant_message"),
         ]
 
 
@@ -751,7 +695,7 @@ async def test_consecutive_mid_turn_messages_and_identical_text_preserve_all_inp
 ) -> None:
     client, writes, _hub, _grant = _fixture(tmp_path)
     async with client:
-        assert (await _events(client, _event(1, BridgeStatus(status="running")))).status_code == 200
+        assert (await _events(client, BridgeStatus(status="running"))).status_code == 204
         first = _accept(writes, "op-1", content="steer one")
         second = _accept(writes, "op-2", content="steer two")
         dup_a = _accept(writes, "op-dup-a", content="ok")
@@ -759,27 +703,20 @@ async def test_consecutive_mid_turn_messages_and_identical_text_preserve_all_inp
         assert await _ack_all(client) == [first, second, dup_a, dup_b]
 
         events = [
-            _event(2, _work_projection("main:agy:1", "h2.0.0", 2, "still working")),
-            _event(
-                3,
+            _work_projection("main:agy:1", "h2.0.0", "still working"),
+            *(
                 _user_projection(
-                    "steer one", turn_id="main:agy:10", item_id="h10.0.0", position=10
-                ),
-            ),
-            _event(
-                4,
-                _user_projection(
-                    "steer two", turn_id="main:agy:20", item_id="h20.0.0", position=20
-                ),
-            ),
-            _event(
-                5, _user_projection("ok", turn_id="main:agy:30", item_id="h30.0.0", position=30)
-            ),
-            _event(
-                6, _user_projection("ok", turn_id="main:agy:40", item_id="h40.0.0", position=40)
+                    text,
+                    turn_id=f"main:agy:{turn}0",
+                    item_id=f"h{turn}0.0.0",
+                    input_key=_operation_id(writes, inbox_id),
+                )
+                for turn, (inbox_id, text) in enumerate(
+                    [(first, "steer one"), (second, "steer two"), (dup_a, "ok"), (dup_b, "ok")], 1
+                )
             ),
         ]
-        assert (await _events(client, *events)).json() == {"watermark": 6}
+        assert (await _events(client, *events)).status_code == 204
         assert _user_items(writes) == [
             (f"inbox:{first}", "steer one", "user", "main:agy:10"),
             (f"inbox:{second}", "steer two", "user", "main:agy:20"),
@@ -788,83 +725,83 @@ async def test_consecutive_mid_turn_messages_and_identical_text_preserve_all_inp
         ]
 
 
-async def test_native_message_and_matching_desktop_echo_are_not_suppressed(tmp_path: Path) -> None:
+async def test_only_the_recorded_input_id_joins_an_inbox_row(tmp_path: Path) -> None:
     client, writes, _hub, _grant = _fixture(tmp_path)
     async with client:
-        # 1. Pure native Antigravity message (never in Meiva inbox) projects normally.
-        native_only = _user_projection(
-            "typed in antigravity",
-            turn_id="main:agy:1",
-            item_id="h1.0.0",
-            position=1,
+        inbox_id = _accept(writes, "op-same", content="same text")
+        typed = _user_projection("same text", turn_id="t1", item_id="i1")
+        foreign = _user_projection("same text", turn_id="t2", item_id="i2", input_key="not-ours")
+        delivered = _user_projection(
+            "what the record shows",
+            turn_id="t3",
+            item_id="i3",
+            input_key=_operation_id(writes, inbox_id),
         )
-        # 2. Meiva UI sends "ok", then user ALSO types "ok" in Antigravity desktop.
-        inbox_id = _accept(writes, "op-ok", content="ok")
-        assert await _ack_all(client) == [inbox_id]
-        # 3. Proven-native message (source="native") matching a pending Meiva inbox item is kept.
-        pending_id = _accept(writes, "op-same", content="same text")
-        _ = await _page(client)  # creates offer without ack
-        proven_native = _user_projection(
-            "same text",
-            turn_id="main:agy:4",
-            item_id="h4.0.0",
-            position=4,
-            source="native",
-        )
-        # 4. Image-bearing projection matching text-only Meiva inbox item is kept.
-        image_input = _user_projection(
-            "same text",
-            turn_id="main:agy:5",
-            item_id="h5.0.0",
-            position=5,
-            images=["data:image/png;base64,aGVsbG8="],
-        )
-        events = [
-            _event(1, native_only),
-            _event(2, _user_projection("ok", turn_id="main:agy:2", item_id="h2.0.0", position=2)),
-            _event(3, _user_projection("ok", turn_id="main:agy:3", item_id="h3.0.0", position=3)),
-            _event(4, proven_native),
-            _event(5, image_input),
-        ]
-        assert (await _events(client, *events)).json() == {"watermark": 5}
+        assert (await _events(client, typed, foreign)).status_code == 204
+        assert (await _events(client, delivered)).status_code == 204
+        prefix = "br:" + "a" * 32
         assert _user_items(writes) == [
-            (f"inbox:{pending_id}", "same text", "user", None),
-            (
-                "br:" + "a" * 32 + ":main:agy:1:h1.0.0",
-                "typed in antigravity",
-                "unmatched",
-                "main:agy:1",
-            ),
-            (f"inbox:{inbox_id}", "ok", "user", "main:agy:2"),
-            ("br:" + "a" * 32 + ":main:agy:3:h3.0.0", "ok", "unmatched", "main:agy:3"),
-            ("br:" + "a" * 32 + ":main:agy:4:h4.0.0", "same text", "native", "main:agy:4"),
-            ("br:" + "a" * 32 + ":main:agy:5:h5.0.0", "same text", "unmatched", "main:agy:5"),
+            (f"{prefix}:i1", "same text", "unmatched", "t1"),
+            (f"{prefix}:i2", "same text", "unmatched", "t2"),
+            (f"inbox:{inbox_id}", "same text", "user", "t3"),
         ]
 
 
-async def test_projection_before_ack_completes_cleanly_and_strips_whitespace(
-    tmp_path: Path,
-) -> None:
+async def test_claude_code_records_the_uuid_derived_from_the_input_id(tmp_path: Path) -> None:
+    node = HostLocalNode(
+        tmp_path, tmp_path / "host.db", CLUSTER, frozenset({"mini"}), "mini", False, 2, Lock()
+    )
+    (tmp_path / str(AGENT)).mkdir()
+    writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, _NoWake())
+    writes.activate(AGENT)
+    record_local(node.host_db, node.local_node, AGENT)
+    inbox_id = _accept(writes, "op-claude", content="hello")
+    scope = _SCOPE.model_copy(update={"provider": "claude_code"})
+    recorded = _user_projection(
+        "hello",
+        turn_id="t1",
+        item_id="i1",
+        input_key=key_uuid(_operation_id(writes, inbox_id)),
+    )
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = apply_events(conn, scope, [recorded])
+    assert _user_items(writes) == [(f"inbox:{inbox_id}", "hello", "user", "t1")]
+
+
+async def test_a_recorded_input_is_delivered_and_its_late_ack_matches(tmp_path: Path) -> None:
     client, writes, _hub, _grant = _fixture(tmp_path)
     async with client:
         inbox_id = _accept(writes, "op-race", content="hello race\n")
         (offered,) = (await _page(client)).items
-        # Antigravity emits stripped USER_INPUT before POST /bridge/v1/inbox/ack arrives.
-        proj = _user_projection(
-            "hello race",
-            turn_id="main:agy:9",
-            item_id="h9.0.0",
-            position=9,
+        # The record shows the message before POST /bridge/v1/inbox/ack arrives.
+        recorded = _user_projection(
+            "hello race", turn_id="main:agy:9", item_id="h9.0.0", input_key=offered.operation_id
         )
-        assert (await _events(client, _event(1, proj))).json() == {"watermark": 1}
+        assert (await _events(client, recorded)).status_code == 204
         with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
             item = TimelineStoreV4().get_item_by_inbox_id(conn, inbox_id)
             assert item is not None
             assert item.status is TimelineItemStatus.COMPLETED
+        page = await _page(client)
+        assert (page.items, page.last_turn_id) == ([], None)
         ack = offered.model_dump(exclude={"content", "delivery_mode", "attachments"}, mode="json")
-        ack["receipt"] = {"provider": "antigravity", "native_key": "race-key"}
-        assert (await _post(client, BRIDGE_ACK, ack)).json() == {"already_acked": False}
+        ack["receipt"] = {"provider": "antigravity", "native_key": offered.operation_id}
+        assert (await _post(client, BRIDGE_ACK, ack)).json() == {"already_acked": True}
         assert _user_items(writes) == [(f"inbox:{inbox_id}", "hello race\n", "user", "main:agy:9")]
+
+
+async def test_a_pull_names_the_newest_turn_the_host_holds(tmp_path: Path) -> None:
+    client, _writes, _hub, _grant = _fixture(tmp_path)
+    async with client:
+        assert (await _page(client)).last_turn_id is None
+        await _post_events_ok(
+            client,
+            _assistant_projection("t1", "i1", "one"),
+            _assistant_projection("t2", "i2", "two"),
+        )
+        # An older row sent again does not become the newest.
+        await _post_events_ok(client, _assistant_projection("t1", "i1", "one"))
+        assert (await _page(client)).last_turn_id == "t2"
 
 
 async def test_updating_existing_projected_user_item_does_not_steal_later_inbox_row(
@@ -872,66 +809,29 @@ async def test_updating_existing_projected_user_item_does_not_steal_later_inbox_
 ) -> None:
     client, writes, _hub, _grant = _fixture(tmp_path)
     async with client:
-        # First a native message "ping" is inserted at br:...:t1:i1.
-        initial = _user_projection("ping", turn_id="t1", item_id="i1", position=1)
-        assert (await _events(client, _event(1, initial))).json() == {"watermark": 1}
+        # First a native message "ping" is inserted at br:...:i1.
+        initial = _user_projection("ping", turn_id="t1", item_id="i1")
+        assert (await _events(client, initial)).status_code == 204
         # Later the user sends "ping" via Meiva UI.
         inbox_id = _accept(writes, "op-ping", content="ping")
         assert await _ack_all(client) == [inbox_id]
-        # Re-emitting an update for the existing native item_id must update t1:i1, not inbox:<id>.
-        updated = _user_projection("ping", turn_id="t1", item_id="i1", position=1, source="bridge")
-        assert (await _events(client, _event(2, updated))).json() == {"watermark": 2}
+        # Re-emitting an update for the existing native item_id must update i1, not inbox:<id>.
+        updated = _user_projection(
+            "ping",
+            turn_id="t1",
+            item_id="i1",
+            source="bridge",
+            input_key=_operation_id(writes, inbox_id),
+        )
+        assert (await _events(client, updated)).status_code == 204
         assert _user_items(writes) == [
-            ("br:" + "a" * 32 + ":t1:i1", "ping", "bridge", "t1"),
+            ("br:" + "a" * 32 + ":i1", "ping", "bridge", "t1"),
             (f"inbox:{inbox_id}", "ping", "user", None),
         ]
 
 
-async def test_bridge_input_in_context_completes_and_promotes_unmatched_ack(
-    tmp_path: Path,
-) -> None:
-    client, writes, _hub, _grant = _fixture(tmp_path)
-    async with client:
-        inbox_id = _accept(writes, "op-unmatched", content="original UI text")
-        (offered,) = (await _page(client)).items
-        ack = offered.model_dump(exclude={"content", "delivery_mode", "attachments"}, mode="json")
-        ack["receipt"] = {"provider": "antigravity", "native_key": "unmatched-key"}
-        assert (await _post(client, BRIDGE_ACK, ack)).json() == {"already_acked": False}
-        await _post_events_ok(
-            client,
-            _event(
-                1,
-                _user_projection(
-                    "Native opening", turn_id="main:agy:1", item_id="h1.0.0", position=1
-                ),
-            ),
-            _event(
-                2,
-                _assistant_projection("main:agy:1", "h2.0.0", 2, "Bridge-pushed reply"),
-            ),
-            _event(
-                3,
-                BridgeArp(
-                    event=InputInContext(offered.operation_id, "main:agy:1", _SCOPE.generation)
-                ),
-            ),
-        )
-        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            item = TimelineStoreV4().get_item_by_inbox_id(conn, inbox_id)
-            assert item is not None and item.status is TimelineItemStatus.COMPLETED
-        br_prefix = "br:" + "a" * 32
-        assert _timeline_order(writes) == [
-            (f"{br_prefix}:main:agy:1:h1.0.0", "user_message"),
-            (f"{br_prefix}:main:agy:1:h2.0.0", "assistant_message"),
-            (f"inbox:{inbox_id}", "user_message"),
-        ]
-
-
-# Antigravity projects every USER_INPUT as `unmatched`; Codex and Claude Code project an input
-# they delivered as `bridge`. Either way a peer note must land on its own inbox row.
-@pytest.mark.parametrize("projected_source", ["unmatched", "bridge"])
 async def test_projected_peer_note_reconciles_into_its_inbox_system_note(
-    tmp_path: Path, projected_source: str
+    tmp_path: Path,
 ) -> None:
     client, writes, _hub, _grant = _fixture(tmp_path)
     async with client:
@@ -943,25 +843,17 @@ async def test_projected_peer_note_reconciles_into_its_inbox_system_note(
         assert await _ack_all(client) == [peer, human]
         await _post_events_ok(
             client,
-            _event(
-                1,
-                _user_projection(
-                    offered[peer],
-                    turn_id="main:agy:1",
-                    item_id="h1.0.0",
-                    position=1,
-                    source=projected_source,
-                ),
+            _user_projection(
+                offered[peer],
+                turn_id="main:agy:1",
+                item_id="h1.0.0",
+                input_key=_operation_id(writes, peer),
             ),
-            _event(
-                2,
-                _user_projection(
-                    offered[human],
-                    turn_id="main:agy:2",
-                    item_id="h2.0.0",
-                    position=2,
-                    source=projected_source,
-                ),
+            _user_projection(
+                offered[human],
+                turn_id="main:agy:2",
+                item_id="h2.0.0",
+                input_key=_operation_id(writes, human),
             ),
         )
         with writes.local_turn_transaction(AGENT, write=False) as (conn, _):

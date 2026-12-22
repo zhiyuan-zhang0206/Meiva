@@ -44,21 +44,18 @@ from meiva_meta_harness.external_bridge.core.antigravity_record import Antigravi
 from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender
 from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
 from meiva_meta_harness.external_bridge.core.codex_driver import CodexDriver
+from meiva_meta_harness.external_bridge.core.codex_reading import CodexReading
 from meiva_meta_harness.external_bridge.core.codex_sender import CodexSender
-from meiva_meta_harness.external_bridge.core.codex_state import open_codex_state
-from meiva_meta_harness.external_bridge.core.state import open_state
 
 _BINDING = BridgeBinding(
     agent_uuid=UUID("0190a000-0000-7000-8000-000000000009"),
     binding_id="c" * 32,
-    generation=1,
     provider="antigravity",
     native_session_id="cascade-attachments",
 )
 _CODEX_BINDING = BridgeBinding(
     agent_uuid=UUID("0190a000-0000-7000-8000-000000000010"),
     binding_id="d" * 32,
-    generation=1,
     provider="codex",
     native_session_id="thread-attachments",
 )
@@ -241,11 +238,10 @@ async def test_attached_sender_delivers_images_natively_and_files_as_staged_noti
 
     state_dir = tmp_path / "agy-state"
     state_dir.mkdir()
-    state = open_state(state_dir / "state.db", _BINDING, darwin=False)
     async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http:
         sender = AttachedSender(
             _client(_BINDING, http),
-            state,
+            state_dir / "uploads",
             AntigravityRecord(state_dir / "record.jsonl", session_id=_BINDING.native_session_id),
             send,
             observe,
@@ -268,7 +264,7 @@ async def test_attached_sender_delivers_images_natively_and_files_as_staged_noti
     assert len(host.acks) == 1
 
 
-async def test_attached_sender_does_not_record_attempt_when_download_fails(tmp_path: Path) -> None:
+async def test_attached_sender_sends_once_the_download_works(tmp_path: Path) -> None:
     pdf_info = AttachmentInfo(id=uuid4(), name="a.pdf", size=3, content_type="application/pdf")
     item = BridgeInboxItem(
         inbox_id=1,
@@ -278,10 +274,10 @@ async def test_attached_sender_does_not_record_attempt_when_download_fails(tmp_p
         attachments=(pdf_info,),
     )
     host = _AttachmentHost([item], {pdf_info.id: (pdf_info, b"pdf")}, fail_read=True)
-    state = open_state(tmp_path / "state.db", _BINDING, darwin=False)
+    sent: list[str] = []
 
-    async def send(_text: str, _key: str) -> None:
-        raise AssertionError("send must not run when staging fails")
+    async def send(_text: str, key: str) -> None:
+        sent.append(key)
 
     async def observe() -> tuple[AttachedRunStatus, frozenset[str]]:
         return "idle", frozenset()
@@ -289,15 +285,18 @@ async def test_attached_sender_does_not_record_attempt_when_download_fails(tmp_p
     async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http:
         sender = AttachedSender(
             _client(_BINDING, http),
-            state,
+            tmp_path / "uploads",
             AntigravityRecord(tmp_path / "record.jsonl", session_id=_BINDING.native_session_id),
             send,
             observe,
         )
         await sender.sweep(frozenset())
+        assert (sent, host.acks) == ([], [])
+        host.fail_read = False
+        await sender.sweep(frozenset())
 
-    assert state.attempt("op-fail") is None
-    assert host.acks == []
+    assert sent == ["op-fail"]
+    assert len(host.acks) == 1
 
 
 class _FakeCodexTransport:
@@ -362,17 +361,17 @@ async def test_codex_sender_delivers_inline_images_and_staged_file_notices(tmp_p
     blobs = {png_info.id: (png_info, png), pdf_info.id: (pdf_info, b"hello")}
     state_dir = tmp_path / "codex-state"
     state_dir.mkdir()
-    state = open_codex_state(state_dir / "codex.db", _CODEX_BINDING, darwin=False)
+    reading = CodexReading("thread-attachments")
     transport = _FakeCodexTransport()
     session = DesktopSession(
         "thread-attachments", cast(DaemonAppServer, transport), asyncio.Event()
     )
-    driver = CodexDriver(session, state)
+    driver = CodexDriver(session, reading)
 
     host_one = _AttachmentHost([img_only], blobs)
     async with httpx.AsyncClient(transport=httpx.MockTransport(host_one.handle)) as http:
         sender = CodexSender(
-            _client(_CODEX_BINDING, http), state, tuple, lambda _path, _wake: session
+            _client(_CODEX_BINDING, http), state_dir, reading, tuple, lambda _path, _wake: session
         )
         assert await sender._submit(driver, img_only) is True
     assert _turn_start_blocks(transport, 0) == [
@@ -383,7 +382,7 @@ async def test_codex_sender_delivers_inline_images_and_staged_file_notices(tmp_p
     host_two = _AttachmentHost([combo], blobs)
     async with httpx.AsyncClient(transport=httpx.MockTransport(host_two.handle)) as http:
         sender = CodexSender(
-            _client(_CODEX_BINDING, http), state, tuple, lambda _path, _wake: session
+            _client(_CODEX_BINDING, http), state_dir, reading, tuple, lambda _path, _wake: session
         )
         assert await sender._submit(driver, combo) is True
     block_dicts = _turn_start_blocks(transport, 1)
@@ -395,7 +394,7 @@ async def test_codex_sender_delivers_inline_images_and_staged_file_notices(tmp_p
     assert block_dicts[1]["type"] == "image"
 
 
-async def test_codex_sender_does_not_record_input_when_download_fails(tmp_path: Path) -> None:
+async def test_codex_sender_sends_nothing_when_download_fails(tmp_path: Path) -> None:
     pdf_info = AttachmentInfo(id=uuid4(), name="doc.pdf", size=5, content_type="application/pdf")
     fail_item = BridgeInboxItem(
         inbox_id=3,
@@ -406,16 +405,16 @@ async def test_codex_sender_does_not_record_input_when_download_fails(tmp_path: 
     )
     state_dir = tmp_path / "codex-fail-state"
     state_dir.mkdir()
-    state = open_codex_state(state_dir / "codex.db", _CODEX_BINDING, darwin=False)
+    reading = CodexReading("thread-attachments")
     transport = _FakeCodexTransport()
     session = DesktopSession(
         "thread-attachments", cast(DaemonAppServer, transport), asyncio.Event()
     )
-    driver = CodexDriver(session, state)
+    driver = CodexDriver(session, reading)
     fail_host = _AttachmentHost([fail_item], {pdf_info.id: (pdf_info, b"hello")}, fail_read=True)
     async with httpx.AsyncClient(transport=httpx.MockTransport(fail_host.handle)) as http:
         sender = CodexSender(
-            _client(_CODEX_BINDING, http), state, tuple, lambda _path, _wake: session
+            _client(_CODEX_BINDING, http), state_dir, reading, tuple, lambda _path, _wake: session
         )
         assert await sender._submit(driver, fail_item) is False
-    assert state.native_input("op-codex-fail") is None
+    assert [method for method, _ in transport.requests if method == "turn/start"] == []

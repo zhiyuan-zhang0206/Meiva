@@ -4,8 +4,7 @@ import asyncio
 import logging
 from collections.abc import Callable, Sequence
 from contextlib import aclosing, suppress
-from dataclasses import dataclass
-from hashlib import sha256
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
@@ -22,40 +21,48 @@ from base.lm.harness.delivery import HarnessInput, InputBlock, TextBlock
 from .bridge_attachments import combine_prompt_and_notice, stage_bridge_attachments
 from .bridge_client import BridgeClient
 from .codex_driver import CodexDriver
+from .codex_reading import CodexReading
 from .codex_socket import CodexServer
-from .codex_state import CodexState, NativeInput
 
 _log = logging.getLogger(__name__)
 _SWEEP_SECONDS = 3
 _BLOCKED = (DesktopAttachError, TransportClosedError, JsonRpcError, OSError)
 
 
+@dataclass(slots=True)
+class _Attempt:
+    """A message this process sent: into which turn, and what Codex answered."""
+
+    expected: str | None
+    admitted: bool = False
+    # `expected` refused it and Codex took nothing, so it may be sent again.
+    rejected: bool = False
+
+
 @dataclass(frozen=True, slots=True)
 class CodexSender:
     bridge: BridgeClient
-    state: CodexState
+    uploads_dir: Path
+    reading: CodexReading
     servers: Callable[[], tuple[CodexServer, ...]]
     session: Callable[[Path, asyncio.Event], DesktopSession]
     clock: Callable[[], float] | None = None
+    _attempts: dict[str, _Attempt] = field(default_factory=dict, init=False)
 
-    async def _flush(self) -> None:
-        while events := self.state.pending(25):
-            watermark = await self.bridge.events(events)
-            if not events[-1].seq <= watermark <= self.state.checkpoint().seq:
-                raise ValueError("Host returned a watermark outside the Codex Bridge outbox")
-            self.state.release(watermark)
+    async def _ack(self, item: BridgeInboxItem) -> None:
+        await self.bridge.ack(
+            item, AdmissionReceipt(provider="codex", native_key=item.operation_id)
+        )
 
-    async def _ack(self, item: BridgeInboxItem, native: NativeInput) -> None:
-        await self.bridge.ack(item, AdmissionReceipt(provider="codex", native_key=native.key))
-
-    async def _build_input(self, item: BridgeInboxItem, key: str) -> HarnessInput | None:
+    async def _build_input(self, item: BridgeInboxItem) -> HarnessInput | None:
+        key = item.operation_id
         if not item.attachments:
             return HarnessInput(key=key, blocks=(TextBlock(text=item.content),))
         try:
             prepared = await stage_bridge_attachments(
                 self.bridge,
                 item,
-                uploads_dir=self.state.database.parent / "uploads",
+                uploads_dir=self.uploads_dir,
             )
         except (OSError, RuntimeError, TimeoutError, ValueError, httpx.TransportError) as error:
             _log.warning(
@@ -71,18 +78,22 @@ class CodexSender:
         blocks.extend(prepared.image_blocks())
         return HarnessInput(key=key, blocks=tuple(blocks))
 
-    async def _submit(self, driver: CodexDriver, item: BridgeInboxItem) -> bool:
+    async def _reconcile(self, driver: CodexDriver, item: BridgeInboxItem) -> bool | None:
+        """Settle a message Codex may already hold; None means it has to be sent."""
         operation = item.operation_id
-        prior = self.state.native_input(operation)
-        if prior is not None and not prior.rejected:
-            if not prior.admitted:
-                await driver.read_tail()
-                prior = self.state.native_input(operation)
-            if prior is None or not prior.admitted:
-                return False
-            await self._ack(item, prior)
+        prior = self._attempts.get(operation)
+        if prior is not None and not prior.rejected and not prior.admitted:
+            await driver.read_tail()
+        if operation in self.reading.inputs or (prior is not None and prior.admitted):
+            await self._ack(item)
             return True
+        return False if prior is not None and not prior.rejected else None
 
+    async def _submit(self, driver: CodexDriver, item: BridgeInboxItem) -> bool:
+        settled = await self._reconcile(driver, item)
+        if settled is not None:
+            return settled
+        prior = self._attempts.get(item.operation_id)
         driver.set_status(busy=await driver.session.read_status() == "active")
         driver.drain()
         expected = driver.active_turn
@@ -94,18 +105,21 @@ class CodexSender:
             return False
         if driver.status == "idle":
             expected = None
-        scope = self.bridge.binding
-        key = sha256(f"{scope.binding_id}\0{scope.generation}\0{operation}".encode()).hexdigest()[
-            :32
-        ]
-        message = await self._build_input(item, key)
-        if message is None:
-            return False
-        native = self.state.record(operation, key, expected)
+        message = await self._build_input(item)
+        return message is not None and await self._send(driver, item, message, expected)
+
+    async def _send(
+        self,
+        driver: CodexDriver,
+        item: BridgeInboxItem,
+        message: HarnessInput,
+        expected: str | None,
+    ) -> bool:
+        attempt = self._attempts[item.operation_id] = _Attempt(expected)
         try:
             turn = await driver.session.send(message, expected)
         except DesktopSteerRejectedError as error:
-            self.state.reject(operation)
+            attempt.rejected = True
             _log.warning(
                 "Inbox %d waits for the turn that refused its steer to end: %s",
                 item.inbox_id,
@@ -121,12 +135,11 @@ class CodexSender:
             raise TransportClosedError(
                 "Codex admission is uncertain; reconcile the history tail"
             ) from error
-        with self.state.edit() as edit:
-            edit.receive(native, turn)
+        attempt.admitted = True
         driver.active_turn = turn
         driver.status = "running"
         driver.drain()
-        await self._ack(item, native)
+        await self._ack(item)
         return True
 
     async def _sweep(self, driver: CodexDriver) -> None:
@@ -156,10 +169,10 @@ class CodexSender:
         if not driver.session.subscribed and await driver.session.read_status() != "notLoaded":
             await driver.subscribe()
         driver.publish_status()
-        await self._flush()
+        await self.bridge.deliver(self.reading.unsent)
         await self._sweep(driver)
         driver.publish_status()
-        await self._flush()
+        await self.bridge.deliver(self.reading.unsent)
 
     async def _watch(self, wake: asyncio.Event) -> None:
         while True:
@@ -169,6 +182,8 @@ class CodexSender:
                         wake.set()
             except (httpx.TransportError, httpx.HTTPStatusError):
                 wake.set()
+            # Report the status again to a Host that the stream lost.
+            self.reading.status = ""
             await asyncio.sleep(_SWEEP_SECONDS)
 
     async def _attach(self, drivers: Sequence[CodexDriver]) -> CodexDriver:
@@ -195,12 +210,14 @@ class CodexSender:
     async def serve(self, wake: asyncio.Event) -> str | None:
         """Follow the thread until its App Server is gone, and return what blocks delivery."""
         # The Host proves the claim before opening any provider connection.
-        _ = await self.bridge.pull(0)
+        page = await self.bridge.pull(0)
+        if self.reading.anchor is None:
+            self.reading.host_turn = page.last_turn_id
         servers = self.servers()
         drivers = [
             CodexDriver(
                 self.session(server.path, wake),
-                self.state,
+                self.reading,
                 clock=self.clock,
                 serves_cli=server.serves_cli,
             )
@@ -219,7 +236,7 @@ class CodexSender:
         except _BLOCKED as error:
             driver.status = "unavailable"
             driver.publish_status()
-            await self._flush()
+            await self.bridge.deliver(self.reading.unsent)
             return str(error)
         else:
             return None

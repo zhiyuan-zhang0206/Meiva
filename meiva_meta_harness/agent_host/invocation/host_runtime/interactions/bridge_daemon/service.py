@@ -19,7 +19,6 @@ from base.api_contracts.external_bridge.wire import (
     BridgeHint,
     BridgePage,
     BridgePull,
-    BridgeWatermark,
 )
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_price_book
@@ -28,8 +27,7 @@ from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 
 from .events import (
-    append_events_with_items,
-    event_watermark,
+    apply_events,
     latest_applied_model,
 )
 from .inbox import (
@@ -99,39 +97,28 @@ class HostBridgeProtocol:
             self.notify(body.agent_uuid)
         return result
 
-    async def events(self, body: BridgeEvents, token: str) -> BridgeWatermark:
-        def write() -> tuple[
-            int, bool, tuple[TimelineItemV4, ...], tuple[str | None, str | None] | None
-        ]:
+    async def events(self, body: BridgeEvents, token: str) -> None:
+        def write() -> tuple[TimelineItemV4, ...]:
             with self._transaction(body, token, write=True) as conn:
-                before = event_watermark(conn, body)
-                watermark, changed, items = append_events_with_items(
-                    conn, body, body.events, prices=self.prices
-                )
-                observed_model = latest_applied_model(body.events, before)
-                return watermark, changed, items, observed_model
+                return apply_events(conn, body, body.events, prices=self.prices)
 
-        watermark, changed, items, observed_model = await asyncio.to_thread(write)
-        model_changed = False
+        items = await asyncio.to_thread(write)
+        observed_model = latest_applied_model(body.events)
         if observed_model is not None and self.on_model_observed is not None:
-            model_changed = await asyncio.to_thread(
+            _ = await asyncio.to_thread(
                 self.on_model_observed, body.agent_uuid, observed_model[0], observed_model[1]
             )
         if self.publish_item is not None:
             for item in items:
                 self.publish_item(body.agent_uuid, item)
-        if (changed or model_changed) and self.notify is not None:
+        if self.notify is not None:
             self.notify(body.agent_uuid)
-        return BridgeWatermark(watermark=watermark)
 
     async def hint(self, binding: BridgeBinding, token: str) -> BridgeHint:
         def read() -> BridgeHint:
             with self._transaction(binding, token, write=False) as conn:
                 return BridgeHint(
-                    binding_id=binding.binding_id,
-                    generation=binding.generation,
-                    inbox_watermark=inbox_watermark(conn),
-                    event_watermark=event_watermark(conn, binding),
+                    binding_id=binding.binding_id, inbox_watermark=inbox_watermark(conn)
                 )
 
         return await asyncio.to_thread(read)

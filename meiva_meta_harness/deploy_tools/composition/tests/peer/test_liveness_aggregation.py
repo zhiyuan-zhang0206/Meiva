@@ -21,7 +21,6 @@ from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
 from base.api_contracts.external_bridge.wire import (
     BridgeBackgroundItem,
     BridgeBinding,
-    BridgeEvent,
     BridgeStatus,
 )
 from base.lm.harness.session import BackgroundItem, BackgroundKind
@@ -46,7 +45,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.mcp_subscript
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import HostLocalAPI
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
-    append_events,
+    apply_events,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_status import (
     AttachedRunStatusReader,
@@ -203,7 +202,6 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
     binding = BridgeBinding(
         agent_uuid=_ROOT_228,
         binding_id="d" * 32,
-        generation=1,
         provider="antigravity",
         native_session_id="cascade-228",
     )
@@ -230,18 +228,10 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
         ],
     )
     with writes.local_turn_transaction(_ROOT_228, write=True) as (conn, _):
-        _ = append_events(
+        _ = apply_events(
             conn,
             binding,
-            [
-                BridgeEvent(
-                    binding_id=binding.binding_id,
-                    generation=binding.generation,
-                    event_id="evt-1",
-                    seq=1,
-                    payload=status_event,
-                )
-            ],
+            [status_event],
         )
     reader = AttachedRunStatusReader(writes, lambda _agent: binding)
 
@@ -344,18 +334,10 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
 
     # Going unavailable must never collapse to idle.
     with writes.local_turn_transaction(_ROOT_228, write=True) as (conn, _):
-        _ = append_events(
+        _ = apply_events(
             conn,
             binding,
-            [
-                BridgeEvent(
-                    binding_id=binding.binding_id,
-                    generation=binding.generation,
-                    event_id="evt-2",
-                    seq=2,
-                    payload=BridgeStatus(status="unavailable", working=False),
-                )
-            ],
+            [BridgeStatus(status="unavailable", working=False)],
         )
     http_status, body, _ = await routes.read_timeline(
         UserTimelinePage(agent=_ROOT_228).model_dump_json().encode()

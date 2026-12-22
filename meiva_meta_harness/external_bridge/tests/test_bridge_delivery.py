@@ -1,7 +1,6 @@
 import json
 from collections.abc import Generator
 from contextlib import contextmanager
-from dataclasses import replace
 from pathlib import Path
 from uuid import UUID
 
@@ -21,7 +20,6 @@ from base.api_contracts.external_bridge.wire import (
     BridgeInboxItem,
     BridgePage,
     BridgeProjection,
-    BridgeProjectionReset,
     BridgePull,
     BridgeStatus,
 )
@@ -31,12 +29,10 @@ from meiva_meta_harness.external_bridge.core.antigravity_record import Antigravi
 from meiva_meta_harness.external_bridge.core.antigravity_session import AntigravitySession
 from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender
 from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
-from meiva_meta_harness.external_bridge.core.state import open_state
 
 _BINDING = BridgeBinding(
     agent_uuid=UUID("0190a000-0000-7000-8000-000000000001"),
     binding_id="a" * 32,
-    generation=2,
     provider="antigravity",
     native_session_id="cascade-example",
 )
@@ -50,25 +46,22 @@ class _Host:
     events: list[BridgeEvents]
     pulls: list[int]
     drop_ack_reply: bool
-    watermark: int
+    down: bool
 
     def __init__(self) -> None:
         self.requests = []
         self.events = []
         self.pulls = []
         self.drop_ack_reply = False
-        self.watermark = 0
+        self.down = False
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         assert request.headers["Authorization"] == "Bearer fixture-daemon"
         match request.url.path:
             case str(path) if path == BRIDGE_HINTS:
-                assert request.url.params["generation"] == str(_BINDING.generation)
                 hint = BridgeHint(
                     binding_id=_BINDING.binding_id,
-                    generation=_BINDING.generation,
                     inbox_watermark=_ITEM.inbox_id,
-                    event_watermark=self.watermark,
                 )
                 return httpx.Response(200, text=f"data: {hint.model_dump_json()}\n\n")
             case str(path) if path == BRIDGE_PULL:
@@ -80,20 +73,15 @@ class _Host:
             case str(path) if path == BRIDGE_ACK:
                 ack = BridgeAck.model_validate_json(request.content)
                 assert ack.operation_id == _ITEM.operation_id
-                assert ack.generation == _BINDING.generation
                 self.requests.append(ack)
                 if self.drop_ack_reply:
                     raise httpx.ReadTimeout("Host ACK response was lost")
                 return httpx.Response(200, json={"already_acked": len(self.requests) > 1})
             case str(path) if path == BRIDGE_EVENTS:
-                query = BridgeEvents.model_validate_json(request.content)
-                self.events.append(query)
-                if query.events[0].seq != self.watermark + 1:
-                    return httpx.Response(
-                        409, json={"code": "event_gap", "watermark": self.watermark}
-                    )
-                self.watermark = query.events[-1].seq
-                return httpx.Response(200, json={"watermark": self.watermark})
+                if self.down:
+                    raise httpx.ConnectError("Host restarting")
+                self.events.append(BridgeEvents.model_validate_json(request.content))
+                return httpx.Response(204)
             case _:
                 raise AssertionError(request.url.path)
 
@@ -108,21 +96,29 @@ def _sender(root: Path, http: httpx.AsyncClient) -> Generator[AttachedSender]:
         assert text == _ITEM.content
         with (root / "calls").open("a") as log:
             _ = log.write(f"{key}\n")
+        row = {
+            "type": "USER_INPUT",
+            "status": "DONE",
+            "created_at": "2026-12-20T08:00:00Z",
+            "clientMessageId": key,
+            "content": f"<USER_REQUEST>{text}</USER_REQUEST>",
+        }
+        with (root / "record.jsonl").open("a") as record:
+            _ = record.write(json.dumps(row) + "\n")
 
     async def observe() -> tuple[AttachedRunStatus, frozenset[str]]:
         return "idle", frozenset()
 
-    state = open_state(root / "state.db", _BINDING, darwin=False)
     yield AttachedSender(
         bridge,
-        state,
+        root / "uploads",
         AntigravityRecord(root / "record.jsonl", session_id=_BINDING.native_session_id),
         send,
         observe,
     )
 
 
-async def test_lost_host_ack_retries_exactly_after_restart(tmp_path: Path) -> None:
+async def test_lost_host_ack_is_retried_after_restart_from_the_record(tmp_path: Path) -> None:
     host = _Host()
     async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http:
         with _sender(tmp_path, http) as sender:
@@ -131,6 +127,7 @@ async def test_lost_host_ack_retries_exactly_after_restart(tmp_path: Path) -> No
                 await sender.sweep(frozenset())
         host.drop_ack_reply = False
         with _sender(tmp_path, http) as restarted:
+            await restarted.publish_projection("idle")
             await restarted.sweep(frozenset())
             (hint,) = [hint async for hint in restarted.bridge.hints()]
             assert hint.inbox_watermark == _ITEM.inbox_id
@@ -160,20 +157,19 @@ async def test_uncertain_native_send_requires_evidence_before_ack(tmp_path: Path
     assert calls == [acked.receipt.native_key]
 
 
-async def test_projection_reconciles_from_host_watermark_after_local_checkpoint_loss(
-    tmp_path: Path,
-) -> None:
+async def test_events_the_host_could_not_take_are_sent_again(tmp_path: Path) -> None:
     host = _Host()
-    host.watermark = 3
     async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http:
         with _sender(tmp_path, http) as sender:
+            host.down = True
+            with pytest.raises(httpx.ConnectError):
+                await sender.publish_projection("idle")
+            host.down = False
             await sender.publish_projection("idle")
-            assert sender.state.checkpoint().seq == 4
             await sender.publish_projection("idle")
-            assert sender.state.pending(limit=10) == []
-    assert [event.seq for batch in host.events for event in batch.events] == [1, 4, 5]
-    assert isinstance(host.events[1].events[0].payload, BridgeProjectionReset)
-    assert isinstance(host.events[-1].events[-1].payload, BridgeStatus)
+    (batch,) = host.events
+    (status,) = batch.events
+    assert isinstance(status, BridgeStatus)
 
 
 async def test_record_items_while_idle_repeat_the_status_that_closes_their_turn(
@@ -189,12 +185,12 @@ async def test_record_items_while_idle_repeat_the_status_that_closes_their_turn(
                 '"tool_calls":[],"created_at":"2026-12-20T08:00:00Z"}\n'
             )
             await sender.publish_projection("idle")
-    last = [event.payload for event in host.events[-1].events]
+    last = [event for batch in host.events for event in batch.events][-2:]
     assert isinstance(last[0], BridgeProjection)
     assert isinstance(last[-1], BridgeStatus)
 
 
-def test_native_projection_waits_for_complete_rows_and_resets_on_replacement(
+def test_native_projection_waits_for_complete_rows_and_rereads_a_replaced_record(
     tmp_path: Path,
 ) -> None:
     record = tmp_path / "record.jsonl"
@@ -204,27 +200,20 @@ def test_native_projection_waits_for_complete_rows_and_resets_on_replacement(
         '"tool_calls":[],"created_at":"2026-12-20T08:00:00Z"}'
     )
     _ = record.write_text(row)
-    state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
-    point = state.checkpoint()
-    _, payloads, _ = projection.read(point)
-    assert payloads == []
+    assert projection.read() == []
     with record.open("a") as stream:
         _ = stream.write("\n")
-    point, payloads, _ = projection.read(point)
-    (item,) = payloads
+    (item,) = projection.read()
     assert isinstance(item, BridgeProjection)
     assert item.item.kind == "assistant_message"
     assert item.item.payload == "Selected native reply"
     assert item.item.reply_mode == "bridge"
-    state.stage(point, payloads)
     detached = tmp_path / "detached.jsonl"
     _ = detached.write_text(row.replace("Selected native reply", "A different reply") + "\n")
     _ = detached.replace(record)
-    _, reset_payloads, _ = projection.read(replace(point, seq=state.checkpoint().seq))
-    reset, replacement = reset_payloads
-    assert isinstance(reset, BridgeProjectionReset)
+    (replacement,) = projection.read()
     assert isinstance(replacement, BridgeProjection)
-    assert replacement.position == item.position
+    assert replacement.provider_item_id == item.provider_item_id
     assert replacement.item.payload == "A different reply"
 
 
@@ -326,10 +315,7 @@ def test_native_projection_includes_subagent_calls_and_outputs(tmp_path: Path) -
     _ = record.write_text(
         "\n".join(json.dumps(row) for row in _subagent_record_rows(child_id)) + "\n"
     )
-    state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
-    _, payloads, _ = AntigravityRecord(record, session_id=_BINDING.native_session_id).read(
-        state.checkpoint()
-    )
+    payloads = AntigravityRecord(record, session_id=_BINDING.native_session_id).read()
     items = [p.item for p in payloads if isinstance(p, BridgeProjection)]
 
     calls = [item for item in items if item.kind == "tool_call"]
@@ -352,10 +338,7 @@ def test_native_projection_tags_typed_system_notes(tmp_path: Path) -> None:
     _ = record.write_text(
         "\n".join(json.dumps(row) for row in _subagent_record_rows(child_id)) + "\n"
     )
-    state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
-    _, payloads, _ = AntigravityRecord(record, session_id=_BINDING.native_session_id).read(
-        state.checkpoint()
-    )
+    payloads = AntigravityRecord(record, session_id=_BINDING.native_session_id).read()
     notes = [
         p.item for p in payloads if isinstance(p, BridgeProjection) and p.item.kind == "system_note"
     ]
@@ -525,39 +508,23 @@ async def test_session_observe_reads_subagents_from_summaries_without_full_traje
     assert calls == ["GetAllCascadeTrajectories", "GetAllCascadeTrajectories"]
 
 
-def test_antigravity_record_warms_multi_block_checkpoint_in_one_read(tmp_path: Path) -> None:
+def test_antigravity_record_reads_a_multi_block_record_to_its_end(tmp_path: Path) -> None:
     record = tmp_path / "record.jsonl"
     row_tpl = (
         '{{"type":"PLANNER_RESPONSE","status":"DONE","content":"msg-{idx:05d} {pad}",'
         '"tool_calls":[],"created_at":"2026-12-20T08:00:00Z"}}\n'
     )
     pad = "a" * 4000
-    chunk = "".join(row_tpl.format(idx=i, pad=pad) for i in range(180))
-    _ = record.write_text(chunk)
-    checkpoint_offset = record.stat().st_size
-    assert checkpoint_offset > 600_000
+    _ = record.write_text("".join(row_tpl.format(idx=i, pad=pad) for i in range(180)))
+    assert record.stat().st_size > 600_000
 
-    first_reader = AntigravityRecord(record, session_id=_BINDING.native_session_id)
-    state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
-    saved_point, _, _ = first_reader.read(state.checkpoint())
-    while first_reader.offset < checkpoint_offset:
-        saved_point, _, _ = first_reader.read(saved_point)
-    assert saved_point.offset == checkpoint_offset
-
-    # Append a new row past the checkpoint and restart with a fresh reader.
-    tail = (
-        '{"type":"PLANNER_RESPONSE","status":"DONE","content":"after-warmup",'
-        '"tool_calls":[],"created_at":"2026-12-20T08:01:00Z"}\n'
-    )
-    with record.open("a") as stream:
-        _ = stream.write(tail)
-
-    restarted = AntigravityRecord(record, session_id=_BINDING.native_session_id)
-    next_point, payloads, _ = restarted.read(saved_point)
-    assert restarted.offset == record.stat().st_size
-    assert next_point.offset == record.stat().st_size
-    items = [p.item for p in payloads if isinstance(p, BridgeProjection)]
-    assert [item.payload for item in items] == ["after-warmup"]
+    reader = AntigravityRecord(record, session_id=_BINDING.native_session_id)
+    payloads = reader.read()
+    assert not reader.at_end
+    while not reader.at_end:
+        payloads += reader.read()
+    assert reader.offset == record.stat().st_size
+    assert len([p for p in payloads if isinstance(p, BridgeProjection)]) == 180
 
 
 def _write_media_fixture(tmp_path: Path) -> tuple[Path, Path, Path, Path, Path]:
@@ -624,10 +591,7 @@ def test_antigravity_user_input_projects_media_and_degrades_when_missing(tmp_pat
         },
     ]
     _ = record.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
-    state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
-    _, payloads, _ = AntigravityRecord(record, session_id=_BINDING.native_session_id).read(
-        state.checkpoint()
-    )
+    payloads = AntigravityRecord(record, session_id=_BINDING.native_session_id).read()
     first, second = (
         p.item
         for p in payloads
@@ -780,9 +744,6 @@ def test_antigravity_record_recovers_background_items_during_warmup_and_live(
     _ = record.write_text("\n".join(json.dumps(r) for r in _background_record_rows()) + "\n")
     now = datetime(2026, 12, 21, 9, 0, tzinfo=UTC).timestamp()
 
-    first = AntigravityRecord(record, session_id=_BINDING.native_session_id)
-    state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
-    point, _, _ = first.read(state.checkpoint())
     active_sub = AgySubagentInfo(
         external_id="sub-1",
         running=True,
@@ -793,7 +754,7 @@ def test_antigravity_record_recovers_background_items_during_warmup_and_live(
     idle_sub = AgySubagentInfo(external_id="sub-2", running=False, label="Done")
 
     restarted = AntigravityRecord(record, session_id=_BINDING.native_session_id)
-    _, _, _ = restarted.read(point)
+    _ = restarted.read()
     items = restarted.background_items(now=now, active_subagents=(active_sub, idle_sub))
     assert [(item.kind, item.item_id, item.active_workers_count) for item in items] == [
         ("schedule", "cascade-example/task-10", 0),
@@ -882,10 +843,7 @@ async def test_attached_sender_publishes_background_deltas_and_clears_on_unavail
             await sender.publish_projection("unavailable")
 
     statuses = [
-        event.payload
-        for batch in host.events
-        for event in batch.events
-        if isinstance(event.payload, BridgeStatus)
+        event for batch in host.events for event in batch.events if isinstance(event, BridgeStatus)
     ]
     assert [
         (s.status, s.working, [item.item_id for item in (s.background_items or ())])
@@ -952,9 +910,8 @@ def test_antigravity_record_projects_authoritative_work_item_timing(tmp_path: Pa
         },
     ]
     _ = record.write_text("".join(json.dumps(row) + "\n" for row in rows))
-    state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
     reader = AntigravityRecord(record, session_id=_BINDING.native_session_id)
-    _, payloads, _ = reader.read(state.checkpoint())
+    payloads = reader.read()
     items = [p.item for p in payloads if isinstance(p, BridgeProjection)]
     summary = [(item.kind, item.started_at, item.ended_at) for item in items]
     assert summary == [

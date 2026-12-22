@@ -5,25 +5,15 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
-from uuid import UUID
 
 import pytest
 
-from base.api_contracts.external_bridge.wire import BridgeBinding, BridgeStatus, BridgeUsage
+from base.api_contracts.external_bridge.wire import BridgeStatus, BridgeUsage
 from base.lm.harness.codex.daemon_transport import DaemonAppServer
 from base.lm.harness.codex.desktop import DesktopSession
 from base.lm.harness.codex.frames import JsonObject
 from meiva_meta_harness.external_bridge.core.codex_driver import CodexDriver
-from meiva_meta_harness.external_bridge.core.codex_state import CodexState, open_codex_state
-from meiva_meta_harness.external_bridge.core.state import Checkpoint
-
-_BINDING = BridgeBinding(
-    agent_uuid=UUID("0190a000-0000-7000-8000-000000000002"),
-    binding_id="b" * 32,
-    generation=1,
-    provider="codex",
-    native_session_id="thread-1",
-)
+from meiva_meta_harness.external_bridge.core.codex_reading import CodexReading
 
 
 class _FakeTransport:
@@ -58,27 +48,23 @@ class _FakeTransport:
         return {}
 
 
-def _make_driver(tmp_path: Path) -> tuple[CodexDriver, _FakeTransport, CodexState]:
+def _make_driver(tmp_path: Path) -> tuple[CodexDriver, _FakeTransport, CodexReading]:
     transport = _FakeTransport()
     session = DesktopSession(
         "thread-1",
         cast(DaemonAppServer, transport),
         asyncio.Event(),
     )
-    state = open_codex_state(tmp_path / "codex.db", _BINDING, darwin=False)
-    return CodexDriver(session, state), transport, state
+    reading = CodexReading("thread-1")
+    return CodexDriver(session, reading), transport, reading
 
 
-def _statuses(state: CodexState) -> list[BridgeStatus]:
-    return [
-        event.payload
-        for event in state.pending(limit=100)
-        if isinstance(event.payload, BridgeStatus)
-    ]
+def _statuses(reading: CodexReading) -> list[BridgeStatus]:
+    return [event for event in reading.unsent if isinstance(event, BridgeStatus)]
 
 
 def test_codex_driver_emits_explicit_working_and_surviving_unified_exec(tmp_path: Path) -> None:
-    driver, transport, state = _make_driver(tmp_path)
+    driver, transport, reading = _make_driver(tmp_path)
 
     # Turn starts with an in-progress unified_exec command: working=True, background_items=[].
     transport.emit(
@@ -101,7 +87,7 @@ def test_codex_driver_emits_explicit_working_and_surviving_unified_exec(tmp_path
     )
     driver.drain()
     driver.publish_status()
-    assert [(s.status, s.working, s.background_items) for s in _statuses(state)] == [
+    assert [(s.status, s.working, s.background_items) for s in _statuses(reading)] == [
         ("running", True, []),
     ]
 
@@ -112,7 +98,7 @@ def test_codex_driver_emits_explicit_working_and_surviving_unified_exec(tmp_path
     )
     driver.drain()
     driver.publish_status()
-    latest = _statuses(state)[-1]
+    latest = _statuses(reading)[-1]
     assert latest.status == "idle"
     assert latest.working is False
     assert latest.background_items is not None
@@ -139,14 +125,14 @@ def test_codex_driver_emits_explicit_working_and_surviving_unified_exec(tmp_path
     )
     driver.drain()
     driver.publish_status()
-    cleared = _statuses(state)[-1]
+    cleared = _statuses(reading)[-1]
     assert cleared.status == "idle"
     assert cleared.working is False
     assert cleared.background_items == []
 
 
 def test_codex_driver_drops_interrupted_commands_and_clears_on_unavailable(tmp_path: Path) -> None:
-    driver, transport, state = _make_driver(tmp_path)
+    driver, transport, reading = _make_driver(tmp_path)
     transport.emit(
         "turn/started",
         {"threadId": "thread-1", "turn": {"id": "turn-2", "status": "inProgress", "items": []}},
@@ -171,7 +157,7 @@ def test_codex_driver_drops_interrupted_commands_and_clears_on_unavailable(tmp_p
     )
     driver.drain()
     driver.publish_status()
-    idle = _statuses(state)[-1]
+    idle = _statuses(reading)[-1]
     assert idle.status == "idle"
     assert idle.working is False
     assert idle.background_items == []
@@ -201,26 +187,22 @@ def test_codex_driver_drops_interrupted_commands_and_clears_on_unavailable(tmp_p
     )
     driver.drain()
     driver.publish_status()
-    assert len(_statuses(state)[-1].background_items or ()) == 1
+    assert len(_statuses(reading)[-1].background_items or ()) == 1
 
     driver.status = "unavailable"
     driver.publish_status()
-    unavail = _statuses(state)[-1]
+    unavail = _statuses(reading)[-1]
     assert unavail.status == "unavailable"
     assert unavail.working is None
     assert unavail.background_items == []
 
 
-def _usages(state: CodexState) -> list[BridgeUsage]:
-    return [
-        event.payload
-        for event in state.pending(limit=100)
-        if isinstance(event.payload, BridgeUsage)
-    ]
+def _usages(reading: CodexReading) -> list[BridgeUsage]:
+    return [event for event in reading.unsent if isinstance(event, BridgeUsage)]
 
 
-def test_codex_driver_tracks_model_effort_reroute_and_live_usage_fallback(tmp_path: Path) -> None:
-    driver, transport, state = _make_driver(tmp_path)
+def test_codex_driver_tracks_model_effort_and_reroute(tmp_path: Path) -> None:
+    driver, transport, reading = _make_driver(tmp_path)
     driver.clock = lambda: 1_700_000_000.0
     driver.status = "running"
 
@@ -231,37 +213,12 @@ def test_codex_driver_tracks_model_effort_reroute_and_live_usage_fallback(tmp_pa
             "threadSettings": {"model": "gpt-5.6-luna", "effort": "high"},
         },
     )
-    transport.emit(
-        "thread/tokenUsage/updated",
-        {
-            "threadId": "thread-1",
-            "turnId": "turn-live",
-            "tokenUsage": {
-                "last": {
-                    "inputTokens": 500,
-                    "cachedInputTokens": 200,
-                    "outputTokens": 40,
-                    "reasoningOutputTokens": 10,
-                },
-                "total": {
-                    "inputTokens": 500,
-                    "cachedInputTokens": 200,
-                    "outputTokens": 40,
-                    "reasoningOutputTokens": 10,
-                },
-            },
-        },
-    )
     driver.drain()
     driver.publish_status()
-    assert (_statuses(state)[-1].model, _statuses(state)[-1].reasoning_effort) == (
+    assert (_statuses(reading)[-1].model, _statuses(reading)[-1].reasoning_effort) == (
         "gpt-5.6-luna",
         "high",
     )
-    usages = _usages(state)
-    assert [
-        (u.call_id, u.model, u.input_tokens, u.cache_read_tokens, u.output_tokens) for u in usages
-    ] == [("codex:thread-1:turn-live:step:1", "gpt-5.6-luna", 500, 200, 40)]
 
     transport.emit(
         "model/rerouted",
@@ -275,7 +232,7 @@ def test_codex_driver_tracks_model_effort_reroute_and_live_usage_fallback(tmp_pa
     )
     driver.drain()
     driver.publish_status()
-    assert (_statuses(state)[-1].model, _statuses(state)[-1].reasoning_effort) == (
+    assert (_statuses(reading)[-1].model, _statuses(reading)[-1].reasoning_effort) == (
         "gpt-5.6-nova",
         "high",
     )
@@ -289,7 +246,7 @@ def test_codex_driver_tracks_model_effort_reroute_and_live_usage_fallback(tmp_pa
     )
     driver.drain()
     driver.publish_status()
-    assert (_statuses(state)[-1].model, _statuses(state)[-1].reasoning_effort) == (
+    assert (_statuses(reading)[-1].model, _statuses(reading)[-1].reasoning_effort) == (
         "gpt-5.6-nova",
         None,
     )
@@ -305,7 +262,7 @@ def test_codex_driver_tracks_model_effort_reroute_and_live_usage_fallback(tmp_pa
         driver.drain()
 
 
-def test_codex_driver_backfills_rollout_usage_without_double_counting(
+def test_codex_driver_reads_usage_from_the_rollout_once(
     tmp_path: Path,
 ) -> None:
     rollout = tmp_path / "rollout-thread-1.jsonl"
@@ -342,8 +299,8 @@ def test_codex_driver_backfills_rollout_usage_without_double_counting(
             "type": "token_usage_record",
             "payload": {
                 "thread_id": "thread-1",
-                "turn_id": "turn-live-already",
-                "response_id": "resp-live-dup",
+                "turn_id": "turn-second",
+                "response_id": "resp-hist-2",
                 "usage": {
                     "input_tokens": 200,
                     "cached_input_tokens": 0,
@@ -355,46 +312,27 @@ def test_codex_driver_backfills_rollout_usage_without_double_counting(
     ]
     _ = rollout.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
 
-    state = open_codex_state(tmp_path / "codex.db", _BINDING, darwin=False)
-    # The thread was observed, and none of its rollout usage is counted yet.
-    state.stage(Checkpoint(offset=0, file_id="thread-1", anchor="", seq=5, status="idle"), ())
-
+    reading = CodexReading("thread-1")
     transport = _FakeTransport()
     session = DesktopSession("thread-1", cast(DaemonAppServer, transport), asyncio.Event())
     session.rollout_path = str(rollout)
-    driver = CodexDriver(session, state, clock=lambda: 1_700_000_010.0)
+    driver = CodexDriver(session, reading, clock=lambda: 1_700_000_010.0)
     driver.status = "idle"
-
-    # Simulate a turn that already emitted live fallback usage before rollout appeared.
-    with state.edit() as edit:
-        view = edit.turn("turn-live-already")
-        view.usage_steps = 1
-        edit.put_turn("turn-live-already", view)
-
-    # Live notification arriving while rollout is readable must be skipped.
-    transport.emit(
-        "thread/tokenUsage/updated",
-        {
-            "threadId": "thread-1",
-            "turnId": "turn-hist",
-            "tokenUsage": {
-                "last": {"inputTokens": 999, "outputTokens": 99},
-                "total": {"inputTokens": 999, "outputTokens": 99},
-            },
-        },
-    )
-    driver.drain()
+    driver.publish_status()
     driver.publish_status()
 
-    usages = _usages(state)
-    assert [u.call_id for u in usages] == ["codex:thread-1:resp-hist-1"]
+    usages = _usages(reading)
+    assert [u.call_id for u in usages] == [
+        "codex:thread-1:resp-hist-1",
+        "codex:thread-1:resp-hist-2",
+    ]
     assert (usages[0].model, usages[0].input_tokens, usages[0].cache_read_tokens) == (
         "gpt-5.6-luna",
         1000,
         600,
     )
-    assert state.checkpoint().usage_offset == rollout.stat().st_size
-    assert (_statuses(state)[-1].model, _statuses(state)[-1].reasoning_effort) == (
+    assert reading.usage_offset == rollout.stat().st_size
+    assert (_statuses(reading)[-1].model, _statuses(reading)[-1].reasoning_effort) == (
         "gpt-5.6-luna",
         "low",
     )
@@ -403,7 +341,7 @@ def test_codex_driver_backfills_rollout_usage_without_double_counting(
 def test_codex_driver_tracks_subagent_threads_and_clears_on_activity_or_unavailable(
     tmp_path: Path,
 ) -> None:
-    driver, transport, state = _make_driver(tmp_path)
+    driver, transport, reading = _make_driver(tmp_path)
     driver.clock = lambda: 1_700_000_100.0
     driver.status = "idle"
 
@@ -431,7 +369,7 @@ def test_codex_driver_tracks_subagent_threads_and_clears_on_activity_or_unavaila
     )
     driver.drain()
     driver.publish_status()
-    bg = _statuses(state)[-1].background_items or []
+    bg = _statuses(reading)[-1].background_items or []
     assert [(item.kind, item.item_id, item.working) for item in bg] == [("agent", "child-1", True)]
 
     # Child completion via subAgentActivity clears it immediately.
@@ -451,7 +389,7 @@ def test_codex_driver_tracks_subagent_threads_and_clears_on_activity_or_unavaila
     )
     driver.drain()
     driver.publish_status()
-    assert _statuses(state)[-1].background_items == []
+    assert _statuses(reading)[-1].background_items == []
 
     # Child lifecycle turn/started reopens it; unavailable clears it.
     transport.emit(
@@ -460,8 +398,8 @@ def test_codex_driver_tracks_subagent_threads_and_clears_on_activity_or_unavaila
     )
     driver.drain()
     driver.publish_status()
-    assert len(_statuses(state)[-1].background_items or []) == 1
+    assert len(_statuses(reading)[-1].background_items or []) == 1
 
     driver.status = "unavailable"
     driver.publish_status()
-    assert _statuses(state)[-1].background_items == []
+    assert _statuses(reading)[-1].background_items == []

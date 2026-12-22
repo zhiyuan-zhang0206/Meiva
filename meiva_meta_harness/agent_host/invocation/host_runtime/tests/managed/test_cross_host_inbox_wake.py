@@ -220,7 +220,6 @@ _DAEMON_TOKEN = "fixture-daemon-token"  # noqa: S105
 _SCOPE = BridgeBinding(
     agent_uuid=AGENT,
     binding_id="a" * 32,
-    generation=1,
     provider="antigravity",
     native_session_id="fixture-cascade",
 )
@@ -367,7 +366,6 @@ async def _assert_daemon_inbox_round_trip(daemon: httpx.AsyncClient) -> None:
     ack = BridgeAck(
         agent_uuid=_SCOPE.agent_uuid,
         binding_id=_SCOPE.binding_id,
-        generation=_SCOPE.generation,
         provider=_SCOPE.provider,
         native_session_id=_SCOPE.native_session_id,
         inbox_id=item.inbox_id,

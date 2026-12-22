@@ -31,7 +31,6 @@ def _binding(index: int) -> BridgeBinding:
     return BridgeBinding(
         agent_uuid=UUID(f"0190a000-0000-7000-8000-{index:012d}"),
         binding_id=f"{index:032x}",
-        generation=1,
         provider="claude_code",
         native_session_id=f"session-{index}",
     )

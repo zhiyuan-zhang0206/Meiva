@@ -26,7 +26,6 @@ from meiva_meta_harness.external_bridge.core.follow import follow_bindings
 class BridgeCliContext:
     environ: Mapping[str, str]
     home_dir: Path
-    darwin: bool
     uid: int
     clock: Callable[[], float]
 
@@ -70,14 +69,14 @@ async def _serve_session(
     bridge = BridgeClient(host, binding)
     match Harness(binding.provider):
         case Harness.CLAUDE_CODE:
-            claude = ClaudeEndpoint(ctx.home_dir, ctx.environ, ctx.darwin, ctx.clock)
+            claude = ClaudeEndpoint(ctx.home_dir, ctx.environ, ctx.clock)
             await run_claude(bridge, claude, state_dir)
         case Harness.CODEX:
             servers = partial(codex_servers, state_dir, home_dir=ctx.home_dir, environ=ctx.environ)
-            codex = CodexEndpoint(ctx.uid, ctx.darwin, servers, ctx.clock)
+            codex = CodexEndpoint(ctx.uid, servers, ctx.clock)
             await run_codex(bridge, codex, state_dir)
         case Harness.ANTIGRAVITY:
-            antigravity = AntigravityEndpoint(ctx.home_dir, ctx.darwin, ctx.clock)
+            antigravity = AntigravityEndpoint(ctx.home_dir, ctx.clock)
             await run_antigravity(bridge, antigravity, state_dir)
         case _:
             raise ValueError(f"The Bridge has no {binding.provider} sessions")

@@ -13,7 +13,7 @@ from uuid import UUID
 import httpx
 import pytest
 
-from base.api_contracts.external_bridge.wire import BridgeBinding, BridgeEvent, BridgeStatus
+from base.api_contracts.external_bridge.wire import BridgeBinding, BridgeStatus
 from base.api_contracts.harness.values import AgentRunStatus, AttachedRunStatus
 from base.daemon.http_transport import start_daemon_http
 from base.host.boundary.untyped import object_of
@@ -46,7 +46,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.mcp_subscript
     record_agent_contact,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
-    append_events,
+    apply_events,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_status import (
     AttachedRunStatusReader,
@@ -219,7 +219,6 @@ async def test_peer_status_reads_durable_bridge_projection(
     binding = BridgeBinding(
         agent_uuid=OTHER_AGENT,
         binding_id="a" * 32,
-        generation=1,
         provider="antigravity",
         native_session_id="fixture-cascade",
     )
@@ -294,18 +293,10 @@ def _stage_attached_home(
     with writes.local_turn_transaction(binding.agent_uuid, write=True) as (conn, _):
         _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
         if has_projection:
-            append_events(
+            _ = apply_events(
                 conn,
                 binding,
-                [
-                    BridgeEvent(
-                        binding_id=binding.binding_id,
-                        generation=binding.generation,
-                        event_id="running",
-                        seq=1,
-                        payload=BridgeStatus(status="running"),
-                    )
-                ],
+                [BridgeStatus(status="running")],
             )
 
 

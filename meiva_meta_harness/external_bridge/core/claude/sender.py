@@ -7,8 +7,7 @@ import contextlib
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
-from dataclasses import dataclass, field, replace
-from hashlib import sha256
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
@@ -28,8 +27,7 @@ from base.lm.harness.claude.peer import PeerMessage
 from base.lm.harness.delivery import HarnessInput, ImageBlock, TextBlock
 
 from ..bridge_attachments import combine_prompt_and_notice, stage_bridge_attachments
-from ..bridge_client import BridgeClient, EventConflictError
-from ..state import BridgeState, Checkpoint, NativeOpening
+from ..bridge_client import BridgeClient
 from .record import BRIDGE_SENDER, ClaudeRecord
 from .runner import ClaudeResumeOptions, run_resume_turn
 from .session_socket import post_message
@@ -42,7 +40,6 @@ from .sessions import (
 )
 
 _log = logging.getLogger(__name__)
-_EVENT_BATCH = 25
 _SWEEP_INTERVAL = 3
 
 ResumeTurnFn = Callable[
@@ -74,7 +71,7 @@ class ClaudeSender:
     """Continuous JSONL projection, and delivery to the open session or, when closed, by `--resume`."""
 
     bridge: BridgeClient
-    state: BridgeState
+    uploads_dir: Path
     claude_home: Path
     session_id: str
     resume_options: Callable[[], ClaudeResumeOptions]
@@ -85,18 +82,14 @@ class ClaudeSender:
     _record: ClaudeRecord | None = field(default=None, init=False)
     _active_turn: asyncio.Task[None] | None = field(default=None, init=False)
     _posted: dict[str, _Process | None] = field(default_factory=dict, init=False)
-    _hint_watermark: int | None = field(default=None, init=False)
+    # Messages this process already resumed the session with.
+    _resumed: set[str] = field(default_factory=set, init=False)
+    _unsent: list[BridgePayload] = field(default_factory=list, init=False)
+    _status: AttachedRunStatus | None = field(default=None, init=False)
+    _items_since_status: bool = field(default=False, init=False)
     _last_background: tuple[BridgeBackgroundItem, ...] | None = field(default=None, init=False)
     _last_model: tuple[str | None, str | None] | None = field(default=None, init=False)
     _resync_status: bool = field(default=False, init=False)
-
-    def _native_key(self, item: BridgeInboxItem) -> str:
-        scope = self.bridge.binding
-        return sha256(
-            "\0".join(
-                (scope.provider, scope.native_session_id, scope.binding_id, item.operation_id)
-            ).encode()
-        ).hexdigest()[:32]
 
     def _turn_running(self) -> bool:
         return self._active_turn is not None and not self._active_turn.done()
@@ -120,66 +113,41 @@ class ClaudeSender:
             return cwd_from_transcript(transcript)
         return None
 
-    async def _flush_events(self) -> None:
-        events = self.state.pending(_EVENT_BATCH)
-        while events:
+    async def _project_record(self, record: ClaudeRecord) -> None:
+        while True:
             try:
-                watermark = await self.bridge.events(events)
-            except EventConflictError as error:
-                self.state.rebase(error.watermark)
-                if self._record is not None:
-                    self._record.reset()
-                self._last_background = None
-                self._last_model = None
+                payloads = await asyncio.to_thread(record.read)
+            except FileNotFoundError:
                 return
-            if not events[-1].seq <= watermark <= self.state.checkpoint().seq:
-                raise ValueError("Host returned a watermark outside the Bridge outbox")
-            self.state.release(watermark)
-            events = self.state.pending(_EVENT_BATCH)
-
-    async def _read_record(
-        self, record: ClaudeRecord | None, point: Checkpoint
-    ) -> tuple[Checkpoint, list[BridgePayload], list[NativeOpening]]:
-        if record is None:
-            return point, [], []
-        wire_map = {key_uuid(key): key for key in self.state.unresolved_native_keys()}
-        try:
-            return await asyncio.to_thread(record.read, point, match_wire_id=wire_map.get)
-        except FileNotFoundError:
-            return point, [], []
+            self._unsent.extend(payloads)
+            if any(isinstance(payload, BridgeProjection) for payload in payloads):
+                self._items_since_status = True
+            await self.bridge.deliver(self._unsent)
+            if record.at_end:
+                return
 
     def _append_status_if_changed(
-        self,
-        status: AttachedRunStatus,
-        point_seq: int,
-        next_point: Checkpoint,
-        payloads: list[BridgePayload],
-        *,
-        record: ClaudeRecord | None,
-        session_active: bool,
-        hinted: int | None,
-    ) -> Checkpoint:
+        self, status: AttachedRunStatus, *, record: ClaudeRecord | None, session_active: bool
+    ) -> None:
         items = (
             ()
             if record is None or status == "unavailable"
             else record.background_items(session_active=session_active)
         )
-        resync = self._resync_status or (hinted is not None and hinted != point_seq)
-        self._resync_status = False
         model_pair = (record.last_model, record.last_effort) if record is not None else (None, None)
         model_changed = model_pair not in (self._last_model, (None, None))
         # A turn can begin and end between two sweeps, so the Host learns that the session
         # stopped with every batch of record items, not only when the status changes.
-        settled = status != "running" and any(isinstance(p, BridgeProjection) for p in payloads)
+        settled = status != "running" and self._items_since_status
         if (
             settled
-            or status != next_point.status
+            or status != self._status
             or items != self._last_background
             or model_changed
-            or resync
+            or self._resync_status
         ):
             working: bool | None = None if status == "unavailable" else status == "running"
-            payloads.append(
+            self._unsent.append(
                 BridgeStatus(
                     status=status,
                     working=working,
@@ -188,10 +156,11 @@ class ClaudeSender:
                     reasoning_effort=model_pair[1],
                 )
             )
-            next_point = replace(next_point, status=status)
+            self._status = status
             self._last_background = items
             self._last_model = model_pair
-        return next_point
+            self._items_since_status = False
+            self._resync_status = False
 
     async def publish_projection(
         self,
@@ -200,29 +169,18 @@ class ClaudeSender:
         *,
         session_active: bool,
     ) -> None:
-        await self._flush_events()
-        point = self.state.checkpoint()
-        next_point, payloads, openings = await self._read_record(record, point)
-        hinted, self._hint_watermark = self._hint_watermark, None
-        next_point = self._append_status_if_changed(
-            status,
-            point.seq,
-            next_point,
-            payloads,
-            record=record,
-            session_active=session_active,
-            hinted=hinted,
-        )
-        if payloads or openings or next_point != point:
-            self.state.stage(next_point, payloads, openings)
-        await self._flush_events()
+        """Send everything the record holds that the Host does not have yet, then the status."""
+        await self.bridge.deliver(self._unsent)
+        if record is not None:
+            await self._project_record(record)
+        self._append_status_if_changed(status, record=record, session_active=session_active)
+        await self.bridge.deliver(self._unsent)
 
-    async def _ack_item(self, item: BridgeInboxItem, key: str) -> None:
-        self.state.admitted(item.operation_id)
+    async def _ack_item(self, item: BridgeInboxItem) -> None:
         await self.bridge.ack(
-            item, AdmissionReceipt(provider=self.bridge.binding.provider, native_key=key)
+            item,
+            AdmissionReceipt(provider=self.bridge.binding.provider, native_key=item.operation_id),
         )
-        self.state.acknowledge(item.operation_id)
 
     async def _build_prompt(
         self, item: BridgeInboxItem, *, inline_images: bool
@@ -233,7 +191,7 @@ class ClaudeSender:
             prepared = await stage_bridge_attachments(
                 self.bridge,
                 item,
-                uploads_dir=self.state.database.parent / "uploads",
+                uploads_dir=self.uploads_dir,
                 allow_inline_images=inline_images,
             )
         except (OSError, RuntimeError, TimeoutError, ValueError, httpx.TransportError) as error:
@@ -246,20 +204,20 @@ class ClaudeSender:
         text = combine_prompt_and_notice(item.content, prepared.notice_text)
         return text, prepared.image_blocks()
 
-    async def _build_input(self, item: BridgeInboxItem, key: str) -> HarnessInput | None:
+    async def _build_input(self, item: BridgeInboxItem) -> HarnessInput | None:
         prompt = await self._build_prompt(item, inline_images=True)
         if prompt is None:
             return None
         text, images = prompt
         blocks = (TextBlock(text), *images) if text or not images else images
-        return HarnessInput(key=key, blocks=blocks)
+        return HarnessInput(key=item.operation_id, blocks=blocks)
 
     # meiva:note
     # An open session gets each message once per process: the socket answers nothing, and the message may wait
     # there for a long tool call to end. The transcript row that carries its id is the only receipt. A
     # process that ends without that row never took the message, so the next one gets it again under the same id.
     async def _post_to_open_session(
-        self, item: BridgeInboxItem, key: str, owners: tuple[ClaudeSessionRecord, ...]
+        self, item: BridgeInboxItem, owners: tuple[ClaudeSessionRecord, ...]
     ) -> None:
         operation = item.operation_id
         if self._posted.get(operation) in {(owner.pid, owner.started_at_ms) for owner in owners}:
@@ -270,11 +228,9 @@ class ClaudeSender:
         prompt = await self._build_prompt(item, inline_images=False)
         if prompt is None:
             return
-        if self.state.attempt(operation) is None:
-            self.state.start_attempt(operation, key)
         first_try = operation not in self._posted
         self._posted[operation] = None
-        message = PeerMessage(message_id=key_uuid(key), sender=BRIDGE_SENDER, body=prompt[0])
+        message = PeerMessage(message_id=key_uuid(operation), sender=BRIDGE_SENDER, body=prompt[0])
         try:
             await self.post(owner.inbox_socket, message)
         except OSError as error:
@@ -292,7 +248,6 @@ class ClaudeSender:
     async def _launch_turn(
         self,
         item: BridgeInboxItem,
-        key: str,
         cwd: Path,
         harness_input: HarnessInput,
         wake: asyncio.Event,
@@ -300,7 +255,7 @@ class ClaudeSender:
         options = self.resume_options()
 
         async def on_admitted() -> None:
-            await self._ack_item(item, key)
+            await self._ack_item(item)
             wake.set()
 
         try:
@@ -332,33 +287,23 @@ class ClaudeSender:
         tasks: asyncio.TaskGroup,
     ) -> bool:
         operation = item.operation_id
-        prior = self.state.attempt(operation)
-        key = self._native_key(item)
-        if prior is not None:
-            key, admitted = prior
-            observed: frozenset[str] = (
-                record.observed_keys((key,)) if record is not None else frozenset()
-            )
-            if admitted or key in observed:
-                await self._ack_item(item, key)
-                _ = self._posted.pop(operation, None)
-                return True
+        if record is not None and record.has_input(operation):
+            await self._ack_item(item)
+            _ = self._posted.pop(operation, None)
+            return True
         if self._turn_running():
             return False
         if owners:
-            await self._post_to_open_session(item, key, owners)
+            await self._post_to_open_session(item, owners)
             return False
-        if cwd is None or (prior is not None and operation not in self._posted):
+        if cwd is None or operation in self._resumed:
             return False
-        harness_input = await self._build_input(item, key)
+        harness_input = await self._build_input(item)
         if harness_input is None:
             return False
-        if prior is None:
-            self.state.start_attempt(operation, key)
         _ = self._posted.pop(operation, None)
-        self._active_turn = tasks.create_task(
-            self._launch_turn(item, key, cwd, harness_input, wake)
-        )
+        self._resumed.add(operation)
+        self._active_turn = tasks.create_task(self._launch_turn(item, cwd, harness_input, wake))
         return False
 
     async def sweep(
@@ -411,11 +356,10 @@ class ClaudeSender:
         while True:
             try:
                 async with aclosing(self.bridge.hints()) as hints:
-                    async for hint in hints:
+                    async for _hint in hints:
                         if reconnecting:
                             self._resync_status = True
                             reconnecting = False
-                        self._hint_watermark = hint.event_watermark
                         wake.set()
             except httpx.TransportError as error:
                 _log.debug("Bridge Host connection unavailable (%s)", type(error).__name__)

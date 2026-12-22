@@ -5,10 +5,9 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Callable
-from dataclasses import replace
 from datetime import UTC, datetime
 
-from base.api_contracts.external_bridge.wire import BridgeArp, BridgeProjection, BridgeUsage
+from base.api_contracts.external_bridge.wire import BridgeArp, BridgeProjection
 from base.api_contracts.harness.arp.events import (
     ContextCompacted,
     HarnessCause,
@@ -28,13 +27,12 @@ from base.lm.harness.codex.desktop import (
     required_id,
 )
 from base.lm.harness.codex.frames import JsonObject, as_object, as_text
-from base.lm.harness.codex.mapping import assistant_text, item_event, text_delta
+from base.lm.harness.codex.mapping import assistant_text, item_event
 from base.lm.harness.codex.turns import TurnRecord, settle
 from base.lm.harness.session import SessionTotals
 from base.lm.harness.session.transcript.projection import COMPACTION_MARKER
-from base.lm.pricing.cache_writes import cache_write_tokens, default_write_ttl
 
-from .codex_state import CodexEdit, NativeInput, TurnView
+from .codex_reading import CodexReading, TurnView
 from .inline_media import pack_inline_refs
 
 _MAX_TEXT = 128 * 1024
@@ -188,74 +186,53 @@ def _tool_use_and_result(
 
 
 def _upsert_projection(
-    edit: CodexEdit, turn: str, view: TurnView, item_key: str, timeline: TimelineItem
+    reading: CodexReading,
+    turn: str,
+    view: TurnView,
+    item_key: str,
+    timeline: TimelineItem,
+    *,
+    input_key: str | None = None,
 ) -> None:
     prior = view.items.get(item_key)
-    if prior is not None:
-        if prior.item.source == "bridge" and timeline.source == "native":
-            # A history response can omit a key that the same stable item already echoed live.
-            timeline = timeline.model_copy(update={"source": "bridge"})
-        started_at, ended_at = _non_negative_span(
-            prior.item.started_at or timeline.started_at,
-            timeline.ended_at or prior.item.ended_at,
-        )
-        if started_at != timeline.started_at or ended_at != timeline.ended_at:
-            timeline = timeline.model_copy(update={"started_at": started_at, "ended_at": ended_at})
-        if prior.item == timeline:
-            return
-        position = prior.position
-    else:
-        started_at, ended_at = _non_negative_span(timeline.started_at, timeline.ended_at)
-        if started_at != timeline.started_at or ended_at != timeline.ended_at:
-            timeline = timeline.model_copy(update={"started_at": started_at, "ended_at": ended_at})
-        position = edit.point.offset + 1
-        edit.point = replace(edit.point, offset=position)
+    started_at, ended_at = _non_negative_span(
+        (prior.item.started_at if prior is not None else None) or timeline.started_at,
+        timeline.ended_at or (prior.item.ended_at if prior is not None else None),
+    )
+    if started_at != timeline.started_at or ended_at != timeline.ended_at:
+        timeline = timeline.model_copy(update={"started_at": started_at, "ended_at": ended_at})
+    if prior is not None and prior.item == timeline and prior.input_key == input_key:
+        return
     projection = BridgeProjection(
-        provider_turn_id=turn, provider_item_id=item_key, position=position, item=timeline
+        provider_turn_id=turn,
+        provider_item_id=item_key,
+        item=timeline,
+        input_key=input_key,
     )
     view.items[item_key] = projection
-    edit.payloads.append(projection)
+    reading.unsent.append(projection)
 
 
-def _start(
-    edit: CodexEdit, turn_id: str, view: TurnView, item: JsonObject, native: NativeInput | None
-) -> None:
-    if view.origin is not None:
+def _start(reading: CodexReading, turn_id: str, view: TurnView) -> None:
+    if view.started:
         return
-    opening = native if native is not None and native.expected is None else None
-    if opening is not None:
-        view.origin = "bridge"
-    else:
-        view.origin = (
-            "native" if item.get("type") == "userMessage" and native is None else "unknown"
-        )
-    edit.payloads.append(
+    view.started = True
+    reading.unsent.append(
         BridgeArp(
             event=TurnStarted(
                 turn_id=turn_id,
-                origin=TurnOrigin.INPUT if opening is not None else TurnOrigin.HARNESS,
-                keys=(opening.operation,) if opening is not None else (),
-                generation=edit.generation,
-                cause=None if opening is not None else HarnessCause.UNKNOWN,
-                detail=view.origin,
+                origin=TurnOrigin.HARNESS,
+                keys=(),
+                generation=0,
+                cause=HarnessCause.UNKNOWN,
                 provider_turn_id=turn_id,
             )
         )
     )
 
 
-def _input(edit: CodexEdit, turn_id: str, item: JsonObject) -> NativeInput | None:
-    key = input_key(item)
-    native = edit.for_key(key) if key is not None else None
-    if native is None or native.rejected:
-        return None
-    if native.expected not in (None, turn_id) or native.admitted not in (None, turn_id):
-        return None
-    return native
-
-
 def _project_user_or_assistant(
-    edit: CodexEdit,
+    reading: CodexReading,
     turn: str,
     view: TurnView,
     item: JsonObject,
@@ -265,26 +242,26 @@ def _project_user_or_assistant(
 ) -> bool:
     item_type = item.get("type")
     if item_type == "userMessage":
-        native = _input(edit, turn, item)
-        _start(edit, turn, view, item, native)
+        key = input_key(item)
+        if key is not None:
+            reading.inputs.add(key)
+        _start(reading, turn, view)
         item_id = required_id(item.get("id"))
-        if native is not None:
-            edit.in_context(native, turn, item_id)
         payload = _truncate(input_text(item))
         images, dims = pack_inline_refs(input_images(item), text_bytes=len(payload.encode()))
         timeline = TimelineItem(
             item_id=f"{turn}:{item_id}",
             kind="user_message",
-            source="bridge" if native is not None else "native",
+            source="native",
             payload=payload,
             created_at=_ms_to_iso(started_ms if started_ms is not None else completed_ms),
             images=images,
             image_dimensions=dims,
         )
-        _upsert_projection(edit, turn, view, item_id, timeline)
+        _upsert_projection(reading, turn, view, item_id, timeline, input_key=key)
         return True
     if (reply := assistant_text(item)) is not None:
-        _start(edit, turn, view, item, None)
+        _start(reading, turn, view)
         item_id = required_id(item.get("id"))
         timeline = TimelineItem(
             item_id=f"{turn}:{item_id}",
@@ -293,13 +270,13 @@ def _project_user_or_assistant(
             created_at=_ms_to_iso(completed_ms if completed_ms is not None else started_ms),
             reply_mode="bridge",
         )
-        _upsert_projection(edit, turn, view, item_id, timeline)
+        _upsert_projection(reading, turn, view, item_id, timeline)
         return True
     return False
 
 
 def _project_reasoning(
-    edit: CodexEdit,
+    reading: CodexReading,
     turn: str,
     view: TurnView,
     item: JsonObject,
@@ -313,7 +290,7 @@ def _project_reasoning(
     text = _reasoning_text(item)
     if phase != "started" and not text and prior is None:
         return
-    _start(edit, turn, view, item, None)
+    _start(reading, turn, view)
     start_iso = _ms_to_iso(started_ms)
     end_iso = _ms_to_iso(completed_ms) if phase != "started" else None
     if phase == "started":
@@ -329,11 +306,11 @@ def _project_reasoning(
         ended_at=end_iso,
         activity_pending=True if phase == "started" else None,
     )
-    _upsert_projection(edit, turn, view, item_id, timeline)
+    _upsert_projection(reading, turn, view, item_id, timeline)
 
 
 def _project_compaction(
-    edit: CodexEdit,
+    reading: CodexReading,
     turn: str,
     view: TurnView,
     item: JsonObject,
@@ -344,9 +321,9 @@ def _project_compaction(
     if phase == "started":
         return
     item_id = required_id(item.get("id"))
-    _start(edit, turn, view, item, None)
+    _start(reading, turn, view)
     _upsert_projection(
-        edit,
+        reading,
         turn,
         view,
         item_id,
@@ -363,7 +340,7 @@ def _project_compaction(
 
 
 def _project_tool_call(
-    edit: CodexEdit,
+    reading: CodexReading,
     turn: str,
     view: TurnView,
     item_id: str,
@@ -376,7 +353,7 @@ def _project_tool_call(
     call_payload = json.dumps(use.tool_input, ensure_ascii=False) if use.tool_input else use.name
     call_key = f"{item_id}:call"
     _upsert_projection(
-        edit,
+        reading,
         turn,
         view,
         call_key,
@@ -394,7 +371,7 @@ def _project_tool_call(
 
 
 def _project_tool_output(
-    edit: CodexEdit,
+    reading: CodexReading,
     turn: str,
     view: TurnView,
     item_id: str,
@@ -410,7 +387,7 @@ def _project_tool_output(
     )
     out_payload = result.content or ("Tool failed" if result.is_error else "")
     _upsert_projection(
-        edit,
+        reading,
         turn,
         view,
         out_key,
@@ -426,7 +403,7 @@ def _project_tool_output(
 
 
 def _project_tool_or_compaction(
-    edit: CodexEdit,
+    reading: CodexReading,
     turn: str,
     view: TurnView,
     item: JsonObject,
@@ -438,25 +415,25 @@ def _project_tool_or_compaction(
     start_iso = _ms_to_iso(started_ms)
     end_iso = _ms_to_iso(completed_ms) if phase != "started" else None
     if as_text(item.get("type")) == "contextCompaction":
-        _project_compaction(edit, turn, view, item, phase=phase, at_iso=end_iso or start_iso)
+        _project_compaction(reading, turn, view, item, phase=phase, at_iso=end_iso or start_iso)
         return
     use, result = _tool_use_and_result(item, turn_id=turn, phase=phase)
     if use is None and result is None:
         return
     item_id = required_id(item.get("id"))
-    _start(edit, turn, view, item, None)
+    _start(reading, turn, view)
     if use is not None:
         _project_tool_call(
-            edit, turn, view, item_id, use, phase=phase, start_iso=start_iso, end_iso=end_iso
+            reading, turn, view, item_id, use, phase=phase, start_iso=start_iso, end_iso=end_iso
         )
     if result is not None:
         _project_tool_output(
-            edit, turn, view, item_id, result, start_iso=start_iso, end_iso=end_iso
+            reading, turn, view, item_id, result, start_iso=start_iso, end_iso=end_iso
         )
 
 
 def _put_item(
-    edit: CodexEdit,
+    reading: CodexReading,
     turn: str,
     view: TurnView,
     item: JsonObject,
@@ -472,21 +449,21 @@ def _put_item(
         if phase == "started":
             return
         _ = _project_user_or_assistant(
-            edit, turn, view, item, started_ms=started_ms, completed_ms=completed_ms
+            reading, turn, view, item, started_ms=started_ms, completed_ms=completed_ms
         )
         return
     if item_type == "reasoning":
         _project_reasoning(
-            edit, turn, view, item, phase=phase, started_ms=started_ms, completed_ms=completed_ms
+            reading, turn, view, item, phase=phase, started_ms=started_ms, completed_ms=completed_ms
         )
         return
     _project_tool_or_compaction(
-        edit, turn, view, item, phase=phase, started_ms=started_ms, completed_ms=completed_ms
+        reading, turn, view, item, phase=phase, started_ms=started_ms, completed_ms=completed_ms
     )
 
 
 def _project_reasoning_delta(
-    edit: CodexEdit, turn_id: str, view: TurnView, params: JsonObject
+    reading: CodexReading, turn_id: str, view: TurnView, params: JsonObject
 ) -> None:
     item_id = as_text(params.get("itemId"))
     delta = as_text(params.get("delta"))
@@ -495,18 +472,18 @@ def _project_reasoning_delta(
     prior = view.items.get(item_id)
     if prior is None or prior.item.kind != "reasoning" or prior.item.activity_pending is not True:
         return
-    _start(edit, turn_id, view, {}, None)
+    _start(reading, turn_id, view)
     updated = prior.item.model_copy(update={"payload": _truncate(prior.item.payload + delta)})
-    _upsert_projection(edit, turn_id, view, item_id, updated)
+    _upsert_projection(reading, turn_id, view, item_id, updated)
 
 
-def project_turn(edit: CodexEdit, turn: DesktopTurn, *, thread_id: str) -> None:
-    view = edit.turn(turn.id)
+def project_turn(reading: CodexReading, turn: DesktopTurn, *, thread_id: str) -> None:
+    view = reading.turn(turn.id)
     for item in turn.items:
         item_phase = "started" if item.get("status") in _IN_PROGRESS_STATUSES else "history"
-        _put_item(edit, turn.id, view, item, phase=item_phase, params={}, clock=None)
+        _put_item(reading, turn.id, view, item, phase=item_phase, params={}, clock=None)
     if not view.completed and turn.status != "inProgress":
-        _start(edit, turn.id, view, {}, None)
+        _start(reading, turn.id, view)
         record = TurnRecord(
             parts=tuple(
                 projection.item.payload
@@ -521,93 +498,12 @@ def project_turn(edit: CodexEdit, turn: DesktopTurn, *, thread_id: str) -> None:
             record=record,
             totals=SessionTotals(),
         )
-        edit.payloads.append(BridgeArp(event=replace(result.completed, generation=edit.generation)))
+        reading.unsent.append(BridgeArp(event=result.completed))
         view.completed = True
-    edit.put_turn(turn.id, view)
-
-
-def _usage_total_signature(total: JsonObject) -> tuple[int, int, int, int, int]:
-    return (
-        _as_int(total.get("inputTokens")) or 0,
-        _as_int(total.get("outputTokens")) or 0,
-        _as_int(total.get("cachedInputTokens")) or 0,
-        _as_int(total.get("cacheWriteInputTokens")) or 0,
-        _as_int(total.get("reasoningOutputTokens")) or 0,
-    )
-
-
-def _usage_occurred_at(clock: Callable[[], float] | None) -> str:
-    ms = _clock_ms(clock)
-    epoch = ms / 1000.0 if ms is not None else 0.0
-    return datetime.fromtimestamp(epoch, tz=UTC).isoformat()
-
-
-def _build_live_usage(
-    *,
-    call_id: str,
-    last: JsonObject,
-    model: str | None,
-    clock: Callable[[], float] | None,
-) -> BridgeUsage:
-    raw_cache_read = _as_int(last.get("cachedInputTokens"))
-    cache_read = raw_cache_read if raw_cache_read is not None and raw_cache_read >= 0 else None
-    cache_write = max(0, _as_int(last.get("cacheWriteInputTokens")) or 0)
-    w5m, w1h, w30m = cache_write_tokens(
-        {"cache_creation": cache_write}, default_ttl=default_write_ttl(model)
-    )
-    return BridgeUsage(
-        call_id=call_id,
-        occurred_at=_usage_occurred_at(clock),
-        model=model,
-        input_tokens=max(0, _as_int(last.get("inputTokens")) or 0),
-        output_tokens=max(0, _as_int(last.get("outputTokens")) or 0),
-        cache_read_tokens=cache_read,
-        cache_write_5m=w5m,
-        cache_write_1h=w1h,
-        cache_write_30m=w30m,
-        reasoning_tokens=max(0, _as_int(last.get("reasoningOutputTokens")) or 0),
-        has_tokens=True,
-    )
-
-
-def project_token_usage(
-    edit: CodexEdit,
-    params: JsonObject,
-    *,
-    thread_id: str,
-    model: str | None,
-    clock: Callable[[], float] | None,
-) -> None:
-    turn_id = as_text(params.get("turnId"))
-    if not turn_id:
-        return
-    token_usage = as_object(params.get("tokenUsage"))
-    last = as_object(token_usage.get("last"))
-    tokens_in = _as_int(last.get("inputTokens")) or 0
-    tokens_out = _as_int(last.get("outputTokens")) or 0
-    if not last or (tokens_in <= 0 and tokens_out <= 0):
-        return
-    total = as_object(token_usage.get("total"))
-    total_sig = _usage_total_signature(total) if total else None
-    view = edit.turn(turn_id)
-    if total_sig is not None and view.last_usage_total == total_sig:
-        return
-    view.usage_steps += 1
-    if total_sig is not None:
-        view.last_usage_total = total_sig
-    edit.put_turn(turn_id, view)
-    edit.payloads.append(
-        _build_live_usage(
-            call_id=f"codex:{thread_id}:{turn_id}:step:{view.usage_steps}",
-            last=last,
-            model=model,
-            clock=clock,
-        )
-    )
 
 
 def project_frame(
-    edit: CodexEdit,
+    reading: CodexReading,
     frame: Frame,
     *,
     thread_id: str,
@@ -616,7 +512,7 @@ def project_frame(
     method, params = frame
     if method in {"turn/started", "turn/completed"}:
         raw = as_object(params.get("turn"))
-        project_turn(edit, DesktopTurn.model_validate(raw), thread_id=thread_id)
+        project_turn(reading, DesktopTurn.model_validate(raw), thread_id=thread_id)
         return
     if method in {
         "thread/status/changed",
@@ -626,33 +522,26 @@ def project_frame(
     }:
         return
     turn_id = required_id(params.get("turnId"))
-    view = edit.turn(turn_id)
+    view = reading.turn(turn_id)
     if method in {"item/reasoning/summaryTextDelta", "item/reasoning/textDelta"}:
-        _project_reasoning_delta(edit, turn_id, view, params)
-        edit.put_turn(turn_id, view)
+        _project_reasoning_delta(reading, turn_id, view, params)
         return
     item = as_object(params.get("item"))
     if method in {"item/started", "item/completed"}:
         phase = "started" if method == "item/started" else "completed"
-        _put_item(edit, turn_id, view, item, phase=phase, params=params, clock=clock)
-    if not view.completed:
-        _live_events(edit, method, params, view, turn_id)
-    edit.put_turn(turn_id, view)
+        _put_item(reading, turn_id, view, item, phase=phase, params=params, clock=clock)
+    if not view.completed and _shows_the_turn(method, params, turn_id):
+        _start(reading, turn_id, view)
 
 
-def _live_events(
-    edit: CodexEdit, method: str, params: JsonObject, view: TurnView, turn_id: str
-) -> None:
+def _shows_the_turn(method: str, params: JsonObject, turn_id: str) -> bool:
+    """Whether a live frame is model or tool activity, which shows that its turn runs."""
     if method == "item/agentMessage/delta":
-        _start(edit, turn_id, view, {}, None)
-        events = text_delta(params, turn_id)
-    else:
-        phase = "started" if method == "item/started" else "completed"
-        events = [
-            ev
-            for ev in item_event(params, phase=phase, turn_id=turn_id)
-            if not isinstance(ev, ContextCompacted) or phase == "completed"
-        ]
-        if events:
-            _start(edit, turn_id, view, {}, None)
-    edit.payloads.extend(BridgeArp(event=event) for event in events)
+        return True
+    if method not in {"item/started", "item/completed"}:
+        return False
+    phase = "started" if method == "item/started" else "completed"
+    return any(
+        not isinstance(event, ContextCompacted) or phase == "completed"
+        for event in item_event(params, phase=phase, turn_id=turn_id)
+    )

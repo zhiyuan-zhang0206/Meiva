@@ -5,7 +5,7 @@ import logging
 import math
 from collections import defaultdict
 from collections.abc import Callable, Collection, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from os import stat_result
@@ -17,7 +17,6 @@ from base.api_contracts.external_bridge.wire import (
     BridgeBackgroundItem,
     BridgePayload,
     BridgeProjection,
-    BridgeProjectionReset,
     BridgeUsage,
 )
 from base.api_contracts.harness.arp.events import HarnessCause, ToolUse
@@ -29,7 +28,7 @@ from base.lm.harness.antigravity import BackgroundState
 from base.lm.harness.antigravity.config import split_antigravity_model_effort
 from base.lm.harness.antigravity.mapping import BackgroundNotice
 from base.lm.harness.antigravity.rpc import AgySubagentInfo
-from base.lm.harness.antigravity.transcript.window import EntryParser
+from base.lm.harness.antigravity.transcript.window import EntryParser, desktop_input_id
 from base.lm.harness.session import describe
 from base.lm.harness.session.transcript import stamp_of
 from base.lm.harness.session.transcript.drafts import DraftKind, TimelineDraft
@@ -59,12 +58,10 @@ from .inline_media import (
     inline_image_entry,
     read_media_file,
 )
-from .state import Checkpoint, NativeOpening
 
 _log = logging.getLogger(__name__)
 _ANCHOR_BYTES = 4096
 _MAX_PAYLOAD_BYTES = 128 * 1024
-_ITEMS_PER_ROW = 1_000_000
 _FLAGGED = ("status:", "error:")
 _BACKGROUND_LABEL_LIMIT = 120
 _FAILED_TOOL_STATUSES = frozenset({ToolStatus.ERROR, ToolStatus.DENIED, ToolStatus.ABORTED})
@@ -249,11 +246,8 @@ def _item(
     subagent_sender: str | None = None,
     source_row: FileRow | None = None,
     media_root: Path | None = None,
+    input_key: str | None = None,
 ) -> BridgeProjection:
-    slot = draft.order.sub * 1000 + draft.slot
-    if slot >= _ITEMS_PER_ROW:
-        raise ValueError("The provider record row has too many items")
-    position = draft.order.seq * _ITEMS_PER_ROW + slot + 1
     item_id = f"h{draft.order.seq}.{draft.order.sub}.{draft.slot}"
     note_type, note_harness, source = _note_metadata(draft, subagent_sender)
     payload = _payload(draft)
@@ -266,7 +260,7 @@ def _item(
     return BridgeProjection(
         provider_turn_id=draft.turn or "native-initial",
         provider_item_id=item_id,
-        position=position,
+        input_key=input_key if draft.kind is DraftKind.USER_MESSAGE else None,
         item=TimelineItem(
             item_id=item_id,
             kind=draft.kind.value,
@@ -294,28 +288,6 @@ def _changed(before: stat_result, after: stat_result) -> bool:
         after.st_size,
         after.st_mtime_ns,
     )
-
-
-def _render_draft(
-    draft: TimelineDraft,
-    *,
-    subagent_sender: str | None = None,
-    source_row: FileRow | None = None,
-    desktop_key: str | None = None,
-    media_root: Path | None = None,
-) -> tuple[BridgeProjection, NativeOpening | None]:
-    projected = _item(
-        draft,
-        subagent_sender=subagent_sender,
-        source_row=source_row,
-        media_root=media_root,
-    )
-    opening = (
-        NativeOpening(desktop_key, projected.provider_turn_id)
-        if draft.kind is DraftKind.USER_MESSAGE and desktop_key is not None
-        else None
-    )
-    return projected, opening
 
 
 def _tool_event(entry: AnyEntry) -> ToolUse | ArpToolResult | None:
@@ -557,6 +529,11 @@ class AntigravityRecord:
     media_root: Path | None = None
     clock: Callable[[], float] | None = None
     offset: int = field(default=0, init=False)
+    # The last read reached the end of the complete rows that the file then held.
+    at_end: bool = field(default=False, init=False)
+    _file_id: str = field(default="", init=False)
+    _anchor: str = field(default="", init=False)
+    _input_ids: set[str] = field(default_factory=set, init=False)
     parser: EntryParser = field(default_factory=lambda: EntryParser(UnreadRows()), init=False)
     projector: Projector = field(default_factory=Projector, init=False)
     background: BackgroundState = field(default_factory=_new_background_state, init=False)
@@ -585,6 +562,9 @@ class AntigravityRecord:
 
     def reset(self) -> None:
         self.offset = 0
+        self._file_id = ""
+        self._anchor = ""
+        self._input_ids.clear()
         self.parser = EntryParser(UnreadRows())
         self.projector = Projector()
         self.background = _new_background_state()
@@ -595,9 +575,11 @@ class AntigravityRecord:
         self.last_effort = None
         self._held_inputs.clear()
 
-    def _observe_planner_rows(
-        self, rows: Sequence[FileRow], *, emit_usage_from: int
-    ) -> list[BridgeUsage]:
+    def has_input(self, operation_id: str) -> bool:
+        """Whether a row read so far carries the message sent under `operation_id`."""
+        return operation_id in self._input_ids
+
+    def _observe_planner_rows(self, rows: Sequence[FileRow]) -> list[BridgeUsage]:
         emitted: list[BridgeUsage] = []
         fallback = self.clock() if self.clock is not None else self._last_row_ts
         for row in rows:
@@ -615,8 +597,6 @@ class AntigravityRecord:
                 base_model, effort = split_antigravity_model_effort(raw_model)
                 self.last_model = base_model
                 self.last_effort = effort
-            if row.offset < emit_usage_from:
-                continue
             if (
                 type(data.get("input_tokens")) is not int
                 or type(data.get("output_tokens")) is not int
@@ -724,92 +704,48 @@ class AntigravityRecord:
             )
         return tuple(items[:MAX_BRIDGE_BACKGROUND_ITEMS])
 
-    def _block(self, bound: int) -> Block:
-        return _read_block_at(self.path, self.offset, bound)
-
-    def _needs_reset(self, before: stat_result, point: Checkpoint) -> bool:
-        return bool(point.file_id) and (
-            point.file_id != _file_id(before)
-            or before.st_size < point.offset
-            or _anchor(self.path, point.offset) != point.anchor
+    def _replaced(self, stat: stat_result) -> bool:
+        return bool(self._file_id) and (
+            self._file_id != _file_id(stat)
+            or stat.st_size < self.offset
+            or _anchor(self.path, self.offset) != self._anchor
         )
 
     def _render_ready(
         self, ready: Sequence[ReadyDraft], *, media_root: Path | None
-    ) -> tuple[list[BridgeProjection], list[NativeOpening]]:
-        projected: list[BridgeProjection] = []
-        openings: list[NativeOpening] = []
-        for entry in ready:
-            item, opening = _render_draft(
+    ) -> list[BridgeProjection]:
+        return [
+            _item(
                 entry.draft,
                 subagent_sender=entry.subagent_sender,
                 source_row=entry.source_row,
-                desktop_key=entry.desktop_key,
                 media_root=media_root,
+                input_key=entry.desktop_key,
             )
-            projected.append(item)
-            if opening is not None:
-                openings.append(opening)
-        return projected, openings
+            for entry in ready
+        ]
 
-    def read(
-        self,
-        point: Checkpoint,
-        *,
-        live_planner_step: int | None = None,
-    ) -> tuple[Checkpoint, list[BridgePayload], list[NativeOpening]]:
+    def read(self, *, live_planner_step: int | None = None) -> list[BridgePayload]:
+        """The next block of complete rows. A replaced record is read again from the start."""
+        self.at_end = False
         before = self.path.stat()
-        file_id = _file_id(before)
-        payloads: list[BridgePayload] = []
-        if self._needs_reset(before, point):
+        if self._replaced(before):
             self.reset()
-            point = replace(point, offset=0, usage_offset=0)
-            payloads.append(BridgeProjectionReset())
-        if point.usage_offset < 0 or point.usage_offset > point.offset:
-            raise ValueError("Bridge usage checkpoint is outside the transcript checkpoint")
-        # Advance locally through already-checkpointed bytes in one pass instead of one tick per block.
-        while self.offset < point.offset:
-            block = self._block(point.offset)
-            if _changed(before, self.path.stat()):
-                return (
-                    point if not payloads else replace(point, file_id="", anchor=""),
-                    payloads,
-                    [],
-                )
-            if block.end == self.offset:
-                return point, [], []
-            entries = self.parser.entries(block.rows)
-            self._observe_background(block.rows, entries)
-            payloads.extend(
-                self._observe_planner_rows(block.rows, emit_usage_from=point.usage_offset)
-            )
-            projection = self.projector.feed(entries, release_held=block.end == point.offset)
-            _ = self._held_inputs.consume_block(block, projection, emit=False)
-            self.offset = block.end
         bound = before.st_size
-        block = self._block(bound)
+        block = _read_block_at(self.path, self.offset, bound)
         anchor = _anchor(self.path, block.end)
         if _changed(before, self.path.stat()):
-            # The next scan reads the changed source from the last durable row boundary.
-            return point if not payloads else replace(point, file_id="", anchor=""), payloads, []
+            return []
+        self.at_end = block.end in (self.offset, bound)
+        self._input_ids.update(
+            key for row in block.rows if (key := desktop_input_id(row)) is not None
+        )
         entries = self.parser.entries(block.rows)
         self._observe_background(block.rows, entries)
-        usage_payloads = self._observe_planner_rows(block.rows, emit_usage_from=point.usage_offset)
+        payloads: list[BridgePayload] = list(self._observe_planner_rows(block.rows))
         projection = self.projector.feed(entries, release_held=block.end == bound)
-        self.offset = block.end
-        ready = self._held_inputs.consume_block(block, projection, emit=True)
+        ready = self._held_inputs.consume_block(block, projection)
         ready.extend(self._held_inputs.drain_live_planner(live_planner_step))
-        projected, openings = self._render_ready(ready, media_root=self._effective_media_root())
-        payloads.extend(usage_payloads)
-        payloads.extend(projected)
-        return (
-            replace(
-                point,
-                offset=block.end,
-                file_id=file_id,
-                anchor=anchor,
-                usage_offset=block.end,
-            ),
-            payloads,
-            openings,
-        )
+        payloads.extend(self._render_ready(ready, media_root=self._effective_media_root()))
+        self.offset, self._file_id, self._anchor = block.end, _file_id(before), anchor
+        return payloads

@@ -54,6 +54,27 @@ _REGISTRY_INDEX: Final[str] = (
 )
 
 
+_BINDINGS_DDL: Final[tuple[str, ...]] = (
+    """
+CREATE TABLE bridge_bindings (
+    binding_id TEXT PRIMARY KEY CHECK (length(binding_id) = 32),
+    agent_uuid TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    native_session_id TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('active', 'revoked'))
+) STRICT
+""",
+    """
+CREATE UNIQUE INDEX bridge_bindings_current ON bridge_bindings(agent_uuid)
+    WHERE state <> 'revoked'
+""",
+    """
+CREATE UNIQUE INDEX bridge_native_current ON bridge_bindings(provider, native_session_id)
+    WHERE state <> 'revoked'
+""",
+)
+
+
 class _ImportedNumber(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -241,23 +262,7 @@ CREATE TABLE mcp_oauth_tokens (
     created_at TEXT NOT NULL
 ) STRICT;
 
-CREATE TABLE local_mcp_tokens (
-    token_digest TEXT PRIMARY KEY
-) STRICT;
-
-CREATE TABLE bridge_bindings (
-    binding_id TEXT PRIMARY KEY CHECK (length(binding_id) = 32),
-    agent_uuid TEXT NOT NULL,
-    provider TEXT NOT NULL,
-    native_session_id TEXT NOT NULL,
-    generation INTEGER NOT NULL CHECK (generation > 0),
-    state TEXT NOT NULL CHECK (state IN ('active', 'revoked')),
-    UNIQUE(agent_uuid, generation)
-) STRICT;
-CREATE UNIQUE INDEX bridge_bindings_current ON bridge_bindings(agent_uuid)
-    WHERE state <> 'revoked';
-CREATE UNIQUE INDEX bridge_native_current ON bridge_bindings(provider, native_session_id)
-    WHERE state <> 'revoked';
+{";".join(_BINDINGS_DDL)};
 
 {_REGISTRY_DDL.strip()};
 {_REGISTRY_INDEX};
@@ -333,7 +338,22 @@ def _drop_registry_projections(conn: Connection) -> None:
         _ = conn.execute(f"ALTER TABLE host_agent_registry DROP COLUMN {column}")
 
 
-HOST_DB_VERSION: Final = 8
+def _one_binding_scope(conn: Connection) -> None:
+    """Drop bindings' `generation` (never above 1) and the token digests: the token file decides."""
+    _ = conn.execute("DROP TABLE local_mcp_tokens")
+    _ = conn.execute("ALTER TABLE bridge_bindings RENAME TO bridge_bindings_8")
+    _ = conn.execute("DROP INDEX bridge_bindings_current")
+    _ = conn.execute("DROP INDEX bridge_native_current")
+    for statement in _BINDINGS_DDL:
+        _ = conn.execute(statement)
+    _ = conn.execute(
+        "INSERT INTO bridge_bindings SELECT binding_id, agent_uuid, provider, native_session_id, "
+        "state FROM bridge_bindings_8"
+    )
+    _ = conn.execute("DROP TABLE bridge_bindings_8")
+
+
+HOST_DB_VERSION: Final = 9
 
 HOST_DB: Final[SqliteSchema] = SqliteSchema(
     version=HOST_DB_VERSION,
@@ -342,6 +362,7 @@ HOST_DB: Final[SqliteSchema] = SqliteSchema(
         (4, 5, _one_number_table),
         (5, 6, _agent_contacts),
         (6, 7, _one_inbox),
-        (7, HOST_DB_VERSION, _drop_registry_projections),
+        (7, 8, _drop_registry_projections),
+        (8, HOST_DB_VERSION, _one_binding_scope),
     ),
 )

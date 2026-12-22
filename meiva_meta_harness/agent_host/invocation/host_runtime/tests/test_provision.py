@@ -27,6 +27,7 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
     CLUSTER,
     OTHER_AGENT,
 )
+from meiva_meta_harness.storage.schemas.agent import AGENT_DB_VERSION
 
 from .host_fixture import agent_numbers, fixture_host
 
@@ -69,7 +70,7 @@ def test_ensure_existing_agent_dbs_and_provision_fail_closed_on_undeclared_v3(
     v3_schema.ensure(database, darwin=False, timeout_s=0)
     before = database.read_bytes()
 
-    with pytest.raises(SchemaVersionError, match="version 3, expected 8"):
+    with pytest.raises(SchemaVersionError, match=f"version 3, expected {AGENT_DB_VERSION}"):
         ensure_existing_agent_dbs(writes)
     assert database.read_bytes() == before
 
@@ -90,7 +91,7 @@ def test_ensure_existing_agent_dbs_and_provision_fail_closed_on_undeclared_v3(
         ],
         port=1,
     )
-    with pytest.raises(SchemaVersionError, match="version 3, expected 8"):
+    with pytest.raises(SchemaVersionError, match=f"version 3, expected {AGENT_DB_VERSION}"):
         _ = provision(writes, config, home=home, user_home=home)
     assert database.read_bytes() == before
 
@@ -105,7 +106,7 @@ def test_ensure_existing_agent_dbs_skips_missing_and_rejects_empty_v0(tmp_path: 
 
     empty_db = missing_dir / "agent.db"
     empty_db.touch()
-    with pytest.raises(SchemaVersionError, match="version 0, expected 8"):
+    with pytest.raises(SchemaVersionError, match=f"version 0, expected {AGENT_DB_VERSION}"):
         ensure_existing_agent_dbs(writes)
     assert empty_db.stat().st_size == 0
 
