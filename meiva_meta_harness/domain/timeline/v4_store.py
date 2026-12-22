@@ -7,7 +7,9 @@ Reads scan only `timeline_meta` and `timeline_items` with zero joins.
 
 from __future__ import annotations
 
+import json
 import sqlite3
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Literal, TypeGuard
 
@@ -672,6 +674,25 @@ class TimelineStoreV4:
                 before_seq = int(item.seq)
             if len(raw_rows) < _ASSISTANT_SCAN_BATCH:
                 return None
+
+    def recent_conversation(
+        self, conn: sqlite3.Connection, *, limit: int, exclude_inbox: Collection[int] = ()
+    ) -> list[TimelineItemV4]:
+        """The latest delivered dialogue items, newest first: what people, peers and schedules sent
+        the Agent and what it answered. Platform notices, work steps and queued inputs are not
+        dialogue."""
+        rows = object_sequence(
+            conn.execute(
+                f"SELECT {_SELECT_COLUMNS} FROM timeline_items "  # noqa: S608
+                "WHERE (kind IN ('user_message', 'assistant_message') "
+                "OR note_type IN ('peer_message', 'question_answer', 'scheduled_wake')) "
+                "AND status <> 'pending' AND parent_item_id IS NULL "
+                "AND (inbox_id IS NULL OR inbox_id NOT IN (SELECT value FROM json_each(?))) "
+                "ORDER BY seq DESC LIMIT ?",
+                (json.dumps(sorted(exclude_inbox)), limit),
+            ).fetchall()
+        )
+        return [_row_to_item(row)[0] for row in rows]
 
     def get_item_by_inbox_id(
         self, conn: sqlite3.Connection, inbox_id: int

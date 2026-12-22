@@ -26,7 +26,6 @@ from base.agents.prompt.sdk_scope import (
     fence_sdk_stub,
 )
 from base.agents.prompt.skill_selection import SkillView, resolve_prompt_skills
-from base.api_contracts.agent_contract import Harness
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_slices import AgentSlices, Prompt
 from base.packages.skills.tree import Skill
@@ -48,7 +47,6 @@ class SectionInputs:
     slices: AgentSlices
     catalog: ModelCatalog
     live: LiveSdk
-    harness: Harness | None = None
 
 
 def resolved_setting(setting: str, inputs: SectionInputs) -> object:

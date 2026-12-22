@@ -33,7 +33,6 @@ _HIGH_RISK_PATHS = {
         "meiva_harness/cli.py",
         "meiva_harness/process.py",
         "meiva_harness/messages/events.py",
-        "meiva_harness/prompt_wire.py",
         "meiva_harness/record_wire.py",
         "meiva_harness/runtime.py",
         "meiva_harness/tests/test_process.py",

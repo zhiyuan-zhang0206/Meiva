@@ -6,7 +6,7 @@ Where `memory_index_note` (this plugin's `notes.py`) keeps the standing index
 the agent to search the pool with the recent conversation as the query, and injects
 the notes whose score reaches `memory_recall_inject_threshold`, as a system-styled
 note. The host answers a recall search via the two-stage `memory-search` pipeline
-(Stage 1 `gemini-embedding-2` Top-20 with raw cosine pre-gate; Stage 2 single-request
+(Stage 1 `gemini-embedding-2` Top-20; Stage 2 single-request
 `gemini-decision-2` rerank with prior-turn `<memory_block>` context-window deduplication).
 Each injected note carries its pool-relative path, its
 frontmatter description (empty when absent, never synthesized from title/body), its
@@ -70,7 +70,6 @@ async def _search_or_none(
     k: int,
     *,
     exclude: Collection[str],
-    cosine_pregate: float,
     context_blocks: tuple[MemoryContextBlock, ...],
     deadline: float,
     ctx: MeivaContext,
@@ -90,7 +89,6 @@ async def _search_or_none(
             k=k,
             purpose="recall",
             exclude=tuple(sorted(exclude)),
-            cosine_pregate=cosine_pregate,
             context_blocks=context_blocks,
             deadline_seconds=deadline,
         )
@@ -160,7 +158,6 @@ async def passive_memory_recall(
         request.query,
         request.limit,
         exclude=request.exclude,
-        cosine_pregate=request.cosine_pregate,
         context_blocks=request.context_blocks,
         deadline=request.deadline,
         ctx=context,

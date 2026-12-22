@@ -1,5 +1,4 @@
 from datetime import UTC, datetime
-from pathlib import Path
 from uuid import UUID
 
 import pytest
@@ -9,13 +8,8 @@ from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.compose import inbox_text, text_input
 from base.agents.prompt.handoff import HandoffFacts, HumanExchange, handoff_notes
-from base.agents.prompt.note_text import RuntimeSelection
-from base.agents.prompt.profile import INPUT_PROFILES
-from base.agents.prompt.recall.skill_questions import RecallCandidate
 from base.agents.to_user.steps.model import EMPTY_STEPS, AgentStep, AgentSteps
 from base.api_contracts.agent_contract import Harness
-from base.host.env.agent_slices import AgentSlices
-from base.lm.provider_keys import ProviderKeys
 from base.lm.system_note import unwrap_system_note
 from meiva.support.host_sdk import (
     HOST_SDK_FRAME_LIMIT,
@@ -25,10 +19,6 @@ from meiva.support.host_sdk import (
 )
 from meiva_harness.history.timeline import build_timeline_items
 from meiva_harness.input_composer.chat_inbound import build_chat_inbound
-from meiva_harness.input_composer.recall.skill_recall import render_note
-from meiva_harness.input_composer.reply_visibility import reply_visibility_note
-from meiva_harness.input_composer.startup import ComposerSettings, external_startup
-from meiva_harness.lm.providers.registry import build_model_catalog
 
 _NOW = datetime(2026, 12, 18, tzinfo=UTC)
 _INPUTS = TimestampPolicy(timestamps_enabled=True, timezone="UTC", now=_NOW)
@@ -65,67 +55,6 @@ def test_new_meiva_harness_timeline_renders_the_inbox_body_without_its_timestamp
     assert meiva_harness.text != item.content
     items, _ = build_timeline_items([meiva_harness], inputs=_INPUTS)
     assert items[0].payload == item.content
-
-
-@pytest.mark.parametrize("harness", list(Harness))
-def test_startup_skill_and_visibility_blocks(tmp_path: Path, harness: Harness) -> None:
-    skill_home = tmp_path / "skills" / "proof"
-    skill_home.mkdir(parents=True)
-    _ = (skill_home / "SKILL.md").write_text(
-        "---\nname: proof\ndescription: Check delivery\n---\n# Preloaded proof\n"
-    )
-    workspace = tmp_path / "workspace"
-    project_skill = workspace / ".agents" / "skills" / "local-proof"
-    project_skill.mkdir(parents=True)
-    (workspace / ".git").mkdir()
-    _ = (workspace / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
-    _ = (project_skill / "SKILL.md").write_text(
-        "---\nname: local-proof\ndescription: Inspect local outputs\n---\n# Local proof\n"
-    )
-    environ = {"HOME": str(tmp_path)}
-    slices = AgentSlices.resolve(
-        {"llm_model": "fixture", "skills_to_expand_at_start": ["proof"]},
-    )
-    startup = external_startup(
-        agent=UUID("0190a000-0000-7534-8eae-7dfa6cd76d7e"),
-        alias=None,
-        label="delivery",
-        machine="test",
-        runtime=RuntimeSelection(harness.value, "fixture"),
-        workspace=workspace,
-        home=tmp_path,
-        environ=environ,
-        settings=ComposerSettings(slices, build_model_catalog(home=tmp_path), ProviderKeys({})),
-        now=_NOW,
-        inputs=_INPUTS,
-    )
-    framing = INPUT_PROFILES[harness]
-    recall = render_note(
-        [RecallCandidate("match", "Match the request", "match", "match/SKILL.md")],
-        created_at=_NOW,
-        inputs=_INPUTS,
-        profile=framing,
-    )
-    blocks = "\n".join(
-        [
-            *(
-                str(note.content)
-                for note in (*startup, recall, reply_visibility_note(_NOW, inputs=_INPUTS))
-            ),
-            "Hello",
-        ]
-    )
-    for expected in (
-        "Responding to the user",
-        "Conversation timezone",
-        "Your Agent ID",
-        "# Preloaded proof",
-        "Inspect local outputs",
-        "Match the request",
-        framing.file_tool,
-        "Reply visibility correction",
-    ):
-        assert expected in blocks
 
 
 @pytest.mark.parametrize("successor", list(Harness))

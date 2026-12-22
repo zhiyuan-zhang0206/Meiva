@@ -97,6 +97,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.harness_restart
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import complete_codex
 from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import ProcessSDKRegistration
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
+from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     birth_writer,
     capability_bridge,
@@ -232,7 +233,13 @@ class _Slots:
 
 def _config(home: Path) -> HostHarnessConfig:
     return HostHarnessConfig(
-        Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
+        Harness.CLAUDE_CODE,
+        home,
+        {"HOME": str(home)},
+        Path(sys.executable),
+        home,
+        meiva_home=Path("/meiva-home"),
+        settings=prompt_settings(),
     )
 
 

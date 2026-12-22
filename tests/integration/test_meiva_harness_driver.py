@@ -41,8 +41,6 @@ from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
 from base.lm.harness.protocol import HarnessSession
-from meiva.support.context import HostedContext
-from meiva.support.context.extensions import EMPTY
 from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
 from meiva_harness.agent.runtime.meiva_harness.sqlite_checkpoint import (
     read_meiva_harness_checkpoint,
@@ -51,6 +49,7 @@ from meiva_harness.process import load_launch_spec
 from meiva_harness.record_wire import database_path
 from meiva_harness.storage.schema import MEIVA_HARNESS_DB
 from meiva_harness.tests.fake_model import BEFORE_COMPACTION, COMPACTED_AWAY
+from meiva_meta_harness.agent_host.invocation.composer.tests.recall_fixture import no_hits
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness import (
     MeivaHarnessSessions,
     clean_stale_run_files,
@@ -74,6 +73,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.meiva_harness import (
     meiva_harness_configs,
 )
+from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import combined_input_key
 from meiva_meta_harness.domain.inbox.host_write import (
@@ -216,9 +216,7 @@ def _chat(writes: HostLocalWrites, text: str, delivery: object | None = None) ->
     ).receipt.inbox_id
 
 
-def _offer(
-    writes: HostLocalWrites, *texts: str, hosted: HostedContext | None = None
-) -> HarnessTurn:
+def _offer(writes: HostLocalWrites, *texts: str, hosted: HostedMemory | None = None) -> HarnessTurn:
     ids = tuple(_chat(writes, text) for text in texts)
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         facts = tuple(read_inbound_fact(conn, AGENT, row_id) for row_id in ids)
@@ -542,7 +540,7 @@ async def test_hosted_context_with_ancestors_remains_in_checkpoint(tmp_path: Pat
     )
     writes = _host(home)
     config = _config(home)
-    standing = HostedContext(
+    standing = HostedMemory(
         "mini",
         home / "shared-memory",
         lambda: (
@@ -557,7 +555,7 @@ async def test_hosted_context_with_ancestors_remains_in_checkpoint(tmp_path: Pat
                 ancestor_workspace,
             ),
         ),
-        EMPTY,
+        no_hits,
     )
     batch = _offer(writes, "Hello with standing context", hosted=standing)
     factory = MeivaHarnessSessions(lambda _agent: config, writes, clock=_clock())

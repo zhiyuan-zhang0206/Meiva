@@ -37,6 +37,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_driver
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import external_driver
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
+from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import read_delivery_batches
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     latest_projected_turn,
@@ -82,6 +83,7 @@ def _config(root: Path) -> HostHarnessConfig:
         stub,
         provider,
         meiva_home=root / "meiva-home",
+        settings=prompt_settings(),
     )
 
 

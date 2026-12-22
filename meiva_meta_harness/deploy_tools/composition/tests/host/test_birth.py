@@ -47,6 +47,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.runtime_
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.provider_settings import (
     CheckModel,
+    InputSettings,
     build_local_birth_profiles,
     harness_config,
     linked_file_policy,
@@ -160,6 +161,7 @@ def test_external_provider_permissions_follow_the_node_setting(
         {"HOME": str(tmp_path)},
         user_home=tmp_path,
         meiva_home=tmp_path,
+        input_settings=InputSettings(None, 0),
     )
     assert options.harness_skip_permissions is node_opt_in
 

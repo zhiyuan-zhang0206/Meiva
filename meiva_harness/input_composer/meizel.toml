@@ -1,13 +1,11 @@
-exports = ["chat_inbound.py", "message.py", "prompt", "recall", "reply_visibility.py", "skill_context.py", "startup.py"]
+exports = ["chat_inbound.py", "message.py", "prompt", "recall", "reply_visibility.py"]
 
 [uses]
 "chat_inbound.py" = ["message.py"]
 "prompt" = ["message.py"]
 "recall" = ["message.py"]
 "reply_visibility.py" = ["message.py"]
-"skill_context.py" = ["prompt", "recall", "startup.py"]
-"startup.py" = ["message.py", "prompt"]
-"tests" = ["chat_inbound.py", "recall", "reply_visibility.py", "startup.py"]
+"tests" = ["chat_inbound.py"]
 
 [purity]
 "__init__.py" = "strict"

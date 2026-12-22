@@ -8,14 +8,12 @@ import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import httpx
 import pytest
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.capabilities import RecallCandidate
-from base.api_contracts.agent_contract import Harness
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.decision_types import (
     Decision,
@@ -28,12 +26,9 @@ from base.log.tests.log_records import LogRecords
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.agent.messages import InboundTimes, inbound_message
 from meiva_harness.input_composer.recall.skill_recall import (
-    SkillRecall,
     peer_gate_passes,
     recall_skills,
 )
-from meiva_harness.input_composer.skill_context import external_skill_recall
-from meiva_harness.input_composer.startup import ComposerSettings
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.tests.packages.model_catalog import inert_keys
 
@@ -213,42 +208,3 @@ async def test_the_gate_and_the_recall_pass_send_the_six_second_default_timeout(
     assert recalled is not None
     assert gate.timeouts == [6.0]
     assert scorer.timeouts == [6.0]
-
-
-async def test_external_recall_excludes_skill_identifiers_already_in_the_session(
-    model_catalog: ModelCatalog, tmp_path: Path
-) -> None:
-    skill = tmp_path / "skills" / "review-release"
-    skill.mkdir(parents=True)
-    _ = (skill / "SKILL.md").write_text(
-        "---\nname: review-release\ndescription: Review a release\n---\nReview a release.\n"
-    )
-    catalog = _catalog(model_catalog, _Binding(0.99))
-    settings = ComposerSettings(
-        fixture_slices(
-            {"skill_recall_enabled": True, "skill_recall_model": _MODEL},
-            default_reader=defaults(),
-        ),
-        catalog,
-        inert_keys(catalog),
-    )
-
-    async def offer(prompted: set[str]) -> SkillRecall | None:
-        return await external_skill_recall(
-            "review the release",
-            "user",
-            history=(),
-            prompted=prompted,
-            agent_id=None,
-            harness=Harness.CODEX,
-            settings=settings,
-            home=tmp_path,
-            environ={"HOME": str(tmp_path)},
-            now=_AT,
-            inputs=TimestampPolicy.off(),
-        )
-
-    first = await offer(set())
-    assert first is not None
-    second = await offer(first.identifiers)
-    assert second is None or first.identifiers.isdisjoint(second.identifiers)

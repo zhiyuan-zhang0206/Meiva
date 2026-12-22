@@ -60,15 +60,20 @@ class ContextWindow:
     def __post_init__(self) -> None:
         self._delivered = 0 if self.resumed else -1
 
-    async def prepare(
-        self,
-        entry: HarnessInput,
-        request: WindowRequest | None,
-        *,
-        read_compaction: ReadCompaction,
-    ) -> HarnessInput:
-        if request is None:
-            return entry
+    @property
+    def delivered(self) -> int:
+        """The revision whose standing context the harness last accepted; -1 before the first."""
+        return self._delivered
+
+    @property
+    def due(self) -> bool:
+        """Whether the next input must carry the standing context."""
+        return self.revision > self._delivered and not any(
+            self.revision == offered for offered, _ in self._offered.values()
+        )
+
+    async def check(self, read_compaction: ReadCompaction) -> int | None:
+        """Notice a compaction the live events did not report; return the record's boundary."""
         boundary = await read_compaction()
         if (
             boundary != self._delivered_boundary
@@ -76,11 +81,19 @@ class ContextWindow:
             and self.revision <= self._delivered
         ):
             self.compacted()
+        return boundary
+
+    async def prepare(
+        self,
+        entry: HarnessInput,
+        request: WindowRequest,
+        *,
+        boundary: int | None,
+        read_compaction: ReadCompaction,
+    ) -> HarnessInput:
         self._active = (entry.key, request.render, read_compaction)
         revision = self.revision
-        if revision <= self._delivered or any(
-            revision == offered for offered, _ in self._offered.values()
-        ):
+        if not self.due:
             return entry
         if not request.prefilled or revision:
             text = await request.render(revision)
@@ -88,9 +101,9 @@ class ContextWindow:
         self._offered[entry.key] = (revision, boundary)
         return entry
 
-    def finish(self) -> None:
-        self._offered.clear()
-        self._active = self._target = None
+    def withdraw(self, key: str) -> None:
+        """Forget the offer of an input the harness never took."""
+        _ = self._offered.pop(key, None)
 
     def compacted(self) -> None:
         self.revision += 1

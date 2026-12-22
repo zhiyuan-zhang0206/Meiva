@@ -552,6 +552,9 @@ root = "meiva_meta_harness/agent_host/history/tests"
 root = "meiva_meta_harness/agent_host/history/transcript_timeline/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/agent_host/invocation/composer/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/agent_host/invocation/host_authority/tests"
 
 [[tool.pyright.executionEnvironments]]

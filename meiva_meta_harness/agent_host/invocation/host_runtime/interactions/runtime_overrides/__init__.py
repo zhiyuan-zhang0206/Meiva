@@ -16,7 +16,7 @@ from base.clock import Clock
 from base.host.boundary.untyped import object_of
 from base.lm.harness.protocol import HarnessSession
 from base.log import logger
-from meiva.support.context import HostedContext
+from meiva_meta_harness.agent_host.invocation.composer.recall_record import RecallRecords
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
@@ -29,6 +29,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     WorkerIdentity,
 )
+from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
 from meiva_meta_harness.agent_host.invocation.provider.context_window import ContextUsageStore
 from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
@@ -248,7 +249,7 @@ class RuntimeHarnesses:
         )
         self.notify_handoff: Callable[[UUID], None] | None = None
         self.sender_lookup: SenderLookup | None = None
-        self.standing_context: Callable[[UUID], HostedContext] | None = None
+        self.standing_context: Callable[[UUID], HostedMemory] | None = None
         self.admit_restart: Callable[[UUID], Awaitable[bool]] | None = None
         self.check_model: CheckModel | None = None
         self.revisions: dict[UUID, HostHarnessAdapter] = {}
@@ -577,7 +578,7 @@ def open_runtime_harnesses(
     clock: Clock,
     register_tools: Callable[[UUID, HostHarnessConfig], HostToolLaunch] | None,
 ) -> RuntimeHarnesses:
-    writes, meter = runtime.writes, ContextUsageStore()
+    writes, meter, recall_records = runtime.writes, ContextUsageStore(), RecallRecords()
 
     def adapter(settings: Mapping[UUID, HostHarnessConfig]) -> HostHarnessAdapter:
         return HostHarnessAdapter(
@@ -587,6 +588,7 @@ def open_runtime_harnesses(
             register_tools=register_tools,
             timestamps=TimestampSource(clock, timestamps_enabled=False),
             context_usage=meter,
+            recall_records=recall_records,
         )
 
     return RuntimeHarnesses(runtime, adapter(configs), configs, settings, adapter, clock)

@@ -18,6 +18,7 @@ from base.host.env.processes import (
 from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.provider.session_open import open_host_codex_session
+from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 
 
 class _TransportWithEnviron(Protocol):
@@ -43,6 +44,8 @@ def test_host_codex_bypass_requires_full_access_opt_in(executable: Path, full_ac
             executable,
             root,
             harness_skip_permissions=full_access,
+            meiva_home=Path("/meiva-home"),
+            settings=prompt_settings(),
         ),
         system_clock(),
         live_reply=False,
@@ -110,6 +113,8 @@ def test_codex_session_runs_on_the_default_home_and_no_credential(
             closed,
             executable,
             root / ".codex",
+            meiva_home=Path("/meiva-home"),
+            settings=prompt_settings(),
         ),
         system_clock(),
         live_reply=False,
@@ -137,6 +142,7 @@ def test_codex_inherits_the_turn_bound_sdk_environment(executable: Path) -> None
             tools=tools,
             meiva_home=root / "meiva-home",
             harness_skip_permissions=True,
+            settings=prompt_settings(),
         ),
         system_clock(),
         live_reply=False,

@@ -29,6 +29,7 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnStatus,
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
+from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
@@ -68,6 +69,8 @@ def _configured(home: Path) -> tuple[HostLocalWrites, HostHarnessConfig]:
         {"HOME": str(home)},
         executable,
         home,
+        meiva_home=Path("/meiva-home"),
+        settings=prompt_settings(),
     )
     return writes, config
 

@@ -37,11 +37,11 @@ from base.api_contracts.harness.arp.events import (
 from base.api_contracts.harness.values import TimelineItem, work_item_id
 from base.clock import Clock
 from base.host.boundary.untyped import object_of
+from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.protocol import HarnessSession
 from base.lm.harness.session import BackgroundItem, InputsNotWrittenError
 from base.lm.harness.session.failure import HarnessConfigurationError
 from base.log import logger
-from meiva.support.context import HostedContext
 from meiva_meta_harness.agent_host.invocation.external.resident_policy import ResidentPolicy
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
@@ -52,6 +52,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     client_owned_home,
     require_managed,
 )
+from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
 from meiva_meta_harness.agent_host.invocation.provider.reply_stream import ProviderReplyDrafts
 from meiva_meta_harness.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
@@ -115,7 +116,7 @@ class DeliveryService:
         *,
         mint_selection: Callable[[], str],
         sender_lookup: Callable[[UUID], SenderLookup | None] | None = None,
-        hosted_context: Callable[[UUID], HostedContext | None] | None = None,
+        hosted_context: Callable[[UUID], HostedMemory | None] | None = None,
         active_handoff: Callable[[UUID], tuple[int | None, bool]] | None = None,
         opening_notes: Callable[[HarnessTurn], tuple[object, ...]] | None = None,
         previous_turn: Callable[[UUID], Awaitable[PreviousTurn | None]] | None = None,
@@ -341,12 +342,26 @@ class DeliveryService:
         batch = await self._batch(agent, state, facts)
         session = state.session or await self._open(agent, state, batch)
         entry = await self._driver.prepare_input(agent, session, batch)
+        taken = await self._hand_over(agent, state, session, target, batch, entry)
+        if not taken and state.session is session:
+            self._driver.withdraw_input(session, entry.key)
+
+    async def _hand_over(
+        self,
+        agent: UUID,
+        state: AgentLane,
+        session: HarnessSession,
+        target: LiveTurn | None,
+        batch: HarnessTurn,
+        entry: HarnessInput,
+    ) -> bool:
+        """Give a prepared input to the session; False when the session never took it."""
         if state.session is not session or state.active is not target or state.interrupt_target:
-            return
+            return False
         if self._blocked(agent) or state.closing or state.exited:
-            return
+            return False
         if not self._offer(agent, state, batch):
-            return
+            return False
         state.flush = False
         state.last_used = self._clock.monotonic()
         try:
@@ -357,11 +372,12 @@ class DeliveryService:
                 SteerCommand(entry, target.turn.turn_id, target.turn.generation)
             ):
                 state.release(batch.key)
-                return
+                return False
         except InputsNotWrittenError as error:
             if batch.key in error.keys:
                 state.release(batch.key)
             raise
+        return True
 
     def _write_open_turn(self, conn: Connection, state: AgentLane, active: LiveTurn) -> None:
         at = self.now().astimezone(UTC).isoformat()

@@ -53,11 +53,8 @@ def default_provider_home(harness: Harness | str, user_home: Path) -> Path:
 
 @dataclass(frozen=True, slots=True)
 class InputSettings:
-    executable: Path
-    environment: Mapping[str, str]
-    host_home: Path
     credentials_file: Path | None
-    credentials_uid: int | None
+    credentials_uid: int
     read_default: Callable[[str, str], object] = agent_default_reader
 
     def for_agent(self, entry: AgentConfig) -> PromptSettings:
@@ -65,14 +62,7 @@ class InputSettings:
             {"llm_model": entry.model or entry.harness.value},
             default_reader=self.read_default,
         )
-        return PromptSettings(
-            slices,
-            self.executable,
-            self.environment,
-            self.host_home,
-            self.credentials_file,
-            self.credentials_uid,
-        )
+        return PromptSettings(slices, self.credentials_file, self.credentials_uid)
 
 
 def harness_config(
@@ -83,9 +73,9 @@ def harness_config(
     *,
     user_home: Path,
     meiva_home: Path,
+    input_settings: InputSettings,
     balances: LocalSubscriptionBalances | None = None,
     prepare_home: Callable[[Harness, Path], None] | None = None,
-    input_settings: InputSettings | None = None,
 ) -> HostHarnessConfig:
     executable, provider_home = config.provider_for(entry, user_home=user_home)
     if entry.harness in (Harness.CLAUDE_CODE, Harness.CODEX) and user_home.is_dir():
@@ -105,7 +95,7 @@ def harness_config(
         harness_skip_permissions=config.harness_skip_permissions,
         observe_claude_rate_limit=_claude_observer(entry, balances),
         meiva_home=meiva_home,
-        input_settings=None if input_settings is None else input_settings.for_agent(entry),
+        settings=input_settings.for_agent(entry),
         label=entry.label,
         display_to_user=entry.display_to_user,
     )

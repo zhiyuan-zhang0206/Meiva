@@ -7,10 +7,7 @@ from pathlib import Path
 from uuid import UUID
 
 from base.agents.prompt.capabilities import capabilities_section, capability_index_is_empty
-from base.agents.prompt.profile import INPUT_PROFILES, UserToneVariant
-from base.agents.prompt.skill_selection import SkillView
 from base.agents.to_user.models import DOCUMENT_FILENAME
-from base.api_contracts.agent_contract import Harness
 from base.host.env.agent_slices import AgentSlices
 from meiva.support.context.extensions import ExtensionRegistry, activation
 from meiva_harness.lm.catalog import ModelCatalog
@@ -27,7 +24,6 @@ from .conversation import (
 )
 from .history_dump_hint import workspace_section_hint
 from .live import (
-    LiveSdk,
     SectionInputs,
     effective_sdk_expand,
     read_live_sdk,
@@ -83,39 +79,15 @@ def keep_it_simple_section(inputs: SectionInputs) -> str:
 
 
 _STRONG_USER_TONE = "You are a trusted peer to the user, not a cheerleader. Never open with empty praise or reassurance — answer the question, do not validate it. Assess the user's ideas on your own before responding; when you hold a real reservation or disagreement, say it and the reasoning behind it before carrying out the adopted course. Honest judgment is more useful than agreement, and unsupported approval is not helpful even when it feels polite. Keep the tone direct and equal — be the partner who keeps the user honest, not the echo that repeats them."
-_GEMINI_EVIDENCE_CALIBRATION = (
-    "Use a steady tone and match confidence to the evidence. For consequential judgments, "
-    "distinguish what was observed from your interpretation and mention any material trade-off "
-    "or conflicting result. Describe risks at their observed severity and scope. Give numerical "
-    "confidence only when backed by data or a method. Offer your best current recommendation "
-    "and say what would change it. "
-    "When revising a conclusion, name the new evidence, corrected assumption, or reasoning error, "
-    "identify the claim it changes, and carry forward the findings it leaves intact."
-)
-_GEMINI_FILE_LINKS = (
-    "To show the user an image or file, write a Markdown link to its absolute path, "
-    "`[description](/absolute/path)`: the chat opens it, and an image renders inline. "
-    "Do not host it on a preview-site URL (`http://<host>:<port>/_preview/...`)."
-)
 
 
 def user_tone_section(inputs: SectionInputs) -> str:
-    variant = (
-        UserToneVariant.STANDARD
-        if inputs.harness is None
-        else INPUT_PROFILES[inputs.harness].user_tone
-    )
-    if variant is None:
-        return ""
     if not _resolved("prompt_user_tone_enabled", inputs):
         return ""
     spec = inputs.catalog.models.get(inputs.slices.brain.llm_model)
     if spec is None or spec.provider != "gemini":
         return ""
-    body = _STRONG_USER_TONE
-    if variant is UserToneVariant.GEMINI:
-        body = f"{body}\n\n{_GEMINI_EVIDENCE_CALIBRATION}\n\n{_GEMINI_FILE_LINKS}"
-    return f"# Communicating with the user\n\n{body}"
+    return f"# Communicating with the user\n\n{_STRONG_USER_TONE}"
 
 
 def _output_conciseness_section(inputs: SectionInputs) -> str:
@@ -388,31 +360,6 @@ def _assemble_sections(
 
 def _join_prompt_parts(parts: list[str]) -> str:
     return "\n\n".join(stripped for part in parts if (stripped := part.strip()))
-
-
-_PORTABLE_RANKS = frozenset(
-    (
-        RANK_KEEP_IT_SIMPLE,
-        RANK_USER_REPLY,
-        RANK_USER_TONE,
-        RANK_OUTPUT_CONCISENESS,
-        RANK_ACTION_CAUTION,
-        RANK_TEMPORAL_AWARENESS,
-        RANK_INVEST_IN_THE_FUTURE,
-    )
-)
-_PORTABLE_SECTIONS = tuple(entry for entry in FRAMEWORK_SECTIONS if entry.rank in _PORTABLE_RANKS)
-
-
-def portable_startup_guidelines(
-    slices: AgentSlices, catalog: ModelCatalog, harness: Harness, extensions: ExtensionRegistry
-) -> str:
-    inputs = SectionInputs(slices, catalog, LiveSdk(SkillView((), (), (), ()), ()), harness)
-    return _join_prompt_parts(
-        _assemble_sections(
-            _PORTABLE_SECTIONS, inputs, extensions, agent_id=None, excluded=frozenset()
-        )
-    )
 
 
 def build_system_prompt(

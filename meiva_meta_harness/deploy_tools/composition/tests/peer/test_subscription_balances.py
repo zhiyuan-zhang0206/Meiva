@@ -32,6 +32,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity
     prepare_host_balances,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.provider_settings import (
+    InputSettings,
     harness_config,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.host_status import (
@@ -726,6 +727,7 @@ async def test_any_local_claude_agent_can_supply_observations(tmp_path: Path) ->
             user_home=tmp_path,
             meiva_home=tmp_path,
             balances=store,
+            input_settings=InputSettings(None, 0),
         )
         assert harness_cfg.harness is Harness.CLAUDE_CODE
         assert harness_cfg.observe_claude_rate_limit is not None

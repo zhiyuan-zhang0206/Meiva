@@ -55,12 +55,11 @@ AGENT_SETTING_DEFAULTS: Mapping[str, tuple[str, SettingValue]] = {
     "memory_inherit_max_total_chars": ("agent", 16000),
     "memory_per_agent_index_max_lines": ("agent", 200),
     "memory_per_agent_inject_enabled": ("agent", True),
-    "memory_recall_cosine_pregate": ("agent", 0.60),
     "memory_recall_deadline_seconds": ("agent", 5.0),
     "memory_recall_inject_max": ("agent", 6),
     "memory_recall_inject_threshold": ("agent", 0.7),
     "message_timestamps": ("general", True),
-    "passive_memory_recall_enabled": ("agent", True),
+    "passive_memory_recall_enabled": ("agent", False),
     "prompt_action_caution_enabled": ("agent", None),
     "prompt_codeact_enabled": ("agent", True),
     "prompt_delegation_check_enabled": ("agent", None),
@@ -141,7 +140,6 @@ class Prompt:
 @dataclass(frozen=True)
 class MemoryRecall:
     passive_memory_recall_enabled: bool
-    memory_recall_cosine_pregate: float
     memory_recall_inject_threshold: float
     memory_recall_inject_max: int
     memory_recall_deadline_seconds: float

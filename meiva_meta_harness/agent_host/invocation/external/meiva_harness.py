@@ -27,7 +27,6 @@ from base.clock import Clock
 from base.host.private_storage import write_private_bytes
 from base.lm.harness.protocol import HarnessSession
 from base.lm.harness.session import SessionClosedError
-from meiva.support.context import HostedContext
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness_config import (
     MeivaHarnessConfig,
 )
@@ -42,6 +41,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     inbound_received_at,
     inbound_source,
 )
+from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectionGap,
     RecordScan,
@@ -227,7 +227,7 @@ class MeivaHarnessSessions:
         )
 
 
-def hosted_context_frame(context: HostedContext | None) -> HostedContextFrame | None:
+def hosted_context_frame(context: HostedMemory | None) -> HostedContextFrame | None:
     if context is None:
         return None
     rows = context.ancestors()

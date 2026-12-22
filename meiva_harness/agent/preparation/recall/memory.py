@@ -82,7 +82,6 @@ class MemoryRecallRequest:
     limit: int
     deadline: float
     threshold: float
-    cosine_pregate: float
     exclude: tuple[str, ...]
     context_blocks: tuple[MemoryContextBlock, ...]
 
@@ -103,7 +102,6 @@ def memory_request(
         settings.memory_recall_inject_max,
         settings.memory_recall_deadline_seconds,
         settings.memory_recall_inject_threshold,
-        settings.memory_recall_cosine_pregate,
         tuple(sorted(set(excluded))),
         window_context_blocks(injected_blocks or {}),
     )

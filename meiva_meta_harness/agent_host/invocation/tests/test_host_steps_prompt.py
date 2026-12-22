@@ -18,8 +18,7 @@ from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.user_delivery import StepItemIn
 from base.api_contracts.host.host_capability_wire import BornAncestor
 from base.clock.tests.fakes import system_clock
-from base.host.env.agent_slices import AgentSlices
-from meiva.support.context import HostedContext
+from meiva_meta_harness.agent_host.invocation.composer.tests.recall_fixture import no_hits
 from meiva_meta_harness.agent_host.invocation.external.host_input import ExternalInputComposer
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
     record_local,
@@ -29,13 +28,14 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
 )
-from meiva_meta_harness.agent_host.invocation.provider.prompt_settings import PromptSettings
+from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
 from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.provider.session_open import (
     open_host_codex_session,
     provider_instructions,
 )
+from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
@@ -95,6 +95,7 @@ def test_provider_instructions_advertise_set_steps_only_when_enabled(tmp_path: P
         tmp_path,
         tools=disabled,
         meiva_home=tmp_path / "meiva-home",
+        settings=prompt_settings(),
     )
     cfg_enabled = HostHarnessConfig(
         Harness.CODEX,
@@ -104,6 +105,7 @@ def test_provider_instructions_advertise_set_steps_only_when_enabled(tmp_path: P
         tmp_path,
         tools=enabled,
         meiva_home=tmp_path / "meiva-home",
+        settings=prompt_settings(),
     )
     assert "meiva.ui.set_steps" not in (
         open_host_codex_session(cfg_disabled, clock, live_reply=False).config.developer_instructions
@@ -129,6 +131,7 @@ def test_provider_instructions_advertise_set_steps_only_when_enabled(tmp_path: P
         tools=enabled,
         meiva_home=tmp_path / "meiva-home",
         display_to_user=False,
+        settings=prompt_settings(),
     )
     hidden_instructions = (
         open_host_codex_session(cfg_hidden, clock, live_reply=False).config.developer_instructions
@@ -161,10 +164,8 @@ def test_provider_instructions_advertise_set_steps_without_native_bridging(tmp_p
     assert USER_MESSAGE_STEPS_REMINDER not in inst_hidden
 
 
-@pytest.mark.parametrize("with_startup_guidelines", [False, True])
 async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     tmp_path: Path,
-    with_startup_guidelines: bool,
 ) -> None:
     home = tmp_path.resolve()
     writes = _setup_writes(home)
@@ -182,18 +183,6 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     tools = HostToolLaunch(
         home / "sdk.sock", Path(sys.executable), lambda _: nullcontext(), may_set_steps=True
     )
-    settings = (
-        PromptSettings(
-            AgentSlices.resolve({"llm_model": "fixture"}),
-            Path(sys.executable).with_name("meiva-harness"),
-            {"HOME": str(home)},
-            home,
-            None,
-            None,
-        )
-        if with_startup_guidelines
-        else None
-    )
     visible_cfg = HostHarnessConfig(
         Harness.CLAUDE_CODE,
         home,
@@ -203,7 +192,7 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
         tools=tools,
         meiva_home=home / "meiva-home",
         display_to_user=True,
-        input_settings=settings,
+        settings=prompt_settings(),
     )
     adapter = ExternalInputComposer(writes, system_clock(), None, None)
 
@@ -223,7 +212,7 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     )
     prompt_fresh = await adapter.prepare(user_req, visible_cfg, fresh_session=True)
     assert USER_MESSAGE_STEPS_REMINDER not in prompt_fresh.text
-    assert ("# Responding to the user" in prompt_fresh.text) == with_startup_guidelines
+    assert "# Responding to the user" in prompt_fresh.text
     assert prompt_fresh.text.count(REPLY_VISIBILITY_RULE) == 1
     assert "Audit the routes and get review sign-off" in prompt_fresh.text
     assert "Audit routes" in prompt_fresh.text
@@ -256,6 +245,7 @@ async def test_host_harness_prepare_input_hides_steps_context(tmp_path: Path) ->
         tools=tools,
         meiva_home=home / "meiva-home",
         display_to_user=True,
+        settings=prompt_settings(),
     )
     hidden_cfg = HostHarnessConfig(
         Harness.CLAUDE_CODE,
@@ -265,6 +255,8 @@ async def test_host_harness_prepare_input_hides_steps_context(tmp_path: Path) ->
         home,
         tools=tools,
         display_to_user=False,
+        meiva_home=Path("/meiva-home"),
+        settings=prompt_settings(),
     )
     adapter = ExternalInputComposer(writes, system_clock(), None, None)
     user_delivery = writes.accept(
@@ -316,6 +308,8 @@ async def test_host_harness_prepare_input_hides_steps_context(tmp_path: Path) ->
         home,
         tools=disabled_tools,
         display_to_user=True,
+        meiva_home=Path("/meiva-home"),
+        settings=prompt_settings(),
     )
     prompt_disabled = await adapter.prepare(user_req, disabled_cfg, fresh_session=True)
     assert "Audit the routes and get review sign-off" not in prompt_disabled.text
@@ -352,14 +346,6 @@ async def test_external_startup_delivers_ranked_meiva_memory(
         path.parent.mkdir(parents=True)
         _ = path.write_text(content, encoding="utf-8")
     environ = {"HOME": str(home)}
-    settings = PromptSettings(
-        AgentSlices.resolve({"llm_model": "fixture"}),
-        Path(sys.executable).with_name("meiva-harness"),
-        {"HOME": str(home)},
-        home,
-        None,
-        None,
-    )
     config = HostHarnessConfig(
         harness,
         workspace,
@@ -367,7 +353,7 @@ async def test_external_startup_delivers_ranked_meiva_memory(
         Path(sys.executable),
         home,
         meiva_home=home,
-        input_settings=settings,
+        settings=prompt_settings(),
     )
     host = ExternalInputComposer(writes, system_clock(), None, None)
     delivery = writes.accept(
@@ -379,7 +365,7 @@ async def test_external_startup_delivers_ranked_meiva_memory(
             "Continue",
         )
     )
-    standing = HostedContext(
+    standing = HostedMemory(
         "mini",
         shared,
         lambda: (
@@ -388,6 +374,7 @@ async def test_external_startup_delivers_ranked_meiva_memory(
                 ancestor,
             ),
         ),
+        no_hits,
     )
     turn = _turn(
         HostInboundFact(delivery.receipt, InboxKind.USER, "Continue", None, InboxDelivery.STEER),

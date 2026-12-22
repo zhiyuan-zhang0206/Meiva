@@ -37,6 +37,10 @@ class SessionDriver(Protocol):
         self, agent: UUID, session: HarnessSession, batch: HarnessTurn
     ) -> HarnessInput: ...
 
+    def withdraw_input(self, session: HarnessSession, key: str) -> None:
+        """Forget a prepared input the session never took; no event will report it."""
+        ...
+
     async def observe_event(
         self, agent: UUID, session: HarnessSession, event: ArpEvent
     ) -> bool: ...

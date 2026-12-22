@@ -1,12 +1,11 @@
 exports = ["arp", "launch.py", "model", "values.py"]
 
 [uses]
-"arp" = ["inputs.py", "model", "notes.py", "prompt.py", "records.py", "results.py", "timeline_item.py", "version.py"]
+"arp" = ["inputs.py", "model", "notes.py", "records.py", "results.py", "timeline_item.py", "version.py"]
 "inputs.py" = ["notes.py", "question.py", "version.py"]
 "launch.py" = ["version.py"]
 "model" = ["version.py"]
 "notes.py" = ["note_tag.py", "version.py"]
-"prompt.py" = ["notes.py", "version.py"]
 "records.py" = ["results.py", "version.py"]
 "results.py" = ["timeline_item.py", "version.py"]
 "values.py" = ["agent_run_status.py", "attachment_info.py", "note_tag.py", "question.py", "timeline_item.py"]

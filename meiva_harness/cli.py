@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 import random
 import sys
 from pathlib import Path
@@ -22,9 +21,6 @@ def _parser() -> argparse.ArgumentParser:
     parser.epilog = "Subcommands: session --spec ABS"
     _ = command.add_argument(
         "--records", action="store_true", help="Read committed record evidence"
-    )
-    _ = command.add_argument(
-        "--prompt", action="store_true", help="Serve an external prompt request"
     )
     _ = command.add_argument("--models", action="store_true", help="Describe model capabilities")
     _ = command.add_argument("--sdk-model", action="store_true", help="Run one SDK model operation")
@@ -50,18 +46,6 @@ def _dispatch(command: str, raw: bytes) -> BaseModel:
         from meiva_harness.record_wire import read_records
 
         return read_records(RecordRequest.model_validate_json(raw))
-    if command == "prompt":
-        from base.api_contracts.harness.arp.jsonl import PromptRequest
-        from meiva_harness.prompt_wire import serve_prompt
-
-        prompt_adapter: TypeAdapter[PromptRequest] = TypeAdapter(PromptRequest)
-        request = prompt_adapter.validate_json(raw)
-        clock = Clock(
-            ClockConfig(request.facts.timezone, None),
-            timers=SYSTEM_TIMERS,
-            now=lambda: request.facts.now,
-        )
-        return asyncio.run(serve_prompt(request, dict(os.environ), clock))
     from base.api_contracts.harness.arp.jsonl import ModelsRequest, SDKModelRequest
     from meiva_harness.sdk.model import describe_models, run_model
 
@@ -104,7 +88,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(arguments)
     commands = (
         ("records", args.records),
-        ("prompt", args.prompt),
         ("models", args.models),
         ("sdk_model", args.sdk_model),
     )

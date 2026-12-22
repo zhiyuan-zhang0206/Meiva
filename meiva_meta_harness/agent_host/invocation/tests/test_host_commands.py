@@ -31,6 +31,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     is_compact_composer_command,
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
+from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from meiva_meta_harness.domain.inbox.host_write import (
     DeliveryReceipt,
     OperationKey,
@@ -160,6 +161,7 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
         executable=exe,
         provider_home=provider_home,
         meiva_home=tmp_path,
+        settings=prompt_settings(),
     )
     adapter = ExternalInputComposer(writes, system_clock(), None, loader)
 
@@ -262,7 +264,13 @@ async def test_hosted_harness_receives_an_mmh_envelope(
 ) -> None:
     writes = _build_node(tmp_path / "node", _CODEX_AGENT)
     config = HostHarnessConfig(
-        harness, tmp_path, {"HOME": str(tmp_path)}, tmp_path / "provider", tmp_path
+        harness,
+        tmp_path,
+        {"HOME": str(tmp_path)},
+        tmp_path / "provider",
+        tmp_path,
+        meiva_home=Path("/meiva-home"),
+        settings=prompt_settings(),
     )
     clock = Clock(
         ClockConfig("UTC", "UTC"),

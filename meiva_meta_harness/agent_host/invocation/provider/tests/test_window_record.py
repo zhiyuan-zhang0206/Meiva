@@ -81,8 +81,13 @@ async def test_accepted_window_is_remembered_until_the_record_catches_up(
         return context_window_note(revision, "Standing context")
 
     request = WindowRequest(render, prefilled=False)
+
+    async def prepare(window: ContextWindow, entry: HarnessInput) -> HarnessInput:
+        found = await window.check(pending)
+        return await window.prepare(entry, request, boundary=found, read_compaction=pending)
+
     first = HarnessInput.of("opening", "First")
-    sent = await resident.prepare(first, request, read_compaction=pending)
+    sent = await prepare(resident, first)
     await resident.observe(InputInContext(first.key, "turn", 1))
     if live_steering:
         assert sent == first
@@ -99,24 +104,35 @@ async def test_accepted_window_is_remembered_until_the_record_catches_up(
         boundary = 0
         await resident.observe(InputInContext(sent.key, "turn", 1))
     assert "Standing context" in sent.text
-    resident.finish()
 
     following = HarnessInput.of("following", "Following")
-    assert await resident.prepare(following, request, read_compaction=pending) == following
-    resident.finish()
+    assert await prepare(resident, following) == following
     restarted = ContextWindow(resumed=True)
-    assert (
-        "Standing context"
-        in (await restarted.prepare(following, request, read_compaction=pending)).text
-    )
+    assert "Standing context" in (await prepare(restarted, following)).text
 
     boundary = 9
     later = HarnessInput.of("later", "Later")
-    assert (
-        "Standing context" in (await resident.prepare(later, request, read_compaction=pending)).text
-    )
+    assert "Standing context" in (await prepare(resident, later)).text
     await resident.observe(InputRejected(later.key, "retry fixture", 1))
-    resident.finish()
-    assert (
-        "Standing context" in (await resident.prepare(later, request, read_compaction=pending)).text
-    )
+    assert "Standing context" in (await prepare(resident, later)).text
+
+
+async def test_an_input_the_harness_never_took_leaves_the_context_due() -> None:
+    window = ContextWindow(resumed=True)
+    window.compacted()
+
+    async def render(revision: int) -> str:
+        return context_window_note(revision, "Standing context")
+
+    async def pending() -> int | None:
+        return 0
+
+    async def prepare(key: str) -> str:
+        request = WindowRequest(render, prefilled=False)
+        entry = HarnessInput.of(key, "Chat")
+        return (await window.prepare(entry, request, boundary=0, read_compaction=pending)).text
+
+    assert "Standing context" in await prepare("steer")
+    assert "Standing context" not in await prepare("later")
+    window.withdraw("steer")
+    assert "Standing context" in await prepare("steer")

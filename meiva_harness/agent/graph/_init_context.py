@@ -13,6 +13,7 @@ from base.agents.prompt.question_render import reinjection_text
 from base.agents.prompt.skill_selection import indexed_skill_identifiers
 from base.log import logger
 from meiva.support.context import MeivaContext
+from meiva.support.notes.external_notes import project_skills_note
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.messages import NoteTag, harness_note_message
 from meiva_harness.agent.nodes import INIT_CONTEXT, NodeName
@@ -22,7 +23,6 @@ from meiva_harness.input_composer.message import opening_note_message
 from meiva_harness.input_composer.prompt.context_notes import context_notes
 from meiva_harness.input_composer.prompt.live import skill_view
 from meiva_harness.input_composer.prompt.system_prompt import build_system_prompt
-from meiva_harness.input_composer.startup import project_skills_note
 from meiva_harness.lm.catalog import require_model_catalog
 
 from ._shared import require_meiva_harness

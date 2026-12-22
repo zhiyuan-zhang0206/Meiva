@@ -3,7 +3,7 @@ exports = ["agent_contract.py", "agent_liveness.py", "conversation", "ended_with
 [uses]
 "conversation" = ["agent_contract.py", "agent_liveness.py", "harness", "idempotency.py", "runtime_event.py"]
 "external_bridge" = ["conversation", "harness", "runtime_event.py"]
-"harness" = ["agent_contract.py", "agent_liveness.py", "runtime_event.py"]
+"harness" = ["agent_liveness.py", "runtime_event.py"]
 "host" = ["agent_contract.py", "agent_liveness.py", "conversation", "harness", "identity.py", "memory_search.py", "runtime_event.py", "web"]
 "runtime_locators.py" = ["runtime_event.py"]
 "tests" = ["agent_contract.py", "agent_liveness.py", "conversation", "ended_with.py", "external_bridge", "harness", "host", "idempotency.py"]

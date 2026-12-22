@@ -624,8 +624,8 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
 
     # meiva:note
     # Two-stage search against the shared memory-search service: Stage 1 embeds the query and
-    # retrieves fresh unique candidates (`POST /v1/search_text`, applying the raw cosine pre-gate
-    # for `purpose="recall"` only); Stage 2 reranks with `gemini-decision-2` (`POST /v1/rerank`).
+    # retrieves fresh unique candidates (`POST /v1/search_text`);
+    # Stage 2 reranks with `gemini-decision-2` (`POST /v1/rerank`).
     # `deadline_s` bounds the whole two-stage pass. Timeouts, unreachability, and errors skip
     # cleanly and return `[]` with no cosine or keyword fallback.
     async def memory_search(
@@ -635,7 +635,6 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         k: int,
         purpose: MemorySearchPurpose = "search",
         exclude: Collection[str] = (),
-        cosine_pregate: float | None = None,
         context_blocks: Sequence[MemoryContextBlock] = (),
         deadline_s: float | None = None,
     ) -> list[dict[str, object]]:
@@ -647,7 +646,6 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             k=k,
             purpose=purpose,
             exclude=exclude,
-            cosine_pregate=cosine_pregate,
             context_blocks=context_blocks,
             http_client=memory.http_client,
             semantic=memory.semantic,

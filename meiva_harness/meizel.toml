@@ -3,14 +3,13 @@ exports = ["__init__.py", "agent", "cli.py", "features", "history", "input_compo
 [uses]
 "__main__.py" = ["cli.py"]
 "agent" = ["context", "history", "input_composer", "lm", "messages", "storage"]
-"cli.py" = ["process.py", "prompt_wire.py", "record_wire.py", "sdk"]
+"cli.py" = ["process.py", "record_wire.py", "sdk"]
 "context" = ["history", "messages"]
 "features" = ["agent", "input_composer", "lm", "messages", "sdk"]
 "history" = ["lm", "messages"]
 "input_composer" = ["history", "lm", "messages"]
 "messages" = ["lm"]
 "process.py" = ["agent", "history", "lm", "record_wire.py", "runtime.py", "storage"]
-"prompt_wire.py" = ["input_composer", "lm", "runtime.py"]
 "record_wire.py" = ["agent", "history", "lm", "storage"]
 "runtime.py" = ["agent", "features", "history", "input_composer", "lm", "messages", "record_wire.py", "storage"]
 "sdk" = ["lm"]
@@ -21,5 +20,5 @@ exports = ["__init__.py", "agent", "cli.py", "features", "history", "input_compo
 "__init__.py" = "strict"
 
 [roots]
-"cli.py" = { kinds = ["argv", "clock", "environ", "pid", "random"], why = "the standalone Meiva Harness process entry captures its launch flags, builds the system clock and draws a process-random generator" }
+"cli.py" = { kinds = ["argv", "clock", "pid", "random"], why = "the standalone Meiva Harness process entry captures its launch flags, builds the system clock and draws a process-random generator" }
 "process.py" = { kinds = ["environ"], why = "the standalone stdio endpoint applies the validated launch environment before serving turns" }

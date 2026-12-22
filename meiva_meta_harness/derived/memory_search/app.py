@@ -33,7 +33,6 @@ from base.api_contracts.memory_search import (
     EMBEDDING_SPACE_HEADER,
     EXCLUDED_MEMORY_BASENAMES,
     INDEX_API_PREFIX,
-    MEMORY_RERANK_DEFAULT_COSINE_PREGATE,
     MEMORY_SEARCH_MAX_CHUNKS_PER_PATH,
     MEMORY_SEARCH_MAX_K,
     MemoryContextBlock,
@@ -259,14 +258,6 @@ def _mount_queries(
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        if body.purpose == "recall":
-            pregate = (
-                body.cosine_pregate
-                if body.cosine_pregate is not None
-                else MEMORY_RERANK_DEFAULT_COSINE_PREGATE
-            )
-            if not hits or hits[0].score < pregate:
-                return {"hits": [], "embedding_space": store.fingerprint}
         return {
             "hits": [hit._asdict() for hit in hits],
             "embedding_space": store.fingerprint,

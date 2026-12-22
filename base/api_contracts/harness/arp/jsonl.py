@@ -23,11 +23,6 @@ from base.api_contracts.harness.model.operations import UnderstandRequest as Und
 from base.api_contracts.harness.model.operations import UnderstandTarget as UnderstandTarget
 from base.api_contracts.harness.model.operations import WebReadRequest as WebReadRequest
 from base.api_contracts.harness.notes import AncestorFrame, HostedContextFrame, OpeningNote
-from base.api_contracts.harness.prompt import PromptFacts as PromptFacts
-from base.api_contracts.harness.prompt import PromptRequest as PromptRequest
-from base.api_contracts.harness.prompt import PromptResult as PromptResult
-from base.api_contracts.harness.prompt import RecallPrompt as RecallPrompt
-from base.api_contracts.harness.prompt import RenderPrompt as RenderPrompt
 from base.api_contracts.harness.records import RECORD_BATCH_LIMIT as RECORD_BATCH_LIMIT
 from base.api_contracts.harness.records import RecordBatch as RecordBatch
 from base.api_contracts.harness.records import RecordRequest as RecordRequest
@@ -95,13 +90,8 @@ __all__ = [
     "ModelFacts",
     "ModelsRequest",
     "OpeningNote",
-    "PromptFacts",
-    "PromptRequest",
-    "PromptResult",
-    "RecallPrompt",
     "RecordBatch",
     "RecordRequest",
-    "RenderPrompt",
     "SDKModelRequest",
     "SDKModelResult",
     "TurnRef",

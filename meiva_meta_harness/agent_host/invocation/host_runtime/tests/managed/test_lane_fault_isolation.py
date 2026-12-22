@@ -118,6 +118,9 @@ class _Driver:
         del agent, session
         return HarnessInput.of(batch.key, batch.inbound.content)
 
+    def withdraw_input(self, session: HarnessSession, key: str) -> None:
+        del session, key
+
     async def observe_event(self, agent: UUID, session: HarnessSession, event: ArpEvent) -> bool:
         del agent, session, event
         return False

@@ -53,8 +53,6 @@ def _require_session_id(value: str) -> str:
 def _provider_environment(config: HostHarnessConfig) -> dict[str, str]:
     facts: dict[str, str] = {}
     if config.tools is not None:
-        if config.meiva_home is None:
-            raise ValueError("A host harness with Meiva SDK tools requires the host home")
         facts.update(config.tools.environment())
         facts.update(desktop_mcp_environment(config.tools.socket_path, config.environ))
     return with_launch_facts(

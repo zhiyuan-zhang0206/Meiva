@@ -9,10 +9,8 @@ from typing import Annotated, Literal, NamedTuple
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
 # meiva:note
-# Why the query was issued. `recall`: passive recall, the query is the recent conversation
-# (applies the raw cosine pre-gate before Stage-2 reranking). `search`: an agent's own
-# `meiva.memory.search` call, the query is what the agent is looking for (skips the cosine
-# pre-gate and proceeds directly to Stage-2 reranking).
+# Why the query was issued. `recall`: passive recall, the query is the recent conversation.
+# `search`: an agent's own `meiva.memory.search` call, the query is what the agent is looking for.
 MemorySearchPurpose = Literal["recall", "search"]
 
 
@@ -40,9 +38,6 @@ MEMORY_CONTEXT_MAX_SNIPPET_CHARS = 1200
 
 MEMORY_RERANK_MAX_CANDIDATES = 20
 """Most unique candidate documents sent to Stage-2 `gemini-decision-2` reranking."""
-
-MEMORY_RERANK_DEFAULT_COSINE_PREGATE = 0.60
-"""Default Stage-1 raw cosine similarity floor for `purpose == "recall"`."""
 
 
 def memory_content_hash(text: str) -> str:
@@ -135,11 +130,9 @@ class TextSearchRequest(BaseModel):
     query: Annotated[str, Field(min_length=1, pattern=r"\S")]
     k: Annotated[int, Field(ge=1, le=MEMORY_SEARCH_MAX_K)] = 5
     chunks_per_path: Annotated[int, Field(ge=1, le=MEMORY_SEARCH_MAX_CHUNKS_PER_PATH)] = 1
-    purpose: MemorySearchPurpose = "search"
     exclude: tuple[RelativeMemoryPath, ...] = Field(
         default=(), max_length=MEMORY_SEARCH_MAX_EXCLUDE
     )
-    cosine_pregate: Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)] | None = None
     context_blocks: tuple[MemoryContextBlock, ...] = Field(
         default=(), max_length=MEMORY_CONTEXT_MAX_BLOCKS
     )

@@ -468,3 +468,33 @@ def test_promote_to_tail_ignores_later_pending_items() -> None:
     ]
     _ = conn.execute("COMMIT")
     conn.close()
+
+
+def test_recent_conversation_is_the_delivered_dialogue_newest_first() -> None:
+    conn = _open_v4_db()
+    store = TimelineStoreV4()
+    _ = conn.execute("INSERT INTO host_inbox (id) VALUES (1), (2), (3), (4)")
+    completed, note = TimelineItemStatus.COMPLETED, TimelineItemKind.SYSTEM_NOTE
+    _ = conn.execute("BEGIN")
+    for item in (
+        TimelineItemWrite("ask", TimelineItemKind.USER_MESSAGE, completed, "ask", inbox_id=1),
+        TimelineItemWrite("peer", note, completed, "peer", note_type="peer_message"),
+        TimelineItemWrite("fire", note, completed, "fire", note_type="scheduled_wake", inbox_id=2),
+        TimelineItemWrite("notice", note, completed, "notice", note_type="harness_notice"),
+        TimelineItemWrite("call", TimelineItemKind.TOOL_CALL, completed, "call"),
+        TimelineItemWrite("reply", TimelineItemKind.ASSISTANT_MESSAGE, completed, "reply"),
+        TimelineItemWrite("this", TimelineItemKind.USER_MESSAGE, completed, "this", inbox_id=3),
+        TimelineItemWrite(
+            "queued",
+            TimelineItemKind.USER_MESSAGE,
+            TimelineItemStatus.PENDING,
+            "queued",
+            inbox_id=4,
+        ),
+    ):
+        _ = store.append_item(conn, item)
+    recent = store.recent_conversation(conn, limit=10, exclude_inbox=[3])
+    assert [item.payload for item in recent] == ["reply", "fire", "peer", "ask"]
+    assert [item.payload for item in store.recent_conversation(conn, limit=2)] == ["this", "reply"]
+    _ = conn.execute("COMMIT")
+    conn.close()

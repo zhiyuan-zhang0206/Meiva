@@ -29,6 +29,7 @@ from meiva_meta_harness.agent_host.invocation.provider.session_open import (
     open_host_claude_session,
     opened_identity,
 )
+from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 
 
 @pytest.fixture
@@ -57,6 +58,7 @@ def config(tmp_path: Path) -> HostHarnessConfig:
         stub,
         home,
         meiva_home=meiva_home,
+        settings=prompt_settings(),
     )
 
 
@@ -259,15 +261,3 @@ async def test_the_sdk_under_a_launched_harness_resolves_the_host_home(
     result = await _run(ready, "sdk-home", "resolve the sdk home")
     assert not result.is_error and result.session_id is not None, result
     assert _recorded_reply(config, result.session_id, "sdk-home") == str(host_home)
-
-
-async def test_sdk_tools_without_a_host_home_are_refused(config: HostHarnessConfig) -> None:
-    ready = replace(
-        config,
-        meiva_home=None,
-        tools=HostToolLaunch(
-            config.provider_home / "fixture.sock", Path(sys.executable), lambda _: nullcontext()
-        ),
-    )
-    with pytest.raises(ValueError, match="requires the host home"):
-        _ = await _run(ready, "no-home", "resolve the sdk home")

@@ -41,6 +41,7 @@ from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
     load_record_analysis,
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
+from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import RecordProfile
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
@@ -235,6 +236,8 @@ def _config(home: Path) -> HostHarnessConfig:
         {"HOME": str(home)},
         home / "never-launch",
         provider,
+        meiva_home=Path("/meiva-home"),
+        settings=prompt_settings(),
     )
 
 

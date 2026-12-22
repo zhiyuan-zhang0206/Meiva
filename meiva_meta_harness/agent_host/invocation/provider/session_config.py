@@ -21,14 +21,14 @@ class HostHarnessConfig:
     environ: Mapping[str, str] = field(repr=False)
     executable: Path
     provider_home: Path
+    meiva_home: Path = field(kw_only=True)
+    settings: PromptSettings = field(kw_only=True)
     model: str | None = None
     reasoning_effort: str | None = None
     tools: HostToolLaunch | None = None
     observe_claude_rate_limit: ClaudeRateLimitObserver | None = None
     harness_skip_permissions: bool = False
     display_to_user: bool = True
-    meiva_home: Path | None = None
-    input_settings: PromptSettings | None = None
     label: str | None = None
 
     def record_provider_home(self, harness: str) -> Path | None:

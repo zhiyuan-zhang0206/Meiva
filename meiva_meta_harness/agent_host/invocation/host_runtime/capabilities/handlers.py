@@ -351,7 +351,6 @@ async def search_memory_sdk(
         k=request.k,
         purpose=request.purpose,
         exclude=frozenset(request.exclude),
-        cosine_pregate=request.cosine_pregate,
         context_blocks=request.context_blocks,
         deadline_s=request.deadline_seconds,
     )

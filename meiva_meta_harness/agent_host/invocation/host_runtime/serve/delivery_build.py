@@ -11,7 +11,6 @@ from uuid import UUID
 
 from base.api_contracts.agent_contract import DEFAULT_HARNESS, Harness, is_built_in
 from base.api_contracts.conversation.timeline_v4 import TimelineItemV4
-from meiva.support.context import HostedContext
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness import MeivaHarnessSessions
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness_config import (
     MeivaHarnessConfig,
@@ -40,6 +39,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_labe
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat import (
     ConversationStreams,
 )
+from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import RecordProfile
 
 from ...settlement.projection_store import latest_projected_turn
@@ -116,7 +116,7 @@ def host_delivery(
         del agent
         return harness.sender_lookup
 
-    def hosted_context(agent: UUID) -> HostedContext | None:
+    def hosted_context(agent: UUID) -> HostedMemory | None:
         return None if harness.standing_context is None else harness.standing_context(agent)
 
     def _publish_item(agent: UUID, item: TimelineItemV4) -> None:

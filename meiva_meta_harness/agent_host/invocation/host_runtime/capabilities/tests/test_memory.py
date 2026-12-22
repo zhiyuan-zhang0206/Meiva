@@ -1,4 +1,4 @@
-"""Two-stage `memory-search` client, freshness checks, pre-gate, and explicit skip on failure."""
+"""Two-stage `memory-search` client, freshness checks, and explicit skip on failure."""
 
 from __future__ import annotations
 
@@ -127,7 +127,6 @@ async def test_two_stage_search_overfetches_refills_and_reranks(tmp_path: Path) 
     assert json.loads(seen[0].content) == {
         "query": "vector recall",
         "k": 40,
-        "purpose": "search",
         "exclude": [],
     }
     assert len(rows) == 1
@@ -136,70 +135,6 @@ async def test_two_stage_search_overfetches_refills_and_reranks(tmp_path: Path) 
     assert rows[0]["embedding_space"] == _SPACE
     assert rows[0]["score"] == 0.88
     assert rows[0]["cosine"] == 0.42
-
-
-async def test_recall_short_circuits_when_stage1_or_fresh_cosine_below_pregate(
-    tmp_path: Path,
-) -> None:
-    root, hashes = _notes(tmp_path)
-    seen_paths: list[str] = []
-
-    def empty_stage1(request: httpx.Request) -> httpx.Response:
-        seen_paths.append(request.url.path)
-        assert json.loads(request.content)["cosine_pregate"] == 0.60
-        return httpx.Response(200, json={"hits": [], "embedding_space": _SPACE})
-
-    def stale_high_fresh_low(request: httpx.Request) -> httpx.Response:
-        seen_paths.append(request.url.path)
-        return httpx.Response(
-            200,
-            json={
-                "hits": [
-                    {
-                        "path": "notes/alpha.md",
-                        "content_hash": "0" * 64,
-                        "kind": "body",
-                        "chunk_idx": 0,
-                        "score": 0.90,
-                    },
-                    {
-                        "path": "notes/beta.md",
-                        "content_hash": hashes["notes/beta.md"],
-                        "kind": "body",
-                        "chunk_idx": 0,
-                        "score": 0.55,
-                    },
-                ],
-                "embedding_space": _SPACE,
-            },
-        )
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(empty_stage1)) as client:
-        assert (
-            await search_memory(
-                root,
-                "http://10.20.30.40:19531",
-                "casual hi",
-                k=3,
-                purpose="recall",
-                http_client=client,
-            )
-            == []
-        )
-    async with httpx.AsyncClient(transport=httpx.MockTransport(stale_high_fresh_low)) as client:
-        assert (
-            await search_memory(
-                root,
-                "http://10.20.30.40:19531",
-                "weak match",
-                k=3,
-                purpose="recall",
-                cosine_pregate=0.60,
-                http_client=client,
-            )
-            == []
-        )
-    assert seen_paths == ["/v1/search_text", "/v1/search_text"]
 
 
 @pytest.mark.parametrize("status", [401, 409, 500, 503])

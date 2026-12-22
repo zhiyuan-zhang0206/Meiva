@@ -101,7 +101,6 @@ class SearchMemory(SdkWire):
     k: Annotated[int, Field(ge=1, le=MEMORY_SEARCH_MAX_K)] = 5
     purpose: MemorySearchPurpose
     exclude: tuple[PoolPath, ...] = Field(default=(), max_length=MEMORY_SEARCH_MAX_EXCLUDE)
-    cosine_pregate: Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)] | None = None
     context_blocks: tuple[MemoryContextBlock, ...] = Field(
         default=(), max_length=MEMORY_CONTEXT_MAX_BLOCKS
     )

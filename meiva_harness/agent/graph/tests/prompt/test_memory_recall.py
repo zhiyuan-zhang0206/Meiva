@@ -69,7 +69,6 @@ class _Asked(NamedTuple):
 
     k: int
     exclude: frozenset[str]
-    cosine_pregate: float | None
     context_blocks: tuple[MemoryContextBlock, ...]
     timeout: float | None
     purpose: str
@@ -88,7 +87,6 @@ class _MemoryHost:
             _Asked(
                 request.k,
                 frozenset(request.exclude),
-                request.cosine_pregate,
                 request.context_blocks,
                 request.deadline_seconds,
                 request.purpose,
@@ -400,8 +398,7 @@ async def test_search_is_issued_for_recall_not_as_an_agent_search(
 
 def test_defaults_are_the_calibrated_values() -> None:
     # meiva:note
-    # Two-stage Decision 2 defaults: raw cosine pre-gate 0.60, Decision 2 threshold 0.70, cap 6.
-    assert setting_default("memory_recall_cosine_pregate") == 0.60
+    # Two-stage Decision 2 defaults: Decision 2 threshold 0.70, cap 6.
     assert setting_default("memory_recall_inject_threshold") == 0.7
     assert setting_default("memory_recall_inject_max") == 6
 
@@ -430,7 +427,6 @@ async def test_context_blocks_are_bounded_and_never_include_memory_md(
     assert result is not None
     assert result.blocks == {"fresh.md": "fresh snippet"}
     sent = search.asked[0]
-    assert sent.cosine_pregate == 0.60
     assert len(sent.context_blocks) == MEMORY_CONTEXT_MAX_BLOCKS
     assert [block.path for block in sent.context_blocks] == [f"prior-{i}.md" for i in range(3, 15)]
     assert all(

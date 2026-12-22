@@ -126,6 +126,10 @@ class HostDrivers:
             return await self.meiva.prepare_input(agent, session, batch)
         return await self.harness.sessions[session].prepare_input(agent, session, batch)
 
+    def withdraw_input(self, session: HarnessSession, key: str) -> None:
+        if session.harness != "meiva":
+            self.harness.sessions[session].withdraw_input(session, key)
+
     async def observe_event(self, agent: UUID, session: HarnessSession, event: ArpEvent) -> bool:
         if session.harness == "meiva":
             if isinstance(event, ContextUsage):

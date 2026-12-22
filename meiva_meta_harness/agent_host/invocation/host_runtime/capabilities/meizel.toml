@@ -1,4 +1,4 @@
-exports = ["bindings.py", "callers.py", "directory.py", "handlers.py", "lifecycle_capability.py", "memory.py", "peer.py", "schedule_engine.py", "sdk_routes.py", "self_capability.py", "service.py", "tests", "user"]
+exports = ["bindings.py", "callers.py", "directory.py", "handlers.py", "lifecycle_capability.py", "memory.py", "peer.py", "reads.py", "schedule_engine.py", "sdk_routes.py", "self_capability.py", "service.py", "tests", "user"]
 
 [uses]
 "bindings.py" = ["callers.py", "handlers.py", "mcp_caller.py", "service.py", "user"]

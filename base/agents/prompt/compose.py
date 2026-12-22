@@ -3,7 +3,6 @@ from datetime import datetime
 
 from base.agents.messages.envelope import inbound_head, inbound_tail
 from base.agents.messages.inbound import InboundPeer
-from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.harness.arp.jsonl import OpeningNote
 from base.api_contracts.harness.values import NoteTag
@@ -55,15 +54,12 @@ def note(text: str, tag: NoteTag, *, now: datetime, inputs: TimestampPolicy) -> 
     return render_note(content=text, tag=tag, inputs=inputs, picked_up_at=now, created_at=now)
 
 
-def turn_guidance(
-    *, now: datetime, inputs: TimestampPolicy, include_visibility: bool
-) -> OpeningNote:
-    visibility = f"{REPLY_VISIBILITY_RULE}\n" if include_visibility else ""
+def turn_guidance(*, now: datetime, inputs: TimestampPolicy) -> OpeningNote:
     return render_note(
         content=(
             "MMH delivers free human chat and system notes in the user role. Each note's first "
             "line identifies its purpose and sender.\n"
-            f"{visibility}{WORKSPACE_REPLY_INSTRUCTION}"
+            f"{WORKSPACE_REPLY_INSTRUCTION}"
         ),
         heading="Notice from MMH (turn guidance)",
         tag=NoteTag.CONTEXT,

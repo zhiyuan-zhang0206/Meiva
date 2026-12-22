@@ -4,7 +4,6 @@ import pytest
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER, HIDE_FROM_USER, REPLY_VISIBILITY_RULE
 from base.agents.prompt.skill_selection import SkillView
-from base.api_contracts.agent_contract import Harness
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home
@@ -22,12 +21,11 @@ def _slices(**changes: object) -> AgentSlices:
     return fixture_slices(default_reader=defaults(**changes))
 
 
-def _inputs(slices: AgentSlices, *, harness: Harness | None = None) -> SectionInputs:
+def _inputs(slices: AgentSlices) -> SectionInputs:
     return SectionInputs(
         slices,
         build_model_catalog(home=meiva_home()),
         LiveSdk(SkillView((), (), (), ()), ()),
-        harness=harness,
     )
 
 

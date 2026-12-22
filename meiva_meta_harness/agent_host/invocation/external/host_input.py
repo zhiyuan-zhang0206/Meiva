@@ -28,6 +28,7 @@ from base.lm.harness.delivery import (
     TextBlock,
 )
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
+from meiva_meta_harness.agent_host.invocation.composer.standing import standing_notes
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalWrites,
@@ -48,7 +49,6 @@ from meiva_meta_harness.domain.upload_delivery.host_attachments import (
 
 from .host_commands import SkillLoader
 from .host_commands import expand_external_slash_input as _expand_slash
-from .input_context import compose_external_context
 
 
 class ExternalInputComposer:
@@ -77,7 +77,7 @@ class ExternalInputComposer:
         config: HostHarnessConfig,
         fact: HostInboundFact,
         policy: TimestampPolicy,
-    ) -> tuple[list[InputBlock], str, str]:
+    ) -> list[InputBlock]:
         raw_content = await _expand_slash(
             inbound_content(fact),
             fact.kind,
@@ -105,7 +105,7 @@ class ExternalInputComposer:
         if content.strip():
             blocks.append(TextBlock(content))
         blocks.extend(images)
-        return blocks, raw_content, source
+        return blocks
 
     async def _steps_context(
         self, request: HarnessTurn, config: HostHarnessConfig, *, fresh: bool
@@ -143,36 +143,21 @@ class ExternalInputComposer:
         config: HostHarnessConfig,
         *,
         fresh_session: bool = False,
-        history: tuple[str, ...] = (),
-        prompted: set[str] | None = None,
+        recalled: tuple[str, ...] = (),
     ) -> HarnessInput:
         blocks: list[InputBlock] = []
-        raw_texts: list[str] = []
-        first_source = ""
         policy = TimestampPolicy.off() if self._timestamps is None else self._timestamps.policy()
         for fact in request.members:
-            member_blocks, raw_content, source = await self._member_prompt(
-                request, config, fact, policy
-            )
-            if not first_source:
-                first_source = source
-            blocks.extend(member_blocks)
-            raw_texts.append(raw_content)
-        raw = "\n\n".join(raw_texts)
+            blocks.extend(await self._member_prompt(request, config, fact, policy))
         now = self._clock.now()
-        notes = await compose_external_context(
-            request,
-            config,
-            raw,
-            first_source,
-            host_name=self._writes.node.local_node,
-            clock=self._clock,
-            fresh_session=fresh_session,
-            history=history,
-            prompted=prompted,
-            now=now,
-            inputs=policy,
+        notes = (
+            await standing_notes(
+                request, config, node=self._writes.node.local_node, now=now, inputs=policy
+            )
+            if fresh_session
+            else []
         )
+        notes.extend(recalled)
         steps_context = await self._steps_context(request, config, fresh=fresh_session)
         lead = _turn_notes(
             policy=policy,

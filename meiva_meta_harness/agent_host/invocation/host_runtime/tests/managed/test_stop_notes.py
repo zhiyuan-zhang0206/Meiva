@@ -36,6 +36,7 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     unfinished_input_gap,
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
+from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
     record_delivery_batch,
@@ -314,7 +315,13 @@ async def _start(
 ) -> tuple[int, ...]:
     external = Harness.CODEX if harness == "meiva" else Harness(harness)
     config = HostHarnessConfig(
-        external, tmp_path, {"HOME": str(tmp_path)}, tmp_path / "never-launched", tmp_path
+        external,
+        tmp_path,
+        {"HOME": str(tmp_path)},
+        tmp_path / "never-launched",
+        tmp_path,
+        meiva_home=tmp_path,
+        settings=prompt_settings(),
     )
     adapter = HostHarnessAdapter({AGENT: config}, writes, clock=system_clock())
     return await external_driver(writes, system_clock(), adapter, config).recover(AGENT, scan)

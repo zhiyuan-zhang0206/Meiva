@@ -94,6 +94,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.sdk.host_sdk_socket i
     serve_host_sdk,
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
+from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     capability_bridge,
     fixture_numbers,
@@ -198,7 +199,13 @@ async def test_live_sdk_lease_refuses_writes_after_handoff_and_revokes(
     writes = _host(home)
     turns = RecordedTurns()
     configs = HostHarnessConfig(
-        Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
+        Harness.CLAUDE_CODE,
+        home,
+        {"HOME": str(home)},
+        Path(sys.executable),
+        home,
+        meiva_home=Path("/meiva-home"),
+        settings=prompt_settings(),
     )
     delivery = AgentMessageDelivery(writes)
     numbers = fixture_numbers(home / "state", (AGENT, 42))
@@ -323,7 +330,13 @@ async def test_ordinary_agent_sdk_reads_require_a_registered_process(
         await _reject_unauthorized(caller, b"list")
         await _reject_unauthorized(caller, b"status")
         configs = HostHarnessConfig(
-            Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
+            Harness.CLAUDE_CODE,
+            home,
+            {"HOME": str(home)},
+            Path(sys.executable),
+            home,
+            meiva_home=Path("/meiva-home"),
+            settings=prompt_settings(),
         )
         launch = sdk.tools(AGENT, configs)
         assert launch.peer_tools == ()
@@ -642,7 +655,13 @@ async def test_live_sdk_set_steps_persists_reports_the_change_and_enforces_hando
     turns = RecordedTurns()
     changed: list[UUID] = []
     configs = HostHarnessConfig(
-        Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
+        Harness.CLAUDE_CODE,
+        home,
+        {"HOME": str(home)},
+        Path(sys.executable),
+        home,
+        meiva_home=Path("/meiva-home"),
+        settings=prompt_settings(),
     )
     steps = HostSteps(writes, lambda: now)
     async with AsyncExitStack() as lifetime:

@@ -3,9 +3,7 @@
 #
 # Stage 1 issues `POST /v1/search_text` to embed the query with `gemini-embedding-2` and retrieve
 # up to Top-20 fresh unique candidate documents (after `exclude`, navigation basename filtering,
-# and local SHA-256 `content_hash` verification). For `purpose == "recall"`, a raw cosine pre-gate
-# (`memory_recall_cosine_pregate`, default 0.60) short-circuits immediately without calling
-# Stage 2. For `purpose == "search"`, the cosine pre-gate is skipped.
+# and local SHA-256 `content_hash` verification).
 #
 # Stage 2 issues a single `POST /v1/rerank` call so `memory-search` reranks candidates with
 # `gemini-decision-2` using its centralized `GEMINI_API_KEY`. On timeout, missing configuration,
@@ -26,7 +24,6 @@ from base.agents.prompt.memory_chunking import chunk_text
 from base.api_contracts.memory_search import (
     EXCLUDED_MEMORY_BASENAMES,
     INDEX_API_PREFIX,
-    MEMORY_RERANK_DEFAULT_COSINE_PREGATE,
     MEMORY_RERANK_MAX_CANDIDATES,
     MEMORY_SEARCH_MAX_K,
     MemoryContextBlock,
@@ -304,33 +301,9 @@ def _apply_rerank(
     return ordered
 
 
-def _stage1_payload(
-    query: str,
-    *,
-    k: int,
-    purpose: MemorySearchPurpose,
-    exclude: Collection[str],
-    pregate: float,
-) -> dict[str, object]:
+def _stage1_payload(query: str, *, k: int, exclude: Collection[str]) -> dict[str, object]:
     stage1_k = min(MEMORY_SEARCH_MAX_K, max(MEMORY_RERANK_MAX_CANDIDATES, k) * 2)
-    payload: dict[str, object] = {
-        "query": query,
-        "k": stage1_k,
-        "purpose": purpose,
-        "exclude": sorted(set(exclude)),
-    }
-    if purpose == "recall":
-        payload["cosine_pregate"] = pregate
-    return payload
-
-
-def _passes_recall_pregate(candidates: Sequence[dict[str, object]], pregate: float) -> bool:
-    cosines = [
-        float(row["cosine"])
-        for row in candidates
-        if isinstance(row["cosine"], int | float) and not isinstance(row["cosine"], bool)
-    ]
-    return bool(cosines) and max(cosines) >= pregate
+    return {"query": query, "k": stage1_k, "exclude": sorted(set(exclude))}
 
 
 async def search_memory(
@@ -341,7 +314,6 @@ async def search_memory(
     k: int = 5,
     purpose: MemorySearchPurpose = "search",
     exclude: Collection[str] = (),
-    cosine_pregate: float | None = None,
     context_blocks: Sequence[MemoryContextBlock] = (),
     http_client: httpx.AsyncClient | None = None,
     semantic: SemanticMemory | None = None,
@@ -360,14 +332,9 @@ async def search_memory(
         _skip_warning("no_vault_root")
         return []
     headers = _headers(effective_token)
-    effective_pregate = (
-        cosine_pregate if cosine_pregate is not None else MEMORY_RERANK_DEFAULT_COSINE_PREGATE
-    )
     parsed = await _fetch_search_text(
         f"{uri}{INDEX_API_PREFIX}/search_text",
-        payload=_stage1_payload(
-            query, k=k, purpose=purpose, exclude=exclude, pregate=effective_pregate
-        ),
+        payload=_stage1_payload(query, k=k, exclude=exclude),
         headers=headers,
         timeout_s=effective_timeout,
         http_client=http_client,
@@ -381,9 +348,7 @@ async def search_memory(
         max_candidates=MEMORY_RERANK_MAX_CANDIDATES,
         exclude=exclude,
     )
-    if not candidates or (
-        purpose == "recall" and not _passes_recall_pregate(candidates, effective_pregate)
-    ):
+    if not candidates:
         return []
     rerank_request = RerankRequest(
         query=query,

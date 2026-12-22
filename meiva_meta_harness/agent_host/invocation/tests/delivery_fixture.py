@@ -36,12 +36,17 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_sessio
     RecordDrain,
     Terminal,
 )
+from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
+from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    read_projected_turn_for_inbox,
+)
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
+from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 
 class QueuedWake:
@@ -92,6 +97,20 @@ async def wait_for(predicate: Callable[[], bool], message: str) -> None:
             return
         await asyncio.sleep(0.02)
     raise AssertionError(message)
+
+
+async def wait_turn(
+    writes: HostLocalWrites, inbox_id: int, *, status: ProjectedTurnStatus | None = None
+):
+    for _ in range(500):
+        with AGENT_DB.read(
+            writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
+        ) as conn:
+            turn = read_projected_turn_for_inbox(conn, inbox_id)
+        if turn is not None and (status is None or turn.status is status):
+            return turn
+        await asyncio.sleep(0.02)
+    raise AssertionError(f"inbox #{inbox_id} was not projected")
 
 
 class GapSession:
@@ -155,6 +174,7 @@ class GapDriver:
     def __init__(self, session: GapSession) -> None:
         self._session = session
         self.projected = False
+        self.withdrawn: list[str] = []
 
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
         del agent, first
@@ -165,6 +185,10 @@ class GapDriver:
     ) -> HarnessInput:
         del agent, session
         return HarnessInput(batch.key, (TextBlock("prompt"),))
+
+    def withdraw_input(self, session: HarnessSession, key: str) -> None:
+        del session
+        self.withdrawn.append(key)
 
     async def observe_event(self, agent: UUID, session: HarnessSession, event: ArpEvent) -> bool:
         del agent, session, event

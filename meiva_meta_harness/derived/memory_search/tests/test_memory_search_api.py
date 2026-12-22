@@ -654,16 +654,7 @@ def test_search_text_uses_gemini_query_embedder_and_returns_raw_cosine_scores(
     assert req_body["requests"][0]["outputDimensionality"] == dim
 
 
-def test_stage1_pregate_and_exclusions_for_recall_vs_search(tmp_path: Path) -> None:
-    from collections.abc import Sequence
-
-    from base.api_contracts.memory_search import (
-        MemoryContextBlock,
-        MemorySearchPurpose,
-        RerankCandidate,
-        RerankHit,
-    )
-
+def test_stage1_excludes_navigation_notes_and_given_paths(tmp_path: Path) -> None:
     dim = 4
     fp = "test:stage1:dim=4"
     query_vec = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
@@ -675,78 +666,21 @@ def test_stage1_pregate_and_exclusions_for_recall_vs_search(tmp_path: Path) -> N
             del text
             return query_vec
 
-    class CountingReranker:
-        def __init__(self) -> None:
-            self.calls: int = 0
-
-        async def rerank(
-            self,
-            query: str,
-            candidates: Sequence[RerankCandidate],
-            *,
-            context_blocks: Sequence[MemoryContextBlock] = (),
-            purpose: MemorySearchPurpose = "search",
-        ) -> list[RerankHit]:
-            del query, context_blocks, purpose
-            self.calls += 1
-            return [RerankHit(path=c.path, score=0.9, cosine=c.cosine) for c in candidates]
-
     store = MemoryStore(tmp_path / "stage1.npz", dim=dim, fingerprint=fp)
     store.upsert("MEMORY.md", 1.0, "h-mem", high_doc, kind="body", chunk_idx=0)
     store.upsert("sub/index.md", 1.0, "h-idx", high_doc, kind="body", chunk_idx=0)
     store.upsert("notes/seen.md", 1.0, "h-seen", high_doc, kind="body", chunk_idx=0)
     store.upsert("notes/low.md", 1.0, "h-low", low_doc, kind="body", chunk_idx=0)
 
-    reranker = CountingReranker()
-    app = build_app(
-        store,
-        _MAX_BATCH_ROWS,
-        embedding_dim=dim,
-        query_embedder=FixedEmbedder(),
-        decision_reranker=reranker,
-    )
+    app = build_app(store, _MAX_BATCH_ROWS, embedding_dim=dim, query_embedder=FixedEmbedder())
     with TestClient(app, client=("127.0.0.1", 50000)) as client:
-        # Recall excludes MEMORY.md, index.md, and seen.md, leaving only low.md (0.55 < 0.60) -> []
-        recall_resp = client.post(
+        response = client.post(
             "/v1/search_text",
-            json={
-                "query": "deploy gateway",
-                "k": 20,
-                "purpose": "recall",
-                "exclude": ["notes/seen.md"],
-            },
+            json={"query": "deploy gateway", "k": 20, "exclude": ["notes/seen.md"]},
         )
-        assert recall_resp.status_code == 200
-        assert recall_resp.json() == {"hits": [], "embedding_space": fp}
-        assert reranker.calls == 0
-
-        # Explicit search skips cosine pre-gate and still excludes navigation basenames and seen.md
-        search_resp = client.post(
-            "/v1/search_text",
-            json={
-                "query": "deploy gateway",
-                "k": 20,
-                "purpose": "search",
-                "exclude": ["notes/seen.md"],
-            },
-        )
-        assert search_resp.status_code == 200
-        assert [h["path"] for h in search_resp.json()["hits"]] == ["notes/low.md"]
-        assert search_resp.json()["hits"][0]["score"] == pytest.approx(0.55, abs=1e-4)
-
-        # Lowering pre-gate explicitly lets recall return low.md
-        recall_lower = client.post(
-            "/v1/search_text",
-            json={
-                "query": "deploy gateway",
-                "k": 20,
-                "purpose": "recall",
-                "exclude": ["notes/seen.md"],
-                "cosine_pregate": 0.50,
-            },
-        )
-        assert recall_lower.status_code == 200
-        assert [h["path"] for h in recall_lower.json()["hits"]] == ["notes/low.md"]
+    assert response.status_code == 200
+    assert [h["path"] for h in response.json()["hits"]] == ["notes/low.md"]
+    assert response.json()["hits"][0]["score"] == pytest.approx(0.55, abs=1e-4)
 
 
 def test_stage2_rerank_prompt_and_validation() -> None:
