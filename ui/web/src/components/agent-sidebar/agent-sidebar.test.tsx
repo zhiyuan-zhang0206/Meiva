@@ -169,10 +169,10 @@ it("puts the working slot left of the attention bar and keeps it reserved when i
   const { rerender } = wrap(row("running"));
   const slot = screen.getByTestId("working-slot");
   const bar = screen.getByTestId("attention-bar");
-  // The bar sits out of flow 13px from the row edge, inside the slot's 8px trailing margin.
+  // 18px lie right of the slot (mr-2 + pr-1.5 + the row item's 4px), so the 2.5px bar is centered 8px in.
   expect(slot.nextElementSibling).toBe(bar);
   expect(slot.className).toContain("mr-2");
-  expect(bar.className).toContain("absolute right-[13px]");
+  expect(bar.className).toContain("absolute right-[8px]");
   const workingSlotClass = slot.className;
 
   rerender(row("idling"));
@@ -685,7 +685,7 @@ describe("Sidebar compactness and hover model/effort formatting", () => {
     expect(container.querySelector<HTMLElement>('[data-testid="working-slot"]')?.className).toContain("mr-2");
     const markup = renderToStaticMarkup(<AgentRowPill depth={0} active={false}><span>x</span></AgentRowPill>);
     expect(markup).toContain("padding-left:min(6px, 30%)");
-    expect(ATTENTION_BAR_CLASS).toContain("right-[13px]");
+    expect(ATTENTION_BAR_CLASS).toContain("right-[8px]");
   });
 
   it("renders model and effort values without redundant labels and handles absent fields", async () => {

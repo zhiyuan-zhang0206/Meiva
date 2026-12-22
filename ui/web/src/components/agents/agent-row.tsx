@@ -60,8 +60,8 @@ export const AGENT_ROW_SELECTION_CLASS = cn(
 
 // meiva:note
 // Every sidebar row ends in a reserved 12px slot whether or not the agent is working, and the
-// working ring lights inside it. The slot's 8px trailing margin is the lane of the attention bar
-// (`ATTENTION_BAR_CLASS`), so the row's right edge reads: activity icons, ring, attention bar.
+// working ring lights inside it. The attention bar (`ATTENTION_BAR_CLASS`) sits right of the
+// slot, so the row's right edge reads: activity icons, ring, attention bar.
 // Starting or stopping work moves nothing: titles, activity icons and the bar keep their place,
 // and the rings of all working rows share one column.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
@@ -73,10 +73,10 @@ export function AgentRowWorkingSlot({ working }: { working: boolean }) {
   );
 }
 
-/** The attention bar, centered in the 8px lane right of the working slot
- *  (offsets count from the row item, whose 4px padding sits outside the pill). */
+/** The attention bar, centered between the working slot and the row item's right edge: that 18px
+ *  is the slot's 8px margin, the pill's 6px padding and the row item's 4px padding. */
 export const ATTENTION_BAR_CLASS =
-  "pointer-events-none absolute right-[13px] top-1/2 -translate-y-1/2 h-3.5 w-[2.5px] rounded-full";
+  "pointer-events-none absolute right-[8px] top-1/2 -translate-y-1/2 h-3.5 w-[2.5px] rounded-full";
 
 export function AgentRowPill({ depth, active, editing = false, children }: { depth: number; active: boolean; editing?: boolean; children: React.ReactNode }) {
   const visibleDepth = Math.min(depth, MAX_VISIBLE_DEPTH);
