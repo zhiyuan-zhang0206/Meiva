@@ -657,6 +657,7 @@ def handle_prompt(
     if command == "background":
         arm_background(transcript, request)
     elif command == "overlap-first":
+        Path("foreground-recorded").touch()
         after_release(Path("release-foreground"), lambda: foreground_first(transcript, request))
     elif command == "permission":
         permission_prompt = request

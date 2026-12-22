@@ -249,6 +249,8 @@ async def test_early_hub_notice_settles_foreground_uncertain(
         await harness.wait_for(lambda e: isinstance(e, InputReceived) and e.key == "first")
         foreground_turn_id = harness.session.active_turn_id
         assert foreground_turn_id is not None
+        # `InputReceived` precedes the peer recording the input; the hub notice must follow that row.
+        await harness.wait_for_marker("foreground-recorded")
         harness.release("release-tool")
         await harness.wait_for(lambda e: isinstance(e, ToolResult) and e.tool_use_id == "timer")
         harness.release("release-foreground")
