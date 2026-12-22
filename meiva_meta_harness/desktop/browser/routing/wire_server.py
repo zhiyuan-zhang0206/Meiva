@@ -52,7 +52,11 @@ async def _call_tool_response(
         result = await daemon.call_tool_for_agent(tool, args, agent_id)
     else:
         result, conn_page = await page_lifecycle.forward_legacy_call(daemon, tool, args, conn_page)
-    return {"id": req_id, "ok": True, "result": result.model_dump(mode="json")}, conn_page
+    return {
+        "id": req_id,
+        "ok": True,
+        "result": result.model_dump(mode="json", by_alias=True),
+    }, conn_page
 
 
 async def _respond(

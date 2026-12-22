@@ -304,6 +304,6 @@ class SshBrowser:
             artifact = remote_result(name, files.args, result)
             return files.receive(
                 CallToolResult.model_validate(artifact["mcp"]), artifact["files"]
-            ).model_dump(mode="json")
+            ).model_dump(mode="json", by_alias=True)
 
         return CallToolResult.model_validate(await self._request(call))

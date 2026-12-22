@@ -56,7 +56,7 @@ def build_fixture() -> dict[str, object]:
                 "response": {
                     "id": 1,
                     "ok": True,
-                    "result": {"content": [], "is_error": False},
+                    "result": {"content": [], "isError": False},
                 },
             },
             {

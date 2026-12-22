@@ -55,7 +55,7 @@ async def test_handle_client_renew_page_wire_roundtrip() -> None:
             }
         )
         assert renewed["ok"] is True
-        assert renewed["result"]["is_error"] is False
+        assert renewed["result"]["isError"] is False
         assert "renewed" in renewed["result"]["content"][0]["text"]
     finally:
         server.close()
