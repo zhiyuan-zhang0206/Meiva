@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,17 +18,22 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
+from base.api_contracts.harness.arp.commands import SteerCommand
+from base.api_contracts.harness.arp.events import InputInContext
 from base.api_contracts.host.host_capability_wire import MemoryHit
 from base.api_contracts.memory_search import MemoryContextBlock
+from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.host.boundary.untyped import object_of
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
+from meiva_meta_harness.agent_host.invocation.composer.input_context import SessionContext
 from meiva_meta_harness.agent_host.invocation.composer.recall import InputRecall
 from meiva_meta_harness.agent_host.invocation.composer.recall_record import (
     NOTHING_OFFERED,
     RecallOffer,
 )
+from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
 from meiva_meta_harness.agent_host.invocation.composer.tests.recall_fixture import (
     DecisionServer,
     write_credentials,
@@ -42,6 +48,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
 )
 from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory, RecallSearch
+from meiva_meta_harness.agent_host.invocation.provider.context_window import ContextWindow
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from meiva_meta_harness.domain.inbox.host_write import (
@@ -141,6 +148,19 @@ class _Host:
                 ),
             )
 
+    def profile(
+        self, harness: Harness = Harness.CLAUDE_CODE, *, credentials: bool = True, **pins: object
+    ) -> HostHarnessConfig:
+        return HostHarnessConfig(
+            harness,
+            self.root,
+            {"HOME": str(self.root)},
+            Path(sys.executable),
+            self.root,
+            meiva_home=self.root / "meiva-home",
+            settings=prompt_settings(self.credentials if credentials else None, **pins),
+        )
+
     async def offer(
         self,
         server: DecisionServer,
@@ -151,15 +171,7 @@ class _Host:
         credentials: bool = True,
         **pins: object,
     ) -> RecallOffer:
-        config = HostHarnessConfig(
-            harness,
-            self.root,
-            {"HOME": str(self.root)},
-            Path(sys.executable),
-            self.root,
-            meiva_home=self.root / "meiva-home",
-            settings=prompt_settings(self.credentials if credentials else None, **pins),
-        )
+        config = self.profile(harness, credentials=credentials, **pins)
         return await InputRecall(self.writes, seeded_rng(), server.transport).offer(
             turn, config, seen, now=_NOW, inputs=TimestampPolicy.off()
         )
@@ -357,3 +369,53 @@ async def test_one_input_can_carry_both_notes(host: _Host) -> None:
     )
     assert len(offer.notes) == 2
     assert offer.skills == {"review"} and set(offer.memory) == {"decisions/a.md"}
+
+
+async def _no_compaction() -> None:
+    return None
+
+
+# meiva:note
+# Recall that ran while a session opened is used when the window is what the Agent's record said. A
+# window that turns out to be new has been offered nothing, so its first input is judged again.
+@pytest.mark.parametrize(
+    ("resumed", "asked", "offered"),
+    [(True, 1, False), (False, 2, True)],
+    ids=["resumed window", "new window"],
+)
+async def test_recall_during_opening_is_used_only_for_the_window_it_assumed(
+    host: _Host, resumed: bool, asked: int, offered: bool
+) -> None:
+    server, profile = _likes("skills.review`"), host.profile()
+    context = input_context(host.writes, system_clock(), server.transport)
+    first, later = host.turn((_USER, "Review it")), host.turn((_USER, "Review it again"))
+    session = SessionContext(ContextWindow())
+    assert "skills.review" in await context.lead(session, first, profile, _no_compaction)
+    await context.observe(AGENT, session, InputInContext(first.key, "turn", 1), _no_steer)
+    server.states.clear()
+
+    with context.recalling(later, profile):
+        reopened = SessionContext(ContextWindow(resumed=resumed))
+        await _until(lambda: len(server.states) == 1)
+    lead = await context.lead(reopened, later, profile, _no_compaction)
+    assert (len(server.states), "skills.review" in lead) == (asked, offered)
+
+
+async def test_a_session_that_fails_to_open_leaves_no_recall_behind(host: _Host) -> None:
+    server, profile = _likes("skills.review`"), host.profile()
+    context = input_context(host.writes, system_clock(), server.transport)
+    turn = host.turn((_USER, "Review it"))
+    with pytest.raises(OSError, match="no such harness"), context.recalling(turn, profile):
+        raise OSError("no such harness")
+    lead = await context.lead(SessionContext(ContextWindow()), turn, profile, _no_compaction)
+    assert (len(server.states), "skills.review" in lead) == (1, True)
+
+
+async def _no_steer(command: SteerCommand) -> bool:
+    raise AssertionError(command)
+
+
+async def _until(reached: Callable[[], bool]) -> None:
+    async with asyncio.timeout(5):
+        while not reached():
+            await asyncio.sleep(0.01)

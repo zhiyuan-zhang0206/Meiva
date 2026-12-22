@@ -23,6 +23,7 @@ from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.harness.arp.commands import SteerCommand
 from base.api_contracts.harness.arp.events import (
     ArpEvent,
+    CompactionFailed,
     ContextCompacted,
     ContextUsage,
     InputInContext,
@@ -600,28 +601,6 @@ def test_scan_record_rejects_wrong_harness_schema_version(tmp_path: Path) -> Non
     )
 
 
-async def test_compact_can_open_a_session_before_any_chat(tmp_path: Path) -> None:
-    home = tmp_path.resolve()
-    writes = _host(home)
-    config = _config(home)
-    factory = MeivaHarnessSessions(
-        lambda _agent: config, writes, clock=_clock(), input_context=input_context(writes, _clock())
-    )
-    session = await factory.open_session(AGENT)
-    try:
-        async with aclosing(session.events()) as events:
-            await _assert_identity(events)
-            async with asyncio.TaskGroup() as tasks:
-                _ = tasks.create_task(session.compact())
-                _ = tasks.create_task(_wait_for(events, ContextCompacted))
-            chat = _offer(writes, "First chat after compact")
-            await _deliver(factory, session, chat)
-            assert (await _wait_for(events, TurnCompleted)).turn_id == chat.key
-        assert len(factory.scan_record(AGENT, (chat.key,)).turns) == 1
-    finally:
-        await session.close()
-
-
 # meiva:note
 # The Host offers a message queued during a compact command once the command is done. The message is a
 # turn of its own, with the standing context in front of it once and no reply of the model between.
@@ -653,6 +632,36 @@ async def test_a_message_queued_behind_a_compact_command_is_answered(tmp_path: P
         *("exec_timeout", "compact_request", "history_dump", "context"),
         *("user", "assistant_message"),
     ]
+
+
+async def test_a_compact_command_before_any_message_changes_nothing(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    writes, config = _host(home), _config(home)
+    factory = MeivaHarnessSessions(
+        lambda _agent: config, writes, clock=_clock(), input_context=input_context(writes, _clock())
+    )
+    session = await factory.open_session(AGENT)
+    chat = _offer(writes, "First chat after compact")
+    try:
+        async with aclosing(_observed(factory, session)) as events:
+            async with asyncio.TaskGroup() as tasks:
+                refused = tasks.create_task(_refusal(session))
+                _ = await _wait_for(events, CompactionFailed)
+            assert refused.result() == "There is no conversation to compact yet."
+            entry = await factory.prepare_input(AGENT, session, chat)
+            assert "Conversation timezone" in entry.text
+            assert "context window" not in entry.text
+            await session.deliver((entry,))
+            assert (await _wait_for(events, TurnCompleted)).turn_id == chat.key
+        assert len(factory.scan_record(AGENT, (chat.key,)).turns) == 1
+    finally:
+        await session.close()
+
+
+async def _refusal(session: HarnessSession) -> str:
+    with pytest.raises(RuntimeError) as raised:
+        await session.compact()
+    return str(raised.value)
 
 
 async def test_missing_model_key_reports_session_failure_before_acceptance(tmp_path: Path) -> None:

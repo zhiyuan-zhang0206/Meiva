@@ -115,6 +115,14 @@ class HostDrivers:
         return False
 
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
+        built_in = is_built_in(self.harness.active_harness(agent))
+        profile = self.meiva.config(agent) if built_in else self.harness.settings[agent]
+        if first is None or profile is None:
+            return await self._open(agent, first)
+        with self.harness.initial.input_context.recalling(first, profile):
+            return await self._open(agent, first)
+
+    async def _open(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
         if is_built_in(self.harness.active_harness(agent)):
             return await self.meiva.open_session(agent)
         profile = self.harness.settings[agent]

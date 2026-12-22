@@ -16,6 +16,7 @@ from pathlib import Path
 from base.api_contracts.harness.arp.commands import HarnessInput, SteerCommand, TextBlock
 from base.api_contracts.harness.arp.events import (
     ArpEvent,
+    CompactionFailed,
     ContextCompacted,
     ContextUsage,
     InputInContext,
@@ -209,12 +210,15 @@ async def test_a_compact_command_with_nothing_to_compact_asks_the_model_nothing(
     tmp_path: Path,
 ) -> None:
     model = make_model(MODEL)
-    _ = await _serve(
+    host = await _serve(
         make_launch_spec(tmp_path),
         model,
-        _Host(_script((SessionStarted, _COMPACT)), ends_with=ContextCompacted),
+        _Host(_script((SessionStarted, _COMPACT)), ends_with=CompactionFailed),
     )
     assert model.requests == []
+    [failure] = host.seen(CompactionFailed)
+    assert failure.error == "There is no conversation to compact yet."
+    assert host.seen(ContextCompacted) == []
 
 
 async def test_a_lead_is_read_before_the_message_and_is_not_an_input_of_its_own(

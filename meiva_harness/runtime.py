@@ -55,6 +55,7 @@ from meiva_harness.agent.checkpoint import AgentGraph
 from meiva_harness.agent.execution.parent_facts import HostExecAttachment, ParentFacts
 from meiva_harness.agent.graph import build_graph
 from meiva_harness.agent.graph.node_log import flush_node_exit_aggregate
+from meiva_harness.agent.messages import has_conversation
 from meiva_harness.agent.runtime.meiva_harness.checkpoint_messages import as_messages
 from meiva_harness.agent.runtime.meiva_harness.graph_hooks import CompleteAbort
 from meiva_harness.agent.runtime.meiva_harness.session import TurnCheckpoints
@@ -344,9 +345,7 @@ class HarnessRuntime:
 
     async def run(self) -> HarnessOutcome:
         spec = self._spec
-        prior_notes: set[str | None] = (
-            self._compact_failure_notes() if isinstance(self._first, CompactFrame) else set()
-        )
+        before = self._checkpoint_messages() if isinstance(self._first, CompactFrame) else []
         resources = HostedServiceResources()
         scope = await resources.turn()
         saver = SQLiteMeivaHarnessSaver(
@@ -395,8 +394,7 @@ class HarnessRuntime:
         messages = self._checkpoint_messages(checkpoint_id)
         detail = "The turn was interrupted" if interrupted else None
         if isinstance(self._first, CompactFrame) and detail is None:
-            failed = _compact_failure_messages(messages)
-            detail = next((str(msg.content) for msg in failed if msg.id not in prior_notes), None)
+            detail = _compact_failure(before, messages)
         return HarnessOutcome(
             "interrupted" if interrupted else "completed",
             checkpoint_id,
@@ -412,9 +410,6 @@ class HarnessRuntime:
             self._spec.thread_id,
             checkpoint_id,
         )
-
-    def _compact_failure_notes(self) -> set[str | None]:
-        return {message.id for message in _compact_failure_messages(self._checkpoint_messages())}
 
     async def _seal_stall_checkpoint(
         self,
@@ -457,12 +452,18 @@ def checkpoint_messages(
     return as_messages(values["messages"]) if "messages" in values else []
 
 
-def _compact_failure_messages(messages: Sequence[BaseMessage]) -> list[BaseMessage]:
-    return [
-        msg
-        for msg in messages
-        if read_meiva_kwargs(msg).get("meiva_note_tag") == NoteTag.COMPACT_FAILED
-    ]
+def _compact_failure(before: Sequence[BaseMessage], after: Sequence[BaseMessage]) -> str | None:
+    """Why a compact command left the window as it was, or None when it was compacted."""
+    if not has_conversation(before):
+        return "There is no conversation to compact yet."
+    known = {message.id for message in before}
+    failures = (
+        str(message.content)
+        for message in after
+        if read_meiva_kwargs(message).get("meiva_note_tag") == NoteTag.COMPACT_FAILED
+        and message.id not in known
+    )
+    return next(failures, None)
 
 
 def _no_skills() -> Sequence[Skill]:

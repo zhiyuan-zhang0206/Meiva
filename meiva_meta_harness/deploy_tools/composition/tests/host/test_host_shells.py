@@ -479,7 +479,8 @@ async def test_killing_a_moved_command_stops_its_whole_process_group(short_tmp: 
 def _group_alive(pgid: int) -> bool:
     try:
         os.killpg(pgid, 0)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
+        # macOS answers EPERM for a group whose members have all exited but are not reaped yet.
         return False
     return True
 

@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
@@ -42,6 +44,15 @@ class SessionContext:
     offers: dict[str, RecallOffer] = field(default_factory=dict[str, RecallOffer])
 
 
+@dataclass(frozen=True, slots=True)
+class _EarlyRecall:
+    """Recall for the input `key`, asked before the window that takes it was known."""
+
+    key: str
+    seen: RecallOffer
+    answer: asyncio.Task[RecallOffer]
+
+
 class InputContext:
     def __init__(
         self,
@@ -56,6 +67,44 @@ class InputContext:
         self._timestamps = timestamps
         self._recall = recall
         self._records = RecallRecords()
+        self._early: dict[UUID, _EarlyRecall] = {}
+
+    # meiva:note
+    # Opening a session and Recall each take a second or more and need nothing from each other but
+    # what the window has been offered, which only the opened session can confirm. So Recall starts
+    # from the Agent's record, and `lead` keeps its answer when the window turns out to match.
+    @contextmanager
+    def recalling(self, first: HarnessTurn, profile: AgentProfile) -> Generator[None]:
+        """Run Recall for `first` while the session that will take it opens."""
+        seen = self._records.seen(first.agent)
+        answer = asyncio.create_task(self._ask(first, profile, seen))
+        self._early[first.agent] = _EarlyRecall(first.key, seen, answer)
+        try:
+            yield
+        except BaseException:
+            del self._early[first.agent]
+            _ = answer.cancel()
+            raise
+
+    async def _ask(
+        self, turn: HarnessTurn, profile: AgentProfile, seen: RecallOffer
+    ) -> RecallOffer:
+        return await self._recall.offer(
+            turn, profile, seen, now=self._clock.now(), inputs=self._inputs()
+        )
+
+    async def _offer(
+        self, turn: HarnessTurn, profile: AgentProfile, seen: RecallOffer
+    ) -> RecallOffer:
+        early = self._early.pop(turn.agent, None)
+        if early is not None:
+            if (early.key, early.seen) == (turn.key, seen):
+                return await early.answer
+            _ = early.answer.cancel()
+        return await self._ask(turn, profile, seen)
+
+    def _inputs(self) -> TimestampPolicy:
+        return TimestampPolicy.off() if self._timestamps is None else self._timestamps.policy()
 
     async def lead(
         self,
@@ -65,8 +114,7 @@ class InputContext:
         read_compaction: ReadCompaction,
     ) -> str:
         """The text that goes in front of `turn`, recorded as offered under its key."""
-        inputs = TimestampPolicy.off() if self._timestamps is None else self._timestamps.policy()
-        now = self._clock.now()
+        inputs = self._inputs()
 
         async def render(revision: int) -> str:
             return await window_note(
@@ -80,15 +128,13 @@ class InputContext:
 
         window = session.window
         boundary = await window.check(read_compaction)
-        offer = await self._recall.offer(
-            turn, profile, self._seen(turn.agent, session), now=now, inputs=inputs
-        )
+        offer = await self._offer(turn, profile, self._seen(turn.agent, session))
         notes = [*(item.text for item in turn.opening_notes), *offer.notes]
         if window.fresh and not turn.opening_notes and profile.reports_steps:
             steps = steps_context_text(await asyncio.to_thread(self._steps, turn.agent))
             if steps:
                 text = f"{steps}\n\n{STEPS_COMPACT_REMINDER}"
-                notes.append(note(text, NoteTag.CONTEXT, now=now, inputs=inputs).text)
+                notes.append(note(text, NoteTag.CONTEXT, now=self._clock.now(), inputs=inputs).text)
         standing = await window.offer(
             turn.key, render, boundary=boundary, read_compaction=read_compaction
         )

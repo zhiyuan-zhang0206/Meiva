@@ -374,6 +374,43 @@ async def test_codex_offers_a_skill_once_per_context_window(tmp_path: Path) -> N
         await asyncio.wait_for(worker, 5)
 
 
+class _OpensAfterRecall(_RolloutAppServer):
+    """Codex whose thread starts only once Recall has asked about the first input."""
+
+    def __init__(self, provider_home: Path, decisions: DecisionServer) -> None:
+        super().__init__(provider_home, _THREAD)
+        self.decisions = decisions
+
+    async def request(
+        self, method: str, params: Mapping[str, object], *, timeout: float | None = None
+    ) -> dict[str, object]:
+        if method == "thread/start":
+            await wait_for(lambda: bool(self.decisions.states), "Recall waited for the session")
+        return await super().request(method, params, timeout=timeout)
+
+
+async def test_recall_runs_while_the_session_opens(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    write_skill(root / "meiva-home", "review")
+    wake, stop = asyncio.Event(), asyncio.Event()
+    writes = delivery_writes(root, wake)
+    decisions = DecisionServer(_likes_review)
+    server = _OpensAfterRecall(root / ".codex", decisions)
+    _reader, delivery = _codex_delivery(root, writes, system_clock(), server, decisions)
+    _ = accept(writes, "Review the change", InboxDelivery.STEER)
+    worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
+    try:
+        turn_id, _key, prompt = await server.wait_turn(1)
+        assert "meiva.skills.review" in prompt
+        assert len(decisions.states) == 1
+        server.complete_turn(turn_id, "done")
+    finally:
+        stop.set()
+        wake.set()
+        delivery.cancel_for_shutdown()
+        await asyncio.wait_for(worker, 5)
+
+
 async def test_codex_gets_its_context_inside_the_turn_that_compacted(tmp_path: Path) -> None:
     root = tmp_path.resolve()
     wake, stop = asyncio.Event(), asyncio.Event()
