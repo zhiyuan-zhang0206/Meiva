@@ -173,7 +173,7 @@ def downscale_image_data_uri(url: str, max_px: int) -> str:
 
 
 def build(ctx: BuildContext) -> BaseChatModel:
-    """claude-* branch: ThinkingTokensChatAnthropic, pinned max_tokens.
+    """claude-* branch: PrefixRecoveringChatAnthropic, pinned max_tokens.
 
     Extended-thinking-only models (haiku-4-5) map budget_tokens / effort
     onto their thinking on/off binary (`claude_extended_thinking_kwarg`);
@@ -181,7 +181,7 @@ def build(ctx: BuildContext) -> BaseChatModel:
     wire returns thinking text the timeline can render. Reasoning effort
     rides the `effort` field, gated per model.
     """
-    from meiva_harness.lm.compat.anthropic_thinking import ThinkingTokensChatAnthropic
+    from meiva_harness.lm.providers.anthropic.prefix_recovery import PrefixRecoveringChatAnthropic
 
     # Fail fast on missing key — the same posture as every other provider
     # branch. Without it, ChatAnthropic reads ANTHROPIC_API_KEY from env
@@ -242,7 +242,7 @@ def build(ctx: BuildContext) -> BaseChatModel:
     # cache_control enables Anthropic prompt caching — the system prompt and
     # eligible message blocks get cached server-side for 5 minutes (default TTL),
     # reducing input token cost and latency on repeated turns.
-    return ThinkingTokensChatAnthropic(
+    return PrefixRecoveringChatAnthropic(
         model_name=spec.fast_of or ctx.model,
         api_key=SecretStr(api_key),
         default_headers=_default_headers(ctx),
