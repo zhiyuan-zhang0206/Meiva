@@ -64,6 +64,27 @@ it("closes the stream while the page is hidden and resumes from the last receive
   expect(onFrame).toHaveBeenCalledTimes(2);
 });
 
+it("holds one stream at most while tabs are switched back and forth quickly", async () => {
+  const { client, streams, open } = openStreams();
+  const { unmount } = renderHook(() => useLiveStream(row, client, "3", () => undefined, () => undefined));
+  for (let turn = 1; turn <= 20; turn += 1) {
+    showDocument("hidden");
+    expect(open()).toHaveLength(0);
+    showDocument("visible");
+    expect(open()).toHaveLength(1);
+  }
+  // Both events in one render, before React has reacted to the first.
+  act(() => {
+    showDocument("hidden");
+    showDocument("visible");
+  });
+  await act(() => Promise.resolve());
+  expect(open()).toHaveLength(1);
+  expect(streams.length).toBeLessThanOrEqual(22);
+  unmount();
+  expect(open()).toHaveLength(0);
+});
+
 it("does not reconnect a failed stream while the page is hidden", async () => {
   vi.useFakeTimers();
   try {

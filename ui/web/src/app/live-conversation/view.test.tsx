@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Composer } from "@/components/conversation/composer";
 import { UnifiedComposerDock } from "@/components/conversation/dock/unified-composer-dock";
@@ -516,6 +516,108 @@ describe("useLiveConversation v4 single-track flow", () => {
     });
     expect(screen.getByTestId("can-stop").textContent).toBe("false");
     expect(screen.getByTestId("composer-send").getAttribute("aria-label")).toBe("Send message");
+  });
+});
+
+// A host whose every new stream sends the rows after the cursor and then the current state.
+function resumableHost() {
+  const scope = { roster: { agents: [row], unavailableHosts: [] } };
+  const user = v4Item({ item_id: "inbox:1", seq: "1", rev: "1", kind: "user_message", source: "user", inbox_id: 1, payload: "6*7?" });
+  const host = { rows: [user], turn: null as string | null, open: [] as PendingQuestion[], pages: 0 };
+  let live: ((frame: LiveChatFrame) => void) | undefined;
+  const sendState = () => {
+    live?.({ type: "run_state", active_turn_id: host.turn, run_status: host.turn === null ? "idle" : "running" });
+    live?.({ type: "questions_steps", open_question_ids: host.open.map(({ id }) => id), steps_updated_at: null });
+  };
+  const client = createLiveChatClient(
+    () => scope,
+    (path) => {
+      if (path.includes("/questions")) return Promise.resolve({ open: [...host.open] });
+      if (path.includes("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
+      host.pages += 1;
+      return Promise.resolve(v4Page([user]));
+    },
+    (path, signal, emit) => new Promise<void>((resolve) => {
+      const after = BigInt(new URL(path, "http://host").searchParams.get("after_rev") ?? "0");
+      live = emit;
+      signal.addEventListener("abort", () => { live = undefined; resolve(); }, { once: true });
+      for (const item of host.rows) if (BigInt(item.rev) > after) emit({ type: "item_upsert", rev: item.rev, item });
+      sendState();
+    }),
+  );
+  return { host, client, sendState, streaming: () => live !== undefined };
+}
+
+describe("useLiveConversation in a page that was hidden", () => {
+  const show = (state: DocumentVisibilityState) => {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  };
+  const question: PendingQuestion = {
+    id: 7, title: "Ship it?", content: null, created_at: "2026-12-21T00:00:00Z", question: { type: "text" },
+  };
+  const reply = v4Item({ item_id: "a1", seq: "2", rev: "2", kind: "assistant_message", payload: "42" });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  async function mount() {
+    const source = resumableHost();
+    let conv: ReturnType<typeof useLiveConversation> | undefined;
+    renderHarness(source.client, (next) => { conv = next; });
+    await waitFor(() => expect(source.streaming()).toBe(true));
+    return {
+      ...source,
+      shown: () => ({
+        rows: conv?.items.map((item) => item.payload),
+        working: conv?.hasActiveWork,
+        stop: conv?.canStop,
+        questions: conv?.pendingQuestions.map(({ id }) => id),
+      }),
+    };
+  }
+
+  it("shows the reply and no Working after a turn that started and ended meanwhile", async () => {
+    const view = await mount();
+    show("hidden");
+    expect(view.streaming()).toBe(false);
+    view.host.turn = "turn-1";
+    view.host.rows.push(reply);
+    view.host.turn = null;
+    show("visible");
+    await waitFor(() => expect(view.shown()).toEqual({ rows: ["6*7?", "42"], working: false, stop: false, questions: [] }));
+    expect(view.host.pages).toBe(1);
+  });
+
+  it("ends Working and drops the question when both ended meanwhile", async () => {
+    const view = await mount();
+    view.host.turn = "turn-1";
+    view.host.open = [question];
+    act(view.sendState);
+    await waitFor(() => expect(view.shown()).toEqual({ rows: ["6*7?"], working: true, stop: true, questions: [7] }));
+    show("hidden");
+    view.host.turn = null;
+    view.host.open = [];
+    view.host.rows.push(reply);
+    show("visible");
+    await waitFor(() => expect(view.shown()).toEqual({ rows: ["6*7?", "42"], working: false, stop: false, questions: [] }));
+  });
+
+  it("shows a question asked meanwhile, and none that was also answered meanwhile", async () => {
+    const view = await mount();
+    show("hidden");
+    view.host.turn = "turn-1";
+    view.host.open = [question];
+    show("visible");
+    await waitFor(() => expect(view.shown()).toEqual({ rows: ["6*7?"], working: true, stop: true, questions: [7] }));
+    view.host.open = [];
+    act(view.sendState);
+    await waitFor(() => expect(view.shown().questions).toEqual([]));
+
+    show("hidden");
+    view.host.open = [{ ...question, id: 8 }];
+    view.host.open = [];
+    show("visible");
+    await waitFor(() => expect(view.streaming()).toBe(true));
+    expect(view.shown()).toEqual({ rows: ["6*7?"], working: true, stop: true, questions: [] });
   });
 });
 
