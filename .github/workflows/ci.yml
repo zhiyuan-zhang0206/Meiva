@@ -135,7 +135,6 @@ jobs:
         run: |
           mapfile -d '' -t paths < "$RUNNER_TEMP/changed.z"
           present=()
-          locality=()
           python=()
           for path in "${paths[@]}"; do
             [[ -f "$path" ]] || continue
@@ -143,15 +142,9 @@ jobs:
             case "$path" in
               *.py|*.pyi) python+=("$path");;
             esac
-            case "$path" in
-              *.py|*.sh|*.toml|*.yaml|*.yml) locality+=("./$path");;
-            esac
           done
           if (( ${#present[@]} )); then
             uv run --no-sync python scripts/lint/code_structure.py --only "${present[@]}"
-          fi
-          if (( ${#locality[@]} )); then
-            uv run --no-sync python -m meizel check --changed "${locality[@]}"
           fi
           if (( ${#python[@]} )); then
             uv run --no-sync ruff check -- "${python[@]}"
@@ -986,6 +979,73 @@ jobs:
           echo "::error::Could not publish the validated static shard pass after retrying."
           exit 1
 
+  # meiva:note
+  # The whole tree on every change, whatever it touches: meizel judges Python, TypeScript and the
+  # manifests together, so a check of the changed files alone misses what a change leaves behind.
+  locality:
+    name: locality (full meizel check)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+
+      # meizel takes the TypeScript compiler of the project whose environment runs it.
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install Python deps
+        uses: ./.github/actions/uv-sync
+
+      - name: Install Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11
+          cache: true
+          cache_dependency_path: ui/web/pnpm-lock.yaml
+
+      - name: Install frontend deps (TypeScript parser)
+        timeout-minutes: 5
+        uses: ./.github/actions/pnpm-install
+
+      - name: Check the whole tree
+        run: uv run --no-sync python -m meizel check
+
+      - name: Recorded locality debt against the base (fails on growth)
+        run: |
+          # A moved function or class is declared by a `Symbol-Move:` line in the text that lands.
+          moves="$RUNNER_TEMP/symbol-moves.md"
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            base="$(git rev-parse --verify 'HEAD^1')"
+            jq -r '.pull_request | .title, (.body // "")' "$GITHUB_EVENT_PATH" > "$moves"
+          else
+            base="$(git merge-base -- HEAD refs/remotes/origin/main)"
+            git log --format=%B "$base..HEAD" > "$moves"
+          fi
+          # A rule change waives growth: the policy, or a move of the checker's own pin. Any other
+          # `uv.lock` change (a dependency bump) leaves the checker as it was and waives nothing.
+          waive=('meizel.policy.toml')
+          if git diff "$base" HEAD -- uv.lock | grep -q '^[-+].*github\.com/zhiyuan-zhang0206/meizel'; then
+            waive+=('uv.lock')
+          fi
+          status=0
+          uv run --no-sync python -m meizel debt diff \
+            --against "$base" --on-growth=fail \
+            --waive-if-changed "${waive[@]}" \
+            --symbol-moves-file "$moves" > "$RUNNER_TEMP/debt-diff.log" || status=$?
+          cat "$RUNNER_TEMP/debt-diff.log"
+          grep '^base import rewritten:' "$RUNNER_TEMP/debt-diff.log" >> "$GITHUB_STEP_SUMMARY" || true
+          exit "$status"
+
   backend-structure:
     name: backend structure (pre-commit lint + codegen freshness)
     runs-on: ubuntu-24.04
@@ -1103,73 +1163,6 @@ jobs:
         run: >-
           env -u VIRTUAL_ENV uv run python -m pytest --test-environment=static -q
           scripts/tests/test_hooks_scratch_home.py
-
-      - name: Locality gate (meizel check)
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          if [[ "$EVENT_NAME" != "pull_request" ]]; then
-            echo "MEIZEL_FULL_CHECK=true" >> "$GITHUB_ENV"
-            env -u VIRTUAL_ENV uv run python -m meizel check
-            exit 0
-          fi
-          path_file="$(mktemp)"
-          trap 'rm -f "$path_file"' EXIT
-          git diff --name-only --no-renames -z "${LINT_STRUCTURE_BASELINE_BASE:?missing comparison base}" HEAD > "$path_file"
-          full=false
-          changed=()
-          while IFS= read -r -d '' path; do
-            if [[ ! -e "$path" && ! -L "$path" ]]; then
-              full=true
-              continue
-            fi
-            case "$path" in
-              meizel.toml|*/meizel.toml|meizel.policy.toml|uv.lock)
-                full=true
-                ;;
-              *.py|*.sh|*.toml|*.yaml|*.yml)
-                changed+=("./$path")
-                ;;
-            esac
-          done < "$path_file"
-
-          if [[ "$full" == true ]]; then
-            echo "Manifest, policy, meizel pin (uv.lock), or file deletion detected; running full meizel check."
-            echo "MEIZEL_FULL_CHECK=true" >> "$GITHUB_ENV"
-            env -u VIRTUAL_ENV uv run python -m meizel check
-          elif [[ "${#changed[@]}" -gt 0 ]]; then
-            echo "MEIZEL_FULL_CHECK=false" >> "$GITHUB_ENV"
-            env -u VIRTUAL_ENV uv run python -m meizel check --changed "${changed[@]}"
-          else
-            echo "MEIZEL_FULL_CHECK=false" >> "$GITHUB_ENV"
-            echo "No Python, manifest, or role-list input changed; skipping meizel."
-          fi
-
-      - name: Recorded locality debt against the base (fails on growth)
-        if: ${{ env.LINT_STRUCTURE_BASELINE_BASE != '' && env.MEIZEL_FULL_CHECK == 'true' }}
-        run: |
-          set -o pipefail
-          # A moved function or class is declared by a `Symbol-Move:` line in the text that lands.
-          moves="$RUNNER_TEMP/symbol-moves.md"
-          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
-            jq -r '.pull_request | .title, (.body // "")' "$GITHUB_EVENT_PATH" > "$moves"
-          else
-            git log --format=%B "$LINT_STRUCTURE_BASELINE_BASE..HEAD" > "$moves"
-          fi
-          # A rule change waives growth: the policy, or a move of the checker's own pin. Any other
-          # `uv.lock` change (a dependency bump) leaves the checker as it was and waives nothing.
-          waive=('meizel.policy.toml')
-          if git diff "$LINT_STRUCTURE_BASELINE_BASE" HEAD -- uv.lock | grep -q '^[-+].*github\.com/zhiyuan-zhang0206/meizel'; then
-            waive+=('uv.lock')
-          fi
-          env -u VIRTUAL_ENV uv run python -m meizel debt diff \
-            --against "$LINT_STRUCTURE_BASELINE_BASE" --on-growth=fail \
-            --waive-if-changed "${waive[@]}" \
-            --symbol-moves-file "$moves" | tee "$RUNNER_TEMP/debt-diff.log"
-          status=$?
-          grep '^base import rewritten:' "$RUNNER_TEMP/debt-diff.log" >> "$GITHUB_STEP_SUMMARY" || true
-          exit $status
 
       - name: Save pre-commit environments
         if: success() && steps.precommit-cache.outputs.cache-hit != 'true'
@@ -2170,7 +2163,7 @@ jobs:
 
   pr-result:
     name: PR CI result
-    needs: [classify, backend, frontend, e2e-gate]
+    needs: [classify, locality, backend, frontend, e2e-gate]
     if: ${{ always() && github.event_name == 'pull_request' && github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -2179,14 +2172,15 @@ jobs:
       - name: Require every applicable check
         env:
           CLASSIFY: ${{ needs.classify.result }}
+          LOCALITY: ${{ needs.locality.result }}
           BACKEND: ${{ needs.backend.result }}
           FRONTEND: ${{ needs.frontend.result }}
           EXPECT_FRONTEND: ${{ needs.classify.outputs.frontend }}
           E2E: ${{ needs.e2e-gate.result }}
           BROAD: ${{ needs.classify.outputs.broad }}
         run: |
-          echo "Linux checks: $CLASSIFY; backend: $BACKEND; frontend: $FRONTEND; e2e gate: $E2E"
-          [[ "$CLASSIFY" == success ]] || exit 1
+          echo "Linux checks: $CLASSIFY; locality: $LOCALITY; backend: $BACKEND; frontend: $FRONTEND; e2e gate: $E2E"
+          [[ "$CLASSIFY" == success && "$LOCALITY" == success ]] || exit 1
           if [[ "$EXPECT_FRONTEND" == true ]]; then
             [[ "$FRONTEND" == success ]] || exit 1
           else

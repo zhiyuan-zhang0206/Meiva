@@ -74,6 +74,8 @@ def test_an_exemption_that_is_not_required_is_a_problem() -> None:
     [
         ({"CLASSIFY": "success"}, 0),
         ({"CLASSIFY": "cancelled"}, 1),
+        ({"LOCALITY": "failure"}, 1),
+        ({"LOCALITY": "skipped"}, 1),
         ({"EXPECT_FRONTEND": "true", "FRONTEND": "success"}, 0),
         ({"EXPECT_FRONTEND": "true"}, 1),
         ({"BROAD": "true", "BACKEND": "success", "E2E": "success"}, 0),
@@ -85,12 +87,13 @@ def test_pr_result_requires_every_applicable_lane(results: dict[str, str], expec
     path = _REPO_ROOT / ".github/workflows/ci.yml"
     job = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["pr-result"]
     assert job["name"] == "PR CI result"
-    assert set(job["needs"]) == {"classify", "backend", "frontend", "e2e-gate"}
+    assert set(job["needs"]) == {"classify", "locality", "backend", "frontend", "e2e-gate"}
     assert "github.event.pull_request.draft == false" in job["if"]
     run = subprocess.run(  # noqa: S603 - execute the checked-in gate with fixture outcomes
         ["bash", "-e", "-c", job["steps"][0]["run"]],
         env={
             "CLASSIFY": "success",
+            "LOCALITY": "success",
             "BACKEND": "skipped",
             "FRONTEND": "skipped",
             "EXPECT_FRONTEND": "false",
@@ -104,6 +107,19 @@ def test_pr_result_requires_every_applicable_lane(results: dict[str, str], expec
         check=False,
     )
     assert run.returncode == expected, run.stdout + run.stderr
+
+
+def test_every_pull_request_checks_the_locality_of_the_whole_tree() -> None:
+    path = _REPO_ROOT / ".github/workflows/ci.yml"
+    job = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["locality"]
+    # Neither the job nor its check depends on which files the change touches.
+    assert "needs" not in job
+    assert job["if"] == (
+        "${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}"
+    )
+    command = "uv run --no-sync python -m meizel check"
+    [check] = [step for step in job["steps"] if step.get("run") == command]
+    assert "if" not in check
 
 
 @pytest.mark.parametrize(
