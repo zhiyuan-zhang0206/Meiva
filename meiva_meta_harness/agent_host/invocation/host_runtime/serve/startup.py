@@ -16,10 +16,10 @@ from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.clock import Clock
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
-    client_owned_home,
     inbound_source,
-    require_managed,
+    require_host_runner,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnStatus,
     ProjectionGap,
@@ -70,8 +70,8 @@ class ObservationCommit:
 
 
 def startup_keys(writes: HostLocalWrites, agent: UUID) -> tuple[str, ...] | None:
-    with writes.local_turn_transaction(agent, write=False) as (conn, authority):
-        if not authority.writable or client_owned_home(conn):
+    with writes.local_turn_transaction(agent, write=False) as (conn, hosted):
+        if hosted.runner is not Runner.HOST:
             return None
         return record_input_keys(conn)
 
@@ -173,9 +173,9 @@ def _commit_projection(
     now: datetime,
     analyses: RecordAnalysisBatch,
 ) -> ProjectedCommit | None:
-    with writes.local_turn_transaction(agent, write=False) as (conn, authority):
+    with writes.local_turn_transaction(agent, write=False) as (conn, _):
         members = resolve_members(conn, observation)
-        if not authority.writable or _already_projected(conn, observation, members):
+        if _already_projected(conn, observation, members):
             return None
     plan = _evidence_plan(
         profile,
@@ -186,10 +186,10 @@ def _commit_projection(
     )
     if plan.evidence_error is not None:
         raise ValueError(plan.evidence_error)
-    with writes.local_turn_transaction(agent, write=True) as (conn, authority):
-        if not authority.writable or _already_projected(conn, observation, members):
+    with writes.local_turn_transaction(agent, write=True) as (conn, hosted):
+        if _already_projected(conn, observation, members):
             return None
-        require_managed(conn)
+        require_host_runner(hosted)
         _ = write_projection(
             conn,
             observation,
@@ -235,11 +235,10 @@ def _record_chunk(
 
 
 def _record_gaps(writes: HostLocalWrites, agent: UUID, gaps: Sequence[ProjectionGap]) -> None:
-    with writes.local_turn_transaction(agent, write=True) as (conn, authority):
-        if authority.writable:
-            require_managed(conn)
-            for gap in gaps:
-                record_projection_gap(conn, gap)
+    with writes.local_turn_transaction(agent, write=True) as (conn, hosted):
+        require_host_runner(hosted)
+        for gap in gaps:
+            record_projection_gap(conn, gap)
 
 
 async def record_observations(

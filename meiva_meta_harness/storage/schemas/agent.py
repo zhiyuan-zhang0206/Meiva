@@ -16,7 +16,8 @@ from meiva_meta_harness.storage.schemas.timeline_v4 import (
     TIMELINE_V4_TABLES_DDL,
 )
 
-AGENT_DB_VERSION: Final[int] = 12
+_BEFORE_ONE_RECORD: Final[int] = 12
+AGENT_DB_VERSION: Final[int] = 13
 
 # The turn record's open part, and the index that dates an Agent by its turns.
 _OPEN_TURN_DDL: Final[tuple[str, ...]] = (
@@ -166,13 +167,13 @@ def _stopped_inputs_are_kept(conn: Connection) -> None:
     _ = conn.execute(_STOPPED_INPUT_DDL)
 
 
-_DDL: Final[str] = f"""
-CREATE TABLE host_authority (
-    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    cluster_id TEXT NOT NULL,
-    agent TEXT NOT NULL
-) STRICT;
+def _no_placement_copy(conn: Connection) -> None:
+    """`host.db`'s registry alone says which Agents a host has and who runs each."""
+    for table in ("host_authority", "host_bridge_home", "host_record_free_client"):
+        _ = conn.execute(f"DROP TABLE {table}")
 
+
+_DDL: Final[str] = f"""
 {HOST_INBOX_DDL}
 CREATE TABLE host_delivery_batch (
     input_key TEXT PRIMARY KEY CHECK (length(input_key) = 64),
@@ -276,17 +277,9 @@ CREATE TABLE user_agent_label (
     label TEXT
 ) STRICT;
 
-CREATE TABLE host_bridge_home (
-    singleton INTEGER PRIMARY KEY CHECK (singleton = 1)
-) STRICT;
-
 {_CLIENT_INBOX_ACK_DDL};
 
 {_BRIDGE_STATUS_DDL};
-
-CREATE TABLE host_record_free_client (
-    singleton INTEGER PRIMARY KEY CHECK (singleton = 1)
-) STRICT;
 
 {SCHEDULES_DDL}
 
@@ -302,6 +295,7 @@ AGENT_DB: Final[SqliteSchema] = SqliteSchema(
         (8, 9, _bridge_without_queue),
         (9, 10, _open_turn_names_its_inputs),
         (10, 11, _any_harness_process),
-        (11, AGENT_DB_VERSION, _stopped_inputs_are_kept),
+        (11, _BEFORE_ONE_RECORD, _stopped_inputs_are_kept),
+        (_BEFORE_ONE_RECORD, AGENT_DB_VERSION, _no_placement_copy),
     ),
 )

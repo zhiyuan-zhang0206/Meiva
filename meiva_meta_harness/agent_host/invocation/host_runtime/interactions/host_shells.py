@@ -528,9 +528,7 @@ class HostShells:
             )
 
     def _deliver_system_inbox(self, agent: UUID, session_id: int, content: str) -> None:
-        with self._writes.local_turn_transaction(agent, write=True) as (conn, state):
-            if not state.writable:
-                raise NotCurrentHostError(f"agent {agent} is not writable on this node")
+        with self._writes.local_turn_transaction(agent, write=True) as (conn, _):
             request = InboundRequest(
                 agent=agent,
                 principal=OriginPrincipal("system"),

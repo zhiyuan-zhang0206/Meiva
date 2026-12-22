@@ -1,0 +1,4 @@
+exports = ["rows.py", "tests"]
+
+[uses]
+"tests" = ["rows.py"]

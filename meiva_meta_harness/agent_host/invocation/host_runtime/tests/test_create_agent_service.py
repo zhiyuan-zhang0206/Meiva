@@ -123,7 +123,6 @@ async def test_user_create_agent_bindings_reject_non_user_principal() -> None:
         row.user.request,
         row.user.call,
         b"{}",
-        None,
     )
     assert status == 403
     assert json.loads(body) == {"error": "user principal required"}

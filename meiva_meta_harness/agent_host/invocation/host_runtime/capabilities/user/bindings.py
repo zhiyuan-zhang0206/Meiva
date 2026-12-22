@@ -40,7 +40,6 @@ from .contracts import (
 )
 from .table import (
     OperationBinding,
-    UserAuthorize,
     user_binding,
 )
 
@@ -52,18 +51,17 @@ type _ViewAction = Literal[
 def _chat_view_call(
     action: _ViewAction,
 ) -> Callable[
-    [UserOperations, UserCaller, ChatViewSubmission, UserAuthorize | None],
+    [UserOperations, UserCaller, ChatViewSubmission],
     Awaitable[JSONAnswer],
 ]:
     async def call(
         service: UserOperations,
         caller: UserCaller,
         request: ChatViewSubmission,
-        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         if request.command.action != action:
             raise ValueError("user view change differs from its scoped action")
-        return await service.user_write_view(caller, request, authorize)
+        return await service.user_write_view(caller, request)
 
     return call
 
@@ -145,7 +143,7 @@ USER_QUESTIONS = OperationBinding(
     user=user_binding(
         UserAgentTarget,
         call=UserOperations.user_questions,
-        placement="current",
+        placement="routed",
         action="questions",
         local_path="/questions",
     ),
@@ -157,7 +155,7 @@ USER_ANSWER_QUESTIONS = OperationBinding(
     user=user_binding(
         UserAnswerQuestions,
         call=UserOperations.user_answer_questions,
-        placement="current",
+        placement="routed",
         action="answer_questions",
         local_path="/answer_questions",
     ),
@@ -169,7 +167,7 @@ USER_STEPS = OperationBinding(
     user=user_binding(
         UserAgentTarget,
         call=UserOperations.user_steps,
-        placement="current",
+        placement="routed",
         action="steps",
         local_path="/steps",
     ),
@@ -181,7 +179,7 @@ USER_LABEL = OperationBinding(
     user=user_binding(
         UserLabel,
         call=UserOperations.user_label,
-        placement="current",
+        placement="routed",
         action="label",
         local_path="/label",
     ),
@@ -315,16 +313,15 @@ USER_ATTENTION_FOCUS = OperationBinding(
 def _schedule_target_call(
     action: ScheduleAction,
 ) -> Callable[
-    [UserOperations, UserCaller, HostScheduleTarget, UserAuthorize | None],
+    [UserOperations, UserCaller, HostScheduleTarget],
     Awaitable[JSONAnswer],
 ]:
     async def call(
         service: UserOperations,
         caller: UserCaller,
         request: HostScheduleTarget,
-        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await service.user_host_schedule_target(action, caller, request, authorize)
+        return await service.user_host_schedule_target(action, caller, request)
 
     return call
 

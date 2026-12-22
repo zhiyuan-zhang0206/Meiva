@@ -6,7 +6,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
-from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
+from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnFailure,
     ProjectedTurnResult,
@@ -73,14 +73,10 @@ class _IdleDelivery:
     async def queue_compact(self, agent: UUID, operation_key: str) -> None:
         raise AssertionError("Read routes never queue compaction")
 
-    async def request_cancel(
-        self, agent: UUID, *, turn_id: str, authorize: HostScopeCheck | None = None
-    ) -> bool:
+    async def request_cancel(self, agent: UUID, *, turn_id: str) -> bool:
         raise AssertionError("Read routes never interrupt")
 
-    async def read_reply(
-        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
-    ) -> str | None:
+    async def read_reply(self, agent: UUID, inbox_id: int) -> str | None:
         return None
 
 
@@ -106,7 +102,6 @@ async def test_projection_reads_reply_in_timeline_and_last_message(
         "timeline",
         AGENT,
         _OBJECT.dump_json({"agent": str(AGENT)}),
-        lambda _state: None,
     )
     assert status == 200
     items = _ITEMS.validate_python(_OBJECT.validate_json(raw)["items"])
@@ -115,7 +110,7 @@ async def test_projection_reads_reply_in_timeline_and_last_message(
         ("assistant_message", "completed"),
     ]
     assert items[1]["payload"] == "Projected reply"
-    assert await reader.read_latest_reply(AGENT, authorize=lambda _state: None) == "Projected reply"
+    assert await reader.read_latest_reply(AGENT) == "Projected reply"
 
 
 async def test_published_reply_without_body_is_unavailable(tmp_path: Path) -> None:
@@ -123,7 +118,7 @@ async def test_published_reply_without_body_is_unavailable(tmp_path: Path) -> No
     inbox_id = submit_chat(writes, "hello")
     _record_turn(writes, "reply", inbox_id, reply_text=None)
     reader = ProjectionReader(writes, now=fixed_now)
-    assert await reader.read_latest_reply(AGENT, authorize=lambda _state: None) is None
+    assert await reader.read_latest_reply(AGENT) is None
 
 
 @pytest.mark.parametrize("running", [False, True])

@@ -70,7 +70,6 @@ def _add_hidden_worker(
         *entries,
         {
             "agent": str(agent),
-            "host_node": node,
             "activate": True,
             "workspace": str(workspace),
             "parent": str(parent),

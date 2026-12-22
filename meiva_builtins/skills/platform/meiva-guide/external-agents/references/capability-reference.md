@@ -48,18 +48,18 @@ the calling session's Agent and binds it to that session.
 | `shell_renew` | shell | SDK agent | SDK socket | - | SDK socket: `RenewShellSession` -> `ShellSessionRenewed` | Extend the expiry of the calling agent's active shell session. |
 | `user_activity` | user | user | user HTTP `POST /host-local/activity` | routed | user HTTP: `UserActivityQuery` -> `JSONAnswer` | Read one Agent's activity and usage summary at its current placement. |
 | `user_advance_chat_seen` | user | user | user HTTP `POST /host-local/user-scoped` (action `advance_chat_seen`) | scoped | user HTTP: `ChatViewSubmission` -> `JSONAnswer` | Advance one Agent's Chat seen position. |
-| `user_answer_questions` | user | user | user HTTP `POST /host-local/answer_questions` | current | user HTTP: `UserAnswerQuestions` -> `JSONAnswer` | Answer or skip an Agent's open user questions at its current placement. |
+| `user_answer_questions` | user | user | user HTTP `POST /host-local/answer_questions` | routed | user HTTP: `UserAnswerQuestions` -> `JSONAnswer` | Answer or skip an Agent's open user questions at its current placement. |
 | `user_attachment` | user | user | user HTTP `POST /host-local/user-scoped` (action `attachment`) | scoped | user HTTP: `UserAttachmentRequest` -> `JSONAnswer` | Stage, read, discard or chat-send one Agent attachment. |
 | `user_attention_focus` | user | user | user HTTP `POST /host-local/attention-focus` | local | user HTTP: `AttentionFocusIn` -> `JSONAnswer` | Record which Agent the user's browser tab is showing. |
 | `user_balances` | user | user | user HTTP `POST /host-local/balances` | local | user HTTP: `UserEmpty` -> `JSONAnswer` | Read the cluster subscription balance snapshot. |
 | `user_clear_chat_unread` | user | user | user HTTP `POST /host-local/user-scoped` (action `clear_chat_unread`) | scoped | user HTTP: `ChatViewSubmission` -> `JSONAnswer` | Clear one Agent's manual unread mark. |
 | `user_create_agent` | user | user | user HTTP `POST /host-local/create-agent` | local | user HTTP: `CreateAgentSubmission` -> `JSONAnswer` | Create a new top-level user Agent on the chosen host. |
 | `user_create_agent_options` | user | user | user HTTP `POST /host-local/create-agent-options` | local | user HTTP: `UserEmpty` -> `JSONAnswer` | List enrolled hosts with launchable harnesses, models, and effort options. |
-| `user_label` | user | user | user HTTP `POST /host-local/label` | current | user HTTP: `UserLabel` -> `JSONAnswer` | Set or clear one Agent's user label at its current placement. |
+| `user_label` | user | user | user HTTP `POST /host-local/label` | routed | user HTTP: `UserLabel` -> `JSONAnswer` | Set or clear one Agent's user label at its current placement. |
 | `user_live_roster` | user | user | user HTTP `POST /host-local/user-live-agents` | local | user HTTP: `UserLiveRosterQuery` -> `JSONAnswer` | List the live user Chat roster with optional focus on one Agent. |
 | `user_local_send` | user | user | user HTTP `POST /host-local/send` | local | user HTTP: `AgentSend` -> `JSONAnswer` | Enqueue a local agent-to-agent chat message from one Agent to another. |
 | `user_mark_chat_unread` | user | user | user HTTP `POST /host-local/user-scoped` (action `mark_chat_unread`) | scoped | user HTTP: `ChatViewSubmission` -> `JSONAnswer` | Mark one Agent's Chat as manually unread. |
-| `user_questions` | user | user | user HTTP `POST /host-local/questions` | current | user HTTP: `UserAgentTarget` -> `JSONAnswer` | Read an Agent's open user questions at its current placement. |
+| `user_questions` | user | user | user HTTP `POST /host-local/questions` | routed | user HTTP: `UserAgentTarget` -> `JSONAnswer` | Read an Agent's open user questions at its current placement. |
 | `user_roster` | user | user | user HTTP `POST /host-local/roster` | local | user HTTP: `UserEmpty` -> `JSONAnswer` | List the cluster's user roster rows, including archived and incomplete nodes. |
 | `user_schedule_delete` | user | user | user HTTP `POST /host-local/host-schedules/delete` | local | user HTTP: `HostScheduleTarget` -> `JSONAnswer` | Delete one schedule at its host. |
 | `user_schedule_item` | user | user | user HTTP `POST /host-local/host-schedules/item` | local | user HTTP: `HostScheduleTarget` -> `JSONAnswer` | Read one schedule by host, scope, agent scope and id. |
@@ -73,7 +73,7 @@ the calling session's Agent and binds it to that session.
 | `user_set_chat_visibility` | user | user | user HTTP `POST /host-local/user-scoped` (action `set_chat_visibility`) | scoped | user HTTP: `ChatViewSubmission` -> `JSONAnswer` | Hide or show one Agent in the user Chat list. |
 | `user_slash_commands` | user | user | user HTTP `POST /host-local/commands` | routed | user HTTP: `UserCommandsQuery` -> `JSONAnswer` | List the slash commands one Agent or the host accepts. |
 | `user_status` | user | user | user HTTP `POST /host-local/status` | local | user HTTP: `UserEmpty` -> `JSONAnswer` | Read the live host status snapshot. |
-| `user_steps` | user | user | user HTTP `POST /host-local/steps` | current | user HTTP: `UserAgentTarget` -> `JSONAnswer` | Read one Agent's visible steps checklist at its current placement. |
+| `user_steps` | user | user | user HTTP `POST /host-local/steps` | routed | user HTTP: `UserAgentTarget` -> `JSONAnswer` | Read one Agent's visible steps checklist at its current placement. |
 | `user_timeline` | user | user | user HTTP `POST /host-local/timeline` | routed | user HTTP: `UserTimelinePage` -> `JSONAnswer` | Read an Agent's Chat timeline page at its current placement. |
 | `user_usage` | user | user | user HTTP `POST /host-local/usage` | local | user HTTP: `HostUsageRequest` -> `JSONAnswer` | Read the host usage window summary. |
 | `user_workspace_document` | user | user | user HTTP `POST /host-local/user-scoped` (action `workspace_document`) | scoped | user HTTP: `UserWorkspaceDocument` -> `JSONAnswer` | Read an Agent's rendered workspace document. |

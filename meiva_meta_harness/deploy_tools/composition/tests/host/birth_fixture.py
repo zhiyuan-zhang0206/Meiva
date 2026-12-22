@@ -20,14 +20,9 @@ from base.daemon.http_transport import start_daemon_http
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_hosts,
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
-    HostScopeCheck,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
@@ -68,7 +63,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.provision import (
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
     agent_row,
-    route_row,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import upsert_rows
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
@@ -87,6 +81,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     WorkerIdentity,
     worker_identity,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.browser_http.external_mcp import EventHub
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal, host_admits
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
@@ -115,7 +110,7 @@ class _NoWake:
         pass
 
 
-async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> AttachedRunStatus | None:
+async def _no_attached_status(_agent: UUID) -> AttachedRunStatus | None:
     return None
 
 
@@ -206,12 +201,7 @@ def birth_fixture(path: Path) -> tuple[BirthRequest, AgentConfig]:
     workspace.mkdir()
     (home / ".claude").mkdir(exist_ok=True)
     (home / ".codex").mkdir(exist_ok=True)
-    old_agent = AgentConfig(
-        agent=AGENT,
-        workspace=workspace,
-        activate=True,
-        host_node="mini",
-    )
+    old_agent = AgentConfig(agent=AGENT, workspace=workspace, activate=True)
     config = HostConfig(
         node="mini",
         cluster=CLUSTER,
@@ -260,8 +250,7 @@ def write_host_config(request: BirthRequest, config: HostConfig) -> None:
         _ = upsert_rows(
             conn,
             [
-                *(agent_row(entry, "configured") for entry in config.agents),
-                *(route_row(route) for route in config.routes),
+                *(agent_row(entry) for entry in config.agents),
             ],
         )
 
@@ -279,11 +268,7 @@ def birth_writer(request: BirthRequest, config: HostConfig) -> HostLocalWrites:
         2,
         Lock(),
     )
-    record_hosts(
-        node.host_db,
-        node.local_node,
-        *((entry.agent, entry.host_node) for entry in (*config.agents, *config.routes)),
-    )
+    record_hosted(node.host_db, *(entry.agent for entry in config.agents))
     return HostLocalWrites(node, lambda _principal, _agent: True, _NoWake())
 
 
@@ -329,14 +314,7 @@ def _make_peer_config(
     if include_parent:
         parent_ws = home / "parent-workspace"
         parent_ws.mkdir(mode=0o700)
-        agents.append(
-            AgentConfig(
-                agent=AGENT,
-                workspace=parent_ws,
-                activate=True,
-                host_node=name,
-            )
-        )
+        agents.append(AgentConfig(agent=AGENT, workspace=parent_ws, activate=True))
     executable = Path("/usr/bin/false").resolve()
     config = HostConfig(
         node=name,
@@ -355,7 +333,7 @@ def _activate_hosted(writes: HostLocalWrites, entry: AgentConfig) -> None:
     """Activate a newborn here and record its host, as the registry of a real birth does."""
     _ = ensure_placement_directory(writes, entry.agent)
     writes.activate(entry.agent)
-    record_local(writes.node.host_db, writes.node.local_node, entry.agent)
+    record_hosted(writes.node.host_db, entry.agent)
 
 
 async def _start_peer_node(
@@ -398,11 +376,7 @@ async def _start_peer_node(
         lambda principal, agent: agent in active and host_admits(principal, user=user),
         _NoWake(),
     )
-    record_hosts(
-        writes.node.host_db,
-        name,
-        *((entry.agent, entry.host_node) for entry in (*state.config.agents, *state.config.routes)),
-    )
+    record_hosted(writes.node.host_db, *(entry.agent for entry in state.config.agents))
     known = ((AGENT, CROSS_PARENT_ALIAS),) if include_parent else ()
     fleet = fixture_fleet(home / "state", *known, node=name)
     provisioned = provision(writes, state.config, home=home, user_home=home)

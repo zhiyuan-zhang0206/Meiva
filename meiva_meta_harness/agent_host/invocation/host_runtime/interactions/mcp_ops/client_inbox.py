@@ -1,6 +1,6 @@
 """The inbox an MCP caller reads and acknowledges itself."""
 
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from sqlite3 import Connection
@@ -17,12 +17,11 @@ from base.host.boundary.untyped import object_sequence
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
     SenderLookup,
-    bridge_home,
     inbound_content,
     inbound_peer_for,
     inbound_source,
-    record_free_home,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.domain.inbox.sqlite_store import (
     HostInboundFact,
     read_inbound_fact,
@@ -33,30 +32,18 @@ from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, Timel
 _TIMELINE_STORE = TimelineStoreV4()
 
 
-def require_record_free(conn: Connection) -> None:
-    if not record_free_home(conn):
-        raise PermissionError("The caller has no record-free home here")
-
-
-def require_bridge(conn: Connection) -> None:
-    if not bridge_home(conn):
-        raise PermissionError("The caller has no claimed session here")
-
-
 @dataclass(frozen=True, slots=True)
 class ClientInbox:
-    """One kind of client-owned home; `require` refuses every other home."""
+    """The inbox of the Agents one kind of client runs; every other Agent is refused."""
 
     writes: HostLocalWrites
     sender_lookup: SenderLookup
-    require: Callable[[Connection], None]
+    runner: Runner
 
     @contextmanager
     def open(self, agent: UUID, *, write: bool) -> Generator[Connection]:
-        with self.writes.local_turn_transaction(agent, write=write) as (conn, state):
-            if not state.writable:
-                raise PermissionError("The client requires its writable home")
-            self.require(conn)
+        with self.writes.local_turn_transaction(agent, write=write) as (conn, _):
+            self.writes.require_runner(agent, self.runner)
             yield conn
 
     def message(self, agent: UUID, inbox_id: int) -> dict[str, object]:
@@ -132,7 +119,7 @@ class ClientInbox:
                     case (int() as identifier,):
                         ids.append(identifier)
                     case _:
-                        raise ValueError("Invalid record-free inbox row")
+                        raise ValueError("Invalid client inbox row")
             facts = [_require_fact(conn, agent, inbox_id) for inbox_id in ids]
             received = read_inbound_received_times(conn, tuple(ids))
         return [self._render(fact, received.get(fact.receipt.inbox_id)) for fact in facts]

@@ -35,11 +35,10 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection_reads imp
 from meiva_meta_harness.agent_host.invocation.host_local import (
     ClientOwnedError,
     HostLocalWrites,
-    HostScopeCheck,
     RosterCache,
     SenderLookup,
     is_compact_composer_command,
-    require_managed,
+    require_host_runner,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
     RosterFacts,
@@ -60,6 +59,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     WorkerIdentity,
     worker_identity,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
 from meiva_meta_harness.browser_http.contracts.receipts import (
     CancelTurnReceipt,
@@ -77,7 +77,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
     PrincipalNotAuthorizedError,
 )
-from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 from meiva_meta_harness.domain.upload_delivery.host_attachments import AttachmentConflictError
@@ -114,7 +113,6 @@ from .interactions.quote_admission import valid_host_quote
 from .interactions.steps import HostSteps
 from .interactions.usage_ledger import ActivityReader
 from .interactions.user_routing.agent_ref import with_agent_refs
-from .interactions.user_routing.current_placement import CurrentPlacement
 from .interactions.user_routing.route_actions import (
     UserDelivery,
     UserRouteActions,
@@ -211,7 +209,9 @@ class LocalRoutes(UserRouteActions):
     labels: UserLabels = field(default_factory=UserLabels)
     birth_displays: Callable[[UUID], bool] = field(default_factory=lambda: birth_displays({}))
     runtime: RouteHandler | None = None
-    read_attached_in_conn: Callable[[UUID, Connection], AttachedRunStatus | None] | None = None
+    read_attached_in_conn: Callable[[UUID, Connection, Runner], AttachedRunStatus | None] | None = (
+        None
+    )
     projection: ProjectionReader | None = None
     user_access: UserAccess = field(default_factory=UserAccess)
     attention_focus: Callable[[AttentionFocusIn], Awaitable[JSONAnswer]] | None = None
@@ -255,7 +255,6 @@ class LocalRoutes(UserRouteActions):
         roster = self.bind_user_routes(delivery, relay, local)
         access = self.user_access
         endpoint = user_endpoint(access)
-        current = CurrentPlacement(self.writes, self.apply_user, self.require_agent, user)
         routes: RouteMap = {}
         for operation in OPERATIONS:
             binding = operation.user
@@ -265,18 +264,16 @@ class LocalRoutes(UserRouteActions):
                 continue
             if binding.requires == "delivery" and delivery is None:
                 continue
-            if binding.placement == "current":
-                handler = current.route(binding)
-            elif binding.placement == "routed":
+            if binding.placement == "routed":
                 handler = self._routed(binding, endpoint, user)
             else:
                 handler = self._local_user_route(endpoint, binding)
             routes["POST", f"/host-local{binding.local_path}"] = _errors(handler)
         routes["POST", "/host-local/cancel"] = _errors(
-            self._routed_cancel("cancel", UserCancelTurn, self.cancel_turn, user)
+            self._routed_action("cancel", UserCancelTurn, self.cancel_turn, user)
         )
         routes["POST", RUNTIME_CONFIGURE_PATH] = _errors(
-            current.route_action("configure", UserConfigure)
+            self._routed_action("configure", UserConfigure, self._turn_repair("configure"), user)
         )
         routes["POST", "/host-local/notifications"] = _errors(self.read_notifications)
         return routes
@@ -321,7 +318,6 @@ class LocalRoutes(UserRouteActions):
                 binding.request,
                 binding.call,
                 body,
-                None,
             )
 
         return route
@@ -355,10 +351,10 @@ class LocalRoutes(UserRouteActions):
 
         return call
 
-    def _routed_cancel(
+    def _routed_action(
         self,
         action: UserAction,
-        model: type[UserCancelTurn],
+        model: type[UserCancelTurn | UserConfigure],
         local: RouteHandler,
         user: UserForward | None,
     ) -> RouteHandler:
@@ -389,13 +385,7 @@ class LocalRoutes(UserRouteActions):
         base = _errors(self.refuse_scoped_user if relay is None else relay.scoped)
         return wrap_scoped_commands(self.commands, self.agents, base)
 
-    async def apply_user(
-        self,
-        action: UserAction,
-        agent: UUID,
-        body: bytes,
-        authorize: HostScopeCheck,
-    ) -> JSONAnswer:
+    async def apply_user(self, action: UserAction, agent: UUID, body: bytes) -> JSONAnswer:
         bindings = OPERATIONS.user_bindings()
         if action in bindings:
             _, binding = bindings[action]
@@ -410,7 +400,6 @@ class LocalRoutes(UserRouteActions):
                     binding.request,
                     binding.call,
                     raw,
-                    authorize,
                     expected_agent=agent,
                 )
 
@@ -422,7 +411,7 @@ class LocalRoutes(UserRouteActions):
                 query = UserCancelTurn.model_validate_json(raw)
                 if query.agent != agent:
                     raise ValueError("user cancellation targets a different Agent")
-                return await self._commit_cancel(query, authorize=authorize)
+                return await self._commit_cancel(query)
 
             return await _errors(cancel)(body)
 
@@ -430,12 +419,10 @@ class LocalRoutes(UserRouteActions):
             return await _errors(self._turn_repair(action))(body)
         raise ValueError(f"unsupported user action: {action}")
 
-    def _write_chat_view(
-        self, request: ChatViewSubmission, authorize: HostScopeCheck
-    ) -> JSONAnswer:
+    def _write_chat_view(self, request: ChatViewSubmission) -> JSONAnswer:
         agent = self.require_agent(request.agent)
         born = self.birth_displays(agent)
-        with self.writes.local_turn_transaction(agent, write=True, authorize=authorize) as (
+        with self.writes.local_turn_transaction(agent, write=True) as (
             conn,
             _,
         ):
@@ -456,24 +443,15 @@ class LocalRoutes(UserRouteActions):
     async def submit(self, body: bytes) -> JSONAnswer:
         return await self._commit_message(UserSubmit.model_validate_json(body))
 
-    async def _commit_message(
-        self,
-        message: UserSubmit,
-        *,
-        authorize: HostScopeCheck | None = None,
-    ) -> JSONAnswer:
+    async def _commit_message(self, message: UserSubmit) -> JSONAnswer:
         agent = self.require_agent(message.agent)
         operation_key = OperationKey(message.operation_key)
         delivery = message.delivery
         if message.quote is None and is_compact_composer_command(message.content):
 
             def check() -> None:
-                with self.writes.local_turn_transaction(
-                    agent, write=False, authorize=authorize
-                ) as (conn, state):
-                    if not state.writable:
-                        raise NotCurrentHostError("Compaction requires the agent's current host")
-                    require_managed(conn)
+                with self.writes.local_turn_transaction(agent, write=False) as (_conn, hosted):
+                    require_host_runner(hosted)
 
             await asyncio.to_thread(check)
             await self.delivery.queue_compact(agent, operation_key.value)
@@ -482,8 +460,6 @@ class LocalRoutes(UserRouteActions):
             )
             return _json(202, receipt.model_dump(mode="json"))
         if (quote := message.quote) is not None:
-            if authorize is None:
-                return _json(400, {"error": "A quote requires the current conversation scope"})
             prior = InboundRequest(
                 agent,
                 self.local_principal,
@@ -493,23 +469,12 @@ class LocalRoutes(UserRouteActions):
                 host_chat_payload(message.quote),
                 **delivery_argument(delivery),
             )
-            receipt = await asyncio.to_thread(
-                self.writes.peer_inbound_receipt,
-                prior,
-                commit=False,
-                authorize=authorize,
-            )
+            receipt = await asyncio.to_thread(self.writes.peer_inbound_receipt, prior, commit=False)
             if receipt is not None:
                 return _json(
                     200, send_receipt(receipt.receipt, inserted=False).model_dump(mode="json")
                 )
-            if not await valid_host_quote(
-                self.writes,
-                self.local_principal,
-                agent,
-                quote,
-                authorize,
-            ):
+            if not await valid_host_quote(self.writes, self.local_principal, agent, quote):
                 return _json(
                     409, {"code": "quote_unavailable", "error": "The quoted message is unavailable"}
                 )
@@ -524,18 +489,10 @@ class LocalRoutes(UserRouteActions):
                 host_chat_payload(message.quote),
                 **delivery_argument(delivery),
             )
-            result = (
-                self.writes.accept(request)
-                if authorize is None
-                else self.writes.peer_inbound_receipt(request, commit=True, authorize=authorize)
-            )
-            if result is None:
-                raise NotCurrentHostError("user send returned no committed receipt")
+            result = self.writes.accept(request)
             item: TimelineItemV4 | None = None
             if result.inserted and self.watch is not None:
-                with self.writes.local_turn_transaction(
-                    agent, write=False, authorize=authorize
-                ) as (
+                with self.writes.local_turn_transaction(agent, write=False) as (
                     conn,
                     _,
                 ):
@@ -556,26 +513,24 @@ class LocalRoutes(UserRouteActions):
         if self.watch is not None:
             self.watch.changed(agent)
 
-    def read_run(self, agent: UUID, conn: Connection) -> RunStateFrame:
+    def read_run(self, agent: UUID, conn: Connection, runner: Runner) -> RunStateFrame:
         """Whether the Agent runs: the one answer the timeline page and its stream both give."""
         turn_id = self.delivery.running_turn_id(agent)
         if turn_id is not None:
             return RunStateFrame(active_turn_id=turn_id, run_status="running")
         attached = (
-            None if self.read_attached_in_conn is None else self.read_attached_in_conn(agent, conn)
+            None
+            if self.read_attached_in_conn is None
+            else self.read_attached_in_conn(agent, conn, runner)
         )
         return RunStateFrame(run_status=attached or "idle")
 
     async def cancel_turn(self, body: bytes) -> JSONAnswer:
         return await self._commit_cancel(UserCancelTurn.model_validate_json(body))
 
-    async def _commit_cancel(
-        self, query: UserCancelTurn, *, authorize: HostScopeCheck | None = None
-    ) -> JSONAnswer:
+    async def _commit_cancel(self, query: UserCancelTurn) -> JSONAnswer:
         agent = self.require_agent(query.agent)
-        canceled = await self.delivery.request_cancel(
-            agent, turn_id=query.turn_id, authorize=authorize
-        )
+        canceled = await self.delivery.request_cancel(agent, turn_id=query.turn_id)
         return _json(
             200,
             CancelTurnReceipt(
@@ -642,24 +597,18 @@ class LocalRoutes(UserRouteActions):
         return await self._query_timeline(UserTimelinePage.model_validate_json(body))
 
     async def read_self_timeline(self, agent: UUID, request: ReadSelfTimeline) -> TimelinePageV4:
-        def require_active(state: AuthorityState) -> None:
-            if not state.writable:
-                raise NotCurrentHostError("Timeline requires an active local Agent")
-
         query = UserTimelinePage(
             agent=agent,
             before_seq=request.before_seq,
             after_seq=request.after_seq,
             limit=request.limit,
         )
-        status, response, _ = await self._query_timeline(query, authorize=require_active)
+        status, response, _ = await self._query_timeline(query)
         if status != 200:
             raise ValueError("Timeline page is unavailable")
         return TimelinePageV4.model_validate_json(response)
 
-    async def _query_timeline(
-        self, query: UserTimelinePage, *, authorize: HostScopeCheck | None = None
-    ) -> JSONAnswer:
+    async def _query_timeline(self, query: UserTimelinePage) -> JSONAnswer:
         agent = self.require_agent(query.agent)
         store = TimelineStoreV4()
         before_seq = None if query.before_seq is None else int(query.before_seq)
@@ -667,14 +616,11 @@ class LocalRoutes(UserRouteActions):
         server_now = self.projection_reader.now().astimezone(UTC).isoformat()
 
         def read_page() -> TimelinePageV4:
-            with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
-                conn,
-                _,
-            ):
+            with self.writes.local_turn_transaction(agent, write=False) as (conn, hosted):
                 page = store.read_page(
                     conn, before_seq=before_seq, after_seq=after_seq, limit=query.limit
                 )
-                run = self.read_run(agent, conn)
+                run = self.read_run(agent, conn, hosted.runner)
             return page.to_wire(run=run, server_now=server_now)
 
         wire = await asyncio.to_thread(read_page)

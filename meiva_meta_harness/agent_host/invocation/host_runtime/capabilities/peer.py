@@ -254,7 +254,7 @@ async def read_peer_message(
     source: UUID | None = None,
 ) -> str | None:
     try:
-        local_reply = await latest_reply(cluster_uuid, authorize=lambda _state: None)
+        local_reply = await latest_reply(cluster_uuid)
     except NotCurrentHostError:
         local_reply = None
     else:
@@ -343,7 +343,6 @@ async def spawn_external_agent(
 
 async def interrupt_external_agent(
     *,
-    writes: HostLocalWrites,
     turns: TurnCancelPort,
     cluster_uuid: UUID,
     host_node: str | None,
@@ -365,7 +364,6 @@ async def interrupt_external_agent(
                 interrupted=interrupted, inbox_id=inbox_id if interrupted else None
             )
         digest = sha256((operation_key or allocate_op_key()).encode()).hexdigest()
-        _ = await asyncio.to_thread(writes.read_route_snapshot, cluster_uuid)
         request = InboundRequest(
             cluster_uuid,
             EXTERNAL_MCP_PRINCIPAL,
@@ -373,9 +371,7 @@ async def interrupt_external_agent(
             InboxKind.PEER,
             reason,
         )
-        interrupted, inbox_id = await turns.interrupt_with_reason(
-            request, selected=turn_id, authorize=lambda _state: None
-        )
+        interrupted, inbox_id = await turns.interrupt_with_reason(request, selected=turn_id)
         return InterruptResult(interrupted=interrupted, inbox_id=inbox_id)
     if agent_calls is not None:
         return await agent_calls.interrupt_target(

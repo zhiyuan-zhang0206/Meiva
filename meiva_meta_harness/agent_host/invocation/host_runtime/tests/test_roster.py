@@ -11,12 +11,6 @@ from pydantic import JsonValue, TypeAdapter
 from base.api_contracts.agent_contract import Harness
 from base.db.sqlite.schema import ensure_database
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
-from meiva_meta_harness.agent_host.invocation.host_authority.authority_store import (
-    AgentAuthorityStore,
-)
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_hosts,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
@@ -30,8 +24,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_labe
     ShownLabels,
     birth_displays,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Hosted
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
-from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.host import HOST_DB
@@ -81,19 +76,12 @@ def _seed_roster(home: Path, count: int, *, darwin: bool) -> HostLocalWrites:
         directory = home / str(agent)
         directory.mkdir()
         if index != count:
-            ensure_database(
-                directory / "agent.db",
-                AGENT_DB,
-                darwin=darwin,
-                timeout_s=0,
-                initialize=AgentAuthorityStore(CLUSTER, agent, node.local_node).initialize,
-            )
-        host = "air" if index == count + 1 else node.local_node
-        record_hosts(node.host_db, node.local_node, (agent, host))
+            ensure_database(directory / "agent.db", AGENT_DB, darwin=darwin, timeout_s=0)
+        record_hosted(node.host_db, *(() if index == count + 1 else (agent,)))
     return HostLocalWrites(node, lambda _principal, _agent: False, _NoWake())
 
 
-def test_large_roster_reads_committed_placements_while_writers_hold_sqlite_locks(
+def test_large_roster_reads_the_registry_while_writers_hold_sqlite_locks(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
@@ -103,9 +91,9 @@ def test_large_roster_reads_committed_placements_while_writers_hold_sqlite_locks
         HOST_DB.write(writes.node.host_db, darwin=False, timeout_s=0),
         AGENT_DB.write(home / str(candidates[0]) / "agent.db", darwin=False, timeout_s=0),
     ):
-        roster = list(writes.read_roster_placements(candidates))
-    assert [placement.agent for placement in roster] == candidates[:_ROSTER_SIZE]
-    assert all(placement.host_node == "mini" for placement in roster)
+        roster = list(writes.read_hosted(candidates))
+    # The row is the whole answer: the one without an agent.db is here, the one without a row is not.
+    assert roster == candidates[: _ROSTER_SIZE + 1]
     assert not (home / str(candidates[-1])).exists()
 
 
@@ -245,7 +233,6 @@ def test_meiva_harness_children_carry_the_system_timezone_not_a_fixed_utc() -> N
 def _born(tmp_path: Path, *, display_to_user: bool) -> AgentConfig:
     return AgentConfig(
         agent=AGENT,
-        host_node="mini",
         workspace=tmp_path,
         activate=True,
         display_to_user=display_to_user,
@@ -371,9 +358,9 @@ def test_a_cached_roster_opens_only_the_agent_databases_that_changed(tmp_path: P
     agents = [_agent(index) for index in range(3)]
     opened: list[UUID] = []
 
-    def project(agent: UUID, _conn: object, state: AuthorityState) -> UUID:
+    def project(agent: UUID, _conn: object, state: Hosted) -> UUID:
         opened.append(agent)
-        return state.agent
+        return agent
 
     cache = RosterCache[UUID]()
 
@@ -410,10 +397,8 @@ def test_a_roster_leaves_out_an_agent_whose_database_is_still_being_created(
     database.touch(mode=0o600)
     assert read() == [ready]
     during: list[list[UUID]] = []
-    authority = AgentAuthorityStore(CLUSTER, born, writes.node.local_node)
 
-    def initialize(conn: Connection) -> None:
-        authority.initialize(conn)
+    def initialize(_conn: Connection) -> None:
         during.append(read())
 
     ensure_database(database, AGENT_DB, darwin=False, timeout_s=0, initialize=initialize)

@@ -21,9 +21,6 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelineStreamFrame,
 )
 from base.api_contracts.conversation.user_delivery import StepItemIn
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
@@ -38,6 +35,8 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.conversati
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat import (
     ConversationStreams,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import capability_bridge
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
@@ -59,7 +58,7 @@ def _writes(home: Path) -> HostLocalWrites:
     )
     writes = HostLocalWrites(node, lambda _principal, _agent: True, _NoWake())
     writes.activate(AGENT)
-    record_local(writes.node.host_db, writes.node.local_node, AGENT)
+    record_hosted(writes.node.host_db, AGENT)
     return writes
 
 
@@ -109,7 +108,7 @@ async def test_an_open_page_follows_questions_and_steps_and_catches_up_on_reconn
         del alias
         return AGENT
 
-    def idle(_agent: UUID, _conn: Connection) -> RunStateFrame:
+    def idle(_agent: UUID, _conn: Connection, _runner: Runner) -> RunStateFrame:
         return RunStateFrame(run_status="idle")
 
     conversation = LocalConversation(writes, streams, resolve, idle)

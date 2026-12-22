@@ -14,6 +14,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     WorkerIdentity,
     worker_identity,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 
 from ..birth import ManagedBirthService, ManagedBirthState, fresh_agent
 from ..config import AgentConfig
@@ -40,10 +41,10 @@ class BirthWorkers:
     roster: dict[UUID, Harness]
     workers: dict[UUID, WorkerIdentity]
     workspaces: dict[UUID, Path]
-    bridged: set[UUID]
+    bridge_agents: set[UUID]
 
-    def start_active(self, attached: frozenset[UUID]) -> None:
-        for agent in self.active - attached:
+    def start_active(self, client_run: frozenset[UUID]) -> None:
+        for agent in self.active - client_run:
             self.start_managed(agent)
 
     def start_managed(self, agent: UUID) -> None:
@@ -58,12 +59,12 @@ class BirthWorkers:
             raise RuntimeError("Host is stopping")
         # A claimed session runs its own turns, so its Agent gets no provider launch settings and
         # no inbox worker here, exactly as when the Host loads it at boot.
-        bridged = await asyncio.to_thread(self.writes.has_bridge_home, entry.agent)
+        bridged = entry.runner is Runner.BRIDGE
         settings = None
         if not bridged:
             settings = await asyncio.to_thread(self.harness.prepare_birth, entry)
-            _ = await asyncio.to_thread(ensure_placement_directory, self.writes, entry.agent)
-            await asyncio.to_thread(self.writes.activate, entry.agent)
+        _ = await asyncio.to_thread(ensure_placement_directory, self.writes, entry.agent)
+        await asyncio.to_thread(self.writes.activate, entry.agent)
         self.harness.register_birth(entry, settings)
         self.roster[entry.agent] = entry.harness
         worker = worker_identity(entry)
@@ -72,7 +73,7 @@ class BirthWorkers:
         self.workspaces[entry.agent] = entry.workspace
         self.active.add(entry.agent)
         if bridged:
-            self.bridged.add(entry.agent)
+            self.bridge_agents.add(entry.agent)
         else:
             self.start_managed(entry.agent)
 

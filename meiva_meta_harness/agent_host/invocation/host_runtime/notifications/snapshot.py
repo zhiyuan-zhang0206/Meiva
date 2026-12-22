@@ -18,7 +18,6 @@ from base.api_contracts.runtime_event import AgentAlias
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
-    HostScopeCheck,
     RosterCache,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
@@ -36,7 +35,6 @@ from meiva_meta_harness.browser_http.notification_wire import (
     unread_tag,
 )
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
-from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
 from meiva_meta_harness.domain.to_user.delivery.preview import unread_preview
 from meiva_meta_harness.domain.to_user.delivery.read_state import read_state
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import latest_publication_seq
@@ -95,14 +93,6 @@ class _SnapshotCache:
             if not waiter.done():
                 waiter.set_result(result)
         return result
-
-
-def _local_scope(state: AuthorityState) -> None:
-    if not state.writable:
-        raise NotCurrentHostError("Notifications require the Agent's writable local host")
-
-
-_LOCAL_SCOPE: HostScopeCheck = _local_scope
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,7 +228,7 @@ class HostNotifications:
         if cached is not None:
             return cached or None
         try:
-            reply = await self.projection.read_latest_reply(agent, authorize=_LOCAL_SCOPE)
+            reply = await self.projection.read_latest_reply(agent)
         except (NotCurrentHostError, OSError, SQLiteError, TypeError, ValueError) as error:
             _log.warning(
                 "Notification preview unavailable for agent %s: %s", agent, type(error).__name__

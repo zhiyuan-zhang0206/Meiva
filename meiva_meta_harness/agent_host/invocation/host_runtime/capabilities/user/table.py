@@ -24,14 +24,13 @@ from ..callers import (
     AgentCaller,
     ExternalCaller,
     ScheduleProcessCaller,
-    UserAuthorize,
     UserCaller,
 )
 from ..mcp_caller import McpCallerRule, validate_mcp_caller_query
 
 type _SdkOutcome = HostSDKResult | HostSDKRefusal
 type JSONAnswer = tuple[int, bytes, str]
-type UserPlacement = Literal["local", "current", "routed", "scoped"]
+type UserPlacement = Literal["local", "routed", "scoped"]
 type UserRequirement = Literal["relay", "delivery"]
 type UserCall = Callable[..., Awaitable[JSONAnswer]]
 
@@ -251,15 +250,10 @@ def user_binding[Request: BaseModel](
     requires: UserRequirement | None = None,
     local_request: type[BaseModel] | None = None,
 ) -> UserBinding:
-    async def dispatch(
-        service: object,
-        caller: UserCaller,
-        raw: BaseModel,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
+    async def dispatch(service: object, caller: UserCaller, raw: BaseModel) -> JSONAnswer:
         if not isinstance(raw, request):
             raise TypeError(f"User request {type(raw).__name__} is not {request.__name__}")
-        return await call(service, caller, raw, authorize)
+        return await call(service, caller, raw)
 
     return UserBinding(
         request=request,

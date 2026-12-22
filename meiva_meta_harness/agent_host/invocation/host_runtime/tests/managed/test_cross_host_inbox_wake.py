@@ -37,9 +37,6 @@ from meiva_meta_harness.agent_host.invocation.agent_message_delivery import (
 )
 from meiva_meta_harness.agent_host.invocation.agent_message_wire import AgentMessagePacket
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     ClientOwnedError,
     HostLocalNode,
@@ -70,6 +67,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.session_fixture import (
     FixtureSession,
     FixtureSessionDriver,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import (
+    record_hosted,
+    set_runner,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError, bridge_hint_key
@@ -111,7 +113,7 @@ def make_bridge(
     now: datetime,
     webhook_transport: httpx.MockTransport | None = None,
     attached: bool = False,
-    record_free: bool = False,
+    cloud: bool = False,
     bearer_token: str = _TOKEN,
 ) -> tuple[HostExternalMcpBridge, FastAPI]:
     agents_dir = root / "agents"
@@ -132,7 +134,7 @@ def make_bridge(
     )
     if node == "mini":
         writes.activate(AGENT)
-        record_local(writes.node.host_db, writes.node.local_node, AGENT)
+        record_hosted(writes.node.host_db, AGENT)
 
     uuid_start = 100 if node == "mini" else 120
     uuids = iter(
@@ -154,8 +156,7 @@ def make_bridge(
     )
     status_reader = AttachedRunStatusReader(writes, lambda _agent: _SCOPE if attached else None)
     if attached:
-        with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-            _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+        set_runner(writes.node.host_db, AGENT, Runner.BRIDGE)
         loop = asyncio.get_running_loop()
 
         def hint_client(agent: UUID) -> None:
@@ -189,8 +190,8 @@ def make_bridge(
         projection=ProjectionReader(writes, now=lambda: now),
         attached_run_status=status_reader,
     )
-    if record_free:
-        _install_record_free(bridge)
+    if cloud:
+        _install_cloud(bridge)
         bridge.loop = asyncio.get_running_loop()
         bridge.writes = replace(writes, notify_delivery=bridge.inbox_committed)
     hub.on_gone = bridge.delete_subscription
@@ -241,9 +242,8 @@ _SCOPE = BridgeBinding(
 _OAUTH_CLIENT = "fixture-oauth-client"
 
 
-def _install_record_free(bridge: HostExternalMcpBridge) -> None:
-    with bridge.writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = conn.execute("INSERT INTO host_record_free_client VALUES (1)")
+def _install_cloud(bridge: HostExternalMcpBridge) -> None:
+    set_runner(bridge.writes.node.host_db, AGENT, Runner.CLOUD)
 
 
 def oauth_token(bridge: HostExternalMcpBridge, *, wakeable: bool = False) -> str:
@@ -317,7 +317,7 @@ async def _listed_event_payload_schema(mcp: httpx.AsyncClient) -> dict[str, obje
     return _OBJ.validate_python(event_desc["payloadSchema"])
 
 
-def _assert_record_free_webhook(
+def _assert_cloud_webhook(
     body: dict[str, object],
     payload_schema: dict[str, object],
     inbox_id: int,
@@ -328,7 +328,7 @@ def _assert_record_free_webhook(
     assert data["agent_uuid"] == str(AGENT)
     assert data["agent_alias"] == 305
     assert data["from_principal"] == "user"
-    assert "Ledger record-free" in str(data["content"])
+    assert "Ledger cloud" in str(data["content"])
     assert isinstance(data["created_at"], str) and data["created_at"]
     assert data["delivery"] == "steer"
 
@@ -339,7 +339,7 @@ async def test_attached_home_round_trip_and_scoped_ack(tmp_path: Path) -> None:
     air, _ = make_bridge(tmp_path / "air", node="air", now=now)
     (air.writes.node.agent_state_dir / str(OTHER_AGENT)).mkdir()
     air.writes.activate(OTHER_AGENT)
-    record_local(air.writes.node.host_db, "air", OTHER_AGENT)
+    record_hosted(air.writes.node.host_db, OTHER_AGENT)
     key = OperationKey("cross-peer")
 
     async def exchange(packet: AgentMessagePacket) -> AgentMessagePacket:
@@ -452,7 +452,7 @@ async def _assert_cloud_consumption(
     _assert_delivery_facts(bridge, inbox_id, consumed=True)
 
 
-async def test_record_free_oauth_question_replay_and_local_webhook(tmp_path: Path) -> None:
+async def test_cloud_oauth_question_replay_and_local_webhook(tmp_path: Path) -> None:
     webhooks: asyncio.Queue[bytes] = asyncio.Queue()
 
     def webhook(req: httpx.Request) -> httpx.Response:
@@ -464,7 +464,7 @@ async def test_record_free_oauth_question_replay_and_local_webhook(tmp_path: Pat
         tmp_path,
         node="mini",
         now=now,
-        record_free=True,
+        cloud=True,
         webhook_transport=httpx.MockTransport(webhook),
     )
     token = oauth_token(bridge, wakeable=True)
@@ -498,8 +498,8 @@ async def test_record_free_oauth_question_replay_and_local_webhook(tmp_path: Pat
         assert (
             len(TypeAdapter(list[dict[str, object]]).validate_python(questions["questions"])) == 2
         )
-        inbox_id = inbound(bridge.writes, "record-free")
-        assert inbox_id == inbound(bridge.writes, "record-free")
+        inbox_id = inbound(bridge.writes, "cloud")
+        assert inbox_id == inbound(bridge.writes, "cloud")
         stop = asyncio.Event()
         worker = asyncio.create_task(bridge.hub.run_webhook_worker(stop))
         try:
@@ -507,11 +507,11 @@ async def test_record_free_oauth_question_replay_and_local_webhook(tmp_path: Pat
         finally:
             stop.set()
             await worker
-        _assert_record_free_webhook(body, payload_schema, inbox_id)
+        _assert_cloud_webhook(body, payload_schema, inbox_id)
         assert webhooks.empty()
         await _assert_cloud_consumption(bridge, mcp, inbox_id)
     with pytest.raises(ClientOwnedError):
-        _ = await bridge.delivery.request_cancel(AGENT, turn_id="record-free-turn")
+        _ = await bridge.delivery.request_cancel(AGENT, turn_id="cloud-turn")
 
 
 async def test_bridge_question_answer_hints_once(tmp_path: Path) -> None:
@@ -533,7 +533,6 @@ async def test_bridge_question_answer_hints_once(tmp_path: Path) -> None:
             answer,
             OperationKey("answer-once"),
             OriginPrincipal("user"),
-            lambda _state: None,
         )
         assert isinstance(result, ResolvedQuestions) and result.inserted is inserted
         if inserted:

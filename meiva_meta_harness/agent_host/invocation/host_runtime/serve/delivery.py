@@ -40,7 +40,6 @@ from meiva_meta_harness.agent_host.invocation.external.resident_policy import Re
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalWrites,
-    HostScopeCheck,
     PreviousTurn,
     SenderLookup,
 )
@@ -628,10 +627,8 @@ class DeliveryService:
                 state.interrupt_target = None
             state.wake.set()
 
-    async def request_cancel(
-        self, agent: UUID, *, turn_id: str, authorize: HostScopeCheck | None = None
-    ) -> bool:
-        await self._records.check_managed(agent, authorize)
+    async def request_cancel(self, agent: UUID, *, turn_id: str) -> bool:
+        await self._records.check_host_runner(agent)
         turn = self._lane(agent).turn_to_stop(turn_id)
         if turn is not None and turn.closing:
             stopped = await self._records.cancel_turn(agent, turn)
@@ -644,14 +641,14 @@ class DeliveryService:
         return stopped
 
     async def interrupt_with_reason(
-        self, request: InboundRequest, *, selected: str | None, authorize: HostScopeCheck
+        self, request: InboundRequest, *, selected: str | None
     ) -> tuple[bool, int | None]:
         agent = request.agent
         state = self._lane(agent)
 
         async def accept() -> tuple[str | None, int | None]:
             stopped, member = await self._records.accept_interrupt(
-                request, lambda: state.turn_to_stop(selected), authorize=authorize
+                request, lambda: state.turn_to_stop(selected)
             )
             if stopped is not None:
                 saved: asyncio.Future[bool] = asyncio.get_running_loop().create_future()

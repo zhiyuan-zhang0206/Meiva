@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from sqlite3 import Connection
 from typing import Protocol
 from uuid import UUID
@@ -45,6 +46,7 @@ from base.api_contracts.host.self_capability import (
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import write_label
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.agent_host.invocation.settlement.model_calls import book_model_calls
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError, OperationKey
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
@@ -96,7 +98,6 @@ class SelfAccess:
     inbox: SelfInbox | None
     questions: SelfQuestions | None
     steps: SelfSteps | None
-    record_free_check: QuestionClaim
     bridge_inbox: SelfInbox | None = None
     require_claimed: Callable[[UUID], None] | None = None
     publish_reply: Callable[[str, dict[str, object]], Awaitable[None]] | None = None
@@ -158,7 +159,8 @@ class SelfCapability:
         if not caller.local:
             if not await self.has_mcp_inbox(str(agent)):
                 raise ValueError("This caller's own tools are available through its own runtime.")
-            return self._access.record_free_check
+            require_cloud = partial(self._access.writes.require_runner, agent, Runner.CLOUD)
+            return lambda _conn: require_cloud()
         require = self._access.require_claimed
         if require is None:
             raise PermissionError("Claimed sessions are unavailable on this host")
@@ -180,9 +182,7 @@ class SelfCapability:
         claim = await self._authorization(caller, agent)
 
         def update() -> str | None:
-            with self._access.writes.local_turn_transaction(agent, write=True) as (conn, state):
-                if not state.writable:
-                    raise NotCurrentHostError("Labels require the current writable Home")
+            with self._access.writes.local_turn_transaction(agent, write=True) as (conn, _):
                 claim(conn)
                 return write_label(conn, query.label.strip())
 
@@ -246,9 +246,7 @@ class SelfCapability:
         key = query.operation_key or spawn_op_key(self._allocate_uuid, "mcp-display")
 
         def commit() -> dict[str, object]:
-            with self._access.writes.local_turn_transaction(agent, write=True) as (conn, state):
-                if not state.writable:
-                    raise NotCurrentHostError("Publications require the current writable Home")
+            with self._access.writes.local_turn_transaction(agent, write=True) as (conn, _):
                 claim(conn)
                 if (
                     query.inbox_id is not None

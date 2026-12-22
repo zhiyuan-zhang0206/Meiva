@@ -14,14 +14,13 @@ from base.host.boundary.untyped import object_of
 from meiva_meta_harness.storage.schemas.inbox_migration import drop_outbox
 from meiva_meta_harness.storage.schemas.shared import SCHEDULES_DDL
 
+# One row per Agent this host has; an Agent without a row is not on this host.
 _REGISTRY_DDL: Final[str] = """
 CREATE TABLE host_agent_registry (
     agent_uuid TEXT PRIMARY KEY,
-    kind TEXT NOT NULL CHECK (kind IN ('configured', 'managed', 'route')),
-    status TEXT NOT NULL CHECK (status IN ('active', 'inactive', 'remote')),
+    runner TEXT NOT NULL CHECK (runner IN ('host', 'bridge', 'cloud')),
     entry_json TEXT NOT NULL,
-    position INTEGER NOT NULL UNIQUE,
-    host_node TEXT
+    position INTEGER NOT NULL UNIQUE
 ) STRICT
 """
 # The registry table as the version 4 to 5 step creates it.
@@ -282,7 +281,6 @@ CREATE TABLE mcp_oauth_tokens (
 {";".join(_BINDINGS_DDL)};
 
 {_REGISTRY_DDL.strip()};
-{_REGISTRY_INDEX};
 
 CREATE TABLE host_registry_documents (
     name TEXT PRIMARY KEY,
@@ -361,7 +359,26 @@ def _one_binding_scope(conn: Connection) -> None:
     _ = conn.execute("DROP TABLE bridge_bindings_8")
 
 
-HOST_DB_VERSION: Final = 10
+def _hosted_agents_only(conn: Connection) -> None:
+    """A registry row now means this host has the Agent, and says who runs it: drop the routes
+    to other hosts, the columns and entry keys that repeated both facts, and fill `runner`."""
+    _ = conn.execute("ALTER TABLE host_agent_registry RENAME TO host_agent_registry_10")
+    _ = conn.execute(_REGISTRY_DDL)
+    # A revoked binding still means the Agent's turns never ran here.
+    _ = conn.execute(
+        "INSERT INTO host_agent_registry (agent_uuid, runner, entry_json, position) "
+        "SELECT agent_uuid, CASE "
+        "WHEN agent_uuid IN (SELECT agent_uuid FROM bridge_bindings) THEN 'bridge' "
+        "WHEN json_extract(entry_json, '$.record_free') THEN 'cloud' "
+        "ELSE 'host' END, "
+        "json_remove(entry_json, '$.host_node', '$.record_free'), position "
+        "FROM host_agent_registry_10 WHERE kind <> 'route'"
+    )
+    _ = conn.execute("DROP TABLE host_agent_registry_10")
+
+
+_FLEET_ALIASES_VERSION: Final = 10
+HOST_DB_VERSION: Final = 11
 
 HOST_DB: Final[SqliteSchema] = SqliteSchema(
     version=HOST_DB_VERSION,
@@ -372,6 +389,7 @@ HOST_DB: Final[SqliteSchema] = SqliteSchema(
         (6, 7, _one_inbox),
         (7, 8, _drop_registry_projections),
         (8, 9, _one_binding_scope),
-        (9, HOST_DB_VERSION, _fleet_aliases),
+        (_FLEET_ALIASES_VERSION - 1, _FLEET_ALIASES_VERSION, _fleet_aliases),
+        (_FLEET_ALIASES_VERSION, HOST_DB_VERSION, _hosted_agents_only),
     ),
 )

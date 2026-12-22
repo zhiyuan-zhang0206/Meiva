@@ -59,14 +59,9 @@ from meiva.support.host_sdk import (
 )
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_host,
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
-    HostScopeCheck,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
     ManagedBirthService,
@@ -94,6 +89,12 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.sdk.host_sdk import H
 from meiva_meta_harness.agent_host.invocation.host_runtime.sdk.host_sdk_socket import (
     host_sdk_socket_path,
     serve_host_sdk,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import (
+    drop_hosted,
+    record_hosted,
+    set_runner,
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
@@ -125,7 +126,7 @@ async def _unavailable_status(_cascade: str) -> AttachedRunStatus:
     return "unavailable"
 
 
-async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> AttachedRunStatus | None:
+async def _no_attached_status(_agent: UUID) -> AttachedRunStatus | None:
     return None
 
 
@@ -137,7 +138,7 @@ def _host(home: Path, *, pending: bool = True) -> HostLocalWrites:
     )
     writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, _Wake())
     writes.activate(AGENT)
-    record_local(writes.node.host_db, writes.node.local_node, AGENT)
+    record_hosted(writes.node.host_db, AGENT)
     if pending:
         _ = writes.accept(
             InboundRequest(
@@ -220,7 +221,7 @@ async def test_live_sdk_lease_refuses_writes_after_handoff_and_revokes(
         caller = await lifetime.enter_async_context(_tool_process(path))
         with sdk.tools(AGENT, configs).register(caller.pid):
             assert await _request(caller, b"identity") == str(AGENT)
-            record_host(writes.node.host_db, AGENT, "air", local_node=writes.node.local_node)
+            drop_hosted(writes.node.host_db, AGENT)
             assert (await _request(caller, b"send")).endswith("unavailable")
         assert (await _request(caller, b"identity")).endswith("unauthorized")
     with AGENT_DB.read(home / str(AGENT) / "agent.db", timeout_s=3) as conn:
@@ -237,6 +238,7 @@ def _sdk_test_bridge(
     send_schedule_message: Callable[[UUID, str, str], None] | None = None,
     delivery: AgentMessageDelivery | None = None,
     births: ManagedBirthService | None = None,
+    directory: RecordedDirectory | None = None,
 ) -> HostExternalMcpBridge:
     now = datetime(2026, 12, 13, tzinfo=UTC)
 
@@ -250,7 +252,7 @@ def _sdk_test_bridge(
         read_attached_status=_no_attached_status,
     )
     return capability_bridge(
-        peer_directory=RecordedDirectory(),
+        peer_directory=directory or RecordedDirectory(),
         state_dir=home / "state",
         local_node="mini",
         writes=writes,
@@ -413,7 +415,7 @@ async def _assert_mounted_directory(
     await _assert_point_collision(bridge, caller)
     directory, node = bridge.peer_directory, bridge.writes.node
     assert isinstance(directory, RecordedDirectory)
-    directory.on_read = partial(record_host, node.host_db, AGENT, "air", local_node=node.local_node)
+    directory.on_read = partial(drop_hosted, node.host_db, AGENT)
     # The host is checked when a request arrives, so the one already reading still answers.
     assert await _request(caller, b"list") == "[42]"
     assert (await _request(caller, b"list")).endswith("unavailable")
@@ -422,8 +424,7 @@ async def _assert_mounted_directory(
 
 
 def _pair_directory_identity(writes: HostLocalWrites) -> None:
-    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+    set_runner(writes.node.host_db, AGENT, Runner.BRIDGE)
 
 
 async def _assert_point_collision(
@@ -565,7 +566,7 @@ async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_
 ) -> None:
     home = tmp_path.resolve()
     writes = _host(home, pending=False)
-    # 43 is an agent another host runs; the node outbox delivers to it there.
+    # 43 is an agent another host runs; asking that host finds it.
     fleet = fixture_fleet(home / "state", (AGENT, 42), (OTHER_AGENT, 43))
     nominal = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
     slots = _Slots({})
@@ -578,6 +579,19 @@ async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_
         turns,
         fleet,
         send_schedule_message=lambda target, key, content: sent.append((target, key, content)),
+        directory=RecordedDirectory(
+            rows=(
+                RosterAgent(
+                    agent=OTHER_AGENT,
+                    alias=43,
+                    node="air",
+                    label=None,
+                    harness="codex",
+                    display_to_user=True,
+                    last_active_at=None,
+                ),
+            )
+        ),
     )
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
@@ -699,7 +713,7 @@ async def test_live_sdk_set_steps_persists_reports_the_change_and_enforces_hando
             assert len(snap.steps) == 1
             assert snap.steps[0].title == "Phase 1"
             assert snap.steps[0].status == "in_progress"
-            record_host(writes.node.host_db, AGENT, "air", local_node=writes.node.local_node)
+            drop_hosted(writes.node.host_db, AGENT)
             assert (await _request(caller, b"set_steps")).endswith("unavailable")
 
 

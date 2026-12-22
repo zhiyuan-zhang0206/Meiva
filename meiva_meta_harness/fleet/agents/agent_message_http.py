@@ -17,7 +17,6 @@ from meiva_meta_harness.agent_host.invocation.agent_message_wire import (
 from meiva_meta_harness.domain.birth.spawn_refusal import SpawnRefusedError
 from meiva_meta_harness.domain.inbox.host_write import (
     NotCurrentHostError,
-    NotHomeError,
     OperationKeyConflictError,
     PrincipalNotAuthorizedError,
 )
@@ -25,9 +24,7 @@ from meiva_meta_harness.domain.peer_contract.trust import PeerContractError
 from meiva_meta_harness.fleet.agents.agent_call_wire import SPAWN_ACTIONS
 from meiva_meta_harness.host.net.peer_exchange import (
     CATALOGUE_CHECK_TIMEOUT_S,
-    NOT_HOME_STATUS,
     PeerErrorReply,
-    PeerNotHomeReply,
     PeerReplyTooLargeError,
     PeerUnreachableError,
     open_peer_stream,
@@ -150,9 +147,6 @@ def agent_message_peer_route(
             return _error(422, str(exc))
         except ValueError:
             return _error(422, "agent message peer request refused")
-        except NotHomeError as exc:
-            body = PeerNotHomeReply.for_host(exc.host).model_dump_json().encode()
-            return NOT_HOME_STATUS, body, _JSON
         except (NotCurrentHostError, ConnectionError):
             return _error(503, "agent message host unavailable")
 

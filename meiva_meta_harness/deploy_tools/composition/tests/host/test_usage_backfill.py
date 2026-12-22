@@ -13,10 +13,8 @@ import pytest
 from base.host.boundary.untyped import object_sequence
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.pricing.archive import load_price_book
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.agent_host.invocation.provider.recorded_calls import RecordedCall
 from meiva_meta_harness.agent_host.invocation.provider.usage_record import price_recorded_call
 from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import (
@@ -77,7 +75,7 @@ def _host(home: Path) -> HostLocalWrites:
     for agent, session in _SESSIONS.items():
         (state / "agents" / str(agent)).mkdir(parents=True)
         writes.activate(agent)
-        record_local(node.host_db, node.local_node, agent)
+        record_hosted(node.host_db, agent)
         with writes.local_turn_transaction(agent, write=True) as (conn, _):
             # All that names a session as the Agent's own.
             _ = conn.execute(

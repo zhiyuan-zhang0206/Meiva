@@ -10,7 +10,6 @@ from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.identity import InvalidAgentIdentityError
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
-    NotCurrentHostError,
     OperationKey,
     OperationKeyConflictError,
     OriginPrincipal,
@@ -99,16 +98,6 @@ def test_lost_response_is_recoverable_after_writer_restart() -> None:
     replay = restarted.accept(sent)
     assert replay.receipt == receipt and not replay.inserted
     assert not restarted.inbox
-
-
-def test_inactive_source_redirects_even_for_a_stored_receipt() -> None:
-    writer = _writer()
-    _ = writer.accept(_request())
-    writer.status = None
-    with pytest.raises(NotCurrentHostError):
-        _ = writer.accept(_request())
-    with pytest.raises(NotCurrentHostError):
-        _ = writer.accept(_request(key="op-new"))
 
 
 def test_unauthorized_principal_is_rejected_before_receipt_lookup() -> None:

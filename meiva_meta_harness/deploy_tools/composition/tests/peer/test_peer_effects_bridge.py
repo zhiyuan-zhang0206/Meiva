@@ -14,9 +14,6 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.host.peer_capability import InterruptAgentResult, SpawnAgentQuery
 from base.clock.tests.fakes import system_clock
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_host,
-)
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.service import (
     ExternalCaller,
 )
@@ -28,6 +25,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.session
     FixtureSession,
     FixtureSessionDriver,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import drop_hosted
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     PeerNodeFixture,
     capability_bridge,
@@ -243,12 +241,7 @@ async def test_bridge_peer_effects_reach_a_remote_host_through_peer_calls(
         assert spawned.alias is None
         child = UUID(spawned.uuid)
         assert child in air.active
-        record_host(
-            mini.writes.node.host_db,
-            child,
-            "air",
-            local_node=mini.writes.node.local_node,
-        )
+        drop_hosted(mini.writes.node.host_db, child)
 
         interrupted = await mini_bridge.capabilities.interrupt_agent(
             spawned.uuid,

@@ -53,9 +53,9 @@ def test_attached_cursor_round_trips_and_rejects_malformed_values() -> None:
     assert encoded == f"attached:{'a' * 32}:{'b' * 32}:1000:800:5"
     assert AttachedCursor.decode(encoded) == cursor
 
-    record_free = AttachedCursor("record-free", "", 0, 0, 0)
-    assert record_free.encode() == "attached:record-free::0:0:0"
-    assert AttachedCursor.decode(record_free.encode()) == record_free
+    cloud = AttachedCursor("cloud", "", 0, 0, 0)
+    assert cloud.encode() == "attached:cloud::0:0:0"
+    assert AttachedCursor.decode(cloud.encode()) == cloud
 
     for bad in (
         "attached:",
@@ -81,7 +81,7 @@ class _CursorBox(BaseModel):
 
 def test_live_cursor_pydantic_alias_accepts_both_formats_and_rejects_unknown() -> None:
     managed = TimelineCursor(3).encode()
-    attached = AttachedCursor("record-free", "", 0, 0, 0).encode()
+    attached = AttachedCursor("cloud", "", 0, 0, 0).encode()
     assert _CursorBox(cursor=managed).cursor == managed
     assert _CursorBox(cursor=attached).cursor == attached
     with pytest.raises(ValueError):

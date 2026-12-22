@@ -172,9 +172,7 @@ class ExternalInputComposer:
     def _read_claimed(
         self, request: HarnessTurn, fact: HostInboundFact, file: AttachmentInfo
     ) -> bytes:
-        with self._writes.local_turn_transaction(request.agent, write=False) as (conn, state):
-            if not state.writable:
-                raise ValueError("The attachment claim changed before delivery")
+        with self._writes.local_turn_transaction(request.agent, write=False) as (conn, _):
             current = read_inbound_fact(conn, request.agent, fact.receipt.inbox_id)
             if current is None or current != fact:
                 raise ValueError("The inbox input changed before delivery")

@@ -63,10 +63,9 @@ itself. Retrying the operation recovers the committed receipt after a lost reply
   value is stored with the committed row; retrying the same operation keeps the original row.
 - **Host facts**: the writer reads `HostFacts` inside the write transaction and runs
   `require_inbound_authority` before any receipt lookup. The facts contain the agent this database
-  holds, its effective authority status and whether the principal is authorized for the agent.
-  The status is `ACTIVE` only when the host registry names this node as the agent's `host_node`
-  and marks the agent active; any other status raises `NotCurrentHostError` (re-route, no replay,
-  no write). A request for another agent raises `WrongTargetError`. An unauthorized principal
+  holds and whether the principal is authorized for the agent. The host has already refused an
+  agent that is not on it or not active (`NotCurrentHostError`, no write). A request for
+  another agent raises `WrongTargetError`. An unauthorized principal
   raises `PrincipalNotAuthorizedError`.
 - **Agent identity**: an RFC 9562 UUIDv7 validated by the incarnation identity contract.
 - **Wake order**: commit, then wake, then answer. A replay wakes again, so a crash between an

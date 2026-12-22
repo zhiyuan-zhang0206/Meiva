@@ -3,7 +3,6 @@ import threading
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from types import SimpleNamespace
 from typing import cast
 
 import psutil
@@ -19,8 +18,6 @@ from meiva_meta_harness.domain.to_user.host_workspace import HostFileMediaRead
 
 class _SlowCustody:
     """The custody check before the file is opened, held until the test lets it go."""
-
-    node = SimpleNamespace(local_node="here")
 
     def __init__(self) -> None:
         self.entered = threading.Event()

@@ -141,7 +141,7 @@ def host_delivery(
         text = (
             None
             if turn.reply_item_id is None
-            else await harness.projection.read_latest_reply(agent, authorize=lambda _: None)
+            else await harness.projection.read_latest_reply(agent)
         )
         return PreviousTurn(turn.result, text)
 

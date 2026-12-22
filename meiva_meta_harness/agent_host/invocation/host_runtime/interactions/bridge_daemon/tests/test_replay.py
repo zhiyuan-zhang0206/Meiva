@@ -18,13 +18,11 @@ from base.api_contracts.external_bridge.wire import (
 from base.api_contracts.harness.arp.events import TurnCompleted, TurnOrigin, TurnStarted, Usage
 from base.api_contracts.harness.values import TimelineItem
 from base.host.boundary.untyped import object_sequence
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
     apply_events,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
@@ -57,7 +55,7 @@ def _writes(root: Path) -> HostLocalWrites:
     (root / str(AGENT)).mkdir()
     writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, _NoWake())
     writes.activate(AGENT)
-    record_local(node.host_db, node.local_node, AGENT)
+    record_hosted(node.host_db, AGENT)
     return writes
 
 

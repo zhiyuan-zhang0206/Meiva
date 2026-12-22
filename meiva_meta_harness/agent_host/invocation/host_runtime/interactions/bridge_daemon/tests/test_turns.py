@@ -18,14 +18,12 @@ from base.api_contracts.harness.arp.events import TurnCompleted, TurnOrigin, Tur
 from base.api_contracts.harness.values import TimelineItem
 from base.host.boundary.untyped import object_sequence
 from meiva_meta_harness.agent_host.invocation.directory_activity import read_last_activity
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
     apply_events,
     read_bridge_background,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import read_open_turn
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 
@@ -45,7 +43,7 @@ class _Session:
         (root / str(AGENT)).mkdir()
         self.writes = HostLocalWrites(node, lambda _origin, _agent: True, _NoWake())
         self.writes.activate(AGENT)
-        record_local(node.host_db, node.local_node, AGENT)
+        record_hosted(node.host_db, AGENT)
         self.binding = BridgeBinding.model_validate(
             {
                 "agent_uuid": AGENT,

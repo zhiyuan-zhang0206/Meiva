@@ -89,12 +89,12 @@ def record_homes(user_home: Path) -> Mapping[RecordHarness, RecordHome]:
 
 
 def hosted_agents(conn: Connection) -> dict[UUID, str | None]:
-    """The Agents this Host runs, each with its model: an Antigravity row can lack one."""
+    """The Agents on this Host, each with its model: an Antigravity row can lack one."""
     agents: dict[UUID, str | None] = {}
     for row in object_sequence(
         conn.execute(
             "SELECT agent_uuid, json_extract(entry_json, '$.model') FROM host_agent_registry "
-            "WHERE kind <> 'route' ORDER BY agent_uuid"
+            "ORDER BY agent_uuid"
         ).fetchall()
     ):
         match row:

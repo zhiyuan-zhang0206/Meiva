@@ -19,8 +19,8 @@ Use the SQLite online backup API or stop the database owner before taking a file
 `-shm`. The `sqlite3` shell provides `.backup`. Copy the result to
 another cluster Mac over the Tailscale network
 ([reachability](reachability-and-credentials.md)). Before the host runs a restored agent
-database again, confirm its registry `host_node` names this host and no other peer
-hosts that agent.
+database again, confirm this host's registry has a row for the agent and no other peer's
+does.
 
 ## Restore procedure
 

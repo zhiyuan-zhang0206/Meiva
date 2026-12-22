@@ -29,9 +29,6 @@ from base.api_contracts.external_bridge.wire import (
 )
 from base.api_contracts.harness.values import AttachmentInfo, TimelineItem
 from base.lm.pricing.archive import load_price_book
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.service import (
     HostBridgeProtocol,
@@ -39,6 +36,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_d
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_attachments import (
     AttachedReceipt,
     UserAttachments,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import (
+    record_hosted,
+    set_runner,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
@@ -98,7 +100,7 @@ def _fixture(path: Path) -> tuple[httpx.AsyncClient, HostLocalWrites]:
     (path / str(AGENT)).mkdir()
     writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, _NoWake())
     writes.activate(AGENT)
-    record_local(node.host_db, node.local_node, AGENT)
+    record_hosted(node.host_db, AGENT)
     grant = _Grant(asyncio.get_running_loop())
     hub = EventHub(clock=lambda: datetime(2026, 12, 20, tzinfo=UTC))
     app = FastAPI()
@@ -185,11 +187,7 @@ async def _send_attachment_message(
     attachment_ids: tuple[UUID, ...],
 ) -> AttachedReceipt:
     attachments = UserAttachments(
-        writes=writes,
-        principal=OriginPrincipal("user"),
-        agent=AGENT,
-        workspace=workspace,
-        authorize=lambda _state: None,
+        writes=writes, principal=OriginPrincipal("user"), agent=AGENT, workspace=workspace
     )
     body = json.dumps(
         {
@@ -249,8 +247,7 @@ async def test_bridge_home_claims_workspace_less_attachments_and_streams_chunks(
             attachment_ids=(multi_chunk_id,),
         )
 
-    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+    set_runner(writes.node.host_db, AGENT, Runner.BRIDGE)
 
     sent_one = await _send_attachment_message(
         writes,

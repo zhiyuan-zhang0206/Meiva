@@ -32,14 +32,9 @@ from base.api_contracts.host.agent_roster import (
 from base.clock.tests.fakes import system_clock
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_hosts,
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
-    bridge_home,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
     ManagedBirthService,
@@ -76,6 +71,8 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.session
     FixtureSession,
     FixtureSessionDriver,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.browser_http.contracts.routes import (
     BROWSER_ROUTES,
     WEB_PROXY,
@@ -131,14 +128,7 @@ def _build_config(base: Path) -> tuple[Path, Path, HostConfig]:
     cfg = HostConfig(
         node="mini",
         cluster=CLUSTER,
-        agents=[
-            AgentConfig(
-                agent=AGENT,
-                host_node="mini",
-                workspace=parent_ws,
-                activate=True,
-            )
-        ],
+        agents=[AgentConfig(agent=AGENT, workspace=parent_ws, activate=True)],
         claude=Path("/usr/bin/false").resolve(),
         codex=Path("/usr/bin/false").resolve(),
         antigravity=Path("/usr/bin/false").resolve(),
@@ -184,11 +174,7 @@ def setup_bridge_app(
         lambda principal, agent: agent in active and host_admits(principal, user=user),
         _NoWake(),
     )
-    record_hosts(
-        writes.node.host_db,
-        "mini",
-        *((entry.agent, entry.host_node) for entry in state.config.agents),
-    )
+    record_hosted(writes.node.host_db, *(entry.agent for entry in state.config.agents))
     fleet = fleet_store(writes, (AGENT, 305))
     entries = {entry.agent: entry for entry in state.config.agents}
     provisioned = provision(writes, state.config, home=home, user_home=user_home)
@@ -199,7 +185,7 @@ def setup_bridge_app(
     async def register(entry: AgentConfig) -> None:
         _ = ensure_placement_directory(writes, entry.agent)
         writes.activate(entry.agent)
-        record_local(writes.node.host_db, writes.node.local_node, entry.agent)
+        record_hosted(writes.node.host_db, entry.agent)
         roster[entry.agent] = entry.harness
         active.add(entry.agent)
         if workspaces is not None:
@@ -958,5 +944,5 @@ async def _exercise_local_sessions(
     _ = await _local_ok(
         client, "display_to_user", {"caller": second["agent_uuid"], "content": "Still here"}
     )
-    with writes.local_turn_transaction(registered[0].agent, write=False) as (conn, _):
-        assert bridge_home(conn)
+    with writes.local_turn_transaction(registered[0].agent, write=False) as (_, hosted):
+        assert hosted.runner is Runner.BRIDGE

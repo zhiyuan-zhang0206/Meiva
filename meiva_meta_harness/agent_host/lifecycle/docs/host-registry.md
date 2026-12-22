@@ -5,7 +5,7 @@ peer endpoints, and deploy settings. The running host only reads it, and
 `host.db` has exactly one writer, the running host (see
 [where Agent Host data lives](../../../../docs/conventions/data/host-state-placement.md)).
 Its keys are the closed set `HOST_BOOTSTRAP_FIELDS`; any other key fails the load, including
-the Agent registry keys (`agents`, `routes`). There is no
+the Agent registry key `agents`. There is no
 full-host.json shape. `port` defaults to 18281, so `host.json` names it only when it differs.
 All Class-1 operator, browser, CLI, peer, and shared-service bearer auth uses `<host_home>/meiva.token`.
 
@@ -13,7 +13,7 @@ The Agent registry lives in `state/host.db`, and that database is its single sou
 
 | Table | Holds |
 |---|---|
-| `host_agent_registry` | One row per Agent this host knows: `configured` local Agents, `managed` children born through the SDK, and remote `route` entries. `entry_json` is the validated entry, with the Agent's `parent` (the UUID of the caller that created it), its birth `label` and `display_to_user`; `kind` and `status` are columns beside it. `position` keeps the roster order. `host_node` names the node that hosts the Agent: hosts route and write by it ([peer contract](../../../domain/peer_contract/docs/peer-contract.md#the-agents-host-host_node)). |
+| `host_agent_registry` | One row per Agent on this host, and no row for any other. `runner` says who runs its turns: `host` (this host runs the harness), `bridge` (the user's own Claude Code, Codex or Antigravity session, attached through the Bridge) or `cloud` (a cloud client, attached through the remote MCP endpoint). `entry_json` is the rest of the validated entry, with the Agent's `parent` (the UUID of the caller that created it), its birth `label` and `display_to_user`; `position` keeps the roster order. A directory under `state/agents/` with no row is unused: the host does not open, migrate or remove it. |
 | `host_registry_documents` | The internal `registry_import` marker. Its presence says the registry is seeded; it records the digest of the `host.json` (or the once imported roster) it was seeded from. |
 | `fleet_aliases` | This host's table of [fleet aliases](#fleet-aliases): `(agent_uuid, alias)`, unique in both directions, plus `claim` and `claimed_at` while an entry is only reserved. The registry does not copy them. |
 
@@ -33,9 +33,6 @@ rows and seeding), and [`seed.py`](../../invocation/host_runtime/registry/seed.p
 `read_config(host.json, home=...)` reads the strict, closed `host.json` node bootstrap through
 `NodeConfig` and composes it with the seeded registry rows into `HostConfig`. A home whose
 `host.db` has no seeded registry fails the load; there is no fallback to a full `host.json`.
-The managed children are read by `prepare_managed_birth` from the `managed` rows and checked
-against the configured local profiles and workspace roots.
-
 `read_bootstrap_config(host.json, home=...)` reads only the node bootstrap, as deployment
 tooling does.
 
@@ -81,7 +78,7 @@ start does not import a roster from a file. With the host stopped:
   ```
 
   It validates the bootstrap, creates the registry tables and marker, and writes only
-  `state/host.db`. Pass `--seed <file>` with a JSON object of initial `agents` and `routes`
+  `state/host.db`. Pass `--seed <file>` with a JSON object of initial `agents`
   to seed a fresh node with its first roster. A second seed fails fast
   because the registry already exists.
 - To enroll the first Agent after seeding, run the offline birth command

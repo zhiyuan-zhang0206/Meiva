@@ -25,9 +25,6 @@ from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts impo
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.external.host_projection import ExternalRecordSource
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
@@ -37,9 +34,8 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.routes import LocalRo
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_driver import HostDrivers
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import external_driver
-from meiva_meta_harness.agent_host.invocation.projected_turn import (
-    ProjectedTurnStatus,
-)
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
+from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
@@ -71,7 +67,7 @@ def _host(path: Path, wakes: HostWake) -> HostLocalWrites:
     )
     writes = HostLocalWrites(node, lambda _, target: target == AGENT, wakes)
     writes.activate(AGENT)
-    record_local(writes.node.host_db, writes.node.local_node, AGENT)
+    record_hosted(writes.node.host_db, AGENT)
     return writes
 
 
@@ -334,10 +330,7 @@ async def test_steer_while_idle_starts_the_turn(tmp_path: Path) -> None:
             host.writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:
             assert read_projected_turn_inputs(conn, turn.turn_key) == (only,)
-        assert (
-            await host.reader.read_latest_reply(AGENT, authorize=lambda _: None)
-            == "reply 1: Idle steer"
-        )
+        assert await host.reader.read_latest_reply(AGENT) == "reply 1: Idle steer"
 
 
 async def test_queue_then_steer_batches_both_into_the_running_turn(tmp_path: Path) -> None:
@@ -359,7 +352,7 @@ async def test_queue_then_steer_batches_both_into_the_running_turn(tmp_path: Pat
         assert sorted(batches.values()) == [(root_id,), (queued, steered)]
         record = host.record_text()
         assert record.index("Queued input") < record.index("Steered input")
-        reply = await host.reader.read_latest_reply(AGENT, authorize=lambda _: None)
+        reply = await host.reader.read_latest_reply(AGENT)
         assert reply is not None and "reply 1:" in reply
 
 
@@ -460,7 +453,9 @@ async def test_linked_workspace_reply_runs_through_local_routes(tmp_path: Path) 
             .encode()
         )
         status_code, response, _content_type = await routes.apply_user(
-            "workspace_files", AGENT, body, lambda _state: None
+            "workspace_files",
+            AGENT,
+            body,
         )
         assert status_code == 200
         payload = json.loads(response)

@@ -8,7 +8,6 @@ from typing import cast
 from uuid import UUID
 
 import httpx
-import pytest
 
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.file_routes import (
@@ -97,10 +96,9 @@ async def _read(endpoint: FileEndpoint) -> tuple[int, bytes]:
         return reply.status, b"".join([part async for part in reply.chunks])
 
 
-@pytest.mark.parametrize("code", ["file_placement_changed", "not_home"])
-async def test_a_host_that_no_longer_runs_the_agent_is_passed_over(code: str) -> None:
+async def test_a_host_that_no_longer_runs_the_agent_is_passed_over() -> None:
     # Both claim the Agent, and the one it left is always the first to say so.
-    async with _endpoint({"before": code, "now": "file"}) as (endpoint, asked):
+    async with _endpoint({"before": "file_placement_changed", "now": "file"}) as (endpoint, asked):
         assert await _read(endpoint) == (200, _FILE)
         assert asked == ["before", "now"]
 

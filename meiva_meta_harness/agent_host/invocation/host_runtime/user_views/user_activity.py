@@ -34,9 +34,6 @@ from meiva.support.host_sdk import ShellSessionRow
 from meiva_meta_harness.agent_host.invocation.directory_activity import read_last_activity
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
-    HostScopeCheck,
-    bridge_home,
-    record_free_home,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
@@ -48,8 +45,8 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view 
     read_user_choice,
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules.store import read_schedules
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Hosted, Runner
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
-from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
 
 _STATUS_ORDER = {"running": 0, "error": 1, "scheduled": 2, "stopped": 3}
 
@@ -109,7 +106,9 @@ class UserActivity:
     birth_labels: Callable[[UUID], str | None] | None = None
     birth_displays: Callable[[UUID], bool] | None = None
     context_usage: Callable[[UUID], ContextUsage | None] | None = None
-    read_attached_in_conn: Callable[[UUID, Connection], AttachedRunStatus | None] | None = None
+    read_attached_in_conn: Callable[[UUID, Connection, Runner], AttachedRunStatus | None] | None = (
+        None
+    )
     has_bridge_binding: Callable[[UUID], bool] | None = None
     running_turn_id: Callable[[UUID], str | None] = field(kw_only=True)
     has_workspace: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
@@ -123,7 +122,6 @@ class UserActivity:
         self,
         agent: UUID,
         capabilities: LiveOperations,
-        authorize: HostScopeCheck,
         *,
         include_schedules: bool,
         include_workers: bool = False,
@@ -132,7 +130,6 @@ class UserActivity:
             self._read,
             agent,
             capabilities,
-            authorize,
             include_schedules=include_schedules,
             include_shells=include_workers,
         )
@@ -292,11 +289,14 @@ class UserActivity:
         loaded: dict[UUID, tuple[_CachedWorker, AttachedRunStatus | None]] = {}
 
         def project(
-            agent: UUID, conn: Connection, state: AuthorityState
+            agent: UUID, conn: Connection, hosted: Hosted
         ) -> tuple[UUID, tuple[_CachedWorker, AttachedRunStatus | None]]:
-            if not state.writable:
+            if not hosted.active:
                 return agent, (None, None)
-            return agent, self._worker(agent, identities[agent], conn, shells=shells.get(agent, 0))
+            worker = self._worker(
+                agent, identities[agent], conn, hosted.runner, shells=shells.get(agent, 0)
+            )
+            return agent, worker
 
         try:
             for agent, entry in self.writes.read_roster_snapshots(agents, project):
@@ -357,13 +357,21 @@ class UserActivity:
         )
 
     def _worker(
-        self, agent: UUID, identity: WorkerIdentity, conn: Connection, *, shells: int
+        self,
+        agent: UUID,
+        identity: WorkerIdentity,
+        conn: Connection,
+        runner: Runner,
+        *,
+        shells: int,
     ) -> tuple[LiveSubagent, AttachedRunStatus | None]:
         alias = self.alias_for(agent)
         node = self.writes.node.local_node
         platform = None if alias is None else _read_agent_schedules(conn)
         attached = (
-            None if self.read_attached_in_conn is None else self.read_attached_in_conn(agent, conn)
+            None
+            if self.read_attached_in_conn is None
+            else self.read_attached_in_conn(agent, conn, runner)
         )
         reachable, working = self._foreground_state(agent, attached)
         schedules = len(platform or ())
@@ -396,7 +404,6 @@ class UserActivity:
         self,
         agent: UUID,
         capabilities: LiveOperations,
-        authorize: HostScopeCheck,
         *,
         include_schedules: bool,
         include_shells: bool = False,
@@ -405,13 +412,13 @@ class UserActivity:
         if harness is None:
             return None
 
-        def project(_agent: UUID, conn: Connection, state: AuthorityState) -> LiveUserAgent | None:
-            if not state.writable:
+        def project(_agent: UUID, conn: Connection, hosted: Hosted) -> LiveUserAgent | None:
+            if not hosted.active:
                 return None
-            authorize(state)
             return self._project_activity(
                 agent,
                 conn,
+                hosted.runner,
                 harness,
                 capabilities,
                 include_schedules=include_schedules,
@@ -444,6 +451,7 @@ class UserActivity:
         self,
         agent: UUID,
         conn: Connection,
+        runner: Runner,
         harness: Harness,
         capabilities: LiveOperations,
         *,
@@ -452,9 +460,11 @@ class UserActivity:
     ) -> LiveUserAgent:
         alias = self.alias_for(agent)
         node = self.writes.node.local_node
-        capabilities = self._effective_capabilities(agent, conn, capabilities)
+        capabilities = self._effective_capabilities(agent, runner, capabilities)
         attached = (
-            None if self.read_attached_in_conn is None else self.read_attached_in_conn(agent, conn)
+            None
+            if self.read_attached_in_conn is None
+            else self.read_attached_in_conn(agent, conn, runner)
         )
         reachable, working = self._foreground_state(agent, attached)
         platform_shells, shell_count = self._project_shells(agent, include_shells=include_shells)
@@ -485,13 +495,13 @@ class UserActivity:
         )
 
     def _effective_capabilities(
-        self, agent: UUID, conn: Connection, capabilities: LiveOperations
+        self, agent: UUID, runner: Runner, capabilities: LiveOperations
     ) -> LiveOperations:
-        if record_free_home(conn):
+        if runner is Runner.CLOUD:
             return capabilities.model_copy(
                 update={"stop": False, "attachments": None, "workspace_files": None}
             )
-        if not bridge_home(conn):
+        if runner is Runner.HOST:
             return capabilities
         workspace_files = (
             True

@@ -6,13 +6,14 @@ from uuid import UUID
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
-from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.record_free import (
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.client_inbox import (
     ClientInbox,
-    require_record_free,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import (
+    record_hosted,
+    set_runner,
 )
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -40,7 +41,7 @@ def _accept(writes: HostLocalWrites, key: str, delivery: InboxDelivery) -> int:
     ).receipt.inbox_id
 
 
-def _record_free_writes(root: Path) -> HostLocalWrites:
+def _cloud_writes(root: Path) -> HostLocalWrites:
     agents_dir = root / "agents"
     (agents_dir / str(AGENT)).mkdir(parents=True)
     writes = HostLocalWrites(
@@ -58,17 +59,16 @@ def _record_free_writes(root: Path) -> HostLocalWrites:
         _NoWake(),
     )
     writes.activate(AGENT)
-    record_local(writes.node.host_db, writes.node.local_node, AGENT)
-    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = conn.execute("INSERT INTO host_record_free_client VALUES (1)")
+    record_hosted(writes.node.host_db, AGENT)
+    set_runner(writes.node.host_db, AGENT, Runner.CLOUD)
     return writes
 
 
-def test_record_free_inbox_renders_delivery_immediately(tmp_path: Path) -> None:
-    writes = _record_free_writes(tmp_path.resolve())
+def test_cloud_inbox_renders_delivery_immediately(tmp_path: Path) -> None:
+    writes = _cloud_writes(tmp_path.resolve())
     queued = _accept(writes, "queued", InboxDelivery.QUEUE)
     steered = _accept(writes, "steered", InboxDelivery.STEER)
-    inbox = ClientInbox(writes, lambda _agent: (None, None), require_record_free)
+    inbox = ClientInbox(writes, lambda _agent: (None, None), Runner.CLOUD)
     messages = inbox.pull(AGENT, unread_only=True, after_id=0, limit=50)
     assert [(message["id"], message["delivery"]) for message in messages] == [
         (queued, "queue"),

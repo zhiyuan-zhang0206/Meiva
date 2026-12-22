@@ -13,9 +13,6 @@ import httpx
 from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
@@ -33,6 +30,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     UserActivity,
     WorkerIdentity,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
@@ -78,7 +76,7 @@ def _host(
     for agent in agents:
         (home / str(agent)).mkdir()
         writes.activate(agent)
-        record_local(writes.node.host_db, node, agent)
+        record_hosted(writes.node.host_db, agent)
     activity = UserActivity(
         writes,
         dict.fromkeys(agents, Harness.CLAUDE_CODE),
@@ -157,7 +155,7 @@ async def _roster(relay: UserRelay) -> tuple[dict[str, object], object]:
 
 
 async def _status(writes: HostLocalWrites, relay: UserRelay, agent: UUID) -> object:
-    async def not_attached(_agent: UUID, _authorize: object) -> None:
+    async def not_attached(_agent: UUID) -> None:
         return None
 
     calls = LocalAgentCalls(

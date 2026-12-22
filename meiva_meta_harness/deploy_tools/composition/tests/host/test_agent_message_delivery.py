@@ -27,17 +27,16 @@ from meiva_meta_harness.agent_host.invocation.agent_message_wire import (
     AgentMessagePacket,
     PeerInbound,
 )
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_host,
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import (
+    drop_hosted,
+    record_hosted,
+)
 from meiva_meta_harness.domain.inbox.host_write import (
     DeliveryReceipt,
     InboundRequest,
     MessageNotDeliveredError,
     NotCurrentHostError,
-    NotHomeError,
     OperationKey,
     OperationKeyConflictError,
     OriginPrincipal,
@@ -56,9 +55,7 @@ from meiva_meta_harness.fleet.agents.agent_message_http import (
     agent_message_peer_route,
 )
 from meiva_meta_harness.host.net.peer_exchange import (
-    NOT_HOME_STATUS,
     PeerHTTPStatusError,
-    PeerNotHomeReply,
 )
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
@@ -118,7 +115,7 @@ def _delivery(
 def _activate(delivery: AgentMessageDelivery, agent: UUID) -> None:
     _database(delivery, agent).parent.mkdir(exist_ok=True)
     delivery.writes.activate(agent)
-    record_local(delivery.writes.node.host_db, delivery.writes.node.local_node, agent)
+    record_hosted(delivery.writes.node.host_db, agent)
 
 
 def _pair(path: Path) -> tuple[AgentMessageDelivery, AgentMessageDelivery, _Directory]:
@@ -144,14 +141,9 @@ def _move(previous: AgentMessageDelivery, successor: AgentMessageDelivery) -> No
         closing(sqlite3.connect(dest)) as target,
     ):
         source.backup(target)
-    record_host(
-        previous.writes.node.host_db,
-        AGENT,
-        successor.writes.node.local_node,
-        local_node=previous.writes.node.local_node,
-    )
+    drop_hosted(previous.writes.node.host_db, AGENT)
     successor.writes.activate(AGENT)
-    record_local(successor.writes.node.host_db, successor.writes.node.local_node, AGENT)
+    record_hosted(successor.writes.node.host_db, AGENT)
 
 
 def _port(server: DaemonServer) -> int:
@@ -307,52 +299,24 @@ async def test_a_target_no_machine_hosts_is_told_apart_from_a_silent_machine(
 async def test_only_an_agent_hosted_here_can_send(tmp_path: Path) -> None:
     source, target, _ = _pair(tmp_path)
 
-    record_host(
-        source.writes.node.host_db, OTHER_AGENT, "air", local_node=source.writes.node.local_node
-    )
+    drop_hosted(source.writes.node.host_db, OTHER_AGENT)
     with pytest.raises(NotCurrentHostError):
         _ = await _send(source, "moved")
     assert _facts(target) == []
 
 
-async def test_a_moved_target_is_located_again_once(tmp_path: Path) -> None:
-    source, target, directory = _pair(tmp_path)
-    source = replace(
-        source,
-        writes=replace(
-            source.writes,
-            node=replace(source.writes.node, known_hosts=frozenset({"mini", "air", "laptop-air"})),
-        ),
-    )
-    successor = _delivery(tmp_path / "laptop-air", "laptop-air")
-    _move(target, successor)
-    addressed: list[str] = []
-
-    async with _serve(target) as old, _serve(successor) as new:
-        ports = {"air": _port(old), "laptop-air": _port(new)}
-        async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
-
-            async def exchange(packet: AgentMessagePacket) -> AgentMessagePacket:
-                addressed.append(packet.audience)
-                try:
-                    return await _over_http(client, ports[packet.audience])(packet)
-                finally:
-                    directory.homes[AGENT] = AgentHome("laptop-air")
-
-            receipt = await _send(replace(source, exchange=exchange), "moving target")
-            assert addressed == ["air", "laptop-air"]
-            assert [fact.receipt for fact in _facts(successor)] == [receipt]
-
-            directory.homes[AGENT] = AgentHome("air")
-            addressed.clear()
-
-            async def stale(packet: AgentMessagePacket) -> AgentMessagePacket:
-                addressed.append(packet.audience)
-                return await _over_http(client, ports[packet.audience])(packet)
-
-            with pytest.raises(MessageNotDeliveredError, match="is moving between machines"):
-                _ = await _send(replace(source, exchange=stale), "stale", key=OperationKey("k2"))
-    assert addressed == ["air", "air"]
+@pytest.mark.parametrize(
+    ("action", "kind"),
+    [(INBOX_ACCEPT, InboxKind.USER), (INBOX_ACCEPT_NODE, InboxKind.PEER)],
+)
+def test_another_host_cannot_send_a_kind_its_sender_does_not_produce(
+    tmp_path: Path, action: str, kind: InboxKind
+) -> None:
+    target = _delivery(tmp_path / "air", "air")
+    origin = OTHER_AGENT if action == INBOX_ACCEPT else AGENT
+    packet = AgentMessagePacket("mini", "air", origin, action, _inbound("forged", kind))
+    with pytest.raises(PeerContractError, match="cannot use"):
+        _ = target.receive(packet)
 
 
 def test_peer_inbound_rejects_an_unknown_delivery() -> None:
@@ -419,34 +383,19 @@ async def test_route_refuses_a_non_member_sender_and_a_packet_for_another_node(
         assert len(_facts(target)) == 1
 
 
-@pytest.mark.parametrize(
-    ("action", "kind"),
-    [(INBOX_ACCEPT, InboxKind.USER), (INBOX_ACCEPT_NODE, InboxKind.PEER)],
-)
-def test_another_host_cannot_send_a_kind_its_sender_does_not_produce(
-    tmp_path: Path, action: str, kind: InboxKind
-) -> None:
-    target = _delivery(tmp_path / "air", "air")
-    origin = OTHER_AGENT if action == INBOX_ACCEPT else AGENT
-    packet = AgentMessagePacket("mini", "air", origin, action, _inbound("forged", kind))
-    with pytest.raises(PeerContractError, match="cannot use"):
-        _ = target.receive(packet)
-
-
 @pytest.mark.parametrize("action", [INBOX_ACCEPT, INBOX_ACCEPT_NODE])
-async def test_moved_agent_accept_returns_not_home(tmp_path: Path, action: str) -> None:
+async def test_an_agent_that_is_not_here_refuses_the_message(tmp_path: Path, action: str) -> None:
     target = _delivery(tmp_path / "air", "air")
-    record_host(target.writes.node.host_db, AGENT, "laptop-air", local_node="air")
+    drop_hosted(target.writes.node.host_db, AGENT)
     origin = OTHER_AGENT if action == INBOX_ACCEPT else AGENT
     kind = InboxKind.PEER if action == INBOX_ACCEPT else InboxKind.SCHEDULE
-    packet = AgentMessagePacket("mini", "air", origin, action, _inbound("moved", kind))
+    packet = AgentMessagePacket("mini", "air", origin, action, _inbound("absent", kind))
     async with _serve(target) as listener, httpx.AsyncClient(timeout=2, trust_env=False) as client:
         url = httpx.URL(f"http://127.0.0.1:{_port(listener)}")
         exchange = AgentMessagePeerExchange(client, lambda _node: url)
         with pytest.raises(PeerHTTPStatusError) as refused:
             _ = await exchange(packet)
-        assert refused.value.status == NOT_HOME_STATUS
-        assert PeerNotHomeReply.model_validate_json(refused.value.body).host == "laptop-air"
+        assert refused.value.status == 503
 
 
 def _inbound(key: str, kind: InboxKind = InboxKind.PEER) -> bytes:
@@ -454,26 +403,26 @@ def _inbound(key: str, kind: InboxKind = InboxKind.PEER) -> bytes:
     return json.dumps({**fields, "payload_json": None}).encode()
 
 
-def test_an_agent_without_authority_tables_is_hosted_by_its_registry_row(
+def test_an_agent_is_on_this_host_by_its_registry_row(
     tmp_path: Path,
 ) -> None:
     target = _delivery(tmp_path / "air", "air")
     database = _database(target, AGENT)
     database.parent.mkdir()
     database.touch(mode=0o600)
+    host_db = target.writes.node.host_db
+    record_hosted(host_db, AGENT)  # registered, its database still being created
     assert target.local_home(AGENT) is None
     target.writes.activate(AGENT)
-    host_db = target.writes.node.host_db
-    record_host(host_db, AGENT, "mini", local_node="air")
+    drop_hosted(host_db, AGENT)
     assert target.local_home(AGENT) is None
     with (
-        pytest.raises(NotHomeError) as refused,
+        pytest.raises(NotCurrentHostError, match="is not on this host"),
         target.writes.local_turn_transaction(AGENT, write=False),
     ):
         pass
-    assert refused.value.host == "mini"
 
-    record_local(target.writes.node.host_db, "air", AGENT)
+    record_hosted(target.writes.node.host_db, AGENT)
     assert target.local_home(AGENT) == AgentHome("air")
     reply = target.receive(
         AgentMessagePacket("mini", "air", OTHER_AGENT, INBOX_ACCEPT, _inbound("chainless"))

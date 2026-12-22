@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from sqlite3 import Connection
 from types import MappingProxyType
-from typing import Literal
 from uuid import UUID
 
 from base.db.sqlite.schema import discard_uninstalled
@@ -14,12 +13,8 @@ from base.host.atomic_io import fsync_parent
 from base.lm.harness.session.failure import HarnessStillRunningError
 from meiva_meta_harness.agent_host.invocation.external.harness_process import HarnessProcessRecord
 from meiva_meta_harness.agent_host.invocation.harness_process_store import read_harness_process
-from meiva_meta_harness.agent_host.invocation.host_local import (
-    HostLocalWrites,
-    bridge_home,
-    record_free_home,
-)
-from meiva_meta_harness.domain.peer_contract.trust import PeerContractError
+from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 from .config import AgentConfig, HostConfig, reject_protected_state, require_external_directory
@@ -34,9 +29,16 @@ _STOPS_AT_ONCE = 16
 @dataclass(frozen=True, slots=True)
 class ProvisionedHost:
     local_agents: frozenset[UUID]
-    attached_agents: frozenset[UUID] = frozenset()
-    record_free_agents: frozenset[UUID] = frozenset()
+    bridge_agents: frozenset[UUID] = frozenset()
+    cloud_agents: frozenset[UUID] = frozenset()
     workspaces: Mapping[UUID, Path] = field(default_factory=dict[UUID, Path])
+
+
+@dataclass(frozen=True, slots=True)
+class _Opened:
+    """An Agent that starts, with the workspace the Host opened for a Bridge session."""
+
+    workspace: Path | None
 
 
 def provision(
@@ -48,18 +50,13 @@ def provision(
     prepare_agent: Callable[[AgentConfig], None] | None = None,
     switched: frozenset[UUID] = frozenset(),
 ) -> ProvisionedHost:
-    for route in config.routes:
-        if route.host_node == config.node:
-            raise PeerContractError("a route must name another node")
     active: set[UUID] = set()
-    attached: set[UUID] = set()
-    record_free: set[UUID] = set()
     workspaces: dict[UUID, Path] = {}
     for entry in _free_agents(writes, config):
         other_workspaces = tuple(
             other.workspace
             for other in config.agents
-            if other.agent != entry.agent and not other.record_free
+            if other.agent != entry.agent and other.runner is not Runner.CLOUD
         )
         placed = _open_local_placement(
             writes,
@@ -73,18 +70,21 @@ def provision(
         )
         if placed is None:
             continue
-        ownership, workspace = placed
         active.add(entry.agent)
-        if ownership == "attached":
-            attached.add(entry.agent)
-        if ownership == "record_free":
-            record_free.add(entry.agent)
-        if workspace is not None:
-            workspaces[entry.agent] = workspace
+        if placed.workspace is not None:
+            workspaces[entry.agent] = placed.workspace
+    run_by = {
+        runner: frozenset(
+            entry.agent
+            for entry in config.agents
+            if entry.agent in active and entry.runner is runner
+        )
+        for runner in Runner
+    }
     return ProvisionedHost(
         frozenset(active),
-        frozenset(attached),
-        frozenset(record_free),
+        run_by[Runner.BRIDGE],
+        run_by[Runner.CLOUD],
         MappingProxyType(workspaces),
     )
 
@@ -132,18 +132,13 @@ def ensure_placement_directory(writes: HostLocalWrites, agent: UUID) -> Path:
     return directory
 
 
-def ensure_existing_agent_dbs(writes: HostLocalWrites) -> None:
-    """Run declared AGENT_DB migrations on every existing local agent.db before reads.
+def ensure_existing_agent_dbs(writes: HostLocalWrites, agents: Iterable[UUID]) -> None:
+    """Run declared AGENT_DB migrations on each registered Agent's agent.db before reads.
 
     One that a killed Host never finished holds nothing and is deleted, so that everything after
     this sees either no database or a complete one."""
-    state_dir = writes.node.agent_state_dir
-    if not state_dir.is_dir():
-        return
-    for entry in sorted(state_dir.iterdir()):
-        if not entry.is_dir():
-            continue
-        _ensure_existing_agent_db_path(writes, entry / "agent.db")
+    for agent in agents:
+        _ensure_existing_agent_db_path(writes, _agent_db_path(writes, agent))
 
 
 def _agent_db_path(writes: HostLocalWrites, agent: UUID) -> Path:
@@ -175,13 +170,11 @@ def _open_local_placement(
     other_workspaces: tuple[Path, ...],
     prepare_agent: Callable[[AgentConfig], None] | None,
     switched: bool,
-) -> tuple[Literal["managed", "attached", "record_free"], Path | None] | None:
-    ownership: Literal["attached", "record_free"] | None = None
+) -> _Opened | None:
     with _agent_snapshot(writes, entry.agent) as conn:
         already_active = conn is not None
-        try:
-            ownership = _selected_client(conn, entry)
-            if ownership is None:
+        if entry.runner is Runner.HOST:
+            try:
                 verify_startup_session(
                     conn,
                     entry,
@@ -190,16 +183,15 @@ def _open_local_placement(
                     user_home=user_home,
                     switched=switched,
                 )
-        except ResumeEvidenceError as exc:
-            _log.error(
-                "Agent %s stays inactive because its runtime resume was refused: %s",
-                entry.agent,
-                exc,
-            )
-            return None
-    if ownership == "record_free":
-        return "record_free", None
-    if ownership == "attached":
+            except ResumeEvidenceError as exc:
+                _log.error(
+                    "Agent %s stays inactive because its runtime resume was refused: %s",
+                    entry.agent,
+                    exc,
+                )
+                return None
+    workspace: Path | None = None
+    if entry.runner is Runner.BRIDGE:
         try:
             workspace = ensure_bridge_workspace(
                 entry.workspace,
@@ -213,8 +205,7 @@ def _open_local_placement(
                 exc,
             )
             return None
-        return "attached", workspace
-    if prepare_agent is not None:
+    elif entry.runner is Runner.HOST and prepare_agent is not None:
         try:
             prepare_agent(entry)
         except (OSError, RuntimeError, ValueError) as exc:
@@ -224,14 +215,12 @@ def _open_local_placement(
             return None
     if not already_active:
         writes.activate(entry.agent)
-    return "managed", None
+    return _Opened(workspace)
 
 
 def _free_agents(writes: HostLocalWrites, config: HostConfig) -> tuple[AgentConfig, ...]:
     """The Agents to activate, once no harness process of an earlier Host works for them."""
     for entry in config.agents:
-        if entry.host_node != config.node:
-            raise PeerContractError("a configured agent must be hosted on this node")
         _ = ensure_placement_directory(writes, entry.agent)
         if entry.activate:
             _ensure_existing_agent_db_path(writes, _agent_db_path(writes, entry.agent))
@@ -273,21 +262,6 @@ def _reap_harness_process(writes: HostLocalWrites, agent: UUID) -> None:
         process = read_harness_process(conn)
     if process is not None:
         HarnessProcessRecord(writes).reap(agent)
-
-
-def _selected_client(
-    conn: Connection | None,
-    entry: AgentConfig,
-) -> Literal["attached", "record_free"] | None:
-    if entry.record_free:
-        if conn is None or not record_free_home(conn):
-            raise ResumeEvidenceError("The record-free client requires a staged ordinary home")
-        return "record_free"
-    if conn is not None and record_free_home(conn):
-        raise ResumeEvidenceError("The record-free home requires a record-free Agent")
-    if conn is not None and bridge_home(conn):
-        return "attached"
-    return None
 
 
 @contextmanager

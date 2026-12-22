@@ -13,9 +13,6 @@ from uuid import UUID
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.external_bridge.wire import BridgeBinding, BridgeStatus
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
@@ -39,6 +36,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.sdk.host_sdk_socket i
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import (
     fleet_store,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import (
+    record_hosted,
+    set_runner,
+)
 from meiva_meta_harness.browser_http.external_mcp import EventHub
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 
@@ -56,7 +58,7 @@ def _host(home: Path) -> HostLocalWrites:
     )
     writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, _Wake())
     writes.activate(AGENT)
-    record_local(writes.node.host_db, writes.node.local_node, AGENT)
+    record_hosted(writes.node.host_db, AGENT)
     return writes
 
 
@@ -99,8 +101,7 @@ async def test_sdk_status_reads_current_bridge_projection(tmp_path: Path) -> Non
         provider="antigravity",
         native_session_id="fixture-cascade",
     )
-    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+    set_runner(writes.node.host_db, AGENT, Runner.BRIDGE)
     now = datetime(2026, 12, 13, tzinfo=UTC)
     db = ensure_host_db(home / "state")
     fleet = fleet_store(writes, (AGENT, 42))

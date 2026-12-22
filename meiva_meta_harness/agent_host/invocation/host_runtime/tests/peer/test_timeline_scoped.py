@@ -97,26 +97,22 @@ async def test_single_table_page_and_quote_admission(tmp_path: Path) -> None:
         OriginPrincipal("user"),
         AGENT,
         HostChatQuote(source_item_id="inbox:1", text="hello", role="user"),
-        lambda _s: None,
     )
     assert await valid_host_quote(
         writes,
         OriginPrincipal("user"),
         AGENT,
         HostChatQuote(source_item_id="pub:r1", text="world", role="assistant"),
-        lambda _s: None,
     )
     assert not await valid_host_quote(
         writes,
         OriginPrincipal("user"),
         AGENT,
         HostChatQuote(source_item_id="inbox:1", text="hello", role="assistant"),
-        lambda _s: None,
     )
     assert not await valid_host_quote(
         writes,
         OriginPrincipal("user"),
         AGENT,
         HostChatQuote(source_item_id="missing:1", text="x", role="user"),
-        lambda _s: None,
     )

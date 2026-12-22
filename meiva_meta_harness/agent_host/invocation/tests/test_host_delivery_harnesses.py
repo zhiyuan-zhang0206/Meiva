@@ -110,7 +110,7 @@ async def test_antigravity_delivery_batches_pending_rows(tmp_path: Path) -> None
                 second,
             )
             assert list(read_delivery_batches(conn).values()) == [(first, second)]
-        reply = await driver.harness.projection.read_latest_reply(AGENT, authorize=lambda _: None)
+        reply = await driver.harness.projection.read_latest_reply(AGENT)
         assert reply is not None
         assert reply.index("first agy input") < reply.index("second agy input")
         assert len((root / "launches").read_text(encoding="utf-8").splitlines()) == 1

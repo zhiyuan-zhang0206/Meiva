@@ -65,14 +65,7 @@ class HostBridgeProtocol:
         try:
             # Revoke takes the same Host commit gate. The binding check stays
             # inside that gate until the inbox or event transaction has committed.
-            with self.writes.local_turn_transaction(binding.agent_uuid, write=write) as (
-                conn,
-                state,
-            ):
-                if not state.writable:
-                    raise BridgeRequestError(
-                        403, "binding_forbidden", "Bridge requires its writable Host"
-                    )
+            with self.writes.local_turn_transaction(binding.agent_uuid, write=write) as (conn, _):
                 self.authorize(binding)
                 yield conn
         except NotCurrentHostError as error:

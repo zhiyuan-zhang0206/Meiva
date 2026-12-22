@@ -1,6 +1,7 @@
 """A claimed native session is one Agent that every later boot opens as attached."""
 
 import asyncio
+import json
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from functools import partial
@@ -46,9 +47,12 @@ _SESSION = BridgeClaim(
 
 
 def _boot(request: BirthRequest, workspaces: Path) -> ManagedBirthState:
+    # A restart reads the claimed Agent with the config, so its executable is in host.json.
+    node = json.loads(request.config.read_text())
+    node["codex"] = str(Path("/usr/bin/false").resolve())
+    _ = request.config.write_text(json.dumps(node))
     config = read_config(request.config, home=request.home).model_copy(
         update={
-            "codex": Path("/usr/bin/false").resolve(),
             "workspace_root": workspaces,
             "enable_sdk": True,
         }
@@ -123,4 +127,4 @@ async def test_a_claimed_session_gets_one_agent_that_reopens_attached(tmp_path: 
         user_home=request.home,
     )
     assert _CLAIMED in provisioned.local_agents
-    assert provisioned.attached_agents == {_CLAIMED}
+    assert provisioned.bridge_agents == {_CLAIMED}

@@ -20,19 +20,16 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     HostConfig,
     NodeConfig,
-    RouteConfig,
     read_config,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.provision import provision
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
-    route_row,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.seed import seed_registry
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import (
     RegistryConflictError,
     read_stored_registry,
-    upsert_rows,
 )
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     alone_alias_at_birth,
@@ -57,10 +54,10 @@ def _write_bootstrap(path: Path, config: HostConfig) -> None:
 def test_a_thousand_agent_home_keeps_the_roster_out_of_host_json(
     tmp_path: Path,
 ) -> None:
-    request, legacy = seeded_home(tmp_path, agents=1000, routes=2000)
+    request, legacy = seeded_home(tmp_path, agents=1000)
     assert request.config.stat().st_size < 2048
     assert (
-        not {"agents", "routes", "agent_numbering"}
+        not {"agents", "agent_numbering"}
         & _OBJECT.validate_json(request.config.read_bytes()).keys()
     )
     assert read_config(request.config, home=request.home) == legacy
@@ -84,7 +81,7 @@ def test_seed_registry_prepares_a_fresh_node(tmp_path: Path) -> None:
     stored = read_stored_registry(home / "state" / "host.db")
     assert stored is not None and stored.source_sha256 == sha256(raw).hexdigest()
     node = read_config(config, home=home)
-    assert node.agents == [] and node.routes == []
+    assert node.agents == []
     assert config.read_bytes() == raw
     with pytest.raises(RegistryConflictError, match="already seeded"):
         _ = seed_registry(home, config, darwin=False)
@@ -114,12 +111,10 @@ def test_seed_registry_accepts_a_fresh_node_seed_document(tmp_path: Path) -> Non
                 "agents": [
                     {
                         "agent": str(_OFFLINE),
-                        "host_node": "mini",
                         "workspace": str(workspace),
                         "activate": True,
                     }
                 ],
-                "routes": [],
             }
         ),
         encoding="utf-8",
@@ -176,11 +171,11 @@ def test_fresh_node_birth_seeds_the_registry_and_writes_only_host_db(tmp_path: P
     assert read_stored_registry(home / "state" / "host.db") is not None
     node = read_config(config, home=home)
     assert [entry.agent for entry in node.agents] == [_OFFLINE]
-    assert receipt.route.agent == _OFFLINE
+    assert receipt.agent == _OFFLINE
 
 
 def test_offline_birth_writes_only_host_db(tmp_path: Path) -> None:
-    request, legacy = seeded_home(tmp_path, agents=2, routes=1)
+    request, legacy = seeded_home(tmp_path, agents=2)
     registry = fixture_registry(request.home)
     bootstrap = request.config.read_bytes()
     receipt = configure_birth(request, allocate_agent=lambda: _OFFLINE, registry=registry)
@@ -188,7 +183,7 @@ def test_offline_birth_writes_only_host_db(tmp_path: Path) -> None:
     assert not (request.home / "state" / "births").exists()
     config = read_config(request.config, home=request.home)
     assert config.agents[:-1] == legacy.agents
-    assert config.agents[-1].agent == receipt.route.agent == _OFFLINE
+    assert config.agents[-1].agent == receipt.agent == _OFFLINE
     active = provision(
         birth_writer(request, config),
         config,
@@ -216,7 +211,7 @@ def _managed_state(request: BirthRequest, tmp_path: Path) -> HostConfig:
 async def test_managed_birth_writes_only_host_db(
     tmp_path: Path,
 ) -> None:
-    request, _ = seeded_home(tmp_path, agents=1, routes=0)
+    request, _ = seeded_home(tmp_path, agents=1)
     base = _managed_state(request, tmp_path)
     registry = fixture_registry(request.home)
     config = read_config(request.config, home=request.home)
@@ -249,26 +244,14 @@ async def test_managed_birth_writes_only_host_db(
     assert born == (_CHILD, None)
     assert request.config.read_bytes() == bootstrap
     assert not (request.home / "state" / "births").exists()
-    assert registry.managed_children() == (child,)
+    assert registry.entry(_CHILD) == child
     assert (child.parent, child.label) == (parent, "child")
-
-    child.workspace.rmdir()
-    resumed = prepare_managed_birth(config, registry=registry, meiva_home=request.home)
-    assert resumed is not None
-    resumed_agents = provision(
-        writes,
-        resumed.config,
-        home=request.home,
-        user_home=request.home,
-    ).local_agents
-    assert resumed_agents == {parent}
-    assert registry.managed_children() == (child,)
 
 
 async def test_a_refused_birth_leaves_nothing_behind(
     tmp_path: Path,
 ) -> None:
-    request, _ = seeded_home(tmp_path, agents=1, routes=0)
+    request, _ = seeded_home(tmp_path, agents=1)
     base = _managed_state(request, tmp_path)
     registry = fixture_registry(request.home)
     config = read_config(request.config, home=request.home)
@@ -293,18 +276,14 @@ async def test_a_refused_birth_leaves_nothing_behind(
         register,
         asyncio.Event(),
     )
-    blocker = route_row(RouteConfig(agent=_CHILD, host_node="air"))
-    with registry.write() as conn:
-        _ = upsert_rows(conn, (blocker,))
+    blocker = AgentConfig(agent=_CHILD, workspace=config.agents[0].workspace, activate=False)
+    registry.register(blocker)
     parent = config.agents[0].agent
-    with pytest.raises(RegistryConflictError, match="registered as a remote route"):
+    with pytest.raises(RegistryConflictError, match="already configured differently"):
         _ = await birth.create_child(parent, SpawnAgent(model="child-model", label="child"))
     assert not (tmp_path / "child-workspaces" / str(_CHILD)).exists()
     assert not registered
-    with HOST_DB.read(registry.database, timeout_s=2) as conn:
-        assert conn.execute(
-            "SELECT kind FROM host_agent_registry WHERE agent_uuid = ?", (str(_CHILD),)
-        ).fetchone() == ("route",)
+    assert registry.entry(_CHILD) == blocker
     with registry.write() as conn:
         _ = conn.execute("DELETE FROM host_agent_registry WHERE agent_uuid = ?", (str(_CHILD),))
 
@@ -318,7 +297,6 @@ def test_host_registry_update_model_persists_entry_json(tmp_path: Path) -> None:
     agent = _CHILD
     entry = AgentConfig(
         agent=agent,
-        host_node="mini",
         workspace=tmp_path / "ws",
         activate=True,
         harness=Harness.ANTIGRAVITY,

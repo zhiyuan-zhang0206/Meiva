@@ -20,7 +20,6 @@ from base.api_contracts.conversation.live_chat import (
 from base.api_contracts.identity import parse_agent_uuid
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
-    HostScopeCheck,
     RosterCache,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import HostConfig
@@ -38,7 +37,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.scope impo
     ApplyUser,
     JSONAnswer,
     ReadAgentRows,
-    local_host_scope,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     UserActivity,
@@ -68,7 +66,6 @@ class ReadActivity(Protocol):
         self,
         agent: UUID,
         capabilities: LiveOperations,
-        authorize: HostScopeCheck,
         *,
         include_schedules: bool,
         include_workers: bool = False,
@@ -163,16 +160,13 @@ class HostLocalAPI:
     agent_rows: ReadAgentRows | None = None
     registry_parents: Mapping[UUID, UUID] = field(default_factory=dict[UUID, UUID])
     local_notifications: LocalNotificationSnapshot | None = None
-    placements: RosterCache[tuple[UUID, bool | None]] = field(
+    roster_choices: RosterCache[tuple[UUID, bool | None]] = field(
         default_factory=RosterCache[tuple[UUID, bool | None]], init=False
     )
 
     @property
     def node(self) -> str:
         return self.writes.node.local_node
-
-    def scope(self) -> HostScopeCheck:
-        return local_host_scope(self.node)
 
     def hosted_here(self, agent: UUID) -> bool:
         return agent in self.local_agents()
@@ -197,14 +191,10 @@ class HostLocalAPI:
         return roster_answer(focus, (local,), ())
 
     async def apply_here(self, action: UserAction, agent: UUID, raw: bytes) -> JSONAnswer:
-        local = self.node
-        placements = await asyncio.to_thread(
-            lambda: list(self.writes.read_roster_placements((agent,)))
-        )
-        if not any(p.host_node == local for p in placements):
+        if not await asyncio.to_thread(self.writes.hosts, agent):
             return _error_answer(409, "user placement has changed")
         try:
-            return await self.apply(action, agent, raw, self.scope())
+            return await self.apply(action, agent, raw)
         except NotCurrentHostError:
             return _error_answer(409, "user placement has changed")
 
@@ -218,7 +208,7 @@ class HostLocalAPI:
         not asked again.
         """
         row = await self.activity(
-            agent, live_operations(), self.scope(), include_schedules=True, include_workers=True
+            agent, live_operations(), include_schedules=True, include_workers=True
         )
         parents: dict[UUID, UUID] = {}
         descendants: list[WorkerObservation] = []
@@ -281,7 +271,6 @@ class HostLocalAPI:
                 return await self.activity(
                     route.agent,
                     live_operations(),
-                    self.scope(),
                     include_schedules=True,
                     include_workers=True,
                 )
@@ -307,7 +296,7 @@ class HostLocalAPI:
     # their parent's worker observations instead. A host carries thousands of finished hidden
     # workers; reading each one's activity row overran the roster deadline, so the local node
     # reported itself incomplete in its own answer. The user's choice is therefore read in the
-    # cached placement pass. The user's focus is listed even if hidden.
+    # cached roster pass. The user's focus is listed even if hidden.
     async def _local_routes(self, focus: RosterFocus | None) -> list[AgentRoute]:
         agents = tuple(self.local_agents())
 
@@ -315,7 +304,9 @@ class HostLocalAPI:
             return agent, read_user_choice(conn)
 
         choices = await asyncio.to_thread(
-            lambda: list(self.writes.read_roster_snapshots(agents, project, cache=self.placements))
+            lambda: list(
+                self.writes.read_roster_snapshots(agents, project, cache=self.roster_choices)
+            )
         )
 
         def listed(agent: UUID, *, choice: bool | None) -> bool:

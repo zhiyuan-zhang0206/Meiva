@@ -19,9 +19,6 @@ from meiva_meta_harness.agent_host.invocation.agent_message_delivery import (
     AgentHome,
     AgentMessageDelivery,
 )
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedule_engine import (
     HostScheduleDatabases,
@@ -33,6 +30,7 @@ from meiva_meta_harness.agent_host.invocation.host_schedules import (
     ScriptLaunch,
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules.plan import ScheduleTrigger
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
 from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
@@ -88,10 +86,10 @@ def _cluster(tmp_path: Path) -> tuple[AgentMessageDelivery, AgentMessageDelivery
     air = _host(tmp_path / "air", "air")
     (tmp_path / "mini" / str(OTHER_AGENT)).mkdir()
     mini.writes.activate(OTHER_AGENT)
-    record_local(mini.writes.node.host_db, mini.writes.node.local_node, OTHER_AGENT)
+    record_hosted(mini.writes.node.host_db, OTHER_AGENT)
     (tmp_path / "air" / str(AGENT)).mkdir()
     air.writes.activate(AGENT)
-    record_local(air.writes.node.host_db, air.writes.node.local_node, AGENT)
+    record_hosted(air.writes.node.host_db, AGENT)
     return mini, air
 
 

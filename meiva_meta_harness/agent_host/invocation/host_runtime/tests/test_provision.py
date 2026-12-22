@@ -12,9 +12,6 @@ import pytest
 from base.api_contracts.agent_contract import Harness
 from base.db.sqlite.schema import SchemaVersionError, SqliteSchema
 from base.lm.harness.session.failure import HarnessStillRunningError
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     HostConfig,
@@ -25,6 +22,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.provision import (
     ensure_existing_agent_dbs,
     provision,
     stop_old_harnesses,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import (
+    record_hosted,
+    set_runner,
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
@@ -74,7 +76,7 @@ def test_ensure_existing_agent_dbs_and_provision_fail_closed_on_undeclared_v3(
     before = database.read_bytes()
 
     with pytest.raises(SchemaVersionError, match=f"version 3, expected {AGENT_DB_VERSION}"):
-        ensure_existing_agent_dbs(writes)
+        ensure_existing_agent_dbs(writes, (AGENT,))
     assert database.read_bytes() == before
 
     config = HostConfig(
@@ -84,7 +86,6 @@ def test_ensure_existing_agent_dbs_and_provision_fail_closed_on_undeclared_v3(
         agents=[
             AgentConfig(
                 agent=AGENT,
-                host_node="mini",
                 workspace=home,
                 activate=True,
                 harness=Harness.MEIVA,
@@ -105,13 +106,13 @@ def test_an_agent_whose_database_was_never_finished_starts_with_a_new_one(tmp_pa
     writes = fixture_host(home)
     unfinished = home / str(OTHER_AGENT) / "agent.db"
     unfinished.parent.mkdir()
-    record_local(writes.node.host_db, writes.node.local_node, OTHER_AGENT)
-    ensure_existing_agent_dbs(writes)
+    record_hosted(writes.node.host_db, OTHER_AGENT)
+    ensure_existing_agent_dbs(writes, (OTHER_AGENT,))
     assert not unfinished.exists()
     unfinished.touch(mode=0o600)
     finished = (home / str(AGENT) / "agent.db").read_bytes()
 
-    ensure_existing_agent_dbs(writes)
+    ensure_existing_agent_dbs(writes, (OTHER_AGENT,))
 
     assert list(unfinished.parent.iterdir()) == []
     assert (home / str(AGENT) / "agent.db").read_bytes() == finished
@@ -122,7 +123,6 @@ def test_an_agent_whose_database_was_never_finished_starts_with_a_new_one(tmp_pa
         agents=[
             AgentConfig(
                 agent=OTHER_AGENT,
-                host_node="mini",
                 workspace=home / "workspaces" / str(OTHER_AGENT),
                 activate=True,
                 harness=Harness.ANTIGRAVITY,
@@ -131,24 +131,22 @@ def test_an_agent_whose_database_was_never_finished_starts_with_a_new_one(tmp_pa
         port=1,
     )
     assert OTHER_AGENT in provision(writes, config, home=home, user_home=home).local_agents
-    with writes.local_turn_transaction(OTHER_AGENT, write=False) as (_, authority):
-        assert authority.writable
+    with writes.local_turn_transaction(OTHER_AGENT, write=False) as (_, hosted):
+        assert hosted.active
 
 
-def test_bridge_home_provisions_private_workspace_and_record_free_stays_without(
+def test_a_bridge_agent_gets_a_private_workspace_and_a_cloud_agent_none(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
     writes = fixture_host(home)
     bridge_ws = home / "workspaces" / str(AGENT)
-    record_free_ws = home / "workspaces" / str(OTHER_AGENT)
-    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+    cloud_ws = home / "workspaces" / str(OTHER_AGENT)
+    set_runner(writes.node.host_db, AGENT, Runner.BRIDGE)
     (home / str(OTHER_AGENT)).mkdir()
     writes.activate(OTHER_AGENT)
-    record_local(writes.node.host_db, writes.node.local_node, OTHER_AGENT)
-    with writes.local_turn_transaction(OTHER_AGENT, write=True) as (conn, _):
-        _ = conn.execute("INSERT INTO host_record_free_client VALUES (1)")
+    record_hosted(writes.node.host_db, OTHER_AGENT)
+    set_runner(writes.node.host_db, OTHER_AGENT, Runner.CLOUD)
     config = HostConfig(
         node="mini",
         cluster=CLUSTER,
@@ -156,41 +154,41 @@ def test_bridge_home_provisions_private_workspace_and_record_free_stays_without(
         agents=[
             AgentConfig(
                 agent=AGENT,
-                host_node="mini",
                 workspace=bridge_ws,
                 activate=True,
+                runner=Runner.BRIDGE,
                 harness=Harness.ANTIGRAVITY,
             ),
             AgentConfig(
                 agent=OTHER_AGENT,
-                host_node="mini",
-                workspace=record_free_ws,
+                workspace=cloud_ws,
                 activate=True,
                 harness=Harness.ANTIGRAVITY,
-                record_free=True,
+                runner=Runner.CLOUD,
             ),
         ],
         port=1,
     )
     first = provision(writes, config, home=home, user_home=home)
     assert first.local_agents == frozenset({AGENT, OTHER_AGENT})
-    assert first.attached_agents == frozenset({AGENT})
-    assert first.record_free_agents == frozenset({OTHER_AGENT})
+    assert first.bridge_agents == frozenset({AGENT})
+    assert first.cloud_agents == frozenset({OTHER_AGENT})
     assert dict(first.workspaces) == {AGENT: bridge_ws.resolve()}
     assert bridge_ws.is_dir()
     assert stat.S_IMODE(bridge_ws.stat().st_mode) == 0o700
-    assert not record_free_ws.exists()
+    assert not cloud_ws.exists()
 
     second = provision(writes, config, home=home, user_home=home)
     assert second.workspaces == first.workspaces
 
 
 @pytest.mark.parametrize("kind", ("symlink", "protected", "overlap"))
-def test_bridge_home_rejects_unsafe_workspace_and_stays_inactive(tmp_path: Path, kind: str) -> None:
+def test_a_bridge_agent_rejects_an_unsafe_workspace_and_stays_inactive(
+    tmp_path: Path, kind: str
+) -> None:
     home = tmp_path.resolve()
     writes = fixture_host(home)
-    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+    set_runner(writes.node.host_db, AGENT, Runner.BRIDGE)
     target = home / "real-target"
     other_ws = home / "workspaces" / str(OTHER_AGENT)
     if kind == "symlink":
@@ -210,14 +208,13 @@ def test_bridge_home_rejects_unsafe_workspace_and_stays_inactive(tmp_path: Path,
         agents=[
             AgentConfig(
                 agent=AGENT,
-                host_node="mini",
                 workspace=ws,
                 activate=True,
+                runner=Runner.BRIDGE,
                 harness=Harness.ANTIGRAVITY,
             ),
             AgentConfig(
                 agent=OTHER_AGENT,
-                host_node="mini",
                 workspace=other_ws,
                 activate=False,
                 harness=Harness.ANTIGRAVITY,
@@ -227,7 +224,7 @@ def test_bridge_home_rejects_unsafe_workspace_and_stays_inactive(tmp_path: Path,
     )
     result = provision(writes, config, home=home, user_home=home)
     assert AGENT not in result.local_agents
-    assert AGENT not in result.attached_agents
+    assert AGENT not in result.bridge_agents
     assert AGENT not in result.workspaces
     if kind in ("protected", "overlap"):
         assert not ws.exists()

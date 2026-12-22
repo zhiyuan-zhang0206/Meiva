@@ -2,7 +2,6 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -15,18 +14,14 @@ from meiva_meta_harness.domain.inbox.host_write import (
     DeliveryReceipt,
     InboundRequest,
     MessageNotDeliveredError,
-    NotCurrentHostError,
-    NotHomeError,
     OperationKey,
     OperationKeyConflictError,
     OriginPrincipal,
     machine_schedule_principal,
     request_digest,
 )
-from meiva_meta_harness.domain.peer_contract.authority import AuthorityStatus
 from meiva_meta_harness.domain.peer_contract.trust import PeerContractError
 from meiva_meta_harness.host.net.peer_exchange import (
-    NOT_HOME_STATUS,
     PeerHTTPStatusError,
     PeerUnreachableError,
 )
@@ -46,8 +41,8 @@ from .host_local import HostLocalWrites
 # What another host may send for its node, and for one of its Agents.
 _NODE_KINDS = frozenset({InboxKind.SCHEDULE})
 _AGENT_KINDS = frozenset({InboxKind.PEER, InboxKind.SCHEDULE})
-# The statuses with which a receiving host says it took nothing: refused, not its Agent, or
-# unable to write.
+# The statuses with which a receiving host says it took nothing: refused, or unable to write
+# (which includes not having the Agent).
 _REFUSALS = frozenset({403, 422, 503})
 
 PeerMessageExchange = Callable[[AgentMessagePacket], Awaitable[AgentMessagePacket]]
@@ -141,27 +136,10 @@ class AgentMessageDelivery:
 
     def _require_sender(self, sender: UUID) -> None:
         with self.writes.node.commit_gate:
-            database = self._database(sender)
-            if not database.is_file():
-                raise NotCurrentHostError(f"no agent database for agent {sender}")
-            with AGENT_DB.read(database, timeout_s=self.writes.node.timeout_s) as conn:
-                if not self.writes.authority(conn, sender).writable:
-                    raise NotCurrentHostError(f"agent {sender} has no active local host")
+            _ = self.writes.require_active(sender)
 
-    # A target that just moved answers `not_home`: nothing was taken there, so the directory is
-    # asked once more.
     async def _send(self, outgoing: _Outgoing) -> DeliveryReceipt:
         target = outgoing.request.agent
-        with suppress(NotHomeError):
-            return await self._send_to(await self._target_home(target), outgoing)
-        try:
-            return await self._send_to(await self._target_home(target), outgoing)
-        except NotHomeError as error:
-            raise MessageNotDeliveredError(
-                f"Not delivered: agent {target} is moving between machines ({error})."
-            ) from error
-
-    async def _target_home(self, target: UUID) -> AgentHome:
         try:
             home = await self.home_of(target)
         except ConnectionError as error:
@@ -170,7 +148,7 @@ class AgentMessageDelivery:
             ) from error
         if home is None:
             raise MessageNotDeliveredError(f"Not delivered: no machine hosts agent {target}.")
-        return home
+        return await self._send_to(home, outgoing)
 
     async def _send_to(self, home: AgentHome, outgoing: _Outgoing) -> DeliveryReceipt:
         request, local = outgoing.request, self.writes.node.local_node
@@ -194,8 +172,6 @@ class AgentMessageDelivery:
         except PeerUnreachableError as error:
             raise MessageNotDeliveredError(f"{unreachable} ({error})") from error
         except PeerHTTPStatusError as error:
-            if error.status == NOT_HOME_STATUS:
-                raise NotHomeError(request.agent, None) from error
             if error.status == 409:
                 raise OperationKeyConflictError(
                     "operation key already identifies a different agent message"
@@ -232,17 +208,22 @@ class AgentMessageDelivery:
             return local
         return await self.locator.locate(agent)
 
+    def _database(self, agent: UUID) -> Path:
+        database = self.writes.node.agent_state_dir / str(parse_agent_uuid(agent)) / "agent.db"
+        if database.resolve() != database:
+            raise ValueError("agent database must belong to the locked daemon home")
+        return database
+
     def local_home(self, agent: UUID) -> AgentHome | None:
-        """This node when its registry names it the Agent's host; None for any other Agent."""
+        """This node when it has the Agent, runs it and has its database; None for any other."""
+        hosted = self.writes.read_hosted((agent,)).get(agent)
+        if hosted is None or not hosted.active:
+            return None
         database = self._database(agent)
         with AGENT_DB.read_if_installed(database, timeout_s=self.writes.node.timeout_s) as conn:
             if conn is None:
                 return None
-            state = self.writes.authority(conn, agent)
-        local = self.writes.node.local_node
-        if state.host_node != local or state.status is not AuthorityStatus.ACTIVE:
-            return None
-        return AgentHome(local)
+        return AgentHome(self.writes.node.local_node)
 
     def receive(self, packet: AgentMessagePacket) -> AgentMessagePacket:
         """Accept one message for an Agent this node hosts; the peer route admitted the sender."""
@@ -261,11 +242,6 @@ class AgentMessageDelivery:
         if inbound.kind not in (_NODE_KINDS if principal.is_host_schedule() else _AGENT_KINDS):
             raise PeerContractError("agent message peer request has a kind its sender cannot use")
         request = inbound.inbound(principal)
-        host = self.writes.read_route_snapshot(request.agent).host_node
-        if host != self.writes.node.local_node:
-            raise NotHomeError(request.agent, host)
-        if not self._database(request.agent).is_file():
-            raise NotCurrentHostError("agent message recipient is inactive on this node")
         receipt = self.writes.accept(request).receipt
         body = AckBody(
             attempt=packet.attempt_digest,
@@ -275,9 +251,3 @@ class AgentMessageDelivery:
         return AgentMessagePacket(
             self.writes.node.local_node, packet.sender, request.agent, INBOX_ACK, body
         )
-
-    def _database(self, agent: UUID) -> Path:
-        database = self.writes.node.agent_state_dir / str(parse_agent_uuid(agent)) / "agent.db"
-        if database.resolve() != database:
-            raise ValueError("agent database must belong to the locked daemon home")
-        return database

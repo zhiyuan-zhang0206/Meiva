@@ -19,7 +19,6 @@ from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.identity import parse_agent_uuid
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from meiva_meta_harness.domain.peer_contract.authority import AuthorityStatus
 
 __all__ = [
     "DeliveryReceipt",
@@ -30,7 +29,6 @@ __all__ = [
     "Insert",
     "MessageNotDeliveredError",
     "NotCurrentHostError",
-    "NotHomeError",
     "OperationKey",
     "OperationKeyConflictError",
     "OriginPrincipal",
@@ -173,7 +171,6 @@ class Replay:
 @dataclass(frozen=True, slots=True)
 class HostFacts:
     agent: uuid.UUID
-    status: AuthorityStatus | None
     principal_authorized: bool
 
 
@@ -183,24 +180,12 @@ class WrongTargetError(ValueError): ...
 class NotCurrentHostError(RuntimeError): ...
 
 
-class NotHomeError(NotCurrentHostError):
-    """`not_home`: this node is not the agent's host; `host_node` names it when this node knows."""
-
-    def __init__(self, agent: uuid.UUID, host: str | None) -> None:
-        self.agent = agent
-        self.host = host
-        where = "an unknown host" if host is None else f"host {host}"
-        super().__init__(f"agent {agent} is not home here; it lives on {where}")
-
-
 class PrincipalNotAuthorizedError(PermissionError): ...
 
 
 def require_inbound_authority(request: InboundRequest, *, facts: HostFacts) -> None:
     if request.agent != facts.agent:
         raise WrongTargetError(f"this database holds agent {facts.agent}, not {request.agent}")
-    if facts.status is not AuthorityStatus.ACTIVE:
-        raise NotCurrentHostError(f"agent {facts.agent} has no active host here; re-route")
     if not facts.principal_authorized:
         raise PrincipalNotAuthorizedError(request.principal.value)
 

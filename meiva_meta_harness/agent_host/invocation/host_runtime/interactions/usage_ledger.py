@@ -15,7 +15,7 @@ from base.api_contracts.web.statistics import (
 from base.host.boundary.untyped import object_of
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_price_book
-from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
+from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import iso_utc
 
 from ..host_db import parse_utc_iso
@@ -161,15 +161,9 @@ class HostUsageLedgerService:
     lookup_alias: Callable[[UUID], int | None] | None = None
     prices: PriceBook = field(default_factory=load_price_book)
 
-    def query_activity(
-        self,
-        agent: UUID,
-        *,
-        hours: int | None,
-        authorize: HostScopeCheck | None = None,
-    ) -> AgentInspectStatistics:
+    def query_activity(self, agent: UUID, *, hours: int | None) -> AgentInspectStatistics:
         now = self.now()
-        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
+        with self.writes.local_turn_transaction(agent, write=False) as (
             conn,
             _,
         ):
@@ -184,4 +178,4 @@ class HostUsageLedgerService:
         )
 
 
-type ActivityReader = Callable[[UUID, int | None, HostScopeCheck | None], AgentInspectStatistics]
+type ActivityReader = Callable[[UUID, int | None], AgentInspectStatistics]

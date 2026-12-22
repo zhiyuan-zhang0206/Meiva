@@ -18,8 +18,8 @@ keeps DDL and version access at their respective owners. See
 
 The owner values live in `meiva_meta_harness/storage/schemas/`, one module per database file
 (`host.py` owns `state/host.db` and `agent.py` owns `state/agents/<uuid>/agent.db`).
-`HostLocalWrites.activate` creates the agent file and binds its authority in the same transaction.
-The client tables are created for every agent. Binding and record-free singleton rows select the
-client mode. DDL common to both files lives in `schemas/shared.py`. The
+`HostLocalWrites.activate` creates the agent file. The client tables are created for every agent;
+the `runner` of the Agent's registry row says which client, if any, uses them. DDL common to both
+files lives in `schemas/shared.py`. The
 `turn_activity.py` owner holds local user-send evidence for attention snapshots.
 A target release can create scratch files from these modules for offline migration.

@@ -1,4 +1,4 @@
-exports = ["agent_ref.py", "current_placement.py", "route_actions.py"]
+exports = ["agent_ref.py", "route_actions.py"]
 
 [purity]
 "__init__.py" = "strict"

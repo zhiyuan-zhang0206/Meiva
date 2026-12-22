@@ -26,7 +26,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_v
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_8 import (
     downgrade_host_to_version_8,
+    downgrade_host_to_version_10,
     downgrade_to_version_8,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_12 import (
+    downgrade_to_version_12,
 )
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import birth_writer
 from meiva_meta_harness.deploy_tools.composition.tests.host.boot_fixture import (
@@ -115,7 +119,7 @@ async def test_a_host_updated_from_an_earlier_release_keeps_every_inbox_message_
     unused_tcp_port_factory: Callable[[], int],
     downgrade: Callable[[Path], None],
 ) -> None:
-    request, seeded = seeded_home(tmp_path.resolve(), agents=1, routes=0, active=1)
+    request, seeded = seeded_home(tmp_path.resolve(), agents=1, active=1)
     home = request.home.resolve()
     sender, receiver = seeded.agents[0].agent, bulk_agent(0)
     port, browser = unused_tcp_port_factory(), unused_tcp_port_factory()
@@ -199,7 +203,7 @@ async def test_a_host_updated_from_an_earlier_release_keeps_every_inbox_message_
 async def test_a_host_updated_from_the_bridge_event_log_release_boots_and_keeps_its_bindings(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
-    request, seeded = seeded_home(tmp_path.resolve(), agents=1, routes=0, active=1)
+    request, seeded = seeded_home(tmp_path.resolve(), agents=1, active=1)
     home = request.home.resolve()
     agent = seeded.agents[0].agent
     port, browser = unused_tcp_port_factory(), unused_tcp_port_factory()
@@ -219,17 +223,69 @@ async def test_a_host_updated_from_the_bridge_event_log_release_boots_and_keeps_
         _ = conn.execute(_BINDING, (str(agent),))
     downgrade_to_version_8(agent_db)
     downgrade_host_to_version_8(host_db)
+    with closing(sqlite3.connect(agent_db)) as conn, conn:
+        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
 
     async with boot("host-updated.log") as client:
         reply = await client.get(f"/api/agents/{agent}/timeline")
         assert reply.status_code == 200, reply.text
 
     assert _column(host_db, "SELECT agent_uuid FROM bridge_bindings") == [str(agent)]
+    assert _column(host_db, _BOUND_RUNNER) == ["bridge"]
     _assert_fresh_schemas(tmp_path / "fresh", agent_db, host_db)
 
 
+async def test_a_host_updated_from_the_previous_release_boots_and_keeps_its_history(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    """`agent.db` 12 and `host.db` 10 are what the release before this one left on a host."""
+    request, seeded = seeded_home(tmp_path.resolve(), agents=1, active=1)
+    home = request.home.resolve()
+    agent = seeded.agents[0].agent
+    port, browser = unused_tcp_port_factory(), unused_tcp_port_factory()
+    config = seeded.model_copy(update={"port": port, "claude": _claude(home)})
+    write_bootstrap(request.config, config)
+    _ = meiva_token_file(home).write_text(TOKEN)
+    meiva_token_file(home).chmod(0o600)
+    host_db = home / "state" / "host.db"
+    agent_db = home / "state" / "agents" / str(agent) / "agent.db"
+
+    def boot(log: str):
+        return booted_host(home, request.config, port, log, browser=browser)
+
+    async def send(client: httpx.AsyncClient, index: int, content: str) -> None:
+        body = {"operation_key": _user_key(index), "content": content}
+        reply = await client.post(f"/api/agents/{agent}/inbox", json=body)
+        assert reply.status_code == 200, reply.text
+
+    async with boot("host-before.log") as client:
+        await send(client, 1, _READ)
+        await _until(lambda: _column(agent_db, _PROJECTED) != [])
+    downgrade_to_version_12(agent_db)
+    downgrade_host_to_version_10(host_db)
+    with closing(sqlite3.connect(agent_db)) as conn, conn:
+        _ = conn.execute("INSERT INTO host_authority VALUES (1, 'c', ?)", (str(agent),))
+    assert _column(agent_db, "PRAGMA user_version") == [12]
+    assert _column(host_db, "PRAGMA user_version") == [10]
+    kept = _column(agent_db, _ITEMS)
+    assert kept
+
+    async with boot("host-updated.log") as client:
+        reply = await client.get(f"/api/agents/{agent}/timeline")
+        assert reply.status_code == 200, reply.text
+        assert _READ in reply.text
+        await send(client, 2, "after the update")
+        await _until(lambda: "after the update" in _prompts(home))
+
+    assert _column(agent_db, _ITEMS)[: len(kept)] == kept
+    assert set(_column(host_db, "SELECT runner FROM host_agent_registry")) == {"host"}
+    _assert_fresh_schemas(tmp_path / "fresh", agent_db, host_db)
+
+
+_ITEMS = "SELECT item_id FROM timeline_items ORDER BY seq"
 _BINDING = (
     "INSERT INTO bridge_bindings VALUES ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', ?, 'codex', "
     "'0190a000-0000-7000-8000-000000000021', 'active')"
 )
+_BOUND_RUNNER = "SELECT runner FROM host_agent_registry JOIN bridge_bindings USING (agent_uuid)"
 _PROJECTED = "SELECT inbox_id FROM host_projected_turn_inputs"

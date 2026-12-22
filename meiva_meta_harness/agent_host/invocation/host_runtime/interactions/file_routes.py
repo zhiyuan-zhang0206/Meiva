@@ -11,7 +11,7 @@ from uuid import UUID
 
 from base.agents.to_user.models import WorkspaceDocumentResponse
 from meiva.support.to_user.document import read_workspace_document
-from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
+from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_attachments import (
     AttachedReceipt,
     QuoteUnavailableError,
@@ -38,7 +38,6 @@ from ..capabilities.user.contracts import (
     user_json,
     user_receipt,
 )
-from ..user_views.scope import local_host_scope
 from .quote_admission import valid_host_quote
 
 
@@ -70,7 +69,6 @@ class UserFiles:
     principal: OriginPrincipal
     agent: UUID
     workspace: Path | None
-    authorize: HostScopeCheck
     policy: LinkedFilePolicy | None = None
     alias: int | None = None
     on_attachment_committed: Callable[[], None] | None = None
@@ -91,9 +89,7 @@ class UserFiles:
         if workspace is None:
             return user_json(503, BrowserError(error="workspace document is unavailable").wire())
         try:
-            with self.writes.local_turn_transaction(
-                self.agent, write=False, authorize=self.authorize
-            ):
+            with self.writes.local_turn_transaction(self.agent, write=False):
                 content, modified = read_workspace_document(
                     workspace, query.kind, max_bytes=1 << 20
                 )
@@ -117,7 +113,7 @@ class UserFiles:
     def _read_workspace(self, workspace: Path, query: HostWorkspaceRead) -> JSONAnswer:
         # The transaction holds a lock every Agent of this Host shares, so it covers the custody
         # check only: a slow disk must not stop the others.
-        with self.writes.local_turn_transaction(self.agent, write=False, authorize=self.authorize):
+        with self.writes.local_turn_transaction(self.agent, write=False):
             pass
         try:
             result = read_host_workspace(workspace, query, policy=self.policy)
@@ -126,16 +122,8 @@ class UserFiles:
         return 200, result.model_dump_json().encode(), "application/json"
 
     async def _attachment(self, raw: bytes) -> JSONAnswer:
-        context = UserAttachments(
-            self.writes, self.principal, self.agent, self.workspace, self.authorize
-        )
-        check_quote = partial(
-            valid_host_quote,
-            self.writes,
-            self.principal,
-            self.agent,
-            authorize=self.authorize,
-        )
+        context = UserAttachments(self.writes, self.principal, self.agent, self.workspace)
+        check_quote = partial(valid_host_quote, self.writes, self.principal, self.agent)
         try:
             result = await context.apply(raw, check_quote=check_quote)
         except QuoteUnavailableError:
@@ -192,11 +180,8 @@ class LocalFileStreams:
         workspace = self.workspaces.get(request.agent)
         if workspace is None:
             return fixed_stream(*file_error(404, "agent_not_found"))
-        authorize = local_host_scope(self.writes.node.local_node)
         try:
-            with self.writes.local_turn_transaction(
-                request.agent, write=False, authorize=authorize
-            ):
+            with self.writes.local_turn_transaction(request.agent, write=False):
                 pass
             opened = open_host_file(workspace, request, file, policy=self.policy)
         except (OSError, ValueError) as error:

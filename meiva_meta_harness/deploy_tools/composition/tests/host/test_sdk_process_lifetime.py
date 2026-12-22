@@ -47,15 +47,10 @@ from meiva.support.host_sdk import (
 )
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_host,
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalNode,
     HostLocalWrites,
-    HostScopeCheck,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import ManagedBirthService
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities import sdk_routes
@@ -95,6 +90,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.harness_restart
     HarnessRestarts,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import complete_codex
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import (
+    drop_hosted,
+    record_hosted,
+)
 from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import ProcessSDKRegistration
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
@@ -122,7 +121,7 @@ _NOW = datetime(2026, 12, 17, tzinfo=UTC)
 _IDS = TypeAdapter(list[int])
 
 
-async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> AttachedRunStatus | None:
+async def _no_attached_status(_agent: UUID) -> AttachedRunStatus | None:
     return None
 
 
@@ -149,7 +148,7 @@ def _host(home: Path, *, timeout_s: float = 0, peer: bool = False) -> HostLocalW
     for agent in hosted:
         (home / str(agent)).mkdir(exist_ok=True)
         writes.activate(agent)
-        record_local(writes.node.host_db, writes.node.local_node, agent)
+        record_hosted(writes.node.host_db, agent)
     _ = writes.accept(
         InboundRequest(
             AGENT,
@@ -350,14 +349,14 @@ async def test_a_nested_harness_process_spawns_and_schedules_and_an_outsider_can
         with sdk.register_harness_process(parent.agent, parent.workspace, harness.pid):
             for effect in effects:
                 assert _refusal(await _request(outsider, _wire(effect))) == "unauthorized"
-            assert not state.registry.managed_children()
+            assert state.registry.entry(OTHER_AGENT) is None
             answers = [_reply_object(await _request(harness, _wire(e)))["result"] for e in effects]
             listed = await _request(harness, _wire(ReadScheduleDirectory()))
         for effect in effects:
             assert _refusal(await _request(harness, _wire(effect))) == "unauthorized"
     assert answers == ["spawned", "schedule_written"]
     assert '"nested"' in listed
-    assert [born.agent for born in state.registry.managed_children()] == [OTHER_AGENT]
+    assert state.registry.entry(OTHER_AGENT) is not None
 
 
 async def test_sdk_refuses_the_process_once_its_agent_moved(tmp_path: Path) -> None:
@@ -383,7 +382,7 @@ async def test_sdk_refuses_the_process_once_its_agent_moved(tmp_path: Path) -> N
         registration = _register_process(sdk, cli.pid, _config(home))
         assert await _request(cli, b"identity") == str(AGENT)
 
-        record_host(writes.node.host_db, AGENT, "air", local_node=writes.node.local_node)
+        drop_hosted(writes.node.host_db, AGENT)
         assert (await _request(cli, b"identity")).endswith("unavailable")
         assert (await _request(cli, b"set_steps")).endswith("unavailable")
         registration.close()

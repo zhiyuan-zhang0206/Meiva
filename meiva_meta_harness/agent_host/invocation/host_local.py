@@ -4,7 +4,7 @@ import json
 import logging
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
@@ -28,10 +28,7 @@ from base.host.boundary.untyped import object_of
 from base.lm.system_note import unwrap_system_note
 from base.log import logger
 from base.packages.skills.names import match_key
-from meiva_meta_harness.agent_host.invocation.host_authority.authority_store import (
-    AgentAuthorityStore,
-)
-from meiva_meta_harness.agent_host.invocation.host_authority.hosting import Hosting, read_hosting
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Hosted, Runner, read_hosted
 from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
 from meiva_meta_harness.domain.inbox import sqlite_store
@@ -43,7 +40,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     Insert,
     NotCurrentHostError,
-    NotHomeError,
     OriginPrincipal,
     decide_inbound,
     require_inbound_authority,
@@ -51,10 +47,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
 from meiva_meta_harness.domain.inbox.sqlite_store import (
     HostInboundFact,
     read_inbound_received_times,
-)
-from meiva_meta_harness.domain.peer_contract.authority import (
-    AuthorityState,
-    AuthorityStatus,
 )
 from meiva_meta_harness.domain.peer_contract.trust import PeerContractError
 from meiva_meta_harness.domain.upload_delivery.host_attachments import inbound_attachments
@@ -64,7 +56,6 @@ from meiva_meta_harness.storage.schemas.host import HOST_DB
 COMPACT_PROVIDER_TURN_ID = "compact"
 
 type SenderLookup = Callable[[UUID], tuple[str | None, int | None]]
-type HostScopeCheck = Callable[[AuthorityState], None]
 
 
 class TurnResultLike(Protocol):
@@ -221,24 +212,15 @@ _log = logging.getLogger(__name__)
 class ClientOwnedError(PermissionError): ...
 
 
-def record_free_home(conn: Connection) -> bool:
-    return (
-        conn.execute("SELECT 1 FROM host_record_free_client WHERE singleton=1").fetchone()
-        is not None
-    )
-
-
-def bridge_home(conn: Connection) -> bool:
-    return conn.execute("SELECT 1 FROM host_bridge_home").fetchone() is not None
-
-
-def client_owned_home(conn: Connection) -> bool:
-    return bridge_home(conn) or record_free_home(conn)
-
-
-def require_managed(conn: Connection) -> None:
-    if client_owned_home(conn):
+def require_host_runner(hosted: Hosted) -> None:
+    if hosted.runner is not Runner.HOST:
         raise ClientOwnedError("The current session is owned by the attached client")
+
+
+_NOT_THE_RUNNER: dict[Runner, str] = {
+    Runner.BRIDGE: "The caller has no claimed session here",
+    Runner.CLOUD: "The caller is not a cloud Agent here",
+}
 
 
 def validate_client_input(request: InboundRequest) -> None:
@@ -255,32 +237,6 @@ def validate_client_input(request: InboundRequest) -> None:
     if not request.content.strip() and not attachments:
         raise ValueError("An attached Antigravity session accepts text chat only")
     _ = host_chat_quote(request.payload_json)
-
-
-@dataclass(frozen=True, slots=True)
-class HostRoute:
-    """Where an agent lives: its `host_node`, as this host's registry records it."""
-
-    agent: UUID
-    host_node: str
-
-
-# meiva:note
-# The one seam that answers "may this host write this agent": `host_node == self`, plus `active`,
-# plus (for a provider-backed agent) the writer fence its turn path holds. `host_node` comes from
-# `host_agent_registry`, the only placement fact. Every host-local read and write builds its
-# `AuthorityState` here.
-def hosted_authority(authority: AuthorityState, hosting: Hosting | None) -> AuthorityState:
-    host_node = None if hosting is None else hosting.host_node
-    status = (
-        AuthorityStatus.ACTIVE
-        if hosting is not None
-        and hosting.active
-        and host_node is not None
-        and host_node == authority.local_node
-        else None
-    )
-    return replace(authority, status=status, host_node=host_node)
 
 
 @dataclass(frozen=True, slots=True)
@@ -356,30 +312,31 @@ class HostLocalWrites:
         if node not in self.node.known_hosts:
             raise PeerContractError(f"host {node!r} is not a known cluster host")
 
-    def read_route_snapshot(self, target: UUID) -> HostRoute:
-        """The agent's host from the registry; `NotCurrentHostError` when it names none."""
-        hosting = self.read_hosting((target,)).get(target)
-        if hosting is None or hosting.host_node is None:
-            raise NotCurrentHostError(f"no known host for agent {target}")
-        return HostRoute(target, hosting.host_node)
-
-    def read_hosting(self, agents: Sequence[UUID]) -> dict[UUID, Hosting]:
+    def read_hosted(self, agents: Sequence[UUID]) -> dict[UUID, Hosted]:
         with HOST_DB.read(self.node.host_db, timeout_s=self.node.timeout_s) as conn:
-            return read_hosting(conn, agents)
+            return read_hosted(conn, agents)
 
-    def read_roster_placements(
-        self, agents: Sequence[UUID], cache: RosterCache[HostRoute] | None = None
-    ) -> Generator[HostRoute]:
-        yield from self.read_roster_snapshots(
-            agents,
-            lambda agent, _conn, _state: HostRoute(agent, self.node.local_node),
-            cache=cache,
-        )
+    def hosts(self, agent: UUID) -> bool:
+        """Whether this host has `agent`."""
+        return agent in self.read_hosted((agent,))
+
+    def require_active(self, agent: UUID) -> Hosted:
+        hosted = self.read_hosted((agent,)).get(agent)
+        if hosted is None:
+            raise NotCurrentHostError(f"agent {agent} is not on this host")
+        if not hosted.active:
+            raise NotCurrentHostError(f"agent {agent} is not active on this host")
+        return hosted
+
+    def require_runner(self, agent: UUID, runner: Runner) -> None:
+        """Refuse unless `runner`, a client of this host's, runs the active Agent."""
+        if self.require_active(agent).runner is not runner:
+            raise PermissionError(_NOT_THE_RUNNER[runner])
 
     def read_roster_snapshots[Row](
         self,
         agents: Sequence[UUID],
-        project: Callable[[UUID, Connection, AuthorityState], Row | None],
+        project: Callable[[UUID, Connection, Hosted], Row | None],
         *,
         cache: RosterCache[Row] | None = None,
     ) -> Generator[Row]:
@@ -391,10 +348,10 @@ class HostLocalWrites:
         """
         if not agents:
             return
-        hosting = self.read_hosting(agents)
+        rows = self.read_hosted(agents)
         for agent in agents:
-            found = hosting.get(agent)
-            if found is None or found.host_node != self.node.local_node:
+            found = rows.get(agent)
+            if found is None:
                 continue
             database = self._agent_database(agent)
             stamp = _db_stamp(database)
@@ -419,15 +376,13 @@ class HostLocalWrites:
         self,
         agent: UUID,
         database: Path,
-        hosting: Hosting,
-        project: Callable[[UUID, Connection, AuthorityState], Row | None],
+        hosted: Hosted,
+        project: Callable[[UUID, Connection, Hosted], Row | None],
     ) -> Row | None:
         with AGENT_DB.read_if_installed(database, timeout_s=self.node.timeout_s) as conn:
             if conn is None:
                 return None
-            return project(
-                agent, conn, hosted_authority(self._authority(agent).read(conn), hosting)
-            )
+            return project(agent, conn, hosted)
 
     def activate(self, agent: UUID) -> None:
         with self.node.commit_gate:
@@ -436,43 +391,17 @@ class HostLocalWrites:
                 AGENT_DB,
                 darwin=self.node.darwin,
                 timeout_s=self.node.timeout_s,
-                initialize=self._authority(agent).initialize,
             )
-
-    def create_bridge_home(self, agent: UUID) -> None:
-        """Create the database of an Agent whose turns run in its attached native session."""
-
-        def initialize(conn: Connection) -> None:
-            self._authority(agent).initialize(conn)
-            _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
-
-        database = self._agent_database(agent)
-        database.parent.mkdir(mode=0o700)
-        with self.node.commit_gate:
-            ensure_database(
-                database,
-                AGENT_DB,
-                darwin=self.node.darwin,
-                timeout_s=self.node.timeout_s,
-                initialize=initialize,
-            )
-
-    def has_bridge_home(self, agent: UUID) -> bool:
-        database = self._agent_database(agent)
-        if not database.is_file():
-            return False
-        with AGENT_DB.read(database, timeout_s=self.node.timeout_s) as conn:
-            return bridge_home(conn)
 
     @contextmanager
     def read_agent(self, agent: UUID) -> Generator[Connection]:
-        """One Agent's database without the commit gate or custody check, for a read that may
+        """One Agent's database without the commit gate or registry check, for a read that may
         run inside a turn transaction."""
         with AGENT_DB.read(self._agent_database(agent), timeout_s=self.node.timeout_s) as conn:
             yield conn
 
     def accept(self, request: InboundRequest) -> DeliveryResult:
-        with self._local_agent_transaction(request.agent) as (conn, _):
+        with self.local_turn_transaction(request.agent, write=True) as (conn, _):
             result = self.stage_inbound(conn, request, target=request.agent)
         self.announce_inbound(
             request.agent, inserted=result.inserted, inbox_id=result.receipt.inbox_id
@@ -486,23 +415,16 @@ class HostLocalWrites:
             self.notify_delivery(agent, inbox_id)
 
     def client_owned(self, agent: UUID) -> bool:
-        with self.local_turn_transaction(agent, write=False) as (conn, _):
-            return client_owned_home(conn)
-
-    def authority(self, conn: Connection, agent: UUID) -> AuthorityState:
-        """The agent's authority read in `conn`, its agent.db, against the registry's host."""
-        hosting = self.read_hosting((agent,)).get(agent)
-        return hosted_authority(self._authority(agent).read(conn), hosting)
+        return self.require_active(agent).runner is not Runner.HOST
 
     def peer_inbound_receipt(
         self,
         request: InboundRequest,
         *,
         commit: bool,
-        authorize: HostScopeCheck,
         before_commit: Callable[[Connection], None] | None = None,
     ) -> DeliveryResult | None:
-        transaction = self.local_turn_transaction(request.agent, write=commit, authorize=authorize)
+        transaction = self.local_turn_transaction(request.agent, write=commit)
         with transaction as (conn, _):
             if not commit:
                 return sqlite_store.read_inbound_replay(conn, request)
@@ -516,28 +438,25 @@ class HostLocalWrites:
 
     @contextmanager
     def local_turn_transaction(
-        self, agent: UUID, *, write: bool, authorize: HostScopeCheck | None = None
-    ) -> Generator[tuple[Connection, AuthorityState]]:
+        self, agent: UUID, *, write: bool
+    ) -> Generator[tuple[Connection, Hosted]]:
+        """One transaction on the database of an Agent this host has and runs as active."""
         database = self._agent_database(agent)
         with self.node.commit_gate:
-            hosting = self.read_hosting((agent,)).get(agent)
+            hosted = self.require_active(agent)
             if not database.is_file():
-                raise NotHomeError(agent, None if hosting is None else hosting.host_node)
+                raise NotCurrentHostError(f"agent {agent} has no database on this host")
             transaction = (
                 self._transaction(agent)
                 if write
                 else AGENT_DB.read(database, timeout_s=self.node.timeout_s)
             )
             with transaction as conn:
-                state = hosted_authority(self._authority(agent).read(conn), hosting)
-                self._require_local_head(state)
-                if authorize is not None:
-                    authorize(state)
-                yield conn, state
+                yield conn, hosted
 
     # meiva:note
-    # One connection to an agent's `agent.db` for the schedule engine. It is the custody check
-    # of `local_turn_transaction`: it raises unless this host holds the active agent.
+    # One connection to an agent's `agent.db` for the schedule engine. It raises, as
+    # `local_turn_transaction` does, unless this host runs the Agent.
     @contextmanager
     def schedule_connection(self, agent: UUID, *, write: bool) -> Generator[Connection]:
         with self.local_turn_transaction(agent, write=write) as (conn, _):
@@ -546,42 +465,25 @@ class HostLocalWrites:
     def stage_inbound(
         self, conn: Connection, request: InboundRequest, *, target: UUID
     ) -> DeliveryResult:
-        state = self.authority(conn, target)
-        self._require_local_head(state)
-        facts = HostFacts(target, state.status, self.admit_inbound(request.principal, target))
+        hosted = self.require_active(target)
+        facts = HostFacts(target, self.admit_inbound(request.principal, target))
         require_inbound_authority(request, facts=facts)
         receipt = sqlite_store.read_receipt(conn, target, request.principal, request.operation_key)
         decision = decide_inbound(receipt, request)
         if not isinstance(decision, Insert):
             return DeliveryResult(decision.receipt, inserted=False)
-        if bridge_home(conn):
+        if hosted.runner is Runner.BRIDGE:
             validate_client_input(request)
         return DeliveryResult(
             sqlite_store.insert_inbound(conn, request, digest=decision.digest),
             inserted=True,
         )
 
-    def _require_local_head(self, state: AuthorityState) -> None:
-        if state.host_node != self.node.local_node:
-            raise NotHomeError(state.agent, state.host_node)
-        if state.status is not AuthorityStatus.ACTIVE:
-            raise NotCurrentHostError(f"agent {state.agent} is not active on this host; re-route")
-
-    @contextmanager
-    def _local_agent_transaction(self, agent: UUID) -> Generator[tuple[Connection, AuthorityState]]:
-        with self.node.commit_gate:
-            hosting = self.read_hosting((agent,)).get(agent)
-            with self._transaction(agent) as conn:
-                yield conn, hosted_authority(self._authority(agent).read(conn), hosting)
-
     def _agent_database(self, agent: UUID) -> Path:
         database = self.node.agent_state_dir / str(parse_agent_uuid(agent)) / "agent.db"
         if database.resolve() != database:
             raise ValueError("agent database must belong to the locked daemon home")
         return database
-
-    def _authority(self, agent: UUID) -> AgentAuthorityStore:
-        return AgentAuthorityStore(self.node.cluster_id, agent, local_node=self.node.local_node)
 
     # meiva:note
     # Nothing looks for new inputs on its own, so a missed wake would leave an input waiting until

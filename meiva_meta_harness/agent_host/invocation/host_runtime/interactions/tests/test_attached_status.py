@@ -5,15 +5,10 @@ from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
-import pytest
-
 from base.api_contracts.external_bridge.wire import (
     BridgeBinding,
     BridgePayload,
     BridgeStatus,
-)
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
@@ -22,10 +17,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_d
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_status import (
     AttachedRunStatusReader,
 )
-from meiva_meta_harness.domain.inbox.host_write import (
-    PrincipalNotAuthorizedError,
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import (
+    record_hosted,
+    set_runner,
 )
-from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 
 _BINDING = BridgeBinding(
@@ -61,7 +57,7 @@ def _writes(root: Path) -> HostLocalWrites:
         _NoWake(),
     )
     writes.activate(AGENT)
-    record_local(writes.node.host_db, writes.node.local_node, AGENT)
+    record_hosted(writes.node.host_db, AGENT)
     return writes
 
 
@@ -79,17 +75,11 @@ async def test_attached_status_reader_uses_only_the_current_projection(tmp_path:
 
     reader = AttachedRunStatusReader(writes, active)
     assert await reader.read_if_attached(AGENT) is None
-    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+    set_runner(writes.node.host_db, AGENT, Runner.BRIDGE)
     assert await reader.read_if_attached(AGENT) == "unavailable"
     _project(writes, BridgeStatus(status="running"))
     binding = _BINDING
     assert await reader.read_if_attached(AGENT) == "running"
 
-    def authorize(_state: AuthorityState) -> None:
-        raise PrincipalNotAuthorizedError("agent:fixture")
-
-    with pytest.raises(PrincipalNotAuthorizedError):
-        _ = await reader.read_if_attached(AGENT, authorize)
     binding = None
     assert await reader.read_if_attached(AGENT) == "unavailable"

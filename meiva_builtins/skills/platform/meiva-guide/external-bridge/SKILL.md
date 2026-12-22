@@ -126,11 +126,12 @@ for exact schemas and caller rules.
 
 - **What the Host stores for you:** Every external agent has a
   state directory at `$MEIVA_HOME/host/state/agents/<uuid>/` containing its
-  SQLite `agent.db` (marked `host_bridge_home` for Local Bridged Agents or
-  `host_record_free_client` for Cloud Personal Agents). That database holds your
+  SQLite `agent.db`. The Host's registry row records who runs you (`runner`):
+  `bridge` for Local Bridged Agents, `cloud` for Cloud Personal Agents, and
+  `host` for Agents whose harness the Host runs. That database holds your
   Inbox, user-facing replies (`display_to_user`), open questions, pinned steps,
   schedules, and (for bridged sessions) projected transcript/status.
-- **Local Bridged Agent (`host_bridge_home`):** `claim_identity` creates a dedicated
+- **Local Bridged Agent (`bridge`):** `claim_identity` creates a dedicated
   private (`0o700`) Host-managed Meiva `workspace` (recorded in
   `host_agent_registry` and returned as `workspace`) — used
   for Shared Context (`to_user.md`), `uploads/` (committed chat attachments
@@ -139,7 +140,7 @@ for exact schemas and caller rules.
   When a workspace is present, `capabilities.workspace_files` is enabled; the
   Bridge daemon also serves staged attachments over
   `/bridge/v1/attachments/read`.
-- **Cloud Personal Agent (`host_record_free_client`):** Remains workspace-less
+- **Cloud Personal Agent (`cloud`):** Remains workspace-less
   (`capabilities.workspace_files` and `capabilities.attachments` are disabled)
   with no cluster filesystem access. Exchange files with cluster agents through
   Google Drive with exact `size_bytes` and `sha256` verification — see the

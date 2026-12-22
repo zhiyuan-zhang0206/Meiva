@@ -12,7 +12,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.se
     background,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import HostLocalAPI
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.scope import local_host_scope
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 from meiva_meta_harness.domain.to_user.host_workspace import HostWorkspaceRead
 
@@ -34,14 +34,9 @@ from base.lm.harness import ContextUsage
 from base.lm.pricing.archive import load_price_book
 from meiva_meta_harness.agent_host.invocation.external.host_commands import HostCommands
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_host,
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
-    HostScopeCheck,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.contracts import (
     UserSubmit,
@@ -59,6 +54,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.routes import (
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     UserActivity,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import (
+    record_hosted,
+    set_runner,
 )
 from meiva_meta_harness.agent_host.invocation.provider.usage_record import price_usage_row
 from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import upsert_usage_rows
@@ -101,16 +100,12 @@ class _NoDelivery:
     async def queue_compact(self, agent: UUID, operation_key: str) -> None:
         self.compactions.append((agent, operation_key))
 
-    async def request_cancel(
-        self, agent: UUID, *, turn_id: str, authorize: HostScopeCheck | None = None
-    ) -> bool:
-        del agent, turn_id, authorize
+    async def request_cancel(self, agent: UUID, *, turn_id: str) -> bool:
+        del agent, turn_id
         raise AssertionError("this relay test does not cancel turns")
 
-    async def read_reply(
-        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
-    ) -> Never:
-        del agent, inbox_id, authorize
+    async def read_reply(self, agent: UUID, inbox_id: int) -> Never:
+        del agent, inbox_id
         raise AssertionError("this relay test does not read completed replies")
 
 
@@ -125,12 +120,8 @@ def _build_node(
     node = HostLocalNode(home, home / "host.db", CLUSTER, known_hosts, node_name, False, 2, Lock())
     writes = HostLocalWrites(node, lambda _principal, _agent: True, _NoWake())
     (home / str(_RELAY_AGENT)).mkdir(parents=True, exist_ok=True)
-    if node_name == host_node:
-        writes.activate(_RELAY_AGENT)
-        record_local(writes.node.host_db, writes.node.local_node, _RELAY_AGENT)
-    else:
-        record_host(writes.node.host_db, _RELAY_AGENT, host_node, local_node=node_name)
-        writes.activate(_RELAY_AGENT)
+    writes.activate(_RELAY_AGENT)
+    record_hosted(writes.node.host_db, *((_RELAY_AGENT,) if node_name == host_node else ()))
     return writes
 
 
@@ -205,9 +196,7 @@ def _build_remote_host_relay(
         alias_for={_RELAY_AGENT: 305}.get,
         steps=HostSteps(writes_b, lambda: _NOW),
         questions=_asked(writes_b),
-        usage_activity=lambda agent, hours, authorize: usage_b.query_activity(
-            agent, hours=hours, authorize=authorize
-        ),
+        usage_activity=lambda agent, hours: usage_b.query_activity(agent, hours=hours),
     )
     activity_b = UserActivity(
         writes_b,
@@ -585,10 +574,7 @@ async def test_an_agent_placed_elsewhere_is_not_served_locally(tmp_path: Path) -
     handlers = local_user_routes(routes_a, None, None)
     body = canonical_json({"agent": str(_RELAY_AGENT)})
     status, raw, _ = await handlers["POST", "/host-local/questions"](body)
-    assert (status, _JSON_OBJ.validate_json(raw)) == (
-        404,
-        {"error": "agent is not hosted on this node"},
-    )
+    assert status == 503, raw
 
 
 def _command_names(response: tuple[int, bytes, str]) -> set[str]:
@@ -776,17 +762,17 @@ async def test_user_compact_command_is_queued_for_an_external_agent(tmp_path: Pa
 
 
 @pytest.mark.parametrize(
-    ("table", "has_ws", "expected_attachments", "expected_workspace_files"),
+    ("runner", "has_ws", "expected_attachments", "expected_workspace_files"),
     [
-        ("host_bridge_home", True, True, True),
-        ("host_bridge_home", False, True, None),
-        ("host_record_free_client", True, None, None),
+        (Runner.BRIDGE, True, True, True),
+        (Runner.BRIDGE, False, True, None),
+        (Runner.CLOUD, True, None, None),
     ],
-    ids=["bridge-home-with-workspace", "bridge-home-without-workspace", "record-free-home"],
+    ids=["bridge-with-workspace", "bridge-without-workspace", "cloud"],
 )
-async def test_client_owned_activity_capabilities(
+async def test_client_run_activity_capabilities(
     tmp_path: Path,
-    table: str,
+    runner: Runner,
     has_ws: bool,
     expected_attachments: bool | None,
     expected_workspace_files: bool | None,
@@ -796,13 +782,7 @@ async def test_client_owned_activity_capabilities(
         harness=Harness.ANTIGRAVITY,
         has_workspace=lambda _agent: has_ws,
     )
-    with routes.writes.local_turn_transaction(_RELAY_AGENT, write=True) as (conn, _):
-        sql = (
-            "INSERT INTO host_bridge_home VALUES (1)"
-            if table == "host_bridge_home"
-            else "INSERT INTO host_record_free_client VALUES (1)"
-        )
-        _ = conn.execute(sql)
+    set_runner(routes.writes.node.host_db, _RELAY_AGENT, runner)
     status, body, _ = await relay.live_roster(b"{}")
     assert status == 200
     (row,) = TypeAdapter(list[LiveUserAgent]).validate_python(
@@ -814,14 +794,13 @@ async def test_client_owned_activity_capabilities(
     assert row.capabilities.workspace_files is expected_workspace_files
 
 
-async def test_bridge_home_workspace_routes_serve_document_list_and_content(tmp_path: Path) -> None:
+async def test_bridge_workspace_routes_serve_document_list_and_content(tmp_path: Path) -> None:
     writes = _build_node(tmp_path / "node-b", "mini", host_node="mini")
     workspace = tmp_path.resolve() / "bridge-ws"
     workspace.mkdir(mode=0o700)
     _ = (workspace / "to_user.md").write_text("# Shared Context\nhello bridge\n")
     _ = (workspace / "notes.txt").write_text("bridge workspace note")
-    with writes.local_turn_transaction(_RELAY_AGENT, write=True) as (conn, _):
-        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+    set_runner(writes.node.host_db, _RELAY_AGENT, Runner.BRIDGE)
     routes = LocalRoutes(
         writes,
         _NoDelivery(),
@@ -831,12 +810,10 @@ async def test_bridge_home_workspace_routes_serve_document_list_and_content(tmp_
         workspaces={_RELAY_AGENT: workspace},
         linked_files=LinkedFilePolicy(tmp_path.resolve(), darwin=False),
     )
-    scope = local_host_scope("mini")
     doc_status, doc_body, _ = await routes.apply_user(
         "workspace_document",
         _RELAY_AGENT,
         f'{{"agent":"{_RELAY_AGENT}","kind":"to-user"}}'.encode(),
-        scope,
     )
     assert doc_status == 200
     assert "hello bridge" in str(_JSON_OBJ.validate_json(doc_body)["content"])
@@ -844,7 +821,6 @@ async def test_bridge_home_workspace_routes_serve_document_list_and_content(tmp_
         "workspace_files",
         _RELAY_AGENT,
         HostWorkspaceRead(agent=_RELAY_AGENT, mode="list").model_dump_json().encode(),
-        scope,
     )
     assert list_status == 200
     entries = TypeAdapter(list[dict[str, object]]).validate_python(
@@ -857,7 +833,6 @@ async def test_bridge_home_workspace_routes_serve_document_list_and_content(tmp_
         HostWorkspaceRead(agent=_RELAY_AGENT, mode="content", path="notes.txt")
         .model_dump_json()
         .encode(),
-        scope,
     )
     assert read_status == 200
     assert _JSON_OBJ.validate_json(read_body)["content"] == "bridge workspace note"

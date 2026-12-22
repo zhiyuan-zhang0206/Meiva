@@ -43,7 +43,7 @@ _FORWARDED = (
     "X-Content-Type-Options",
 )
 # The Host that was asked does not run the Agent, though it said so a moment before.
-_MOVED = frozenset({"file_placement_changed", "not_home"})
+_MOVED = "file_placement_changed"
 # A paused video keeps its connection open without reading.
 _PAUSED_S = 3600.0
 
@@ -122,7 +122,7 @@ class FileEndpoint:
         try:
             return await self._open_at(stack, relay, home, request)
         except (NotCurrentHostError, PeerHTTPStatusError) as error:
-            if isinstance(error, PeerHTTPStatusError) and _reason(error) not in _MOVED:
+            if isinstance(error, PeerHTTPStatusError) and _reason(error) != _MOVED:
                 raise
             # That Host may still be the first to claim the Agent, so ask only the others.
             home = await self._home(relay, request.agent, besides=home)

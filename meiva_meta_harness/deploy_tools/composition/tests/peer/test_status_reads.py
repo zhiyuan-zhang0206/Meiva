@@ -24,13 +24,9 @@ from meiva_meta_harness.agent_host.invocation.agent_message_delivery import (
 )
 from meiva_meta_harness.agent_host.invocation.agent_message_wire import AgentMessagePacket
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_hosts,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
-    HostScopeCheck,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer import (
     PeerStatusSnapshot,
@@ -49,6 +45,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_d
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_status import (
     AttachedRunStatusReader,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import (
+    record_hosted,
+    set_runner,
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
@@ -101,7 +102,7 @@ def _node(path: Path, name: str, target_host: str) -> HostLocalWrites:
         (path / str(agent)).mkdir()
         if host == name:
             writes.activate(agent)
-        record_hosts(path / "host.db", name, (agent, host))
+        record_hosted(path / "host.db", *((agent,) if host == name else ()))
     return writes
 
 
@@ -114,7 +115,7 @@ def _nonce_factory() -> Callable[[], str]:
     return lambda: f"operation-{next(sequence)}"
 
 
-async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> AttachedRunStatus | None:
+async def _no_attached_status(_agent: UUID) -> AttachedRunStatus | None:
     return None
 
 
@@ -124,7 +125,7 @@ async def _wire(
     turns: RecordedTurns,
     *,
     read_attached_status: Callable[
-        [UUID, HostScopeCheck], Awaitable[AttachedRunStatus | None]
+        [UUID], Awaitable[AttachedRunStatus | None]
     ] = _no_attached_status,
     last_contact: Callable[[UUID], datetime | None] | None = None,
     http_timeout: float = 3.0,
@@ -169,9 +170,7 @@ async def test_peer_status_read_uses_injected_attached_status(
     ingress = _node(tmp_path / "source", "mini", "air")
     host = _node(tmp_path / "target", "air", "air")
 
-    async def read_attached_status(
-        agent: UUID, _authorize: HostScopeCheck
-    ) -> AttachedRunStatus | None:
+    async def read_attached_status(agent: UUID) -> AttachedRunStatus | None:
         assert agent == OTHER_AGENT
         return attached
 
@@ -243,8 +242,7 @@ async def test_peer_status_reads_durable_bridge_projection(
 async def test_peer_status_carries_a_cloud_agents_last_contact(tmp_path: Path) -> None:
     ingress = _node(tmp_path / "source", "mini", "air")
     host = _node(tmp_path / "target", "air", "air")
-    with host.local_turn_transaction(OTHER_AGENT, write=True) as (conn, _):
-        _ = conn.execute("INSERT INTO host_record_free_client VALUES (1)")
+    set_runner(host.node.host_db, OTHER_AGENT, Runner.CLOUD)
     with host_db_connection(host.node.host_db) as conn:
         record_agent_contact(conn, str(OTHER_AGENT), _now().isoformat())
     async with _wire(
@@ -281,8 +279,8 @@ def _stage_attached_home(
     *,
     has_projection: bool,
 ) -> None:
+    set_runner(writes.node.host_db, binding.agent_uuid, Runner.BRIDGE)
     with writes.local_turn_transaction(binding.agent_uuid, write=True) as (conn, _):
-        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
         if has_projection:
             apply_events(
                 conn,

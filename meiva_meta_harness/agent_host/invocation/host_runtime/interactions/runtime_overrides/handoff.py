@@ -102,7 +102,7 @@ def _recent_exchanges_sync(reader: ProjectionReader, agent: UUID) -> tuple[Human
     exchanges: list[HumanExchange] = []
     pending_reply: str | None = None
     before_seq: int | None = None
-    with reader.writes.local_turn_transaction(agent, write=False, authorize=None) as (conn, _):
+    with reader.writes.local_turn_transaction(agent, write=False) as (conn, _):
         while len(exchanges) < RECENT_EXCHANGES:
             if before_seq is None:
                 rows = object_sequence(

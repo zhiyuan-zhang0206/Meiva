@@ -14,9 +14,6 @@ from base.clock.tests.fakes import system_clock
 from base.lm.pricing import PriceBook
 from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalNode,
@@ -27,6 +24,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases
     FleetAliasStore,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_driver import HostDrivers
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnResult,
     ProjectedTurnStatus,
@@ -160,7 +158,7 @@ def fixture_host(directory: Path) -> HostLocalWrites:
     )
     writes = HostLocalWrites(node, lambda _principal, agent: agent == AGENT, _Wake())
     writes.activate(AGENT)
-    record_local(writes.node.host_db, writes.node.local_node, AGENT)
+    record_hosted(writes.node.host_db, AGENT)
     return writes
 
 
@@ -205,7 +203,6 @@ def external_driver(
 
     entry = AgentConfig(
         agent=AGENT,
-        host_node=writes.node.local_node,
         workspace=profile.workspace,
         activate=True,
         harness=profile.harness,

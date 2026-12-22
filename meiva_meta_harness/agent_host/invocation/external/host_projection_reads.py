@@ -17,7 +17,6 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection import (
 )
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
-    HostScopeCheck,
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
@@ -29,7 +28,7 @@ type ProjectionSourceResolver = Callable[[UUID, str], ExternalRecordSource | Non
 
 
 class LatestReplyReader(Protocol):
-    async def __call__(self, agent: UUID, *, authorize: HostScopeCheck) -> str | None: ...
+    async def __call__(self, agent: UUID) -> str | None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,19 +39,17 @@ class ProjectionReader:
     now: Callable[[], datetime] = utc_now
     running_inputs: Callable[[UUID], tuple[int, ...]] | None = None
 
-    async def read_latest_reply(self, agent: UUID, *, authorize: HostScopeCheck) -> str | None:
+    async def read_latest_reply(self, agent: UUID) -> str | None:
         """The latest reply shown to the user, for the user's previews and handoffs."""
-        return await self._read_latest(agent, authorize, user_facing_only=True)
+        return await self._read_latest(agent, user_facing_only=True)
 
-    async def read_latest_output(self, agent: UUID, *, authorize: HostScopeCheck) -> str | None:
+    async def read_latest_output(self, agent: UUID) -> str | None:
         """The latest text the Agent wrote, also when it is hidden from the user: what a peer reads."""
-        return await self._read_latest(agent, authorize, user_facing_only=False)
+        return await self._read_latest(agent, user_facing_only=False)
 
-    async def _read_latest(
-        self, agent: UUID, authorize: HostScopeCheck, *, user_facing_only: bool
-    ) -> str | None:
+    async def _read_latest(self, agent: UUID, *, user_facing_only: bool) -> str | None:
         def snapshot() -> str | None:
-            with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
+            with self.writes.local_turn_transaction(agent, write=False) as (
                 conn,
                 _,
             ):
@@ -63,11 +60,9 @@ class ProjectionReader:
 
         return await asyncio.to_thread(snapshot)
 
-    async def read_linked_reply(
-        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
-    ) -> str | None:
+    async def read_linked_reply(self, agent: UUID, inbox_id: int) -> str | None:
         def read() -> str | None:
-            with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
+            with self.writes.local_turn_transaction(agent, write=False) as (
                 conn,
                 _,
             ):

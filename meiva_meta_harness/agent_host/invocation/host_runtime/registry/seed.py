@@ -2,7 +2,7 @@
 """Seed a fresh node's `state/host.db` Agent registry from its `host.json` bootstrap.
 
 `host.json` is the closed node bootstrap only. A new home gets its registry (tables, marker
-and optional configured Agents and routes) here or through the offline
+and optional configured Agents) here or through the offline
 `host_runtime.birth` command, which seeds an empty registry when it enrolls its first Agent.
 Existing hosts already carry their imported registry.
 """
@@ -23,7 +23,6 @@ from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
 from ..config import (
     AgentConfig,
     HostConfig,
-    RouteConfig,
     read_bootstrap_config,
     read_host_json,
     require_directory,
@@ -33,7 +32,7 @@ from .host_registry import HostRegistry
 
 __all__ = ["seed_registry"]
 
-_SEED_KEYS = frozenset({"agents", "routes"})
+_SEED_KEYS = frozenset({"agents"})
 
 
 def seed_registry(
@@ -53,22 +52,18 @@ def seed_registry(
         registry = HostRegistry(locked, darwin=darwin, now=lambda: datetime.now(UTC))
         if read_stored_registry(registry.database) is not None:
             raise RegistryConflictError("the Agent registry is already seeded")
-        agents, routes = _seed_content(config_path, seed, home=locked)
         registry.seed(
             source_sha256=hashlib.sha256(raw).hexdigest(),
-            agents=agents,
-            routes=routes,
+            agents=_seed_content(config_path, seed, home=locked),
         )
     finally:
         lock.close()
     return locked
 
 
-def _seed_content(
-    config_path: Path, seed: Path | None, *, home: Path
-) -> tuple[list[AgentConfig], list[RouteConfig]]:
+def _seed_content(config_path: Path, seed: Path | None, *, home: Path) -> list[AgentConfig]:
     if seed is None:
-        return [], []
+        return []
     document = TypeAdapter(dict[str, object]).validate_json(seed.read_bytes())
     unknown = set(document) - _SEED_KEYS
     if unknown:
@@ -77,7 +72,7 @@ def _seed_content(
     merged = HostConfig.model_validate_json(
         json.dumps({**bootstrap.model_dump(mode="json", exclude_unset=True), **document})
     )
-    return merged.agents, merged.routes
+    return merged.agents
 
 
 class _Arguments(argparse.Namespace):
@@ -96,7 +91,7 @@ def main() -> None:
         "--seed",
         type=Path,
         default=None,
-        help="Optional JSON file with initial agents and routes",
+        help="Optional JSON file with initial agents",
     )
     args = _Arguments()
     _ = parser.parse_args(namespace=args)

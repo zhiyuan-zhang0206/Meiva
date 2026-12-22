@@ -22,9 +22,8 @@ cluster bearer and checks peer admission and target scope.
    Every peer that fails or misses the deadline is logged at `WARNING` with its
    Node name, the read path, the elapsed time and the failure type.
    The open conversation alone relays disposable SSE drafts and invalidations.
-3. One target for each write. Failed proof of a commit yields an unconfirmed
-   result. A verified `not_home` refusal proves the attempt applied nothing and
-   permits fresh resolution and one new attempt on paths that support it.
+3. One target and one attempt for each write. Failed proof of a commit yields an
+   unconfirmed result.
 4. Global numeric aliases from non-overlapping Host ranges.
    `host_agent_numbers` records them, learned ones included; a number never
    changes. Current
