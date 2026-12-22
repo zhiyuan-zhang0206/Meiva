@@ -180,7 +180,7 @@ CASES = [
     ),
     Case(
         async_no_sync_blocking,
-        "meiva_meta_harness/operations/ops/fixture.py",
+        "meiva_meta_harness/browser_http/fixture.py",
         "import time\n\n\nasync def f():\n    time.sleep(1)\n",
         call=partial(async_no_sync_blocking.main, repo_blocking_helpers=frozenset()),
     ),

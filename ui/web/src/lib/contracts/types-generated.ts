@@ -669,20 +669,6 @@ export interface components {
             per_agent: boolean;
             restart_required: string;
         };
-        ResourceSample: {
-            ts: number;
-            cpu_pct: number;
-            mem_used_gb: number;
-            mem_total_gb: number;
-            mem_pct: number;
-            disk_used_gb: number;
-            disk_total_gb: number;
-            disk_pct: number;
-            battery_percent?: number | null;
-            battery_power?: ("ac" | "battery") | null;
-            battery_charging?: boolean | null;
-            battery_remaining_min?: number | null;
-        };
         ResyncFrame: {
             type: "resync";
             head_seq: string;

@@ -162,16 +162,15 @@ def test_line_counts_reject_impossible_totals(covered: int, total: int) -> None:
         gates.check(_files({"agent/x.py": (covered, total)}), threshold=0, floors={})
 
 
-@pytest.mark.parametrize(("ops_covered", "expected"), [(10, 0), (0, 1)])
+@pytest.mark.parametrize(("builtins_covered", "expected"), [(10, 0), (0, 1)])
 def test_bare_cli_composes_real_workflow_threshold_and_canonical_floors(
-    tmp_path: Path, ops_covered: int, expected: int
+    tmp_path: Path, builtins_covered: int, expected: int
 ) -> None:
     report = tmp_path / "coverage.json"
     classes = {
         **_core_classes(covered=8),
-        "meiva_meta_harness/operations/ops/status.py": (ops_covered, 10),
         "meiva_meta_harness/agent_host/daemon.py": (10, 10),
-        "meiva_builtins": (10, 10),
+        "meiva_builtins": (builtins_covered, 10),
     }
     report.write_text(json.dumps({"files": _files(classes)}))
     env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"} | {
@@ -187,6 +186,4 @@ def test_bare_cli_composes_real_workflow_threshold_and_canonical_floors(
     )
     assert result.returncode == expected, result.stderr
     assert "threshold 80.0%" in result.stdout
-    assert (
-        "meiva_meta_harness/operations/ops coverage 0.0% below floor 90.0%" in result.stdout
-    ) is bool(expected)
+    assert ("meiva_builtins coverage 0.0% below floor 78.0%" in result.stdout) is bool(expected)

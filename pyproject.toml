@@ -690,9 +690,6 @@ root = "meiva_meta_harness/entrypoints/tests"
 root = "meiva_meta_harness/external_bridge/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/host/converge/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/host/env/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -718,12 +715,6 @@ root = "meiva_meta_harness/host_deploy/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/host_root/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/operations/ops/cluster_status/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/operations/ops/private_files/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/pty_sessions/tests"
@@ -873,11 +864,6 @@ reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/cli"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/operations/ops"
 reportAny = "error"
 reportExplicitAny = "error"
 

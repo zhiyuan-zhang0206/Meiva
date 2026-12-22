@@ -12,6 +12,6 @@ exports = ["agent_host", "browser_http", "cli", "deploy_tools", "derived", "desk
 "fleet" = ["agent_host", "browser_http", "domain", "host"]
 "host_deploy" = ["host"]
 "host_root" = ["fleet", "host", "host_deploy"]
-"operations" = ["host", "pty_sessions"]
+"operations" = ["host"]
 "pty_sessions" = ["host"]
 "tests" = ["browser_http", "domain", "host"]

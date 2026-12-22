@@ -7,7 +7,6 @@ exports = ["boot_actions.py", "harness", "names.py", "registry.py"]
 [purity]
 "__init__.py" = "strict"
 "names.py" = "strict"
-"process_profile.py" = "strict"
 
 [uses]
 "tests" = ["harness", "names.py"]

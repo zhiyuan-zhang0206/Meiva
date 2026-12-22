@@ -11,14 +11,10 @@
 #
 # - The band (`BAND_FIRST`..`BAND_LAST`) sits above every `FIXED_PORTS` entry and
 #   below every platform's ephemeral range, so `bind(("127.0.0.1", 0))` — the idiom
-#   the rest of the repository uses, `meiva_meta_harness.cluster.dataplane.pg_tools.free_port`
-#   included — can never be handed a leased number. The two populations are
-#   disjoint, so the throwaway data-plane allocator needs no knowledge of this
-#   module, and neither does a test helper this module did not replace.
+#   the rest of the repository uses — can never be handed a leased number.
 # - Allocation — probe, registry read, publish — happens under one host-wide
 #   `flock`, so two workers cannot pick the same number out of the same gap.
-# - Liveness is a `flock` the holder keeps open for its whole life, the oracle
-#   `meiva_meta_harness.cluster.dataplane.pg_tools` uses for throwaway instances: the kernel drops
+# - Liveness is a `flock` the holder keeps open for its whole life: the kernel drops
 #   it however the holder dies, so a dead holder's numbers are reusable with no pid
 #   bookkeeping — and no pid recycled onto an unrelated process can keep an
 #   abandoned lease alive.
@@ -28,10 +24,8 @@
 #
 # The boundary of the promise, stated once so nobody expects more:
 #
-# - **One OS user.** The registry directory carries the uid (a user's own directory,
-#   the same choice `meiva_meta_harness.cluster.dataplane.pg_tools` makes for throwaway data): two
-#   users on one host have two registries, and could not stop each other's servers
-#   anyway.
+# - **One OS user.** The registry directory carries the uid: two users on one host
+#   have two registries, and could not stop each other's servers anyway.
 # - **One container.** `/dev/shm` is per container, so two containers have two
 #   registries. That matches the boundary that matters — a container has its own
 #   network namespace and therefore its own port space — but it means a lease is
@@ -42,10 +36,8 @@
 # exactly as it would have before. The lease removes collisions *among the holders*,
 # which is the class a test session can control.
 #
-# No product path calls this module. It lives in `base` because `base` is the lowest
-# layer every test tree (`tests/`, `meiva_meta_harness/cli/*/tests`, `gateway/tests`, `base/*/tests`)
-# may import, and `meiva_meta_harness.host.env` already owns the host's port vocabulary
-# (`port_table`).
+# Test support only. It sits under `base` because `base` is the lowest layer every
+# test tree may import.
 
 from __future__ import annotations
 

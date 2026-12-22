@@ -38,7 +38,6 @@ INTERRUPT_POLL_S = 2.0
 # the launchd unit stop grace, and the request-before-signal wait for stdin-EOF/SDK closes.
 STOP_DEFAULT_GRACE_S = 5.0
 STOP_SHORT_GRACE_S = 2.0
-STOP_PTY_SWEEP_GRACE_S = 1.0
 STOP_TOOL_GRACE_S = 3.0
 STOP_MCP_CLOSE_GRACE_S = 10.0
 STOP_BROWSER_COMPANION_GRACE_S = 2 * STOP_MCP_CLOSE_GRACE_S

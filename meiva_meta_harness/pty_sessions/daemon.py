@@ -1,8 +1,7 @@
 """pty-sessions daemon entry: ``python -m meiva_meta_harness.pty_sessions.daemon``.
 
-Takes the home's instance lock (a second start exits at once), sweeps what a
-previous service left running (`ledger.sweep`), serves the unix socket until
-SIGTERM, then closes the sessions still alive.
+Takes the home's instance lock (a second start exits at once), serves the unix
+socket until SIGTERM, then closes the sessions still alive.
 """
 
 from __future__ import annotations
@@ -30,13 +29,11 @@ from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.paths import run_dir
 from base.paths.private_dir import ensure_private_dir
 from meiva.support.sessions.pty.paths import (
-    ledger_path,
     lock_path,
     prepare_service_socket,
     service_socket_path,
 )
 from meiva.support.sessions.pty.socket_dir import UnsafeSocketPathError
-from meiva_meta_harness.pty_sessions import ledger
 from meiva_meta_harness.pty_sessions.service import PtyService
 
 
@@ -89,12 +86,6 @@ def _run(run: Path, homes: ProcessHomes) -> int:
         timers=SYSTEM_TIMERS,
         pid=os.getpid(),
         now=time.time,
-    )
-    ledger.sweep(
-        ledger_path(run),
-        process_control=SYSTEM_PROCESS_CONTROL,
-        own_pid=os.getpid(),
-        timers=SYSTEM_TIMERS,
     )
     path = service_socket_path(run)
     try:

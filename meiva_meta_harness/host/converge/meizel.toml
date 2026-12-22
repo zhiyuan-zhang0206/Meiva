@@ -1,7 +1,4 @@
-exports = ["browser_deps.py", "google_drive.py"]
 
-[uses]
-"tests" = ["browser_deps.py", "google_drive.py"]
 
 [purity]
 "__init__.py" = "strict"

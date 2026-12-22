@@ -1,15 +1,11 @@
-exports = ["auth.py", "predicates.py", "resilience.py", "url_secret.py", "url_text.py"]
+exports = ["auth.py", "predicates.py", "resilience.py"]
 
 [purity]
 "__init__.py" = "strict"
 "predicates.py" = "strict"
-"url_secret.py" = "strict"
-"url_text.py" = "strict"
 
 [roots]
 "resilience.py" = { kinds = ["pid"], why = "agent_phase() staggers generic transport retries by the pid of the process doing the retrying (`os.getpid()`); a caller-supplied pid would stagger by a process that is not running" }
 
 [uses]
 "auth.py" = ["__init__.py"]
-"url_secret.py" = ["url_text.py"]
-"url_text.py" = ["predicates.py"]

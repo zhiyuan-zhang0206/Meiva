@@ -48,18 +48,10 @@ CORE_THRESHOLD_DEFAULT = 85.0
 # Per-risk-domain minimum line floors (percent). A prefix matches every reported
 # file whose path is the prefix itself or starts with "prefix/".
 #
-# Calibrated 2026-08-29 from the first measuring CI run:
-# ops 92.6% / services 73.1% / meiva_builtins 81.6%. Floors sit 2-4 points
-# below the measured baseline — enough buffer for shard-split and flake
-# variance, tight enough that a real regression (a critical module losing
-# its tests) trips the gate.
-#
-# ops is the deploy/rollout/cluster-lifecycle surface (highest incident
-# exposure — a broken upgrade takes the fleet down), so it keeps the
-# tightest buffer; services carries the data-durability daemons
-# (backup/watchdog) and meiva_builtins the plugins.
+# Calibrated from the first measuring CI run. Floors sit 2-4
+# points below the measured baseline: enough buffer for shard-split and flake
+# variance, tight enough that a real regression trips the gate.
 FLOORS: dict[str, float] = {
-    "meiva_meta_harness/operations/ops": 90.0,
     "meiva_meta_harness": 70.0,
     "meiva_builtins": 78.0,
 }

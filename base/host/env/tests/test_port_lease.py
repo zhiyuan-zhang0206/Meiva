@@ -1,7 +1,7 @@
 # meiva:note
 # A leased port belongs to one live holder on this host, never to two.
 #
-# `base.host.env.port_lease` is the authority every test-side port number comes from:
+# `base.host.env.tests.port_lease` is the authority every test-side port number comes from:
 # the session table `tests/fixtures/env_bootstrap.py` pins at import, the per-fixture
 # draws of the data plane, and the free-port helper of each package's tests. Each of
 # those used to ask the kernel for `:0` and close the sockets when its loop ended, so
@@ -27,8 +27,8 @@ from pathlib import Path
 
 import pytest
 
-from base.host.env import port_lease
 from base.host.env.port_table import FIXED_PORTS
+from base.host.env.tests import port_lease
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _LEASE_CHILD = Path(__file__).with_name("_lease_child.py")

@@ -1,99 +1,45 @@
 """Daemon HTTP endpoint — shared `/healthz` + optional daemon-specific routes.
 
-Concurrent-loop trackers live in ``base.daemon.loop_health`` after this module's split.
-
-Long-running daemons (scheduler / agent-host / labeler /
-memory_indexer) previously probed via pidfile. Problem: daemon
-startup order is schema check -> init_gateway_process -> pidfile
-write; in the 1-2s init phase the watchdog has already polled once,
-does not see the pidfile -> misjudges "daemon dead" ->
-subprocess.Popen starts another daemon -> multiple processes run
-simultaneously, race-write the pidfile -> daemon spawns repeatedly in
-a death loop.
-
-Fix matches gateway: probe via HTTP `/healthz` — when the
-daemon binds the port it is a socket-layer signal, truly meaning
-"ready to serve requests"; more stable than pidfile.
+Concurrent-loop trackers live in ``base.daemon.loop_health``.
 
 Design:
 - ``start_health_server(name, port, extra_routes=...)`` starts the
   server in the caller's asyncio loop and returns an
   ``asyncio.Server``; the caller's finally block calls
   ``stop_health_server`` for cleanup
-- bind ``127.0.0.1``-only; daemon healthchecks / RPC are strictly local
+- bind ``127.0.0.1``-only; daemon RPC is strictly local
 - ``/healthz`` is always present: it wraps the identity fields
   ``{"name": ..., "pid": ..., "home": ..., "started_at": ...}`` in the
   shared health envelope, including readiness, liveness, per-component progress,
-  and reasons for degradation. The first three identity fields remain what
-  ``probe_daemon`` verifies. ``Liveness`` tracks one loop; ``LivenessGroup``
+  and reasons for degradation. ``Liveness`` tracks one loop; ``LivenessGroup``
   tracks concurrent loops independently and exposes their snapshots. Stale
   liveness or a degraded component flips the response to 503 so a live sibling
-  cannot hide wedged work from the watchdog.
+  cannot hide wedged work.
 - ``extra_routes``: ``{("POST", "/search"): handler}`` lets a daemon
   expose its own RPCs (e.g. a ``/search`` route)
 - No new dependency — uses stdlib ``asyncio.start_server`` +
   hand-written HTTP parsing
-
-The probe side lives here too (``probe_daemon``): a 200 is only believed
-when the body's ``name``/``home``/``pid`` identify the answering process
-as *this* unit's daemon. See that function's docstring for the outage
-that motivated it.
-
-``probe_home`` is the weaker sibling that verifies ``home`` alone — the
-gateway's ``/api/health``, where uvicorn's reload fork makes a pid comparison
-meaningless. It leaves ``name`` unchecked too, but only until the field has
-rolled out fleet-wide; see that function's docstring for why the order matters.
-Both share ``_health_payload``, so "what a 200 has to contain before it is
-believed" is decided once.
-
-A failed identity check splits into two verdicts (``ProbeVerdict``): a stray
-of our own unit is ``DOWN`` and a respawn fixes it, while a port held by
-another unit's daemon is ``PORT_TAKEN`` — terminal, because no respawn this
-unit can perform will ever free that port.
-
-``home`` is the identity of a **unit**, not of a cluster, and the difference is
-load-bearing: on 2026-07-26 two units OF THE SAME CLUSTER shared one
-machine's localhost namespace (a mirrored loopback),
-so a mismatch here named a same-cluster neighbour. The message says "another
-unit's daemon" for that reason — reading it as "another cluster" sent the first
-diagnosis after port ALLOCATION, which was never the mechanism.
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Callable, Mapping
-from contextlib import AbstractContextManager
-from dataclasses import dataclass
-from enum import Enum
-from functools import partial
-from http.client import HTTPResponse
 from pathlib import Path
-from typing import TypeGuard
-from urllib.parse import urlsplit
 
-from base.cluster.port_preflight import ListenerDiscoveryError, strict_listeners_on
 from base.daemon import health_schema
 from base.daemon.http_transport import BearerRoute, KeepAlive, ServedRoute, start_daemon_http
 from base.daemon.http_transport import RouteHandler as RouteHandler
 from base.daemon.loop_health import LivenessGroup
 from base.daemon.loop_health import LoopProgress as LoopProgress
-from base.host.boundary.untyped import object_of
 from base.native_process.loaded_commit import LoadedCommit
 
 # Re-export trackers moved to loop_health after this module crossed the 800-line ceiling.
 
 _log = logging.getLogger("base.daemon.health")
-
-# The most a probe reads of a health response body: a healthz payload is a small
-# JSON dump, and a foreign responder on the port cannot make a probe buffer more.
-MAX_BODY_BYTES = 64 * 1024
 
 
 class Liveness:
@@ -141,10 +87,9 @@ def _healthz_payload(
 ) -> tuple[int, bytes]:
     """Build the shared GET /healthz envelope, preserving daemon identity.
 
-    ``name``/``pid``/``home`` are the identity triple ``probe_daemon`` checks —
-    a probe that only trusted the status code cannot tell this daemon apart from
-    any other process that happens to hold the port. ``home`` is the daemon's
-    ``$MEIVA_HOME``, i.e. its unit identity.
+    ``name``/``pid``/``home`` tell this daemon apart from any other process that
+    happens to hold the port. ``home`` is the daemon's ``$MEIVA_HOME``, i.e. its
+    unit identity.
 
     ``sha`` is the commit this daemon froze at its own boot. It is answered by
     the daemon process itself, so unlike any on-disk bookmark it cannot be
@@ -195,8 +140,7 @@ def _healthz_payload(
 #   same `$MEIVA_HOME` the entry booted with, so the payload cannot name a home
 #   this process did not start under, and no read of the ambient home happens here.
 # - `liveness`: optional main-loop heartbeat or concurrent-loop group; when
-#   it is not alive, `/healthz` returns 503 instead of 200 so the
-#   watchdog respawns a wedged daemon. Groups also expose per-loop
+#   it is not alive, `/healthz` returns 503 instead of 200. Groups also expose per-loop
 #   progress snapshots in the response.
 # - `components`: optional per-component health state. A callable is evaluated
 #   for each request, so a daemon can report fresh worker progress without
@@ -267,439 +211,6 @@ async def start_health_server(
         keep_alive=keep_alive,
         gzip_routes=gzip_routes,
     )
-
-
-# meiva:note
-# ``INCONCLUSIVE`` is the fourth answer, and not a quieter ``DOWN``: the observation ran out of its
-# own time bound before it could read anything (a host too busy to let a subcommand finish), so it
-# is evidence of neither a missing listener nor a serving one. It forbids a respawn like
-# ``UNAVAILABLE`` and never resolves an open condition, and a caller that grades alerts must not
-# read it as a failure reading — a busy host is reported by its own quieter signal.
-class ProbeVerdict(Enum):
-    """What one probe concluded — and, when not alive, whether a respawn can help.
-
-    ``DOWN`` and ``PORT_TAKEN`` are both "not alive", but they are categorically
-    different conditions and only one of them is a healthcheck's business:
-
-    - ``DOWN`` — nothing this unit can identify holds the port (refused, timed
-      out, 503, or a stray answering under *this* unit's own home+name).
-      Restarting the installed unit can restore its listener.
-    - ``PORT_TAKEN`` — the port answers as something outside this unit's
-      reach: another ``$MEIVA_HOME``'s daemon, a different daemon kind, or a
-      process serving a different protocol. Restarting this unit leaves that
-      listener in place and the port stays bound.
-
-    ``UNAVAILABLE`` means inspection itself failed. It is not evidence of a
-    missing listener and forbids automatic respawn during this round.
-
-    The line is the UNIT, not the cluster: two units of one cluster on
-    one machine are as unkillable to each other as two clusters would be.
-
-    The distinction lives here rather than in a ``startswith("identity
-    mismatch")`` read of ``detail``, which would be a second definition of the
-    same fact in every caller that wanted to branch on it."""
-
-    ALIVE = "alive"
-    DOWN = "down"
-    PORT_TAKEN = "port-taken"
-    UNAVAILABLE = "unavailable"
-    INCONCLUSIVE = "inconclusive"
-
-
-# Exit codes a daemon healthcheck's `main()` uses, so the watchdog's
-# "healthcheck <x> reported failure (exit N)" line (and any OS scheduler running
-# the module standalone) can tell "still trying" from "needs a human". 2 is left
-# alone — argparse's usage-error code.
-EXIT_RESPAWN_FAILED = 1
-EXIT_PORT_TAKEN = 3
-
-
-@dataclass(frozen=True)
-class DaemonProbe:
-    """Outcome of one ``/healthz`` identity probe.
-
-    ``detail`` is populated on EVERY outcome so a caller can log *why* — the
-    outage below ran for 98 minutes emitting nothing but "daemon alive".
-
-    Build via ``up()`` / ``down()`` / ``port_taken()``; each reads at the call
-    site as the verdict it is, where a bare positional would not. ``alive`` and
-    ``terminal`` are derived from ``verdict``, so the two questions a caller asks
-    ("is it serving?", "can I fix it?") cannot drift apart."""
-
-    verdict: ProbeVerdict
-    detail: str
-    source_sha: str | None = None
-    timed_out: bool = False
-
-    @property
-    def alive(self) -> bool:
-        return self.verdict is ProbeVerdict.ALIVE
-
-    @property
-    def terminal(self) -> bool:
-        """No respawn this process can perform will change this verdict.
-
-        True for ``PORT_TAKEN`` or unavailable inspection. A caller must report and
-        stop, not retry — see ``ProbeVerdict`` for why respawning cannot win.
-        Nothing is persisted to remember it: the state self-clears, because once
-        the occupant goes away the next probe simply reads ``DOWN`` and the
-        normal respawn path runs."""
-        return self.verdict in (
-            ProbeVerdict.PORT_TAKEN,
-            ProbeVerdict.UNAVAILABLE,
-            ProbeVerdict.INCONCLUSIVE,
-        )
-
-    # meiva:note
-    # The observation did not read the thing it watches, either way: "inspection failed" and "ran
-    # out of time" are both silent about what the unit is doing, so neither is evidence of damage
-    # and neither may resolve one. A reporter of a condition acts on this.
-    @property
-    def unknown(self) -> bool:
-        return self.verdict in (ProbeVerdict.UNAVAILABLE, ProbeVerdict.INCONCLUSIVE)
-
-    @classmethod
-    def up(cls, detail: str, *, source_sha: str | None = None) -> DaemonProbe:
-        return cls(verdict=ProbeVerdict.ALIVE, detail=detail, source_sha=source_sha)
-
-    @classmethod
-    def down(cls, detail: str, *, timed_out: bool = False) -> DaemonProbe:
-        return cls(verdict=ProbeVerdict.DOWN, detail=detail, timed_out=timed_out)
-
-    @classmethod
-    def unavailable(cls, detail: str) -> DaemonProbe:
-        """Inspection failed; no safe restart decision can be made this round."""
-        return cls(verdict=ProbeVerdict.UNAVAILABLE, detail=detail)
-
-    # meiva:note
-    # Built by a check that spent its whole observation budget without reading anything. `terminal`
-    # and `unknown` both hold, so no respawn follows and no open condition resolves.
-    @classmethod
-    def inconclusive(cls, detail: str) -> DaemonProbe:
-        return cls(verdict=ProbeVerdict.INCONCLUSIVE, detail=detail)
-
-    @classmethod
-    def port_taken(cls, detail: str) -> DaemonProbe:
-        """Something outside this unit's reach holds the port — terminal."""
-        return cls(verdict=ProbeVerdict.PORT_TAKEN, detail=detail)
-
-
-# Socket budget for one loopback HTTP observation. The supervisor owns the
-# policy for acting on that observation.
-PROBE_TIMEOUT_S = 5.0
-
-
-def recorded_pid(pidfile: Path) -> int | None:
-    """This unit's recorded pid, or None when no readable pidfile exists."""
-    try:
-        return int(pidfile.read_text().strip())
-    except (FileNotFoundError, ValueError):
-        return None
-
-
-def _is_str_object_dict(value: object) -> TypeGuard[dict[str, object]]:
-    return isinstance(value, dict)
-
-
-def _is_object_list(value: object) -> TypeGuard[list[object]]:
-    return isinstance(value, list)
-
-
-# meiva:note
-# The status of a GET on `url` and, for a 2xx, its body (capped at `MAX_BODY_BYTES`). The opener is
-# a loopback URL from settings. `urlopen` types its answer `Any`; a parameter typed with the real
-# `HTTPResponse` takes it without naming the `Any`.
-def _get_capped(
-    opener: Callable[[str], AbstractContextManager[HTTPResponse]], url: str
-) -> tuple[int, bytes]:
-    with opener(url) as resp:
-        if not (200 <= resp.status < 300):
-            return resp.status, b""
-        return resp.status, resp.read(MAX_BODY_BYTES)
-
-
-def _health_payload(url: str, timeout_s: float) -> dict[str, object] | DaemonProbe:
-    """The JSON object a health endpoint answered with, or the not-alive verdict
-    that trying to read one produced.
-
-    The single place that decides how much of a 200 has to be true before any
-    identity check even gets to run — shared by ``probe_daemon_identity`` and
-    ``probe_unit_home`` so the two cannot drift on "is this an Meiva health endpoint at
-    all". A foreign process on the port can return anything, so the body is parsed
-    defensively and the mismatch reported rather than raised out of a cron-invoked
-    healthcheck.
-
-    Which verdict each failure earns follows ``ProbeVerdict``: an unreachable port
-    or a non-2xx is ``DOWN`` (our own daemon, absent or wedged — a respawn is the
-    fix), while a 200 whose body is not an Meiva payload at all is ``PORT_TAKEN``
-    (something we cannot kill answers there, so respawning only walks into the
-    bound port).
-    """
-    try:
-        status, body = _get_capped(partial(urllib.request.urlopen, timeout=timeout_s), url)
-        if not (200 <= status < 300):
-            return DaemonProbe.down(f"healthz returned HTTP {status}")
-    except urllib.error.HTTPError as exc:
-        detail = f"healthz returned HTTP {exc.code}"
-        try:
-            parsed = object_of(json.loads, exc.read(MAX_BODY_BYTES))
-        except json.JSONDecodeError:
-            return DaemonProbe.down(detail)
-        if _is_str_object_dict(parsed):
-            reasons_raw = parsed.get("degraded_reasons")
-            if _is_object_list(reasons_raw):
-                reasons = "; ".join(reason for reason in reasons_raw if isinstance(reason, str))
-                if reasons:
-                    detail += f"; degraded: {reasons}"
-        return DaemonProbe.down(detail)
-    except OSError as exc:
-        cause = exc.reason if isinstance(exc, urllib.error.URLError) else exc
-        return DaemonProbe.down(
-            f"healthz unreachable: {type(exc).__name__}: {exc}",
-            timed_out=isinstance(cause, TimeoutError),
-        )
-    try:
-        parsed = object_of(json.loads, body)
-    except json.JSONDecodeError:
-        return DaemonProbe.port_taken(f"healthz body is not JSON — foreign process on {url}")
-    if not _is_str_object_dict(parsed):
-        return DaemonProbe.port_taken(
-            f"healthz body is not a JSON object — foreign process on {url}"
-        )
-    return parsed
-
-
-def probe_home(
-    url: str,
-    *,
-    expected_home: Path,
-    timeout_s: float = PROBE_TIMEOUT_S,
-    source_name: str | None = None,
-) -> DaemonProbe:
-    """Probe a health endpoint that carries ``home`` but no ``name``/``pid``,
-    ALWAYS returning a verdict.
-
-    The total wrapper (same contract as ``probe_daemon``); ``probe_unit_home`` is the
-    probe. Used for the gateway's ``/api/health``, and it is the probe where
-    losing a verdict costs most: the gateway is what the cluster health probe
-    polls, with ``--auto-rollback --threshold 3`` armed against it.
-    """
-    try:
-        return probe_unit_home(
-            url, expected_home=expected_home, timeout_s=timeout_s, source_name=source_name
-        )
-    except Exception as exc:
-        _log.exception("[probe_home] %s probe raised unexpectedly; treating as down", url)
-        return DaemonProbe.down(f"probe raised {type(exc).__name__}: {exc}")
-
-
-def probe_unit_home(
-    url: str,
-    *,
-    expected_home: Path,
-    timeout_s: float = PROBE_TIMEOUT_S,
-    source_name: str | None = None,
-) -> DaemonProbe:
-    """2xx from ``url`` AND a ``home`` matching this unit's ``$MEIVA_HOME``.
-
-    The same failure mode ``probe_daemon`` exists for — a 200 only proves
-    *something* holds the port — but with the ``name``/``pid`` arms not checked.
-    The two are not the same kind of omission:
-
-    - ``pid`` is dropped **by decision**. The gateway runs uvicorn with reload
-      configurable, so it answers from a worker forked out of the process that
-      wrote ``gateway_pidfile``: a legitimate gateway routinely reports a pid its
-      own pidfile never recorded, making the comparison meaningless.
-    - ``name`` is **pending, not rejected**. ``/api/health`` now emits
-      ``name="gateway"``, but adding the arm here is the contract half of an
-      expand-contract pair and may only land once every deployed gateway
-      emits the field. A rolling upgrade updates runners and the gateway at
-      different moments; a ``name`` mismatch is ``PORT_TAKEN``, which is terminal
-      (``docs/decisions/runtime/processes/identity/2026-07-29-identity-mismatch-is-terminal.md``), so a runner
-      on new code probing a gateway still on old code would read ``name=None`` and
-      terminal-fail a perfectly healthy gateway — the very thing ``meiva cluster
-      health-probe`` polls with ``--auto-rollback --threshold 3`` armed. **Do not
-      add the arm without confirming the payload has rolled out fleet-wide.**
-
-    Keep liveness compatible with nameless answers. A caller can separately bind
-    the optional release evidence to the expected service name.
-
-    A ``home`` mismatch is ``PORT_TAKEN`` for the same reason it is in
-    ``probe_daemon_identity``: the occupant lives in another unit's session, so no
-    respawn this unit performs can free the port.
-    """
-    payload = _health_payload(url, timeout_s)
-    if isinstance(payload, DaemonProbe):
-        return payload
-    got_home, wanted_home = payload.get("home"), str(expected_home)
-    if got_home != wanted_home:
-        return DaemonProbe.port_taken(
-            f"identity mismatch on {url}: home={got_home!r} != {wanted_home!r} — "
-            "another unit's daemon holds this port"
-        )
-    sha = payload.get("sha") if source_name and payload.get("name") == source_name else None
-    return DaemonProbe.up(f"home {wanted_home}", source_sha=sha if isinstance(sha, str) else None)
-
-
-def probe_daemon(
-    name: str,
-    url: str,
-    *,
-    pidfile: Path,
-    expected_home: Path,
-    timeout_s: float = PROBE_TIMEOUT_S,
-) -> DaemonProbe:
-    """Probe a daemon's ``/healthz`` and verify the answering process is ours,
-    ALWAYS returning a verdict.
-
-    This is the total wrapper; ``probe_daemon_identity`` below is the probe itself. The
-    watchdog's contract needs a ``DaemonProbe``, not an exception: it isolates
-    each check, so a raising probe does not take the round down — it just means
-    the service is never judged alive-or-dead, **so no restart is ever
-    attempted**, while every 60s round writes a fresh multi-KB traceback. That is
-    the failure `browser-mcp` ran in on the `win` runner until 2026-07-29, whose
-    watchdog log reached 50 MB.
-
-    Six healthchecks route through here (heartbeat, labeler, memory-indexer, ops,
-    events-maintenance, agent-host), so a single escaping exception type silences
-    six services' revival at once. The inner probe's narrow catches are kept —
-    they produce the good user-facing ``detail`` strings — and anything they
-    miss is caught here, logged with a traceback, and reported as down.
-    """
-    try:
-        return probe_daemon_identity(
-            name, url, pidfile=pidfile, expected_home=expected_home, timeout_s=timeout_s
-        )
-    except Exception as exc:
-        # Down, not "unknown": a verdict the watchdog can act on beats silence.
-        # An unforeseen probe failure is not evidence of a healthy daemon.
-        _log.exception("[probe_daemon] %s probe raised unexpectedly; treating as down", name)
-        return DaemonProbe.down(f"probe raised {type(exc).__name__}: {exc}")
-
-
-# meiva:note
-# A stranger answering this unit's port can only be called "not this unit's daemon", so
-# three automatic restarts recount one anonymous blocker and nobody can act on it (#5525:
-# four of five such outages were exactly this). The verdict itself stays what it was: the
-# answer says this home's daemon is not the one listening, never that this root owns a live
-# generation. One lookup on this branch only -- never on an ordinary down verdict --
-# names the listeners; `strict_listeners_on` owns that fact (it falls back to lsof where
-# macOS denies psutil's global scan), and an unavailable lookup degrades the detail rather
-# than the verdict.
-def _listening_holders(url: str) -> str:
-    port = urlsplit(url).port
-    if port is None:
-        return "unknown"
-    try:
-        pids = strict_listeners_on(port)
-    except (ListenerDiscoveryError, OSError):
-        return "unknown"
-    if not pids:
-        return "unknown"
-    return ", ".join(f"pid {pid} {_process_label(pid)}" for pid in pids)
-
-
-# meiva:note
-# A process this user cannot read still gets its pid named; psutil refuses the name and path.
-def _process_label(pid: int) -> str:
-    import psutil
-
-    try:
-        process = psutil.Process(pid)
-        return f"{process.name()} ({process.exe()})"
-    except psutil.Error:
-        return "(not readable by this user)"
-
-
-def probe_daemon_identity(
-    name: str,
-    url: str,
-    *,
-    pidfile: Path,
-    expected_home: Path,
-    timeout_s: float = PROBE_TIMEOUT_S,
-    listener_lookup: Callable[[str], str] = _listening_holders,
-) -> DaemonProbe:
-    """Probe a daemon's ``/healthz`` AND verify the answering process is ours.
-
-    HTTP 200 only proves *something* listens on that port. On 2026-07-24 a
-    pytest-leaked restarter daemon — a different ``$MEIVA_HOME``, but fallen back
-    to prod's default health port because the test session pinned none —
-    answered 200 for 98 minutes while prod's own restarter was dead. The watchdog
-    saw green every round, never respawned, and every agent it should have
-    restarted stayed frozen. A status-code-only probe cannot distinguish that from
-    health, so the body's identity is checked too:
-
-    - ``name`` — the daemon kind asked for.
-    - ``home`` — the ``$MEIVA_HOME`` the answering process runs under, i.e. its
-      unit identity. This is what an impostor from another unit fails, and it is
-      the only signal that works for a daemon whose pid legitimately differs from
-      its pidfile (a supervisor that forks its server).
-    - ``pid`` — must equal this unit's pidfile, catching a same-home stray too.
-
-    Anything that is not a positive match — non-2xx, a non-JSON body, missing
-    keys, a missing pidfile — is not alive. A missing pidfile is deliberately NOT
-    treated as "unverifiable, assume alive": every daemon writes its pidfile
-    *before* binding ``/healthz``, so 200-without-a-pidfile is never our own
-    daemon mid-startup — something else is answering.
-
-    **Which not-alive verdict is which** (see ``ProbeVerdict``): the line is
-    whether the listener belongs to the installed unit.
-
-    - ``name`` or ``home`` mismatch, or a body that is not an Meiva ``/healthz`` at
-      all → ``PORT_TAKEN``. The foreign listener keeps the port bound across a
-      restart of this unit.
-    - a ``pid`` that this unit's pidfile does not record, and a missing pidfile,
-      stay ``DOWN``. Both are reached only *after* name and home matched, so the
-      answering process belongs to this unit and this daemon kind — a stray of
-      our own that can be addressed by restarting the installed unit.
-
-    Note ``urlopen`` raises ``HTTPError`` for 4xx/5xx, so a liveness-stale 503
-    lands in the unreachable branch — ``DOWN``, which is right: that is our own
-    daemon with a wedged loop, and respawning it is the intended cure.
-
-    ``_health_payload``'s narrow catches are for the failures with a *useful*
-    detail string. They are not the safety net: ``urlopen``/``read`` also raise
-    ``http.client.HTTPException`` (a malformed status line or a truncated body —
-    neither an ``OSError``), and ``recorded_pid`` can hit an ``OSError`` this
-    frame does not wrap. ``probe_daemon`` is the wrapper that guarantees a
-    verdict regardless.
-    """
-    payload = _health_payload(url, timeout_s)
-    if isinstance(payload, DaemonProbe):
-        return payload
-
-    got_name, got_home, got_pid = payload.get("name"), payload.get("home"), payload.get("pid")
-    if got_name != name:
-        return DaemonProbe.port_taken(
-            f"identity mismatch on {url}: name={got_name!r} != {name!r} — "
-            "a different daemon kind holds this port"
-        )
-    wanted_home = str(expected_home)
-    if got_home != wanted_home:
-        return DaemonProbe.port_taken(
-            f"identity mismatch on {url}: home={got_home!r} != {wanted_home!r} — "
-            "another unit's daemon holds this port"
-        )
-    recorded = recorded_pid(pidfile)
-    if recorded is None:
-        return DaemonProbe.down(
-            f"{url} answers but no pidfile at {pidfile} — not this unit's daemon; "
-            f"listening: {listener_lookup(url)}"
-        )
-    if got_pid != recorded:
-        return DaemonProbe.down(
-            f"identity mismatch on {url}: healthz pid={got_pid!r} != pidfile pid={recorded} — "
-            "a stray process holds this port"
-        )
-    # The commit is evidence separate from the liveness verdict: a daemon on
-    # stale code is *alive*, and failing it here would have every watchdog
-    # respawn its daemon the moment a rollout advances the checkout, racing the
-    # orchestrated restart. Surfacing it is the job; acting on it is not.
-    got_sha = payload.get("sha")
-    if isinstance(got_sha, str) and got_sha:
-        return DaemonProbe.up(f"pid {recorded}, code {got_sha[:7]}", source_sha=got_sha)
-    return DaemonProbe.up(f"pid {recorded}")
 
 
 async def stop_health_server(server: asyncio.Server) -> None:

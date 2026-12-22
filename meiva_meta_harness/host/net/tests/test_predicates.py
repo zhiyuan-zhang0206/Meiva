@@ -1,4 +1,4 @@
-"""`base/host/net/predicates.py` — the dependency-free loopback + IPv4-literal predicates."""
+"""`base/host/net/predicates.py` — the dependency-free loopback predicate."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from base.host.net.predicates import is_ipv4_literal, is_loopback_host
+from base.host.net.predicates import is_loopback_host
 
 
 @pytest.mark.parametrize(
@@ -41,30 +41,3 @@ def test_predicates_import_only_the_standard_library() -> None:
         for alias in node.names
     }
     assert imported <= {"__future__", "ipaddress"}, imported
-
-
-@pytest.mark.parametrize(
-    "host",
-    ["10.0.0.72", "127.0.0.1", "0.0.0.0", "10.0.0.5", "1.2.3.4", " 1.2.3.4 "],  # noqa: S104 — test data, classifying addresses, not binding
-)
-def test_ipv4_literal_hosts(host: str) -> None:
-    assert is_ipv4_literal(host) is True
-
-
-@pytest.mark.parametrize(
-    "host",
-    [
-        "localhost",
-        "example.com",
-        "runner.overlay.example.net",
-        "",
-        "::1",
-        "[::1]",
-        "2607:7700:0:54::6467:6048",
-        "[2607:7700:0:54::6467:6048]",
-        "999.1.1.1",  # out-of-range octet — not a valid literal
-        "1.2.3",  # incomplete
-    ],
-)
-def test_non_ipv4_literal_hosts(host: str) -> None:
-    assert is_ipv4_literal(host) is False

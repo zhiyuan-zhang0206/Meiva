@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
 import tarfile
@@ -12,6 +11,7 @@ from pathlib import Path
 
 import httpx
 
+from base.host import atomic_io
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.lifecycle import child_environment, run_bounded
@@ -37,21 +37,7 @@ def read_symlink_target(link: Path) -> Path | None:
 
 def write_bytes_atomic(path: Path, data: bytes, *, mode: int = 0o644) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        mode="wb",
-        dir=path.parent,
-        prefix=f".{path.name}.",
-        delete=False,
-    ) as stream:
-        tmp = Path(stream.name)
-        try:
-            _ = stream.write(data)
-            stream.flush()
-            os.fchmod(stream.fileno(), mode & 0o777)
-            os.fsync(stream.fileno())
-            _ = tmp.replace(path)
-        finally:
-            tmp.unlink(missing_ok=True)
+    atomic_io.write_bytes_atomic(path, data, mode=mode)
 
 
 def write_text_atomic(path: Path, text: str, *, mode: int = 0o644) -> None:

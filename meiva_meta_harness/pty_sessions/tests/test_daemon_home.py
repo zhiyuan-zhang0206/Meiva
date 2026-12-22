@@ -10,7 +10,7 @@ from pathlib import Path
 from base.paths import repo_root, run_dir
 from meiva.support.sessions.backend import PtySessionBackend
 from meiva.support.sessions.pty.client import PtyClientConfig
-from meiva.support.sessions.pty.paths import ledger_path, lock_path, service_socket_path
+from meiva.support.sessions.pty.paths import lock_path, service_socket_path
 from meiva_meta_harness.host.tests.short_tmp import short_tmp as short_tmp
 from meiva_meta_harness.pty_sessions import daemon as pty_daemon
 
@@ -52,7 +52,6 @@ def test_pty_daemon_binds_under_host_home(tmp_path: Path, short_tmp: Path) -> No
         backend = PtySessionBackend(PtyClientConfig(socket_path=sock), node_home)
         assert backend.service_available()
         assert backend.new_session("cli-home-check", "", tmp_path, env={"TERM": "dumb"})
-        assert ledger_path(run).exists()
         ok, _ = backend.kill_session("cli-home-check", graceful=False)
         assert ok
     finally:

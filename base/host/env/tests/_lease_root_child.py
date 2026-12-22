@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import sys
 
-from base.host.env.port_lease import registry_dir
+from base.host.env.tests.port_lease import registry_dir
 
 
 def main() -> None:

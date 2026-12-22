@@ -128,13 +128,13 @@ def test_free_floating_background_work_names_the_service_loop_alternative(
 ) -> None:
     _write(
         _repo,
-        "meiva_meta_harness/operations/ops/work.py",
+        "meiva_meta_harness/browser_http/work.py",
         "import asyncio\n\nasync def kick(job):\n    asyncio.create_task(job())\n",
     )
 
     assert lcs.main([], repo_root=_repo, baseline_base="HEAD", parse_ast=ast.parse) == 1
     output = capsys.readouterr().out
-    assert "meiva_meta_harness/operations/ops/work.py:4:" in output
+    assert "meiva_meta_harness/browser_http/work.py:4:" in output
     assert "`asyncio-task` `kick`" in output
     assert "its own service loop" in output
     assert "per-iteration `async with asyncio.TaskGroup()`" in output

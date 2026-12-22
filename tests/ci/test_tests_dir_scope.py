@@ -49,8 +49,8 @@ def test_async_lint_exempts_a_package_tests_directory(
     from scripts.lint import async_no_sync_blocking as lint
 
     body = "import time\n\nasync def handler() -> None:\n    time.sleep(1)\n"
-    _write(tmp_path, "meiva_meta_harness/operations/ops/agents/tests/test_handler.py", body)
-    _write(tmp_path, "meiva_meta_harness/operations/ops/tests/test_ops.py", body)
+    _write(tmp_path, "meiva_meta_harness/browser_http/agents/tests/test_handler.py", body)
+    _write(tmp_path, "meiva_meta_harness/browser_http/tests/test_routes.py", body)
     (tmp_path / "base").mkdir()
     assert (
         lint.main(
@@ -62,7 +62,7 @@ def test_async_lint_exempts_a_package_tests_directory(
         == 0
     )
 
-    _write(tmp_path, "meiva_meta_harness/operations/ops/agents/handler.py", body)
+    _write(tmp_path, "meiva_meta_harness/browser_http/agents/handler.py", body)
     assert (
         lint.main(
             [],
@@ -232,14 +232,14 @@ def _hook_selects(hook_id: str, path: str) -> bool:
             False,
         ),
         ("lint-async-no-sync-blocking", "ops/tests/test_x.py", False),
-        ("types-codegen-fresh", "meiva_meta_harness/operations/ops/status.py", False),
+        ("types-codegen-fresh", "meiva_meta_harness/operations/status.py", False),
         ("types-codegen-fresh", "meiva_meta_harness/browser_http/contracts/schedules.py", True),
         ("types-codegen-fresh", "meiva_meta_harness/browser_http/agents/tests/test_x.py", False),
         ("types-codegen-fresh", "meiva_meta_harness/browser_http/contracts/config.py", True),
         ("types-codegen-fresh", "base/api_contracts/tests/test_contracts.py", False),
         (
             "types-codegen-fresh",
-            "meiva_meta_harness/operations/ops/cluster_status/tests/test_x.py",
+            "meiva_meta_harness/operations/tests/test_x.py",
             False,
         ),
         ("lint-pyright-test-environments", "meiva/support/packages/tests/test_x.py", True),

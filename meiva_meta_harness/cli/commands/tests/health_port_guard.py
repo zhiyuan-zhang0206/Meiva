@@ -2,7 +2,7 @@
 
 import pytest
 
-from base.host.env import port_lease
+from base.host.env.tests import port_lease
 
 __all__ = ["guard_health_port_gate"]
 
@@ -13,7 +13,7 @@ def guard_health_port_gate(request: pytest.FixtureRequest) -> None:
 
     The gate dials this unit's daemon `/healthz` ports before launching (issue
 
-    dedicated test band (`base.host.env.port_lease`), so the real gate dials this
+    dedicated test band (`base.host.env.tests.port_lease`), so the real gate dials this
     session's own leased ports and never touches production defaults or ephemeral
     OS ports.
 

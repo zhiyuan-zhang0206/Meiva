@@ -13,7 +13,7 @@ import httpx
 import pytest
 from pydantic import TypeAdapter
 
-from base.host.env import port_lease
+from base.host.env.tests import port_lease
 from meiva_meta_harness.derived.memory_indexer.cli import parse_explicit_launch
 
 _REPO = Path(__file__).resolve().parents[4]

@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import pytest
 
-from base.host.env import port_lease
 from base.host.env.health_ports import DEFAULT_PORTS
 from base.host.env.port_table import FIXED_PORTS
+from base.host.env.tests import port_lease
 
 _PRIVATE_TEST_PORTS_START = 21000
 

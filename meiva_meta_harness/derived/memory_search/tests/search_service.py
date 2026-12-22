@@ -15,7 +15,7 @@ from pathlib import Path
 
 import uvicorn
 
-from base.host.env import port_lease
+from base.host.env.tests import port_lease
 from meiva_meta_harness.derived.memory_search.app import build_app
 from meiva_meta_harness.derived.memory_search.store import MemoryStore
 

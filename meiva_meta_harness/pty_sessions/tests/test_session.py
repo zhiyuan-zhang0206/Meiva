@@ -33,9 +33,8 @@ from base.native_process.ownership import OwnedProcess
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.native_process.tests.fake_process_control import FakeProcessControl
 from base.paths import meiva_home
-from meiva.support.sessions.pty import client, closure, protocol
+from meiva.support.sessions.pty import client, protocol
 from meiva.support.sessions.record import SessionRecord
-from meiva_meta_harness.pty_sessions import ledger
 from meiva_meta_harness.pty_sessions import session as session_module
 from meiva_meta_harness.pty_sessions.service import PtyService
 from meiva_meta_harness.pty_sessions.session import PtySession
@@ -234,26 +233,6 @@ def tty_session(tmp_path: Path) -> Iterator[TtySession]:
         for session in sessions:
             os.close(session.master_fd)
             os.close(session._log_fd)
-
-
-def test_startup_sweep_closes_recorded_shell_and_foreground_group(
-    tty_session: TtySession, tmp_path: Path
-) -> None:
-    session, foreground_pid = tty_session("meiva-test-sweep")
-    job = OwnedProcess.capture(psutil.Process(foreground_pid))
-    assert job.live()
-    path = tmp_path / "pty-sessions.json"
-    ledger.write(path, [closure.Target(session.name, session.shell, (job,))])
-
-    outcome = ledger.sweep(
-        path, process_control=SYSTEM_PROCESS_CONTROL, own_pid=os.getpid(), timers=SYSTEM_TIMERS
-    )
-
-    assert outcome.closed == (closure.ClosedSession(session.name, session.shell),)
-    assert not outcome.survivors
-    assert not session.shell.live()
-    assert not job.live()
-    assert ledger.read(path) == []
 
 
 def test_a_concrete_group_signal_error_is_not_a_success(live_session: MakeSession) -> None:

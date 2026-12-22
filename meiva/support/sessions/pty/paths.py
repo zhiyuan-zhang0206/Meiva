@@ -1,8 +1,7 @@
 """Locations and bounds shared by the pty-sessions service and its clients.
 
 Everything lives under ``$MEIVA_HOME/run/``: the service's unix socket
-(``pty-sessions.sock``), its instance lock (``pty-sessions.lock``), its ledger
-(``pty-sessions.json``); transcripts stay at ``$MEIVA_HOME/logs/<name>.out.log``.
+(``pty-sessions.sock``) and its instance lock (``pty-sessions.lock``); transcripts stay at ``$MEIVA_HOME/logs/<name>.out.log``.
 Old ``pty-close-notices.json`` files are retained only for inspection.
 """
 
@@ -88,11 +87,6 @@ def check_service_socket(socket_path: Path) -> None:
 def lock_path(run: Path) -> Path:
     """The service's instance lock (``run/pty-sessions.lock``), held while it runs."""
     return run / "pty-sessions.lock"
-
-
-def ledger_path(run: Path) -> Path:
-    """The service's own ledger of live shell identities (``run/pty-sessions.json``)."""
-    return run / "pty-sessions.json"
 
 
 # meiva:note

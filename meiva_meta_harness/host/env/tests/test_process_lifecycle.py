@@ -14,10 +14,8 @@ from base.host.env.process_lifecycle import (
     EXTERNAL_HARNESSES,
     PROCESS_LIFECYCLES,
     DeployOperation,
-    DurableRecord,
     FdLimit,
     Group,
-    HostDeath,
     Lifecycle,
     ProcessKind,
     SidecarKind,
@@ -121,30 +119,11 @@ def test_own_session_kinds_and_host_turn_children() -> None:
     assert (ProcessKind.SCHEDULE_JOB, None) not in own
 
 
-def test_host_death_for_turn_children_stays_in_the_launchd_group() -> None:
-    harness = lifecycle_for(ProcessKind.MEIVA_HARNESS)
-    codex = lifecycle_for(ProcessKind.EXTERNAL_CLI, harness="codex")
-    claude = lifecycle_for(ProcessKind.EXTERNAL_CLI, harness="claude_code")
-    for lifecycle in (harness, codex, claude):
-        assert lifecycle.host_death is HostDeath.UNIT_GROUP
-        assert lifecycle.durable_record is DurableRecord.NONE
-    assert harness.group is Group.INHERIT
-    assert codex.group is Group.INHERIT
-    assert claude.group is Group.SDK_OWNED
-
-
-def test_only_antigravity_keeps_a_plain_per_agent_process_record() -> None:
-    agy = lifecycle_for(ProcessKind.EXTERNAL_CLI, harness="antigravity")
-    assert agy.group is Group.OWN_SESSION
-    assert agy.host_death is HostDeath.REAP_AT_NEXT_START
-    assert agy.durable_record is DurableRecord.PER_AGENT_PROCESS_ROW
-    per_agent = {
-        (kind, variant)
-        for (kind, variant), lifecycle in _all_lifecycles()
-        if lifecycle.durable_record is DurableRecord.PER_AGENT_PROCESS_ROW
-    }
-    assert per_agent == {(ProcessKind.EXTERNAL_CLI, "antigravity")}
-    assert "writer_fence" not in {record.value for record in DurableRecord}
+def test_turn_children_stay_in_the_launchd_group() -> None:
+    assert lifecycle_for(ProcessKind.MEIVA_HARNESS).group is Group.INHERIT
+    assert lifecycle_for(ProcessKind.EXTERNAL_CLI, harness="codex").group is Group.INHERIT
+    assert lifecycle_for(ProcessKind.EXTERNAL_CLI, harness="claude_code").group is Group.SDK_OWNED
+    assert lifecycle_for(ProcessKind.EXTERNAL_CLI, harness="antigravity").group is Group.OWN_SESSION
 
 
 def test_exec_stop_plans_use_grace_and_cancel_signal() -> None:
@@ -193,19 +172,7 @@ def test_stop_spec_and_lifecycle_validation_fail_fast() -> None:
     with pytest.raises(ValueError, match="signal"):
         _ = StopSpec(signal=0)
     with pytest.raises(ValueError, match="share a parent/unit group"):
-        _ = Lifecycle(
-            restart_owner=lifecycle_for(ProcessKind.TOOL).restart_owner,
-            group=Group.INHERIT,
-            stop=StopSpec(target=StopTarget.GROUP),
-            host_death=HostDeath.PARENT_GROUP,
-        )
-    with pytest.raises(ValueError, match="REAP_AT_NEXT_START"):
-        _ = Lifecycle(
-            restart_owner=lifecycle_for(ProcessKind.SCHEDULE).restart_owner,
-            group=Group.OWN_SESSION,
-            stop=StopSpec(target=StopTarget.GROUP),
-            host_death=HostDeath.REAP_AT_NEXT_START,
-        )
+        _ = Lifecycle(group=Group.INHERIT, stop=StopSpec(target=StopTarget.GROUP))
 
 
 def test_unknown_kind_harness_sidecar_and_reason_fail_fast() -> None:

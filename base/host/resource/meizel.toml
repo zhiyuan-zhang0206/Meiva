@@ -1,5 +1,0 @@
-exports = ["reading.py"]
-
-[purity]
-"." = "strict"
-"reading.py" = "strict"

@@ -1,10 +1,8 @@
 """base.paths — per-agent workspace layout."""
 
-import os
 from pathlib import Path
 
 from base import paths
-from base.daemon import health
 from base.daemon.endpoints import ServiceEndpoints
 
 
@@ -15,13 +13,6 @@ def test_daemon_pidfile_uses_run_directory_only(tmp_path: Path) -> None:
         .pidfile
     )
     assert current == tmp_path / "run" / "agent_host.pid"
-    (tmp_path / current.name).write_text(str(os.getpid()))
-
-    assert health.recorded_pid(current) is None
-
-    current.parent.mkdir(parents=True)
-    current.write_text(str(os.getpid()))
-    assert health.recorded_pid(current) == os.getpid()
 
 
 # ── prod_service_checkout_error (01:13 worktree accident) ──

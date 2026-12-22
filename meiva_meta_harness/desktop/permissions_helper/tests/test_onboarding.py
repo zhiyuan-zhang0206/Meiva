@@ -10,10 +10,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
-from base.clock.ids import new_uuid
 from base.clock.tests.fakes import clock_at
 from base.clock.tests.manual_timers import ManualTimers
-from base.clock.tests.seeded_rng import seeded_rng
 from meiva_meta_harness.desktop.permissions_helper import onboarding
 from meiva_meta_harness.desktop.permissions_helper.tests.scripted_helper import serve
 from meiva_meta_harness.host.permissions_helper.client import (
@@ -410,60 +408,6 @@ def test_a_pass_stamps_what_it_records_with_the_clock_it_is_given(tmp_path: Path
     stored = gate.read_record(seat.record_path)
     assert stored is not None
     assert stored.checked_at == NOW
-
-
-def test_the_service_runs_each_pass_on_its_clock_and_names_it_from_its_generator(
-    tmp_path: Path,
-) -> None:
-    seat = host(tmp_path)
-    service = onboarding.GateService(host=seat, clock=clock_at(NOW), rng=seeded_rng(7))
-
-    report = service.check()
-
-    assert report.checked_at == NOW
-    expected = new_uuid(seeded_rng(7)).hex
-    assert (seat.workdir / f"preflight-{expected}.results.json").exists()
-
-
-def test_the_service_defers_on_its_clock(tmp_path: Path) -> None:
-    seat = host(tmp_path, client=FakeHelper(_codes(2)))
-    service = onboarding.GateService(host=seat, clock=clock_at(NOW), rng=seeded_rng(7))
-
-    service.defer()
-
-    stored = gate.read_record(seat.record_path)
-    assert stored is not None
-    assert stored.state is gate.GateState.DEFERRED
-    assert stored.checked_at == NOW
-
-
-# meiva:note
-# The service's manual pass asks what an automatic one leaves alone (a denied grant), on the
-# service's clock and under run ids drawn one per call from its generator.
-def test_the_service_onboards_on_its_clock_under_run_ids_from_its_generator(
-    tmp_path: Path,
-) -> None:
-    helper = FakeHelper(_codes(1), screen=False, ax=False)
-    seat = host(tmp_path, client=helper)
-    service = onboarding.GateService(host=seat, clock=clock_at(NOW), rng=seeded_rng(7))
-
-    service.onboard()
-    assert helper.requests == 0
-    service.onboard(automatic=False)
-
-    assert helper.requests == 1
-    stored = gate.read_record(seat.record_path)
-    assert stored is not None
-    assert stored.checked_at == NOW
-    ids = seeded_rng(7)
-    automatic, manual = new_uuid(ids).hex, new_uuid(ids).hex
-    left = {path.name for path in seat.workdir.glob("preflight-*")}
-    assert left == {
-        f"preflight-{run}-{stage}.results.json"
-        for run in (automatic, manual)
-        for stage in ("probe", "verify")
-        if (run, stage) != (automatic, "verify")
-    }
 
 
 def test_trigger_timeout_signals_the_named_child(tmp_path: Path) -> None:

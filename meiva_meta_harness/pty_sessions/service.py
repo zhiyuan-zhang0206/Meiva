@@ -6,8 +6,7 @@
 # agent and schedule processes, and is stopped and started with the
 # rest of the roster. A session therefore outlives an agent, an agent host or a
 # gateway restarting; it ends with its shell, a `kill`, a `close_all`, or this
-# service stopping. No database, no plugin: the live session table is in memory
-# and the crash-sweep ledger is a file (`ledger`).
+# service stopping. No database, no plugin: the live session table is in memory.
 #
 # One event loop does the I/O: it accepts requests, reads every master and feeds
 # its session's screen, ring and transcript, and ends sessions. Everything that can
@@ -53,18 +52,17 @@ from base.native_process.kernel_identity import pid_starttime_ticks
 from base.native_process.os_platform import is_macos
 from base.native_process.ownership import stable_create_time
 from base.native_process.process_control import ProcessControl
-from base.paths import logs_dir, run_dir
+from base.paths import logs_dir
 from meiva.support.sessions.pty import closure, protocol
 from meiva.support.sessions.pty.paths import (
     CAPTURE_MAX_LINES,
     DEFAULT_COLS,
     DEFAULT_ROWS,
     RESIZE_MAX,
-    ledger_path,
     transcript_path,
 )
 from meiva.support.sessions.record import SessionRecord
-from meiva_meta_harness.pty_sessions import ledger, session
+from meiva_meta_harness.pty_sessions import session
 
 # Session names ride the transcript filename; keep the conservative slug shape
 # meiva/shell/sessions.py enforces for its names.
@@ -205,21 +203,10 @@ class PtyService:
             raise RequestError(protocol.NO_SUCH_SESSION, f"no such pty session: {name}")
         return found
 
-    def _persist(self) -> None:
-        """Rewrite the ledger from the table; caller holds the table lock."""
-        targets = [
-            closure.Target(name, s.shell, s.known_groups) for name, s in self._sessions.items()
-        ]
-        try:
-            ledger.write(ledger_path(run_dir(self._home)), targets)
-        except OSError as exc:
-            logger.warning("pty ledger write failed: {exc}", exc=exc)
-
     def _ended(self, ended: session.PtySession) -> None:
         with self._lock:
             if self._sessions.get(ended.name) is ended:
                 del self._sessions[ended.name]
-                self._persist()
 
     # -- handlers ------------------------------------------------------------
 
@@ -328,7 +315,6 @@ class PtyService:
         created.initial_command = cmd
         with self._lock:
             self._sessions[name] = created
-            self._persist()
         logger.info("pty session started: {name} (pid={pid})", name=name, pid=pid)
         assert self._loop is not None  # noqa: S101 — requests only arrive once `serve` runs
         self._loop.call_soon_threadsafe(self._attach, created, cmd)
@@ -364,8 +350,6 @@ class PtyService:
             return {"mode": "noop", "interrupted": False}
         try:
             interrupted = found.capture_foreground()
-            with self._lock:
-                self._persist()
             return session.kill_session(
                 found,
                 graceful=bool(req.get("graceful", False)),
@@ -401,7 +385,6 @@ class PtyService:
                     closure.Target(n, s.shell, s.known_groups)
                     for n, s in sorted(self._sessions.items())
                 ]
-                self._persist()
             outcome = closure.close_sessions(
                 targets,
                 plan=plan,

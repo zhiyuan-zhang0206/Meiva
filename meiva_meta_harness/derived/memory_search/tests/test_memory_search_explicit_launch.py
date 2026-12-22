@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from base.host.env import port_lease
+from base.host.env.tests import port_lease
 from meiva_meta_harness.derived.memory_search.cli import parse_explicit_config
 
 _REPO = Path(__file__).resolve().parents[4]

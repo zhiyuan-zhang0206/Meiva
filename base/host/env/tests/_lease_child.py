@@ -13,7 +13,7 @@ import json
 import random
 import sys
 
-from base.host.env.port_lease import lease_ports
+from base.host.env.tests.port_lease import lease_ports
 
 
 def main(count: int) -> None:

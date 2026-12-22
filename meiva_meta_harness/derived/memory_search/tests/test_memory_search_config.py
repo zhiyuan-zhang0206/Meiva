@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from base.api_contracts.harness.model.embedding_space import get_descriptor
-from base.host.env import port_lease
+from base.host.env.tests import port_lease
 from meiva_meta_harness.derived.memory_search import daemon
 from meiva_meta_harness.derived.memory_search.config import MemorySearchConfig
 

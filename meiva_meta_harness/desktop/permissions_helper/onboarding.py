@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import random
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -8,7 +7,6 @@ from pathlib import Path
 from typing import TextIO
 
 from base.clock import Clock, Timers
-from base.clock.ids import new_uuid
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
 from meiva_meta_harness.host.permissions_helper.client import HelperFactory
@@ -193,41 +191,3 @@ def restart_helper() -> str:
         " agent plane down with it. Retire and recreate it under custody instead:"
         " `meiva stop`, then `meiva start` (each with its explicit choices; see their `--help`). Never `launchctl kickstart -k`."
     )
-
-
-# meiva:note
-# The gate as the gateway serves it: the host it was built for, the clock every pass is stamped
-# with, and the generator its run ids are drawn from. Each call is one pass.
-class GateService:
-    def __init__(self, *, host: GateHost, clock: Clock, rng: random.Random) -> None:
-        self.host = host
-        self.clock = clock
-        self.rng = rng
-
-    def check(self) -> GateReport:
-        return check(host=self.host, now=self.clock.now(), run_id=self._run_id())
-
-    def onboard(
-        self,
-        *,
-        automatic: bool = True,
-        timeout_s: float = REQUEST_TIMEOUT_S,
-        progress: TextIO | None = None,
-    ) -> GateReport:
-        return onboard(
-            host=self.host,
-            clock=self.clock,
-            run_id=self._run_id(),
-            automatic=automatic,
-            timeout_s=timeout_s,
-            progress=progress,
-        )
-
-    def defer(self) -> None:
-        defer(host=self.host, now=self.clock.now())
-
-    def restart_helper(self) -> str:
-        return restart_helper()
-
-    def _run_id(self) -> str:
-        return new_uuid(self.rng).hex

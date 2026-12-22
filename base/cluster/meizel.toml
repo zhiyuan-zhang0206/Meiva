@@ -1,11 +1,5 @@
-exports = ["configured_machine.py", "port_preflight.py", "tests"]
+exports = ["configured_machine.py", "tests"]
 
-[purity]
-"listener_plan.py" = "strict"
-
-[debt.ambient-read]
-"port_preflight.py#environ shutil.which()" = { count = 1, owner = "#5816", until = "waits for `lsof_argv` to take the program path, or the search path, from its caller: it asks PATH for the program itself" }
 
 [uses]
-"port_preflight.py" = ["listener_plan.py"]
-"tests" = ["configured_machine.py", "listener_plan.py", "port_preflight.py"]
+"tests" = ["configured_machine.py"]

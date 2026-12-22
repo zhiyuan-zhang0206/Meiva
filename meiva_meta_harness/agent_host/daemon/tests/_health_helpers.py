@@ -8,7 +8,7 @@ from collections.abc import Mapping
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.host.env import port_lease
+from base.host.env.tests import port_lease
 
 
 # meiva:note

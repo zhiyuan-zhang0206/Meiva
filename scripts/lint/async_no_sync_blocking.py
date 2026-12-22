@@ -26,8 +26,8 @@ A line that genuinely needs a sync call in an async handler (a tiny, bounded
 read; a third-party callback contract) opts out with an inline
 `# async-blocking-ok: <reason>` comment.
 
-Scope: `meiva_meta_harness/browser_http/` and `meiva_meta_harness/operations/ops/` — the event-loop surfaces. Tests (any `tests/`
-directory, including a package's own `meiva_meta_harness/browser_http/**/tests/` and `meiva_meta_harness/operations/ops/**/tests/`),
+Scope: `meiva_meta_harness/browser_http/` — the event-loop surface. Tests (any `tests/`
+directory, including a package's own `meiva_meta_harness/browser_http/**/tests/`),
 cli, base, agent and services are not scanned (they do not run the gateway loop).
 
 The repo-helper names must stay current: each one in `REPO_BLOCKING_HELPERS`
@@ -61,7 +61,6 @@ ROLES = roles_at(_ROOT)
 
 SCAN_DIRS = (
     "meiva_meta_harness/browser_http",
-    "meiva_meta_harness/operations/ops",
     *select_packages(ROLES, "standalone"),
 )
 
