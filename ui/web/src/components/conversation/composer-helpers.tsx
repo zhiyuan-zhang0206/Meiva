@@ -7,19 +7,7 @@ import { type SlashAutocompleteHandle } from "@/components/conversation/slash-au
 import { cn, formatFileSize } from "@/lib/format/utils";
 import { isImeComposition, isSendEnter, type KeyStroke } from "@/lib/input/enter-to-send";
 import { FLEX, MIN_W_0 } from "@/lib/layout/layout";
-
-export interface StagedAttachment {
-  readonly key: string;
-  readonly file: File | null;
-  readonly name: string;
-  readonly size: number;
-  readonly contentType: string;
-  readonly previewUrl: string | null;
-  readonly status: "uploading" | "ready" | "error";
-  readonly progress: number;
-  readonly fileId: string | null;
-  readonly error: string | null;
-}
+import type { StagedAttachment } from "@/lib/state/staged-uploads";
 
 export function ComposerMetaRow({
   commandHint,
@@ -122,7 +110,7 @@ export function ComposerAttachmentStrip({
                   : `${att.progress}%`}
             </span>
           ) : null}
-          {att.status === "error" && att.file !== null ? (
+          {att.status === "error" ? (
             <button
               type="button"
               aria-label={`Retry ${att.name}`}

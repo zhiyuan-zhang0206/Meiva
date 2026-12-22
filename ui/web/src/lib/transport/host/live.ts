@@ -29,6 +29,7 @@ import type { LiveChatFrame } from "./live-stream";
 import { attachmentFileBlob, readWorkspaceFile, readWorkspaceList, stageHostAttachment, workspaceFileBlob, type HostAttachmentUpload, type HostWorkspace } from "./host-files";
 import { validateAgentInspectStatistics, validateAttachmentDiscarded, validateCommandsResponse, validateLabelResult, validateLabelSubmission, validateQuestionAnswerReceipt, validateQuote } from "./wire-validators-generated.cjs";
 import {
+  carryUnansweredRows,
   checkLiveSubmission,
   readLiveCancellation,
   readLiveRosterResult,
@@ -49,6 +50,13 @@ export const INBOX_REJECTED_BEFORE_ADMISSION = "rejected-before-admission";
 
 interface LiveSession {
   roster: LiveRosterSnapshot | null;
+}
+
+// meiva:note
+// The one roster failure that revokes what the session already holds. Any other (a timeout, a 5xx,
+// a dropped connection) leaves the last rows and their action grants standing.
+export function isSessionRefusal(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 401 || error.status === 403);
 }
 
 type Request = (path: string, signal?: AbortSignal, body?: unknown) => Promise<unknown>;
@@ -156,13 +164,14 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       const session = authorize();
       const path = focus === null ? LIVE_ROSTER : `${LIVE_ROSTER}?${new URLSearchParams({ focus: String(focus) })}`;
       try {
-        const snapshot = readLiveRosterResult(await request(path, signal));
+        const answer = readLiveRosterResult(await request(path, signal));
         signal.throwIfAborted();
         if (authorize() !== session) throw new ApiError(409, "The live Chat session changed.");
+        const snapshot = carryUnansweredRows(session.roster, answer);
         session.roster = snapshot;
         return snapshot;
       } catch (error: unknown) {
-        if (!signal.aborted && authorize() === session) session.roster = null;
+        if (!signal.aborted && authorize() === session && isSessionRefusal(error)) session.roster = null;
         throw error;
       }
     },

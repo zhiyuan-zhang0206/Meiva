@@ -36,7 +36,6 @@ export function ComposerMock({
   mode,
   onSend,
   onStop,
-  stageQueue,
   children,
   maxWidthCss,
   suggestions,
@@ -45,7 +44,6 @@ export function ComposerMock({
   mode: string;
   onSend: (content: string, files: string[], key: string, quote?: ChatQuote) => Promise<boolean>;
   onStop: () => void;
-  stageQueue?: { seq: number; files: readonly File[] } | null;
   children?: ReactNode;
   maxWidthCss?: string;
 }) {
@@ -55,8 +53,6 @@ export function ComposerMock({
       data-mode={mode}
       data-max-width={maxWidthCss ?? "undefined"}
       data-suggestion={suggestions?.join("|") ?? ""}
-      data-stage-seq={String(stageQueue?.seq ?? 0)}
-      data-stage-files={stageQueue?.files.map((f) => f.name).join(",") ?? ""}
     >
       <textarea data-testid="composer-paste-target" />
       <button data-testid="composer-send-multi" onClick={() => void onSend("/compact /update", [], "test-client-message-id")}>send multi</button>

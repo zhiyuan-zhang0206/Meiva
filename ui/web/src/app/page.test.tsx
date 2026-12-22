@@ -71,7 +71,7 @@ it("reloads the roster on its normal polling interval after failure", async () =
   }
 });
 
-it("unmounts a remote conversation on outage and restores its selected address on recovery", async () => {
+it("keeps a remote conversation through an outage and closes it once its Host answers without it", async () => {
   const row = {
     agent: "0190a000-0000-7eea-84ea-97c355b164a5", alias: "405", node: "main-mini",
     harness: "claude_code", capabilities: { submit: true, stop: true },
@@ -80,7 +80,8 @@ it("unmounts a remote conversation on outage and restores its selected address o
     .mockResolvedValueOnce(Response.json({ agents: [row], unavailable_hosts: [] }))
     .mockResolvedValueOnce(Response.json({}, { status: 503 }))
     .mockResolvedValueOnce(Response.json({ agents: [], unavailable_hosts: ["main-mini"] }))
-    .mockResolvedValueOnce(Response.json({ agents: [row], unavailable_hosts: [] }));
+    .mockResolvedValueOnce(Response.json({ agents: [row], unavailable_hosts: [] }))
+    .mockResolvedValueOnce(Response.json({ agents: [], unavailable_hosts: [] }));
   const opened = vi.fn();
   const closed = vi.fn();
   const api = liveRosterApi(roster, (path, { signal }) => {
@@ -133,15 +134,26 @@ it("unmounts a remote conversation on outage and restores its selected address o
 
     expect(opened).toHaveBeenCalledOnce();
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    const kept = () => {
+      expect(screen.getByLabelText("Roster").textContent).toBe("405");
+      expect(screen.getByLabelText("Conversation").textContent).toBe("an agent");
+      expect(screen.getByRole("textbox", { name: "Draft" })).toBe(draft);
+      expect(closed).not.toHaveBeenCalled();
+    };
+    expect(screen.getByText("Could not load live conversations.")).toBeTruthy();
+    kept();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(screen.getByText("Unavailable hosts: main-mini")).toBeTruthy();
+    kept();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    kept();
+    expect(opened).toHaveBeenCalledOnce();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(screen.getByText("This conversation is unavailable.")).toBeTruthy();
     expect(screen.getByLabelText("Roster").textContent).toBe("");
     expect(screen.getByLabelText("Conversation").textContent).toBe("");
     expect(closed).toHaveBeenCalledOnce();
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-    expect(screen.getByText("Unavailable hosts: main-mini")).toBeTruthy();
     expect(useStore.getState().activeId).toBe(405);
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-    expect(screen.getByLabelText("Roster").textContent).toBe("405");
-    expect(opened).toHaveBeenCalledTimes(2);
   } finally {
     useStore.getState().setActiveId(previousSelection);
     vi.useRealTimers();

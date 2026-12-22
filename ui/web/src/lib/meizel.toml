@@ -12,6 +12,6 @@ exports = ["agents", "auth", "browser", "context", "contracts", "focus", "fold",
 "input" = ["layout"]
 "inspector" = ["state"]
 "layout" = ["browser"]
-"state" = ["contracts"]
+"state" = ["browser", "contracts", "format", "transport"]
 "timeline" = ["contracts", "fold"]
 "transport" = ["browser", "contracts"]

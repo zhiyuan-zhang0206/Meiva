@@ -19,10 +19,7 @@ import {
   removeSession,
   writeSession,
 } from "@/components/conversation/composer-session";
-import {
-  useComposerUploads,
-  type StageQueueBatch,
-} from "@/components/conversation/composer-uploads";
+import { useComposerUploads } from "@/components/conversation/composer-uploads";
 import {
   parseSlash,
   SlashAutocomplete,
@@ -37,6 +34,7 @@ import type { HostCommandCatalog } from "@/lib/transport/transport-context";
 import type { Diagnostics } from "@/lib/transport/transport";
 import { errMsg } from "@/lib/contracts/errors";
 import { useBrowser } from "@/lib/browser/browser-provider";
+import { useStagedUploads } from "@/lib/state/staged-uploads";
 import { cn } from "@/lib/format/utils";
 import { useCoarsePointer } from "@/lib/input/use-coarse-pointer";
 import {
@@ -60,7 +58,6 @@ const COMPOSER_BAND_ROW_CLASS = "min-h-9";
 const NO_COMMANDS: CommandItem[] = [];
 
 export type ComposerMode = "disabled" | "idle" | "busy";
-export type { StageQueueBatch } from "@/components/conversation/composer-uploads";
 
 interface Props {
   // meiva:note
@@ -78,7 +75,6 @@ interface Props {
   quoteSelection?: { quote: ChatQuote; revision: number } | null;
   quoteAddress?: AgentUuid;
   onStop: () => void;
-  stageQueue?: StageQueueBatch | null;
   focusToken?: number;
   draftAddress?: AgentUuid;
   maxWidthCss?: string;
@@ -96,7 +92,6 @@ export function Composer({
   onStop,
   quoteSelection,
   quoteAddress,
-  stageQueue = null,
   focusToken,
   draftAddress,
   maxWidthCss,
@@ -127,7 +122,10 @@ export function Composer({
   const replyIndex = currentReplySelection?.index ?? 0;
   const [caret, setCaret] = useState(() => value.length);
   const [dragOver, setDragOver] = useState(false);
-  const [sending, setSending] = useState(false);
+  const [sendingHere, setSendingHere] = useState(false);
+  // A send outlives the composer that started it, so its conversation stays locked in the store.
+  const sendingElsewhere = useStagedUploads((s) => draftId !== undefined && s.sending[draftId] === true);
+  const sending = sendingHere || sendingElsewhere;
   const sendingRef = useRef(false);
   // meiva:note
   // The in-flight lock gates submission and attachments — never the textarea's
@@ -145,10 +143,9 @@ export function Composer({
     retryAttachment,
     clearSubmittedAttachments,
   } = useComposerUploads({
+    agent: draftId,
     objectUrls,
     composerLocked,
-    sendingRef,
-    stageQueue,
     hostUploads,
   });
 
@@ -218,18 +215,18 @@ export function Composer({
     ta.setSelectionRange(pos, pos);
   }, [value, caret]);
 
-  const hasAttachments = attachments.length > 0;
   useLayoutEffect(() => {
     const hasText = Boolean(value.trim());
     const saved = hasText && draftId !== undefined && writeSession(session, draftKey(draftId), value);
     if (!hasText && draftId !== undefined) removeSession(session, draftKey(draftId));
-    deploy?.setDraft(hasAttachments ? "attachments" : !hasText ? "empty" : saved ? "saved" : "unsaved");
-  }, [deploy, hasAttachments, value, draftId, session]);
+    deploy?.setDraft(!hasText ? "empty" : saved ? "saved" : "unsaved");
+  }, [deploy, value, draftId, session]);
 
   const send = async (content: string, fileIds: string[]) => {
     if (sendingRef.current) return;
     sendingRef.current = true;
-    setSending(true);
+    setSendingHere(true);
+    if (draftId !== undefined) useStagedUploads.getState().setSending(draftId, true);
     const sendingQuote = quote;
     try {
       const ok = await onSend(content, fileIds, newOperationKey(), sendingQuote ?? undefined);
@@ -246,7 +243,8 @@ export function Composer({
       }
     } finally {
       sendingRef.current = false;
-      setSending(false);
+      setSendingHere(false);
+      if (draftId !== undefined) useStagedUploads.getState().setSending(draftId, false);
     }
   };
 
@@ -284,7 +282,8 @@ export function Composer({
     setValue(text);
   };
 
-  const canReceiveFiles = hostUploads !== undefined && canSend && !composerLocked && mode !== "disabled";
+  const canReceiveFiles = draftId !== undefined && hostUploads !== undefined && canSend &&
+    !composerLocked && mode !== "disabled";
   const handleDrop = (e: React.DragEvent) => {
     if (!canReceiveFiles) return;
     e.preventDefault();

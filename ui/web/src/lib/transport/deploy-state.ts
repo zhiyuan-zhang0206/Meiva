@@ -5,7 +5,7 @@ import type { HttpTransport } from "./transport";
 export const RELEASE_HEADER = "X-Meiva-Release";
 export const DEPLOY_RELOAD_KEY_PREFIX = "meiva-deploy-reload:";
 
-export type DeployDraftState = "empty" | "saved" | "unsaved" | "attachments";
+export type DeployDraftState = "empty" | "saved" | "unsaved";
 
 export interface DeploySnapshot {
   readonly refreshAvailable: boolean;

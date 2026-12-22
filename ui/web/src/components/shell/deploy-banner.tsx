@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useBrowser } from "@/lib/browser/browser-provider";
 import { cn } from "@/lib/format/utils";
 import { FLEX } from "@/lib/layout/layout";
+import { hasStagedUploads, useStagedUploads } from "@/lib/state/staged-uploads";
 import { deployReloadKey, type DeployState } from "@/lib/transport/deploy-state";
 
 interface DeployBannerProps {
@@ -43,7 +44,8 @@ export function DeployBanner({ state, reload }: DeployBannerProps) {
   const { session } = useBrowser();
   const snapshot = useSyncExternalStore(state.subscribe, state.getSnapshot, state.getSnapshot);
   const { refreshAvailable, draft } = snapshot;
-  const blocked = draft === "attachments" || draft === "unsaved";
+  const staged = useStagedUploads(hasStagedUploads);
+  const blocked = staged || draft === "unsaved";
   const reloadKey = refreshAvailable ? deployReloadKey(snapshot) : null;
 
   useEffect(() => {
@@ -63,7 +65,8 @@ export function DeployBanner({ state, reload }: DeployBannerProps) {
     const tryAutoReload = (): boolean => {
       if (attempted) return true;
       const current = state.getSnapshot();
-      if (!current.refreshAvailable || current.draft === "attachments" || current.draft === "unsaved") {
+      if (!current.refreshAvailable || current.draft === "unsaved" ||
+          hasStagedUploads(useStagedUploads.getState())) {
         return false;
       }
       if (composing || isEditableElement(document.activeElement)) return false;
@@ -131,7 +134,7 @@ export function DeployBanner({ state, reload }: DeployBannerProps) {
       <span role="status">
         A new version is available. Refresh to load it.
         {blocked && (
-          <span className="block">{draft === "attachments" ? "Send or remove the unsent attachments before refreshing." : "Could not save your text draft. Copy or send it before refreshing."}</span>
+          <span className="block">{staged ? "Send or remove the unsent attachments before refreshing." : "Could not save your text draft. Copy or send it before refreshing."}</span>
         )}
       </span>
       <Button size="sm" variant="secondary" disabled={blocked} onClick={reload}>

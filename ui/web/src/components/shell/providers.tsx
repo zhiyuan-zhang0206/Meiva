@@ -20,6 +20,7 @@ import { NonceProvider } from "@/lib/auth/nonce-context";
 import { systemPagePort, systemWallNow } from "@/lib/transport/system-transport";
 import type { PagePort } from "@/lib/transport/transport";
 import { ApiProvider, PageProvider, WallClockProvider } from "@/lib/transport/transport-context";
+import { useStagedUploads } from "@/lib/state/staged-uploads";
 import { useStore } from "@/lib/state/store";
 
 // QueryClientProvider: TanStack Query's global cache container; provides
@@ -142,6 +143,7 @@ export function Providers({
   const [queryClient] = useState(() => createQueryClient());
   const clearSession = useCallback(() => {
     queryClient.clear();
+    useStagedUploads.getState().clear();
     useStore.getState().setActiveId(null);
   }, [queryClient]);
   // meiva:note

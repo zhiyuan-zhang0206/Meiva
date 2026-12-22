@@ -109,6 +109,20 @@ export function readLiveRosterResult(value: unknown): LiveRosterSnapshot {
   return { agents, unavailableHosts: value.unavailable_hosts };
 }
 
+// meiva:note
+// A Host that did not answer this read says nothing about its Agents: their last rows stand until
+// it does. A row is gone only when the Host that owns it answers without it.
+// meiva:link ui/web/src/docs/frontend-state/api-requests.md
+export function carryUnansweredRows(
+  previous: LiveRosterSnapshot | null,
+  next: LiveRosterSnapshot,
+): LiveRosterSnapshot {
+  const unanswered = new Set(next.unavailableHosts);
+  const answered = new Set(next.agents.map(({ agent }) => agent));
+  const carried = previous?.agents.filter(({ agent, node }) => unanswered.has(node) && !answered.has(agent)) ?? [];
+  return carried.length === 0 ? next : { ...next, agents: [...next.agents, ...carried] };
+}
+
 function problem(validate: Validator<unknown>): string {
   const first = validate.errors?.at(0);
   return first === undefined ? "invalid" : `${first.instancePath || "/"} ${first.message ?? "invalid"}`;

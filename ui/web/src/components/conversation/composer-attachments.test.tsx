@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react
 import { renderWithProviders } from "@/test-support/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentUuid } from "@/lib/contracts/types";
+import { useStagedUploads } from "@/lib/state/staged-uploads";
 import { Composer } from "./composer";
 
 const stagedId1 = "a".repeat(32);
@@ -24,6 +25,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  useStagedUploads.getState().clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -37,6 +39,7 @@ const baseProps = {
   hostUploads,
   onSend: vi.fn(() => Promise.resolve(true)),
   onStop: vi.fn(),
+  draftAddress: address,
 };
 
 function renderComposer(ui: React.ReactElement) {
@@ -124,15 +127,49 @@ describe("Composer staged attachments", () => {
     expect(card.textContent).not.toContain("100%");
   });
 
-  it("revokes image preview object URLs when the composer unmounts", async () => {
-    hostUploads.stage.mockResolvedValue({ file_id: stagedId1, name: "shot.png", size: 3, content_type: "image/png" });
-    const { browser, unmount } = renderComposer(<Composer {...baseProps} mode="idle" />);
-    const ta = screen.getByTestId("composer-input");
-    fireEvent.paste(ta, { clipboardData: { files: [imageFile()], types: ["Files"] } });
-    await waitFor(() => expect(screen.getByTestId("composer-attachments")).toBeTruthy());
-    unmount();
-    expect(browser.actions.createdUrls).toHaveLength(1);
-    expect(browser.actions.revokedUrls).toEqual(browser.actions.createdUrls);
+  it("keeps a conversation's upload across an unmount and revokes its preview when the session ends", async () => {
+    let signal: AbortSignal | undefined;
+    hostUploads.stage.mockImplementation((_file, _progress, current) => {
+      signal = current;
+      return new Promise<Staged>(() => undefined);
+    });
+    const first = renderComposer(<Composer {...baseProps} mode="idle" />);
+    fireEvent.paste(screen.getByTestId("composer-input"), { clipboardData: { files: [imageFile()], types: ["Files"] } });
+    await screen.findByTestId("composer-attachments");
+    first.unmount();
+    expect(signal?.aborted).toBe(false);
+    expect(first.browser.actions.revokedUrls).toEqual([]);
+
+    renderComposer(<Composer {...baseProps} mode="idle" />);
+    expect(screen.getByTestId("composer-attachment-card").getAttribute("data-status")).toBe("uploading");
+    act(() => useStagedUploads.getState().clear());
+    expect(signal?.aborted).toBe(true);
+    expect(first.browser.actions.createdUrls).toHaveLength(1);
+    expect(first.browser.actions.revokedUrls).toEqual(first.browser.actions.createdUrls);
+    expect(screen.queryByTestId("composer-attachment-card")).toBeNull();
+  });
+
+  it("locks a conversation's attachments while its send outlives the composer that started it", async () => {
+    hostUploads.stage.mockResolvedValue({ file_id: stagedId1, name: "notes.txt", size: 5, content_type: "text/plain" });
+    let finish: ((ok: boolean) => void) | undefined;
+    const onSend = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve; }));
+    const first = renderComposer(<Composer {...baseProps} mode="idle" onSend={onSend} />);
+    fireEvent.paste(screen.getByTestId("composer-input"), { clipboardData: { files: [textFile()], types: ["Files"] } });
+    await waitFor(() =>
+      expect(screen.getByTestId("composer-attachment-card").getAttribute("data-status")).toBe("ready"));
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    first.unmount();
+
+    renderComposer(<Composer {...baseProps} mode="idle" onSend={onSend} />);
+    fireEvent.click(screen.getByRole("button", { name: "Sending" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove notes.txt" }));
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(hostUploads.discard).not.toHaveBeenCalled();
+    expect(screen.getByTestId("composer-attachment-card")).toBeTruthy();
+
+    await act(async () => { finish?.(true); await Promise.resolve(); });
+    await waitFor(() => expect(screen.queryByTestId("composer-attachment-card")).toBeNull());
+    expect(hostUploads.discard).not.toHaveBeenCalled();
   });
 
   it("aborts an in-flight stage on remove and discards a ready staged file on remove", async () => {
@@ -358,7 +395,7 @@ describe("Composer sessionStorage draft persistence", () => {
     expect(sessionStorage.getItem(draftKey(address))).toBe("failed send");
   });
   it("does not write to sessionStorage without a draft address", () => {
-    renderComposer(<Composer {...baseProps} mode="idle" />);
+    renderComposer(<Composer {...baseProps} draftAddress={undefined} mode="idle" />);
     const ta = screen.getByTestId("composer-input");
     fireEvent.change(ta, { target: { value: "no agent" } });
     expect(sessionStorage.length).toBe(0);

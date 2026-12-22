@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Protocol
 
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
+from meiva_meta_harness.host.net.peer_exchange import PeerHTTPStatusError
 from meiva_meta_harness.host.net.read_snapshot import SNAPSHOT_TIMEOUT_S, PeerRead
 
 PULL_TIMEOUT_S = SNAPSHOT_TIMEOUT_S
@@ -15,6 +16,15 @@ _log = logging.getLogger(__name__)
 class PeerSnapshot(Protocol):
     @property
     def node(self) -> str: ...
+
+
+def _reason(error: Exception) -> str:
+    """Name a failure by its types only: a message can carry a URL or a peer's reply body."""
+    name = type(error).__name__
+    if isinstance(error, PeerHTTPStatusError):
+        return f"{name} {error.status}"
+    cause = error.__cause__
+    return name if cause is None else f"{name} ({type(cause).__name__})"
 
 
 async def pull[Snapshot: PeerSnapshot](
@@ -32,26 +42,36 @@ async def pull[Snapshot: PeerSnapshot](
         return PeerRead(replies, tuple(sorted(nodes)))
 
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
+    started = loop.time()
+    deadline = started + timeout
+    waiting = set(nodes)
+
+    def lost(node: str, reason: str) -> None:
+        elapsed = loop.time() - started
+        _log.warning("Peer %s read %s failed after %.2fs: %s", node, path, elapsed, reason)
 
     async def read(node: str) -> None:
         try:
             raw = await exchange.post_peer(node, path, request, limit=limit)
             reply = await asyncio.to_thread(decode, raw)
         except (OSError, ValueError) as error:
-            _log.debug("Peer %s read %s failed: %s", node, path, type(error).__name__)
-            return
-        if reply.node != node:
-            _log.debug("Peer %s read %s returned a different Host identity", node, path)
-        elif loop.time() < deadline:
-            replies[node] = reply
+            lost(node, _reason(error))
+        else:
+            if reply.node != node:
+                lost(node, "returned a different Host identity")
+            elif loop.time() < deadline:
+                replies[node] = reply
+            else:
+                lost(node, "deadline exceeded")
+        waiting.discard(node)
 
     try:
         async with asyncio.timeout_at(deadline), asyncio.TaskGroup() as tasks:
             for node in sorted(nodes):
                 _ = tasks.create_task(read(node))
     except TimeoutError:
-        _log.debug("Peer read %s reached its deadline", path)
+        for node in sorted(waiting):
+            lost(node, "deadline exceeded")
 
     return PeerRead(
         {node: replies[node] for node in sorted(replies)},

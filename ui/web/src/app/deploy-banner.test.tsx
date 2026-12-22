@@ -7,6 +7,7 @@ import { DeployBanner } from "@/components/shell/deploy-banner";
 import { watchNextAssetFailures } from "@/lib/browser/system-browser";
 import { fakeBrowser } from "@/lib/browser/testing";
 import type { AgentUuid } from "@/lib/contracts/types";
+import { useStagedUploads } from "@/lib/state/staged-uploads";
 import {
   createDeployState,
   DEPLOY_RELOAD_KEY_PREFIX,
@@ -72,6 +73,7 @@ const advance = async (ms: number) => {
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
   cleanup();
+  useStagedUploads.getState().clear();
   vi.useRealTimers();
 });
 

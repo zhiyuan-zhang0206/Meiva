@@ -8,7 +8,7 @@ import type { ComponentProps, ComponentType } from "react";
 import type { AgentSidebar as AgentSidebarComponent } from "@/components/agent-sidebar";
 import { ErrorBoundary } from "@/components/connection/error-boundary";
 import { CodeHighlighterPreloader } from "@/components/content/code-highlighter-preloader";
-import type { Composer as ComposerComponent, StageQueueBatch } from "@/components/conversation/composer";
+import type { Composer as ComposerComponent } from "@/components/conversation/composer";
 import { UnifiedComposerDock } from "@/components/conversation/dock/unified-composer-dock";
 import type { UploadButton as UploadButtonComponent } from "@/components/conversation/upload-button";
 import { CurrentSharedContextPanel } from "@/components/context/shared-context-panel";
@@ -27,6 +27,7 @@ import { cn } from "@/lib/format/utils";
 import { HARNESSES } from "@/lib/harness/harness";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import type { useBreakpoint } from "@/lib/layout/breakpoint";
+import { useStagedUploads } from "@/lib/state/staged-uploads";
 import type { InspectorActivitySection, Store } from "@/lib/state/store";
 import { timelineMaxWidthCss } from "@/lib/timeline/timeline-width";
 import { overlayHeight } from "@/lib/layout/bottom-overlay";
@@ -305,17 +306,14 @@ function HomeContent({
   const [sendScrollSignal, setSendScrollSignal] = useState(0);
   const acceptQuote = useCallback((quote: ChatQuote) => setQuoteSelection((previous) => ({ quote, revision: (previous?.revision ?? 0) + 1 })), []);
 
-  const stageSeqRef = useRef(0);
-  const [stageQueue, setStageQueue] = useState<StageQueueBatch | null>(null);
-
   const uploadHandler = useCallback(
     (files: File[]): Promise<void> => {
-      if (!resumed?.attachmentUploads || files.length === 0) return Promise.resolve();
-      stageSeqRef.current += 1;
-      setStageQueue({ seq: stageSeqRef.current, files });
+      if (resumed?.attachmentUploads) {
+        useStagedUploads.getState().stage(resumed.agent, files, resumed.attachmentUploads, browser.objectUrls);
+      }
       return Promise.resolve();
     },
-    [resumed?.attachmentUploads],
+    [browser.objectUrls, resumed],
   );
 
   const items = resumed?.items ?? NO_ITEMS;
@@ -489,7 +487,6 @@ function HomeContent({
                   return resumed.submit(content, files, key, quote);
                 }}
                 onStop={() => resumed?.stop()}
-                stageQueue={stageQueue}
                 focusToken={store.composerFocusToken}
                 suggestions={resumed?.suggestions}
               >

@@ -4,8 +4,9 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { liveConversationLabel, type AgentUuid, type ConversationAddress, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
+import { useStagedUploads } from "@/lib/state/staged-uploads";
 import { useStore } from "@/lib/state/store";
-import type { LiveChatClient } from "@/lib/transport/host/live";
+import { isSessionRefusal, type LiveChatClient } from "@/lib/transport/host/live";
 import type { LiveChatAgent, LiveRosterSnapshot } from "@/lib/transport/host/live-wire";
 import { LiveChatViewProvider, type HostCommandCatalog, type LiveContinuationView } from "@/lib/transport/transport-context";
 
@@ -33,6 +34,11 @@ import { useLiveConversation } from "./view";
 import { useLiveWorkspaceTabs } from "./workspace-tabs";
 import { visibilityFailed } from "@/lib/shared-copy";
 
+interface RosterRead {
+  readonly snapshot: LiveRosterSnapshot;
+  readonly startedAtSeq: number;
+}
+
 const NO_UNAVAILABLE_HOSTS: readonly string[] = [];
 const EMPTY_ROSTER: readonly LiveChatAgent[] = [];
 
@@ -57,16 +63,29 @@ export function LiveChat({ children, client, attachmentDigest }: {
   const clearDispatchedRef = useRef(new Map<AgentUuid, { revision: string; status: "pending" | "failed" }>());
   const [optimistic, setOptimistic] = useState<OptimisticChatViewState>(EMPTY_OPTIMISTIC_CHAT_VIEW);
   const [optimisticLabels, setOptimisticLabels] = useState<OptimisticLabelState>(EMPTY_OPTIMISTIC_LABELS);
+  // meiva:note
+  // The last successful read, held across failed polls and across a change of query key, so a
+  // poll that fails never empties the sidebar or unmounts the open conversation.
+  // meiva:link ui/web/src/docs/frontend-state/api-requests.md
+  const [known, setKnown] = useState<RosterRead>();
 
   const roster = useQuery({
     queryKey: rosterKey,
-    queryFn: async ({ signal }): Promise<{ readonly snapshot: LiveRosterSnapshot; readonly startedAtSeq: number }> => {
+    queryFn: async ({ signal }): Promise<RosterRead> => {
       const startedAtSeq = settledSeqRef.current;
-      const snapshot = await client.roster(signal, selected);
+      const snapshot = await client.roster(signal, selected).catch((error: unknown) => {
+        if (!signal.aborted && isSessionRefusal(error)) {
+          setKnown(undefined);
+          useStagedUploads.getState().clear();
+        }
+        throw error;
+      });
       signal.throwIfAborted();
       setOptimistic((prev) => pruneSettledRoster(prev, snapshot.agents, startedAtSeq));
       setOptimisticLabels((prev) => pruneSettledLabels(prev, snapshot.agents, startedAtSeq));
-      return { snapshot, startedAtSeq };
+      const read = { snapshot, startedAtSeq };
+      setKnown(read);
+      return read;
     },
     placeholderData: keepPreviousData,
     structuralSharing: false,
@@ -77,8 +96,8 @@ export function LiveChat({ children, client, attachmentDigest }: {
     retry: false,
   });
   const { isError, isFetching, isPending, isPlaceholderData, refetch } = roster;
-  const rawAgents = isError ? EMPTY_ROSTER : roster.data?.snapshot.agents ?? EMPTY_ROSTER;
-  const pollStartedAtSeq = roster.data?.startedAtSeq;
+  const rawAgents = known?.snapshot.agents ?? EMPTY_ROSTER;
+  const pollStartedAtSeq = known?.startedAtSeq;
 
   useLayoutEffect(() => {
     rosterKeyRef.current = rosterKey;
@@ -86,9 +105,7 @@ export function LiveChat({ children, client, attachmentDigest }: {
   }, [rawAgents, rosterKey]);
 
   useEffect(() => {
-    const data = roster.data;
-    if (!data) return;
-    for (const row of data.snapshot.agents) {
+    for (const row of rawAgents) {
       const tracked = clearDispatchedRef.current.get(row.agent);
       if (!tracked || !row.chat_view) continue;
       if (
@@ -98,7 +115,7 @@ export function LiveChat({ children, client, attachmentDigest }: {
         clearDispatchedRef.current.delete(row.agent);
       }
     }
-  }, [roster.data]);
+  }, [rawAgents]);
 
   useEffect(() => {
     for (const [agentId, tracked] of clearDispatchedRef.current) {
@@ -117,20 +134,31 @@ export function LiveChat({ children, client, attachmentDigest }: {
   }, [optimistic.readingAgent, rawAgents, selected]);
 
   const agents = useMemo(
-    () => (isError
-      ? EMPTY_ROSTER
-      : projectRosterLabels(
-        projectRosterAgents(rawAgents, optimistic, activeReadingAgent, pollStartedAtSeq),
-        optimisticLabels,
-        pollStartedAtSeq,
-      )),
-    [activeReadingAgent, isError, optimistic, optimisticLabels, pollStartedAtSeq, rawAgents],
+    () => projectRosterLabels(
+      projectRosterAgents(rawAgents, optimistic, activeReadingAgent, pollStartedAtSeq),
+      optimisticLabels,
+      pollStartedAtSeq,
+    ),
+    [activeReadingAgent, optimistic, optimisticLabels, pollStartedAtSeq, rawAgents],
   );
   const unavailableHosts = isError || isPlaceholderData
-    ? NO_UNAVAILABLE_HOSTS : roster.data?.snapshot.unavailableHosts ?? NO_UNAVAILABLE_HOSTS;
+    ? NO_UNAVAILABLE_HOSTS : known?.snapshot.unavailableHosts ?? NO_UNAVAILABLE_HOSTS;
   const continuing = selected === null ? undefined : agents.find((row) => rowMatches(row, selected));
   const loading = isPending || (isPlaceholderData && selected !== null && continuing === undefined);
   const failed = isError;
+  // meiva:note
+  // Only a successful read focused on the open address can say its Agent is gone; its staged
+  // attachments then have nowhere to be sent and are dropped.
+  const shownRef = useRef<{ readonly address: ConversationAddress; readonly agent: AgentUuid }>(undefined);
+  const answered = !isError && !isPending && !isPlaceholderData;
+  useEffect(() => {
+    if (selected === null) return;
+    if (continuing !== undefined) {
+      shownRef.current = { address: selected, agent: continuing.agent };
+    } else if (answered && shownRef.current?.address === selected) {
+      useStagedUploads.getState().release(shownRef.current.agent);
+    }
+  }, [answered, continuing, selected]);
   const { agent, node, harness, alias, kind } = continuing ?? {};
   const { submit, stop, attachments, workspace_files: workspaceFiles, activity } = continuing?.capabilities ?? {};
   const grant = useMemo<LiveChatAgent | undefined>(() => {

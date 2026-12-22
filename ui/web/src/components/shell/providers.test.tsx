@@ -22,6 +22,8 @@ import { AuthProvider, useAuth } from "@/lib/auth/auth-context";
 import { useNonce } from "@/lib/auth/nonce-context";
 import { ApiProvider, useApi } from "@/lib/transport/transport-context";
 import { fakeNavigation } from "@/lib/browser/navigation/testing";
+import { fakeBrowser } from "@/lib/browser/testing";
+import { useStagedUploads } from "@/lib/state/staged-uploads";
 import type { ThemeRuntime } from "@/lib/layout/theme-runtime";
 import { resetTransport, transport as fakeTransport } from "@/lib/transport/tests/fake-api";
 import { fakePagePort } from "@/test-support/page";
@@ -143,6 +145,34 @@ describe("QueryClient defaults", () => {
 });
 
 describe("Providers", () => {
+  it("drops staged attachments when the session ends", async () => {
+    fakeTransport.checkAuth.mockResolvedValue({ authenticated: true });
+    fakeTransport.logout.mockResolvedValue(undefined);
+    let signal: AbortSignal | undefined;
+    useStagedUploads.getState().stage(
+      "0190a000-0000-7000-8000-000000000001",
+      [new File(["x"], "notes.txt", { type: "text/plain" })],
+      {
+        stage: (_file, _progress, current) => { signal = current; return new Promise(() => undefined); },
+        discard: () => Promise.resolve(),
+      },
+      fakeBrowser().objectUrls,
+    );
+    function LogoutProbe() {
+      const { logout } = useAuth();
+      return <button type="button" onClick={() => void logout()}>log out</button>;
+    }
+    render(
+      <Providers client={fakeTransport} page={fakePagePort()} navigation={navigation} theme={fakeTheme}>
+        <LogoutProbe />
+      </Providers>,
+    );
+    expect(signal?.aborted).toBe(false);
+    act(() => { screen.getByRole("button", { name: "log out" }).click(); });
+    await waitFor(() => expect(useStagedUploads.getState().byAgent).toEqual({}));
+    expect(signal?.aborted).toBe(true);
+  });
+
   it("passes children through and provides the running app's client", () => {
     const view = render(
       <Providers client={fakeTransport} page={fakePagePort()} navigation={navigation} theme={fakeTheme}>

@@ -367,24 +367,38 @@ describe("live Chat transport", () => {
     })).toThrow("Invalid Timeline v4 page");
   });
 
-  it.each([200, 403])("clears grants on roster failures before a later %i", async (status) => {
-    const healthy = { ...live, agent: "0190a000-0000-7484-873b-dc20576b7fed", alias: "43", node: "healthy" };
+  it("keeps the last rows and grants through failed polls and an unanswered Host", async () => {
+    const healthy: LiveChatAgent = { ...live, agent: "0190a000-0000-7000-8000-00000045a122", alias: "43", node: "healthy" };
     const roster = vi.fn<() => Promise<Response>>()
       .mockResolvedValueOnce(Response.json({ agents: [live, healthy], unavailable_hosts: [] }))
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
       .mockRejectedValueOnce(new TypeError("Network connection lost"))
       .mockResolvedValueOnce(Response.json({ agents: [], unavailable_hosts: [live.node] }))
-      .mockResolvedValueOnce(Response.json({ agents: [], unavailable_hosts: [] }, { status }));
+      .mockResolvedValueOnce(Response.json({ agents: [], unavailable_hosts: [] }));
     const { client } = await connected(() => roster());
-    const { agents } = await client.roster(signalled);
-    expect(agents).toEqual([live, healthy]);
+    await client.roster(signalled);
     await expect(client.roster(signalled)).rejects.toMatchObject({ status: 503 });
-    await expect(client.timeline(live, { limit: 128 }, signalled)).rejects.toThrow("scope changed");
+    expect(() => client.prepareSubmit(live)).not.toThrow();
     await expect(client.roster(signalled)).rejects.toThrow(TypeError);
-    await expect(client.roster(signalled)).resolves.toEqual({ agents: [], unavailableHosts: [live.node] });
-    await expect(client.timeline(live, { limit: 128 }, signalled)).rejects.toThrow("scope changed");
-    if (status === 200) await expect(client.roster(signalled)).resolves.toEqual({ agents: [], unavailableHosts: [] });
-    else await expect(client.roster(signalled)).rejects.toMatchObject({ status });
+    expect(() => client.prepareSubmit(live)).not.toThrow();
+
+    // `healthy` answered without its row; `live` did not answer at all.
+    await expect(client.roster(signalled)).resolves.toEqual({ agents: [live], unavailableHosts: [live.node] });
+    expect(() => client.prepareSubmit(live)).not.toThrow();
+    expect(() => client.prepareSubmit(healthy)).toThrow("unavailable");
+
+    await expect(client.roster(signalled)).resolves.toEqual({ agents: [], unavailableHosts: [] });
+    expect(() => client.prepareSubmit(live)).toThrow("unavailable");
+  });
+
+  it("drops held grants when the roster read is refused", async () => {
+    const roster = vi.fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json({ agents: [live], unavailable_hosts: [] }))
+      .mockResolvedValueOnce(new Response(null, { status: 403 }));
+    const { client } = await connected(() => roster());
+    await client.roster(signalled);
+    await expect(client.roster(signalled)).rejects.toMatchObject({ status: 403 });
+    expect(() => client.prepareSubmit(live)).toThrow("unavailable");
   });
 
   it("checks the shape of required unavailable Host metadata", () => {
