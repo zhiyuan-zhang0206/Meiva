@@ -429,7 +429,7 @@ it("renders hosted and external roster rows, skipping a malformed row", async ()
 
     expect(within(extRow).queryByTestId("external-agent-badge")).toBeNull();
     expect(within(extRow).queryByTestId("unread-count-badge")).toBeNull();
-    expect(within(extRow).getByRole("img", { name: "Unread update from the agent" })).toBeTruthy();
+    expect(within(extRow).getByRole("img", { name: "Unread message" })).toBeTruthy();
     expect(within(extRow).getByTestId("attention-bar")).toBeTruthy();
 
     expect(within(clusterRow).queryByTestId("external-agent-badge")).toBeNull();
@@ -444,7 +444,7 @@ it("renders hosted and external roster rows, skipping a malformed row", async ()
     expect(card.textContent).not.toContain("Online");
     expect(card.textContent).toContain("External MCP");
     expect(card.textContent).toContain("mac-mini");
-    expect(card.textContent).toContain("Unread update from the agent");
+    expect(card.textContent).toContain("Unread message");
 
     fireEvent.click(screen.getByRole("button", { name: "Search agents" }));
     const dialog = within(screen.getByRole("dialog", { name: "Search agents" }));

@@ -219,7 +219,7 @@ it("opens the shared Inspector hover card with the sidebar delay and warm transi
   await act(() => vi.advanceTimersByTimeAsync(1));
   const card = within(screen.getByRole("tooltip"));
   for (const text of ["#41 · Index worker", "Working", "Codex", "mini", "Worker Model", "High",
-    "Active 1m ago", "2 active schedules", "Unread update from the agent"]) {
+    "Active 1m ago", "2 active schedules", "Unread message"]) {
     expect(card.getByText(text)).toBeTruthy();
   }
   expect(card.queryByText("Model")).toBeNull();
