@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, CheckCircle2, Circle, CircleDot, FileText, MinusCircle } from "lucide-react";
+import { Bot, CheckCircle2, CircleDot, CirclePause, FileText, MinusCircle } from "lucide-react";
 import { useEffect, useRef } from "react";
 
 import { QuotePreview } from "../quote-preview";
@@ -47,7 +47,7 @@ function StepStatusIcon({ status }: { status: StepItem["status"] }) {
     case "skipped":
       return <MinusCircle aria-hidden className="size-3.5 shrink-0 text-muted-foreground/50" />;
     case "pending":
-      return <Circle aria-hidden className="size-3.5 shrink-0 text-muted-foreground/50" />;
+      return <CirclePause aria-hidden className="size-3.5 shrink-0 text-muted-foreground/50" />;
   }
 }
 

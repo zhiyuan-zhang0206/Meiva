@@ -279,6 +279,20 @@ describe("UnifiedComposerDock", () => {
     }
   });
 
+  it("marks pending steps with two vertical pause bars and the in-progress step with a centre dot", () => {
+    renderDock({ steps: makeSteps() });
+    fireEvent.click(screen.getByTestId("dock-tab-steps"));
+    const list = screen.getByTestId("agent-steps-list");
+    const active = list.querySelector('[data-step-status="in_progress"] svg');
+    expect(active?.classList.contains("lucide-circle-dot")).toBe(true);
+    const row = list.querySelector('[data-step-status="pending"]');
+    const icon = row?.querySelector("svg");
+    expect(icon?.classList.contains("lucide-circle-pause")).toBe(true);
+    const bars = [...(icon?.querySelectorAll("line") ?? [])];
+    expect(bars).toHaveLength(2);
+    expect(bars.every((bar) => bar.getAttribute("x1") === bar.getAttribute("x2"))).toBe(true);
+  });
+
   it("scrolls Steps inside the shared ScrollArea without native overflow classes", () => {
     render(
       <>
