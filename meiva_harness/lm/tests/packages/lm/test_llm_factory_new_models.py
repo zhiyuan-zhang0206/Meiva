@@ -163,6 +163,8 @@ class TestClaudeAlwaysOnBuilds:
         "model,effort",
         (
             ("claude-opus-5-5", "medium"),
+            ("claude-opus-5-6", "medium"),
+            ("claude-sonnet-5-6", "medium"),
             ("claude-fable-5", "high"),
             ("claude-fable-5-1", "high"),
             ("claude-fable-5-2", "high"),

@@ -60,6 +60,16 @@ PRICES = {
             ),
         ),
     ),
+    "claude-sonnet-5-6": PriceRates(
+        cache_miss=2.0,
+        cache_hit=0.10,
+        output=10.0,
+        cache_write_5m=2.500,
+        cache_write_1h=4.0,
+        source_url="https://platform.claude.com/docs/en/models/sonnet-5-6/overview",
+        source_checked_at="2026-12-22",
+        vendor="anthropic",
+    ),
     "claude-haiku-5-5": PriceRates(
         cache_miss=0.10,
         cache_hit=0.01,
@@ -126,6 +136,16 @@ PRICES = {
         cache_write_1h=8.0,
         source_url="https://www.anthropic.com/pricing",
         source_checked_at="2026-10-08",
+        vendor="anthropic",
+    ),
+    "claude-opus-5-6": PriceRates(
+        cache_miss=4.0,
+        cache_hit=0.20,
+        output=20.0,
+        cache_write_5m=5.000,
+        cache_write_1h=8.0,
+        source_url="https://platform.claude.com/docs/en/models/opus-5-6/overview",
+        source_checked_at="2026-12-22",
         vendor="anthropic",
     ),
     "claude-fable-5": PriceRates(

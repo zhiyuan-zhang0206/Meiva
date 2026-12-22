@@ -96,6 +96,12 @@ def test_new_model_rates_and_272k_boundary() -> None:
     assert rates_at("claude-sonnet-5-5", _FUTURE, 1_000_000, prices=model_catalog.prices) == Rates(
         2.0, 0.10, 10.0, cache_write_5m=2.5, cache_write_1h=4
     )
+    assert rates_at("claude-opus-5-6", _FUTURE, 1_000_000, prices=model_catalog.prices) == Rates(
+        4.0, 0.20, 20.0, cache_write_5m=5, cache_write_1h=8
+    )
+    assert rates_at("claude-sonnet-5-6", _FUTURE, 1_000_000, prices=model_catalog.prices) == Rates(
+        2.0, 0.10, 10.0, cache_write_5m=2.5, cache_write_1h=4
+    )
     for model, tier1, tier2 in (
         (
             "gpt-6-sol",

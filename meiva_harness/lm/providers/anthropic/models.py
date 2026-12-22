@@ -36,6 +36,7 @@ MODELS = {
     "claude-sonnet-5-5": ModelSpec(
         provider="claude",
         spawnable=True,
+        superseded_by="claude-sonnet-5-6",
         context_window=1_000_000,
         max_output_tokens=128_000,
         knowledge_cutoff="2026-06",
@@ -45,6 +46,23 @@ MODELS = {
         thinking_always_on=True,
         tuning=ModelTuning(
             reasoning_effort="high",
+        ),
+        media_types=frozenset({"image", "pdf"}),
+    ),
+    "claude-sonnet-5-6": ModelSpec(
+        provider="claude",
+        spawnable=True,
+        context_window=1_000_000,
+        max_output_tokens=128_000,
+        knowledge_cutoff="2026-10",
+        effort_levels=ADAPTIVE_EFFORT,
+        # meiva:note
+        # Anthropic documents adaptive thinking as always on and `medium` as the default effort
+        # (checked 2026-12-22).
+        # https://platform.claude.com/docs/en/models/sonnet-5-6/overview
+        thinking_always_on=True,
+        tuning=ModelTuning(
+            reasoning_effort="medium",
         ),
         media_types=frozenset({"image", "pdf"}),
     ),
@@ -103,6 +121,7 @@ MODELS = {
     "claude-opus-5-5": ModelSpec(
         provider="claude",
         spawnable=True,
+        superseded_by="claude-opus-5-6",
         context_window=1_000_000,
         max_output_tokens=128_000,
         knowledge_cutoff="2026-06",
@@ -114,6 +133,23 @@ MODELS = {
         tuning=ModelTuning(
             # meiva:note
             # Anthropic documents `medium` as Opus 5.5's default reasoning effort.
+            reasoning_effort="medium",
+        ),
+        media_types=frozenset({"image", "pdf"}),
+    ),
+    "claude-opus-5-6": ModelSpec(
+        provider="claude",
+        spawnable=True,
+        context_window=1_000_000,
+        max_output_tokens=128_000,
+        knowledge_cutoff="2026-10",
+        effort_levels=ADAPTIVE_EFFORT,
+        # meiva:note
+        # Anthropic documents adaptive thinking as always on and `medium` as the default effort
+        # (checked 2026-12-22).
+        # https://platform.claude.com/docs/en/models/opus-5-6/overview
+        thinking_always_on=True,
+        tuning=ModelTuning(
             reasoning_effort="medium",
         ),
         media_types=frozenset({"image", "pdf"}),

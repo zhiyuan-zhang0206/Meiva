@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 from base.lm import pricing
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.compat import stop
@@ -14,10 +16,12 @@ def test_repo_anthropic_provider_registers_complete_contract(
     claude_models = {
         "claude-sonnet-5",
         "claude-sonnet-5-5",
+        "claude-sonnet-5-6",
         "claude-haiku-4-5-20251001",
         "claude-haiku-5-5",
         "claude-opus-5",
         "claude-opus-5-5",
+        "claude-opus-5-6",
         "claude-fable-5",
         "claude-fable-5-1",
         "claude-fable-5-2",
@@ -26,12 +30,14 @@ def test_repo_anthropic_provider_registers_complete_contract(
     assert set(model_catalog.supported_models["claude"]) == {
         "claude-sonnet-5",
         "claude-sonnet-5-5",
+        "claude-sonnet-5-6",
         "claude-haiku-4-5-20251001",
         "claude-haiku-5-5",
         "claude-opus-5",
         "claude-opus-5-fast",
         "claude-opus-5-5",
         "claude-opus-5-5-fast",
+        "claude-opus-5-6",
         "claude-fable-5-2-fast",
         "claude-fable-5",
         "claude-fable-5-1",
@@ -100,6 +106,41 @@ def test_claude_sonnet_5_5_capabilities_and_display_successor(
     assert sonnet.thinking_always_on
     assert model_catalog.models["claude-sonnet-5"].superseded_by == "claude-sonnet-5-5"
     assert model_catalog.models["claude-sonnet-5"].spawnable
+
+
+@pytest.mark.parametrize(
+    ("model", "predecessor"),
+    [("claude-sonnet-5-6", "claude-sonnet-5-5"), ("claude-opus-5-6", "claude-opus-5-5")],
+)
+def test_claude_5_6_capabilities_and_display_successor(
+    model: str, predecessor: str, *, model_catalog: ModelCatalog
+) -> None:
+    spec = model_catalog.models[model]
+    assert spec.spawnable and spec.context_window == 1_000_000
+    assert spec.max_output_tokens == 128_000
+    assert spec.knowledge_cutoff == "2026-10"
+    assert spec.effort_levels == ("low", "medium", "high", "xhigh", "max")
+    assert spec.tuning.reasoning_effort == "medium"
+    assert spec.media_types == frozenset({"image", "pdf"})
+    assert spec.thinking_always_on
+    assert model_catalog.models[predecessor].superseded_by == model
+    assert model_catalog.models[predecessor].spawnable
+
+
+def test_claude_spawn_picker_models(*, model_catalog: ModelCatalog) -> None:
+    # Anthropic serves no Opus 5.6 Fast on the Claude API, so Opus 5.5 Fast stays offered.
+    assert {
+        model
+        for model, spec in model_catalog.models.items()
+        if model.startswith("claude-") and spec.spawnable and spec.superseded_by is None
+    } == {
+        "claude-sonnet-5-6",
+        "claude-haiku-5-5",
+        "claude-opus-5-6",
+        "claude-opus-5-5-fast",
+        "claude-fable-5-2",
+        "claude-fable-5-2-fast",
+    }
 
 
 def test_gpt6_sol_luna_successors_and_capabilities(*, model_catalog: ModelCatalog) -> None:
