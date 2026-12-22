@@ -74,8 +74,8 @@ def _draft_text(path: Path) -> str:
     return optional_str_field(draft, "report") or json.dumps(draft, ensure_ascii=False)
 
 
-def spawn(prompt: str, *, label: str) -> int:
-    return meiva.agents.spawn(
+def spawn(prompt: str, *, label: str) -> str:
+    spawned = meiva.agents.spawn(
         config_overlay={
             "harness": "meiva",
             "llm_model": "deepseek-flash",
@@ -84,6 +84,7 @@ def spawn(prompt: str, *, label: str) -> int:
         prompt=prompt,
         label=label,
     )
+    return str(spawned.uuid)
 
 
 # meiva:note

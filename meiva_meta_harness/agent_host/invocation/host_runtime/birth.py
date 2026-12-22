@@ -21,10 +21,8 @@ from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.atomic_io import fsync_parent
 from meiva.support.host_sdk import SpawnAgent
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import (
-    AgentNumbers,
-    AgentNumberStore,
-    has_durable_number_head,
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
+    FleetAliasStore,
 )
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
 from meiva_meta_harness.domain.inbox.host_write import (
@@ -34,7 +32,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     PrincipalNotAuthorizedError,
 )
 from meiva_meta_harness.domain.peer_contract.trust import PeerContractError
-from meiva_meta_harness.storage.schemas.host import HOST_DB
 
 from .config import (
     AgentConfig,
@@ -78,7 +75,6 @@ class BirthRequest:
 @dataclass(frozen=True, slots=True)
 class PreparedBirth:
     agent: UUID
-    alias: int | None
     workspace: Path
     entry: AgentConfig
     kind: Literal["configured", "managed"]
@@ -141,7 +137,7 @@ def _prepare_configured_birth(
     except BaseException:
         _discard_birth_workspace(workspace)
         raise
-    return PreparedBirth(agent, None, workspace, entry, "configured")
+    return PreparedBirth(agent, workspace, entry, "configured")
 
 
 def _managed_entry(
@@ -291,7 +287,8 @@ class ManagedBirthService:
         self,
         state: ManagedBirthState,
         writes: HostLocalWrites,
-        numbers: AgentNumbers,
+        fleet: FleetAliasStore,
+        alias_at_birth: Callable[[UUID], Awaitable[int | None]],
         now: Callable[[], datetime],
         allocate: Callable[[], UUID],
         register: Callable[[AgentConfig], Awaitable[None]],
@@ -309,23 +306,7 @@ class ManagedBirthService:
         self._entries = {entry.agent: entry for entry in state.config.agents}
         self._active = active
         self._peer_nodes = peer_nodes
-        self._numbers = numbers
-        numbering = state.config.agent_numbering
-        self._numbering = (
-            None if numbering is None else AgentNumberStore(state.config.node, numbering)
-        )
-        node = writes.node
-        if self._numbering is None:
-            with HOST_DB.read(node.host_db, timeout_s=node.timeout_s) as conn:
-                has_head = has_durable_number_head(conn)
-            if has_head:
-                raise PeerContractError(
-                    "Host has durable Agent numbering state in host.db but no "
-                    "agent_numbering registry document"
-                )
-        else:
-            with HOST_DB.write(node.host_db, darwin=node.darwin, timeout_s=node.timeout_s) as conn:
-                self._numbering.initialize(conn)
+        self._fleet, self._alias_at_birth = fleet, alias_at_birth
 
     def resolve_host(self, target: str | None) -> str:
         return resolve_target_machine(
@@ -347,10 +328,6 @@ class ManagedBirthService:
     def _require_active_profiles(self) -> tuple[ChatBirthConfig, ...]:
         if self._stopping.is_set():
             raise RuntimeError("Host is stopping")
-        if self._numbering is None:
-            raise RuntimeError(
-                "Local child birth is unavailable: host agent numbering is not configured"
-            )
         if not self._state.profiles:
             raise RuntimeError(
                 "Local child birth is unavailable: no local child birth harnesses are configured"
@@ -358,7 +335,7 @@ class ManagedBirthService:
         return self._state.profiles
 
     def _active_profiles(self) -> tuple[ChatBirthConfig, ...]:
-        if self._numbering is None or self._stopping.is_set():
+        if self._stopping.is_set():
             return ()
         return self._state.profiles
 
@@ -408,11 +385,6 @@ class ManagedBirthService:
         harness = self.with_harness(parent, request).harness or DEFAULT_HARNESS
         return select_birth_profile(choices, harness, node=self._state.config.node)
 
-    def _next_alias(self, numbering: AgentNumberStore) -> int:
-        node = self._writes.node
-        with HOST_DB.read(node.host_db, timeout_s=node.timeout_s) as conn:
-            return numbering.next_alias(conn)
-
     def _prepare_entry(
         self,
         *,
@@ -424,12 +396,8 @@ class ManagedBirthService:
         display_to_user: bool,
     ) -> PreparedBirth:
         _ = require_executable(profile.executable)
-        numbering = self._numbering
-        if numbering is None:
-            raise PeerContractError("Managed birth has no Agent number slot")
         agent = parse_agent_uuid(self._allocate())
         workspace_root = require_external_directory(profile.workspace_root, home=self._state.home)
-        alias = self._next_alias(numbering)
         workspace = _create_workspace(workspace_root, agent, managed=True)
         try:
             entry = _managed_entry(
@@ -446,7 +414,7 @@ class ManagedBirthService:
         except BaseException:
             _discard_birth_workspace(workspace)
             raise
-        return PreparedBirth(agent, alias, workspace, entry, "managed")
+        return PreparedBirth(agent, workspace, entry, "managed")
 
     def _prepare_child(self, parent: UUID, request: SpawnAgent, *, remote: bool) -> PreparedBirth:
         profile = self._select_profile(parent, request, remote=remote)
@@ -496,23 +464,16 @@ class ManagedBirthService:
 
     def _commit_prepared(
         self, prepared: PreparedBirth, bind: BindSession | None = None
-    ) -> tuple[AgentConfig, int]:
-        numbering = self._numbering
-        if numbering is None:
-            raise PeerContractError("Managed child has no Agent number")
+    ) -> AgentConfig:
         if bind is not None:
             # The marked database exists before the Agent does, so no crash can leave a bound
             # Agent that the next boot would launch as a managed one.
             self._writes.create_bridge_home(prepared.agent)
         with self._state.registry.write() as conn:
-            alias = numbering.allocate(conn, prepared.agent)
-            if alias != prepared.alias:
-                raise PeerContractError("Agent number allocation differs from the prepared birth")
             self._state.registry.register_in(conn, prepared.entry, prepared.kind)
             if bind is not None:
                 bind(conn, prepared.agent)
-        self._numbers.add(prepared.agent, alias)
-        return prepared.entry, alias
+        return prepared.entry
 
     async def _run_serialized_birth[T](self, commit: Callable[[], Awaitable[T]]) -> T:
         async def outcome() -> T | Exception:
@@ -537,7 +498,7 @@ class ManagedBirthService:
 
     def _prepare_and_commit(
         self, prepare: Callable[[], PreparedBirth], bind: BindSession | None
-    ) -> tuple[AgentConfig, int]:
+    ) -> AgentConfig:
         prepared = prepare()
         try:
             return self._commit_prepared(prepared, bind)
@@ -549,12 +510,15 @@ class ManagedBirthService:
         self,
         prepare: Callable[[], PreparedBirth],
         bind: BindSession | None = None,
-    ) -> tuple[AgentConfig, int]:
-        entry, alias = await asyncio.to_thread(self._prepare_and_commit, prepare, bind)
+    ) -> tuple[AgentConfig, int | None]:
+        """Register the new Agent and name it when this host can; a birth never waits."""
+        entry = await asyncio.to_thread(self._prepare_and_commit, prepare, bind)
         if entry.agent not in self._entries:
             await self._register(entry)
             self._entries[entry.agent] = entry
-        return entry, alias
+        if not entry.display_to_user:
+            return entry, self._fleet.alias(entry.agent)
+        return entry, await self._alias_at_birth(entry.agent)
 
     async def _commit_child(
         self,
@@ -562,7 +526,7 @@ class ManagedBirthService:
         request: SpawnAgent,
         *,
         remote: bool,
-    ) -> tuple[AgentConfig, int]:
+    ) -> tuple[AgentConfig, int | None]:
         profile = self._select_profile(parent, request, remote=remote)
         model, effort = await self._checked_model(
             profile.harness, request.model, request.reasoning_effort
@@ -571,7 +535,7 @@ class ManagedBirthService:
             update={"harness": profile.harness, "model": model, "reasoning_effort": effort}
         )
 
-        async def commit() -> tuple[AgentConfig, int]:
+        async def commit() -> tuple[AgentConfig, int | None]:
             entry, alias = await self._commit_prepared_birth(
                 lambda: self._prepare_child(parent, checked, remote=remote)
             )
@@ -604,12 +568,12 @@ class ManagedBirthService:
         model: str,
         reasoning_effort: str | None,
         label: str | None,
-    ) -> tuple[AgentConfig, int]:
+    ) -> tuple[AgentConfig, int | None]:
         cleaned_label = label.strip() if label is not None else ""
         resolved_label = cleaned_label or None
         checked, effort = await self._checked_model(harness, model, reasoning_effort)
 
-        async def commit() -> tuple[AgentConfig, int]:
+        async def commit() -> tuple[AgentConfig, int | None]:
             return await self._commit_prepared_birth(
                 lambda: self._prepare_user_agent(
                     harness=harness,
@@ -644,21 +608,21 @@ class ManagedBirthService:
 
         return await self._run_serialized_birth(commit)
 
-    async def create_child(self, parent: UUID, request: SpawnAgent) -> int:
-        _, alias = await self._commit_child(parent, request, remote=False)
-        return alias
+    async def create_child(self, parent: UUID, request: SpawnAgent) -> tuple[UUID, int | None]:
+        entry, alias = await self._commit_child(parent, request, remote=False)
+        return entry.agent, alias
 
     async def create_external_child(
         self, request: SpawnAgent, *, spawner: UUID
-    ) -> tuple[int, UUID]:
+    ) -> tuple[UUID, int | None]:
         entry, alias = await self._commit_child(spawner, request, remote=True)
-        return alias, entry.agent
+        return entry.agent, alias
 
     async def create_remote_child(
         self,
         parent: UUID,
         request: SpawnAgent,
-    ) -> tuple[UUID, int]:
+    ) -> tuple[UUID, int | None]:
         entry, alias = await self._commit_child(parent, request, remote=True)
         return entry.agent, alias
 

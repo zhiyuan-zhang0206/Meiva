@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from contextlib import AbstractContextManager, nullcontext
+from dataclasses import replace
 
 from meiva_meta_harness.cli.database.runtime import CommandRuntime
 from meiva_meta_harness.host_root.client import RootControlClient
@@ -53,6 +54,19 @@ def emit_error(
     return 1
 
 
+def name_differing_releases(result: FleetOperationResult) -> FleetOperationResult:
+    """Say in the summary when the Hosts that answered run different releases."""
+    releases: dict[str, list[str]] = {}
+    for host in result.hosts:
+        release = None if host.data is None else host.data.get("current_release")
+        if isinstance(release, str):
+            releases.setdefault(release, []).append(host.node)
+    if len(releases) < 2:
+        return result
+    listed = "; ".join(f"{release} on {', '.join(nodes)}" for release, nodes in releases.items())
+    return replace(result, summary=f"{result.summary}; releases differ: {listed}")
+
+
 def cmd_fleet_status(
     runtime: CommandRuntime,
     *,
@@ -70,6 +84,7 @@ def cmd_fleet_status(
             result = fleet_status(targets, client)
     except (OSError, RuntimeError, ValueError) as exc:
         return emit_error(runtime, label="meiva fleet status", exc=exc, as_json=as_json)
+    result = name_differing_releases(result)
     print(format_operation_result(result, as_json=as_json), file=runtime.terminal.stdout)
     return 0 if result.ok else 1
 

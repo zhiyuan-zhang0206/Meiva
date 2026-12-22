@@ -94,7 +94,7 @@ async def test_seeded_home_boots_with_the_roster_and_aliases_from_host_db(
     assert request.config.read_bytes() == bootstrap
 
 
-async def test_a_host_updated_from_the_previous_release_keeps_every_number_and_parent(
+async def test_a_host_updated_from_an_earlier_release_keeps_every_parent_and_drops_old_numbers(
     tmp_path: Path, unused_tcp_port: int
 ) -> None:
     request, seeded = seeded_home(tmp_path, agents=2, routes=1, active=2)
@@ -117,7 +117,10 @@ async def test_a_host_updated_from_the_previous_release_keeps_every_number_and_p
 
     async with booted_host(home, request.config, config.port, "host-updated.log") as client:
         roster = await _roster(client)
-    assert roster == {str(parent): 42, str(child): 1000, str(other): 1001}
+    # The old numbers name the parents during migration and are then gone. This Host is alone, so
+    # its round may already have given the shown Agents the first new aliases.
+    assert set(roster) == {str(parent), str(child), str(other)}
+    assert set(roster.values()) <= {None, 1, 2, 3}
     entries = {entry.agent: entry for entry in read_config(request.config, home=home).agents}
     migrated = entries[child]
     assert (migrated.parent, migrated.display_to_user, migrated.label) == (
@@ -126,7 +129,7 @@ async def test_a_host_updated_from_the_previous_release_keeps_every_number_and_p
         "Old label",
     )
     async with booted_host(home, request.config, config.port, "host-updated-again.log") as client:
-        assert await _roster(client) == roster
+        assert set(await _roster(client)) == set(roster)
 
 
 @pytest.mark.parametrize(

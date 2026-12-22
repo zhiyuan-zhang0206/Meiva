@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LiveHostUsage, LiveSubscriptionBalances } from "@/lib/contracts/types";
+import type { LiveHostUsage, LiveSubscriptionBalances, NodeSystemStatus } from "@/lib/contracts/types";
 import { transport } from "@/lib/transport/tests/fake-api";
 import { handlers, resetSidebarTestState, SCENARIO_NOW, wrap } from "./sidebar-test-mock";
 import { ApiProvider, WallClockProvider } from "@/lib/transport/transport-context";
@@ -536,5 +536,29 @@ describe("Status popover focus and loading indicators", () => {
     expect(heading.querySelector(".animate-spin")).toBeNull();
     resolve6h({} as LiveHostUsage);
     await waitFor(() => expect(tokens.querySelector(".animate-spin")).toBeNull());
+  });
+});
+
+describe("release differences", () => {
+  it("names each Host's release only when they differ", async () => {
+    const observed = "";
+    const node = (name: string, release: string) => ({
+      node: name, state: "responding" as const, observed_at: observed, agent_count: null, up_since_at: null,
+      release, services: [],
+    });
+    const status = (other: string): NodeSystemStatus => ({
+      scope: "live_node_hosts", unavailable_hosts: [], observed_at: observed, full_cluster_status: "unavailable",
+      nodes: [node("mini", "rel-aaaaaaaaaa"), node("air", other)],
+    });
+    transport.nodeStatus.read.mockResolvedValue(status("rel-0123456789"));
+    wrap(<AgentSidebar {...handlers} />);
+    openStatus();
+    expect(await screen.findByText("Releases differ: mini rel-aaaaaaaaaa, air rel-0123456789")).toBeTruthy();
+    cleanup();
+    transport.nodeStatus.read.mockResolvedValue(status("rel-aaaaaaaaaa"));
+    wrap(<AgentSidebar {...handlers} />);
+    openStatus();
+    await screen.findByText("Usage");
+    expect(screen.queryByText(/Releases differ/)).toBeNull();
   });
 });

@@ -24,7 +24,6 @@ from meiva_harness.tests.fake_model import (
     PARALLEL_STEPS,
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
-from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     configure_node,
@@ -82,7 +81,6 @@ def _configure_meiva(
         meiva_harness_executable=str(executable),
         credentials_file=credentials.name,
         enable_sdk=True,
-        agent_numbering=AgentNumbering("a" * 64, 100, (("mini", 0),)).wire_fields(),
     )
     save_node_config(home, config, document)
     return config

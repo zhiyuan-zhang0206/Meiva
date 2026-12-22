@@ -118,8 +118,8 @@ class AgentMessageRow(AgentDirectoryRow):
 
 
 class SpawnAgentResult(_Strict):
-    alias: AgentAlias
-    uuid: str | None
+    uuid: str
+    alias: AgentAlias | None
     harness: AgentHarness | None
     model: SpawnModel
     machine: str

@@ -45,7 +45,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_labe
     RosterFacts,
     birth_displays,
     labelled_agent,
-    no_number,
+    no_alias,
     roster_facts,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
@@ -186,8 +186,10 @@ class LocalRoutes(UserRouteActions):
     agents: Mapping[UUID, Harness]
     local_principal: OriginPrincipal
     inactive_agents: frozenset[UUID] = frozenset()
-    alias_for: Callable[[UUID], int | None] = no_number
-    lookup_number: Callable[[int], Awaitable[UUID | None]] | None = None
+    alias_for: Callable[[UUID], int | None] = no_alias
+    lookup_alias: Callable[[int], Awaitable[UUID | None]] | None = None
+    # An Agent the user shows may need an alias.
+    alias_wanted: Callable[[], None] | None = None
     watch: ConversationStreams | None = None
     workspaces: Mapping[UUID, Path] = field(default_factory=dict[UUID, Path])
     linked_files: LinkedFilePolicy | None = None
@@ -430,6 +432,8 @@ class LocalRoutes(UserRouteActions):
             _,
         ):
             view = write_chat_view(conn, request.command, born_displayed=born)
+        if not view.hidden and self.alias_wanted is not None:
+            self.alias_wanted()
         return _json(
             200,
             ChatViewReceipt(agent=agent, chat_view=view).model_dump(mode="json"),
@@ -619,7 +623,7 @@ class LocalRoutes(UserRouteActions):
         return 200, snapshot.model_dump_json().encode(), "application/json"
 
     async def agent_by_alias(self, alias: int) -> UUID | None:
-        return None if self.lookup_number is None else await self.lookup_number(alias)
+        return None if self.lookup_alias is None else await self.lookup_alias(alias)
 
     async def read_timeline(self, body: bytes) -> JSONAnswer:
         return await self._query_timeline(UserTimelinePage.model_validate_json(body))

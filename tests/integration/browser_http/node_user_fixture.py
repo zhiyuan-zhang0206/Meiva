@@ -24,7 +24,7 @@ def configure_user_relay(
     numberless: UUID | None = None,
 ) -> tuple[Path, Path]:
     """Two nodes: `air` (no agents) reaches `mini` through `proxy_port`. `mini` runs `AGENT`
-    (number 42) and, with `numberless`, one more Agent that has no number."""
+    (alias 42) and, with `numberless`, one more hidden Agent, which gets no alias."""
     origin_config = configure_node(source, source_port, numbered=True)
     host_config = configure_node(target, target_port, numbered=True)
     for home, path, node, peer, endpoints in (
@@ -56,4 +56,5 @@ def _numberless_agent(home: Path, agent: UUID) -> JsonValue:
         "host_node": "mini",
         "workspace": str(workspace),
         "activate": True,
+        "display_to_user": False,
     }

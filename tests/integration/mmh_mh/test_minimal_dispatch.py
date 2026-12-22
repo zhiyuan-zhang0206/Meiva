@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -44,8 +45,12 @@ def _load() -> Any:
 dispatch = _load()
 
 
+def _child(number: int) -> UUID:
+    return UUID(f"0190a000-0000-7000-8000-{number:012d}")
+
+
 # meiva:note
-# The host as the dispatching agent 7 sees it: it numbers the peers it accepts 101, 102, ...,
+# The host as the dispatching agent 7 sees it: it gives the peers it accepts the aliases 101, 102, ...,
 # refuses every spawn from `refuse_from` on, and runs `before_answer` before it answers.
 @dataclass
 class _Host:
@@ -60,7 +65,8 @@ class _Host:
             self.before_answer()
         if self.refuse_from is not None and len(self.spawns) > self.refuse_from:
             return HostSDKRefusal(reason="unavailable")
-        return SpawnAccepted(alias=100 + len(self.spawns))
+        number = 100 + len(self.spawns)
+        return SpawnAccepted(agent=_child(number), alias=number)
 
 
 @pytest.fixture
@@ -87,7 +93,7 @@ def write_result(root: Path, task: dict[str, str], **overrides: Any) -> None:
 
 def test_reentry_preserves_known_peers_and_completed_results(host: _Host, tmp_path: Path) -> None:
     first = dispatch.run(tmp_path, TASKS)
-    assert first["pending"] == {"one": 101, "two": 102}
+    assert first["pending"] == {"one": str(_child(101)), "two": str(_child(102))}
     assert dispatch.run(tmp_path, TASKS) == first
     assert len(_spawned(host)) == 2
     for task in TASKS:
@@ -116,7 +122,7 @@ def test_spawn_failure_persists_ambiguity_and_stops_batch(host: _Host, tmp_path:
     with pytest.raises(HostSDKError):
         dispatch.run(tmp_path, TASKS)
     state = json.loads((tmp_path / "dispatch.json").read_text())
-    assert state["one"]["agent_id"] == 101
+    assert state["one"]["agent_id"] == str(_child(101))
     assert state["two"]["phase"] == "dispatching"
     reached = len(host.spawns)
     with pytest.raises(RuntimeError, match="ambiguous dispatch"):

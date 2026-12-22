@@ -55,6 +55,17 @@ class SetLabelResult(_Strict):
     label: str | None
 
 
+class ClaimAliasQuery(_Strict):
+    """MCP `claim_alias` asks for the calling agent's alias."""
+
+    caller: CallerAgent
+
+
+class ClaimAliasResult(_Strict):
+    agent_alias: AgentAlias
+    agent_uuid: str
+
+
 class HostInboxMessage(_Strict):
     """One ordinary-host inbox message: sender, text, operation key and quote."""
 

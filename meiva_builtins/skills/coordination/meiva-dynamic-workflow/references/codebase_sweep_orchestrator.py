@@ -47,7 +47,7 @@ STATE_FILE = HANDOFF / "orchestrator_state.json"
 REPO_ROOT = Path.home() / "Meiva"
 
 # Agent registry: used to recall original agents during feedback loop
-registry: dict[int, dict] = {}  # wid → {wave, role, label}
+registry: dict[str, dict] = {}  # wid → {wave, role, label}
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # Utilities
@@ -66,8 +66,8 @@ def hf(wave: int, role: str) -> Path:
     return HANDOFF / f"w{wave}_{role}.json"
 
 
-def spawn(prompt: str, label: str, wave: int, role: str) -> int:
-    wid = meiva.agents.spawn(
+def spawn(prompt: str, label: str, wave: int, role: str) -> str:
+    spawned = meiva.agents.spawn(
         config_overlay={
             "harness": "meiva",
             "llm_model": "deepseek-flash",
@@ -76,6 +76,7 @@ def spawn(prompt: str, label: str, wave: int, role: str) -> int:
         prompt=prompt,
         label=label,
     )
+    wid = str(spawned.uuid)
     registry[wid] = {"wave": wave, "role": role, "label": label}
     return wid
 

@@ -231,7 +231,7 @@ class HostSchedulesService:
 
     def _creator_alias(self, row: ScheduleRow) -> int | None:
         creator = creator_uuid_of(row)
-        if creator is None or not row.created_by or not row.created_by.startswith("agent:"):
+        if creator is None:
             return None
         try:
             return self.agent_alias(UUID(creator))

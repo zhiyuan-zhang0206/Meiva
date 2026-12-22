@@ -25,7 +25,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_contra
     BridgeClaimResult,
 )
 from meiva_meta_harness.browser_http.contracts.routes import MCP_LOCAL
-from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
 from meiva_meta_harness.host.host_bootstrap import local_mcp_token_file
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
@@ -161,7 +160,6 @@ def _stage_host(home: Path, port: int, peer_port: int) -> Path:
     document.update(
         antigravity="/usr/bin/false",
         workspace_root=str(workspaces),
-        agent_numbering=AgentNumbering("a" * 64, 100, (("mini", 0),)).wire_fields(),
     )
     save_node_config(home, config, document)
     return config
@@ -223,7 +221,7 @@ def _shows_exchange(response: httpx.Response, message: str, replies: int) -> boo
     )
 
 
-async def _listed_number(client: httpx.AsyncClient, agent: UUID) -> str | None:
+async def _listed_alias(client: httpx.AsyncClient, agent: UUID) -> str | None:
     response = await client.get("/api/chat/live/agents")
     _ = response.raise_for_status()
     roster = AgentRoster.model_validate_json(response.content)
@@ -278,7 +276,9 @@ async def test_a_session_joins_and_is_served_by_the_machine_bridge(tmp_path: Pat
             assert claimed.workspace == str(
                 (tmp_path / "workspaces" / str(claimed.agent_uuid)).resolve()
             )
-            assert await _listed_number(host, claimed.agent_uuid) == str(claimed.agent_alias)
+            # This host is alone and already named the shown seeded Agent 1.
+            assert claimed.agent_alias is not None
+            assert await _listed_alias(host, claimed.agent_uuid) == str(claimed.agent_alias)
             timeline = f"/api/agents/{claimed.agent_uuid}/timeline?order=desc"
             await _send(host, claimed.agent_uuid, "First message")
             _ = await get_when(host, timeline, lambda page: _shows_exchange(page, "First", 1))

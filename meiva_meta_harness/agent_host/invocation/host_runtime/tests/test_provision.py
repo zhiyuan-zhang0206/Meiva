@@ -29,7 +29,7 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
 )
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB_VERSION
 
-from .host_fixture import agent_numbers, fixture_host
+from .host_fixture import fixture_host
 
 
 def test_second_provision_writes_nothing(tmp_path: Path) -> None:
@@ -41,7 +41,6 @@ def test_second_provision_writes_nothing(tmp_path: Path) -> None:
         agents=[],
         port=1,
     )
-    _ = agent_numbers(writes, (AGENT, 42))
     first = provision(writes, config, home=home, user_home=home)
     database = writes.node.host_db
 
@@ -148,7 +147,6 @@ def test_bridge_home_provisions_private_workspace_and_record_free_stays_without(
         ],
         port=1,
     )
-    _ = agent_numbers(writes)
     first = provision(writes, config, home=home, user_home=home)
     assert first.local_agents == frozenset({AGENT, OTHER_AGENT})
     assert first.attached_agents == frozenset({AGENT})

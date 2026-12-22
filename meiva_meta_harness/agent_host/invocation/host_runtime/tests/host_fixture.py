@@ -1,6 +1,7 @@
 """Managed host state and durable Codex record fixtures."""
 
 import json
+import time
 from datetime import UTC, datetime
 from hashlib import blake2s
 from pathlib import Path
@@ -21,7 +22,9 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
     PreviousTurn,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import AgentNumbers
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
+    FleetAliasStore,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_driver import HostDrivers
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnResult,
@@ -42,11 +45,14 @@ from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact, read_i
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 
 
-def agent_numbers(writes: HostLocalWrites, *known: tuple[UUID, int]) -> AgentNumbers:
-    numbers = AgentNumbers.load(writes.node.host_db, darwin=False, timeout_s=2)
-    for agent, number in known:
-        numbers.learn(agent, number)
-    return numbers
+def fleet_store(writes: HostLocalWrites, *known: tuple[UUID, int]) -> FleetAliasStore:
+    """This host's alias store, holding the `known` settled aliases."""
+    node = writes.node
+    store = FleetAliasStore(
+        node.host_db, node.local_node, darwin=False, timeout_s=2, clock=time.time
+    )
+    store.record(dict(known))
+    return store
 
 
 def harness_turn(fact: object, previous: PreviousTurn | None = None) -> HarnessTurn:

@@ -97,7 +97,7 @@ def main() -> None:
                             reasoning_effort="xhigh",
                             label="worker",
                         )
-                    )
+                    ).agent
                 )
             elif action == "set_steps":
                 reply = _set_steps(client)

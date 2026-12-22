@@ -88,9 +88,6 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import
     CROSS_CHILD_TWO as _CHILD_TWO,
 )
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
-    CROSS_PARENT_ALIAS as _PARENT_ALIAS,
-)
-from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     PeerNodeFixture,
 )
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
@@ -140,10 +137,6 @@ async def _no_attached_status(_agent: UUID, _authorize: object) -> AttachedRunSt
     return None
 
 
-def _learns_no_number(agent: UUID, number: int) -> None:
-    raise AssertionError(f"unexpected Agent number {number} for {agent}")
-
-
 def _sdk_bridge(node: PeerNodeFixture) -> HostExternalMcpBridge:
     db = ensure_host_db(node.home / "state")
     return HostExternalMcpBridge(
@@ -158,7 +151,7 @@ def _sdk_bridge(node: PeerNodeFixture) -> HostExternalMcpBridge:
         writes=node.writes,
         provider_roster={AGENT: Harness.CLAUDE_CODE},
         entries={},
-        numbers=node.numbers,
+        fleet=node.fleet,
         delivery=node.turns,
         projection=ProjectionReader(node.writes, now=lambda: node.now_box[0]),
         attached_run_status=AttachedRunStatusReader(node.writes, lambda _agent: None),
@@ -220,7 +213,6 @@ async def _wire(
         _nonce_factory(),
         receiver,
         projection=projection,
-        learn_number=_learns_no_number,
         read_attached_status=read_attached_status,
     )
     route = ("POST", AGENT_MESSAGE_PEER_PATH)
@@ -288,7 +280,6 @@ async def test_agent_peer_interrupt_replay_leaves_a_new_harness_turn_running(
                 _nonce_factory(),
                 AgentMessageDelivery(ingress, locator=_AirHostsTarget()),
                 exchange,
-                learn_number=_learns_no_number,
                 read_attached_status=_no_attached_status,
             )
             status = ReadAgentStatus(target=42)
@@ -358,14 +349,10 @@ async def test_cross_machine_spawn_creates_a_distinct_child_per_call(tmp_path: P
             machine="air",
             display_to_user=False,
         )
-        first = await mini.calls.spawn_remote(AGENT, _PARENT_ALIAS, "air", request)
-        second = await mini.calls.spawn_remote(AGENT, _PARENT_ALIAS, "air", request)
-        assert first > 1000 and second > 1000 and first != second
-        assert mini.numbers.agent(first) == _CHILD_ONE
-        assert air.numbers.agent(first) == _CHILD_ONE
-        assert mini.numbers.agent(second) == _CHILD_TWO
-        assert air.numbers.agent(second) == _CHILD_TWO
-        assert air.numbers.agent(_PARENT_ALIAS) == AGENT
+        first = await mini.calls.spawn_remote(AGENT, "air", request)
+        second = await mini.calls.spawn_remote(AGENT, "air", request)
+        # A hidden child has no alias; the reply names it by UUID.
+        assert (first, second) == ((_CHILD_ONE, None), (_CHILD_TWO, None))
         for child in (_CHILD_ONE, _CHILD_TWO):
             with air.writes.local_turn_transaction(child, write=False) as (conn, _state):
                 facts = read_inbound_facts(conn, child, after_id=0, limit=10)
@@ -435,28 +422,25 @@ async def test_a_node_call_reaches_a_remote_agent_without_borrowing_a_local_one(
             model="child-model",
             machine="air",
         )
-        alias, first = await mini.calls.spawn_remote_external(_EXTERNAL_SPAWNER, "air", request)
-        duplicate, second = await mini.calls.spawn_remote_external(
-            _EXTERNAL_SPAWNER, "air", request
-        )
-        assert duplicate != alias and (first, second) == (_CHILD_ONE, _CHILD_TWO)
-        assert air.numbers.agent(alias) == _CHILD_ONE
-        assert air.numbers.agent(duplicate) == _CHILD_TWO
+        first = await mini.calls.spawn_remote_external(_EXTERNAL_SPAWNER, "air", request)
+        second = await mini.calls.spawn_remote_external(_EXTERNAL_SPAWNER, "air", request)
+        # The fleet has another host, so no birth waits for an alias.
+        assert (first, second) == ((_CHILD_ONE, None), (_CHILD_TWO, None))
         for child in (_CHILD_ONE, _CHILD_TWO):
             with air.writes.local_turn_transaction(child, write=False) as (conn, _state):
                 facts = read_inbound_facts(conn, child, after_id=0, limit=10)
             assert [(f.content, f.receipt.principal) for f in facts] == [
                 ("External task", OriginPrincipal(f"agent:{_EXTERNAL_SPAWNER}"))
             ]
-        status = ReadAgentStatus(target=alias)
+        status = ReadAgentStatus(target=_CHILD_ONE)
         assert await mini.calls.call(NODE_CALLER, _CHILD_ONE, status) == AgentStatusRead(
             status="idling", working=False, active=False, liveness="idle"
         )
         _publish_reply(air.writes, _CHILD_ONE, "reply:External task")
         assert await mini.calls.call(
-            NODE_CALLER, _CHILD_ONE, ReadAgentLastMessage(target=alias)
+            NODE_CALLER, _CHILD_ONE, ReadAgentLastMessage(target=_CHILD_ONE)
         ) == AgentLastMessageRead(text="reply:External task")
-        interrupt = InterruptAgent(target=alias, message="stop", operation_key="node-int-1")
+        interrupt = InterruptAgent(target=_CHILD_ONE, message="stop", operation_key="node-int-1")
         assert await mini.calls.call(NODE_CALLER, _CHILD_ONE, interrupt) == AgentInterruptResult(
             interrupted=False
         )
@@ -469,9 +453,8 @@ async def test_a_node_call_reaches_a_remote_agent_without_borrowing_a_local_one(
 
 async def test_cross_machine_spawn_bidirectional_messaging(tmp_path: Path) -> None:
     async with _two_node_cluster(tmp_path) as (mini, air):
-        alias = await mini.calls.spawn_remote(
+        _ = await mini.calls.spawn_remote(
             AGENT,
-            _PARENT_ALIAS,
             "air",
             SpawnAgent(
                 prompt="Initial task",
@@ -482,11 +465,11 @@ async def test_cross_machine_spawn_bidirectional_messaging(tmp_path: Path) -> No
             ),
         )
         assert await mini.calls.call(
-            AGENT, _CHILD_ONE, ReadAgentStatus(target=alias)
+            AGENT, _CHILD_ONE, ReadAgentStatus(target=_CHILD_ONE)
         ) == AgentStatusRead(status="idling", working=False, active=False, liveness="idle")
         _publish_reply(air.writes, _CHILD_ONE, "reply:Initial task")
         assert await mini.calls.call(
-            AGENT, _CHILD_ONE, ReadAgentLastMessage(target=alias)
+            AGENT, _CHILD_ONE, ReadAgentLastMessage(target=_CHILD_ONE)
         ) == AgentLastMessageRead(text="reply:Initial task")
         assert mini.calls.exchange is not None and air.calls.exchange is not None
         _ = await mini.delivery.send(
@@ -513,9 +496,8 @@ async def test_cross_machine_user_relay_rolls_up_remote_hidden_worker(
     tmp_path: Path,
 ) -> None:
     async with _two_node_cluster(tmp_path) as (mini, air):
-        alias = await mini.calls.spawn_remote(
+        _ = await mini.calls.spawn_remote(
             AGENT,
-            _PARENT_ALIAS,
             "air",
             SpawnAgent(
                 prompt="Remote hidden task",
@@ -559,7 +541,7 @@ async def test_cross_machine_user_relay_rolls_up_remote_hidden_worker(
         subagents = TypeAdapter(list[dict[str, object]]).validate_python(active_row["subagents"])
         assert len(subagents) == 1
         assert subagents[0]["agent"] == str(_CHILD_ONE)
-        assert subagents[0]["alias"] == str(alias)
+        assert subagents[0]["alias"] is None
         assert subagents[0]["node"] == "air"
         assert subagents[0]["status"] == "running"
         air.turns.active_turns.clear()
@@ -591,7 +573,7 @@ async def test_host_sdk_enforces_local_and_target_permits_and_unknown_machine(
                 )
             mini.now_box[0] = mini.now_box[0] + timedelta(days=5)
             air.now_box[0] = air.now_box[0] + timedelta(days=5)
-            alias = await asyncio.to_thread(
+            accepted = await asyncio.to_thread(
                 client.spawn,
                 SpawnAgent(
                     model="child-model",
@@ -600,7 +582,8 @@ async def test_host_sdk_enforces_local_and_target_permits_and_unknown_machine(
                     prompt="Hello via SDK",
                 ),
             )
-            assert alias > 1000 and _CHILD_ONE in air.active
+            assert (accepted.agent, accepted.alias) == (_CHILD_ONE, None)
+            assert _CHILD_ONE in air.active
 
 
 def _raw(packet: AgentMessagePacket) -> bytes:
@@ -640,7 +623,6 @@ async def test_agent_call_names_its_home(
         _nonce_factory(),
         AgentMessageDelivery(host),
         projection=ProjectionReader(host, now=_now),
-        learn_number=_learns_no_number,
         read_attached_status=_no_attached_status,
     )
     handler = agent_message_peer_route(
@@ -681,7 +663,6 @@ async def test_a_not_home_answer_refreshes_the_directory_once(tmp_path: Path) ->
             AgentMessageDelivery(ingress, locator=locator),
             exchange,
             projection=ProjectionReader(ingress, now=_now),
-            learn_number=_learns_no_number,
             read_attached_status=_no_attached_status,
         )
         status = ReadAgentStatus(target=42)

@@ -15,10 +15,10 @@ async def _resolve(alias: int) -> UUID | None:
 
 
 # meiva:note
-# The host resolves an agent number before any user route runs, so a client addresses an agent
-# by the number it shows without looking it up: plain routes, `commands`, and a scoped call together
-# with the `values` it carries. A UUID and a body without a numeric agent pass through unchanged.
-async def test_agent_numbers_resolve_in_the_host() -> None:
+# The host resolves an alias before any user route runs, so a client addresses an agent
+# by the alias it shows without looking it up: plain routes, `commands`, and a scoped call together
+# with the `values` it carries. A UUID and a body without an alias pass through unchanged.
+async def test_aliases_resolve_in_the_host() -> None:
     routes = with_agent_refs(
         {
             ("POST", "/host-local/questions"): _echo,

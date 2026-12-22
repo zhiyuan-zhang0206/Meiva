@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import replace
 from typing import Any, cast
+from uuid import UUID
 
 import pytest
 
@@ -25,10 +26,12 @@ from meiva.tests.fixtures.host_sdk import bound_host
 
 pytestmark = pytest.mark.usefixtures("sdk_model_owner")
 
+_CHILD = UUID("0190a000-0000-7000-8000-000000000042")
+
 
 def _answer(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
     if isinstance(request, SpawnAgent):
-        return SpawnAccepted(alias=42)
+        return SpawnAccepted(agent=_CHILD, alias=42)
     if isinstance(request, SendToAgent):
         return SendDelivered()
     raise AssertionError(f"invalid input reached the host: {request!r}")
@@ -50,7 +53,7 @@ class TestAgentsEntries:
             machine="test-machine",
             label="  worker  ",
         )
-        assert result == 42
+        assert result == agents.SpawnedAgent(uuid=_CHILD, alias=42)
         assert host_requests == [
             SpawnAgent(
                 prompt="hello",

@@ -150,7 +150,8 @@ class Schedule(BaseModel):
     created_at: datetime
     updated_at: datetime
     machine: str
-    created_by_agent_id: int | None
+    created_by_agent_uuid: str | None
+    created_by_alias: AgentAlias | None
     target_agent_id: int | None
     trigger_kind: ScheduleTriggerKind
     run_at: datetime | None

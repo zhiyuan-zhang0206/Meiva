@@ -108,10 +108,9 @@ def dump_runs_json(runs: tuple[ScheduleRunView, ...]) -> bytes:
     return _RUNS_ADAPTER.dump_json(runs)
 
 
-def _creator_uuid(created_by: str | None) -> str | None:
-    if created_by is None:
-        return None
-    kind, _, uuid = created_by.partition(":")
+def creator_uuid_of(row: ScheduleRow) -> str | None:
+    """The UUID of the Agent or `/mcp` caller that created the schedule; else None."""
+    kind, _, uuid = (row.created_by or "").partition(":")
     return uuid if kind in {"agent", "external"} and uuid else None
 
 
@@ -157,7 +156,8 @@ def entry_of(
         created_at=row.created_at,
         updated_at=row.updated_at,
         agent_id=alias,
-        created_by_agent_id=creator_alias,
+        created_by_agent_uuid=creator_uuid_of(row),
+        created_by_alias=creator_alias,
         trigger_kind=trigger.kind,
         run_at=trigger.run_at,
         cron_expr=trigger.cron_expr,
@@ -166,10 +166,6 @@ def entry_of(
         timeout_seconds=row.timeout_seconds,
         next_launch_at=row.next_fire_at,
     )
-
-
-def creator_uuid_of(row: ScheduleRow) -> str | None:
-    return _creator_uuid(row.created_by)
 
 
 # meiva:note

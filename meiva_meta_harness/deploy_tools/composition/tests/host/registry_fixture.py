@@ -15,6 +15,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registr
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import upsert_rows
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     birth_fixture,
+    fixture_fleet,
     fixture_registry,
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
@@ -58,13 +59,11 @@ def seeded_home(
         ]
         if rows:
             _ = upsert_rows(conn, rows)
-        _ = conn.executemany(
-            "INSERT INTO host_agent_numbers (agent, alias) VALUES (?, ?)",
-            [
-                (str(AGENT), 42),
-                *((str(bulk_agent(index)), 1000 + index) for index in range(agents)),
-            ],
-        )
+    _ = fixture_fleet(
+        request.home / "state",
+        (AGENT, 42),
+        *((bulk_agent(index), 1000 + index) for index in range(agents)),
+    )
     expected = HostConfig.model_validate(
         {
             **base.model_dump(exclude_unset=True),

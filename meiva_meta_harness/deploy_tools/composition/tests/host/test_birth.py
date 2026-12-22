@@ -38,9 +38,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     RouteConfig,
     read_config,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import (
-    AgentNumberStore,
-)
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.runtime_overrides import (
     RuntimeHarnesses,
     RuntimeStore,
@@ -78,9 +75,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.lifecycle.instance import AlreadyRunningError, HeldInstanceLock
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
+    alone_alias_at_birth,
     birth_fixture,
     birth_writer,
-    fixture_numbers,
+    fixture_fleet,
     fixture_registry,
     managed_birth_state,
 )
@@ -88,10 +86,8 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
     PrincipalNotAuthorizedError,
 )
-from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering, PeerContractError
 from meiva_meta_harness.domain.to_user.host_workspace import HostWorkspaceRead
 from meiva_meta_harness.host.host_bootstrap import meiva_token_file
-from meiva_meta_harness.storage.schemas.host import HOST_DB
 
 _BIRTH_AGENT = UUID("0190a000-0000-7000-8000-000000000003")
 _RETRY_AGENT = UUID("0190a000-0000-7000-8000-000000000004")
@@ -329,7 +325,7 @@ def test_birth_starts_and_reopens_under_normal_provisioning(tmp_path: Path) -> N
     )
     config = read_config(request.config, home=request.home)
     writes = birth_writer(request, config)
-    _ = fixture_numbers(request.home / "state")
+    _ = fixture_fleet(request.home / "state")
     active = provision(writes, config, home=request.home, user_home=request.home).local_agents
     active_restarted = provision(
         writes,
@@ -402,7 +398,7 @@ def _make_birth_service(
     current_harness: Callable[[UUID], Harness | None] | None = None,
 ) -> ManagedBirthService:
     writes = birth_writer(request, state.config)
-    numbers = fixture_numbers(request.home / "state")
+    fleet = fixture_fleet(request.home / "state")
     _ = provision(writes, state.config, home=request.home, user_home=request.home)
 
     async def noop_register(_entry: AgentConfig) -> None:
@@ -411,7 +407,8 @@ def _make_birth_service(
     return ManagedBirthService(
         state,
         writes,
-        numbers,
+        fleet,
+        alone_alias_at_birth(fleet),
         lambda: datetime(2026, 12, 21, tzinfo=UTC),
         lambda: _BIRTH_AGENT,
         noop_register,
@@ -421,58 +418,21 @@ def _make_birth_service(
     )
 
 
-def test_managed_birth_service_fails_closed_without_numbering_when_head_exists(
-    tmp_path: Path,
-) -> None:
-    request, state, _ = managed_birth_state(tmp_path, numbering=None)
-    writes = birth_writer(request, state.config)
-    numbers = fixture_numbers(request.home / "state")
-    _ = provision(writes, state.config, home=request.home, user_home=request.home)
-    numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
-    with HOST_DB.write(writes.node.host_db, darwin=writes.node.darwin, timeout_s=2) as conn:
-        AgentNumberStore(state.config.node, numbering).initialize(conn)
-
-    async def noop_register(_entry: AgentConfig) -> None:
-        return None
-
-    with pytest.raises(PeerContractError, match="durable Agent numbering state"):
-        _ = ManagedBirthService(
-            state,
-            writes,
-            numbers,
-            lambda: datetime(2026, 12, 21, tzinfo=UTC),
-            lambda: _BIRTH_AGENT,
-            noop_register,
-            asyncio.Event(),
-        )
-
-
 async def test_managed_birth_service_distinguishes_unauthorized_from_unavailable(
     tmp_path: Path,
 ) -> None:
     spawn = SpawnAgent(model="child-model", label="worker")
     unknown = UUID(int=5)
-    request, state, parent = managed_birth_state(tmp_path / "no-numbering", numbering=None)
+    request, state, _ = managed_birth_state(tmp_path / "unknown-caller")
     birth = _make_birth_service(request, state)
-    assert not birth.allows_parent(parent.agent)
-    assert not birth.permits_spawn(parent.agent, spawn)
     with pytest.raises(PrincipalNotAuthorizedError):
         _ = await birth.create_child(unknown, spawn)
     with pytest.raises(PrincipalNotAuthorizedError):
         _ = birth.authorize_remote_spawn(unknown, spawn)
-    with pytest.raises(RuntimeError, match="agent numbering is not configured"):
-        _ = await birth.create_child(parent.agent, spawn)
-    with pytest.raises(RuntimeError, match="agent numbering is not configured"):
-        _ = birth.authorize_remote_spawn(parent.agent, spawn)
-    with pytest.raises(RuntimeError, match="agent numbering is not configured"):
-        _ = await birth.create_external_child(spawn, spawner=parent.agent)
 
-    numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
     stop_event = asyncio.Event()
     stop_event.set()
-    stop_request, stop_state, stop_parent = managed_birth_state(
-        tmp_path / "stopping", numbering=numbering
-    )
+    stop_request, stop_state, stop_parent = managed_birth_state(tmp_path / "stopping")
     stopping_birth = _make_birth_service(stop_request, stop_state, stopping=stop_event)
     assert not stopping_birth.allows_parent(stop_parent.agent)
     assert not stopping_birth.permits_spawn(stop_parent.agent, spawn)
@@ -484,7 +444,7 @@ async def test_managed_birth_service_distinguishes_unauthorized_from_unavailable
         _ = await stopping_birth.create_external_child(spawn, spawner=stop_parent.agent)
 
     empty_request, empty_state, empty_parent = managed_birth_state(
-        tmp_path / "no-profiles", numbering=numbering, with_profiles=False
+        tmp_path / "no-profiles", with_profiles=False
     )
     empty_birth = _make_birth_service(empty_request, empty_state)
     assert not empty_birth.allows_parent(empty_parent.agent)
@@ -563,10 +523,9 @@ async def _assert_child_workspace_reads(routes: LocalRoutes, agent: UUID, worksp
 async def test_birth_workers_register_workspace_for_live_document_and_file_reads(
     tmp_path: Path,
 ) -> None:
-    numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
-    request, state, parent = managed_birth_state(tmp_path, numbering=numbering)
+    request, state, parent = managed_birth_state(tmp_path)
     writes = birth_writer(request, state.config)
-    numbers = fixture_numbers(request.home / "state")
+    fleet = fixture_fleet(request.home / "state")
     provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
     roster: dict[UUID, Harness] = {parent.agent: parent.harness}
     worker_identities: dict[UUID, WorkerIdentity] = {}
@@ -581,7 +540,7 @@ async def test_birth_workers_register_workspace_for_live_document_and_file_reads
         cast(DeliveryService, delivery),
         roster,
         OriginPrincipal("user:fixture"),
-        alias_for=numbers.number,
+        alias_for=fleet.alias,
         workspaces=workspaces,
         linked_files=linked_file_policy(
             state.config, request.home, request.home, request.config, darwin=False
@@ -607,7 +566,8 @@ async def test_birth_workers_register_workspace_for_live_document_and_file_reads
         service = ManagedBirthService(
             state,
             writes,
-            numbers,
+            fleet,
+            alone_alias_at_birth(fleet),
             lambda: datetime(2026, 12, 21, tzinfo=UTC),
             lambda: _BIRTH_AGENT,
             workers.register,
@@ -650,12 +610,11 @@ def _no_external_settings(entry: AgentConfig) -> HostHarnessConfig:
 async def test_user_created_meiva_agent_runs_live_and_reopens_after_restart(
     tmp_path: Path,
 ) -> None:
-    numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
     request, state, parent = managed_birth_state(
-        tmp_path, numbering=numbering, meiva_harness_executable=Path("/usr/bin/false").resolve()
+        tmp_path, meiva_harness_executable=Path("/usr/bin/false").resolve()
     )
     writes = birth_writer(request, state.config)
-    numbers = fixture_numbers(request.home / "state")
+    fleet = fixture_fleet(request.home / "state")
     provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
     clock = Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS)
     harness = RuntimeHarnesses(
@@ -693,7 +652,8 @@ async def test_user_created_meiva_agent_runs_live_and_reopens_after_restart(
         service = ManagedBirthService(
             state,
             writes,
-            numbers,
+            fleet,
+            alone_alias_at_birth(fleet),
             lambda: datetime(2026, 12, 22, tzinfo=UTC),
             lambda: _BIRTH_AGENT,
             workers.register,
@@ -738,13 +698,12 @@ async def test_user_created_meiva_agent_runs_live_and_reopens_after_restart(
 async def test_sdk_child_birth_on_the_meiva_harness_threads_by_its_uuid(
     tmp_path: Path,
 ) -> None:
-    numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
     request, state, parent = managed_birth_state(
-        tmp_path, numbering=numbering, meiva_harness_executable=Path("/usr/bin/false").resolve()
+        tmp_path, meiva_harness_executable=Path("/usr/bin/false").resolve()
     )
     birth = _make_birth_service(request, state)
 
-    _, agent = await birth.create_external_child(
+    agent, _ = await birth.create_external_child(
         SpawnAgent(harness=Harness.MEIVA, model=_MEIVA_MODEL, label="sdk-child"),
         spawner=parent.agent,
     )
@@ -765,7 +724,6 @@ async def test_a_spawn_without_a_harness_runs_on_its_parents_current_one(
     executable = Path("/usr/bin/false").resolve()
     request, original, parent = managed_birth_state(
         tmp_path,
-        numbering=AgentNumbering("a" * 64, 100, (("mini", 0),)),
         meiva_harness_executable=executable,
     )
     config = original.config.model_copy(update={"antigravity": executable})
@@ -795,9 +753,7 @@ async def test_a_spawn_without_a_harness_runs_on_its_parents_current_one(
 
 
 async def test_a_refused_model_creates_no_child(tmp_path: Path) -> None:
-    request, state, parent = managed_birth_state(
-        tmp_path, numbering=AgentNumbering("a" * 64, 100, (("mini", 0),))
-    )
+    request, state, parent = managed_birth_state(tmp_path)
 
     async def refuse(harness: Harness, model: str, effort: str | None) -> tuple[str, str | None]:
         raise ValueError(f"{harness.value} does not offer {model} at {effort}")

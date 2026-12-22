@@ -62,7 +62,7 @@ class Prepared(NamedTuple):
 
 class Plan(NamedTuple):
     results: dict[str, dict]
-    pending: dict[str, int]
+    pending: dict[str, str]
     prepared: list[Prepared]
 
 
@@ -77,7 +77,7 @@ def plan_dispatch(
     validate_batch(tasks)
     prepared: list[Prepared] = []
     results: dict[str, dict] = {}
-    pending: dict[str, int] = {}
+    pending: dict[str, str] = {}
     for task in tasks:
         task_id, prompt = task["id"], task["prompt"]
         digest = fingerprint(prompt)
@@ -130,7 +130,7 @@ def run(handoff: Path, tasks: list[dict[str, str]]) -> dict:
         state[task_id] = {"input_hash": digest, "phase": "dispatching"}
         _save(state_path, state)
         envelope = {"task_id": task_id, "input_hash": digest, "result": {}}
-        peer_id = meiva.agents.spawn(
+        spawned = meiva.agents.spawn(
             config_overlay={
                 "harness": "meiva",
                 "llm_model": "deepseek-flash",
@@ -146,7 +146,8 @@ def run(handoff: Path, tasks: list[dict[str, str]]) -> dict:
             ),
             label=task_id,
         )
-        state[task_id] = {"input_hash": digest, "phase": "assigned", "agent_id": int(peer_id)}
+        peer_id = str(spawned.uuid)
+        state[task_id] = {"input_hash": digest, "phase": "assigned", "agent_id": peer_id}
         _save(state_path, state)
-        pending[task_id] = int(peer_id)
+        pending[task_id] = peer_id
     return {"results": plan.results, "pending": pending}

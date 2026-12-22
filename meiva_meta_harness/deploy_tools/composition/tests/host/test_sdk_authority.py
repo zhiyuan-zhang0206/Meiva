@@ -24,6 +24,7 @@ from base.api_contracts.host.agent_roster import (
     encode_directory_cursor,
 )
 from base.api_contracts.host.host_capability_wire import (
+    ClaimAlias,
     CreateSchedule,
     ManageSchedule,
     ReadBornChain,
@@ -68,7 +69,6 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
     ManagedBirthService,
-    ManagedBirthState,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.bindings import (
     OPERATIONS,
@@ -78,8 +78,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.se
     RecordedDirectory,
     RecordedTurns,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig, HostConfig
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import AgentNumbers
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
+    FleetAliasStore,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
 )
@@ -97,8 +98,7 @@ from meiva_meta_harness.agent_host.invocation.provider.session_config import Hos
 from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     capability_bridge,
-    fixture_numbers,
-    fixture_registry,
+    fixture_fleet,
 )
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -208,12 +208,12 @@ async def test_live_sdk_lease_refuses_writes_after_handoff_and_revokes(
         settings=prompt_settings(),
     )
     delivery = AgentMessageDelivery(writes)
-    numbers = fixture_numbers(home / "state", (AGENT, 42))
+    fleet = fixture_fleet(home / "state", (AGENT, 42))
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, delivery)
         sdk.register_external_bridge(
-            _sdk_test_bridge(home, writes, turns, numbers, delivery=delivery)
+            _sdk_test_bridge(home, writes, turns, fleet, delivery=delivery)
         )
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_tool_process(path))
@@ -231,7 +231,7 @@ def _sdk_test_bridge(
     home: Path,
     writes: HostLocalWrites,
     turns: RecordedTurns,
-    numbers: AgentNumbers,
+    fleet: FleetAliasStore,
     *,
     send_schedule_message: Callable[[UUID, str, str], None] | None = None,
     delivery: AgentMessageDelivery | None = None,
@@ -246,7 +246,6 @@ def _sdk_test_bridge(
         lambda: "fixture-nonce",
         delivery=delivery,
         projection=projection,
-        learn_number=numbers.learn,
         read_attached_status=_no_attached_status,
     )
     return capability_bridge(
@@ -255,7 +254,7 @@ def _sdk_test_bridge(
         local_node="mini",
         writes=writes,
         provider_roster={AGENT: Harness.CLAUDE_CODE},
-        numbers=numbers,
+        fleet=fleet,
         turns=turns,
         clock=lambda: now,
         allocate_uuid=lambda: UUID("01900000-0000-7000-8000-000000000017"),
@@ -272,6 +271,7 @@ _AGENT_ROW_REQUESTS: tuple[HostSDKRequest, ...] = (
     ReadAgentLastMessage(target=42),
     SendToAgent(target=42, operation_key="k", content="hi"),
     SpawnAgent(model="m", label="worker"),
+    ClaimAlias(),
     InterruptAgent(target=42, message="stop"),
     CreateSchedule(name="n", trigger_kind="every", message="m", interval_seconds=60),
     ManageSchedule(schedule_id=1, operation="cancel"),
@@ -315,7 +315,7 @@ async def test_ordinary_agent_sdk_reads_require_a_registered_process(
     writes = _host(home)
     turns = RecordedTurns()
     turns.active_turns[AGENT] = "background-turn"
-    numbers = fixture_numbers(home / "state", (AGENT, 42))
+    fleet = fixture_fleet(home / "state", (AGENT, 42))
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(
@@ -352,7 +352,7 @@ async def test_ordinary_agent_sdk_reads_require_a_registered_process(
                 }
             assert (await _request(caller, b"status")).endswith("unavailable")
             assert (await _request(caller, b"last")).endswith("unavailable")
-        bridge = _sdk_test_bridge(home, writes, turns, numbers)
+        bridge = _sdk_test_bridge(home, writes, turns, fleet)
         sdk.register_external_bridge(bridge)
         launch = sdk.tools(AGENT, configs)
         assert launch.peer_tools == (
@@ -378,8 +378,8 @@ async def test_client_owned_directory_publishes_metadata_without_status(tmp_path
     home = tmp_path.resolve()
     writes = _host(home, pending=False)
     _pair_directory_identity(writes)
-    numbers = fixture_numbers(home / "state", (AGENT, 42))
-    bridge = _sdk_test_bridge(home, writes, RecordedTurns(), numbers)
+    fleet = fixture_fleet(home / "state", (AGENT, 42))
+    bridge = _sdk_test_bridge(home, writes, RecordedTurns(), fleet)
     page = await bridge.capabilities.list_agents(AgentDirectoryQuery())
     assert page.agents[0].model_dump() == {"uuid": str(AGENT), "alias": 42, "label": None}
 
@@ -511,11 +511,11 @@ async def test_a_schedule_process_cannot_use_agent_or_schedule_features_even_wit
 ) -> None:
     home = tmp_path.resolve()
     writes = _host(home, pending=False)
-    numbers = fixture_numbers(home / "state", (AGENT, 42))
+    fleet = fixture_fleet(home / "state", (AGENT, 42))
     nominal = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
 
     turns = RecordedTurns()
-    bridge = _sdk_test_bridge(home, writes, turns, numbers)
+    bridge = _sdk_test_bridge(home, writes, turns, fleet)
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(
@@ -550,7 +550,7 @@ async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_
     home = tmp_path.resolve()
     writes = _host(home, pending=False)
     # 43 is an agent another host runs; the node outbox delivers to it there.
-    numbers = fixture_numbers(home / "state", (AGENT, 42), (OTHER_AGENT, 43))
+    fleet = fixture_fleet(home / "state", (AGENT, 42), (OTHER_AGENT, 43))
     nominal = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
     slots = _Slots({})
     sent: list[tuple[UUID, str, str]] = []
@@ -560,7 +560,7 @@ async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_
         home,
         writes,
         turns,
-        numbers,
+        fleet,
         send_schedule_message=lambda target, key, content: sent.append((target, key, content)),
     )
     async with AsyncExitStack() as lifetime:
@@ -616,12 +616,12 @@ async def test_a_schedule_process_send_without_a_sink_is_unavailable(
 ) -> None:
     home = tmp_path.resolve()
     writes = _host(home, pending=False)
-    numbers = fixture_numbers(home / "state", (AGENT, 42))
+    fleet = fixture_fleet(home / "state", (AGENT, 42))
     nominal = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
     slots = _Slots({})
 
     turns = RecordedTurns()
-    bridge = _sdk_test_bridge(home, writes, turns, numbers)
+    bridge = _sdk_test_bridge(home, writes, turns, fleet)
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(
@@ -667,7 +667,7 @@ async def test_live_sdk_set_steps_persists_reports_the_change_and_enforces_hando
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
-        bridge = _sdk_test_bridge(home, writes, turns, fixture_numbers(home / "state", (AGENT, 42)))
+        bridge = _sdk_test_bridge(home, writes, turns, fixture_fleet(home / "state", (AGENT, 42)))
         bridge.notify = changed.append
         sdk.register_external_bridge(bridge)
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
@@ -741,63 +741,3 @@ async def test_quiesce_rejects_a_malformed_body() -> None:
         assert PeerErrorReply.model_validate_json(raw) == PeerErrorReply(
             error="invalid quiesce request"
         )
-
-
-async def test_spawn_without_numbering_returns_unavailable_and_logs_warning(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    home = tmp_path.resolve()
-    writes = _host(home, pending=False)
-    workspace = home / str(AGENT)
-    config = HostConfig.model_validate(
-        {
-            "node": "mini",
-            "cluster": CLUSTER,
-            "port": 9001,
-            "claude": Path("/usr/bin/false").resolve(),
-            "enable_sdk": True,
-            "agents": [
-                AgentConfig(
-                    agent=AGENT,
-                    workspace=workspace,
-                    activate=True,
-                    host_node="mini",
-                )
-            ],
-        }
-    )
-
-    async def noop_register(_entry: AgentConfig) -> None:
-        return None
-
-    numbers = fixture_numbers(home / "state")
-    births = ManagedBirthService(
-        ManagedBirthState(config, (), fixture_registry(home)),
-        writes,
-        numbers,
-        _now,
-        lambda: OTHER_AGENT,
-        noop_register,
-        asyncio.Event(),
-    )
-    bridge = _sdk_test_bridge(home, writes, RecordedTurns(), numbers, births=births)
-    async with AsyncExitStack() as lifetime:
-        path = host_sdk_socket_path(home, lifetime)
-        sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
-        sdk.register_managed_births(births)
-        sdk.register_external_bridge(bridge)
-        _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
-        caller = await lifetime.enter_async_context(_tool_process(path))
-        with (
-            sdk.register_harness_process(AGENT, workspace, caller.pid),
-            caplog.at_level("WARNING"),
-        ):
-            raw = await _request(caller, b'wire:{"action":"spawn","model":"m","label":"worker"}')
-    reason = "Local child birth is unavailable: host agent numbering is not configured"
-    assert object_of(json.loads, raw) == {
-        "result": "refused",
-        "reason": "unavailable",
-        "detail": reason,
-    }
-    assert "reason=unavailable" in caplog.text
-    assert reason in caplog.text

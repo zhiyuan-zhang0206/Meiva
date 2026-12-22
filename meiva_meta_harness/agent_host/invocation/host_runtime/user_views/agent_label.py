@@ -70,8 +70,8 @@ def birth_displays(entries: Mapping[UUID, AgentConfig]) -> Callable[[UUID], bool
     return displayed
 
 
-def no_number(_agent: UUID) -> int | None:
-    """The number lookup of a view built without the Host's numbers."""
+def no_alias(_agent: UUID) -> int | None:
+    """The alias lookup of a view built without the Host's alias table."""
     return None
 
 
@@ -79,7 +79,7 @@ def display_name(agent: UUID, alias: int | None, label: str | None) -> str:
     """How the user sees an Agent in Chat and in notifications.
 
     Matches the console's `liveConversationLabel`: `#<alias> · <label>` when both are known,
-    `#<alias>` for a numbered Agent without a label, the label alone otherwise, and the Agent's
+    `#<alias>` for an aliased Agent without a label, the label alone otherwise, and the Agent's
     UUID when the Agent has neither.
     """
     if alias is None:

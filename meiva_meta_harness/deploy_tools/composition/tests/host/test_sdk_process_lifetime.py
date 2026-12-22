@@ -99,9 +99,10 @@ from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import ProcessS
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
+    alone_alias_at_birth,
     birth_writer,
     capability_bridge,
-    fixture_numbers,
+    fixture_fleet,
     managed_birth_state,
 )
 from meiva_meta_harness.domain.inbox.host_write import (
@@ -115,7 +116,6 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
     CLUSTER,
     OTHER_AGENT,
 )
-from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
 from meiva_meta_harness.fleet.agents.agent_calls import AgentPeerCalls
 
 _NOW = datetime(2026, 12, 17, tzinfo=UTC)
@@ -279,7 +279,6 @@ async def test_sdk_follows_the_provider_process_after_its_turn_settled(tmp_path:
                     lambda: "fixture-nonce",
                     delivery=delivery,
                     projection=ProjectionReader(writes, now=lambda: _NOW),
-                    learn_number=fixture_numbers(home / "state").learn,
                     read_attached_status=_no_attached_status,
                 ),
             )
@@ -304,18 +303,24 @@ async def test_sdk_follows_the_provider_process_after_its_turn_settled(tmp_path:
 async def test_a_nested_harness_process_spawns_and_schedules_and_an_outsider_cannot(
     tmp_path: Path,
 ) -> None:
-    numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
-    request, state, parent = managed_birth_state(tmp_path, numbering=numbering)
+    request, state, parent = managed_birth_state(tmp_path)
     home = request.home
     writes = birth_writer(request, state.config)
-    numbers = fixture_numbers(home / "state")
+    fleet = fixture_fleet(home / "state")
     _ = provision(writes, state.config, home=home, user_home=home)
 
     async def noop_register(_entry: AgentConfig) -> None:
         return None
 
     births = ManagedBirthService(
-        state, writes, numbers, lambda: _NOW, lambda: OTHER_AGENT, noop_register, asyncio.Event()
+        state,
+        writes,
+        fleet,
+        alone_alias_at_birth(fleet),
+        lambda: _NOW,
+        lambda: OTHER_AGENT,
+        noop_register,
+        asyncio.Event(),
     )
     effects: tuple[HostSDKRequest, ...] = (
         SpawnAgent(harness=Harness.CODEX, model="child-model", label="worker"),
@@ -334,7 +339,7 @@ async def test_a_nested_harness_process_spawns_and_schedules_and_an_outsider_can
                 turns=RecordedTurns(),
                 clock=lambda: _NOW,
                 allocate_uuid=lambda: OTHER_AGENT,
-                numbers=numbers,
+                fleet=fleet,
                 birth_service=births,
             )
         )
@@ -657,7 +662,7 @@ async def test_handoff_snapshot_counts_an_inbox_before_the_first_turn(tmp_path: 
 async def test_sdk_self_rows_dispatch_questions_steps_and_identity(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes = _host(home)
-    numbers = fixture_numbers(home / "state", (AGENT, 42))
+    fleet = fixture_fleet(home / "state", (AGENT, 42))
     now = datetime(2026, 12, 17, tzinfo=UTC)
 
     turns = RecordedTurns()
@@ -666,7 +671,7 @@ async def test_sdk_self_rows_dispatch_questions_steps_and_identity(tmp_path: Pat
         local_node="mini",
         writes=writes,
         provider_roster={AGENT: Harness.CLAUDE_CODE},
-        numbers=numbers,
+        fleet=fleet,
         turns=turns,
         clock=lambda: now,
         allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000017"),
@@ -679,7 +684,7 @@ async def test_sdk_self_rows_dispatch_questions_steps_and_identity(tmp_path: Pat
         return AgentCaller(
             AGENT,
             workspace=home,
-            alias_for=numbers.number,
+            alias_for=fleet.alias,
         )
 
     identity = await sdk_routes.dispatch(service, caller(), IdentifyCaller())

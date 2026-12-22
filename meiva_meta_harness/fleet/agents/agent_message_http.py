@@ -21,10 +21,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OperationKeyConflictError,
     PrincipalNotAuthorizedError,
 )
-from meiva_meta_harness.domain.peer_contract.trust import (
-    AgentNumberConflictError,
-    PeerContractError,
-)
+from meiva_meta_harness.domain.peer_contract.trust import PeerContractError
 from meiva_meta_harness.fleet.agents.agent_call_wire import SPAWN_ACTIONS
 from meiva_meta_harness.host.net.peer_exchange import (
     CATALOGUE_CHECK_TIMEOUT_S,
@@ -140,7 +137,7 @@ def agent_message_peer_route(
             else:
                 reply = await asyncio.to_thread(delivery.receive, packet)
             return 200, encode_agent_message(reply), _JSON
-        except (AgentNumberConflictError, OperationKeyConflictError):
+        except OperationKeyConflictError:
             return _error(409, "agent message operation key conflict")
         except PrincipalNotAuthorizedError:
             return _error(403, "agent message principal refused")

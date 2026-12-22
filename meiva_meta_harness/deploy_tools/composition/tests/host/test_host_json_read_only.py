@@ -58,7 +58,6 @@ def test_no_module_writes_files_in_host_runtime() -> None:
 def test_node_config_is_only_the_closed_host_bootstrap() -> None:
     assert set(NodeConfig.model_fields) | {"peer"} == set(HOST_BOOTSTRAP_FIELDS)
     assert set(HostConfig.model_fields) - set(NodeConfig.model_fields) == {
-        "agent_numbering",
         "agents",
         "routes",
     }

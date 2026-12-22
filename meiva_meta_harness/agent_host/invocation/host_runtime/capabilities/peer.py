@@ -89,20 +89,19 @@ class PeerCalls(Protocol):
     async def spawn_remote(
         self,
         source: UUID,
-        source_alias: int | None,
         target_host: str,
         request: SpawnAgent,
-    ) -> int: ...
+    ) -> tuple[UUID, int | None]: ...
 
     async def spawn_remote_external(
         self, spawner: UUID, target_host: str, request: SpawnAgent
-    ) -> tuple[int, UUID]: ...
+    ) -> tuple[UUID, int | None]: ...
 
 
 class PeerBirths(Protocol):
     def resolve_host(self, target: str | None) -> str: ...
 
-    async def create_child(self, parent: UUID, request: SpawnAgent) -> int: ...
+    async def create_child(self, parent: UUID, request: SpawnAgent) -> tuple[UUID, int | None]: ...
 
     def with_harness(self, parent: UUID, request: SpawnAgent) -> SpawnAgent: ...
 
@@ -110,7 +109,7 @@ class PeerBirths(Protocol):
 
     async def create_external_child(
         self, request: SpawnAgent, *, spawner: UUID
-    ) -> tuple[int, UUID]: ...
+    ) -> tuple[UUID, int | None]: ...
 
 
 class PeerDelivery(Protocol):
@@ -317,7 +316,7 @@ async def spawn_external_agent(
     request = births.with_harness(spawner_uuid, SpawnAgent.model_validate(raw))
     target_host = births.resolve_host(request.machine)
     if target_host == local_node:
-        alias, agent_uuid = await births.create_external_child(request, spawner=spawner_uuid)
+        agent_uuid, alias = await births.create_external_child(request, spawner=spawner_uuid)
         harness = provider_roster.get(agent_uuid) or request.harness
         return SpawnAgentResult.model_validate(
             {
@@ -329,7 +328,7 @@ async def spawn_external_agent(
             }
         )
     if agent_calls is not None:
-        alias, child = await agent_calls.spawn_remote_external(spawner_uuid, target_host, request)
+        child, alias = await agent_calls.spawn_remote_external(spawner_uuid, target_host, request)
         return SpawnAgentResult.model_validate(
             {
                 "alias": alias,

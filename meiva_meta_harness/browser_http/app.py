@@ -64,7 +64,7 @@ from .status import live_node_status_router
 from .web_proxy import install_web_proxy
 
 type CallHost = Callable[[HostLocalAction, dict[str, object]], Awaitable[Response]]
-# An agent by UUID or by its number: the host resolves the number (`interactions/user_routing/agent_ref.py`).
+# An agent by UUID or by its alias: the host resolves the alias (`interactions/user_routing/agent_ref.py`).
 type AgentRef = UUID7 | AgentAlias
 # The Agent being opened, by alias or UUID: listed even when it is a hidden worker.
 type LiveRosterFocus = Annotated[

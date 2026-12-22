@@ -92,7 +92,7 @@ class CreateAgentResult(_Strict):
     """Created Agent identity returned after durable registration and activation."""
 
     agent: UUID7
-    alias: AgentAlias
+    alias: AgentAlias | None
     node: Annotated[str, Field(min_length=1, max_length=128)]
     harness: CreateAgentHarness
     model: Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]

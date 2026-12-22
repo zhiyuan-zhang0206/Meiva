@@ -76,7 +76,7 @@ export function quoteFromRange(range: Range, scope: Element, items: readonly Bac
   const text = selectionMarkdown(range, body);
   if (!text) return null;
   // meiva:note
-  // The conversation's own agent is named without its number: a quote can only come from the
+  // The conversation's own agent is named without its alias: a quote can only come from the
   // conversation it is sent in, so the number says nothing.
   const isInbound = item.kind === "user_message" || (item.kind === "system_note" && item.note_type === "peer_message");
   return {

@@ -48,6 +48,8 @@ from base.api_contracts.host.self_capability import (
     AckInboxQuery,
     AskQuery,
     AskQuestionsResult,
+    ClaimAliasQuery,
+    ClaimAliasResult,
     CloseQuestionQuery,
     CloseQuestionResult,
     DisplayToUserQuery,
@@ -186,6 +188,14 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
 
     async def set_label(self, query: SetLabelQuery, caller: ExternalCaller) -> SetLabelResult:
         return await self._self.set_label(query, caller)
+
+    async def claim_alias(self, agent: UUID) -> int:
+        return await self._self.claim_alias(agent)
+
+    async def claim_alias_mcp(
+        self, query: ClaimAliasQuery, caller: ExternalCaller
+    ) -> ClaimAliasResult:
+        return await self._self.claim_alias_mcp(query, caller)
 
     async def get_inbox(self, query: GetInboxQuery, caller: ExternalCaller) -> InboxPageResult:
         return await self._self.get_inbox(query, caller)
@@ -449,10 +459,12 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
     # meiva:note
     # An SDK agent spawns a child on this host, or asks the target node through `spawn_remote`
     # after the local authorization. An external MCP caller must
-    # carry a verified identity; the child records the external spawner. Remote spawns return no
-    # local UUID, only the assigned alias.
+    # carry a verified identity; the child records the external spawner. The alias is None until
+    # the child has claimed one.
     @overload
-    async def spawn_agent(self, request: SpawnAgent, caller: AgentCaller) -> int: ...
+    async def spawn_agent(
+        self, request: SpawnAgent, caller: AgentCaller
+    ) -> tuple[UUID, int | None]: ...
 
     @overload
     async def spawn_agent(
@@ -461,7 +473,7 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
 
     async def spawn_agent(
         self, request: SpawnAgent | SpawnAgentQuery, caller: AgentCaller | ExternalCaller
-    ) -> int | SpawnAgentResult:
+    ) -> tuple[UUID, int | None] | SpawnAgentResult:
         if isinstance(caller, AgentCaller):
             if not isinstance(request, SpawnAgent):
                 raise TypeError(f"Agent spawn request is not SpawnAgent: {type(request).__name__}")
@@ -475,12 +487,11 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             if calls is None:
                 raise NotCurrentHostError("Remote spawn requires peer agent calls on this host")
 
-            def authorize_local() -> tuple[SpawnAgent, int | None]:
-                admitted = births.authorize_remote_spawn(caller.agent, request)
-                return admitted, self._routing.alias_for(caller.agent)
+            def authorize_local() -> SpawnAgent:
+                return births.authorize_remote_spawn(caller.agent, request)
 
-            admitted, parent_alias = await asyncio.to_thread(authorize_local)
-            return await calls.spawn_remote(caller.agent, parent_alias, target_host, admitted)
+            admitted = await asyncio.to_thread(authorize_local)
+            return await calls.spawn_remote(caller.agent, target_host, admitted)
         if not isinstance(request, SpawnAgentQuery):
             raise TypeError(
                 f"External spawn request is not SpawnAgentQuery: {type(request).__name__}"

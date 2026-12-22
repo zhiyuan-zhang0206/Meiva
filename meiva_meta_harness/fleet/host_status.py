@@ -105,6 +105,7 @@ class HostStatusPeer:
     harnesses: tuple[Harness, ...] = ()
     preferred_probe_hosts: tuple[str, ...] = ()
     cold_start_jitter_s: float = 0.0
+    release: str | None = None
 
     def routes(self) -> tuple[PeerRoute, ...]:
         return (
@@ -165,7 +166,7 @@ class HostStatusPeer:
             return refusal
         return (
             200,
-            HostStatusAck(ok=True, node=self.node, harnesses=self.harnesses)
+            HostStatusAck(ok=True, node=self.node, harnesses=self.harnesses, release=self.release)
             .model_dump_json()
             .encode("utf-8"),
             _JSON,

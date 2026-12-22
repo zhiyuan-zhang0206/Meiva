@@ -19,7 +19,7 @@ from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from .node_fixture import (
     HOST_TOKEN,
     get_when,
-    learn_numbers,
+    learn_aliases,
     read_node_document,
     save_node_config,
     serve_fixture,
@@ -79,7 +79,7 @@ def _add_hidden_worker(
         },
     ]
     save_node_config(config.parent, config, value)
-    learn_numbers(config.parent, {AGENT: 42, OTHER_AGENT: 43, _GRANDCHILD: 44})
+    learn_aliases(config.parent, {AGENT: 42, OTHER_AGENT: 43, _GRANDCHILD: 44})
 
 
 @pytest.mark.parametrize("worker_node", ["mini", "air"])

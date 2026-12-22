@@ -58,7 +58,8 @@ class HostScheduleEntry(BaseModel):
     created_at: AwareDatetime | None = None
     updated_at: AwareDatetime | None = None
     agent_id: int | None = None
-    created_by_agent_id: int | None = None
+    created_by_agent_uuid: str | None = None
+    created_by_alias: int | None = None
     trigger_kind: TriggerKind
     run_at: AwareDatetime | None = None
     cron_expr: str | None = None

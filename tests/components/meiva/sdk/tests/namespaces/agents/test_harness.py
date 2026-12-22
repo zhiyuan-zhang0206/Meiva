@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from typing import Any, cast
+from uuid import UUID
 
 import pytest
 
@@ -18,10 +19,12 @@ from meiva.support.host_sdk import (
 from meiva.support.model.overlay_columns import InvalidConfigOverlay
 from meiva.tests.fixtures.host_sdk import bound_host
 
+_CHILD = UUID("0190a000-0000-7000-8000-000000000042")
+
 
 def _answer(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
     assert isinstance(request, SpawnAgent), request
-    return SpawnAccepted(alias=42)
+    return SpawnAccepted(agent=_CHILD, alias=42)
 
 
 @pytest.fixture
@@ -31,18 +34,15 @@ def host_requests(sdk_environment: MeivaContext) -> Iterator[list[HostSDKRequest
 
 
 def test_spawn_sends_the_requested_harness(host_requests: list[HostSDKRequest]) -> None:
-    assert (
-        agents.spawn(
-            config_overlay={
-                "harness": "codex",
-                "llm_model": "gpt-6.2-sol",
-                "reasoning_effort": "medium",
-            },
-            machine="test-machine",
-            label="worker",
-        )
-        == 42
-    )
+    assert agents.spawn(
+        config_overlay={
+            "harness": "codex",
+            "llm_model": "gpt-6.2-sol",
+            "reasoning_effort": "medium",
+        },
+        machine="test-machine",
+        label="worker",
+    ) == agents.SpawnedAgent(uuid=_CHILD, alias=42)
     assert host_requests == [
         SpawnAgent(
             label="worker",

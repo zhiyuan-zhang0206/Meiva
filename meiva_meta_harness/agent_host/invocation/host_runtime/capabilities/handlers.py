@@ -13,7 +13,9 @@ from base.api_contracts.host.agent_roster import (
     AgentDirectoryRow,
 )
 from base.api_contracts.host.host_capability_wire import (
+    AliasClaimed,
     BornChainRead,
+    ClaimAlias,
     CreateSchedule,
     ManageSchedule,
     MemorySearchRead,
@@ -49,6 +51,8 @@ from base.api_contracts.host.self_capability import (
     AckInboxQuery,
     AskQuery,
     AskQuestionsResult,
+    ClaimAliasQuery,
+    ClaimAliasResult,
     CloseQuestionQuery,
     CloseQuestionResult,
     DisplayToUserQuery,
@@ -106,6 +110,9 @@ from meiva.support.host_sdk import (
     SpawnAccepted,
     SpawnAgent,
     StepsUpdatedResult,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
+    FleetAliasError,
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules import ScheduleNotFoundError
 from meiva_meta_harness.domain.inbox.host_write import MessageNotDeliveredError
@@ -224,8 +231,24 @@ async def send_message_mcp(
 async def spawn_agent_sdk(
     service: HostCapabilityService, caller: AgentCaller, request: SpawnAgent
 ) -> HostSDKResult | HostSDKRefusal:
-    alias = await service.spawn_agent(request, caller)
-    return SpawnAccepted(alias=alias)
+    agent, alias = await service.spawn_agent(request, caller)
+    return SpawnAccepted(agent=agent, alias=alias)
+
+
+async def claim_alias_sdk(
+    service: HostCapabilityService, caller: AgentCaller, _request: ClaimAlias
+) -> HostSDKResult | HostSDKRefusal:
+    try:
+        alias = await service.claim_alias(caller.agent)
+    except FleetAliasError as exc:
+        return HostSDKRefusal(reason="alias_unavailable", detail=str(exc))
+    return AliasClaimed(alias=alias)
+
+
+async def claim_alias_mcp(
+    service: HostCapabilityService, query: ClaimAliasQuery, caller: ExternalCaller
+) -> ClaimAliasResult:
+    return await service.claim_alias_mcp(query, caller)
 
 
 async def spawn_agent_mcp(

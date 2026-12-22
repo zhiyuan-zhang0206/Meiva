@@ -23,7 +23,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     RosterCache,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import HostConfig
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import no_number
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import no_alias
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
     on_user_roster,
     read_user_choice,
@@ -130,7 +130,7 @@ class HostLocalAPI:
     activity: ReadActivity
     local_children: ReadWorkerObservations
     workers: Mapping[UUID, WorkerIdentity] = field(default_factory=dict[UUID, WorkerIdentity])
-    alias_for: Callable[[UUID], int | None] = no_number
+    alias_for: Callable[[UUID], int | None] = no_alias
     agent_rows: ReadAgentRows | None = None
     registry_parents: Mapping[UUID, UUID] = field(default_factory=dict[UUID, UUID])
     local_notifications: LocalNotificationSnapshot | None = None

@@ -39,6 +39,7 @@ import { useStore } from "@/lib/state/store";
 import { useWallNow } from "@/lib/transport/transport-context";
 
 import { SidebarIconButton } from "./icon-button";
+import { ReleaseDifferences } from "./release-differences";
 import { SubscriptionBalances } from "./subscription-balances";
 import { SETTINGS_TITLE } from "@/lib/shared-copy";
 
@@ -224,6 +225,7 @@ export function StatusCards({
         </div>
       </div>
       <SubscriptionBalances now={now} />
+      <ReleaseDifferences />
       <div className="border-t border-border">
         <div className={cn("items-center justify-between px-3 pt-1.5 pb-1", FLEX)}>
           <div className={cn("items-center gap-1.5 text-[10px] font-medium tracking-wide text-muted-foreground", FLEX)}>

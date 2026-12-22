@@ -24,6 +24,8 @@ from base.api_contracts.host.self_capability import (
     AckInboxQuery,
     AskQuery,
     AskQuestionsResult,
+    ClaimAliasQuery,
+    ClaimAliasResult,
     CloseQuestionQuery,
     CloseQuestionResult,
     DisplayToUserQuery,
@@ -97,6 +99,7 @@ class SelfAccess:
     require_claimed: Callable[[UUID], None] | None = None
     publish_reply: Callable[[str, dict[str, object]], Awaitable[None]] | None = None
     notify: Callable[[UUID], None] | None = None
+    claim_alias: Callable[[UUID], Awaitable[int]] | None = None
 
 
 def _identified_at_entry(_conn: Connection) -> None:
@@ -186,6 +189,29 @@ class SelfCapability:
         return SetLabelResult(
             agent_alias=self._alias_for(agent), agent_uuid=caller_uuid, label=shown
         )
+
+    async def claim_alias(self, agent: UUID) -> int:
+        """The alias of `agent`; claims one with every host when it has none."""
+        if self._access.claim_alias is None:
+            raise RuntimeError("Aliases are not configured on this host")
+        alias = await self._access.claim_alias(agent)
+        self._notify(agent)
+        return alias
+
+    async def claim_alias_mcp(
+        self, query: ClaimAliasQuery, caller: ExternalCaller
+    ) -> ClaimAliasResult:
+        del query
+        caller_uuid = self._caller(caller)
+        agent = UUID(caller_uuid)
+        claim = await self._authorization(caller, agent)
+
+        def check() -> None:
+            with self._access.writes.local_turn_transaction(agent, write=True) as (conn, _):
+                claim(conn)
+
+        await asyncio.to_thread(check)
+        return ClaimAliasResult(agent_uuid=caller_uuid, agent_alias=await self.claim_alias(agent))
 
     async def get_inbox(self, query: GetInboxQuery, caller: ExternalCaller) -> InboxPageResult:
         caller_uuid = self._caller(caller)

@@ -19,7 +19,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
-    AgentNumbering,
     read_config,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_contracts import (
@@ -30,9 +29,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_identi
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.provision import provision
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
+    alone_alias_at_birth,
     birth_fixture,
     birth_writer,
-    fixture_numbers,
+    fixture_fleet,
     fixture_registry,
 )
 
@@ -48,7 +48,6 @@ _SESSION = BridgeClaim(
 def _boot(request: BirthRequest, workspaces: Path) -> ManagedBirthState:
     config = read_config(request.config, home=request.home).model_copy(
         update={
-            "agent_numbering": AgentNumbering("a" * 64, 100, (("mini", 0),)),
             "codex": Path("/usr/bin/false").resolve(),
             "workspace_root": workspaces,
             "enable_sdk": True,
@@ -67,13 +66,14 @@ async def _ignore(_entry: AgentConfig) -> None:
 
 def _births(request: BirthRequest, state: ManagedBirthState) -> ManagedBirthService:
     writes = birth_writer(request, state.config)
-    numbers = fixture_numbers(request.home / "state")
+    fleet = fixture_fleet(request.home / "state")
     _ = provision(writes, state.config, home=request.home, user_home=request.home)
     allocated = iter((_DISCARDED, _CLAIMED))
     return ManagedBirthService(
         state,
         writes,
-        numbers,
+        fleet,
+        alone_alias_at_birth(fleet),
         lambda: datetime(2026, 12, 22, tzinfo=UTC),
         lambda: next(allocated),
         _ignore,

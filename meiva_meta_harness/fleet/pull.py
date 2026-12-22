@@ -38,6 +38,7 @@ async def pull[Snapshot: PeerSnapshot](
     timeout: float = PULL_TIMEOUT_S,
     log_level: int = logging.WARNING,
 ) -> PeerRead[Snapshot]:
+    """`log_lost=False` is for a caller that reports lost peers itself, such as a periodic one."""
     replies: dict[str, Snapshot] = {}
     if exchange is None:
         return PeerRead(replies, tuple(sorted(nodes)))

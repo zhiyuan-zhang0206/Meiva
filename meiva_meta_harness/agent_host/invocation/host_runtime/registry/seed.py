@@ -2,7 +2,7 @@
 """Seed a fresh node's `state/host.db` Agent registry from its `host.json` bootstrap.
 
 `host.json` is the closed node bootstrap only. A new home gets its registry (tables, marker
-and optional configured Agents, routes and registry documents) here or through the offline
+and optional configured Agents and routes) here or through the offline
 `host_runtime.birth` command, which seeds an empty registry when it enrolls its first Agent.
 Existing hosts already carry their imported registry.
 """
@@ -33,7 +33,7 @@ from .host_registry import HostRegistry
 
 __all__ = ["seed_registry"]
 
-_SEED_KEYS = frozenset({"agents", "routes", "agent_numbering"})
+_SEED_KEYS = frozenset({"agents", "routes"})
 
 
 def seed_registry(
@@ -53,12 +53,11 @@ def seed_registry(
         registry = HostRegistry(locked, darwin=darwin, now=lambda: datetime.now(UTC))
         if read_stored_registry(registry.database) is not None:
             raise RegistryConflictError("the Agent registry is already seeded")
-        agents, routes, documents = _seed_content(config_path, seed, home=locked)
+        agents, routes = _seed_content(config_path, seed, home=locked)
         registry.seed(
             source_sha256=hashlib.sha256(raw).hexdigest(),
             agents=agents,
             routes=routes,
-            documents=documents,
         )
     finally:
         lock.close()
@@ -67,9 +66,9 @@ def seed_registry(
 
 def _seed_content(
     config_path: Path, seed: Path | None, *, home: Path
-) -> tuple[list[AgentConfig], list[RouteConfig], dict[str, str | None]]:
+) -> tuple[list[AgentConfig], list[RouteConfig]]:
     if seed is None:
-        return [], [], {}
+        return [], []
     document = TypeAdapter(dict[str, object]).validate_json(seed.read_bytes())
     unknown = set(document) - _SEED_KEYS
     if unknown:
@@ -78,10 +77,7 @@ def _seed_content(
     merged = HostConfig.model_validate_json(
         json.dumps({**bootstrap.model_dump(mode="json", exclude_unset=True), **document})
     )
-    documents: dict[str, str | None] = {}
-    if merged.agent_numbering is not None:
-        documents["agent_numbering"] = json.dumps(merged.agent_numbering.wire_fields())
-    return merged.agents, merged.routes, documents
+    return merged.agents, merged.routes
 
 
 class _Arguments(argparse.Namespace):
@@ -100,7 +96,7 @@ def main() -> None:
         "--seed",
         type=Path,
         default=None,
-        help="Optional JSON file with initial agents, routes and agent_numbering",
+        help="Optional JSON file with initial agents and routes",
     )
     args = _Arguments()
     _ = parser.parse_args(namespace=args)

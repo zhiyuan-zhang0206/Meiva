@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -23,6 +24,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.reads im
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedule_rows import (
     schedule_wire,
 )
+from meiva_meta_harness.agent_host.invocation.host_schedules.contracts import entry_of
 from meiva_meta_harness.agent_host.invocation.host_schedules.plan import ScheduleTrigger
 from meiva_meta_harness.agent_host.invocation.host_schedules.store import ScheduleRow
 
@@ -81,7 +83,20 @@ def test_a_schedule_wire_row_round_trips_into_the_sdk_schedule() -> None:
         _ = schedules.Schedule.model_validate({**schedule.model_dump(), "unexpected": 1})
     assert schedule.next_launch_at == stamp
     assert schedule.id == 7
-    assert (schedule.created_by_agent_id, schedule.target_agent_id) == (406, 405)
+    assert (schedule.created_by_agent_uuid, schedule.created_by_alias) == (str(_B), 406)
+    assert schedule.target_agent_id == 405
+    unnamed = sdk_schedule_row(schedule_wire(row, owner=_B, node="mini", alias_for={_A: 405}.get))
+    assert (unnamed.created_by_agent_uuid, unnamed.created_by_alias) == (str(_B), None)
+    # A schedule created through `/mcp` names its caller too, here and in the CLI and web list.
+    external = replace(row, created_by=f"external:{_B}")
+    made = sdk_schedule_row(
+        schedule_wire(external, owner=None, node="mini", alias_for=lambda _: None)
+    )
+    assert made.created_by_agent_uuid == str(_B)
+    listed = entry_of(
+        external, host="mini", scope_agent=None, alias=None, creator_alias=None, running=False
+    )
+    assert listed.created_by_agent_uuid == str(_B)
     assert schedule.name == "nightly" and schedule.message == "Check CI."
     assert (schedule.trigger_kind, schedule.interval_seconds) == ("every", 60)
 

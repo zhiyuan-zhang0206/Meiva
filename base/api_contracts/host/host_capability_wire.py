@@ -133,6 +133,16 @@ class ReadBornChain(SdkWire):
     action: Literal["born_chain"] = "born_chain"
 
 
+class ClaimAlias(SdkWire):
+    sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
+    action: Literal["claim_alias"] = "claim_alias"
+
+
+class AliasClaimed(SdkWire):
+    result: Literal["alias_claimed"] = "alias_claimed"
+    alias: AgentAlias
+
+
 class BornAncestor(SdkWire):
     uuid: UUID7
     alias: AgentAlias | None
@@ -149,6 +159,6 @@ class BornChainRead(SdkWire):
 
 
 type HostCapabilityCall = (
-    CreateSchedule | ManageSchedule | SendFromSchedule | SearchMemory | ReadBornChain
+    CreateSchedule | ManageSchedule | SendFromSchedule | SearchMemory | ReadBornChain | ClaimAlias
 )
-type HostCapabilityResult = ScheduleWritten | MemorySearchRead | BornChainRead
+type HostCapabilityResult = ScheduleWritten | MemorySearchRead | BornChainRead | AliasClaimed

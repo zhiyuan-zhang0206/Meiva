@@ -1,7 +1,7 @@
-exports = ["create_agent.py", "host_process.py", "host_runtime.py", "tests"]
+exports = ["births.py", "create_agent.py", "host_process.py", "host_runtime.py", "tests"]
 
 [uses]
-"host_process.py" = ["create_agent.py"]
+"host_process.py" = ["births.py", "create_agent.py"]
 "host_runtime.py" = ["host_process.py"]
 "tests" = ["host_runtime.py"]
 

@@ -47,7 +47,9 @@ from base.api_contracts.host.host_capability_wire import (
     MAX_RESTART_LETTER_BYTES,
     SDK_CATALOGUE_TIMEOUT_SECONDS,
     SDK_SLOW_TIMEOUT_SECONDS,
+    AliasClaimed,
     BornChainRead,
+    ClaimAlias,
     CreateSchedule,
     HostCapabilityCall,
     HostCapabilityResult,
@@ -141,7 +143,8 @@ class SpawnAgent(_Wire):
 
 class SpawnAccepted(_Wire):
     result: Literal["spawned"] = "spawned"
-    alias: AgentAlias
+    agent: UUID7
+    alias: AgentAlias | None
 
 
 class SendToAgent(_Wire):
@@ -392,6 +395,7 @@ class HostSDKRefusal(_Wire):
         "unknown_alias",
         "ambiguous_alias",
         "cluster_unavailable",
+        "alias_unavailable",
         "schedule_not_found",
         "question_not_found",
         "shell_not_found",
@@ -458,9 +462,15 @@ class HostSDKClient:
             raise HostSDKError("Node host SDK returned another response")
         return reply
 
-    def spawn(self, request: SpawnAgent) -> int:
+    def spawn(self, request: SpawnAgent) -> SpawnAccepted:
         reply = self._request(request)
         if not isinstance(reply, SpawnAccepted):
+            raise HostSDKError("Node host SDK returned another response")
+        return reply
+
+    def claim_alias(self) -> int:
+        reply = self._request(ClaimAlias())
+        if not isinstance(reply, AliasClaimed):
             raise HostSDKError("Node host SDK returned another response")
         return reply.alias
 

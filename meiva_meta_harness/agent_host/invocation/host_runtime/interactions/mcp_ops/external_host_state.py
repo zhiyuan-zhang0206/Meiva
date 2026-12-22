@@ -12,7 +12,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.browser_http.external_mcp import EventHub, SubscriptionTarget
 
 from ...host_db import mcp_subscriptions
-from ...host_db.agent_numbers import AgentNumbers
+from ...host_db.fleet_aliases import FleetAliasStore
 
 
 class HostScheduleSubscriptionMixin:
@@ -23,7 +23,7 @@ class HostScheduleSubscriptionMixin:
     hub: EventHub
     loop: asyncio.AbstractEventLoop | None
     writes: HostLocalWrites
-    numbers: AgentNumbers
+    fleet: FleetAliasStore
 
     def open_db(self, *, read_only: bool = False) -> AbstractContextManager[Connection]: ...
     def now_iso(self) -> str: ...
@@ -62,7 +62,7 @@ class HostScheduleSubscriptionMixin:
             return {
                 "id": sub.id,
                 "agent_uuid": sub.agent_uuid,
-                "agent_alias": self.numbers.number(UUID(target_uuid)),
+                "agent_alias": self.fleet.alias(UUID(target_uuid)),
                 "expires_at": sub.expires_at,
                 "created_at": sub.created_at,
             }

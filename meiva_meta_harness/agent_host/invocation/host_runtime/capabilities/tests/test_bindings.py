@@ -111,6 +111,7 @@ def test_operation_rows_cover_the_mounted_transports_once() -> None:
         "memory_read",
         "born_chain",
         "identity",
+        "claim_alias",
         "set_label",
         "get_inbox",
         "ack_inbox",
@@ -147,6 +148,7 @@ def test_operation_rows_bind_sdk_and_mcp_transports() -> None:
         "ask",
         "close_question",
         "set_steps",
+        "claim_alias",
     }
     assert {key for key, row in by_key.items() if row.sdk and row.mcp} == both
     assert {key for key, row in by_key.items() if row.sdk and not row.mcp} == {
@@ -240,7 +242,15 @@ _READ_SDK_KEYS = frozenset(
         "self_timeline",
     }
 )
-_SLOW_SDK_KEYS = frozenset({"interrupt_agent", "manage_schedule", "send_message", "schedule_send"})
+_SLOW_SDK_KEYS = frozenset(
+    {
+        "interrupt_agent",
+        "manage_schedule",
+        "send_message",
+        "schedule_send",
+        "claim_alias",
+    }
+)
 
 
 def _expected_sdk_limits(key: str) -> tuple[float, int]:
@@ -312,6 +322,7 @@ def test_mcp_descriptors_use_the_shared_strict_contracts(tmp_path: Path) -> None
         "get_schedule",
         "memory_search",
         "memory_read",
+        "claim_alias",
         "set_label",
         "get_inbox",
         "ack_inbox",
@@ -412,6 +423,7 @@ def test_mcp_caller_rules_match_the_generated_schemas() -> None:
         "get_schedule": "none",
         "memory_search": "none",
         "memory_read": "none",
+        "claim_alias": "required",
         "set_label": "required",
         "get_inbox": "required",
         "ack_inbox": "required",

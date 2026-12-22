@@ -42,6 +42,11 @@ class ReleaseRecordError(ValueError):
     pass
 
 
+def release_id_of(commit: str) -> str:
+    """The id of the release built from `commit`."""
+    return f"rel-{commit[:10]}"
+
+
 # meiva:note
 # The identity of one release tree: the commit it was archived from, that commit's first-parent
 # count (computed where the full history exists, so a tree without history still orders against

@@ -5,6 +5,7 @@ import os
 import random
 import shlex
 import sys
+import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
@@ -24,7 +25,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     RouteConfig,
     load_registry_config,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import AgentNumbers
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
+    FleetAliasStore,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_json import HOST_BOOTSTRAP_FIELDS
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
@@ -32,10 +35,8 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registr
     route_row,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import (
-    REGISTRY_DOCUMENTS,
     RegistryRow,
     registry_database,
-    replace_documents,
     upsert_rows,
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import (
@@ -111,14 +112,16 @@ def configure_node(
     document["agents"] = agents_raw
     save_node_config(home, config, document, seed=True)
     if numbered:
-        learn_numbers(home, {AGENT: 42, OTHER_AGENT: 43})
+        learn_aliases(home, {AGENT: 42, OTHER_AGENT: 43})
     return config
 
 
-def learn_numbers(home: Path, numbers: Mapping[UUID, int]) -> None:
-    known = AgentNumbers(registry_database(home.resolve()), darwin=False, timeout_s=5)
-    for agent, number in numbers.items():
-        known.learn(agent, number)
+def learn_aliases(home: Path, aliases: Mapping[UUID, int]) -> None:
+    """Settle `aliases` in this home's alias table, as claims would have."""
+    store = FleetAliasStore(
+        registry_database(home.resolve()), "mini", darwin=False, timeout_s=5, clock=time.time
+    )
+    _ = store.record(aliases)
 
 
 def save_node_config(
@@ -126,7 +129,7 @@ def save_node_config(
 ) -> None:
     """Write the closed host bootstrap and keep the test home's host.db registry in step."""
     bootstrap = {key: value for key, value in document.items() if key in HOST_BOOTSTRAP_FIELDS}
-    registry_keys = {"agents", "routes", "agent_numbering"}
+    registry_keys = {"agents", "routes"}
     unknown = set(document) - set(HOST_BOOTSTRAP_FIELDS) - registry_keys
     if unknown:
         raise ValueError(f"unknown host.json fixture keys: {sorted(unknown)}")
@@ -149,16 +152,10 @@ def _seed_node_registry(registry: HostRegistry, raw: bytes, document: Mapping[st
         RouteConfig.model_validate_json(json.dumps(entry))
         for entry in _object_list(document.get("routes", []))
     ]
-    documents = {
-        name: json.dumps(document[name])
-        for name in REGISTRY_DOCUMENTS
-        if document.get(name) is not None
-    }
     registry.seed(
         source_sha256=hashlib.sha256(raw).hexdigest(),
         agents=agents,
         routes=routes,
-        documents=documents,
     )
 
 
@@ -180,14 +177,6 @@ def _sync_node_registry(registry: HostRegistry, document: Mapping[str, object]) 
                 rows.append(route_row(RouteConfig.model_validate_json(json.dumps(entry))))
         if rows:
             _ = upsert_rows(conn, rows)
-        for name in REGISTRY_DOCUMENTS:
-            if name in document:
-                value = document[name]
-                replace_documents(
-                    conn,
-                    {name: None if value is None else json.dumps(value)},
-                    recorded_at=registry.recorded_at(),
-                )
 
 
 def read_node_document(home: Path, config_path: Path) -> dict[str, object]:

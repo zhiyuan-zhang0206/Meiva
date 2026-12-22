@@ -283,7 +283,7 @@ async def test_user_relay_real_nodes_drop_ack_cold_retry_and_cancel(
     assert inputs == [("delivered once",), ("wait",)]
 
 
-async def test_ls_on_one_host_lists_every_peer_agent_with_or_without_a_number(
+async def test_ls_on_one_host_lists_every_peer_agent_with_or_without_an_alias(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     source, target = tmp_path.resolve() / "source", tmp_path.resolve() / "target"
@@ -318,7 +318,7 @@ async def test_ls_on_one_host_lists_every_peer_agent_with_or_without_a_number(
         code, out, error = await user_cli(source, "ls")
         assert (code, error) == (0, ""), out
         assert sorted(out.splitlines()[1:]) == [
-            f"-\t{_NUMBERLESS}\tmini\tclaude_code\tyes\t-",
+            f"-\t{_NUMBERLESS}\tmini\tclaude_code\tno\t-",
             f"42\t{AGENT}\tmini\tclaude_code\tyes\t-",
         ]
         code, out, error = await user_cli(source, "ls", "--query", "42")
@@ -326,7 +326,7 @@ async def test_ls_on_one_host_lists_every_peer_agent_with_or_without_a_number(
         assert out.splitlines()[1:] == [f"42\t{AGENT}\tmini\tclaude_code\tyes\t-"]
 
 
-@pytest.mark.parametrize("numbered", [False, True], ids=["numberless", "numbered"])
+@pytest.mark.parametrize("numbered", [False, True], ids=["claimed", "recorded"])
 async def test_user_live_agents_reports_the_full_capabilities_without_grants(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int], numbered: bool
 ) -> None:
@@ -343,9 +343,15 @@ async def test_user_live_agents_reports_the_full_capabilities_without_grants(
     ):
         _ = await get_when(client, _LIVE_AGENTS, lambda response: response.status_code == 401)
         client.headers["Authorization"] = f"Bearer {HOST_TOKEN}"
+        # A Host alone gives its shown Agent the first alias by itself.
+        alias = "42" if numbered else "1"
         _assert_live(
-            await get_when(client, _LIVE_AGENTS, lambda response: response.status_code == 200),
-            alias="42" if numbered else None,
+            await get_when(
+                client,
+                _LIVE_AGENTS,
+                lambda r: r.status_code == 200 and f'"alias":"{alias}"' in r.text,
+            ),
+            alias=alias,
         )
         assert (await client.get("/api/chat/agents")).status_code == 404
         if not numbered:

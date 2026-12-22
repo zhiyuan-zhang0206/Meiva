@@ -366,15 +366,15 @@ async def test_sdk_spawn_creates_local_and_remote_children(
     host = capability_host(tmp_path / "local", peer=RecordedPeer(births=births, calls=calls))
     caller = _agent_caller(ROOT)
     local = SpawnAgent(model="m", label="local-worker")
-    alias = await host.service.spawn_agent(local, caller)
-    assert alias == 501
+    born = await host.service.spawn_agent(local, caller)
+    assert born == (births.local_child, 501)
     assert births.children == [(ROOT, local)]
 
     remote = SpawnAgent(model="m", label="remote-worker", machine="air")
-    alias = await host.service.spawn_agent(remote, caller)
-    assert alias == 601
+    born = await host.service.spawn_agent(remote, caller)
+    assert born == (calls.spawn_agent, 601)
     assert births.remote_authorized == [(ROOT, remote)]
-    assert calls.spawned_remote == [(ROOT, 405, "air", remote)]
+    assert calls.spawned_remote == [(ROOT, "air", remote)]
 
     no_calls = capability_host(tmp_path / "no-calls", peer=RecordedPeer(births=births))
     with pytest.raises(NotCurrentHostError, match="peer agent calls"):

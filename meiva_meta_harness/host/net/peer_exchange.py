@@ -11,6 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 NOT_HOME_STATUS: Final[int] = 421
 HOST_QUIESCE_PATH: Final[str] = "/host-local/quiesce"
+# Claiming and copying fleet aliases between hosts (peer listener).
+FLEET_ALIASES_PEER_PATH: Final[str] = "/host-local/fleet-aliases"
 
 
 class _Wire(BaseModel):

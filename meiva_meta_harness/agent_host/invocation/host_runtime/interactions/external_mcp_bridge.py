@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -63,8 +63,8 @@ from ..host_db import (
     ensure_host_db,
     host_db_connection,
 )
-from ..host_db.agent_numbers import AgentNumbers
 from ..host_db.bridge_identity import BridgeIdentityStore
+from ..host_db.fleet_aliases import FleetAliasStore
 from ..host_db.mcp_subscriptions import read_last_contact
 from .bridge_daemon.service import HostBridgeProtocol
 from .mcp_ops.attached_status import AttachedRunStatusReader
@@ -87,7 +87,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     writes: HostLocalWrites
     provider_roster: Mapping[UUID, Harness]
     entries: Mapping[UUID, AgentConfig]
-    numbers: AgentNumbers
+    fleet: FleetAliasStore
     delivery: TurnCancelPort
     schedule_engine: HostScheduleEngine
     default_timezone: str | None
@@ -110,6 +110,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     lifecycle: LifecycleAccess = field(default_factory=LifecycleAccess)
     user: UserAccess = field(default_factory=UserAccess)
     read_liveness: ReadLiveness | None = None
+    claim_alias: Callable[[UUID], Awaitable[int]] | None = None
     capabilities: HostCapabilityService = field(init=False)
     labels: ShownLabels = field(init=False)
 
@@ -145,6 +146,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             else self.bridge_identity.require_active,
             publish_reply=self._publish_agent_reply,
             notify=self._notify_snapshot,
+            claim_alias=self.claim_alias,
         )
         self.capabilities = HostCapabilityService(
             open_db=self.open_db,
@@ -153,7 +155,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             local_node=self.local_node,
             engine=self.schedule_engine,
             default_timezone=self.default_timezone,
-            routing=CapabilityRouting(self.resolve_target, self.numbers.number),
+            routing=CapabilityRouting(self.resolve_target, self.fleet.alias),
             memory=MemoryAccess(
                 self.memory_root,
                 self.memory_search_uri,
@@ -197,7 +199,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             agent,
             local_agents=self.provider_roster,
             labels=self.labels.read,
-            alias_for=self.numbers.number,
+            alias_for=self.fleet.alias,
         )
         return row.label, row.alias
 
@@ -207,7 +209,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             with suppress(ValueError):
                 return self._hosted_here(UUID(target))
         number = try_parse_agent_alias(target)
-        return None if number is None else self.numbers.agent(number)
+        return None if number is None else self.fleet.agent(number)
 
     def _hosted_here(self, agent: UUID) -> UUID | None:
         if agent in self.provider_roster:
@@ -237,7 +239,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             event = self._mailbox().event(
                 agent,
                 inbox_id,
-                agent_alias=self.numbers.number(agent),
+                agent_alias=self.fleet.alias(agent),
                 created_at_fallback=self.clock().astimezone(UTC).isoformat().replace("+00:00", "Z"),
             )
         except (NotCurrentHostError, PermissionError):
@@ -261,7 +263,7 @@ def build_external_mcp_router(
     writes: HostLocalWrites,
     provider_roster: Mapping[UUID, Harness],
     entries: Mapping[UUID, AgentConfig],
-    numbers: AgentNumbers,
+    fleet: FleetAliasStore,
     delivery: TurnCancelPort,
     schedule_engine: HostScheduleEngine,
     default_timezone: str | None,
@@ -289,6 +291,7 @@ def build_external_mcp_router(
     lifecycle: LifecycleAccess | None = None,
     user: UserAccess | None = None,
     workspaces: Mapping[UUID, Path] | None = None,
+    claim_alias: Callable[[UUID], Awaitable[int]] | None = None,
 ) -> tuple[HostExternalMcpBridge, APIRouter]:
     host_db_path = ensure_host_db(state_dir, darwin=darwin)
     hub = hub or EventHub(
@@ -304,7 +307,8 @@ def build_external_mcp_router(
         writes=writes,
         provider_roster=provider_roster,
         entries=entries,
-        numbers=numbers,
+        fleet=fleet,
+        claim_alias=claim_alias,
         delivery=delivery,
         schedule_engine=schedule_engine,
         default_timezone=default_timezone,
@@ -360,7 +364,7 @@ def build_external_mcp_router(
                 claim=session_claims(
                     bridge_identity,
                     birth_service,
-                    alias_for=numbers.number,
+                    alias_for=fleet.alias,
                     workspaces={} if workspaces is None else workspaces,
                     notify=bridge._notify_snapshot,
                 ),

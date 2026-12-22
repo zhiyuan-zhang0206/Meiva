@@ -1,5 +1,5 @@
 # meiva:note
-# Every user route takes an agent by UUID or by its number (alias): a JSON body whose `agent`
+# Every user route takes an agent by UUID or by its alias: a JSON body whose `agent`
 # is a number, including a scoped call and the `values` it carries, reaches the route with the
 # UUID. The host resolves the number itself, so a client never looks the agent up before it acts.
 # A number no agent on this host holds is a 404; hidden workers resolve like any other agent. A body

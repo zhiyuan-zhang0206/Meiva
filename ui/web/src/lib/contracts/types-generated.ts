@@ -168,7 +168,7 @@ export interface components {
         };
         CreateAgentResult: {
             agent: string;
-            alias: components["schemas"]["AgentAlias"];
+            alias: components["schemas"]["AgentAlias"] | null;
             node: string;
             harness: components["schemas"]["CreateAgentHarness"];
             model: string;
@@ -225,7 +225,8 @@ export interface components {
             created_at?: string | null;
             updated_at?: string | null;
             agent_id?: number | null;
-            created_by_agent_id?: number | null;
+            created_by_agent_uuid?: string | null;
+            created_by_alias?: number | null;
             trigger_kind: components["schemas"]["TriggerKind"];
             run_at?: string | null;
             cron_expr?: string | null;
@@ -412,6 +413,7 @@ export interface components {
             state: components["schemas"]["NodeObservationState"];
             observed_at: string;
             services: components["schemas"]["NodeStatusService"][];
+            release?: string | null;
             agent_count?: null;
             up_since_at?: null;
         };

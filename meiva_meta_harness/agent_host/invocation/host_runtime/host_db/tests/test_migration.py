@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import stat
+import time
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,19 +22,12 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import (
     oauth_store,
     record_attention_focus,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import (
-    AgentNumbers,
-    AgentNumberStore,
-)
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_8 import (
-    downgrade_host_to_version_8,
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
+    FleetAliasStore,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.version_4 import (
-    OUTBOX_DDL,
     downgrade_to_version_4,
-)
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.version_7 import (
-    restore_registry_columns,
+    downgrade_to_version_6,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import (
     read_stored_registry,
@@ -43,11 +37,7 @@ from meiva_meta_harness.agent_host.invocation.host_schedules.store import (
     NewSchedule,
     insert_schedule,
 )
-from meiva_meta_harness.domain.peer_contract.trust import (
-    AgentNumberConflictError,
-    AgentNumbering,
-    PeerContractError,
-)
+from meiva_meta_harness.storage.schemas.host import HOST_DB_VERSION
 
 _SCHEMA_ROWS = TypeAdapter(list[tuple[str, str]])
 _ENTRY_ROWS = TypeAdapter(list[tuple[str, str]])
@@ -62,8 +52,7 @@ EXPECTED_HOST_TABLES = frozenset(
         "host_registry_documents",
         "schedules",
         "schedule_runs",
-        "host_agent_number_head",
-        "host_agent_numbers",
+        "fleet_aliases",
         "mcp_event_subscriptions",
         "mcp_agent_contacts",
         "bridge_bindings",
@@ -121,7 +110,7 @@ def test_fresh_host_db_installs_target_schema_with_private_permissions(tmp_path:
 
     with host_db_connection(host_db, read_only=True) as conn:
         _assert_wal_and_busy_timeout(conn)
-        assert conn.execute("PRAGMA user_version").fetchone() == (9,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (HOST_DB_VERSION,)
         assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         tables, indexes = _schema_objects(conn)
         assert tables == EXPECTED_HOST_TABLES
@@ -136,7 +125,6 @@ def test_host_writes_do_not_create_tables_after_ensure(tmp_path: Path) -> None:
     now = datetime(2026, 1, 1, tzinfo=UTC)
     now_text = now.isoformat()
     target = UUID("0190a000-0000-7000-8000-000000000001")
-    numbering = AgentNumbering("a" * 64, 1000, (("mini", 0),))
     with host_db_connection(host_db) as conn:
         record_attention_focus(
             conn,
@@ -183,13 +171,14 @@ def test_host_writes_do_not_create_tables_after_ensure(tmp_path: Path) -> None:
             ),
             now=now,
         )
-        numbers = AgentNumberStore("mini", numbering)
-        numbers.initialize(conn)
-        assert numbers.allocate(conn, target) > 0
+    store = FleetAliasStore(host_db, "mini", darwin=False, timeout_s=2, clock=time.time)
+    claim = "mini:fixture"
+    assert store.reserve(target, 1, claim)
+    assert store.settle(claim)
 
     with host_db_connection(host_db, read_only=True) as conn:
         assert _schema_objects(conn) == before
-        assert conn.execute("PRAGMA user_version").fetchone() == (9,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (HOST_DB_VERSION,)
 
 
 def test_oauth_wakeability_gates_webhook_subscriptions(tmp_path: Path) -> None:
@@ -237,22 +226,16 @@ def test_oauth_wakeability_gates_webhook_subscriptions(tmp_path: Path) -> None:
 def test_version_5_cloud_agents_keep_their_last_inbox_pull_as_last_contact(tmp_path: Path) -> None:
     state_dir = tmp_path / "state"
     host_db = ensure_host_db(state_dir)
+    downgrade_to_version_6(host_db)
     pulled = "0190a000-0000-7000-8000-000000000001"
     only_notified = "0190a000-0000-7000-8000-000000000002"
     first, last = "2026-12-20T08:00:00+00:00", "2026-12-21T09:30:00+00:00"
-    downgrade_host_to_version_8(host_db)
     with closing(sqlite3.connect(host_db)) as conn, conn:
-        _ = conn.executescript(OUTBOX_DDL)
         _ = conn.execute("DROP TABLE mcp_agent_contacts")
-        _ = conn.execute(
-            "CREATE TABLE mcp_inbox_observations (client_id TEXT, agent_uuid TEXT, "
-            "inbox_id INTEGER, webhook_delivered_at TEXT, pulled_at TEXT)"
-        )
         _ = conn.executemany(
             "INSERT INTO mcp_inbox_observations VALUES ('client', ?, ?, ?, ?)",
             [(pulled, 1, None, last), (pulled, 2, None, first), (only_notified, 1, last, None)],
         )
-        restore_registry_columns(conn)
         _ = conn.execute("PRAGMA user_version = 5")
 
     assert ensure_host_db(state_dir) == host_db
@@ -264,7 +247,7 @@ def test_version_5_cloud_agents_keep_their_last_inbox_pull_as_last_contact(tmp_p
     assert _schema_sql(host_db) == _schema_sql(ensure_host_db(tmp_path / "fresh"))
 
 
-@pytest.mark.parametrize("version", [0, 1, 2, 3, 10])
+@pytest.mark.parametrize("version", [0, 1, 2, 3, HOST_DB_VERSION + 1])
 def test_wrong_version_host_db_fails_owner_readers_without_modification(
     tmp_path: Path, version: int
 ) -> None:
@@ -370,7 +353,7 @@ def _schema_sql(host_db: Path) -> dict[str, str]:
     return {name: " ".join(sql.replace('"', "").split()) for name, sql in rows}
 
 
-def test_version_4_agents_keep_their_number_parent_label_and_visibility(tmp_path: Path) -> None:
+def test_version_4_agents_keep_their_parent_label_and_visibility(tmp_path: Path) -> None:
     state_dir = tmp_path / "state"
     host_db = _version_4_host(
         state_dir,
@@ -380,12 +363,6 @@ def test_version_4_agents_keep_their_number_parent_label_and_visibility(tmp_path
 
     assert ensure_host_db(state_dir) == host_db
 
-    numbers = AgentNumbers.load(host_db, darwin=False, timeout_s=2)
-    expected = {_ROOT: 228, _IMPORTED: 2697, _BORN: 9709, _ADOPTED: 9725, _REMOTE: 9710}
-    assert {agent: numbers.number(UUID(agent)) for agent in expected} == expected
-    assert {number: str(numbers.agent(number)) for number in expected.values()} == {
-        number: agent for agent, number in expected.items()
-    }
     with host_db_connection(host_db, read_only=True) as conn:
         rows = _ENTRY_ROWS.validate_python(
             object_of(
@@ -445,17 +422,25 @@ def _dump(host_db: Path) -> list[str]:
         return [*conn.iterdump(), str(object_of(conn.execute("PRAGMA user_version").fetchone))]
 
 
-def test_a_learned_number_is_kept_and_a_different_one_is_refused(tmp_path: Path) -> None:
-    host_db = ensure_host_db(tmp_path / "state")
-    numbers = AgentNumbers.load(host_db, darwin=False, timeout_s=2)
-    root, other = UUID(_ROOT), UUID(_REMOTE)
-    assert (numbers.number(root), numbers.agent(228)) == (None, None)
-    numbers.learn(root, 228)
-    numbers.learn(root, 228)
-    for agent, number in ((root, 229), (other, 228)):
-        with pytest.raises(AgentNumberConflictError):
-            numbers.learn(agent, number)
-    with pytest.raises(PeerContractError):
-        numbers.learn(other, 0)
-    reloaded = AgentNumbers.load(host_db, darwin=False, timeout_s=2)
-    assert (reloaded.number(root), reloaded.agent(228), reloaded.number(other)) == (228, root, None)
+def test_a_version_6_host_opens_with_no_alias(
+    tmp_path: Path,
+) -> None:
+    state_dir = tmp_path / "state"
+    host_db = ensure_host_db(state_dir)
+    downgrade_to_version_6(host_db)
+    numbering = {"source_sha256": "a" * 64, "frozen_maximum": 9000, "slots": [["mini", 0]]}
+    with closing(sqlite3.connect(host_db)) as conn, conn:
+        _ = conn.execute("INSERT INTO host_agent_numbers VALUES (?, 9001)", (_BORN,))
+        _ = conn.execute("INSERT INTO host_agent_number_head VALUES (1, 'mini', 1)")
+        _ = conn.execute(
+            "INSERT INTO host_registry_documents VALUES ('agent_numbering', ?, '')",
+            (json.dumps(numbering),),
+        )
+
+    assert ensure_host_db(state_dir) == host_db
+
+    store = FleetAliasStore(host_db, "mini", darwin=False, timeout_s=2, clock=time.time)
+    assert store.snapshot() == ({}, {})
+    with closing(sqlite3.connect(host_db)) as conn:
+        assert conn.execute("SELECT name FROM host_registry_documents").fetchall() == []
+    assert _schema_sql(host_db) == _schema_sql(ensure_host_db(tmp_path / "fresh"))

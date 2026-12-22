@@ -53,13 +53,13 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     worker_identity,
 )
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
+    alone_alias_at_birth,
     birth_fixture,
     birth_writer,
     capability_bridge,
-    fixture_numbers,
+    fixture_fleet,
     fixture_registry,
 )
-from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
 
 _BIRTH_AGENT = UUID("0190a000-0000-7000-8000-000000000003")
@@ -83,7 +83,6 @@ def _managed_worker_fixture(
     now = datetime(2026, 12, 13, tzinfo=UTC)
     config = config.model_copy(
         update={
-            "agent_numbering": AgentNumbering("a" * 64, 100, (("mini", 0),)),
             "claude": executable,
             "codex": executable,
             "antigravity": executable,
@@ -111,7 +110,7 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
 ) -> None:
     request, parent, state, now = _managed_worker_fixture(tmp_path)
     writes = birth_writer(request, state.config)
-    numbers = fixture_numbers(request.home / "state", (parent.agent, 42))
+    fleet = fixture_fleet(request.home / "state", (parent.agent, 42))
     _ = provision(writes, state.config, home=request.home, user_home=request.home)
     roster = {parent.agent: parent.harness}
     identities: dict[UUID, WorkerIdentity] = {}
@@ -129,7 +128,8 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
     birth = ManagedBirthService(
         state,
         writes,
-        numbers,
+        fleet,
+        alone_alias_at_birth(fleet),
         lambda: now,
         lambda: next(worker_ids),
         register,
@@ -140,7 +140,7 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
     activity = UserActivity(
         writes,
         roster,
-        numbers.number,
+        fleet.alias,
         lambda agent: work.get(agent, ()),
         {},
         identities,
@@ -160,9 +160,10 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
 
     with writes.node.commit_gate:
         await asyncio.wait_for(_assert_no_active_workers(relay), timeout=1)
-    alias = await birth.create_child(
+    born = await birth.create_child(
         parent.agent, SpawnAgent(prompt="Run checks", label="Checks", model="child-model")
     )
+    assert born == (_BIRTH_AGENT, None)
     expected = {
         "active": False,
         "active_descendants_count": 0,
@@ -171,7 +172,7 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
         "active_schedules_count": 0,
         "active_workers_count": 0,
         "agent": str(_BIRTH_AGENT),
-        "alias": str(alias),
+        "alias": None,
         "display_to_user": False,
         "external_id": None,
         "harness": "claude_code",
@@ -262,14 +263,14 @@ async def _assert_no_active_workers(relay: UserRelay) -> None:
 async def test_user_live_agents_reports_running_and_idling_status(tmp_path: Path) -> None:
     request, parent, state, _now = _managed_worker_fixture(tmp_path)
     writes = birth_writer(request, state.config)
-    numbers = fixture_numbers(request.home / "state", (parent.agent, 42))
+    fleet = fixture_fleet(request.home / "state", (parent.agent, 42))
     _ = provision(writes, state.config, home=request.home, user_home=request.home)
     roster = {parent.agent: parent.harness}
     turns = RecordedTurns()
     activity = UserActivity(
         writes,
         roster,
-        numbers.number,
+        fleet.alias,
         lambda _agent: (),
         {},
         {},
@@ -300,7 +301,7 @@ async def test_user_live_agents_reports_running_and_idling_status(tmp_path: Path
 async def test_live_rows_carry_the_user_label_over_the_birth_label(tmp_path: Path) -> None:
     request, parent, state, _now = _managed_worker_fixture(tmp_path)
     writes = birth_writer(request, state.config)
-    _ = fixture_numbers(request.home / "state", (parent.agent, 42))
+    _ = fixture_fleet(request.home / "state", (parent.agent, 42))
     _ = provision(writes, state.config, home=request.home, user_home=request.home)
     births = {parent.agent: "Born"}.get
     activity = UserActivity(
@@ -340,7 +341,7 @@ async def test_a_live_row_starts_hidden_when_its_agent_was_born_hidden(
 ) -> None:
     request, parent, state, _now = _managed_worker_fixture(tmp_path)
     writes = birth_writer(request, state.config)
-    _ = fixture_numbers(request.home / "state", (parent.agent, 42))
+    _ = fixture_fleet(request.home / "state", (parent.agent, 42))
     _ = provision(writes, state.config, home=request.home, user_home=request.home)
     activity = UserActivity(
         writes,
@@ -548,7 +549,7 @@ async def test_birth_selection_allows_all_configured_harnesses_without_permits(
     )
     assert state is not None
     writes = birth_writer(request, state.config)
-    numbers = fixture_numbers(request.home / "state", (parent.agent, 42))
+    fleet = fixture_fleet(request.home / "state", (parent.agent, 42))
     _ = provision(writes, state.config, home=request.home, user_home=request.home)
     registered: list[AgentConfig] = []
 
@@ -558,7 +559,8 @@ async def test_birth_selection_allows_all_configured_harnesses_without_permits(
     birth = ManagedBirthService(
         state,
         writes,
-        numbers,
+        fleet,
+        alone_alias_at_birth(fleet),
         lambda: now,
         lambda: _BIRTH_AGENT,
         register,
@@ -573,9 +575,9 @@ async def test_birth_selection_allows_all_configured_harnesses_without_permits(
         return
 
     assert birth.permits_spawn(parent.agent, spawn)
-    alias = await birth.create_child(parent.agent, spawn)
-    assert isinstance(alias, int)
+    born = await birth.create_child(parent.agent, spawn)
     (child,) = registered
+    assert born == (child.agent, None)
     assert (child.harness, child.model, child.reasoning_effort) == expected
 
     reloaded = prepare_managed_birth(
@@ -596,7 +598,7 @@ async def test_birth_supports_grandchild_and_external_caller(
     )
     assert state is not None
     writes = birth_writer(request, state.config)
-    numbers = fixture_numbers(request.home / "state", (parent.agent, 42))
+    fleet = fixture_fleet(request.home / "state", (parent.agent, 42))
     _ = provision(writes, state.config, home=request.home, user_home=request.home)
     ids = iter(
         (
@@ -615,7 +617,8 @@ async def test_birth_supports_grandchild_and_external_caller(
     birth = ManagedBirthService(
         state,
         writes,
-        numbers,
+        fleet,
+        alone_alias_at_birth(fleet),
         lambda: now,
         lambda: next(ids),
         register,
@@ -634,7 +637,7 @@ async def test_birth_supports_grandchild_and_external_caller(
     external_dup = await birth.create_external_child(external_spawn, spawner=_EXTERNAL_A)
     external_other = await birth.create_external_child(external_spawn, spawner=_EXTERNAL_B)
     assert external_dup != external_one
-    assert external_other[1] not in {external_one[1], external_dup[1]}
+    assert external_other[0] not in {external_one[0], external_dup[0]}
     assert [entry.harness for entry in registered] == [
         Harness.CLAUDE_CODE,
         Harness.ANTIGRAVITY,
@@ -645,9 +648,9 @@ async def test_birth_supports_grandchild_and_external_caller(
     assert [entry.agent for entry in registered] == [
         first_entry.agent,
         registered[1].agent,
-        external_one[1],
-        external_dup[1],
-        external_other[1],
+        external_one[0],
+        external_dup[0],
+        external_other[0],
     ]
     assert [entry.parent for entry in registered[2:]] == [_EXTERNAL_A, _EXTERNAL_A, _EXTERNAL_B]
 
@@ -658,7 +661,7 @@ def test_host_spawn_request_requires_an_explicit_model(fields: dict[str, object]
         _ = SpawnAgent.model_validate(fields)
 
 
-async def _spawn_from_sdk_process(sdk: HostSDKServer, agent: UUID, home: Path) -> int:
+async def _spawn_from_sdk_process(sdk: HostSDKServer, agent: UUID, home: Path) -> UUID:
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         str(
@@ -674,7 +677,7 @@ async def _spawn_from_sdk_process(sdk: HostSDKServer, agent: UUID, home: Path) -
         with sdk.register_harness_process(agent, home, process.pid):
             output, errors = await asyncio.wait_for(process.communicate(b"spawn-flexible\n"), 8)
         assert process.returncode == 0, errors.decode()
-        return int(output)
+        return UUID(output.decode().strip())
     finally:
         if process.returncode is None:
             process.kill()
@@ -691,13 +694,14 @@ async def test_live_sdk_process_spawns_new_model_without_static_parent_grant(
     )
     assert state is not None
     writes = birth_writer(request, state.config)
-    numbers = fixture_numbers(request.home / "state", (parent.agent, 42))
+    fleet = fixture_fleet(request.home / "state", (parent.agent, 42))
     provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
     registered: asyncio.Queue[AgentConfig] = asyncio.Queue()
     service = ManagedBirthService(
         state,
         writes,
-        numbers,
+        fleet,
+        alone_alias_at_birth(fleet),
         lambda: now,
         lambda: _BIRTH_AGENT,
         registered.put,
@@ -715,7 +719,7 @@ async def test_live_sdk_process_spawns_new_model_without_static_parent_grant(
                 local_node="mini",
                 writes=writes,
                 provider_roster={parent.agent: parent.harness},
-                numbers=numbers,
+                fleet=fleet,
                 turns=RecordedTurns(),
                 clock=lambda: now,
                 allocate_uuid=lambda: _BIRTH_AGENT,
@@ -723,9 +727,9 @@ async def test_live_sdk_process_spawns_new_model_without_static_parent_grant(
             )
         )
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
-        alias = await _spawn_from_sdk_process(sdk, parent.agent, request.home)
+        spawned = await _spawn_from_sdk_process(sdk, parent.agent, request.home)
         child = await asyncio.wait_for(registered.get(), 3)
-        assert numbers.number(child.agent) == alias
+        assert child.agent == spawned
         assert (child.harness, child.model, child.reasoning_effort) == (
             Harness.CODEX,
             "gpt-6.3-astra",
@@ -742,7 +746,7 @@ async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
 
     request, parent, state, now = _managed_worker_fixture(tmp_path)
     writes = birth_writer(request, state.config)
-    numbers = fixture_numbers(request.home / "state", (parent.agent, 42))
+    fleet = fixture_fleet(request.home / "state", (parent.agent, 42))
     _ = provision(writes, state.config, home=request.home, user_home=request.home)
     roster = {parent.agent: Harness.ANTIGRAVITY}
     identities: dict[UUID, WorkerIdentity] = {}
@@ -767,13 +771,14 @@ async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
     birth = ManagedBirthService(
         state,
         writes,
-        numbers,
+        fleet,
+        alone_alias_at_birth(fleet),
         lambda: now,
         lambda: _BIRTH_AGENT,
         register,
         asyncio.Event(),
     )
-    child_alias = await birth.create_child(
+    _ = await birth.create_child(
         parent.agent, SpawnAgent(prompt="Run checks", label="Checks", model="m")
     )
     started_epoch = now.timestamp()
@@ -806,7 +811,7 @@ async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
     activity = UserActivity(
         writes,
         roster,
-        numbers.number,
+        fleet.alias,
         lambda agent: work.get(agent, ()),
         {},
         identities,
@@ -829,10 +834,10 @@ async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
         exchange=None,
     )
     row = await _only_live_row(relay)
-    _assert_unified_parent_row(row, child_alias)
+    _assert_unified_parent_row(row)
 
 
-def _assert_unified_parent_row(row: dict[str, object], child_alias: int) -> None:
+def _assert_unified_parent_row(row: dict[str, object]) -> None:
     assert row["active_workers_count"] == 4
     assert row["active_descendants_count"] == 4
     assert row["active_hidden_descendants_count"] == 4
@@ -849,7 +854,7 @@ def _assert_unified_parent_row(row: dict[str, object], child_alias: int) -> None
     ]
     assert subagents[0]["active_workers_count"] == 2
     assert subagents[0]["active_descendants_count"] == 2
-    assert (subagents[1]["alias"], subagents[1]["active_shells_count"]) == (str(child_alias), 1)
+    assert (subagents[1]["alias"], subagents[1]["active_shells_count"]) == (None, 1)
 
     assert row["active_shells_count"] == 2
     shell_rows = TypeAdapter(list[dict[str, object]]).validate_python(row["shells"])
@@ -871,7 +876,7 @@ async def test_stored_bridge_background_feeds_user_activity_and_roster(tmp_path:
 
     request, parent, state, now = _managed_worker_fixture(tmp_path)
     writes = birth_writer(request, state.config)
-    numbers = fixture_numbers(request.home / "state", (parent.agent, 42))
+    fleet = fixture_fleet(request.home / "state", (parent.agent, 42))
     _ = provision(writes, state.config, home=request.home, user_home=request.home)
     binding = BridgeBinding(
         agent_uuid=parent.agent,
@@ -916,7 +921,7 @@ async def test_stored_bridge_background_feeds_user_activity_and_roster(tmp_path:
     activity = UserActivity(
         writes,
         {parent.agent: Harness.ANTIGRAVITY},
-        numbers.number,
+        fleet.alias,
         lambda agent: tuple(
             item for item in reader.background_work(agent) if item.pending_at(now.timestamp())
         ),

@@ -812,7 +812,7 @@ async def test_read_balances_merges_three_models_across_any_host() -> None:
 
 async def test_host_status_peer_routes_validate_requests_replies_and_failures() -> None:
     now = datetime(2026, 12, 14, 3, tzinfo=UTC)
-    reply_body: list[bytes] = [b'{"ok":true,"node":"air","harnesses":["meiva"]}']
+    reply_body: list[bytes] = [b'{"ok":true,"node":"air","harnesses":["meiva"],"release":null}']
     seen_headers: list[dict[str, str]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:

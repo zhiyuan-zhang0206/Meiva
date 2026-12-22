@@ -12,7 +12,9 @@ from pydantic import BaseModel
 
 from base.api_contracts.host.agent_roster import AgentDirectoryPage, AgentDirectoryQuery
 from base.api_contracts.host.host_capability_wire import (
+    AliasClaimed,
     BornChainRead,
+    ClaimAlias,
     CreateSchedule,
     ManageSchedule,
     MemorySearchRead,
@@ -49,6 +51,8 @@ from base.api_contracts.host.self_capability import (
     AckInboxQuery,
     AskQuery,
     AskQuestionsResult,
+    ClaimAliasQuery,
+    ClaimAliasResult,
     CloseQuestionQuery,
     CloseQuestionResult,
     DisplayToUserQuery,
@@ -117,6 +121,8 @@ from .handlers import (
     ask_mcp,
     ask_user_sdk,
     born_chain_sdk,
+    claim_alias_mcp,
+    claim_alias_sdk,
     close_question_mcp,
     close_user_question_sdk,
     complete_background_shell_sdk,
@@ -395,13 +401,29 @@ BORN_CHAIN = OperationBinding(
 IDENTITY = OperationBinding(
     key="identity",
     family="self",
-    description="Read the calling agent's verified UUID, workspace and Agent number.",
+    description="Read the calling agent's verified UUID, workspace and alias.",
     sdk=sdk_binding(
         IdentifyCaller,
         result=CallerIdentity,
         local_call=identity_sdk,
         service_required=False,
     ),
+)
+
+CLAIM_ALIAS = OperationBinding(
+    key="claim_alias",
+    family="self",
+    description=(
+        "Get the calling agent's alias, the small number people use to name it. An agent shown to "
+        "the user has one already; a hidden agent gets one with this call. Fails while a host "
+        "of the fleet does not answer."
+    ),
+    sdk=sdk_binding(
+        ClaimAlias,
+        result=AliasClaimed,
+        call=claim_alias_sdk,
+    ),
+    mcp=mcp_binding(ClaimAliasQuery, ClaimAliasResult, claim_alias_mcp, caller="required"),
 )
 
 SET_LABEL = OperationBinding(
@@ -612,6 +634,7 @@ OPERATIONS = OperationTable(
         MEMORY_READ,
         BORN_CHAIN,
         IDENTITY,
+        CLAIM_ALIAS,
         SET_LABEL,
         GET_INBOX,
         ACK_INBOX,

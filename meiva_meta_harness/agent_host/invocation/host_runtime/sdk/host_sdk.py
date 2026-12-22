@@ -42,9 +42,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OperationKeyConflictError,
     PrincipalNotAuthorizedError,
 )
-from meiva_meta_harness.domain.peer_contract.trust import (
-    AgentNumberConflictError,
-)
 
 from ..birth import ManagedBirthService
 from ..capabilities import sdk_routes
@@ -84,7 +81,7 @@ def _refusal(exc: Exception) -> HostSDKRefusal | None:
             return HostSDKRefusal(reason="shell_not_found")
         case ShellExpiredError():
             return HostSDKRefusal(reason="shell_expired")
-        case AgentNumberConflictError() | OperationKeyConflictError():
+        case OperationKeyConflictError():
             return HostSDKRefusal(reason="operation_conflict")
         case _ if isinstance(exc, _UNAUTHORIZED_ERRORS):
             return HostSDKRefusal(reason="unauthorized")
@@ -250,7 +247,7 @@ class HostSDKServer:
             caller = AgentCaller(
                 agent=launch.agent,
                 workspace=launch.workspace,
-                alias_for=None if bridge is None else bridge.numbers.number,
+                alias_for=None if bridge is None else bridge.fleet.alias,
             )
         else:
             caller = ScheduleProcessCaller()

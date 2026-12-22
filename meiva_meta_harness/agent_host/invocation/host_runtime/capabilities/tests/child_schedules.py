@@ -20,7 +20,7 @@ sys.stdout.write(
     json.dumps(
         {
             "id": made.id,
-            "owner": made.created_by_agent_id,
+            "owner": made.created_by_alias,
             "target": made.target_agent_id,
             "status": ran.status,
             "missing": missing,

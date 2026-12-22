@@ -21,6 +21,7 @@ __all_for_meiva__ = [
     "MACHINE_SPEC",
     "MachineSpec",
     "attach",
+    "claim_alias",
     "compact",
     "restart",
     "timeline",
@@ -38,7 +39,7 @@ __all_for_meiva__ = [
 AGENT_ID: UUID
 """Your agent id, a UUID."""
 ALIAS: int | None
-"""Your short display number, or `None` if you have none. Never an identifier."""
+"""Your alias, the small number people use to name you, or `None`. Never an identifier."""
 
 
 class MachineSpec(NamedTuple):
@@ -93,6 +94,18 @@ def _assert_meiva_harness_self_action(action: str) -> None:
     refused = meiva_harness_refusal(harness, action)
     if refused is not None:
         raise RuntimeError(refused)
+
+
+def claim_alias() -> int:
+    """Return your alias, the small number people use to name you.
+
+    An agent shown to the user has one already. A hidden agent has none until it calls this.
+    Every machine of the fleet has to agree on it; this raises while one does not answer.
+    """
+    host = host_client()
+    if host is None:
+        raise RuntimeError("Claiming an alias requires a local Agent Host SDK")
+    return host.claim_alias()
 
 
 def restart(message: str, *, config_overlay: Mapping[str, object]) -> str:

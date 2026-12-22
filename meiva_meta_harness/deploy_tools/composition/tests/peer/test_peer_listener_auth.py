@@ -454,7 +454,7 @@ async def test_peer_listener_serves_host_local_routes_only(
             await _wait_ready(client, port)
             resp = await client.post(f"http://127.0.0.1:{port}/host-local/status-peer", json={})
             assert resp.status_code == 200
-            assert resp.json() == {"ok": True, "node": "mini", "harnesses": []}
+            assert resp.json() == {"ok": True, "node": "mini", "harnesses": [], "release": None}
             resp = await client.post(f"http://127.0.0.1:{port}/host-local/host-sync", json={})
             assert resp.status_code == 404
     finally:

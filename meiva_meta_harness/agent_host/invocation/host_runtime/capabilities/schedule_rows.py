@@ -10,6 +10,7 @@ from datetime import datetime
 from uuid import UUID
 
 from meiva_meta_harness.agent_host.invocation.host_schedules import NewSchedule, ScheduleRow
+from meiva_meta_harness.agent_host.invocation.host_schedules.contracts import creator_uuid_of
 from meiva_meta_harness.agent_host.invocation.host_schedules.plan import ScheduleTrigger
 from meiva_meta_harness.agent_host.invocation.host_schedules.store import format_instant
 from meiva_meta_harness.agent_host.invocation.host_schedules.triggers import (
@@ -72,7 +73,7 @@ def _instant(value: datetime | None) -> str | None:
 # meiva:note
 # A stored schedule in the dict `/mcp` and the SDK answer with. `source` says whose schedule it
 # is: `local_agent` for an agent's own, `machine` for the host's. `creator_alias` and
-# `target_alias` are the agent numbers when the agent has one.
+# `target_alias` are the aliases when the agent has one.
 def schedule_wire(
     row: ScheduleRow,
     *,
@@ -81,9 +82,7 @@ def schedule_wire(
     alias_for: Callable[[UUID], int | None],
     removed: bool = False,
 ) -> dict[str, object]:
-    creator = None if row.created_by is None else row.created_by.partition(":")[2] or None
-    creator_agent = None if row.created_by is None else row.created_by.partition(":")[0]
-    creator_uuid = None if creator_agent != "agent" else creator
+    creator_uuid = creator_uuid_of(row)
     target = None if row.target_agent_uuid is None else UUID(row.target_agent_uuid)
     status = "cancelled" if removed else "scheduled" if row.enabled else "stopped"
     return {

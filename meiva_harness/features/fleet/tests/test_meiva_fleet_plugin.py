@@ -159,7 +159,7 @@ def test_fleet_contract_preserves_numeric_identifier_prefixes():
         / "reference"
         / "operating-contract.md"
     ).read_text()
-    for identifier in ("Meiva #<id>", "issue #<id>", "PR #<id>"):
+    for identifier in ("Meiva #<alias>", "issue #<id>", "PR #<id>"):
         assert identifier in contract
     assert "A bare number is ambiguous" in contract
 
@@ -201,23 +201,21 @@ def test_plugin_keeps_core_ask_without_legacy_notice_members(load_activity_plugi
 
 def _spawned(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
     assert isinstance(request, SpawnAgent)
-    return SpawnAccepted(alias=42)
+    return SpawnAccepted(agent=agent_uuid(42), alias=42)
 
 
 def test_fleet_spawn_reaches_the_host_with_its_child_profile(load_activity_plugin: None) -> None:
     with bound_host(_spawned) as host:
-        assert (
-            meiva.agents.spawn(
-                config_overlay={
-                    "harness": "codex",
-                    "llm_model": "gpt-6.2-sol",
-                    "reasoning_effort": "medium",
-                },
-                prompt="one goal",
-                label="worker",
-            )
-            == 42
+        spawned = meiva.agents.spawn(
+            config_overlay={
+                "harness": "codex",
+                "llm_model": "gpt-6.2-sol",
+                "reasoning_effort": "medium",
+            },
+            prompt="one goal",
+            label="worker",
         )
+    assert (spawned.uuid, spawned.alias) == (agent_uuid(42), 42)
     [sent] = host.requests
     assert isinstance(sent, SpawnAgent)
     assert (sent.model, sent.reasoning_effort, sent.label) == (

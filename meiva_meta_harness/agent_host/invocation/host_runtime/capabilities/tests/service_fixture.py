@@ -239,8 +239,8 @@ class RecordedCalls:
     interrupt_exception: Exception | None = None
     spawn_alias: int = 601
     spawn_agent: UUID = REMOTE_CHILD
-    spawned_remote: list[tuple[UUID, int | None, str, SpawnAgent]] = field(
-        default_factory=list[tuple[UUID, int | None, str, SpawnAgent]]
+    spawned_remote: list[tuple[UUID, str, SpawnAgent]] = field(
+        default_factory=list[tuple[UUID, str, SpawnAgent]]
     )
     spawned_external: list[tuple[UUID, str, SpawnAgent]] = field(
         default_factory=list[tuple[UUID, str, SpawnAgent]]
@@ -287,18 +287,17 @@ class RecordedCalls:
     async def spawn_remote(
         self,
         source: UUID,
-        source_alias: int | None,
         target_host: str,
         request: SpawnAgent,
-    ) -> int:
-        self.spawned_remote.append((source, source_alias, target_host, request))
-        return self.spawn_alias
+    ) -> tuple[UUID, int | None]:
+        self.spawned_remote.append((source, target_host, request))
+        return self.spawn_agent, self.spawn_alias
 
     async def spawn_remote_external(
         self, spawner: UUID, target_host: str, request: SpawnAgent
-    ) -> tuple[int, UUID]:
+    ) -> tuple[UUID, int | None]:
         self.spawned_external.append((spawner, target_host, request))
-        return self.spawn_alias, self.spawn_agent
+        return self.spawn_agent, self.spawn_alias
 
 
 def _born(agent: UUID, parent: UUID, label: str | None) -> AgentConfig:
@@ -320,6 +319,7 @@ def _default_external_child() -> UUID:
 class RecordedBirths:
     machines: dict[str | None, str] = field(default_factory=dict[str | None, str])
     local_alias: int = 501
+    local_child: UUID = field(default_factory=_default_external_child)
     external_alias: int = 502
     external_child: UUID = field(default_factory=_default_external_child)
     authorize_remote_exception: Exception | None = None
@@ -343,9 +343,9 @@ class RecordedBirths:
         self,
         parent: UUID,
         request: SpawnAgent,
-    ) -> int:
+    ) -> tuple[UUID, int | None]:
         self.children.append((parent, request))
-        return self.local_alias
+        return self.local_child, self.local_alias
 
     def with_harness(self, parent: UUID, request: SpawnAgent) -> SpawnAgent:
         del parent
@@ -359,9 +359,9 @@ class RecordedBirths:
 
     async def create_external_child(
         self, request: SpawnAgent, *, spawner: UUID
-    ) -> tuple[int, UUID]:
+    ) -> tuple[UUID, int | None]:
         self.external_children.append((request, spawner))
-        return self.external_alias, self.external_child
+        return self.external_child, self.external_alias
 
 
 @dataclass
@@ -397,7 +397,7 @@ class RecordedPeerStatus:
 
     async def observations(self, nodes: frozenset[str]) -> PeerRead[HostStatusAck]:
         replies = {
-            node: HostStatusAck(node=node, ok=True, harnesses=(Harness.ANTIGRAVITY,))
+            node: HostStatusAck(node=node, ok=True, harnesses=(Harness.ANTIGRAVITY,), release=None)
             for node in nodes & self.endpoints
             if self.states.get(node, "responding") == "responding"
         }

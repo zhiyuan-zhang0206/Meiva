@@ -20,6 +20,7 @@ from meiva.support.host_sdk import AgentMessageRow, AgentStatusRow, ReadAgentDir
 __all_for_meiva__ = [
     "AgentDirectoryPage",
     "AgentRow",
+    "SpawnedAgent",
     "get_last_message",
     "get_status",
     "interrupt",
@@ -27,6 +28,19 @@ __all_for_meiva__ = [
     "send_message",
     "spawn",
 ]
+
+
+@dataclass
+class SpawnedAgent:
+    """The agent `spawn` started.
+
+    `uuid` is its identity. `alias` is the small number people use to name it, or None when it has
+    none yet: a hidden agent gets one only with `meiva.self.claim_alias()`, and a shown one once
+    every machine of the fleet answers.
+    """
+
+    uuid: UUID
+    alias: int | None
 
 
 @dataclass
@@ -77,7 +91,7 @@ def spawn(
     *,
     label: str,
     display_to_user: bool = False,
-) -> int:
+) -> SpawnedAgent:
     """Start a new agent; does not block.
 
     The machine that runs you creates the agent from your approved child profile.
@@ -85,6 +99,8 @@ def spawn(
     second agent, which the user removes.
 
     `prompt` is the first message — make it self-contained; omit it to leave the agent idling.
+    Returns the new agent as `SpawnedAgent(uuid, alias)`; `alias` is None until it has one.
+
     `label` is required and must be a non-empty, printable name (up to 256 characters) for the new
     agent's role, which peers and the fleet view show. `display_to_user` controls whether the new
     agent appears in the user's sidebar; it defaults to False. `machine` defaults to yours.
@@ -109,7 +125,7 @@ def spawn_impl(
     config: dict[str, object] | None,
     label: str,
     display_to_user: bool,
-) -> int:
+) -> SpawnedAgent:
     prompt = coerce_str(prompt, "prompt", allow_none=True)
     machine = coerce_str(machine, "machine", allow_none=True)
     config = coerce_typed(config, "config", dict, allow_none=True)
@@ -125,7 +141,7 @@ def spawn_impl(
     effort = fields.get("reasoning_effort")
     if effort is not None and not isinstance(effort, str):
         raise ValueError("Node child reasoning effort must be a string")
-    return host.spawn(
+    accepted = host.spawn(
         SpawnAgent(
             prompt=prompt,
             label=label,
@@ -136,6 +152,7 @@ def spawn_impl(
             display_to_user=display_to_user,
         )
     )
+    return SpawnedAgent(uuid=accepted.agent, alias=accepted.alias)
 
 
 def _peer_target(agent_id: object) -> int | UUID:
@@ -182,13 +199,13 @@ def send_message(
 ) -> None:
     """Send a message to a peer and wake it if idle.
 
-    A Node turn uses a UUID or a verified Agent number. The call returns once
+    A Node turn uses a UUID or an alias. The call returns once
     the message is in the peer's inbox, which is before the peer reads it. It
     raises, with the reason, when the peer does not exist or its machine cannot
     be reached; nothing is sent later. When the error says the message may have
     been delivered, send it again with the same operation_key, which is safe.
     When omitted, the runtime supplies a key. A registered Node schedule uses an
-    approved Agent number.
+    approved alias.
     Every message is appended to the peer's pending queue in arrival order.
     `delivery` is "steer" (the default) to also ask a running turn to flush
     all pending messages together at its next tool-call boundary, or "queue"

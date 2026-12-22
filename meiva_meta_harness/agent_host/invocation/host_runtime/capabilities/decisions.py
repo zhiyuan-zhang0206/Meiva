@@ -81,7 +81,8 @@ def sdk_schedule_row(row: Mapping[str, object]) -> Schedule:
         json.dumps(
             {
                 **fields,
-                "created_by_agent_id": host.creator_alias,
+                "created_by_agent_uuid": host.creator_agent_uuid,
+                "created_by_alias": host.creator_alias,
                 "target_agent_id": host.target_alias,
             }
         )

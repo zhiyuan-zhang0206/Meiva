@@ -337,10 +337,10 @@ async def test_the_socket_sends_spawns_and_interrupts_through_the_capability_ser
     async with _serving(tmp_path, peer=peer) as (path, _host):
         client = HostSDKClient(path)
         await asyncio.to_thread(client.send, 405, "hello", operation_key="sdk-send")
-        local_alias = await asyncio.to_thread(
+        local = await asyncio.to_thread(
             client.spawn, SpawnAgent(model="m", prompt="go", label="local-worker")
         )
-        remote_alias = await asyncio.to_thread(
+        remote = await asyncio.to_thread(
             client.spawn,
             SpawnAgent(model="m", label="remote-worker", machine="air"),
         )
@@ -351,11 +351,11 @@ async def test_the_socket_sends_spawns_and_interrupts_through_the_capability_ser
     assert peer.delivery.sent == [
         (GRANDCHILD, ROOT, OperationKey("sdk-send"), "hello", InboxKind.PEER, None)
     ]
-    assert local_alias == 501
-    assert remote_alias == 601
+    assert (local.alias, remote.alias) == (501, 601)
+    assert local.agent == births.local_child
     assert births.children[0][0] == GRANDCHILD
     assert births.remote_authorized[0][0] == GRANDCHILD
-    assert calls.spawned_remote[0][:3] == (GRANDCHILD, 407, "air")
+    assert calls.spawned_remote[0][:2] == (GRANDCHILD, "air")
     assert interrupted is True
     assert calls.requests[-1] == (
         GRANDCHILD,

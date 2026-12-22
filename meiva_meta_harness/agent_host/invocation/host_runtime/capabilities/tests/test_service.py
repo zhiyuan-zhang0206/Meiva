@@ -67,8 +67,9 @@ async def test_a_caller_without_an_agent_identity_creates_a_node_schedule(
 ) -> None:
     with pytest.raises(ValueError, match="target_agent is required"):
         _ = await host.service.create_schedule(_every(), creator=None)
-    row = await host.service.create_schedule(_every(target=406), creator=None, external="x")
-    assert row["creator_agent_uuid"] is None and row["target_alias"] == 406
+    caller = "0190a000-0000-7000-8000-000000000999"
+    row = await host.service.create_schedule(_every(target=406), creator=None, external=caller)
+    assert row["creator_agent_uuid"] == caller and row["target_alias"] == 406
     assert row["source"] == "machine"
     assert [r["id"] for r in await host.service.list_schedules(None)] == [row["id"]]
     remote = await host.service.create_schedule(_every(target=407), creator=None)

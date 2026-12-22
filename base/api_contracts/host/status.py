@@ -31,6 +31,7 @@ class LiveHostPeerObservation(BaseModel):
 
     node: str
     state: LiveHostState
+    release: str | None = None
 
 
 class LiveHostStatus(BaseModel):
@@ -40,6 +41,7 @@ class LiveHostStatus(BaseModel):
     observed_at: AwareDatetime
     peers: tuple[LiveHostPeerObservation, ...]
     unavailable_hosts: UnavailableHosts
+    release: str | None = None
 
     @model_validator(mode="after")
     def validate_nodes(self) -> Self:
@@ -214,6 +216,7 @@ class NodeStatusObservation(BaseModel):
     state: NodeObservationState
     observed_at: AwareDatetime
     services: tuple[NodeStatusService, ...]
+    release: str | None = None
     agent_count: None = None
     up_since_at: None = None
 

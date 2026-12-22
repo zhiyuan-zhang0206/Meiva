@@ -22,7 +22,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.se
     recorded_schedule_engine,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import ensure_host_db
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import AgentNumbers
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
     apply_events,
 )
@@ -36,6 +35,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.sdk.host_sdk import H
 from meiva_meta_harness.agent_host.invocation.host_runtime.sdk.host_sdk_socket import (
     host_sdk_socket_path,
     serve_host_sdk,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import (
+    fleet_store,
 )
 from meiva_meta_harness.browser_http.external_mcp import EventHub
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
@@ -101,8 +103,7 @@ async def test_sdk_status_reads_current_bridge_projection(tmp_path: Path) -> Non
         _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
     now = datetime(2026, 12, 13, tzinfo=UTC)
     db = ensure_host_db(home / "state")
-    numbers = AgentNumbers.load(db, darwin=False, timeout_s=2)
-    numbers.learn(AGENT, 42)
+    fleet = fleet_store(writes, (AGENT, 42))
     bridge = HostExternalMcpBridge(
         host_db_path=db,
         schedule_engine=recorded_schedule_engine(db, home, lambda: now),
@@ -115,7 +116,7 @@ async def test_sdk_status_reads_current_bridge_projection(tmp_path: Path) -> Non
         writes=writes,
         provider_roster={AGENT: Harness.ANTIGRAVITY},
         entries={},
-        numbers=numbers,
+        fleet=fleet,
         delivery=RecordedTurns(),
         projection=ProjectionReader(writes, now=lambda: now),
         attached_run_status=AttachedRunStatusReader(writes, lambda _agent: binding),

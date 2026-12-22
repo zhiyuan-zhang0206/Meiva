@@ -52,7 +52,7 @@ orchestrator_id = meiva.self.AGENT_ID
 handoff = meiva.files.resolve("task_handoff")
 handoff.mkdir(parents=True, exist_ok=True)
 
-worker_ids: dict[str, int] = {}
+worker_ids: dict[str, str] = {}
 all_files: list[str] = []
 
 for task in SUB_TASKS:
@@ -62,7 +62,7 @@ for task in SUB_TASKS:
     # Clean previous result — a stale file would read as "this worker is done"
     Path(task["handoff_path"]).unlink(missing_ok=True)
 
-    wid = meiva.agents.spawn(
+    spawned = meiva.agents.spawn(
         config_overlay={
             "harness": "meiva",
             "llm_model": "deepseek-flash",
@@ -71,6 +71,7 @@ for task in SUB_TASKS:
         prompt=task["prompt"].format(handoff_file=task["handoff_path"]),
         label=task["label"],
     )
+    wid = str(spawned.uuid)
     worker_ids[task["id"]] = wid
     print(f"  spawned {task['label']}: #{wid}")
 

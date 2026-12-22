@@ -82,6 +82,22 @@ DROP TABLE current_bindings;
 PRAGMA user_version = 8;
 """
 
+# The Agent numbers every release before the fleet aliases kept.
+_V8_NUMBERS = """
+CREATE TABLE host_agent_number_head (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    namespace TEXT NOT NULL,
+    next_ordinal INTEGER NOT NULL CHECK (next_ordinal >= 0)
+) STRICT;
+CREATE TABLE host_agent_numbers (
+    agent TEXT UNIQUE NOT NULL,
+    alias INTEGER UNIQUE NOT NULL CHECK (alias > 0)
+) STRICT;
+INSERT INTO host_agent_numbers (agent, alias) SELECT agent_uuid, alias FROM fleet_aliases
+    WHERE claim IS NULL;
+DROP TABLE fleet_aliases;
+"""
+
 
 def downgrade_to_version_8(database: Path) -> None:
     """Turn a current agent.db, with its delivery receipts, back into a version 8 one."""
@@ -93,4 +109,4 @@ def downgrade_to_version_8(database: Path) -> None:
 def downgrade_host_to_version_8(database: Path) -> None:
     """Turn a current host.db, with its bindings, back into a version 8 one."""
     with closing(sqlite3.connect(database)) as conn:
-        _ = conn.executescript(_HOST_DOWNGRADE)
+        _ = conn.executescript(_V8_NUMBERS + _HOST_DOWNGRADE)

@@ -32,7 +32,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.runtime_
     RuntimeStore,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.provision import provision
-from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import agent_numbers
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedHarness,
     ProjectedTurn,
@@ -285,7 +284,6 @@ def test_startup_resume_anchors_on_the_last_completed_turn_past_a_provider_failu
         latest = latest_projected_turn(conn)
         assert latest is not None and latest.status is ProjectedTurnStatus.FAILED
     # A Host restart keeps the Agent active and resumes from the completed anchor.
-    _ = agent_numbers(writes)
     booted = provision(writes, config, home=home, user_home=home)
     assert AGENT in booted.local_agents
     # The completed anchor still fails closed when its provider record is gone.

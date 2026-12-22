@@ -175,7 +175,7 @@ assert meiva.agents.get_status(43).status == 'idling'
 assert meiva.agents.get_last_message(43).text == 'last'
 for _ in range(2):
     meiva.agents.send_message(43, 'hello', operation_key='send')
-    assert meiva.agents.spawn('task', config_overlay={'llm_model': 'approved'}, label='worker') == 44
+    assert meiva.agents.spawn('task', config_overlay={'llm_model': 'approved'}, label='worker').alias == 44
     assert meiva.agents.interrupt(43, 'reason', operation_key='interrupt')
     assert meiva.ui.ask([{'title': 'Which option?'}], operation_key='ask') == [1]
 meiva.ui.close_question(1)
@@ -210,7 +210,11 @@ async def test_codeact_sdk_without_settings_or_postgres(tmp_path: Path) -> None:
             "agent": {"uuid": "0190a000-0000-7000-8000-000000000043", "alias": 43, "label": "Peer"},
         },
         "send": {"result": "delivered"},
-        "spawn": {"result": "spawned", "alias": 44},
+        "spawn": {
+            "result": "spawned",
+            "agent": "0190a000-0000-7000-8000-000000000044",
+            "alias": 44,
+        },
         "agent_interrupt": {"result": "agent_interrupt", "interrupted": True},
         "ask_user": {"result": "questions_asked", "ids": [1]},
         "close_user_question": {"result": "question_closed"},

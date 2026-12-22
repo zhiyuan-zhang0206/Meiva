@@ -2,7 +2,7 @@
 """The local Agent registry rows in `state/host.db`.
 
 `host.json` is the node bootstrap; the Agent roster (configured Agents, managed children and
-remote routes) and the registry documents live here. Rows hold the validated JSON of each
+remote routes) lives here. Rows hold the validated JSON of each
 entry beside the columns the Host selects rows by.
 """
 
@@ -23,13 +23,11 @@ type RegistryKind = Literal["configured", "managed", "route"]
 type RegistryStatus = Literal["active", "inactive", "remote"]
 
 REGISTRY_KINDS: Final[tuple[RegistryKind, ...]] = ("configured", "managed", "route")
-REGISTRY_DOCUMENTS: Final[tuple[str, ...]] = ("agent_numbering",)
 # Existing host databases carry this internal document from the legacy host.json roster import;
 # a fresh node writes it when its registry is seeded. Its presence marks a seeded registry.
 _IMPORT_MARKER: Final[str] = "registry_import"
 
 _ROWS = TypeAdapter(list[tuple[str, str, str]])
-_DOCUMENTS = TypeAdapter(list[tuple[str, str]])
 _TEXT = TypeAdapter(tuple[str])
 
 
@@ -49,7 +47,6 @@ class RegistryRow:
 @dataclass(frozen=True, slots=True)
 class StoredRegistry:
     entries: Mapping[RegistryKind, tuple[str, ...]]
-    documents: Mapping[str, str]
     source_sha256: str
 
 
@@ -80,20 +77,7 @@ def read_registry(conn: sqlite3.Connection) -> StoredRegistry | None:
     entries: dict[RegistryKind, list[str]] = {kind: [] for kind in REGISTRY_KINDS}
     for _agent, kind, entry_json in rows:
         entries[_kind(kind)].append(entry_json)
-    placeholders = ",".join("?" for _ in REGISTRY_DOCUMENTS)
-    documents = _DOCUMENTS.validate_python(
-        object_of(
-            conn.execute(
-                "SELECT name, body_json FROM host_registry_documents "  # noqa: S608
-                f"WHERE name IN ({placeholders})",
-                REGISTRY_DOCUMENTS,
-            ).fetchall
-        ),
-        strict=True,
-    )
-    return StoredRegistry(
-        {kind: tuple(items) for kind, items in entries.items()}, dict(documents), marker
-    )
+    return StoredRegistry({kind: tuple(items) for kind, items in entries.items()}, marker)
 
 
 def import_marker(conn: sqlite3.Connection) -> str | None:
@@ -174,18 +158,6 @@ def upsert_rows(conn: sqlite3.Connection, rows: Iterable[RegistryRow]) -> int:
         existing[row.agent] = (row.kind, row.entry_json)
         written += 1
     return written
-
-
-def replace_documents(
-    conn: sqlite3.Connection, documents: Mapping[str, str | None], *, recorded_at: str
-) -> None:
-    for name, body in documents.items():
-        if name not in REGISTRY_DOCUMENTS:
-            raise ValueError(f"Unknown registry document: {name}")
-        if body is None:
-            _ = conn.execute("DELETE FROM host_registry_documents WHERE name = ?", (name,))
-        else:
-            _put_document(conn, name, body, recorded_at)
 
 
 def _put_document(conn: sqlite3.Connection, name: str, body: str, recorded_at: str) -> None:

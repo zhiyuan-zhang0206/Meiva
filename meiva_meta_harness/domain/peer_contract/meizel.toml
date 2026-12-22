@@ -1,9 +1,11 @@
-exports = ["authority.py", "tests", "trust.py"]
+exports = ["authority.py", "fleet_aliases.py", "tests", "trust.py"]
 
 [uses]
+"fleet_aliases.py" = []
 "tests" = ["trust.py"]
 
 [purity]
 "__init__.py" = "strict"
 "authority.py" = "strict"
+"fleet_aliases.py" = "strict"
 "trust.py" = "strict"

@@ -16,7 +16,7 @@ from pathlib import Path
 from base.host.env.lifecycle import child_environment, run_bounded
 from base.host.env.process_lifecycle import DeployOperation, ProcessKind, deploy_timeout_s
 from base.native_process.code_version import first_parent_count
-from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
+from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord, release_id_of
 from meiva_meta_harness.host.git.gitenv import git_env
 
 _FULL_HEX_SHA = re.compile(r"^[0-9a-fA-F]{40}$")
@@ -114,7 +114,7 @@ def build_release_archive(
         raise ValueError("output_path is required")
     resolved_repo = repo_path.resolve()
     sha = _resolve_commit_sha(resolved_repo, ref, run_git)
-    release_id = f"rel-{sha[:10]}"
+    release_id = release_id_of(sha)
     code_version = first_parent_count(resolved_repo, sha, run_git=run_git)
     committed_dt = _commit_timestamp_utc(resolved_repo, sha, run_git)
     committed_at = committed_dt.isoformat()

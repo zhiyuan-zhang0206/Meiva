@@ -24,9 +24,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     read_local_token,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import ensure_host_db
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import AgentNumbers
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_identity import (
     BridgeIdentityStore,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
+    FleetAliasStore,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.subscription_balances import (
     LocalSubscriptionBalances,
@@ -102,7 +104,7 @@ class PreparedHost:
     process: HostProcess
     managed: ManagedBirthState | None
     provisioned: ProvisionedHost
-    numbers: AgentNumbers
+    fleet: FleetAliasStore
     writes: HostLocalWrites
     active: set[UUID]
     inbox: QueueWake
@@ -186,11 +188,13 @@ async def prepare_host(
         probe_log_dir=run_dir(home),
         environ=process.environ,
     )
-    numbers = await asyncio.to_thread(
-        AgentNumbers.load,
+    fleet = await asyncio.to_thread(
+        FleetAliasStore,
         writes.node.host_db,
+        config.node,
         darwin=process.darwin,
         timeout_s=_SQLITE_TIMEOUT_S,
+        clock=lambda: process.clock.now().timestamp(),
     )
     provisioned, harness_configs, make_settings = await _provision_harnesses(
         process,
@@ -219,7 +223,7 @@ async def prepare_host(
         process,
         managed,
         provisioned,
-        numbers,
+        fleet,
         writes,
         active,
         inbox,

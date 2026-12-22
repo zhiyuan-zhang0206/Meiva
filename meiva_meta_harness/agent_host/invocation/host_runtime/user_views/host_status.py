@@ -54,6 +54,7 @@ class HostStatusService:
     peer: StatusPeers | None
     local_balances: Callable[[], tuple[SubscriptionBalance, ...]] = tuple
     local_refresh: Callable[[asyncio.Event], Coroutine[object, object, None]] | None = None
+    release: str | None = None
 
     async def read(self) -> _Answer:
         nodes = self.known_hosts - {self.node}
@@ -63,9 +64,9 @@ class HostStatusService:
             else await self.peer.observations(nodes)
         )
         peers = tuple(
-            LiveHostPeerObservation(
-                node=node, state="responding" if node in snapshot.replies else "unavailable"
-            )
+            LiveHostPeerObservation(node=node, state="unavailable")
+            if (reply := snapshot.replies.get(node)) is None
+            else LiveHostPeerObservation(node=node, state="responding", release=reply.release)
             for node in sorted(nodes)
         )
         result = LiveHostStatus(
@@ -73,6 +74,7 @@ class HostStatusService:
             observed_at=self.clock(),
             peers=peers,
             unavailable_hosts=snapshot.unavailable_hosts,
+            release=self.release,
         )
         return 200, result.model_dump_json().encode(), _JSON
 

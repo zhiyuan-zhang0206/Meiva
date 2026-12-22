@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import time
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -48,7 +49,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.se
     recorded_schedule_engine,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import ensure_host_db
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import AgentNumbers
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
+    FleetAliasStore,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.service import (
     HostBridgeProtocol,
 )
@@ -157,9 +160,9 @@ def make_bridge(
             _ = loop.call_soon_threadsafe(hub.nudge, bridge_hint_key(agent))
 
         writes = replace(writes, hint_client=hint_client)
-    numbers = AgentNumbers.load(ensure_host_db(root / "state"), darwin=False, timeout_s=2)
-    if node == "mini":
-        numbers.learn(AGENT, 405)
+    database = ensure_host_db(root / "state")
+    fleet = FleetAliasStore(database, node, darwin=False, timeout_s=2, clock=time.time)
+    fleet.record({AGENT: 405})
     bridge = HostExternalMcpBridge(
         host_db_path=ensure_host_db(root / "state"),
         schedule_engine=recorded_schedule_engine(
@@ -174,7 +177,7 @@ def make_bridge(
         writes=writes,
         provider_roster={AGENT: Harness.CLAUDE_CODE} if node == "mini" else {},
         entries={},
-        numbers=numbers,
+        fleet=fleet,
         delivery=DeliveryService(
             writes,
             system_clock(),

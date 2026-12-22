@@ -196,8 +196,7 @@ async def test_bridge_peer_spawn_local_validates_strict_outputs(
         assert spawned["harness"] == "codex"
         assert spawned["machine"] == "mini"
         assert isinstance(spawned["uuid"], str)
-        spawned_alias = spawned["alias"]
-        assert isinstance(spawned_alias, int)
+        assert spawned["alias"] is None
         output_schema = _OBJ.validate_python(tools["spawn_agent"]["outputSchema"])
         jsonschema.validate(spawned, output_schema)
 
@@ -212,7 +211,7 @@ def _peer_bridge(
         local_node=node.name,
         writes=node.writes,
         provider_roster=provider_roster,
-        numbers=node.numbers,
+        fleet=node.fleet,
         turns=node.turns,
         clock=lambda: node.now_box[0],
         allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000999"),
@@ -241,10 +240,9 @@ async def test_bridge_peer_effects_reach_a_remote_host_through_peer_calls(
         spawned = await mini_bridge.capabilities.spawn_agent(query, ExternalCaller(str(AGENT)))
         assert spawned.machine == "air"
         assert spawned.harness is Harness.CLAUDE_CODE
-        assert spawned.alias > 1000
-        child = air.numbers.agent(spawned.alias)
-        assert child is not None and child in air.active
-        assert spawned.uuid == str(child)
+        assert spawned.alias is None
+        child = UUID(spawned.uuid)
+        assert child in air.active
         record_host(
             mini.writes.node.host_db,
             child,
@@ -253,27 +251,27 @@ async def test_bridge_peer_effects_reach_a_remote_host_through_peer_calls(
         )
 
         interrupted = await mini_bridge.capabilities.interrupt_agent(
-            spawned.alias,
+            spawned.uuid,
             ExternalCaller(None),
             message="stop remote",
             operation_key="bridge-remote-interrupt",
         )
         assert interrupted == InterruptAgentResult(
             uuid=str(child),
-            alias=spawned.alias,
+            alias=None,
             label=None,
             interrupted=False,
             inbox_id=None,
         )
         default_interrupt = await mini_bridge.capabilities.interrupt_agent(
-            spawned.alias,
+            spawned.uuid,
             ExternalCaller(None),
             message=None,
             operation_key=None,
         )
         assert default_interrupt == InterruptAgentResult(
             uuid=str(child),
-            alias=spawned.alias,
+            alias=None,
             label=None,
             interrupted=False,
             inbox_id=None,
@@ -326,7 +324,7 @@ async def test_bridge_status_and_interrupt_read_the_delivery_loop(tmp_path: Path
             local_node=mini.name,
             writes=mini.writes,
             provider_roster={AGENT: Harness.CLAUDE_CODE},
-            numbers=mini.numbers,
+            fleet=mini.fleet,
             turns=delivery,
             clock=lambda: mini.now_box[0],
             allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000998"),

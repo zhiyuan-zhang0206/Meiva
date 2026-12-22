@@ -254,7 +254,7 @@ def _born(tmp_path: Path, *, display_to_user: bool) -> AgentConfig:
 def _hidden_codex_routes(tmp_path: Path) -> LocalRoutes:
     writes = fixture_host(tmp_path)
 
-    async def lookup_number(alias: int) -> UUID | None:
+    async def lookup_alias(alias: int) -> UUID | None:
         return AGENT if alias == 9759 else None
 
     return LocalRoutes(
@@ -264,7 +264,7 @@ def _hidden_codex_routes(tmp_path: Path) -> LocalRoutes:
         OriginPrincipal("user:fixture"),
         alias_for={AGENT: 9759}.get,
         birth_displays=birth_displays({AGENT: _born(tmp_path, display_to_user=False)}),
-        lookup_number=lookup_number,
+        lookup_alias=lookup_alias,
         projection=ProjectionReader(writes, now=fixed_now),
     )
 

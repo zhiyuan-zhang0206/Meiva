@@ -425,7 +425,8 @@ async def test_node_gateway_cold_boot_resume_and_replay(
     ):
         roster_path = "/api/agents"
         async with serve_fixture(home, "host.log", host) as first_host:
-            roster = await get_when(web, roster_path, lambda response: response.status_code == 200)
+            # A Host alone names its shown Agent in its first round.
+            roster = await get_when(web, roster_path, lambda reply: b'"alias": 1' in reply.content)
             denied = await web.get(roster_path, headers={"Authorization": f"Bearer {_WRONG_TOKEN}"})
             assert denied.status_code == 401
             assert _RECEIPT.validate_json(roster.content) == {
@@ -435,7 +436,7 @@ async def test_node_gateway_cold_boot_resume_and_replay(
                         "harness": "claude_code",
                         "node": "mini",
                         "display_to_user": True,
-                        "alias": None,
+                        "alias": 1,
                         "label": None,
                         "last_active_at": None,
                     }
@@ -499,7 +500,7 @@ async def _user_send(home: Path, agent: str, content: str) -> tuple[int, str, st
 
 
 async def _assert_unknown_alias_refused(home: Path) -> None:
-    # The host resolves agent numbers; one it does not list is the gateway's 404, nothing sent.
+    # The host resolves aliases; one it does not list is the gateway's 404, nothing sent.
     code, out, error = await _user_send(home, "999", "unknown alias")
     assert (code, out, error) == (1, "", "meiva agents: host returned HTTP 404\n")
 

@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -16,7 +17,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
 
 from ..birth import ManagedBirthService, ManagedBirthState, fresh_agent
 from ..config import AgentConfig
-from ..host_db.agent_numbers import AgentNumbers
+from ..host_db.fleet_aliases import FleetAliasStore
 from ..interactions.runtime_overrides import RuntimeHarnesses
 from ..provider_settings import CheckModel
 from ..provision import ensure_placement_directory
@@ -79,7 +80,8 @@ class BirthWorkers:
 async def start_birth_service(
     managed: ManagedBirthState | None,
     sdk: HostSDKServer | None,
-    numbers: AgentNumbers,
+    fleet: FleetAliasStore,
+    alias_at_birth: Callable[[UUID], Awaitable[int | None]],
     workers: BirthWorkers,
     check_model: CheckModel,
 ) -> ManagedBirthService | None:
@@ -92,7 +94,8 @@ async def start_birth_service(
         ManagedBirthService,
         managed,
         workers.writes,
-        numbers,
+        fleet,
+        alias_at_birth,
         clock.now,
         partial(fresh_agent, clock),
         workers.register,

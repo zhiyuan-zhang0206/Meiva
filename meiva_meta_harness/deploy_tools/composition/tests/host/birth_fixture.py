@@ -1,5 +1,6 @@
 import asyncio
-from collections.abc import AsyncGenerator, Callable, Mapping
+import time
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -7,7 +8,7 @@ from itertools import count
 from pathlib import Path
 from threading import Lock
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 
@@ -48,8 +49,8 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     read_config,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import ensure_host_db
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import (
-    AgentNumbers,
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
+    FleetAliasStore,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import HostLocalAPI
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
@@ -88,13 +89,13 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
 from meiva_meta_harness.browser_http.external_mcp import EventHub
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal, host_admits
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
-from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
 from meiva_meta_harness.fleet.agents.agent_calls import AgentPeerCalls
 from meiva_meta_harness.fleet.agents.agent_message_http import (
     AGENT_MESSAGE_PEER_PATH,
     AgentMessagePeerExchange,
     agent_message_peer_route,
 )
+from meiva_meta_harness.fleet.aliases import FleetAliasSync
 from meiva_meta_harness.fleet.user.directory import PeerDirectory
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
 from meiva_meta_harness.fleet.user.user_wire import (
@@ -105,7 +106,6 @@ from meiva_meta_harness.fleet.user.user_wire import (
 CROSS_CHILD_ONE = UUID("0190a000-0000-7000-8000-000000000101")
 CROSS_CHILD_TWO = UUID("0190a000-0000-7000-8000-000000000102")
 CROSS_PARENT_ALIAS = 405
-_NUMBERING = AgentNumbering("a" * 64, 1000, (("mini", 0), ("air", 1)))
 type _BirthHarness = Literal[Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY]
 
 
@@ -118,11 +118,32 @@ async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> Attac
     return None
 
 
-def fixture_numbers(state_dir: Path, *known: tuple[UUID, int]) -> AgentNumbers:
-    numbers = AgentNumbers.load(ensure_host_db(state_dir), darwin=False, timeout_s=2)
-    for agent, number in known:
-        numbers.learn(agent, number)
-    return numbers
+async def _nothing_unnamed() -> tuple[UUID, ...]:
+    return ()
+
+
+def alone_alias_at_birth(fleet: FleetAliasStore) -> Callable[[UUID], Awaitable[int | None]]:
+    """What a host with no peers does at birth: claim the alias itself."""
+
+    async def claim(agent: UUID) -> int | None:
+        sync = FleetAliasSync(
+            fleet,
+            exchange=None,
+            peers=frozenset(),
+            unnamed=_nothing_unnamed,
+            new_claim_id=lambda: uuid4().hex,
+        )
+        return await sync.alias_at_birth(agent)
+
+    return claim
+
+
+def fixture_fleet(state_dir: Path, *known: tuple[UUID, int], node: str = "mini") -> FleetAliasStore:
+    """The alias store of host `node`, holding the `known` settled aliases."""
+    database = ensure_host_db(state_dir)
+    store = FleetAliasStore(database, node, darwin=False, timeout_s=2, clock=time.time)
+    store.record(dict(known))
+    return store
 
 
 def capability_bridge(
@@ -134,7 +155,7 @@ def capability_bridge(
     turns: TurnCancelPort,
     clock: Callable[[], datetime],
     allocate_uuid: Callable[[], UUID],
-    numbers: AgentNumbers | None = None,
+    fleet: FleetAliasStore | None = None,
     entries: Mapping[UUID, AgentConfig] | None = None,
     birth_service: ManagedBirthService | None = None,
     agent_calls: AgentPeerCalls | None = None,
@@ -157,7 +178,7 @@ def capability_bridge(
         writes=writes,
         provider_roster=provider_roster,
         entries={} if entries is None else entries,
-        numbers=fixture_numbers(state_dir) if numbers is None else numbers,
+        fleet=fixture_fleet(state_dir, node=local_node) if fleet is None else fleet,
         delivery=turns,
         attached_run_status=AttachedRunStatusReader(writes, lambda _agent: None),
         birth_service=birth_service,
@@ -207,7 +228,6 @@ def birth_fixture(path: Path) -> tuple[BirthRequest, AgentConfig]:
 def managed_birth_state(
     root: Path,
     *,
-    numbering: AgentNumbering | None,
     with_profiles: bool = True,
     meiva_harness_executable: Path | None = None,
 ) -> tuple[BirthRequest, ManagedBirthState, AgentConfig]:
@@ -217,7 +237,6 @@ def managed_birth_state(
     workspace.mkdir(mode=0o700)
     node = read_config(request.config, home=request.home).model_copy(
         update={
-            "agent_numbering": numbering,
             "codex": Path("/usr/bin/false").resolve(),
             "meiva_harness_executable": meiva_harness_executable,
             "workspace_root": workspace,
@@ -284,7 +303,7 @@ class PeerNodeFixture:
     roster: dict[UUID, Harness]
     active: set[UUID]
     calls: AgentPeerCalls
-    numbers: AgentNumbers
+    fleet: FleetAliasStore
     now_box: list[datetime]
     directory: ReadPeerDirectory
 
@@ -321,7 +340,6 @@ def _make_peer_config(
     config = HostConfig(
         node=name,
         cluster=CLUSTER,
-        agent_numbering=_NUMBERING,
         agents=agents,
         claude=executable,
         codex=executable,
@@ -384,9 +402,8 @@ async def _start_peer_node(
         name,
         *((entry.agent, entry.host_node) for entry in (*state.config.agents, *state.config.routes)),
     )
-    numbers = fixture_numbers(home / "state")
-    if include_parent:
-        numbers.learn(AGENT, CROSS_PARENT_ALIAS)
+    known = ((AGENT, CROSS_PARENT_ALIAS),) if include_parent else ()
+    fleet = fixture_fleet(home / "state", *known, node=name)
     provisioned = provision(writes, state.config, home=home, user_home=home)
     active.update(provisioned.local_agents)
     roster: dict[UUID, Harness] = {
@@ -407,7 +424,8 @@ async def _start_peer_node(
     birth = ManagedBirthService(
         state,
         writes,
-        numbers,
+        fleet,
+        alone_alias_at_birth(fleet),
         lambda: now_box[0],
         lambda: next(ids),
         register,
@@ -424,7 +442,7 @@ async def _start_peer_node(
     activity = UserActivity(
         writes,
         roster,
-        numbers.number,
+        fleet.alias,
         lambda _agent: (),
         {},
         identities,
@@ -445,7 +463,6 @@ async def _start_peer_node(
         exchange=exchange,
         remote_birth=birth.create_remote_child,
         external_birth=birth.create_external_child,
-        learn_number=numbers.learn,
         read_attached_status=_no_attached_status,
         projection=ProjectionReader(writes, now=lambda: now_box[0]),
     )
@@ -457,7 +474,7 @@ async def _start_peer_node(
         return tuple(
             RosterAgent(
                 agent=agent,
-                alias=numbers.number(agent),
+                alias=fleet.alias(agent),
                 harness=roster[agent].value,
                 node=name,
                 label=None,
@@ -511,7 +528,7 @@ async def _start_peer_node(
         roster,
         active,
         calls,
-        numbers,
+        fleet,
         now_box,
         directory,
     )

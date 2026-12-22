@@ -102,6 +102,7 @@ def _live_snapshot(host: LiveHostStatus) -> NodeStatusSnapshot:
         node=host.node,
         state="responding",
         observed_at=seen,
+        release=host.release,
         services=(
             NodeStatusService(service="entry_gateway", state="responding", observed_at=seen),
             NodeStatusService(service="local_agent_host", state="responding", observed_at=seen),
@@ -112,7 +113,11 @@ def _live_snapshot(host: LiveHostStatus) -> NodeStatusSnapshot:
         observed = NodeStatusService(service="agent_host_peer", state=peer.state, observed_at=seen)
         peers.append(
             NodeStatusObservation(
-                node=peer.node, state=peer.state, observed_at=seen, services=(observed,)
+                node=peer.node,
+                state=peer.state,
+                observed_at=seen,
+                services=(observed,),
+                release=peer.release,
             )
         )
     return NodeStatusSnapshot(

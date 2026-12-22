@@ -50,7 +50,6 @@ class AgentCallReply(_Wire):
 
 class RemoteSpawnCall(_Wire):
     nonce: Token
-    parent_alias: AgentAlias | None = None
     prompt: Annotated[str, Field(min_length=1, max_length=16_384)] | None = None
     label: RequiredLabel
     harness: Harness | None = None
@@ -62,4 +61,4 @@ class RemoteSpawnCall(_Wire):
 class RemoteSpawnReply(_Wire):
     attempt: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
     agent: UUID7
-    alias: AgentAlias
+    alias: AgentAlias | None

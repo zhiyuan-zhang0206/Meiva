@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -26,7 +26,6 @@ from ..registry_store import (
     import_marker,
     mark_imported,
     registry_database,
-    replace_documents,
     stored_entry,
     upsert_rows,
 )
@@ -90,7 +89,6 @@ class HostRegistry:
         source_sha256: str,
         agents: Sequence[AgentConfig] = (),
         routes: Sequence[RouteConfig] = (),
-        documents: Mapping[str, str | None] | None = None,
     ) -> None:
         """Create this home's Agent registry once, for a fresh node.
 
@@ -106,8 +104,6 @@ class HostRegistry:
             ]
             if rows:
                 _ = upsert_rows(conn, rows)
-            if documents:
-                replace_documents(conn, documents, recorded_at=recorded_at)
             mark_imported(conn, source_sha256, recorded_at=recorded_at)
 
     def entry(self, agent: UUID) -> tuple[AgentKind, AgentConfig] | None:

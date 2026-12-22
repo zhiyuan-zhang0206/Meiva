@@ -82,7 +82,7 @@ def _worker_db_stamp(agent_state_dir: Path, agent: UUID) -> _WorkerStamp | None:
 
 @dataclass(frozen=True, slots=True)
 class WorkerIdentity:
-    """A local Agent another Agent created; its number comes from `UserActivity.alias_for`."""
+    """A local Agent another Agent created; its alias comes from `UserActivity.alias_for`."""
 
     parent: UUID
     label: str | None

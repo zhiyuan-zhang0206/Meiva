@@ -1,4 +1,4 @@
-"""A host.db as the release with several records of one Agent number left it."""
+"""A host.db as earlier releases left it: version 4 and version 6."""
 
 import sqlite3
 from contextlib import closing
@@ -29,6 +29,12 @@ CREATE TABLE agent_message_outbox (
 ) STRICT;
 CREATE INDEX agent_message_outbox_pending
     ON agent_message_outbox (last_attempt, queue_id) WHERE inbox_id IS NULL;
+"""
+
+_INBOX_OBSERVATIONS = """
+CREATE TABLE mcp_inbox_observations (
+    client_id TEXT, agent_uuid TEXT, inbox_id INTEGER, webhook_delivered_at TEXT, pulled_at TEXT
+);
 """
 
 _V4_TABLES = """
@@ -71,9 +77,23 @@ PRAGMA user_version = 4;
 """
 
 
+def _before_one_inbox(conn: sqlite3.Connection) -> None:
+    """Give a version 8 host.db the registry columns and outbox of the releases before 7."""
+    restore_registry_columns(conn)
+    _ = conn.executescript(OUTBOX_DDL)
+
+
+def downgrade_to_version_6(host_db: Path) -> None:
+    """Turn a current host.db back into a version 6 one with its own Agent numbers."""
+    downgrade_host_to_version_8(host_db)
+    with closing(sqlite3.connect(host_db)) as conn, conn:
+        _before_one_inbox(conn)
+        _ = conn.executescript(_INBOX_OBSERVATIONS + "PRAGMA user_version = 6;")
+
+
 def downgrade_to_version_4(host_db: Path) -> None:
     """Turn a current host.db back into a version 4 one that holds its numbers as imported ones."""
     downgrade_host_to_version_8(host_db)
     with closing(sqlite3.connect(host_db)) as conn, conn:
-        restore_registry_columns(conn)
-        _ = conn.executescript(OUTBOX_DDL + _V4_TABLES)
+        _before_one_inbox(conn)
+        _ = conn.executescript(_V4_TABLES)

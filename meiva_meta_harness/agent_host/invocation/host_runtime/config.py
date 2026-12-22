@@ -15,8 +15,6 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    StrictInt,
-    StrictStr,
     field_validator,
     model_validator,
 )
@@ -31,7 +29,6 @@ from base.api_contracts.host.status import (
 from base.api_contracts.identity import parse_agent_uuid
 from base.api_contracts.runtime_event import MAX_SEQ
 from meiva.support.credentials import relative_credentials_path
-from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
 from meiva_meta_harness.host_deploy import LocalDeployConfig
 
 from .host_json import host_json_document
@@ -144,14 +141,6 @@ class AgentConfig(_ConfiguredRoute):
             raise ValueError("Meiva Harness requires an explicit prefix profile and model")
 
 
-class _AgentNumberingFields(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    source_sha256: StrictStr
-    frozen_maximum: StrictInt
-    slots: tuple[tuple[StrictStr, StrictInt], ...]
-
-
 class NodeConfig(StrictJSON):
     """The `host.json` node bootstrap: strict, closed, and independent of host.db."""
 
@@ -234,17 +223,8 @@ class NodeConfig(StrictJSON):
 class HostConfig(NodeConfig):
     """The runtime configuration: the `host.json` bootstrap plus the host.db Agent registry."""
 
-    agent_numbering: AgentNumbering | None = None
     agents: list[AgentConfig] = Field(default_factory=list)
     routes: list[RouteConfig] = Field(default_factory=list)
-
-    @field_validator("agent_numbering", mode="before")
-    @classmethod
-    def _validate_agent_numbering(cls, value: object) -> object:
-        if value is None or isinstance(value, AgentNumbering):
-            return value
-        fields = _AgentNumberingFields.model_validate(value)
-        return AgentNumbering(fields.source_sha256, fields.frozen_maximum, fields.slots)
 
     @model_validator(mode="after")
     def validate_roster(self) -> Self:
@@ -316,7 +296,6 @@ def compose_node_json(bootstrap: NodeConfig, stored: StoredRegistry) -> str:
     parts = [
         f'"agents":[{",".join(stored.entries["configured"])}]',
         f'"routes":[{",".join(stored.entries["route"])}]',
-        *(f"{json.dumps(name)}:{body}" for name, body in sorted(stored.documents.items())),
     ]
     return "{" + ",".join(part for part in (head, *parts) if part) + "}"
 

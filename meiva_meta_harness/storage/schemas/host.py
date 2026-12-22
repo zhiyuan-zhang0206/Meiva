@@ -49,6 +49,15 @@ CREATE TABLE mcp_agent_contacts (
     last_contact_at TEXT NOT NULL
 ) STRICT, WITHOUT ROWID
 """
+_FLEET_ALIASES_DDL: Final[str] = """
+CREATE TABLE fleet_aliases (
+    agent_uuid TEXT PRIMARY KEY,
+    alias INTEGER UNIQUE NOT NULL CHECK (alias > 0),
+    claim TEXT,
+    claimed_at REAL,
+    CHECK ((claim IS NULL) = (claimed_at IS NULL))
+) STRICT, WITHOUT ROWID
+"""
 _REGISTRY_INDEX: Final[str] = (
     "CREATE INDEX idx_host_agent_registry_kind ON host_agent_registry(kind, position)"
 )
@@ -210,6 +219,14 @@ def _agent_contacts(conn: Connection) -> None:
     )
 
 
+def _fleet_aliases(conn: Connection) -> None:
+    """Replace the per-host Agent numbering with the fleet aliases, starting empty."""
+    _ = conn.execute(_FLEET_ALIASES_DDL)
+    _ = conn.execute("DROP TABLE host_agent_numbers")
+    _ = conn.execute("DROP TABLE host_agent_number_head")
+    _ = conn.execute("DELETE FROM host_registry_documents WHERE name = 'agent_numbering'")
+
+
 _DDL: Final[str] = f"""
 CREATE TABLE subscription_balances (
     provider TEXT NOT NULL,
@@ -285,16 +302,7 @@ CREATE TABLE schedule_runs (
     PRIMARY KEY (schedule_id, nominal_fire_at)
 ) STRICT, WITHOUT ROWID;
 
-CREATE TABLE host_agent_number_head (
-    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    namespace TEXT NOT NULL,
-    next_ordinal INTEGER NOT NULL CHECK (next_ordinal >= 0)
-) STRICT;
-
-CREATE TABLE host_agent_numbers (
-    agent TEXT UNIQUE NOT NULL,
-    alias INTEGER UNIQUE NOT NULL CHECK (alias > 0)
-) STRICT;
+{_FLEET_ALIASES_DDL.strip()};
 
 CREATE TABLE mcp_event_subscriptions (
     id TEXT PRIMARY KEY,
@@ -353,7 +361,7 @@ def _one_binding_scope(conn: Connection) -> None:
     _ = conn.execute("DROP TABLE bridge_bindings_8")
 
 
-HOST_DB_VERSION: Final = 9
+HOST_DB_VERSION: Final = 10
 
 HOST_DB: Final[SqliteSchema] = SqliteSchema(
     version=HOST_DB_VERSION,
@@ -363,6 +371,7 @@ HOST_DB: Final[SqliteSchema] = SqliteSchema(
         (5, 6, _agent_contacts),
         (6, 7, _one_inbox),
         (7, 8, _drop_registry_projections),
-        (8, HOST_DB_VERSION, _one_binding_scope),
+        (8, 9, _one_binding_scope),
+        (9, HOST_DB_VERSION, _fleet_aliases),
     ),
 )
