@@ -315,7 +315,7 @@ def _new_file_mode(directory: Path) -> int:
 # meiva:note
 # Replace `target` with `content` so a reader sees the old file or the new one, never half. The
 # commit and its cleanup are `base.host.atomic_io`'s contract: the content goes to a temporary
-# file in the same directory, which then replaces the target. A symlink target is written
+# file in the same directory, is synced, and then replaces the target. A symlink target is written
 # through, as an in-place write would. An existing target keeps its permission bits and must be
 # writable; a new file gets the mode the umask gives any new file.
 def _replace_atomically(target: Path, content: str) -> None:
@@ -327,7 +327,7 @@ def _replace_atomically(target: Path, content: str) -> None:
         mode = stat.S_IMODE(target.stat().st_mode)
     else:
         mode = _new_file_mode(target.parent)
-    write_text_atomic(target, content, encoding="utf-8", mode=mode, sync_file=False)
+    write_text_atomic(target, content, encoding="utf-8", mode=mode)
 
 
 def write(path: str | Path, content: str) -> None:
@@ -421,7 +421,7 @@ def edit(path: str | Path, old: str, new: str, *, replace_all: bool = False) -> 
             f"old appears {count} times in {path!r}; pass replace_all=True to replace all"
         )
     new_content = content.replace(old, new) if replace_all else content.replace(old, new, 1)
-    p.write_text(new_content, encoding="utf-8")
+    _replace_atomically(p, new_content)
 
 
 def glob(pattern: str = "*") -> list[Path]:

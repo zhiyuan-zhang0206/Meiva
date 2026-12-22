@@ -11,8 +11,11 @@
 # there; these tests cover what `meiva.files` adds: symlink write-through, permission bits and
 # refusals.
 
+import errno
 import os
-from concurrent.futures import ThreadPoolExecutor
+import resource
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from multiprocessing import get_context
 from pathlib import Path
 
 import pytest
@@ -561,6 +564,52 @@ def test_edit_single_replace(tmp_path: Path) -> None:
     meiva.files.write(str(p), "x = 1\ny = 2\nz = 3\n")
     meiva.files.edit(str(p), "y = 2", "y = 200")
     assert meiva.files.read(str(p)) == "x = 1\ny = 200\nz = 3\n"
+
+
+def test_edit_keeps_the_permission_bits_of_the_file(tmp_path: Path) -> None:
+    target = tmp_path / "script.sh"
+    target.write_text("#!/bin/sh\n")
+    target.chmod(0o750)
+    meiva.files.edit(str(target), "sh", "bash")
+    assert target.stat().st_mode & 0o777 == 0o750
+
+
+def test_edit_through_a_symlink_updates_the_file_it_points_at(tmp_path: Path) -> None:
+    real = tmp_path / "real.txt"
+    real.write_text("old")
+    link = tmp_path / "link.txt"
+    link.symlink_to(real)
+    meiva.files.edit(str(link), "old", "new")
+    assert link.is_symlink() and real.read_text() == "new"
+    assert _leftovers(tmp_path) == ["link.txt", "real.txt"]
+
+
+def test_edit_writes_utf8_and_keeps_newlines(tmp_path: Path) -> None:
+    target = tmp_path / "u.txt"
+    target.write_bytes("héllo\n\nold ✓\n".encode())
+    meiva.files.edit(str(target), "old", "néw")
+    assert target.read_bytes() == "héllo\n\nnéw ✓\n".encode()
+
+
+# meiva:note
+# Run in a child process that may not grow any file past 1024 bytes. The kernel then fails the
+# write part way through with `EFBIG`, as a full disk would; the limit is the child's own, so
+# nothing else in the test process is affected.
+def _edit_past_a_file_size_limit(target: str) -> None:
+    resource.setrlimit(resource.RLIMIT_FSIZE, (1024, 1024))
+    meiva.files.edit(target, "old", "x" * 4096)
+
+
+def test_an_edit_that_fails_part_way_leaves_the_file_as_it_was(tmp_path: Path) -> None:
+    target = tmp_path / "f.txt"
+    target.write_text("old")
+
+    with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as pool:
+        failure = pool.submit(_edit_past_a_file_size_limit, str(target)).exception()
+
+    assert isinstance(failure, OSError) and failure.errno == errno.EFBIG, failure
+    assert target.read_text() == "old"
+    assert _leftovers(tmp_path) == ["f.txt"]
 
 
 def test_edit_multiline_replace(tmp_path: Path) -> None:
