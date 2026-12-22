@@ -204,6 +204,7 @@ check-typed-exception = true
 # These subprocess probes report the result on stdout.
 "meiva_meta_harness/entrypoints/tests/mcp_server/oauth_connect_child.py" = ["T201"]
 "tests/components/meiva/builtins/memory/tests/child_face_boundary.py" = ["T201"]
+"tests/components/meiva/builtins/memory/tests/child_memory_calls.py" = ["T201"]
 "meiva_builtins/features/memory/tests/child_pool_ops.py" = ["T201"]
 "tests/components/meiva/builtins/memory/tests/scaffolding/child_budget_snapshot.py" = ["T201"]
 "tests/components/meiva/builtins/memory/tests/scaffolding/child_note_cap.py" = ["T201"]

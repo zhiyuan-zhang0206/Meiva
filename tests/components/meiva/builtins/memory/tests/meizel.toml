@@ -1,2 +1,2 @@
 [uses]
-"test_memory.py" = ["child_face_boundary.py"]
+"test_memory.py" = ["child_face_boundary.py", "child_memory_calls.py"]

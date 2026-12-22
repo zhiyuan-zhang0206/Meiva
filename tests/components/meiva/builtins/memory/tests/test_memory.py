@@ -5,19 +5,24 @@
 # wire and the SHARED_PATH prefix conversion.
 
 import json
+import os
+import subprocess
+import sys
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
+from uuid import UUID
 
 import pytest
+from pydantic import TypeAdapter
 
 import meiva
 from base.api_contracts.host.host_capability_wire import MemoryHit, MemorySearchRead, SearchMemory
 from base.paths import meiva_home
 from meiva.sdk_surface import install, process_context
 from meiva.sdk_surface.installation import NO_SURFACE
-from meiva.support.host_sdk import HostSDKRequest
+from meiva.support.host_sdk import CallerIdentity, HostSDKRefusal, HostSDKRequest, IdentifyCaller
 from meiva.support.sdk.tests.sampling_owners import fixed_sampling_owner
 from meiva.support.tests.host_sdk.host_sdk_stub import host_sdk_stub
 
@@ -251,9 +256,6 @@ def test_search_default_k_desc(search_wire: _SearchWire) -> None:
 # Runs child_face_boundary.py in a clean subprocess via trusted sys.executable to verify that
 # importing the memory SDK module pulls in no decision stack, agent runtime, or new httpx.
 def test_the_subprocess_face_imports_no_decision_stack_agent_runtime_or_new_http_client() -> None:
-    import subprocess
-    import sys
-
     from . import child_face_boundary
 
     child = subprocess.run(  # noqa: S603
@@ -266,3 +268,78 @@ def test_the_subprocess_face_imports_no_decision_stack_agent_runtime_or_new_http
     assert boundary["imported"][1:] == ["meiva.memory"]
     assert boundary["absolute"] == []
     assert boundary["added_httpx"] == []
+
+
+# ── a bare host-launched process (an external harness's CodeAct subprocess) ──
+
+_CHILD_CALLS = Path(__file__).with_name("child_memory_calls.py")
+_OUTCOMES = TypeAdapter(dict[str, dict[str, str]])
+_AGENT = UUID("01900000-0000-7000-8000-000000000017")
+
+
+def _bare_child(environ: dict[str, str]) -> dict[str, dict[str, str]]:
+    done = subprocess.run(  # noqa: S603 — the test's own interpreter and script
+        [sys.executable, str(_CHILD_CALLS)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+        env={"PATH": os.defpath, **environ},
+    )
+    return _OUTCOMES.validate_json(done.stdout)
+
+
+# meiva:note
+# The child binds no context; its environment carries only what a host gives a launched harness:
+# the SDK socket and `MEIVA_HOME`. The paths come from those two, and search reaches the host.
+def test_a_bare_host_launched_process_reads_both_paths_and_searches(tmp_path: Path) -> None:
+    home, workspace = tmp_path / "home", tmp_path / "workspace"
+
+    def answer(request: HostSDKRequest) -> CallerIdentity | MemorySearchRead | HostSDKRefusal:
+        if isinstance(request, IdentifyCaller):
+            return CallerIdentity(agent=_AGENT, workspace=workspace)
+        if isinstance(request, SearchMemory):
+            return MemorySearchRead(
+                hits=(
+                    MemoryHit(path="notes/foo.md", description="", tags=(), score=0.9, chunk="x"),
+                )
+            )
+        return HostSDKRefusal(reason="invalid_request")
+
+    with host_sdk_stub(answer) as stub:
+        outcomes = _bare_child({**stub.environ, "MEIVA_HOME": str(home)})
+    pool = home / "vault" / "memory"
+    assert outcomes == {
+        "shared": {"value": str(pool)},
+        "personal": {"value": str(workspace / "memory")},
+        "search": {"value": str([str(pool / "notes" / "foo.md")])},
+    }
+    assert [r.query for r in stub.requests if isinstance(r, SearchMemory)] == ["merge"]
+
+
+# meiva:note
+# Outside a host the same reads refuse: a `MEIVA_HOME` alone (a developer shell) names no host
+# pool, and with no socket there is no identity and no search.
+def test_a_bare_process_outside_a_host_is_refused(tmp_path: Path) -> None:
+    outcomes = _bare_child({"MEIVA_HOME": str(tmp_path)})
+    assert outcomes["shared"] == {
+        "error": "AttributeError",
+        "message": "meiva.memory.SHARED_PATH needs a bound context or a host-launched process",
+    }
+    assert outcomes["personal"] == {
+        "error": "AttributeError",
+        "message": "meiva.memory.PERSONAL_PATH needs an established agent identity",
+    }
+    assert outcomes["search"] == {
+        "error": "RuntimeError",
+        "message": "meiva.memory.search requires an active node host SDK socket",
+    }
+
+
+def test_a_host_launched_process_without_a_home_has_no_shared_pool() -> None:
+    with host_sdk_stub(lambda _request: HostSDKRefusal(reason="invalid_request")) as stub:
+        outcomes = _bare_child(stub.environ)
+    assert outcomes["shared"] == {
+        "error": "AttributeError",
+        "message": "meiva.memory.SHARED_PATH needs a bound context or a host-launched process",
+    }

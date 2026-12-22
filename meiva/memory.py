@@ -13,7 +13,8 @@ from typing import NamedTuple
 
 import base.paths
 from base.api_contracts.host.host_capability_wire import SearchMemory
-from meiva.sdk_surface import process_context
+from base.host.env.agent_env import MEIVA_HOME_ENV
+from meiva.sdk_surface import attachment_transport, process_context
 from meiva.sdk_surface.pure.render.const import const
 from meiva.sdk_surface.validation import coerce_str, coerce_typed
 from meiva.support.host_sdk import host_sdk_client
@@ -46,29 +47,49 @@ def __getattr__(name: str) -> Path:
     An assignment (`memory.SHARED_PATH = ...`, the isolated-evaluation boot in
     `meiva_harness/agent/process_boot.py`) creates a real attribute that shadows this hook.
     """
-    if name not in ("SHARED_PATH", "PERSONAL_PATH"):
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    ctx = (
-        process_context.current_context()
-        if name == "SHARED_PATH"
-        else process_context.ambient_context()
-    )
-    if ctx is None:
-        raise AttributeError("meiva.memory.PERSONAL_PATH needs an established agent identity")
-    host = host_sdk_client(ctx.environ or {})
     if name == "SHARED_PATH":
+        return _documented_pool(_shared_root())
+    if name == "PERSONAL_PATH":
+        return const(_personal_root(), doc=_PERSONAL_PATH_DOC)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+# meiva:note
+# The shared pool: the bound context's (its hosted pool, else its home's), else the pool of the home
+# the launching host named in `MEIVA_HOME` — the case of a bare process a host started, such as an
+# external harness's CodeAct subprocess, which binds no context. A process that is neither bound
+# nor host-launched has no pool; the refusal is an `AttributeError`, as the module hook's must be.
+def _shared_root() -> Path:
+    ctx = process_context.ambient_context()
+    if ctx is not None:
         if ctx.hosted_context is not None:
-            return _documented_pool(ctx.hosted_context.shared_memory)
-        return _documented_pool(base.paths.memory_dir(home=ctx.require_meiva_home()))
+            return ctx.hosted_context.shared_memory
+        return base.paths.memory_dir(home=ctx.require_meiva_home())
+    environ = attachment_transport.host_process_environ()
+    home = Path(environ.get(MEIVA_HOME_ENV, ""))
+    if host_sdk_client(environ) is None or not home.is_absolute():
+        raise AttributeError(
+            "meiva.memory.SHARED_PATH needs a bound context or a host-launched process"
+        )
+    return base.paths.memory_dir(home=home)
+
+
+# meiva:note
+# The personal folder: the workspace of the agent the host SDK socket identifies when this process
+# holds one (bound or bare, as `meiva.self.AGENT_ID` reads it), else that of the bound context's
+# agent.
+def _personal_root() -> Path:
+    host = host_sdk_client(attachment_transport.host_process_environ())
     if host is not None:
-        return const(host.identity().workspace / "memory", doc=_PERSONAL_PATH_DOC)
+        return host.identity().workspace / "memory"
 
     from meiva.sdk_surface.agent_identity import agent_id
 
-    owner = agent_id(ctx)
-    if owner is None:
+    ctx = process_context.ambient_context()
+    owner = None if ctx is None else agent_id(ctx)
+    if ctx is None or owner is None:
         raise AttributeError("meiva.memory.PERSONAL_PATH needs an established agent identity")
-    return const(ctx.agent_workspace(owner) / "memory", doc=_PERSONAL_PATH_DOC)
+    return ctx.agent_workspace(owner) / "memory"
 
 
 def pool_root() -> Path:
@@ -111,9 +132,7 @@ def search_unwrapped(query: str, k: int = 5, *, timeout: float | None = None) ->
         purpose="search",
         deadline_seconds=None if timeout is None else float(timeout),
     )
-    host = host_sdk_client(process_context.current_context().require_environ())
-    if host is None:
-        raise RuntimeError("meiva.memory.search requires an active node host SDK socket")
+    host = attachment_transport.require_node_host_client("meiva.memory.search")
     return [
         MemoryMatch(pool_root() / hit.path, hit.description, list(hit.tags), hit.score, hit.chunk)
         for hit in host.search_memory(request)
