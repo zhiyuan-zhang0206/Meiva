@@ -2,7 +2,7 @@ name: CI failed-job rerun
 
 on:
   workflow_run:
-    workflows: ["CI", "Release gate"]
+    workflows: ["CI"]
     types: [completed]
 
 permissions: {}
@@ -19,9 +19,7 @@ jobs:
     if: >-
       contains(fromJSON('["failure","startup_failure","cancelled"]'), github.event.workflow_run.conclusion)
       && github.event.workflow_run.run_attempt == 1
-      && (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.name == 'CI'
-          || github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'
-             && github.event.workflow_run.conclusion != 'cancelled')
+      && github.event.workflow_run.event == 'pull_request'
     env:
       GH_TOKEN: ${{ github.token }}
       RUN_ID: ${{ github.event.workflow_run.id }}
@@ -31,7 +29,6 @@ jobs:
       RUN_EVENT: ${{ github.event.workflow_run.event }}
       HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
       HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
-      HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
       PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
     steps:
       - name: Rerun failed CI jobs once
@@ -44,10 +41,10 @@ jobs:
             failure|startup_failure|cancelled) ;;
             *) echo "CI conclusion $conclusion does not need a rerun"; exit 0 ;;
           esac
-          case "$RUN_EVENT" in
-            pull_request|push) ;;
-            *) echo "CI event $RUN_EVENT is not eligible for automatic reruns"; exit 0 ;;
-          esac
+          if [ "$RUN_EVENT" != pull_request ]; then
+            echo "CI event $RUN_EVENT is not eligible for automatic reruns"
+            exit 0
+          fi
           # GitHub's workflow-run REST schema increments run_attempt on reruns:
           # https://docs.github.com/rest/actions/workflow-runs#get-a-workflow-run
           # Acting only on attempt 1 prevents a failed rerun from looping.
@@ -55,28 +52,17 @@ jobs:
             echo "CI run attempt $RUN_ATTEMPT has already been rerun"
             exit 0
           fi
-          # A push run is the verification of a merge to `main` (`Release gate`). There is no pull
-          # request to re-read: the equivalent of "still the current head" is that the run is on
-          # `main` of this repository, and a superseded queued run (concurrency replaced it) is
-          # `cancelled`, which the job prefilter already excludes for pushes.
-          if [ "$RUN_EVENT" = push ]; then
-            if [ "$HEAD_BRANCH" != main ] || [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ] || [ "$conclusion" = cancelled ]; then
-              echo "Push run is not a completed verification of main in this repository; refusing retry"
-              exit 0
-            fi
-          else
-            if ! [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
-              echo "Cannot confirm a PR for this run; refusing automatic retry"
-              exit 0
-            fi
-            observed="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" \
-              --jq '[.state, .head.sha, .base.repo.full_name, .head.repo.full_name] | @tsv')"
-            IFS=$'\t' read -r state current_sha base_repo head_repo <<< "$observed"
-            if [ "$state" != open ] || [ "$current_sha" != "$HEAD_SHA" ] || \
-               [ "$base_repo" != "$GITHUB_REPOSITORY" ] || [ "$head_repo" != "$HEAD_REPO" ]; then
-              echo "PR is closed, superseded, or repository identity differs; refusing retry"
-              exit 0
-            fi
+          if ! [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Cannot confirm a PR for this run; refusing automatic retry"
+            exit 0
+          fi
+          observed="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" \
+            --jq '[.state, .head.sha, .base.repo.full_name, .head.repo.full_name] | @tsv')"
+          IFS=$'\t' read -r state current_sha base_repo head_repo <<< "$observed"
+          if [ "$state" != open ] || [ "$current_sha" != "$HEAD_SHA" ] || \
+             [ "$base_repo" != "$GITHUB_REPOSITORY" ] || [ "$head_repo" != "$HEAD_REPO" ]; then
+            echo "PR is closed, superseded, or repository identity differs; refusing retry"
+            exit 0
           fi
           # Other workflows and events can share HEAD_SHA; compare within the same workflow and event.
           newest_run_id="$(
@@ -94,7 +80,7 @@ jobs:
           # jobs and skipped downstream jobs cannot identify the root cause.
           failures="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/1/jobs?per_page=100" \
             --jq '.jobs[] | select(.conclusion | IN("failure", "cancelled", "startup_failure", "timed_out")) |
-              select(.name | IN("PR CI result", "backend (pytest + pyright)", "e2e gate", "certify") | not) |
+              select(.name | IN("PR CI result", "backend (pytest + pyright)", "e2e gate") | not) |
               [.id, ([.steps[]? | select(.conclusion == "failure") | .name] | first // "")] | @tsv')"
           if [[ -z "$failures" ]]; then
             echo "No failed leaf job with retry evidence."
@@ -132,7 +118,7 @@ jobs:
       contains(fromJSON('["success","failure","timed_out","action_required","startup_failure"]'),
                github.event.workflow_run.conclusion) &&
       needs.rerun-failed-jobs.outputs.reran != 'true' &&
-      contains(fromJSON('["push","schedule"]'), github.event.workflow_run.event)
+      github.event.workflow_run.event == 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -158,18 +144,6 @@ jobs:
         run: |
           set -euo pipefail
           case "$SOURCE_EVENT:${SOURCE_PATH%%@*}" in
-            push:.github/workflows/ci.yml)
-              marker='ci-failure: ci-main'
-              title='Main CI failed'
-              ;;
-            push:.github/workflows/release-gate.yml)
-              marker='ci-failure: release-gate-push'
-              title='Release gate push verification failed'
-              ;;
-            schedule:.github/workflows/release-gate.yml)
-              marker='ci-failure: release-gate-schedule'
-              title='Scheduled release certification failed'
-              ;;
             schedule:.github/workflows/ci.yml)
               marker='ci-failure: ci-nightly'
               title='Nightly CI failed'

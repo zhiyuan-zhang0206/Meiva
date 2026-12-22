@@ -251,7 +251,7 @@ def test_failed_issue_write_remains_visible_to_the_runner(github: Path) -> None:
         ("2", "success", "skipped", "result=success\ndetail="),
     ],
 )
-def test_push_result_before_and_after_retry(
+def test_nightly_result_before_and_after_retry(
     github: Path,
     attempt: str,
     conclusion: str,
@@ -280,8 +280,8 @@ def test_push_result_before_and_after_retry(
         ["-c", script],
         SOURCE_RUN="1001",
         SOURCE_ATTEMPT=attempt,
-        SOURCE_EVENT="push",
-        SOURCE_PATH=".github/workflows/release-gate.yml",
+        SOURCE_EVENT="schedule",
+        SOURCE_PATH=".github/workflows/ci.yml",
         SOURCE_WORKFLOW="291274",
         CONCLUSION=conclusion,
         RERAN=retry,
@@ -289,7 +289,7 @@ def test_push_result_before_and_after_retry(
     assert observed.returncode == 0, observed.stderr
     output = (github / "output").read_text()
     if expected:
-        assert "marker=ci-failure: release-gate-push" in output
+        assert "marker=ci-failure: ci-nightly" in output
         assert expected in output
     else:
         assert output == ""
@@ -314,9 +314,6 @@ def display_job_names(job: dict[str, object]) -> list[str]:
     ("name", "key"),
     [
         ("audit-branch-protection", "report-result"),
-        ("clock-shift", "report-result"),
-        ("random-order", "report-result"),
-        ("refresh-test-durations", "report-verdict"),
         ("scheduled-audits", "report-secret-scan-history"),
         ("scheduled-audits", "report-dependency-audit"),
         ("scheduled-audits", "report-dependency-findings"),

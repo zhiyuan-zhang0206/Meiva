@@ -1,20 +1,16 @@
 # PRs run diff checks and one-hop tests. The explicit high-risk paths retain the
 # broader selector and structural gates, and run the full backend suite when the
-# selector cannot bound the change. Other full runs are scheduled or manual;
-# pushes to main run the full suite outside the PR admission gate.
+# selector cannot bound the change. Other full runs are nightly or manual.
 
 name: CI
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-  push:
-    branches: [main]
   workflow_dispatch:
   schedule:
-    # 02:00 +08 (18:00 UTC) — the nightly full run of `main`. Offset from the 04:00 consolidation
-    # and the 07:00 health check, and from the two other timed workflows (`release-gate` at :17
-    # every six hours, the duration refresh at 19:30 UTC), so the runner pool is not shared.
+    # 02:00 +08 (18:00 UTC): the nightly full run of `main`, offset from the 04:00 consolidation
+    # and the 07:00 health check.
     - cron: '0 18 * * *'
 
 permissions:
@@ -47,7 +43,6 @@ jobs:
       broad: ${{ steps.decide.outputs.broad }}
       frontend: ${{ steps.decide.outputs.frontend }}
       backend: ${{ steps.decide.outputs.backend }}
-      durations_key: ${{ steps.durations.outputs.key }}
       node_gateway: ${{ steps.node_gateway.outputs.run }}
       selector: ${{ steps.selector.outcome }}
       mode: ${{ steps.selector.outputs.mode }}
@@ -376,17 +371,6 @@ jobs:
             echo "merge-base equals HEAD; scanning bounded recent window (-n 50)"
             run_gitleaks --config .gitleaks.toml --log-opts="-n 50"
           fi
-      - name: Resolve the test durations
-        if: github.event_name != 'pull_request' || steps.decide.outputs.broad == 'true'
-        id: durations
-        uses: ./.github/actions/resolve-test-durations
-
-      - name: Restore the test durations
-        if: github.event_name != 'pull_request' || steps.decide.outputs.broad == 'true'
-        uses: ./.github/actions/restore-test-durations
-        with:
-          key: ${{ steps.durations.outputs.key }}
-
       - name: Scan for raw CJK
         if: github.event_name != 'pull_request'
         run: uv run --no-sync python scripts/content_lint/lint_no_cjk.py
@@ -463,7 +447,6 @@ jobs:
           # One visible line per run: a subset job that times out cannot be diagnosed
           # without knowing what was selected and how large it was, and these values only
           # travelled in step outputs.
-          # meiva:link scripts/ci/docs/duration-refresh.md
           digest = hashlib.sha256(" ".join(selection["tests"]).encode()).hexdigest()[:12]
           print(
               f"test-selection: decision={selection['decision']} reason={selection['reason']} "
@@ -885,12 +868,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Restore the test durations
-        if: ${{ !(needs.classify.outputs.mode == 'enforce' && needs.classify.outputs.decision == 'SELECTED') }}
-        uses: ./.github/actions/restore-test-durations
-        with:
-          key: ${{ needs.classify.outputs.durations_key }}
-
       - name: Cache uv wheels
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1088,40 +1065,11 @@ jobs:
 
       - name: Fetch comparison ancestry for the structure guard
         if: github.event_name != 'pull_request'
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PUSHED_FROM: ${{ github.event.before }}
         run: |
           git fetch --unshallow origin "$(git rev-parse HEAD)" \
             refs/heads/main:refs/remotes/origin/main
-          base=""
-          # A push to main compares with the commit it moved main from: the merge base of a
-          # pushed main with origin/main is HEAD itself, which would let one change add a
-          # reader and rewrite its ratchet baseline together.
-          if [ "${EVENT_NAME:-}" = "push" ]; then
-            if [ -n "${PUSHED_FROM:-}" ] && ! [[ "$PUSHED_FROM" =~ ^0+$ ]]; then
-              base="$(git rev-parse --verify --quiet "$PUSHED_FROM^{commit}" || true)"
-            fi
-            if [ -z "$base" ]; then
-              base="$(git rev-parse --verify --quiet 'HEAD^1^{commit}' || true)"
-            fi
-          fi
-          if [ -z "$base" ]; then
-            base="$(git merge-base -- HEAD refs/remotes/origin/main)"
-          fi
+          base="$(git merge-base -- HEAD refs/remotes/origin/main)"
           echo "LINT_STRUCTURE_BASELINE_BASE=$base" >> "$GITHUB_ENV"
-
-      - name: The shifted-clock baseline only shrinks
-        run: |
-          base="${LINT_STRUCTURE_BASELINE_BASE:?the structure guard names no base revision}"
-          git rev-parse --verify --quiet "$base^{commit}" > /dev/null
-          if [ -z "$(git ls-tree "$base" -- tests/clock_shift_baseline.txt)" ]; then
-            echo "Revision $base has no shifted-clock baseline: this change introduces it."
-            exit 0
-          fi
-          base_file="$RUNNER_TEMP/clock-shift-baseline-base.txt"
-          git show "$base:tests/clock_shift_baseline.txt" > "$base_file"
-          env -u VIRTUAL_ENV uv run python -m tests.fixtures.clock_shift ratchet "$base_file" tests/clock_shift_baseline.txt
 
       - name: Install Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -1377,11 +1325,6 @@ jobs:
           esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Restore the test durations
-        uses: ./.github/actions/restore-test-durations
-        with:
-          key: ${{ needs.classify.outputs.durations_key }}
-
       - name: Cache uv wheels
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1527,11 +1470,6 @@ jobs:
             *) echo "::error::container PID 1 is '$comm', not an init that reaps orphans - container.options lost --init; the process and data-plane suites will time out"; exit 1 ;;
           esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Restore the test durations
-        uses: ./.github/actions/restore-test-durations
-        with:
-          key: ${{ needs.classify.outputs.durations_key }}
 
       - name: Cache uv wheels
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -2114,12 +2052,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         continue-on-error: true
 
-      - name: Restore the test durations
-        continue-on-error: true
-        uses: ./.github/actions/restore-test-durations
-        with:
-          key: ${{ needs.classify.outputs.durations_key }}
-
       - name: Cache uv wheels
         continue-on-error: true
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -2468,7 +2400,7 @@ jobs:
       - uses: ./.github/actions/uv-sync
       - name: Exercise the Node gateway with its host process fixtures
         id: pytest-node
-        run: .venv/bin/python -m pytest -q -n 4 --dist=loadfile tests/integration/browser_http/test_node*.py meiva_meta_harness/browser_http/tests/test_node*.py -p no:tests.fixtures.clock_shift --junit-xml=tmp/junit-node-gateway.xml
+        run: .venv/bin/python -m pytest -q -n 4 --dist=loadfile tests/integration/browser_http/test_node*.py meiva_meta_harness/browser_http/tests/test_node*.py --junit-xml=tmp/junit-node-gateway.xml
       - name: Verify Node gateway test execution
         if: ${{ !cancelled() }}
         uses: ./.github/actions/require-test-gate

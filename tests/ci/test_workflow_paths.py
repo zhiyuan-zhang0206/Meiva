@@ -18,14 +18,6 @@ import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
 EXEMPTIONS = {
-    ("ci.yml", "push"): "Run full verification of every merged main revision after admission.",
-    (
-        "release-gate.yml",
-        "push",
-    ): "The verification of `main` itself: it must run on every merge, because the red it catches "
-    "comes from the combination of two changes (or from a clock boundary) and no paths filter can "
-    "name that. It is read-only: it publishes nothing, and a release of the same tree reuses its "
-    "verdict.",
     (
         "ci.yml",
         "pull_request",

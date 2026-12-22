@@ -221,7 +221,7 @@ def stage_client_release(
     )
     _ = (args.workspace / "notes.md").write_text(
         f"macOS Universal {app_version} and Android {android_version}.\n\n"
-        f"Release train commit: `{args.commit}`\n",
+        f"Commit: `{args.commit}`\n",
         encoding="utf-8",
     )
     with args.github_output.open("a", encoding="utf-8") as output:

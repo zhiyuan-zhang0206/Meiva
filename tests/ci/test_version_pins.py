@@ -97,7 +97,7 @@ def test_release_workflows_take_the_release_version_from_the_crate() -> None:
         assert "cargo_version" in text
 
 
-def test_android_version_code_rule_keeps_its_run_number_base() -> None:
+def test_android_version_code_rule_keeps_its_build_number_base() -> None:
     text = _text("scripts/codegen/build_android_release.py")
     assert "BUILD_NUMBER_BASE = 1_000_000" in text
-    assert "return _checked_version_code(BUILD_NUMBER_BASE + run_number)" in text
+    assert "return _checked_version_code(BUILD_NUMBER_BASE + build_number)" in text

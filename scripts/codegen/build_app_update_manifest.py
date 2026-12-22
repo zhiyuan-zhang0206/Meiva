@@ -39,11 +39,11 @@ def semver_tuple(version: str) -> tuple[int, int, int]:
     )
 
 
-def build_version_name(cargo_version: str, run_number: int) -> str:
-    if run_number < 1:
-        raise ValueError(f"run number must be positive, got {run_number}")
+def build_version_name(cargo_version: str, build_number: int) -> str:
+    if build_number < 1:
+        raise ValueError(f"build number must be positive, got {build_number}")
     major, minor, patch = semver_tuple(cargo_version)
-    return f"{major}.{minor}.{patch + run_number}"
+    return f"{major}.{minor}.{patch + build_number}"
 
 
 def _decoded(decode: Callable[[str], object], text: str) -> object:
@@ -164,7 +164,7 @@ def _platform_entry(repo: str, tag: str, archive: Path, signature: str) -> dict[
 
 class AppUpdateManifest(TypedDict):
     # meiva:note
-    # Tauri's updater reads `version` and `platforms` from the manifest; `commit` records the Git SHA packaged into the release so the release train knows whether `ui/app` has changed since the last published desktop build.
+    # Tauri's updater reads `version` and `platforms` from the manifest; `commit` records the Git SHA packaged into the release so the client release workflow knows whether `ui/app` has changed since the last published desktop build.
 
     version: str
     platforms: dict[str, dict[str, str]]
@@ -177,7 +177,7 @@ class AppUpdateManifest(TypedDict):
 class _Arguments(argparse.Namespace):
     command: str | None
     cargo_version: str
-    run_number: int
+    build_number: int
     current: Path
     tag: str
     version: str | None
@@ -251,10 +251,10 @@ def main(argv: list[str]) -> int:
         commands = parser.add_subparsers(dest="command", required=True)
 
         version_parser = commands.add_parser(
-            "version-name", help="print the monotonic SemVer for a workflow run"
+            "version-name", help="print the monotonic SemVer for a build"
         )
         version_parser.add_argument("--cargo-version", required=True)
-        version_parser.add_argument("--run-number", type=int, required=True)
+        version_parser.add_argument("--build-number", type=int, required=True)
 
         guard_parser = commands.add_parser(
             "assert-advances", help="fail unless the version is newer than Latest's macOS manifest"
@@ -267,7 +267,7 @@ def main(argv: list[str]) -> int:
 
         args = parser.parse_args(argv, namespace=_Arguments())
         if args.command == "version-name":
-            print(build_version_name(args.cargo_version, args.run_number))
+            print(build_version_name(args.cargo_version, args.build_number))
             return 0
         if args.command == "assert-advances":
             if args.version is None:

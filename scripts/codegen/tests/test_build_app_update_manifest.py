@@ -106,10 +106,10 @@ def test_rejects_ambiguous_archives(tmp_path: Path) -> None:
         )
 
 
-def test_version_name_increments_patch_by_run_number() -> None:
+def test_version_name_increments_patch_by_build_number() -> None:
     assert manifest_builder.build_version_name("1.0.0", 1) == "1.0.1"
     assert manifest_builder.build_version_name("1.0.0", 42) == "1.0.42"
-    with pytest.raises(ValueError, match="run number must be positive"):
+    with pytest.raises(ValueError, match="build number must be positive"):
         manifest_builder.build_version_name("1.0.0", 0)
 
 

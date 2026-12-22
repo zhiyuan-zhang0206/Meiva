@@ -112,7 +112,7 @@ def test_android_release_workflow_is_separate_and_fails_closed() -> None:
     assert "Release tags require Android signing" in text
 
 
-def test_android_build_injects_the_run_number_as_version_code() -> None:
+def test_android_build_injects_the_commit_count_as_version_code() -> None:
     text = _android_workflow()
     assert "build_android_release.py version-code" in text
     assert "build_number: ${{ steps.build.outputs.build_number }}" in text

@@ -1,13 +1,3 @@
-# meiva:note
-# The Trunk merge queue was retired on 2026-11-01 (an earlier PR,
-# `docs/decisions/engineering/tooling/2026-11-01-release-train-and-channels.md`):
-# pull requests merge directly once their own checks are green, and
-# `release-gate.yml` re-runs the full suite on `main` every six hours with
-# `scripts/host_ops/release/bisect_train.py` localizing a cross-PR break. Queue
-# submission, eviction, queue status and the merge-watch flow were deleted with it
-# rather than left as refusals: an error message is still a promise that the path
-# exists, and this one does not.
-
 from __future__ import annotations
 
 import argparse

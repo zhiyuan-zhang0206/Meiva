@@ -373,10 +373,6 @@ def test_subset_shards_plan_and_execute_like_the_full_shards_over_the_published_
     assert published["with"]["name"] == downloaded["with"]["name"] == "selected-tests"
     assert downloaded["with"]["path"] == "tmp/selected"
     assert published["with"]["path"].endswith("/selected-tests/")
-    assert (
-        _step(subset, "Restore the test durations")["with"]["key"]
-        == _step(full, "Restore the test durations")["with"]["key"]
-    )
 
 
 def test_classify_publishes_the_shard_matrix_and_the_list() -> None:

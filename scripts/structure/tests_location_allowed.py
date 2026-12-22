@@ -367,10 +367,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "reads the test-selection wiring of .github/workflows/ci.yml",
     ),
-    "tests/scripts/test_refresh_test_durations_contract.py": (
-        "contract",
-        "the shard counts and coverage arguments track both workflow matrices of .github/workflows/ci.yml",
-    ),
     "tests/scripts/test_test_selector_contract.py": (
         "contract",
         "every lint-family test file on disk is pinned in the selector, and no pin is stale",

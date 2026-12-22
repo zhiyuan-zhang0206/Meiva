@@ -21,10 +21,10 @@ _TAG = re.compile(r"client-v[0-9]+\.[0-9]+\.[0-9]+")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 
 
-def build_version_code(run_number: int) -> int:
-    if run_number < 1:
-        raise ValueError(f"run number must be positive, got {run_number}")
-    return _checked_version_code(BUILD_NUMBER_BASE + run_number)
+def build_version_code(build_number: int) -> int:
+    if build_number < 1:
+        raise ValueError(f"build number must be positive, got {build_number}")
+    return _checked_version_code(BUILD_NUMBER_BASE + build_number)
 
 
 def tauri_config(*, version_name: str, version_code: int) -> str:
@@ -60,7 +60,7 @@ class AndroidManifest(TypedDict):
 # it, which read only their own.
 class _Arguments(argparse.Namespace):
     command: str
-    run_number: int
+    build_number: int
     version_name: str
     version_code: int
     current: Path
@@ -162,7 +162,7 @@ def main(argv: list[str]) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
 
     code_parser = commands.add_parser("version-code", help="print the injected versionCode")
-    code_parser.add_argument("--run-number", type=int, required=True)
+    code_parser.add_argument("--build-number", type=int, required=True)
 
     config_parser = commands.add_parser("tauri-config", help="print the Tauri --config overlay")
     config_parser.add_argument("--version-name", required=True)
@@ -186,7 +186,7 @@ def main(argv: list[str]) -> int:
 
     args = parser.parse_args(argv, namespace=_Arguments())
     if args.command == "version-code":
-        print(build_version_code(args.run_number))
+        print(build_version_code(args.build_number))
         return 0
     if args.command == "tauri-config":
         print(tauri_config(version_name=args.version_name, version_code=args.version_code))

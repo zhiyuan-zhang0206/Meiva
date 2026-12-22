@@ -102,7 +102,6 @@ def run_retry(
         "RUN_EVENT": "pull_request",
         "WORKFLOW_NAME": "CI",
         "HEAD_SHA": SHA,
-        "HEAD_BRANCH": "feature",
         "HEAD_REPO": REPO,
         "PR_NUMBER": "42",
         "PR_RESPONSE": f"open\t{SHA}\t{REPO}\t{REPO}",
@@ -200,47 +199,11 @@ def test_verified_fork_head_is_not_confused_with_base_repository(tmp_path: Path)
         {"RUN_CONCLUSION": "skipped"},
         {"NEWEST_RUN": "101"},
         {"RUN_EVENT": "workflow_dispatch"},
+        {"RUN_EVENT": "push"},
     ],
 )
 def test_stale_or_unverified_event_never_posts(tmp_path: Path, overrides: dict[str, str]) -> None:
     result, calls = run_retry(tmp_path, **overrides)
-    assert result.returncode == 0, result.stderr
-    assert not any("POST" in call for call in calls)
-
-
-_PUSH = {
-    "RUN_EVENT": "push",
-    "WORKFLOW_NAME": f"Verify release tree {SHA}",
-    "HEAD_BRANCH": "main",
-    "PR_NUMBER": "",
-}
-
-
-def test_a_failed_verification_of_main_reruns_once_without_a_pull_request(tmp_path: Path) -> None:
-    result, calls = run_retry(tmp_path, **_PUSH)
-    assert result.returncode == 0, result.stderr
-    assert [call for call in calls if "POST" in call] == [
-        ["api", "--method", "POST", f"repos/{REPO}/actions/runs/100/rerun-failed-jobs"]
-    ]
-    assert not any("/pulls/" in arg for call in calls for arg in call)
-    assert calls[0][1] == f"repos/{REPO}/actions/runs?head_sha={SHA}&event=push&per_page=100"
-
-
-@pytest.mark.parametrize(
-    "overrides",
-    [
-        {"HEAD_BRANCH": "feature"},
-        {"HEAD_REPO": "other/repo"},
-        {"RUN_ATTEMPT": "2"},
-        {"RUN_CONCLUSION": "cancelled"},
-        {"RUN_CONCLUSION": "skipped"},
-        {"NEWEST_RUN": "101"},
-    ],
-)
-def test_a_push_run_that_is_not_a_first_failed_verification_of_main_never_posts(
-    tmp_path: Path, overrides: dict[str, str]
-) -> None:
-    result, calls = run_retry(tmp_path, **{**_PUSH, **overrides})
     assert result.returncode == 0, result.stderr
     assert not any("POST" in call for call in calls)
 
@@ -291,10 +254,10 @@ def test_pr_runs_share_one_group_across_shas_and_other_events_stay_per_sha() -> 
     assert second == f"ci-refs/heads/main-{OTHER_SHA}"
 
 
-def test_trigger_whitelist_names_the_ci_and_release_gate_workflows() -> None:
+def test_trigger_whitelist_names_the_ci_workflow() -> None:
     # YAML 1.1 parses the bare `on` key as boolean True, not the string "on".
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci-rerun.yml").read_text())
-    assert workflow[True]["workflow_run"]["workflows"] == ["CI", "Release gate"]
+    assert workflow[True]["workflow_run"]["workflows"] == ["CI"]
     env = workflow["jobs"]["rerun-failed-jobs"]["env"]
     assert env["WORKFLOW_NAME"] == "${{ github.event.workflow_run.name }}"
 
@@ -308,5 +271,5 @@ def test_dispatcher_prefilter_mirrors_the_first_guard_clauses() -> None:
     condition = " ".join(str(workflow["jobs"]["rerun-failed-jobs"]["if"]).split())
     assert '["failure","startup_failure","cancelled"]' in condition
     assert "github.event.workflow_run.run_attempt == 1" in condition
-    assert "github.event.workflow_run.head_branch == 'main'" in condition
+    assert "github.event.workflow_run.event == 'pull_request'" in condition
     assert "does not need a rerun" in retry_script()

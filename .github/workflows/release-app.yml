@@ -1,9 +1,9 @@
-# Build the Meiva App (`ui/app`) for macOS. The release train receives signed
+# Build the Meiva App (`ui/app`) for macOS. `release-client.yml` receives signed
 # updater artifacts, and manual dispatches build artifacts for inspection.
 # An app-v* push publishes a standalone milestone without moving GitHub Latest.
 #
-# Tag releases require Apple Developer ID signing and notarization. Release
-# train builds retain the existing ad-hoc signing path when Apple secrets are
+# Tag releases require Apple Developer ID signing and notarization.
+# `release-client.yml` builds retain the existing ad-hoc signing path when Apple secrets are
 # absent. A validation-only dispatch may omit all signing secrets.
 #
 # Secrets:
@@ -24,7 +24,7 @@ on:
         value: ${{ jobs.prepare.outputs.version }}
     inputs:
       target_sha:
-        description: 'Certified commit SHA to build'
+        description: 'Commit SHA to build'
         required: true
         type: string
       require_signing:
@@ -62,13 +62,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.target_sha || github.sha }}
+          # The build number is the commit's depth in history.
+          fetch-depth: 0
+          filter: blob:none
 
       - name: Resolve and validate version
         id: version
         env:
           REF_NAME: ${{ github.ref_name }}
           EVENT_NAME: ${{ github.event_name }}
-          RUN_NUMBER: ${{ github.run_number }}
         run: |
           target_sha="$(git rev-parse HEAD)"
           python3 - <<'PY'
@@ -97,8 +99,8 @@ jobs:
                       "version-name",
                       "--cargo-version",
                       cargo_version,
-                      "--run-number",
-                      os.environ["RUN_NUMBER"],
+                      "--build-number",
+                      subprocess.check_output(["git", "rev-list", "--count", "HEAD"], text=True).strip(),
                   ],
                   text=True,
               ).strip()

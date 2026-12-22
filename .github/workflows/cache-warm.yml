@@ -39,15 +39,10 @@ jobs:
     if: github.ref == 'refs/heads/main'
     outputs:
       warm_deps: ${{ steps.decide.outputs.warm_deps }}
-      durations_key: ${{ steps.durations.outputs.key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 50
-
-      - name: Resolve the test durations
-        id: durations
-        uses: ./.github/actions/resolve-test-durations
 
       - name: Check whether dependency cache inputs changed since last green run
         id: decide
@@ -216,11 +211,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Restore the test durations
-        uses: ./.github/actions/restore-test-durations
-        with:
-          key: ${{ needs.decide.outputs.durations_key }}
-
       - name: Cache uv wheels
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -320,11 +310,6 @@ jobs:
         group: ${{ fromJSON(needs.test-cache-plan.outputs.groups) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Restore the test durations
-        uses: ./.github/actions/restore-test-durations
-        with:
-          key: ${{ needs.decide.outputs.durations_key }}
 
       - name: Cache uv wheels
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

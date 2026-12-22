@@ -625,8 +625,7 @@ def _schedule_wakeup(record: Path, common: dict[str, object], session: str) -> N
         {
             "type": "user",
             "message": {"role": "user", "content": [returned]},
-            # No `scheduledFor`: this process's wall clock is not the host's under `--clock-at`,
-            # so the host dates the timer from the delay in the content.
+            # No `scheduledFor`: the host dates the timer from the delay in the content.
             "tool_use_result": {"clampedDelaySeconds": 60, "wasClamped": False},
             "session_id": session,
             "uuid": "wakeup-result-fixture",

@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import argparse
+import json
+import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from scripts.codegen.build_app_update_manifest import semver_tuple
 from scripts.host_ops.release.github_releases import (
     asset_rows,
@@ -17,6 +21,7 @@ from scripts.host_ops.release.github_releases import (
 APP_MANIFEST = "latest.json"
 ANDROID_MANIFEST = "android-latest.json"
 CLIENT_TAG_PREFIX = "client-v"
+APP_SOURCES = "ui/app"
 
 
 @dataclass(frozen=True)
@@ -70,6 +75,27 @@ def fetch_baseline(gh: Callable[..., str], directory: Path) -> ClientBaseline:
     return ClientBaseline(latest.tag if latest is not None else "", app, android)
 
 
+def _manifest_commit(manifest: Path) -> str | None:
+    body = object_of(json.loads, manifest.read_text(encoding="utf-8"))
+    commit = body.get("commit") if is_object_dict(body) else None
+    return commit if isinstance(commit, str) and len(commit) == 40 else None
+
+
+def needs_packaging(repository: Path, manifest: Path, commit: str) -> bool:
+    """Whether the app sources changed since the commit the published manifest names."""
+    published = _manifest_commit(manifest) if manifest.is_file() else None
+    if published is None:
+        return True
+    diff = subprocess.run(  # noqa: S603 -- git with fixed arguments and validated commits
+        ["git", "diff", "--quiet", published, commit, "--", APP_SOURCES],
+        cwd=repository,
+        check=False,
+    )
+    if diff.returncode not in (0, 1):
+        raise ValueError(f"cannot compare {published} with {commit} for {APP_SOURCES}")
+    return diff.returncode == 1
+
+
 def check_latest(version: str, latest: str) -> None:
     candidate = semver_tuple(version)
     if latest.startswith(CLIENT_TAG_PREFIX) and candidate <= semver_tuple(
@@ -82,13 +108,21 @@ def check_latest(version: str, latest: str) -> None:
 
 class _Arguments(argparse.Namespace):
     directory: Path
+    commit: str
+    github_output: Path
 
 
 def main(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(description="Fetch the current client update manifests.")
     _ = parser.add_argument("directory", type=Path)
+    _ = parser.add_argument("--commit", required=True)
+    _ = parser.add_argument("--github-output", required=True, type=Path)
     args = parser.parse_args(argv, namespace=_Arguments())
     _ = fetch_baseline(run_gh, args.directory)
+    with args.github_output.open("a", encoding="utf-8") as output:
+        for key, name in (("package_app", APP_MANIFEST), ("package_android", ANDROID_MANIFEST)):
+            needed = needs_packaging(Path(), args.directory / name, args.commit)
+            _ = output.write(f"{key}={str(needed).lower()}\n")
     return 0
 
 

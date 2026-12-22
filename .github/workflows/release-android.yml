@@ -1,14 +1,14 @@
 # Build and publish the Meiva App Android APK.
 #
-# Every build injects versionCode = 1_000_000 + github.run_number through the
-# Tauri `--config` overlay (scripts/codegen/build_android_release.py owns the
-# rule and the manifest). The run number is unique and increasing per workflow,
-# so the code strictly increases across builds even when versionName does not;
-# it also stays above 4002, the highest code Tauri's old semver derivation
-# produced (0.4.2). Tauri's `autoIncrementVersionCode` stays off: it reads a
-# file the generated tree never keeps between CI builds.
+# Every build injects versionCode = 1_000_000 + the commit count of the built
+# commit through the Tauri `--config` overlay
+# (scripts/codegen/build_android_release.py owns the rule and the manifest).
+# The count increases with every commit on `main`, and the code stays above
+# 4002, the highest code Tauri's old semver derivation produced (0.4.2).
+# Tauri's `autoIncrementVersionCode` stays off: it reads a file the generated
+# tree never keeps between CI builds.
 #
-# The release train receives a signed APK as a workflow artifact. Manual
+# `release-client.yml` receives a signed APK as a workflow artifact. Manual
 # dispatches build artifacts, while an android-v* push publishes a standalone
 # milestone without moving GitHub Latest.
 
@@ -31,7 +31,7 @@ on:
         value: ${{ jobs.android.outputs.built_at }}
     inputs:
       target_sha:
-        description: 'Certified commit SHA to build'
+        description: 'Commit SHA to build'
         required: true
         type: string
       require_signing:
@@ -70,13 +70,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.target_sha || github.sha }}
+          # The build number is the commit's depth in history.
+          fetch-depth: 0
+          filter: blob:none
 
       - name: Resolve and validate version
         id: version
         env:
           REF_NAME: ${{ github.ref_name }}
           EVENT_NAME: ${{ github.event_name }}
-          RUN_NUMBER: ${{ github.run_number }}
         run: |
           target_sha="$(git rev-parse HEAD)"
           python3 - <<'PY'
@@ -105,8 +107,8 @@ jobs:
                       "version-name",
                       "--cargo-version",
                       cargo_version,
-                      "--run-number",
-                      os.environ["RUN_NUMBER"],
+                      "--build-number",
+                      subprocess.check_output(["git", "rev-list", "--count", "HEAD"], text=True).strip(),
                   ],
                   text=True,
               ).strip()
@@ -117,12 +119,11 @@ jobs:
 
       - name: Compute the build number
         id: build
-        env:
-          RUN_NUMBER: ${{ github.run_number }}
         run: |
+          commits="$(git rev-list --count HEAD)"
           build_number="$(python3 scripts/codegen/build_android_release.py version-code \
-            --run-number "$RUN_NUMBER")"
-          echo "versionCode = 1_000_000 + run $RUN_NUMBER = $build_number"
+            --build-number "$commits")"
+          echo "versionCode = 1_000_000 + $commits commits = $build_number"
           echo "build_number=$build_number" >> "$GITHUB_OUTPUT"
 
   android:

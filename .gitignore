@@ -119,5 +119,5 @@ ui/web/junit-flaky.xml
 # gitignored paths).
 /scripts/ci/ci_usage/
 
-# Per-day pytest-split timings, restored from the Actions cache (refresh-test-durations.yml)
+# pytest-split timings (`pytest --store-durations`)
 /.test_durations

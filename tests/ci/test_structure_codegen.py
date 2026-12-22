@@ -573,40 +573,6 @@ def test_structure_guard_resolves_shallow_source_ancestry_outside_pull_requests(
     assert git("rev-parse", "--is-shallow-repository", cwd=checkout) == "false"
 
 
-def test_a_push_to_main_compares_with_the_commit_it_moved_main_from(tmp_path: Path) -> None:
-    step = _ancestry_step()
-    source = tmp_path / "source"
-    source.mkdir()
-
-    def git(*args: str, cwd: Path = source) -> str:
-        return run_fixture(["git", *args], cwd=cwd, check=True).stdout.strip()
-
-    git("init", "-q", "-b", "main")
-    git("config", "user.email", "structure-guard@example.invalid")
-    git("config", "user.name", "structure-guard")
-    git("commit", "--allow-empty", "-qm", "before the push")
-    pushed_from = git("rev-parse", "HEAD")
-    git("commit", "--allow-empty", "-qm", "the pushed change")
-
-    def resolved(**env: str) -> str:
-        checkout = tmp_path / f"checkout-{len(list(tmp_path.iterdir()))}"
-        git("clone", "-q", "--depth=1", "--branch", "main", source.as_uri(), str(checkout))
-        output = tmp_path / f"env-{checkout.name}"
-        run_fixture(
-            ["bash", "-e", "-c", str(step["run"])],
-            cwd=checkout,
-            env={**os.environ, "GITHUB_ENV": str(output), "EVENT_NAME": "push", **env},
-            check=True,
-        )
-        return output.read_text().strip()
-
-    expected = f"LINT_STRUCTURE_BASELINE_BASE={pushed_from}"
-    assert resolved(PUSHED_FROM=pushed_from) == expected
-    # A branch's first push names an all-zero commit; the parent is the comparison.
-    assert resolved(PUSHED_FROM="0" * 40) == expected
-    assert resolved(PUSHED_FROM="") == expected
-
-
 def test_every_codegen_input_family_selects_freshness() -> None:
     paths = (
         "scripts/codegen/typescript-types.mjs",

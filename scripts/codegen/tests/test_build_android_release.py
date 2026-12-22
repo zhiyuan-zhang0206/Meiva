@@ -25,7 +25,7 @@ def _apk(directory: Path) -> Path:
     return apk
 
 
-def test_version_code_adds_the_run_number_to_the_base() -> None:
+def test_version_code_adds_the_build_number_to_the_base() -> None:
     assert release.build_version_code(1) == release.BUILD_NUMBER_BASE + 1
     assert release.build_version_code(42) == release.BUILD_NUMBER_BASE + 42
 
@@ -34,15 +34,15 @@ def test_version_code_stays_above_the_semver_derived_codes() -> None:
     assert release.build_version_code(1) > release.LEGACY_VERSION_CODE
 
 
-def test_version_code_increases_strictly_with_the_run_number() -> None:
+def test_version_code_increases_strictly_with_the_build_number() -> None:
     codes = [release.build_version_code(run) for run in (1, 2, 3, 100)]
     assert codes == sorted(set(codes))
 
 
-@pytest.mark.parametrize("run_number", [0, -1])
-def test_version_code_rejects_a_missing_run_number(run_number: int) -> None:
-    with pytest.raises(ValueError, match="run number must be positive"):
-        release.build_version_code(run_number)
+@pytest.mark.parametrize("build_number", [0, -1])
+def test_version_code_rejects_a_missing_build_number(build_number: int) -> None:
+    with pytest.raises(ValueError, match="build number must be positive"):
+        release.build_version_code(build_number)
 
 
 def test_tauri_config_pins_the_identity_and_disables_auto_increment() -> None:
