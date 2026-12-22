@@ -45,7 +45,7 @@ const NO_SETTLED = () => undefined;
 const NO_CHANGED = () => undefined;
 
 const tabClass = (selected: boolean) => cn(
-  "h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2",
+  "h-7 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2",
   selected ? "bg-accent text-foreground font-medium" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
   FLEX,
 );
@@ -73,6 +73,8 @@ export interface UnifiedComposerDockProps<T extends QuestionDisplay = QuestionDi
   readonly descendants?: readonly DockDescendant[];
   readonly schedules?: readonly InspectorScheduleInfo[];
   readonly pendingMessages?: readonly PendingChatMessage[];
+  /** False until the conversation has loaded; its queued messages are not new arrivals. */
+  readonly pendingReady?: boolean;
   readonly host?: AttachmentReader;
   readonly onSelectAgent?: (agent: AgentUuid) => void;
 }
@@ -93,6 +95,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
   descendants = NO_DESCENDANTS,
   schedules = NO_SCHEDULES,
   pendingMessages = NO_PENDING,
+  pendingReady = true,
   host,
   onSelectAgent,
 }: UnifiedComposerDockProps<T>) {
@@ -129,6 +132,22 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
     if (questionsFailed) return true;
     return false;
   });
+
+  // meiva:note
+  // A message that newly joins the queue opens a collapsed dock on Pending. Ids already seen never
+  // reopen it, so a manual collapse holds, and an open panel is never switched away. This runs ahead
+  // of the question transitions so that a question arriving in the same frame keeps the selection.
+  const [seenPending, setSeenPending] = useState<ReadonlySet<number> | null>(null);
+  if (pendingReady) {
+    const unseen = queuedPending.filter((item) => !seenPending?.has(item.id));
+    if (seenPending === null || unseen.length > 0) {
+      setSeenPending(new Set([...(seenPending ?? []), ...unseen.map((item) => item.id)]));
+      if (seenPending !== null && !expanded) {
+        setSelectedTab("pending");
+        setExpanded(true);
+      }
+    }
+  }
 
   const [prevQuestionCount, setPrevQuestionCount] = useState(questions.length);
   if (prevQuestionCount !== questions.length) {
@@ -252,7 +271,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
             <PendingDockPanel items={queuedPending} host={host} />
           )}
         </div>
-        <div className={cn("min-h-11 items-center gap-1.5 px-1.5 py-1.5", FLEX)}>
+        <div className={cn("min-h-11 items-center gap-0.5 px-1.5 py-1.5", FLEX)}>
           <button
             type="button"
             data-testid="composer-dock-toggle"
@@ -261,7 +280,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
             aria-controls={panelId}
             onClick={handleToggle}
             className={cn(
-              "h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2",
+              "h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2",
               FLEX,
             )}
           >

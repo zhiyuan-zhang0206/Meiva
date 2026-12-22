@@ -508,3 +508,64 @@ describe("UnifiedComposerDock", () => {
     expect(screen.getByTestId("dock-tab-questions")).toBeTruthy();
   });
 });
+
+describe("UnifiedComposerDock strip spacing", () => {
+  it("packs the toggle and tabs tightly", () => {
+    renderDock({ shells: [makeShell(1)], pendingMessages: [makePending({ id: 1 })] });
+    const toggle = screen.getByTestId("composer-dock-toggle");
+    expect(Array.from(toggle.classList)).toEqual(expect.arrayContaining(["h-7", "w-7"]));
+    expect(Array.from(toggle.parentElement!.classList)).toContain("gap-0.5");
+    for (const tab of screen.getAllByRole("tab")) expect(Array.from(tab.classList)).toContain("px-1.5");
+  });
+});
+
+describe("UnifiedComposerDock pending arrivals", () => {
+  const base: UnifiedComposerDockProps = { agentId: AGENT_A, shells: [makeShell(1)] };
+  const queued = (...ids: number[]) => ids.map((id) => makePending({ id, content: `queued ${id}` }));
+  const mount = (props: Partial<UnifiedComposerDockProps> = {}) => {
+    const view = renderDock({ ...base, ...props });
+    return (next: Partial<UnifiedComposerDockProps>) => view.rerender(
+      <UnifiedComposerDock {...base} {...props} {...next} />,
+    );
+  };
+  const dockState = () => screen.getByTestId("composer-dock").dataset.composerDock;
+  const selected = () => screen.queryByRole("tab", { selected: true })?.dataset.testid;
+  const toggle = () => fireEvent.click(screen.getByTestId("composer-dock-toggle"));
+
+  it("opens a collapsed dock on Pending when a message joins the queue", () => {
+    const update = mount();
+    expect(dockState()).toBe("closed");
+    update({ pendingMessages: queued(1) });
+    expect(dockState()).toBe("open");
+    expect(selected()).toBe("dock-tab-pending");
+    expect(screen.getByTestId("dock-panel-pending").textContent).toContain("queued 1");
+  });
+
+  it("stays collapsed by hand until another message arrives", () => {
+    const update = mount();
+    update({ pendingMessages: queued(1) });
+    toggle();
+    update({ pendingMessages: queued(1) });
+    expect(dockState()).toBe("closed");
+    update({ pendingMessages: [] });
+    update({ pendingMessages: queued(1) });
+    expect(dockState()).toBe("closed");
+    update({ pendingMessages: queued(1, 2) });
+    expect(dockState()).toBe("open");
+  });
+
+  it("leaves messages queued before the conversation loaded collapsed", () => {
+    const update = mount({ pendingReady: false });
+    update({ pendingReady: true, pendingMessages: queued(1) });
+    expect(dockState()).toBe("closed");
+    update({ pendingReady: true, pendingMessages: queued(1, 2) });
+    expect(dockState()).toBe("open");
+  });
+
+  it("keeps an open Questions tab selected", () => {
+    const update = mount({ questions: [makeQuestion(1)] });
+    expect(selected()).toBe("dock-tab-questions");
+    update({ pendingMessages: queued(1) });
+    expect(selected()).toBe("dock-tab-questions");
+  });
+});

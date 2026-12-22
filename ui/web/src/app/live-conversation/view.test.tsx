@@ -72,6 +72,7 @@ function Harness({
       <UnifiedComposerDock
         agentId={row.agent}
         pendingMessages={withoutTimelineDuplicates(conv.pendingMessages, conv.items)}
+        pendingReady={conv.available}
       />
       <TimelineView
         items={conv.items}
@@ -321,6 +322,7 @@ describe("useLiveConversation v4 single-track flow", () => {
 
     const { container } = renderHarness(client);
     await waitFor(() => expect(screen.getByTestId("dock-tab-pending")).toBeTruthy());
+    expect(screen.getByTestId("composer-dock").dataset.composerDock).toBe("closed");
     fireEvent.click(screen.getByTestId("dock-tab-pending"));
     expect(screen.getByTestId("dock-panel-pending").textContent).toContain("Queued while working");
     expect([...container.querySelectorAll<HTMLElement>("[data-item-id]")].map((el) => el.dataset.itemId)).toEqual([

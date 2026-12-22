@@ -464,6 +464,7 @@ function HomeContent({
                   descendants={activeDescendants}
                   schedules={dockSchedules}
                   pendingMessages={visiblePendingMessages}
+                  pendingReady={resumed.available}
                   host={resumed}
                   onSelectAgent={store.selectAgent}
                 />
