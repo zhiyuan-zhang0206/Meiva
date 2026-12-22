@@ -6,7 +6,7 @@ import type { BackendTimelineItem, ChatQuote, ConversationAddress } from "@/lib/
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { findOldestTimelineCursor, isReattachedTimelineContext, standingHeadNoteIds } from "@/lib/timeline/timeline";
 import type { OlderLoadOrigin } from "@/lib/timeline/timeline-plan";
-import { BAR_CLEAR_TOP_PADDING_CLASS, FLEX_1, MIN_H_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
+import { BAR_CLEAR_TOP_PADDING_CLASS, BAR_HEIGHT_PX, FLEX_1, MIN_H_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
 import { mayBeMarkdownMetadata, useMarkdownMetadataClassifier } from "@/components/content/chat-markdown/markdown-source";
@@ -362,7 +362,8 @@ export const TimelineView = memo(function TimelineView({
     <QuoteNavigation.Provider value={navigateQuote}>
     <QuoteTarget.Provider value={quoteTarget}>
     <div ref={wrapperRef} className={cn("relative z-0", FLEX_1, MIN_H_0, OVERFLOW_HIDDEN)}>
-      {onQuote ? <QuoteSelection scope={wrapperRef} items={items} agentId={quoteAgent ?? Number(threadKey)} onQuote={onQuote} /> : null}
+      {onQuote ? <QuoteSelection scope={wrapperRef} items={items} agentId={quoteAgent ?? Number(threadKey)} onQuote={onQuote}
+        topInset={BAR_HEIGHT_PX} bottomInset={normalizedOverlayHeight} /> : null}
       {quoteStatus ? <div role="status" className="absolute bottom-12 left-4 z-40 rounded border border-border bg-background px-3 py-2 text-sm">{quoteStatus}</div> : null}
       <LoadOlderSpinner loadingOlder={readerLoadingOlder && !showRing} />
       {hasMoreOlder && onLoadOlder ? <LoadOlderKeyboardButton loading={loadingOlder} onClick={pullOlderPage} /> : null}

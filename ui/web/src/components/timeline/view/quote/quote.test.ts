@@ -5,11 +5,10 @@ import { fakeBrowser } from "@/lib/browser/testing";
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { renderWithBrowser } from "@/test-support/render";
 import {
-  clampQuotePopoverPosition,
   QUOTE_POPOVER_ESTIMATED_HEIGHT,
   QUOTE_POPOVER_ESTIMATED_WIDTH,
-  quoteAnchorRect,
   quoteFromRange,
+  quotePopoverPlacement,
   QuoteSelection,
 } from "./quote";
 
@@ -95,46 +94,52 @@ describe("selected text quotes", () => {
   });
 });
 
-describe("quoteAnchorRect and bottom-right popover positioning", () => {
-  it("anchors single-line mid-row selection at the last character rect instead of first character left", () => {
-    const singleLineRect = makeRect(220, 120, 360, 142);
-    const resolved = quoteAnchorRect({
-      getClientRects: () => makeRectList([singleLineRect]),
-      getBoundingClientRect: () => singleLineRect,
-    });
-    expect(resolved.right).toBe(360);
-    expect(resolved.bottom).toBe(142);
-    expect(
-      clampQuotePopoverPosition({
-        anchorX: resolved.right - 100,
-        anchorY: resolved.bottom - 50,
-        outerWidth: 600,
-        outerHeight: 400,
-      }),
-    ).toEqual({ left: 264, top: 98 });
+describe("quotePopoverPlacement", () => {
+  const frame = makeRect(100, 50, 700, 450);
+  const viewport = { frame, topInset: 36, bottomInset: 80 };
+  const lines = (...rects: DOMRect[]) => ({
+    getClientRects: () => makeRectList(rects),
+    getBoundingClientRect: () => makeRect(0, 0, 0, 0),
   });
 
-  it("anchors multi-line selection at the second line's last character rect instead of the full block bounding box", () => {
+  it("anchors at the bottom-right of the last selected character, ignoring empty trailing rects", () => {
     const firstLine = makeRect(420, 120, 680, 142);
     const secondLine = makeRect(140, 146, 290, 168);
     const trailingZero = makeRect(290, 168, 290, 168);
-    const fullBounding = makeRect(140, 120, 680, 168);
-
-    const resolved = quoteAnchorRect({
-      getClientRects: () => makeRectList([firstLine, secondLine, trailingZero]),
-      getBoundingClientRect: () => fullBounding,
-    });
-    expect(resolved).toBe(secondLine);
-    expect(resolved.right).toBe(290);
-    expect(resolved.bottom).toBe(168);
-
-    const fallback = quoteAnchorRect({
-      getBoundingClientRect: () => fullBounding,
-    });
-    expect(fallback).toBe(fullBounding);
+    expect(quotePopoverPlacement(lines(firstLine, secondLine, trailingZero), viewport)).toEqual({ left: 194, top: 124 });
   });
 
-  it("clamps QuoteSelection popover cleanly inside the right and bottom edges when selecting at line end", () => {
+  it("falls back to the bounding rect when the range reports no line rects", () => {
+    const range = { getBoundingClientRect: () => makeRect(180, 110, 260, 132) };
+    expect(quotePopoverPlacement(range, viewport)).toEqual({ left: 164, top: 88 });
+  });
+
+  it("clamps inside the right edge and above the composer dock, using the measured menu size", () => {
+    const atLineEnd = lines(makeRect(520, 300, 696, 330));
+    expect(quotePopoverPlacement(atLineEnd, viewport)).toEqual({
+      left: 600 - QUOTE_POPOVER_ESTIMATED_WIDTH - 8,
+      top: 400 - 80 - QUOTE_POPOVER_ESTIMATED_HEIGHT - 6,
+    });
+    expect(quotePopoverPlacement(atLineEnd, viewport, { width: 100, height: 30 })).toEqual({ left: 492, top: 284 });
+  });
+
+  it("anchors at the last visible line when the end of the selection is under the dock", () => {
+    const visibleLine = makeRect(140, 280, 400, 302);
+    const underDock = makeRect(140, 380, 300, 402);
+    expect(quotePopoverPlacement(lines(visibleLine, underDock), viewport)).toEqual({ left: 304, top: 258 });
+  });
+
+  it("has no place when every selected line is under the header bar, under the dock, or outside the timeline", () => {
+    expect(quotePopoverPlacement(lines(makeRect(140, 60, 300, 82)), viewport)).toBeNull();
+    expect(quotePopoverPlacement(lines(makeRect(140, 372, 300, 394)), viewport)).toBeNull();
+    expect(quotePopoverPlacement(lines(makeRect(140, -200, 300, -178), makeRect(140, 500, 300, 522)), viewport)).toBeNull();
+  });
+});
+
+describe("QuoteSelection follows its selection", () => {
+  // Client coordinates: the timeline box spans y 50..450; the header bar covers 50..86 and the
+  // dock covers 370..450, so a line is in view while it overlaps y 86..370.
+  function mount() {
     let activeRange: Range | null = null;
     const listeners = new Set<() => void>();
     const base = fakeBrowser();
@@ -151,75 +156,148 @@ describe("quoteAnchorRect and bottom-right popover positioning", () => {
       },
     };
     const onQuote = vi.fn();
-    const outerRect = makeRect(100, 50, 700, 450);
+    let frame = makeRect(100, 50, 700, 450);
+    let selectedLines = [makeRect(180, 200, 260, 222)];
 
-    function Harness() {
+    function Harness({ bottomInset }: { bottomInset: number }) {
       const scopeRef = useRef<HTMLDivElement>(null);
       return createElement(
         "div",
-        {
-          ref: (node: HTMLDivElement | null) => {
-            scopeRef.current = node;
-            if (node) {
-              node.getBoundingClientRect = () => outerRect;
-            }
-          },
-        },
+        { ref: scopeRef },
         createElement(
           "div",
-          { className: "timeline-item", "data-item-id": "4.0" },
-          createElement("div", { "data-quote-body": "" }, "hello exact\nselection"),
+          { "data-testid": "scroller" },
+          createElement(
+            "div",
+            { className: "timeline-item", "data-item-id": "4.0" },
+            createElement("div", { "data-quote-body": "" }, "hello exact\nselection"),
+          ),
         ),
-        createElement(QuoteSelection, {
-          scope: scopeRef,
-          items: [item],
-          agentId: 12,
-          onQuote,
-        }),
+        createElement(QuoteSelection, { scope: scopeRef, items: [item], agentId: 12, onQuote, topInset: 36, bottomInset }),
       );
     }
 
-    const { container } = renderWithBrowser(createElement(Harness), { browser });
+    const view = renderWithBrowser(createElement(Harness, { bottomInset: 80 }), { browser });
+    const root = view.container.firstElementChild!;
+    root.getBoundingClientRect = () => frame;
+    const textNode = view.container.querySelector("[data-quote-body]")!.firstChild!;
+    const notify = () => act(() => listeners.forEach((onChange) => onChange()));
+    return {
+      onQuote,
+      select() {
+        const range = document.createRange();
+        range.setStart(textNode, 0);
+        range.setEnd(textNode, 5);
+        range.getClientRects = () => makeRectList(selectedLines);
+        range.getBoundingClientRect = () => selectedLines[0];
+        document.getSelection()!.removeAllRanges();
+        document.getSelection()!.addRange(range);
+        activeRange = range;
+        notify();
+      },
+      collapse() {
+        document.getSelection()!.removeAllRanges();
+        activeRange = null;
+        notify();
+      },
+      // A scroll moves the selected lines on screen without any selectionchange; the scroll event
+      // does not bubble, so it is fired on the inner scroller as the browser does.
+      scrollTo(...rects: DOMRect[]) {
+        selectedLines = rects;
+        act(() => {
+          screen.getByTestId("scroller").dispatchEvent(new Event("scroll"));
+        });
+      },
+      resize(next: DOMRect) {
+        frame = next;
+        act(() => base.sizeWatches.filter((watch) => watch.target === root).forEach((watch) => watch.fire()));
+      },
+      setDock(bottomInset: number) {
+        view.rerender(createElement(Harness, { bottomInset }));
+      },
+      popover: () => screen.queryByTestId("quote-selection-popover"),
+    };
+  }
 
-    const textNode = container.querySelector("[data-quote-body]")!.firstChild!;
-    const midLineRange = document.createRange();
-    midLineRange.setStart(textNode, 0);
-    midLineRange.setEnd(textNode, 5);
-    midLineRange.getClientRects = () => makeRectList([makeRect(180, 110, 260, 132)]);
-    midLineRange.getBoundingClientRect = () => makeRect(180, 110, 260, 132);
-    activeRange = midLineRange;
+  it("shows the Quote menu at the end of a fresh selection", () => {
+    const view = mount();
+    view.select();
+    const popover = view.popover()!;
+    expect(popover.hidden).toBe(false);
+    expect([popover.style.left, popover.style.top]).toEqual(["164px", "178px"]);
+  });
+
+  it("moves with the selection while the timeline scrolls", () => {
+    const view = mount();
+    view.select();
+    view.scrollTo(makeRect(180, 120, 260, 142));
+    expect([view.popover()!.style.left, view.popover()!.style.top]).toEqual(["164px", "98px"]);
+  });
+
+  it("hides while the selection is out of view and keeps the selection", () => {
+    const view = mount();
+    view.select();
+    view.scrollTo(makeRect(180, -40, 260, -18));
+    expect(view.popover()!.hidden).toBe(true);
+    view.scrollTo(makeRect(180, 380, 260, 402));
+    expect(view.popover()!.hidden).toBe(true);
+    view.scrollTo(makeRect(180, 60, 260, 82));
+    expect(view.popover()!.hidden).toBe(true);
+    expect(document.getSelection()!.rangeCount).toBe(1);
+    expect(document.getSelection()!.toString()).toBe("hello");
+  });
+
+  it("reappears at the selection's new place once it scrolls back into view", () => {
+    const view = mount();
+    view.select();
+    view.scrollTo(makeRect(180, 900, 260, 922));
+    expect(view.popover()!.hidden).toBe(true);
+    view.scrollTo(makeRect(300, 250, 420, 272));
+    expect(view.popover()!.hidden).toBe(false);
+    expect([view.popover()!.style.left, view.popover()!.style.top]).toEqual(["324px", "228px"]);
+  });
+
+  it("anchors a partly scrolled multi-line selection to its last visible line", () => {
+    const view = mount();
+    view.select();
+    view.scrollTo(makeRect(140, 280, 400, 302), makeRect(140, 380, 300, 402));
+    expect(view.popover()!.hidden).toBe(false);
+    expect([view.popover()!.style.left, view.popover()!.style.top]).toEqual(["304px", "258px"]);
+  });
+
+  it("re-places on resize and when the dock rises over the selection", () => {
+    const view = mount();
+    view.select();
+    view.resize(makeRect(0, 50, 600, 450));
+    expect(view.popover()!.style.left).toBe("264px");
+    view.setDock(260);
+    expect(view.popover()!.hidden).toBe(true);
+    view.setDock(80);
+    expect(view.popover()!.hidden).toBe(false);
+  });
+
+  it("dismisses for good on Quote, Escape and a collapsed selection; scrolling does not revive it", () => {
+    const view = mount();
+    view.select();
+    act(() => screen.getByRole("button", { name: "Quote selection" }).click());
+    expect(view.onQuote).toHaveBeenCalledWith(expect.objectContaining({ text: "hello", source_item_id: "4.0" }));
+    expect(view.popover()).toBeNull();
+    view.scrollTo(makeRect(180, 210, 260, 232));
+    expect(view.popover()).toBeNull();
+
+    view.select();
+    expect(view.popover()).not.toBeNull();
     act(() => {
-      listeners.forEach((notify) => notify());
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     });
+    expect(view.popover()).toBeNull();
+    view.scrollTo(makeRect(180, 220, 260, 242));
+    expect(view.popover()).toBeNull();
 
-    const popover = screen.getByTestId("quote-selection-popover");
-    expect(popover.style.left).toBe("164px");
-    expect(popover.style.top).toBe("88px");
-
-    const multiLineRange = document.createRange();
-    multiLineRange.setStart(textNode, 6);
-    multiLineRange.setEnd(textNode, textNode.textContent!.length);
-    multiLineRange.getClientRects = () =>
-      makeRectList([makeRect(450, 110, 690, 132), makeRect(140, 136, 310, 158)]);
-    multiLineRange.getBoundingClientRect = () => makeRect(140, 110, 690, 158);
-    activeRange = multiLineRange;
-    act(() => {
-      listeners.forEach((notify) => notify());
-    });
-    expect(popover.style.left).toBe("214px");
-    expect(popover.style.top).toBe("114px");
-
-    const rightEdgeRange = document.createRange();
-    rightEdgeRange.setStart(textNode, 0);
-    rightEdgeRange.setEnd(textNode, 11);
-    rightEdgeRange.getClientRects = () => makeRectList([makeRect(520, 420, 696, 444)]);
-    rightEdgeRange.getBoundingClientRect = () => makeRect(520, 420, 696, 444);
-    activeRange = rightEdgeRange;
-    act(() => {
-      listeners.forEach((notify) => notify());
-    });
-    expect(popover.style.left).toBe(`${600 - QUOTE_POPOVER_ESTIMATED_WIDTH - 8}px`);
-    expect(popover.style.top).toBe(`${400 - QUOTE_POPOVER_ESTIMATED_HEIGHT - 6}px`);
+    view.select();
+    expect(view.popover()).not.toBeNull();
+    view.collapse();
+    expect(view.popover()).toBeNull();
   });
 });
 

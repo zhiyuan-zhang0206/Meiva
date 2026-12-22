@@ -97,46 +97,55 @@ export type MeasurableRange = Pick<Range, "getBoundingClientRect"> &
   Partial<Pick<Range, "getClientRects">>;
 
 // meiva:note
-// Uses the last non-empty client rect so both single-line and multi-line selections anchor at the bottom-right corner of the last selected character, falling back to getBoundingClientRect when client rects are unavailable.
-export function quoteAnchorRect(range: MeasurableRange): DOMRect {
+// The part of the timeline a reader actually sees: the timeline's box minus the floating header bar
+// over its top and the composer dock risen over its bottom.
+export interface QuoteViewport {
+  frame: DOMRect;
+  topInset: number;
+  bottomInset: number;
+}
+
+function selectedLineRects(range: MeasurableRange): DOMRect[] {
   const rects = range.getClientRects
     ? Array.from(range.getClientRects()).filter((rect) => rect.width > 0 || rect.height > 0)
     : [];
-  return rects.at(-1) ?? range.getBoundingClientRect();
+  return rects.length > 0 ? rects : [range.getBoundingClientRect()];
 }
 
-export function clampQuotePopoverPosition({
-  anchorX,
-  anchorY,
-  outerWidth,
-  outerHeight,
-  popWidth = QUOTE_POPOVER_ESTIMATED_WIDTH,
-  popHeight = QUOTE_POPOVER_ESTIMATED_HEIGHT,
-}: {
-  anchorX: number;
-  anchorY: number;
-  outerWidth: number;
-  outerHeight: number;
-  popWidth?: number;
-  popHeight?: number;
-}): { left: number; top: number } {
+// meiva:note
+// Where the Quote menu sits for a selection, relative to the timeline's box, or null when no
+// selected line is in view. It anchors at the bottom-right of the last selected line the reader can
+// see — the last selected character when the whole selection is in view — and stays inside the
+// visible band, so it never slides under the header bar or the composer dock. It is recomputed from
+// the live range on every scroll and resize: a selection that leaves view keeps its menu hidden, not
+
+
+export function quotePopoverPlacement(
+  range: MeasurableRange,
+  { frame, topInset, bottomInset }: QuoteViewport,
+  popover: { width: number; height: number } = { width: QUOTE_POPOVER_ESTIMATED_WIDTH, height: QUOTE_POPOVER_ESTIMATED_HEIGHT },
+): { left: number; top: number } | null {
+  const bandTop = frame.top + topInset;
+  const bandBottom = frame.bottom - bottomInset;
+  const anchor = selectedLineRects(range)
+    .filter((rect) => rect.bottom > bandTop && rect.top < bandBottom && rect.right > frame.left && rect.left < frame.right)
+    .at(-1);
+  if (!anchor) return null;
   return {
-    left: Math.max(8, Math.min(anchorX + 4, outerWidth - popWidth - 8)),
-    top: Math.max(4, Math.min(anchorY + 6, outerHeight - popHeight - 6)),
+    left: Math.max(8, Math.min(anchor.right - frame.left + 4, frame.width - popover.width - 8)),
+    top: Math.max(topInset + 4, Math.min(anchor.bottom - frame.top + 6, frame.height - bottomInset - popover.height - 6)),
   };
 }
 
 interface QuoteCandidate {
   quote: ChatQuote;
-  anchorX: number;
-  anchorY: number;
-  outerWidth: number;
-  outerHeight: number;
+  range: Range;
 }
 
-export function QuoteSelection({ scope, items, agentId, onQuote }: {
+export function QuoteSelection({ scope, items, agentId, onQuote, topInset, bottomInset }: {
   scope: RefObject<HTMLDivElement | null>; items: readonly BackendTimelineItem[];
   agentId: ConversationAddress; onQuote?: (quote: ChatQuote) => void;
+  topInset: number; bottomInset: number;
 }) {
   const browser = useBrowser();
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -147,50 +156,53 @@ export function QuoteSelection({ scope, items, agentId, onQuote }: {
     const changed = () => {
       const range = browser.selection.read(root);
       const quote = range ? quoteFromRange(range, root, items, agentId) : null;
-      if (!range || !quote) { setCandidate(null); return; }
-      const endRect = quoteAnchorRect(range);
-      const outer = root.getBoundingClientRect();
-      setCandidate({
-        quote,
-        anchorX: endRect.right - outer.left,
-        anchorY: endRect.bottom - outer.top,
-        outerWidth: outer.width,
-        outerHeight: outer.height,
-      });
+      setCandidate(range && quote ? { quote, range } : null);
     };
-    return browser.selection.subscribe(root, changed);
+    const dismissOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setCandidate(null);
+    };
+    const doc = root.ownerDocument;
+    doc.addEventListener("keydown", dismissOnEscape);
+    const stopSelection = browser.selection.subscribe(root, changed);
+    return () => {
+      doc.removeEventListener("keydown", dismissOnEscape);
+      stopSelection();
+    };
   }, [browser, scope, items, agentId, onQuote]);
+  // meiva:note
+  // Placement follows the selection's current layout, not the layout it was made in: scrolling
+  // never fires `selectionchange`, so any scroll inside the timeline and any resize of it re-place
+  // the menu. The menu is shown before it is measured so its real size is clamped.
   useLayoutEffect(() => {
     const popover = popoverRef.current;
     const root = scope.current;
     if (!candidate || !popover || !root) return;
-    if (popover.offsetWidth <= 0 && popover.offsetHeight <= 0) return;
-    const outer = root.getBoundingClientRect();
-    const clamped = clampQuotePopoverPosition({
-      anchorX: candidate.anchorX,
-      anchorY: candidate.anchorY,
-      outerWidth: outer.width > 0 ? outer.width : candidate.outerWidth,
-      outerHeight: outer.height > 0 ? outer.height : candidate.outerHeight,
-      popWidth: popover.offsetWidth > 0 ? popover.offsetWidth : QUOTE_POPOVER_ESTIMATED_WIDTH,
-      popHeight: popover.offsetHeight > 0 ? popover.offsetHeight : QUOTE_POPOVER_ESTIMATED_HEIGHT,
-    });
-    popover.style.left = `${clamped.left}px`;
-    popover.style.top = `${clamped.top}px`;
-  }, [candidate, scope]);
+    const place = () => {
+      popover.hidden = false;
+      const spot = quotePopoverPlacement(candidate.range, { frame: root.getBoundingClientRect(), topInset, bottomInset }, {
+        width: popover.offsetWidth > 0 ? popover.offsetWidth : QUOTE_POPOVER_ESTIMATED_WIDTH,
+        height: popover.offsetHeight > 0 ? popover.offsetHeight : QUOTE_POPOVER_ESTIMATED_HEIGHT,
+      });
+      popover.hidden = spot === null;
+      if (!spot) return;
+      popover.style.left = `${spot.left}px`;
+      popover.style.top = `${spot.top}px`;
+    };
+    place();
+    root.addEventListener("scroll", place, { capture: true, passive: true });
+    const stopSize = browser.size.observe(root, place);
+    return () => {
+      root.removeEventListener("scroll", place, { capture: true });
+      stopSize();
+    };
+  }, [browser, candidate, scope, topInset, bottomInset]);
   if (!candidate || !onQuote) return null;
-  const initialPos = clampQuotePopoverPosition({
-    anchorX: candidate.anchorX,
-    anchorY: candidate.anchorY,
-    outerWidth: candidate.outerWidth,
-    outerHeight: candidate.outerHeight,
-  });
   const tooLong = Array.from(candidate.quote.text).length > 4000;
   return (
     <div
       ref={popoverRef}
       data-testid="quote-selection-popover"
       className="absolute z-40 rounded-md border border-border bg-background px-3 py-2 text-sm shadow-md"
-      style={{ top: initialPos.top, left: initialPos.left }}
     >
       {tooLong ? <span role="status">Select less text. Quotes can contain up to 4,000 Markdown characters.</span> : <button type="button" onPointerDown={(event) => event.preventDefault()} onClick={() => { onQuote(candidate.quote); setCandidate(null); }}>Quote selection</button>}
     </div>
