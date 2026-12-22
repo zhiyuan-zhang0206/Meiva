@@ -27,7 +27,6 @@ from meiva_meta_harness.agent_host.invocation.provider.session_config import (
 )
 from meiva_meta_harness.domain.birth.harness_cli_login import cli_login
 from meiva_meta_harness.domain.birth.harness_model_probe import probe_cli_models
-from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal, machine_schedule_principal
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 
 from .config import (
@@ -198,11 +197,6 @@ def select_birth_profile(
         }
     )
     return profile
-
-
-def initial_known_principals(config: HostConfig, user: OriginPrincipal) -> set[OriginPrincipal]:
-    """The fixed non-Agent principals this node admits; every Agent principal is admitted."""
-    return {user, OriginPrincipal("system"), machine_schedule_principal(config.node)}
 
 
 def select_user_birth_profile(

@@ -38,7 +38,6 @@ from meiva_meta_harness.deploy_tools.composition.tests.managed.test_external_mcp
     setup_bridge_app,
     tool_call,
 )
-from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 
@@ -232,7 +231,6 @@ async def test_bridge_peer_effects_reach_a_remote_host_through_peer_calls(
     tmp_path: Path,
 ) -> None:
     async with two_node_birth_cluster(tmp_path) as (mini, air):
-        air.known.add(OriginPrincipal("external:mcp"))
         mini_bridge = _peer_bridge(
             mini,
             provider_roster={AGENT: Harness.CLAUDE_CODE},
@@ -288,7 +286,7 @@ async def test_bridge_peer_effects_reach_a_remote_host_through_peer_calls(
         with air.writes.local_turn_transaction(child, write=False) as (conn, _):
             facts = read_inbound_facts(conn, child, after_id=0, limit=10)
         assert [(fact.content, fact.receipt.principal.value) for fact in facts] == [
-            ("remote work", "external:mcp"),
+            ("remote work", f"agent:{AGENT}"),
             ("stop remote", "external:mcp"),
         ]
 

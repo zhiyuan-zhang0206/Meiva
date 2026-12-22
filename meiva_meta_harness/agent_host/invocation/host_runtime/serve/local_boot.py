@@ -45,7 +45,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.provider_settings imp
     InputSettings,
     default_provider_home,
     harness_config,
-    initial_known_principals,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.provision import (
     ProvisionedHost,
@@ -64,11 +63,10 @@ from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
 from meiva_meta_harness.agent_host.lifecycle.local_token import ensure_local_mcp_token
 from meiva_meta_harness.browser_http.bridge.protocol import bridge_hint_key
 from meiva_meta_harness.browser_http.external_mcp import EventHub
-from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
+from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal, host_admits
 
 _log = logging.getLogger(__name__)
 _SQLITE_TIMEOUT_S = 5.0
-_PEERS = ("agent:", "machine-schedule:")
 
 
 @dataclass(slots=True)
@@ -146,13 +144,9 @@ async def prepare_host(
         allow_fake_ip_webhooks=config.external_mcp_allow_fake_ip_webhooks,
     )
     user = OriginPrincipal(f"user:{config.cluster}")
-    known = initial_known_principals(config, user)
 
     def admit(principal: OriginPrincipal, agent: UUID) -> bool:
-        # Any Agent, external identity or machine schedule of a cluster member may reach an
-        # Agent hosted here; the peer route has already checked the cluster token and that the
-        # sender is a known cluster host.
-        return agent in active and (principal in known or principal.value.startswith(_PEERS))
+        return agent in active and host_admits(principal, user=user)
 
     known_hosts = peer_names | {config.node}
     boot = HostLocalBoot(

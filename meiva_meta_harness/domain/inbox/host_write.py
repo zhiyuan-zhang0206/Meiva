@@ -82,6 +82,16 @@ def machine_schedule_principal(node: str) -> OriginPrincipal:
     return OriginPrincipal(f"{HOST_SCHEDULE_PREFIX}{node}")
 
 
+def host_admits(principal: OriginPrincipal, *, user: OriginPrincipal) -> bool:
+    """Whether a host takes input from `principal` for an Agent it runs.
+
+    Any Agent, external MCP client or machine schedule of a cluster member may reach the Agent; the
+    peer route has already checked the cluster token and that the sender is a known cluster host.
+    """
+    fixed = {user, OriginPrincipal("system"), EXTERNAL_MCP_PRINCIPAL}
+    return principal in fixed or principal.value.startswith(("agent:", HOST_SCHEDULE_PREFIX))
+
+
 @dataclass(frozen=True, slots=True)
 class InboundRequest:
     agent: uuid.UUID

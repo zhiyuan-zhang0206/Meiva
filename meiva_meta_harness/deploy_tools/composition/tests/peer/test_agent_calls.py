@@ -100,6 +100,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     EXTERNAL_MCP_PRINCIPAL,
     OperationKey,
     OperationKeyConflictError,
+    OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
 from meiva_meta_harness.domain.peer_contract.tests.ids import (
@@ -388,7 +389,6 @@ async def test_a_node_call_reaches_a_remote_agent_without_borrowing_a_local_one(
     tmp_path: Path,
 ) -> None:
     async with _two_node_cluster(tmp_path) as (mini, air):
-        air.known.add(EXTERNAL_MCP_PRINCIPAL)
         request = SpawnAgent(
             prompt="External task", label="External Worker", model="child-model", machine="air"
         )
@@ -403,7 +403,7 @@ async def test_a_node_call_reaches_a_remote_agent_without_borrowing_a_local_one(
             with air.writes.local_turn_transaction(child, write=False) as (conn, _state):
                 facts = read_inbound_facts(conn, child, after_id=0, limit=10)
             assert [(f.content, f.receipt.principal) for f in facts] == [
-                ("External task", EXTERNAL_MCP_PRINCIPAL)
+                ("External task", OriginPrincipal(f"agent:{_EXTERNAL_SPAWNER}"))
             ]
         status = ReadAgentStatus(target=alias)
         assert await mini.calls.call(NODE_CALLER, _CHILD_ONE, status) == AgentStatusRead(
@@ -420,7 +420,7 @@ async def test_a_node_call_reaches_a_remote_agent_without_borrowing_a_local_one(
         with air.writes.local_turn_transaction(_CHILD_ONE, write=False) as (conn, _):
             facts = read_inbound_facts(conn, _CHILD_ONE, after_id=0, limit=10)
             reason = facts[-1]
-            assert reason.content == "stop"
+            assert (reason.content, reason.receipt.principal) == ("stop", EXTERNAL_MCP_PRINCIPAL)
             assert read_delivery_interrupt(conn, reason.receipt.inbox_id) == (True, None, None)
 
 

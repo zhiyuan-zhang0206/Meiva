@@ -83,7 +83,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     worker_identity,
 )
 from meiva_meta_harness.browser_http.external_mcp import EventHub
-from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
+from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal, host_admits
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
 from meiva_meta_harness.fleet.agents.agent_calls import AgentPeerCalls
@@ -254,7 +254,6 @@ class PeerNodeFixture:
     birth: ManagedBirthService
     turns: RecordedTurns
     activity: UserActivity
-    known: set[OriginPrincipal]
     active: set[UUID]
     calls: AgentPeerCalls
     numbers: AgentNumbers
@@ -335,10 +334,7 @@ async def _start_peer_node(
     assert state is not None
     agents_dir = home / "state" / "agents"
     agents_dir.mkdir(parents=True, exist_ok=True)
-    known: set[OriginPrincipal] = {
-        OriginPrincipal(f"user:{CLUSTER}"),
-        *(OriginPrincipal(f"agent:{entry.agent}") for entry in state.config.agents),
-    }
+    user = OriginPrincipal(f"user:{CLUSTER}")
     active: set[UUID] = set()
     writes = HostLocalWrites(
         HostLocalNode(
@@ -351,7 +347,7 @@ async def _start_peer_node(
             2,
             Lock(),
         ),
-        lambda principal, agent: agent in active and principal in known,
+        lambda principal, agent: agent in active and host_admits(principal, user=user),
         _NoWake(),
     )
     record_hosts(
@@ -375,8 +371,6 @@ async def _start_peer_node(
         _activate_hosted(writes, entry)
         roster[entry.agent] = entry.harness
         identities[entry.agent] = worker
-        known.add(OriginPrincipal(f"agent:{entry.agent}"))
-        known.add(OriginPrincipal(f"agent:{worker.parent}"))
         active.add(entry.agent)
 
     now_box = [now]
@@ -406,10 +400,6 @@ async def _start_peer_node(
         running_turn_id=turns.running_turn_id,
     )
 
-    def learn_number(agent: UUID, alias: int) -> None:
-        numbers.learn(agent, alias)
-        known.add(OriginPrincipal(f"agent:{agent}"))
-
     idle_delivery = DeliveryService(
         writes,
         system_clock(),
@@ -424,7 +414,7 @@ async def _start_peer_node(
         exchange=exchange,
         remote_birth=birth.create_remote_child,
         external_birth=birth.create_external_child,
-        learn_number=learn_number,
+        learn_number=numbers.learn,
         read_attached_status=_no_attached_status,
         projection=ProjectionReader(writes, now=lambda: now_box[0]),
     )
@@ -486,7 +476,6 @@ async def _start_peer_node(
         birth,
         turns,
         activity,
-        known,
         active,
         calls,
         numbers,

@@ -91,7 +91,7 @@ from meiva_meta_harness.browser_http.server import (
 from meiva_meta_harness.deploy_tools.composition.host_runtime import (
     apply_external_runtime_overrides,
 )
-from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal, machine_schedule_principal
+from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal, host_admits
 from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
     CLUSTER,
@@ -163,11 +163,7 @@ def setup_bridge_app(
     assert state is not None
     agents_dir = home / "state" / "agents"
     agents_dir.mkdir(parents=True, exist_ok=True)
-    known = {
-        OriginPrincipal(f"user:{CLUSTER}"),
-        OriginPrincipal(f"agent:{AGENT}"),
-        machine_schedule_principal("mini"),
-    }
+    user = OriginPrincipal(f"user:{CLUSTER}")
     active: set[UUID] = set()
     writes = HostLocalWrites(
         HostLocalNode(
@@ -180,7 +176,7 @@ def setup_bridge_app(
             2,
             Lock(),
         ),
-        lambda p, a: a in active and (p in known or p.value.startswith("external:")),
+        lambda principal, agent: agent in active and host_admits(principal, user=user),
         _NoWake(),
     )
     record_hosts(
@@ -200,7 +196,6 @@ def setup_bridge_app(
         writes.activate(entry.agent)
         record_local(writes.node.host_db, writes.node.local_node, entry.agent)
         roster[entry.agent] = entry.harness
-        known.add(OriginPrincipal(f"agent:{entry.agent}"))
         active.add(entry.agent)
         if workspaces is not None:
             workspaces[entry.agent] = entry.workspace

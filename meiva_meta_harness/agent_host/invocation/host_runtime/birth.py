@@ -28,7 +28,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers
 )
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
 from meiva_meta_harness.domain.inbox.host_write import (
-    EXTERNAL_MCP_PRINCIPAL,
     InboundRequest,
     OperationKey,
     OriginPrincipal,
@@ -390,15 +389,15 @@ class ManagedBirthService:
         return True
 
     def _select_profile(
-        self, parent: UUID | None, request: SpawnAgent, *, remote: bool = False
+        self, parent: UUID, request: SpawnAgent, *, remote: bool = False
     ) -> ChatBirthConfig:
-        if not remote and parent is not None:
+        if not remote:
             self._require_authorized_parent(parent)
         choices = self._require_active_profiles()
         if self.resolve_host(request.machine) != self._state.config.node:
             raise ValueError("Child birth differs from its approved local scope")
         _require_spawn_text(request)
-        parent_entry = None if (remote or parent is None) else self._entries.get(parent)
+        parent_entry = None if remote else self._entries.get(parent)
         default_harness = None if parent_entry is None else parent_entry.harness
         return select_birth_profile(choices, request, default_harness=default_harness)
 
@@ -452,18 +451,11 @@ class ManagedBirthService:
             raise
         return PreparedBirth(agent, alias, workspace, entry, "managed")
 
-    def _prepare_child(
-        self,
-        parent: UUID | None,
-        request: SpawnAgent,
-        *,
-        remote: bool = False,
-        spawner: UUID | None = None,
-    ) -> PreparedBirth:
+    def _prepare_child(self, parent: UUID, request: SpawnAgent, *, remote: bool) -> PreparedBirth:
         profile = self._select_profile(parent, request, remote=remote)
         return self._prepare_entry(
             profile=profile,
-            parent=spawner if parent is None else parent,
+            parent=parent,
             model=request.model,
             reasoning_effort=request.reasoning_effort,
             label=request.label,
@@ -579,27 +571,23 @@ class ManagedBirthService:
 
     async def _commit_child(
         self,
-        parent: UUID | None,
+        parent: UUID,
         request: SpawnAgent,
         scope: BirthCallerScope,
         *,
         remote: bool,
-        spawner: UUID | None = None,
     ) -> tuple[AgentConfig, int]:
         async def commit() -> tuple[AgentConfig, int]:
             entry, alias = await self._commit_prepared_birth(
-                lambda: self._prepare_child(parent, request, remote=remote, spawner=spawner),
+                lambda: self._prepare_child(parent, request, remote=remote),
                 scope,
             )
             if request.prompt is not None:
-                origin = (
-                    EXTERNAL_MCP_PRINCIPAL if parent is None else OriginPrincipal(f"agent:{parent}")
-                )
                 _ = await asyncio.to_thread(
                     self._writes.accept,
                     InboundRequest(
                         entry.agent,
-                        origin,
+                        OriginPrincipal(f"agent:{parent}"),
                         OperationKey(f"birth-prompt:{entry.agent}"),
                         "chat",
                         request.prompt,
@@ -663,9 +651,7 @@ class ManagedBirthService:
     async def create_external_child(
         self, request: SpawnAgent, *, spawner: UUID
     ) -> tuple[int, UUID]:
-        entry, alias = await self._commit_child(
-            None, request, nullcontext, remote=True, spawner=spawner
-        )
+        entry, alias = await self._commit_child(spawner, request, nullcontext, remote=True)
         return alias, entry.agent
 
     async def create_remote_child(
