@@ -87,6 +87,18 @@ _PAGE = 128
 _DEFAULT_POLICY = ResidentPolicy()
 
 
+def _appended_text(previous: TimelineItem | None, item: TimelineItem) -> str | None:
+    """The text `item` adds to a row that is still open, or None when the row must be saved."""
+    if (
+        previous is None
+        or not item.activity_pending
+        or not item.payload.startswith(previous.payload)
+        or item.model_copy(update={"payload": previous.payload}) != previous
+    ):
+        return None
+    return item.payload[len(previous.payload) :]
+
+
 class DeliveryService:
     def __init__(
         self,
@@ -377,17 +389,7 @@ class DeliveryService:
                 )
 
         async def publish(item: TimelineItem) -> None:
-            active.work[item.item_id] = item
-            if self._publish_item is None:
-                self.notify_timeline(agent)
-                return
-            stored = await asyncio.to_thread(persist, item)
-            if stored is not None:
-                if stored.status is TimelineItemStatus.STREAMING:
-                    active.stream_revs[stored.item_id] = stored.rev
-                else:
-                    _ = active.stream_revs.pop(stored.item_id, None)
-                self._publish_item(agent, stored)
+            await self._publish_step(agent, active, item, persist)
 
         active.steps = ProviderWorkSteps(publish, clock=self.now)
         if session is not None:
@@ -431,6 +433,32 @@ class DeliveryService:
 
             active.drafts = ProviderReplyDrafts(Harness(session.harness), draft)
         self.notify_timeline(agent)
+
+    async def _publish_step(
+        self,
+        agent: UUID,
+        active: LiveTurn,
+        item: TimelineItem,
+        persist: Callable[[TimelineItem], TimelineItemV4 | None],
+    ) -> None:
+        previous, active.work[item.item_id] = active.work.get(item.item_id), item
+        if self._publish_item is None:
+            self.notify_timeline(agent)
+            return
+        appended = _appended_text(previous, item)
+        rev = active.stream_revs.get(item.item_id)
+        if appended is not None and rev is not None:
+            if self._publish_delta is not None:
+                self._publish_delta(agent, item.item_id, rev, appended)
+            return
+        stored = await asyncio.to_thread(persist, item)
+        if stored is None:
+            return
+        if stored.status is TimelineItemStatus.STREAMING:
+            active.stream_revs[stored.item_id] = stored.rev
+        else:
+            _ = active.stream_revs.pop(stored.item_id, None)
+        self._publish_item(agent, stored)
 
     def _finished(self, agent: UUID, state: AgentLane) -> None:
         active, state.active = state.active, None
@@ -496,9 +524,20 @@ class DeliveryService:
             case _:
                 pass
 
+    async def _settle_ending_turn(self, state: AgentLane, event: ArpEvent) -> None:
+        # Open text lives only in memory. Save it before the turn closes and its record is projected.
+        active = state.active
+        if active is None or active.steps is None:
+            return
+        if isinstance(event, TurnStarted) or (
+            isinstance(event, (TurnCompleted, TurnFaulted)) and event.turn_id == active.turn.turn_id
+        ):
+            await active.steps.finish()
+
     async def _observe(
         self, agent: UUID, state: AgentLane, session: HarnessSession, event: ArpEvent
     ) -> None:
+        await self._settle_ending_turn(state, event)
         active = self._observe_identity(agent, state, event)
         if await self._driver.observe_event(agent, session, event):
             state.exited = True
@@ -686,6 +725,8 @@ class DeliveryService:
                 await self._driver.close_session(agent, session, reason=reason)
                 if state.reader is not None:
                     await state.reader
+                if state.active is not None and state.active.steps is not None:
+                    await state.active.steps.finish()
                 if state.projection is not None:
                     await state.projection
                 record = await self._driver.project(

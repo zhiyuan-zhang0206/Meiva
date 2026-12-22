@@ -99,9 +99,10 @@ class ProviderWorkSteps:
         elif isinstance(event, (ReasoningDelta, ReasoningText, TextDelta, AssistantText)):
             await self._text(event, public_complete=admitted and reply_proven)
         elif isinstance(event, TextBlockCompleted):
-            if event.kind == "reasoning":
-                _ = await self._settle(work_item_id(DraftKind.REASONING, event.block))
-            elif admitted and reply_proven:
+            reasoning = event.kind == "reasoning"
+            kind = DraftKind.REASONING if reasoning else DraftKind.ASSISTANT_MESSAGE
+            _ = await self._settle(work_item_id(kind, event.block))
+            if not reasoning and admitted and reply_proven:
                 text = self._texts.get((DraftKind.ASSISTANT_MESSAGE, event.block), "")
                 await self._chat(event.block, text, public_complete=True)
 
@@ -127,7 +128,9 @@ class ProviderWorkSteps:
         if isinstance(event, (ToolUse, ToolResult, TextDelta, AssistantText)) or (
             isinstance(event, TextBlockCompleted) and event.kind != "reasoning"
         ):
-            await self._settle_reasoning()
+            await self._settle_open("reasoning")
+        if isinstance(event, (ToolUse, ReasoningDelta, ReasoningText)):
+            await self._settle_open("assistant_message")
         await self._dispatch_event(
             event,
             admitted=admitted,
@@ -136,20 +139,25 @@ class ProviderWorkSteps:
             reply_proven=reply_proven,
         )
 
-    async def _settle_reasoning(self) -> None:
+    async def finish(self) -> None:
+        """Publish text whose block never closed, as far as it was received."""
+        await self._settle_open("reasoning", "assistant_message")
+
+    async def _settle_open(self, *kinds: str) -> None:
         for item_id, item in self._items.items():
-            if item.kind == "reasoning" and item.activity_pending:
+            if item.kind in kinds and item.activity_pending:
                 _ = await self._settle(item_id)
 
     async def _settle(self, item_id: str) -> bool:
         item = self._items.get(item_id)
         if item is None or not item.activity_pending:
             return False
-        ended_at = self.clock().astimezone(UTC).isoformat()
-        self._ended_at[item_id] = ended_at
-        settled = item.model_copy(update={"activity_pending": None, "ended_at": ended_at})
+        settled = item.model_copy(update={"activity_pending": None})
+        if item.kind != "assistant_message":
+            ended_at = self.clock().astimezone(UTC).isoformat()
+            self._ended_at[item_id] = self._thinking_since = ended_at
+            settled = settled.model_copy(update={"ended_at": ended_at})
         self._items[item_id] = settled
-        self._thinking_since = ended_at
         if self._confirmed or item_id in self._proven:
             await self.publish(settled)
         return True
@@ -249,21 +257,27 @@ class ProviderWorkSteps:
             text = self._texts.get(key, "") + text
         elif event.already_streamed and key in self._texts:
             if not public_complete:
+                _ = await self._settle(work_item_id(kind, block))
                 return
             text = self._texts[key]
         text = text[: _BODY_LIMIT + 1]
         self._texts[key] = text
         if not reasoning:
             await self._chat(
-                block, text, public_complete=public_complete and isinstance(event, AssistantText)
+                block,
+                text,
+                public_complete=public_complete and isinstance(event, AssistantText),
+                pending=isinstance(event, TextDelta),
             )
         elif text.strip():
             await self._save(kind, block, text, pending=isinstance(event, ReasoningDelta))
 
-    async def _chat(self, block: str, text: str, *, public_complete: bool) -> None:
+    async def _chat(
+        self, block: str, text: str, *, public_complete: bool, pending: bool = False
+    ) -> None:
         visibility = work_chat_visibility(text)
         if visibility is not None and visibility[0] and (not visibility[1] or public_complete):
-            await self._save(DraftKind.ASSISTANT_MESSAGE, block, text)
+            await self._save(DraftKind.ASSISTANT_MESSAGE, block, text, pending=pending)
 
     def _timing(self, kind: DraftKind, item_id: str, *, pending: bool) -> dict[str, object]:
         if kind == DraftKind.ASSISTANT_MESSAGE:
@@ -273,7 +287,9 @@ class ProviderWorkSteps:
                 if previous is None
                 else previous.created_at
             )
-            return {"created_at": stamp}
+            # A settled row never reopens, so text arriving after that is saved as settled.
+            open_text = pending and (previous is None or previous.activity_pending)
+            return {"created_at": stamp, "activity_pending": True if open_text else None}
         now = self.clock().astimezone(UTC).isoformat()
         if item_id not in self._started_at:
             if kind == DraftKind.REASONING:

@@ -1,0 +1,205 @@
+"""A DeliveryService over a real agent.db, driven by a session whose events the test sends."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncGenerator, Callable, Sequence
+from pathlib import Path
+from threading import Lock
+from uuid import UUID
+
+from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.harness.arp.commands import SteerCommand, TextBlock
+from base.api_contracts.harness.arp.events import (
+    ArpEvent,
+    ContextUsage,
+    InputInContext,
+    TurnFaulted,
+    TurnOrigin,
+    TurnStarted,
+)
+from base.lm.harness.cancel import CancelReport
+from base.lm.harness.delivery import HarnessInput
+from base.lm.harness.protocol import HarnessSession
+from base.lm.harness.session import BackgroundWork
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_local,
+)
+from meiva_meta_harness.agent_host.invocation.host_local import (
+    HarnessTurn,
+    HostLocalNode,
+    HostLocalWrites,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_session import (
+    RecordDrain,
+    Terminal,
+)
+from meiva_meta_harness.domain.inbox.host_write import (
+    InboundRequest,
+    OperationKey,
+    OriginPrincipal,
+)
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
+
+
+class QueuedWake:
+    def __init__(self, wake: asyncio.Event) -> None:
+        self._wake = wake
+        self._loop = asyncio.get_running_loop()
+
+    def wake(self, agent: UUID) -> None:
+        del agent
+        _ = self._loop.call_soon_threadsafe(self._wake.set)
+
+
+def delivery_writes(root: Path, wake: asyncio.Event) -> HostLocalWrites:
+    host_dir = root / "host"
+    (host_dir / str(AGENT)).mkdir(parents=True)
+    node = HostLocalNode(
+        host_dir,
+        host_dir / "host.db",
+        CLUSTER,
+        frozenset({"mini", "air"}),
+        "mini",
+        False,
+        2,
+        Lock(),
+    )
+    writes = HostLocalWrites(node, lambda _, target: target == AGENT, QueuedWake(wake))
+    writes.activate(AGENT)
+    record_local(writes.node.host_db, writes.node.local_node, AGENT)
+    return writes
+
+
+def accept(writes: HostLocalWrites, text: str, delivery: InboxDelivery) -> int:
+    return writes.accept(
+        InboundRequest(
+            AGENT,
+            OriginPrincipal("user:fixture"),
+            OperationKey(f"node-send-v2:{text}"),
+            InboxKind.USER,
+            text,
+            delivery=delivery,
+        )
+    ).receipt.inbox_id
+
+
+async def wait_for(predicate: Callable[[], bool], message: str) -> None:
+    for _ in range(500):
+        if predicate():
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError(message)
+
+
+class GapSession:
+    harness: str = Harness.ANTIGRAVITY.value
+
+    def __init__(self) -> None:
+        self._events: asyncio.Queue[ArpEvent | None] = asyncio.Queue()
+        self.delivered_keys: list[str] = []
+
+    @property
+    def generation(self) -> int:
+        return 0
+
+    async def start(self, *, resume: str | None = None) -> None:
+        del resume
+
+    async def deliver(self, inputs: Sequence[HarnessInput]) -> None:
+        self.delivered_keys.extend(entry.key for entry in inputs)
+        await self._events.put(
+            TurnStarted(
+                turn_id="agy:gap-1",
+                generation=0,
+                origin=TurnOrigin.INPUT,
+                keys=tuple(entry.key for entry in inputs),
+            )
+        )
+
+    async def confirm_in_context(self, turn_id: str, keys: Sequence[str]) -> None:
+        for key in keys:
+            await self._events.put(InputInContext(key=key, turn_id=turn_id, generation=0))
+
+    async def steer(self, command: SteerCommand) -> bool:
+        del command
+        return True
+
+    async def interrupt(self, *, turn_id: str | None = None) -> CancelReport:
+        await self._events.put(TurnFaulted(turn_id=turn_id or "agy:gap-1", error="interrupted"))
+        return CancelReport(turn_id or "agy:gap-1", 0.0, True, (), (), 0.0, None, None)
+
+    async def compact(self) -> None:
+        return None
+
+    def context_usage(self) -> ContextUsage | None:
+        return None
+
+    async def close(self, *, reason: str = "closed") -> None:
+        del reason
+
+    def background_work(self) -> BackgroundWork:
+        return BackgroundWork(())
+
+    def push_eof(self) -> None:
+        self._events.put_nowait(None)
+
+    async def events(self) -> AsyncGenerator[ArpEvent, None]:
+        while (event := await self._events.get()) is not None:
+            yield event
+
+
+class GapDriver:
+    def __init__(self, session: GapSession) -> None:
+        self._session = session
+        self.projected = False
+
+    async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
+        del agent, first
+        return self._session
+
+    async def prepare_input(
+        self, agent: UUID, session: HarnessSession, batch: HarnessTurn
+    ) -> HarnessInput:
+        del agent, session
+        return HarnessInput(batch.key, (TextBlock("prompt"),))
+
+    async def observe_event(self, agent: UUID, session: HarnessSession, event: ArpEvent) -> bool:
+        del agent, session, event
+        return False
+
+    async def project(
+        self,
+        agent: UUID,
+        session: HarnessSession,
+        *,
+        writer_alive: bool,
+        terminal: Terminal | None,
+        submitted: tuple[HarnessTurn, ...],
+    ) -> RecordDrain:
+        del agent, session, terminal, submitted
+        self.projected = True
+        if writer_alive:
+            raise ValueError("Provider record changed during projection")
+        return RecordDrain(frozenset(), ambiguous=True)
+
+    async def close_session(self, agent: UUID, session: HarnessSession, *, reason: str) -> None:
+        del agent, session, reason
+        self._session.push_eof()
+
+
+class OrderDriver(GapDriver):
+    async def project(
+        self,
+        agent: UUID,
+        session: HarnessSession,
+        *,
+        writer_alive: bool,
+        terminal: Terminal | None,
+        submitted: tuple[HarnessTurn, ...],
+    ) -> RecordDrain:
+        del agent, session, writer_alive, terminal, submitted
+        self.projected = True
+        return RecordDrain(frozenset(), ambiguous=False)

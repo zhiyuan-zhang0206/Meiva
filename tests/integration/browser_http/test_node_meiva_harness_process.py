@@ -78,11 +78,12 @@ def _rows(response: httpx.Response) -> list[dict[str, JsonValue]]:
 
 
 def _projected(response: httpx.Response, replies: int) -> bool:
-    """Idle, and the record has completed the turn: only the record dates a row's creation."""
+    """Idle, and the record has completed the turn: only the record names the harness turn."""
     if response.status_code != 200:
         return False
     rows = _rows(response)
-    done = [row for row in rows if row["kind"] == "assistant_message" and row["created_at"]]
+    replied = (row["meta"] for row in rows if row["kind"] == "assistant_message")
+    done = [meta for meta in replied if isinstance(meta, dict) and meta.get("provider_turn_id")]
     return _OBJECT.validate_json(response.content)["run_status"] == "idle" and len(done) >= replies
 
 

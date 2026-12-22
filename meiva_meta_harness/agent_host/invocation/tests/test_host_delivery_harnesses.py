@@ -5,10 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
-from threading import Lock
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
@@ -19,11 +18,8 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemStatus,
     TimelineItemV4,
 )
-from base.api_contracts.harness.arp.commands import SteerCommand, TextBlock
+from base.api_contracts.harness.arp.commands import SteerCommand
 from base.api_contracts.harness.arp.events import (
-    ArpEvent,
-    ContextUsage,
-    InputInContext,
     TurnFaulted,
     TurnOrigin,
     TurnStarted,
@@ -32,29 +28,17 @@ from base.clock import Clock
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.base_session import SessionBinding, SessionClock
-from base.lm.harness.cancel import CancelReport
 from base.lm.harness.codex import CodexConfig, JsonRpcError
 from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.codex.tests.fake_app_server import CODEX_PID, FakeAppServer
 from base.lm.harness.codex.tests.support import ScriptedProbe, turn_text
 from base.lm.harness.delivery import HarnessInput
-from base.lm.harness.protocol import HarnessSession
-from base.lm.harness.session import BackgroundWork
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import (
-    HarnessTurn,
-    HostLocalNode,
     HostLocalWrites,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_session import (
-    RecordDrain,
-    Terminal,
-)
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import external_driver
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
@@ -66,12 +50,20 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     read_projected_turn_for_inbox,
     read_projected_turn_inputs,
 )
+from meiva_meta_harness.agent_host.invocation.tests.delivery_fixture import (
+    GapDriver,
+    GapSession,
+    OrderDriver,
+    accept,
+    delivery_writes,
+    wait_for,
+)
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
 )
-from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
@@ -79,56 +71,6 @@ _THREAD = str(UUID(int=7))
 _AGY_CLI = Path(__file__).parents[1] / "provider" / "tests" / "host_agy_cli.py"
 _STAMP = "2026-12-18T00:00:00Z"
 _MS = 1797033600000
-
-
-class _QueuedWake:
-    def __init__(self, wake: asyncio.Event) -> None:
-        self._wake = wake
-        self._loop = asyncio.get_running_loop()
-
-    def wake(self, agent: UUID) -> None:
-        del agent
-        _ = self._loop.call_soon_threadsafe(self._wake.set)
-
-
-def _writes(root: Path, wake: asyncio.Event) -> HostLocalWrites:
-    host_dir = root / "host"
-    (host_dir / str(AGENT)).mkdir(parents=True)
-    node = HostLocalNode(
-        host_dir,
-        host_dir / "host.db",
-        CLUSTER,
-        frozenset({"mini", "air"}),
-        "mini",
-        False,
-        2,
-        Lock(),
-    )
-    writes = HostLocalWrites(node, lambda _, target: target == AGENT, _QueuedWake(wake))
-    writes.activate(AGENT)
-    record_local(writes.node.host_db, writes.node.local_node, AGENT)
-    return writes
-
-
-def _accept(writes: HostLocalWrites, text: str, delivery: InboxDelivery) -> int:
-    return writes.accept(
-        InboundRequest(
-            AGENT,
-            OriginPrincipal("user:fixture"),
-            OperationKey(f"node-send-v2:{text}"),
-            InboxKind.USER,
-            text,
-            delivery=delivery,
-        )
-    ).receipt.inbox_id
-
-
-async def _wait_for(predicate: Callable[[], bool], message: str) -> None:
-    for _ in range(500):
-        if predicate():
-            return
-        await asyncio.sleep(0.02)
-    raise AssertionError(message)
 
 
 async def _wait_turn(
@@ -353,13 +295,13 @@ def _codex_delivery(
 async def test_codex_delivery_batches_pending_rows(tmp_path: Path) -> None:
     root = tmp_path.resolve()
     wake = asyncio.Event()
-    writes = _writes(root, wake)
+    writes = delivery_writes(root, wake)
     provider = root / ".codex"
     server = _RolloutAppServer(provider, _THREAD)
     clock = system_clock()
     reader, delivery = _codex_delivery(root, writes, clock, server)
-    first = _accept(writes, "first codex input", InboxDelivery.QUEUE)
-    second = _accept(writes, "second codex input", InboxDelivery.QUEUE)
+    first = accept(writes, "first codex input", InboxDelivery.QUEUE)
+    second = accept(writes, "second codex input", InboxDelivery.QUEUE)
     stop = asyncio.Event()
     worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
     try:
@@ -392,16 +334,16 @@ async def test_codex_delivery_batches_pending_rows(tmp_path: Path) -> None:
 async def test_codex_terminal_waits_for_durable_record(tmp_path: Path) -> None:
     root = tmp_path.resolve()
     wake, stop = asyncio.Event(), asyncio.Event()
-    writes = _writes(root, wake)
+    writes = delivery_writes(root, wake)
     server = _RolloutAppServer(root / ".codex", _THREAD)
     reader, delivery = _codex_delivery(root, writes, system_clock(), server)
-    inbox_id = _accept(writes, "Delayed rollout", InboxDelivery.QUEUE)
+    inbox_id = accept(writes, "Delayed rollout", InboxDelivery.QUEUE)
     worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
     try:
         native_turn, _key, _prompt = await server.wait_turn(1)
-        await _wait_for(lambda: delivery.running_turn_id(AGENT) is not None, "Turn did not open")
+        await wait_for(lambda: delivery.running_turn_id(AGENT) is not None, "Turn did not open")
         server.complete_turn(native_turn, "recorded after notification", flush=False)
-        await _wait_for(lambda: delivery.running_turn_id(AGENT) is None, "Turn did not close live")
+        await wait_for(lambda: delivery.running_turn_id(AGENT) is None, "Turn did not close live")
         with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
             assert read_projected_turn_for_inbox(conn, inbox_id) is None
         server.record_completed(native_turn, "recorded after notification")
@@ -422,24 +364,22 @@ async def test_codex_rejected_flush_returns_the_steer_row_to_the_next_turn(
 ) -> None:
     root = tmp_path.resolve()
     wake = asyncio.Event()
-    writes = _writes(root, wake)
+    writes = delivery_writes(root, wake)
     provider = root / ".codex"
     server = _RolloutAppServer(provider, _THREAD)
     clock = system_clock()
     _reader, delivery = _codex_delivery(root, writes, clock, server)
-    root_id = _accept(writes, "codex root input", InboxDelivery.STEER)
+    root_id = accept(writes, "codex root input", InboxDelivery.STEER)
     stop = asyncio.Event()
     worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
     try:
         first_turn_id, first_key, _ = await server.wait_turn(1)
         assert first_key == combined_input_key(AGENT, [root_id])
         server.steer_error = JsonRpcError(-32600, "no active turn to steer")
-        steered = _accept(writes, "codex rejected steer", InboxDelivery.STEER)
+        steered = accept(writes, "codex rejected steer", InboxDelivery.STEER)
         wake.set()
-        await _wait_for(
-            lambda: "turn/steer" in server.methods(), "Codex did not attempt turn/steer"
-        )
-        await _wait_for(
+        await wait_for(lambda: "turn/steer" in server.methods(), "Codex did not attempt turn/steer")
+        await wait_for(
             lambda: delivery.running_inputs(AGENT) == (root_id,),
             "Codex rejected steer did not return to pending",
         )
@@ -473,7 +413,7 @@ async def test_codex_rejected_flush_returns_the_steer_row_to_the_next_turn(
 async def test_antigravity_delivery_batches_pending_rows(tmp_path: Path) -> None:
     root = tmp_path.resolve()
     wake = asyncio.Event()
-    writes = _writes(root, wake)
+    writes = delivery_writes(root, wake)
     executable = root / "agy"
     _ = executable.write_text(
         f"#!{sys.executable}\n{_AGY_CLI.read_text(encoding='utf-8')}", encoding="utf-8"
@@ -496,8 +436,8 @@ async def test_antigravity_delivery_batches_pending_rows(tmp_path: Path) -> None
         mint_selection=lambda: UUID(int=123).hex,
         sender_lookup=lambda _agent: lambda _uuid: (None, None),
     )
-    first = _accept(writes, "first agy input", InboxDelivery.QUEUE)
-    second = _accept(writes, "second agy input", InboxDelivery.QUEUE)
+    first = accept(writes, "first agy input", InboxDelivery.QUEUE)
+    second = accept(writes, "second agy input", InboxDelivery.QUEUE)
     stop = asyncio.Event()
     worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
     try:
@@ -529,7 +469,7 @@ async def test_antigravity_refused_model_halts_admission_until_the_model_changes
 ) -> None:
     root = tmp_path.resolve()
     wake = asyncio.Event()
-    writes = _writes(root, wake)
+    writes = delivery_writes(root, wake)
     executable = root / "agy"
     _ = executable.write_text(
         f"#!{sys.executable}\n{_AGY_CLI.read_text(encoding='utf-8')}", encoding="utf-8"
@@ -556,12 +496,12 @@ async def test_antigravity_refused_model_halts_admission_until_the_model_changes
         sender_lookup=lambda _agent: lambda _uuid: (None, None),
         admit=driver.ready,
     )
-    inbox_id = _accept(writes, "hello", InboxDelivery.QUEUE)
+    inbox_id = accept(writes, "hello", InboxDelivery.QUEUE)
     launches = root / "launches"
     stop = asyncio.Event()
     worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
     try:
-        await _wait_for(lambda: AGENT in driver.config_halts, "the refused model did not halt")
+        await wait_for(lambda: AGENT in driver.config_halts, "the refused model did not halt")
         for _ in range(3):
             wake.set()
             await asyncio.sleep(0.1)
@@ -584,102 +524,6 @@ async def test_antigravity_refused_model_halts_admission_until_the_model_changes
         wake.set()
         delivery.cancel_for_shutdown()
         await asyncio.wait_for(worker, 5)
-
-
-class _GapSession:
-    harness: str = Harness.ANTIGRAVITY.value
-
-    def __init__(self) -> None:
-        self._events: asyncio.Queue[ArpEvent | None] = asyncio.Queue()
-        self.delivered_keys: list[str] = []
-
-    @property
-    def generation(self) -> int:
-        return 0
-
-    async def start(self, *, resume: str | None = None) -> None:
-        del resume
-
-    async def deliver(self, inputs: Sequence[HarnessInput]) -> None:
-        self.delivered_keys.extend(entry.key for entry in inputs)
-        await self._events.put(
-            TurnStarted(
-                turn_id="agy:gap-1",
-                generation=0,
-                origin=TurnOrigin.INPUT,
-                keys=tuple(entry.key for entry in inputs),
-            )
-        )
-
-    async def confirm_in_context(self, turn_id: str, keys: Sequence[str]) -> None:
-        for key in keys:
-            await self._events.put(InputInContext(key=key, turn_id=turn_id, generation=0))
-
-    async def steer(self, command: SteerCommand) -> bool:
-        del command
-        return True
-
-    async def interrupt(self, *, turn_id: str | None = None) -> CancelReport:
-        await self._events.put(TurnFaulted(turn_id=turn_id or "agy:gap-1", error="interrupted"))
-        return CancelReport(turn_id or "agy:gap-1", 0.0, True, (), (), 0.0, None, None)
-
-    async def compact(self) -> None:
-        return None
-
-    def context_usage(self) -> ContextUsage | None:
-        return None
-
-    async def close(self, *, reason: str = "closed") -> None:
-        del reason
-
-    def background_work(self) -> BackgroundWork:
-        return BackgroundWork(())
-
-    def push_eof(self) -> None:
-        self._events.put_nowait(None)
-
-    async def events(self) -> AsyncGenerator[ArpEvent, None]:
-        while (event := await self._events.get()) is not None:
-            yield event
-
-
-class _GapDriver:
-    def __init__(self, session: _GapSession) -> None:
-        self._session = session
-        self.projected = False
-
-    async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
-        del agent, first
-        return self._session
-
-    async def prepare_input(
-        self, agent: UUID, session: HarnessSession, batch: HarnessTurn
-    ) -> HarnessInput:
-        del agent, session
-        return HarnessInput(batch.key, (TextBlock("prompt"),))
-
-    async def observe_event(self, agent: UUID, session: HarnessSession, event: ArpEvent) -> bool:
-        del agent, session, event
-        return False
-
-    async def project(
-        self,
-        agent: UUID,
-        session: HarnessSession,
-        *,
-        writer_alive: bool,
-        terminal: Terminal | None,
-        submitted: tuple[HarnessTurn, ...],
-    ) -> RecordDrain:
-        del agent, session, terminal, submitted
-        self.projected = True
-        if writer_alive:
-            raise ValueError("Provider record changed during projection")
-        return RecordDrain(frozenset(), ambiguous=True)
-
-    async def close_session(self, agent: UUID, session: HarnessSession, *, reason: str) -> None:
-        del agent, session, reason
-        self._session.push_eof()
 
 
 def _inbox_item(db_path: Path, store: TimelineStoreV4, inbox_id: int) -> TimelineItemV4:
@@ -716,9 +560,9 @@ def _assert_gap_settled(
 async def test_inbound_marks_completed_on_delivery_despite_projection_gap(tmp_path: Path) -> None:
     root = tmp_path.resolve()
     wake = asyncio.Event()
-    writes = _writes(root, wake)
-    session = _GapSession()
-    driver = _GapDriver(session)
+    writes = delivery_writes(root, wake)
+    session = GapSession()
+    driver = GapDriver(session)
     published: list[TimelineItemV4] = []
     delivery = DeliveryService(
         writes,
@@ -727,7 +571,7 @@ async def test_inbound_marks_completed_on_delivery_despite_projection_gap(tmp_pa
         mint_selection=lambda: UUID(int=2697).hex,
         publish_item=lambda _agent, item: published.append(item),
     )
-    user_inbox = _accept(writes, "rapid msg 345", InboxDelivery.STEER)
+    user_inbox = accept(writes, "rapid msg 345", InboxDelivery.STEER)
     peer_inbox = writes.accept(
         InboundRequest(
             AGENT,
@@ -749,7 +593,7 @@ async def test_inbound_marks_completed_on_delivery_despite_projection_gap(tmp_pa
     stop = asyncio.Event()
     worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
     try:
-        await _wait_for(
+        await wait_for(
             lambda: len(session.delivered_keys) == 1,
             "Batch was not handed to session.deliver()",
         )
@@ -758,7 +602,7 @@ async def test_inbound_marks_completed_on_delivery_despite_projection_gap(tmp_pa
         assert _inbox_item(db_path, store, user_inbox).status is TimelineItemStatus.PENDING
         assert _inbox_item(db_path, store, peer_inbox).status is TimelineItemStatus.PENDING
         await session.confirm_in_context("agy:gap-1", session.delivered_keys)
-        await _wait_for(
+        await wait_for(
             lambda: (
                 {item.inbox_id for item in published if item.status is TimelineItemStatus.COMPLETED}
                 >= {user_inbox, peer_inbox}
@@ -767,7 +611,7 @@ async def test_inbound_marks_completed_on_delivery_despite_projection_gap(tmp_pa
         )
         # Complete the turn and wait for live record projection to fail with the gap error.
         await session._events.put(TurnFaulted(turn_id="agy:gap-1", error="gap"))
-        await _wait_for(lambda: driver.projected, "Live projection did not execute")
+        await wait_for(lambda: driver.projected, "Live projection did not execute")
         assert driver.projected
         _assert_gap_settled(
             db_path, store, user_inbox, peer_inbox, user_before.rev, peer_before.rev, published
@@ -779,7 +623,7 @@ async def test_inbound_marks_completed_on_delivery_despite_projection_gap(tmp_pa
         await asyncio.wait_for(worker, 5)
 
 
-class _OrderSession(_GapSession):
+class _OrderSession(GapSession):
     def __init__(self) -> None:
         super().__init__()
         self.turn_count = 0
@@ -806,27 +650,12 @@ class _OrderSession(_GapSession):
         return True
 
 
-class _OrderDriver(_GapDriver):
-    async def project(
-        self,
-        agent: UUID,
-        session: HarnessSession,
-        *,
-        writer_alive: bool,
-        terminal: Terminal | None,
-        submitted: tuple[HarnessTurn, ...],
-    ) -> RecordDrain:
-        del agent, session, writer_alive, terminal, submitted
-        self.projected = True
-        return RecordDrain(frozenset(), ambiguous=False)
-
-
 class _OrderFixture:
     def __init__(self, root: Path) -> None:
         self.wake = asyncio.Event()
-        self.writes = _writes(root, self.wake)
+        self.writes = delivery_writes(root, self.wake)
         self.session = _OrderSession()
-        self.driver = _OrderDriver(self.session)
+        self.driver = OrderDriver(self.session)
         self.published: list[TimelineItemV4] = []
         self.store = TimelineStoreV4()
         self.db_path = self.writes.node.agent_state_dir / str(AGENT) / "agent.db"
@@ -866,7 +695,7 @@ class _OrderFixture:
         return item
 
     async def wait_completed(self, inbox_id: int, message: str) -> None:
-        await _wait_for(
+        await wait_for(
             lambda: any(
                 item.inbox_id == inbox_id and item.status is TimelineItemStatus.COMPLETED
                 for item in self.published
@@ -879,17 +708,17 @@ async def test_managed_steer_and_queued_inputs_promote_to_tail_on_llm_entry(
     tmp_path: Path,
 ) -> None:
     fx = _OrderFixture(tmp_path.resolve())
-    u1 = _accept(fx.writes, "user 1", InboxDelivery.STEER)
+    u1 = accept(fx.writes, "user 1", InboxDelivery.STEER)
     stop = asyncio.Event()
     worker = asyncio.create_task(fx.delivery.run_inbox(AGENT, fx.wake, stop))
     try:
-        await _wait_for(lambda: fx.session.turn_count == 1, "Turn 1 did not start")
+        await wait_for(lambda: fx.session.turn_count == 1, "Turn 1 did not start")
         await asyncio.sleep(0.05)
         assert fx.item_for(u1).status is TimelineItemStatus.PENDING
         await fx.session.confirm_in_context("turn-1", fx.session.turn_keys[1])
         await fx.wait_completed(u1, "Turn 1 input did not complete on InputInContext")
         fx.append_step("w1", TimelineItemKind.REASONING, "worked 1")
-        u2 = _accept(fx.writes, "steer 2", InboxDelivery.STEER)
+        u2 = accept(fx.writes, "steer 2", InboxDelivery.STEER)
         fx.wake.set()
         _ = await asyncio.wait_for(fx.session.steer_received.wait(), 5)
         # Steer was handed to session.steer(), NOT yet in LLM context: remains pending.
@@ -902,10 +731,10 @@ async def test_managed_steer_and_queued_inputs_promote_to_tail_on_llm_entry(
         fx.append_step("w2", TimelineItemKind.REASONING, "worked 2")
 
         # User 3 queues while Turn 1 is still active; Turn 1 finishes with Assistant 1.
-        u3 = _accept(fx.writes, "queued 3", InboxDelivery.QUEUE)
+        u3 = accept(fx.writes, "queued 3", InboxDelivery.QUEUE)
         fx.append_step("a1", TimelineItemKind.ASSISTANT_MESSAGE, "assistant 1")
         await fx.session._events.put(TurnFaulted(turn_id="turn-1", error="done"))
-        await _wait_for(lambda: fx.session.turn_count == 2, "Turn 2 did not start")
+        await wait_for(lambda: fx.session.turn_count == 2, "Turn 2 did not start")
         await asyncio.sleep(0.05)
         assert fx.item_for(u3).status is TimelineItemStatus.PENDING
         await fx.session.confirm_in_context("turn-2", fx.session.turn_keys[2])
