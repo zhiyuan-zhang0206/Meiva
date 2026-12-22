@@ -155,6 +155,33 @@ it("shows the working ring on running live sidebar rows and removes it when idle
   expect(container.querySelectorAll("[data-testid=working-slot]")).toHaveLength(2);
 });
 
+it("puts the working slot left of the attention bar and keeps it reserved when idle", () => {
+  const agent = "0190a000-0000-7000-8000-000000000407";
+  const row = (status: "running" | "idling") => (
+    <AgentSidebar
+      {...handlers}
+      liveAgents={[{
+        agent, alias: "407", label: "Unread", status,
+        chat_view: { hidden: false, unread: true, seen_seq: "1", manual_unread_revision: null },
+      }]}
+    />
+  );
+  const { rerender } = wrap(row("running"));
+  const slot = screen.getByTestId("working-slot");
+  const bar = screen.getByTestId("attention-bar");
+  // The bar sits out of flow 13px from the row edge, inside the slot's 8px trailing margin.
+  expect(slot.nextElementSibling).toBe(bar);
+  expect(slot.className).toContain("mr-2");
+  expect(bar.className).toContain("absolute right-[13px]");
+  const workingSlotClass = slot.className;
+
+  rerender(row("idling"));
+  expect(screen.getByTestId("working-slot")).toBe(slot);
+  expect(slot.childElementCount).toBe(0);
+  expect(slot.className).toBe(workingSlotClass);
+  expect(screen.getByTestId("attention-bar")).toBe(bar);
+});
+
 it.each([false, true])("groups authorized agents by parent and sorts each branch numerically (mobile=%s)", (mobile) => {
   const roster = [
     { agent: "0190a000-0000-7000-8000-000000000001", alias: "305", label: "Studio", parent: { agent: "0190a000-0000-7000-8000-000000000002" }, active_workers_count: 1 },
@@ -655,10 +682,10 @@ describe("Sidebar compactness and hover model/effort formatting", () => {
     expect(list.className).not.toContain("px-1.5");
     const pill = container.querySelector<HTMLElement>(".agent-row-pill")!;
     expect(pill.className).toContain("pr-1.5");
-    expect(container.querySelector<HTMLElement>('[data-testid="working-slot"]')?.className).toContain("ml-2");
+    expect(container.querySelector<HTMLElement>('[data-testid="working-slot"]')?.className).toContain("mr-2");
     const markup = renderToStaticMarkup(<AgentRowPill depth={0} active={false}><span>x</span></AgentRowPill>);
     expect(markup).toContain("padding-left:min(6px, 30%)");
-    expect(ATTENTION_BAR_CLASS).toContain("right-[25px]");
+    expect(ATTENTION_BAR_CLASS).toContain("right-[13px]");
   });
 
   it("renders model and effort values without redundant labels and handles absent fields", async () => {
