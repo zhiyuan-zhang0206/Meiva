@@ -127,7 +127,7 @@ async def test_sdk_status_reads_current_bridge_projection(tmp_path: Path) -> Non
         sdk.register_external_bridge(bridge)
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_tool_process(path))
-        with sdk.register_harness_process(AGENT, home, caller.pid, disabled=()):
+        with sdk.register_harness_process(AGENT, home, caller.pid):
             assert await _request(caller, b"status") == "unavailable"
             _project_running_status(writes, binding)
             assert await _request(caller, b"status") == "running"

@@ -31,6 +31,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
     ManagedBirthService,
+    ManagedBirthState,
     prepare_managed_birth,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.lifecycle_capability import (
@@ -44,6 +45,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     HostConfig,
     NodeConfig,
+    read_config,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import ensure_host_db
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import (
@@ -201,6 +203,33 @@ def birth_fixture(path: Path) -> tuple[BirthRequest, AgentConfig]:
     _ = config_path.write_text(bootstrap)
     fixture_registry(home).seed(source_sha256="0" * 64, agents=[old_agent])
     return BirthRequest(home, config_path, root, None), old_agent
+
+
+def managed_birth_state(
+    root: Path,
+    *,
+    numbering: AgentNumbering | None,
+    with_profiles: bool = True,
+    meiva_harness_executable: Path | None = None,
+) -> tuple[BirthRequest, ManagedBirthState, AgentConfig]:
+    root.mkdir(parents=True, exist_ok=True)
+    request, parent = birth_fixture(root)
+    workspace = root / "child-workspaces"
+    workspace.mkdir(mode=0o700)
+    node = read_config(request.config, home=request.home).model_copy(
+        update={
+            "agent_numbering": numbering,
+            "codex": Path("/usr/bin/false").resolve(),
+            "meiva_harness_executable": meiva_harness_executable,
+            "workspace_root": workspace,
+            "enable_sdk": True,
+        }
+    )
+    registry = fixture_registry(request.home)
+    prepared = prepare_managed_birth(node, registry=registry, meiva_home=request.home)
+    assert prepared is not None
+    profiles = prepared.profiles if with_profiles else ()
+    return request, ManagedBirthState(prepared.config, profiles, registry), parent
 
 
 def write_host_config(request: BirthRequest, config: HostConfig) -> None:

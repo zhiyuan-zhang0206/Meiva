@@ -1,6 +1,6 @@
 # meiva:note
 # Generates the capability reference from the host capability operation table: every operation's
-# name, family, caller principal, grant, mounted surfaces, placement, request/response contract
+# name, family, caller principal, mounted surfaces, placement, request/response contract
 # names and summary. Run after changing a capability row, or let pre-commit's
 # `capability-reference-fresh` hook fail on drift.
 # meiva:link meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/README.md
@@ -25,9 +25,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.bindings
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.table import (  # noqa: E402
     USER_SCOPED_PATH,
-    AgentSdkBinding,
     OperationBinding,
-    SdkBinding,
 )
 
 _REFERENCE_RELATIVE = Path(
@@ -58,8 +56,8 @@ User host-local routes accept `POST` with a JSON request body and answer with st
 and content type (`JSONAnswer`). The Local router also exposes `claim_identity`, which creates
 the calling session's Agent and binds it to that session.
 
-| Operation | Family | Caller / principal | Grant | Surfaces | Placement | Request / response contracts | Summary |
-|---|---|---|---|---|---|---|---|
+| Operation | Family | Caller / principal | Surfaces | Placement | Request / response contracts | Summary |
+|---|---|---|---|---|---|---|
 """
 
 
@@ -88,19 +86,6 @@ def _caller_principal(operation: OperationBinding) -> str:
     if operation.user is not None:
         callers.append("user")
     return "; ".join(callers)
-
-
-def _sdk_grant(binding: SdkBinding) -> str:
-    if isinstance(binding, AgentSdkBinding):
-        return binding.grant_label or "none"
-    return "none"
-
-
-def _grant(operation: OperationBinding) -> str:
-    if operation.sdk is None:
-        return "-"
-    grant = _sdk_grant(operation.sdk)
-    return grant if grant == "none" else f"`{grant}`"
 
 
 def _placement(operation: OperationBinding) -> str:
@@ -181,7 +166,6 @@ def render_reference(rows: Iterable[OperationBinding]) -> str:
                     f"`{operation.key}`",
                     _cell(operation.family),
                     _cell(_caller_principal(operation)),
-                    _cell(_grant(operation)),
                     _cell(_surface_names(operation)),
                     _cell(_placement(operation)),
                     _contracts(operation),

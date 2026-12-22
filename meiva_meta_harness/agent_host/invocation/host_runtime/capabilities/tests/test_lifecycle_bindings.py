@@ -1,4 +1,4 @@
-"""The lifecycle and shell capability rows: principal rules, grants and transport results."""
+"""The lifecycle and shell capability rows: principal rules and transport results."""
 
 from __future__ import annotations
 
@@ -101,10 +101,9 @@ class _FakeShells:
         return True
 
 
-def _agent_caller(disabled: tuple[str, ...] = ()) -> AgentCaller:
+def _agent_caller() -> AgentCaller:
     return AgentCaller(
         GRANDCHILD,
-        lambda name: name not in disabled,
         lambda: None,
         lambda _conn: None,
         nullcontext,
@@ -171,7 +170,7 @@ async def test_shell_rows_report_missing_shells_as_unavailable(tmp_path: Path) -
     ) == HostSDKRefusal(reason="unavailable")
 
 
-async def test_lifecycle_rows_enforce_grants_and_report_missing_hooks(tmp_path: Path) -> None:
+async def test_lifecycle_rows_run_their_hooks_and_report_missing_ones(tmp_path: Path) -> None:
     restart_calls: list[UUID] = []
 
     async def restart(agent: UUID, request: RestartSelf, authorize: Callable[[], None]) -> None:
@@ -193,14 +192,6 @@ async def test_lifecycle_rows_enforce_grants_and_report_missing_hooks(tmp_path: 
         message="hand off", config_overlay=SelfRestartOverlay(harness=Harness.CODEX, llm_model="m")
     )
     lifecycle = LifecycleAccess(restart=restart, timeline=timeline)
-    for grant, request in (
-        ("self.restart", restart_request),
-        ("self.timeline", ReadSelfTimeline()),
-    ):
-        host = capability_host(tmp_path / grant, lifecycle=lifecycle)
-        assert await sdk_routes.dispatch(
-            host.service, _agent_caller((grant,)), request
-        ) == HostSDKRefusal(reason="unauthorized")
     host = capability_host(tmp_path / "ok", lifecycle=lifecycle)
     assert (
         await sdk_routes.dispatch(host.service, _agent_caller(), restart_request) == RestartQueued()
@@ -287,22 +278,15 @@ async def test_detached_shell_completion_requires_agent_token_and_service_suppor
     ) == HostSDKRefusal(reason="unavailable")
 
 
-def test_shell_rows_carry_their_principal_and_grant_rules() -> None:
+def test_shell_rows_carry_their_principal_rules() -> None:
     by_key = {operation.key: operation for operation in OPERATIONS}
-    for key, request in (
-        ("shell_allocate", AllocateShellSession(cwd="/work", ttl_seconds=60)),
-        ("shell_renew", RenewShellSession(session_id=0, ttl_seconds=60)),
-        ("shell_release", ReleaseShellSession(session_id=0)),
-        ("shell_list", ListShellSessions()),
-    ):
+    for key in ("shell_allocate", "shell_renew", "shell_release", "shell_list"):
         binding = by_key[key].sdk
         assert isinstance(binding, AgentSdkBinding)
         assert (
             binding.principal,
-            binding.grant(request),
-            binding.grant_before_service,
             binding.recheck_active,
-        ) == ("agent", None, True, False)
+        ) == ("agent", False)
     completion = by_key["shell_complete_background"].sdk
     assert isinstance(completion, ShellCompletionSdkBinding)
     assert (completion.principal, completion.request) == (
@@ -311,23 +295,11 @@ def test_shell_rows_carry_their_principal_and_grant_rules() -> None:
     )
 
 
-def test_self_lifecycle_rows_carry_their_principal_and_grant_rules() -> None:
+def test_self_lifecycle_rows_carry_their_principal_rules() -> None:
     by_key = {operation.key: operation for operation in OPERATIONS}
     restart = by_key["self_restart"].sdk
     assert isinstance(restart, AgentSdkBinding)
-    request = RestartSelf(
-        message="m", config_overlay=SelfRestartOverlay(harness=Harness.CODEX, llm_model="m")
-    )
-    assert (restart.principal, restart.grant(request), restart.recheck_active) == (
-        "agent",
-        "self.restart",
-        False,
-    )
+    assert (restart.principal, restart.recheck_active) == ("agent", False)
     timeline = by_key["self_timeline"].sdk
     assert isinstance(timeline, AgentSdkBinding)
-    assert (
-        timeline.principal,
-        timeline.grant(ReadSelfTimeline()),
-        timeline.recheck_active,
-        timeline.grant_before_service,
-    ) == ("agent", "self.timeline", True, True)
+    assert (timeline.principal, timeline.recheck_active) == ("agent", True)

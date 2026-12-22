@@ -10,10 +10,6 @@ from base.native_process.ownership import OwnedProcess
 class UnverifiedCallerError(PermissionError): ...
 
 
-def sdk_allowed(disabled: tuple[str, ...], path: str) -> bool:
-    return not any(path == item or path.startswith(item + ".") for item in disabled)
-
-
 # meiva:note
 # The SDK registration of one provider process (a Claude Code or Codex CLI, an Antigravity
 # transport, a Meiva Harness execute_code child). It names the agent the process was opened for, not a
@@ -27,4 +23,3 @@ class LaunchSession:
     process: OwnedProcess
     agent: UUID
     workspace: Path
-    disabled: tuple[str, ...]

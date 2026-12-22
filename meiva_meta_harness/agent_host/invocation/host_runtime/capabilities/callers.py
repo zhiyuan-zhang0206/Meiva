@@ -29,7 +29,6 @@ class CapabilityRouting:
 @dataclass(frozen=True, slots=True)
 class AgentCaller:
     agent: UUID
-    allowed: Callable[[str], bool]
     require_active: Callable[[], None]
     authorize_source: Callable[[Connection], None]
     spawn_scope: Callable[[], AbstractContextManager[None]]

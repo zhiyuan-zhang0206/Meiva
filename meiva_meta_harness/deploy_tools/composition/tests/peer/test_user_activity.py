@@ -677,7 +677,7 @@ async def _spawn_from_sdk_process(sdk: HostSDKServer, agent: UUID, home: Path) -
         stderr=asyncio.subprocess.PIPE,
     )
     try:
-        with sdk.register_harness_process(agent, home, process.pid, disabled=()):
+        with sdk.register_harness_process(agent, home, process.pid):
             output, errors = await asyncio.wait_for(process.communicate(b"spawn-flexible\n"), 8)
         assert process.returncode == 0, errors.decode()
         return int(output)

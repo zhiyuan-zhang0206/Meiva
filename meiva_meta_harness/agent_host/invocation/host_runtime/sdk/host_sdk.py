@@ -1,6 +1,6 @@
 # meiva:note
 # The Unix-socket host SDK server: authenticates a launched agent or schedule process, checks its
-# SDK grants and active claim, and routes capability rows through `sdk_routes` to the registered
+# active claim, and routes capability rows through `sdk_routes` to the registered
 # capability service.
 # meiva:link meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/README.md
 
@@ -61,7 +61,6 @@ from ..interactions.host_shells import ShellExpiredError, ShellNotFoundError
 from ..interactions.sdk_contracts import (
     LaunchSession,
     UnverifiedCallerError,
-    sdk_allowed,
 )
 
 _REQUEST_TIMEOUT = 3.0
@@ -124,7 +123,7 @@ class HostSDKServer:
     # it once, when its process opens, and leaves it when the process closes.
     def tools(self, agent: UUID, config: HostHarnessConfig) -> HostToolLaunch:
         births = self._births
-        register = partial(self._register, agent, config.workspace, disabled=())
+        register = partial(self._register, agent, config.workspace)
         return HostToolLaunch(
             self.path,
             self.interpreter,
@@ -151,11 +150,9 @@ class HostSDKServer:
         return provider_tools(service_available=self._external_bridge is not None)
 
     @contextmanager
-    def register_harness_process(
-        self, agent: UUID, workspace: Path, pid: int, *, disabled: tuple[str, ...]
-    ) -> Generator[None]:
+    def register_harness_process(self, agent: UUID, workspace: Path, pid: int) -> Generator[None]:
         """Register one Meiva Harness process for its whole life; its exec children inherit it."""
-        with self._register(agent, workspace, pid, disabled=disabled):
+        with self._register(agent, workspace, pid):
             yield
 
     @contextmanager
@@ -164,11 +161,9 @@ class HostSDKServer:
         agent: UUID,
         workspace: Path,
         cli_pid: int | None,
-        *,
-        disabled: tuple[str, ...],
     ) -> Generator[None]:
         provider = self._child_identity(cli_pid)
-        self._launched[provider.pid] = LaunchSession(provider, agent, workspace, disabled)
+        self._launched[provider.pid] = LaunchSession(provider, agent, workspace)
         try:
             yield
         finally:
@@ -248,7 +243,6 @@ class HostSDKServer:
 
             caller = AgentCaller(
                 agent=launch.agent,
-                allowed=partial(sdk_allowed, launch.disabled),
                 require_active=require_active,
                 authorize_source=self._claim_authorizer(launch, peer),
                 spawn_scope=partial(self._birth_scope, launch, peer),

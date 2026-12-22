@@ -14,6 +14,7 @@ from uuid import UUID
 import pytest
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.ask import parse_ask_items
 from base.api_contracts.harness.values import AttachedRunStatus
 from base.api_contracts.host.agent_roster import (
     AgentDirectoryQuery,
@@ -21,9 +22,37 @@ from base.api_contracts.host.agent_roster import (
     directory_position,
     encode_directory_cursor,
 )
+from base.api_contracts.host.host_capability_wire import (
+    CreateSchedule,
+    ManageSchedule,
+    ReadBornChain,
+    SearchMemory,
+)
 from base.daemon.http_transport import RouteHandler
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from meiva.support.host_sdk import (
+    AllocateShellSession,
+    AskUser,
+    CloseUserQuestion,
+    HostSDKRequest,
+    IdentifyCaller,
+    InterruptAgent,
+    ListShellSessions,
+    ReadAgentDirectory,
+    ReadAgentLastMessage,
+    ReadAgentStatus,
+    ReadScheduleDetails,
+    ReadScheduleDirectory,
+    ReadSelfTimeline,
+    ReleaseShellSession,
+    RenewShellSession,
+    RestartSelf,
+    SelfRestartOverlay,
+    SendToAgent,
+    SetSteps,
+    SpawnAgent,
+)
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
@@ -38,6 +67,10 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
     ManagedBirthService,
     ManagedBirthState,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.bindings import (
+    OPERATIONS,
+    AgentSdkBinding,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedDirectory,
@@ -178,11 +211,6 @@ async def test_live_sdk_lease_refuses_writes_after_handoff_and_revokes(
         )
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_tool_process(path))
-        with sdk.register_harness_process(
-            AGENT, home, caller.pid, disabled=("agents.send_message",)
-        ):
-            assert await _request(caller, b"identity") == str(AGENT)
-            await _reject_unauthorized(caller, b"send")
         with sdk.tools(AGENT, configs).register(caller.pid):
             assert await _request(caller, b"identity") == str(AGENT)
             record_host(writes.node.host_db, AGENT, "air", local_node=writes.node.local_node)
@@ -233,38 +261,50 @@ def _sdk_test_bridge(
     )
 
 
-async def _assert_peer_read_grants_before_bridge(
-    sdk: HostSDKServer,
-    home: Path,
-    caller: asyncio.subprocess.Process,
-) -> None:
-    for grant in ("agents", "agents.list_agents"):
-        with sdk.register_harness_process(AGENT, home, caller.pid, disabled=(grant,)):
-            await _reject_unauthorized(caller, b"list")
-    for grant, action in (
-        ("agents.get_status", b"status"),
-        ("agents.get_last_message", b"last"),
-    ):
-        with sdk.register_harness_process(AGENT, home, caller.pid, disabled=(grant,)):
-            await _reject_unauthorized(caller, action)
+_AGENT_ROW_REQUESTS: tuple[HostSDKRequest, ...] = (
+    ReadAgentDirectory(),
+    ReadAgentStatus(target=42),
+    ReadAgentLastMessage(target=42),
+    SendToAgent(target=42, operation_key="k", content="hi"),
+    SpawnAgent(model="m", label="worker"),
+    InterruptAgent(target=42, message="stop"),
+    CreateSchedule(name="n", trigger_kind="every", message="m", interval_seconds=60),
+    ManageSchedule(schedule_id=1, operation="cancel"),
+    ReadScheduleDirectory(),
+    ReadScheduleDetails(schedule_id=1),
+    SearchMemory(query="CI", purpose="search"),
+    ReadBornChain(),
+    IdentifyCaller(),
+    AskUser(body=parse_ask_items([{"title": "q"}]), operation_key="k"),
+    CloseUserQuestion(id=1),
+    SetSteps(steps=[]),
+    AllocateShellSession(cwd="/work", ttl_seconds=60),
+    RenewShellSession(session_id=0, ttl_seconds=60),
+    ReleaseShellSession(session_id=0),
+    ListShellSessions(),
+    RestartSelf(
+        message="m", config_overlay=SelfRestartOverlay(harness=Harness.CODEX, llm_model="m")
+    ),
+    ReadSelfTimeline(),
+)
 
 
-async def _assert_peer_read_grants_with_bridge(
-    sdk: HostSDKServer,
-    home: Path,
-    caller: asyncio.subprocess.Process,
-) -> None:
-    with sdk.register_harness_process(AGENT, home, caller.pid, disabled=("agents.get_status",)):
-        await _reject_unauthorized(caller, b"status")
-        assert await _request(caller, b"last") == "None"
-    disabled = ("agents.get_last_message", "agents.interrupt")
-    with sdk.register_harness_process(AGENT, home, caller.pid, disabled=disabled):
-        assert await _request(caller, b"status") == "running"
-        await _reject_unauthorized(caller, b"last")
-        await _reject_unauthorized(caller, b"interrupt")
+async def _reject_every_agent_row(caller: asyncio.subprocess.Process) -> None:
+    """A process without a live registration is refused by every agent row of the table."""
+    assert {type(request) for request in _AGENT_ROW_REQUESTS} == {
+        operation.sdk.request
+        for operation in OPERATIONS
+        if isinstance(operation.sdk, AgentSdkBinding)
+    }
+    for request in _AGENT_ROW_REQUESTS:
+        wire = request.model_dump_json().encode()
+        assert object_of(json.loads, await _request(caller, b"wire:" + wire)) == {
+            "result": "refused",
+            "reason": "unauthorized",
+        }, type(request).__name__
 
 
-async def test_ordinary_agent_sdk_reads_require_registered_process_and_respect_disabled_methods(
+async def test_ordinary_agent_sdk_reads_require_a_registered_process(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
@@ -302,7 +342,6 @@ async def test_ordinary_agent_sdk_reads_require_registered_process_and_respect_d
                 }
             assert (await _request(caller, b"status")).endswith("unavailable")
             assert (await _request(caller, b"last")).endswith("unavailable")
-        await _assert_peer_read_grants_before_bridge(sdk, home, caller)
         bridge = _sdk_test_bridge(home, writes, turns, numbers)
         sdk.register_external_bridge(bridge)
         launch = sdk.tools(AGENT, configs)
@@ -323,7 +362,7 @@ async def test_ordinary_agent_sdk_reads_require_registered_process_and_respect_d
                 }
             assert await _request(caller, b"status") == "running"
             assert await _request(caller, b"last") == "None"
-        await _assert_peer_read_grants_with_bridge(sdk, home, caller)
+        await _reject_every_agent_row(caller)
         with launch.register(caller.pid):
             await _assert_mounted_directory(bridge, caller)
 
@@ -634,7 +673,7 @@ async def test_a_schedule_process_send_without_a_sink_is_unavailable(
         ) == {"result": "refused", "reason": "unavailable"}
 
 
-async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_and_handoff(
+async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_handoff(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
@@ -660,8 +699,6 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_a
         sdk.register_external_bridge(bridge)
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_tool_process(path))
-        with sdk.register_harness_process(AGENT, home, caller.pid, disabled=("ui.set_steps",)):
-            await _reject_unauthorized(caller, b"set_steps")
         enabled = sdk.tools(AGENT, configs)
         assert enabled.may_set_steps
 
@@ -785,7 +822,7 @@ async def test_spawn_without_numbering_returns_unavailable_and_logs_warning(
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_tool_process(path))
         with (
-            sdk.register_harness_process(AGENT, workspace, caller.pid, disabled=()),
+            sdk.register_harness_process(AGENT, workspace, caller.pid),
             caplog.at_level("WARNING"),
         ):
             raw = await _request(caller, b'wire:{"action":"spawn","model":"m","label":"worker"}')

@@ -30,7 +30,6 @@ from ..callers import (
 from ..mcp_caller import McpCallerRule, validate_mcp_caller_query
 
 type _SdkOutcome = HostSDKResult | HostSDKRefusal
-type _Grant = str | tuple[str, ...]
 type JSONAnswer = tuple[int, bytes, str]
 type UserPlacement = Literal["local", "current", "routed", "scoped"]
 type UserRequirement = Literal["relay", "delivery"]
@@ -43,12 +42,9 @@ USER_SCOPED_PATH = "/host-local/user-scoped"
 @dataclass(frozen=True, slots=True)
 class AgentSdkBinding:
     request: type[BaseModel]
-    grant: Callable[[HostSDKRequest], _Grant | None]
     call: Callable[..., Awaitable[_SdkOutcome]]
     result: type[BaseModel] | None = None
-    grant_label: str = ""
     recheck_active: bool = False
-    grant_before_service: bool = False
     service_required: bool = True
     unavailable: Literal["unavailable", "cluster_unavailable"] = "unavailable"
     principal: Literal["agent"] = "agent"
@@ -61,15 +57,10 @@ class ShellCompletionSdkBinding:
     result: type[BaseModel] | None = None
     principal: Literal["agent_or_detached_shell"] = "agent_or_detached_shell"
 
-    def grant(self, request: HostSDKRequest) -> None:
-        if not isinstance(request, self.request):
-            raise TypeError(f"SDK request {type(request).__name__} is not {self.request.__name__}")
-
 
 @dataclass(frozen=True, slots=True)
 class ScheduleSdkBinding:
     request: type[BaseModel]
-    grant: Callable[[HostSDKRequest], None]
     call: Callable[..., Awaitable[_SdkOutcome]]
     result: type[BaseModel] | None = None
     recheck_active: bool = False
@@ -182,34 +173,18 @@ def _validate_user(
         raise ValueError(f"User operation {operation.key} narrows a route contract without one")
 
 
-def _grant_label(grant: _Grant | Callable[..., _Grant | None] | None) -> str:
-    if grant is None:
-        return "none"
-    if isinstance(grant, str):
-        return grant
-    return "request-dependent"
-
-
 def sdk_binding[Request: BaseModel](
     request: type[Request],
     *,
-    grant: _Grant | Callable[[Request], _Grant | None] | None,
     call: Callable[..., Awaitable[_SdkOutcome]] | None = None,
     local_call: Callable[[AgentCaller, Request], Awaitable[_SdkOutcome]] | None = None,
     result: type[BaseModel] | None = None,
-    grant_label: str | None = None,
     recheck_active: bool = False,
-    grant_before_service: bool = False,
     service_required: bool = True,
     unavailable: Literal["unavailable", "cluster_unavailable"] = "unavailable",
 ) -> AgentSdkBinding:
     if (call is None) == (local_call is None):
         raise TypeError("An SDK binding needs either a service call or a local call")
-
-    def grant_for(raw: HostSDKRequest) -> _Grant | None:
-        if not isinstance(raw, request):
-            raise TypeError(f"SDK request {type(raw).__name__} is not {request.__name__}")
-        return grant(raw) if callable(grant) else grant
 
     async def dispatch(service: object, caller: AgentCaller, raw: HostSDKRequest) -> _SdkOutcome:
         if not isinstance(raw, request):
@@ -222,12 +197,9 @@ def sdk_binding[Request: BaseModel](
 
     return AgentSdkBinding(
         request=request,
-        grant=grant_for,
         call=dispatch,
         result=result,
-        grant_label=_grant_label(grant) if grant_label is None else grant_label,
         recheck_active=recheck_active,
-        grant_before_service=grant_before_service,
         service_required=service_required,
         unavailable=unavailable,
     )
@@ -240,10 +212,6 @@ def schedule_sdk_binding[Request: BaseModel](
     result: type[BaseModel] | None = None,
     recheck_active: bool = False,
 ) -> ScheduleSdkBinding:
-    def grant_for(raw: HostSDKRequest) -> None:
-        if not isinstance(raw, request):
-            raise TypeError(f"SDK request {type(raw).__name__} is not {request.__name__}")
-
     async def dispatch(
         service: object, caller: ScheduleProcessCaller, raw: HostSDKRequest
     ) -> _SdkOutcome:
@@ -253,7 +221,6 @@ def schedule_sdk_binding[Request: BaseModel](
 
     return ScheduleSdkBinding(
         request=request,
-        grant=grant_for,
         call=dispatch,
         result=result,
         recheck_active=recheck_active,

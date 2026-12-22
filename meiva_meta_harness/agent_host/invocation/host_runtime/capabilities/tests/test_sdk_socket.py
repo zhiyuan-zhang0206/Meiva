@@ -23,8 +23,6 @@ from base.api_contracts.conversation.user_delivery import parse_set_steps
 from base.api_contracts.host.host_capability_wire import (
     BornAncestor,
     CreateSchedule,
-    ManageSchedule,
-    ReadBornChain,
     SearchMemory,
 )
 from base.api_contracts.host.peer_capability import AgentMessageRow, AgentStatusRow
@@ -39,20 +37,16 @@ from meiva.support.host_sdk import (
     HostSDKClient,
     HostSDKError,
     HostSDKRefusal,
-    HostSDKRequest,
     IdentifyCaller,
     InterruptAgent,
     ReadAgentLastMessage,
     ReadAgentStatus,
-    ReadScheduleDetails,
-    ReadScheduleDirectory,
     SendToAgent,
     SetSteps,
     SpawnAgent,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities import sdk_routes
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.bindings import (
-    OPERATIONS,
     ScheduleProcessCaller,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedule_process import (
@@ -88,7 +82,6 @@ _CHILD = Path(__file__).with_name("child_schedules.py")
 async def _serving(
     tmp_path: Path,
     *,
-    disabled: tuple[str, ...] = (),
     require_active: Callable[[], None] | None = None,
     authorize_source: Callable[[Connection], None] | None = None,
     spawn_scope: Callable[[], AbstractContextManager[None]] | None = None,
@@ -148,7 +141,6 @@ async def _serving(
                 host.service,
                 AgentCaller(
                     GRANDCHILD,
-                    lambda name: name not in disabled,
                     active,
                     claim,
                     scope,
@@ -249,55 +241,6 @@ async def test_creating_a_schedule_for_an_unknown_alias_is_refused(tmp_path: Pat
             )
 
 
-async def test_a_disabled_sdk_member_is_refused_and_the_born_chain_needs_no_grant(
-    tmp_path: Path,
-) -> None:
-    disabled = (
-        "memory.search",
-        "schedules.every",
-        "schedules.cancel",
-        "schedules.list",
-        "schedules.get",
-    )
-    async with _serving(tmp_path, disabled=disabled) as (path, _host):
-        client = HostSDKClient(path)
-        with pytest.raises(HostSDKError, match="unauthorized"):
-            _ = await asyncio.to_thread(
-                client.search_memory, SearchMemory(query="CI", purpose="search")
-            )
-        with pytest.raises(HostSDKError, match="unauthorized"):
-            _ = await asyncio.to_thread(
-                client.create_schedule,
-                CreateSchedule(name="n", trigger_kind="every", message="m", interval_seconds=60),
-            )
-        with pytest.raises(HostSDKError, match="unauthorized"):
-            _ = await asyncio.to_thread(client.read_schedules)
-        with pytest.raises(HostSDKError, match="unauthorized"):
-            _ = await asyncio.to_thread(client.read_schedule, 1)
-        assert await asyncio.to_thread(client.born_chain)
-
-
-def test_each_request_names_the_sdk_member_that_grants_it() -> None:
-    def grant(request: HostSDKRequest) -> str | tuple[str, ...] | None:
-        for operation in OPERATIONS:
-            binding = operation.sdk
-            if binding is not None and binding.request is type(request):
-                return binding.grant(request)
-        raise AssertionError(f"no SDK binding for {type(request).__name__}")
-
-    assert (
-        grant(CreateSchedule(name="n", trigger_kind="cron", message="m", cron_expr="0 3 * * *"))
-        == "schedules.cron"
-    )
-    assert grant(ManageSchedule(schedule_id=1, operation="run_now")) == "schedules.run_now"
-    assert grant(ReadScheduleDirectory()) == "schedules.list"
-    assert grant(ReadScheduleDetails(schedule_id=1)) == "schedules.get"
-    assert grant(ReadAgentStatus(target=405)) == "agents.get_status"
-    assert grant(ReadAgentLastMessage(target=405)) == "agents.get_last_message"
-    assert grant(ReadBornChain()) is None
-    assert isinstance(HostSDKRefusal(reason="schedule_not_found"), HostSDKRefusal)
-
-
 async def test_the_socket_reads_peer_status_and_last_message(tmp_path: Path) -> None:
     async with _serving(tmp_path) as (path, host):
         host.peer.turns.active_turns[ROOT] = "autonomous-turn"
@@ -320,26 +263,18 @@ async def test_the_socket_reads_peer_status_and_last_message(tmp_path: Path) -> 
     assert shown_idle.status == "idling"
 
 
-async def test_peer_reads_refuse_disabled_grants_and_schedule_processes(
-    tmp_path: Path,
-) -> None:
-    disabled = ("agents.get_status", "agents.get_last_message")
-    async with _serving(tmp_path, disabled=disabled) as (path, host):
-        client = HostSDKClient(path)
-        with pytest.raises(HostSDKError, match="unauthorized"):
-            _ = await asyncio.to_thread(client.agent_status, 405)
-        with pytest.raises(HostSDKError, match="unauthorized"):
-            _ = await asyncio.to_thread(client.agent_last_message, 405)
-        process = ScheduleProcess(
-            OwnedProcess(pid=123, birth=1.0, starttime=7),
-            3,
-            datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
+async def test_peer_reads_refuse_schedule_processes(tmp_path: Path) -> None:
+    host = capability_host(tmp_path)
+    process = ScheduleProcess(
+        OwnedProcess(pid=123, birth=1.0, starttime=7),
+        3,
+        datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
+    )
+    caller = ScheduleProcessCaller(process, process.process, lambda: None)
+    for request in (ReadAgentStatus(target=405), ReadAgentLastMessage(target=405)):
+        assert await sdk_routes.dispatch(host.service, caller, request) == HostSDKRefusal(
+            reason="unauthorized"
         )
-        caller = ScheduleProcessCaller(process, process.process, lambda: None)
-        for request in (ReadAgentStatus(target=405), ReadAgentLastMessage(target=405)):
-            assert await sdk_routes.dispatch(host.service, caller, request) == HostSDKRefusal(
-                reason="unauthorized"
-            )
 
 
 async def test_peer_reads_recheck_active_after_the_service_call(tmp_path: Path) -> None:
@@ -590,20 +525,8 @@ async def test_the_socket_carries_send_message_delivery(
     ]
 
 
-async def test_peer_effects_refuse_disabled_grants_and_schedule_processes(
-    tmp_path: Path,
-) -> None:
-    calls: tuple[tuple[str, _ClientCall], ...] = (
-        ("agents.send_message", lambda client: client.send(405, "hi", operation_key="k")),
-        ("agents.spawn", lambda client: client.spawn(SpawnAgent(model="m", label="worker"))),
-        ("agents.interrupt", lambda client: client.interrupt(405, "stop")),
-    )
-    for grant, call in calls:
-        async with _serving(tmp_path / grant, disabled=(grant,)) as (path, _host):
-            client = HostSDKClient(path)
-            with pytest.raises(HostSDKError, match="unauthorized"):
-                _ = await asyncio.to_thread(call, client)
-    host = capability_host(tmp_path / "schedule")
+async def test_peer_effects_refuse_schedule_processes(tmp_path: Path) -> None:
+    host = capability_host(tmp_path)
     process = ScheduleProcess(
         OwnedProcess(pid=123, birth=1.0, starttime=7),
         3,
@@ -768,23 +691,11 @@ async def test_peer_effect_claims_scope_and_active_checks_gate_the_call(tmp_path
             _ = await asyncio.to_thread(client.spawn, SpawnAgent(model="m", label="worker"))
 
 
-async def test_self_rows_enforce_agent_grants_and_refuse_schedule_processes(
+async def test_self_rows_answer_an_agent_and_refuse_schedule_processes(
     tmp_path: Path,
 ) -> None:
     ask = parse_ask_items([{"title": "q"}])
     steps = parse_set_steps("g", [{"title": "t", "status": "pending"}])
-    calls: tuple[tuple[str, Callable[[HostSDKClient], object]], ...] = (
-        ("self.AGENT_ID", lambda client: client.identity()),
-        ("self.AGENT_UUID", lambda client: client.identity()),
-        ("ui.ask", lambda client: client.ask(ask, operation_key="ask-1")),
-        ("ui.close_question", lambda client: client.close_question(1)),
-        ("ui.set_steps", lambda client: client.set_steps(steps.steps, goal=steps.goal)),
-    )
-    for grant, call in calls:
-        async with _serving(tmp_path / grant, disabled=(grant,)) as (path, _host):
-            client = HostSDKClient(path)
-            with pytest.raises(HostSDKError, match="unauthorized"):
-                _ = await asyncio.to_thread(call, client)
     async with _serving(tmp_path / "enabled-identity") as (path, _host):
         identity = await asyncio.to_thread(HostSDKClient(path).identity)
         assert str(identity.agent) == str(GRANDCHILD)

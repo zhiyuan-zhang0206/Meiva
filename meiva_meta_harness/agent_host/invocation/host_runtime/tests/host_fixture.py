@@ -1,7 +1,6 @@
 """Managed host state and durable Codex record fixtures."""
 
 import json
-from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from hashlib import blake2s
 from pathlib import Path
@@ -22,7 +21,6 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     PreviousTurn,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import AgentNumbers
-from meiva_meta_harness.agent_host.invocation.host_runtime.sdk.host_sdk import HostSDKServer
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_driver import HostDrivers
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnResult,
@@ -48,17 +46,6 @@ def agent_numbers(writes: HostLocalWrites, *known: tuple[UUID, int]) -> AgentNum
     for agent, number in known:
         numbers.learn(agent, number)
     return numbers
-
-
-def register_harness_process(
-    sdk: HostSDKServer,
-    claim: HarnessTurn,
-    home: Path,
-    pid: int,
-    *,
-    disabled: tuple[str, ...] = (),
-) -> AbstractContextManager[None]:
-    return sdk.register_harness_process(claim.agent, home, pid, disabled=disabled)
 
 
 def harness_turn(fact: object, previous: PreviousTurn | None = None) -> HarnessTurn:

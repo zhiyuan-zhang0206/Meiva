@@ -62,9 +62,7 @@ _PROCESS_KIND = ProcessKind.MEIVA_HARNESS
 
 
 class RegisterHarnessProcess(Protocol):
-    def __call__(
-        self, agent: UUID, workspace: Path, pid: int, *, disabled: tuple[str, ...]
-    ) -> AbstractContextManager[None]: ...
+    def __call__(self, agent: UUID, workspace: Path, pid: int) -> AbstractContextManager[None]: ...
 
 
 class MeivaHarnessSession:
@@ -131,9 +129,7 @@ class MeivaHarnessSession:
             await self._await_ready(self._process)
             if self._register is not None:
                 self._registration.enter_context(
-                    self._register(
-                        spec.agent, spec.workspace, self._process.pid, disabled=spec.sdk_disable
-                    )
+                    self._register(spec.agent, spec.workspace, self._process.pid)
                 )
         except BaseException:
             await self.close(reason="startup failed")

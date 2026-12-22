@@ -61,7 +61,7 @@ class HarnessProcessSDK(Protocol):
     path: Path
 
     def register_harness_process(
-        self, agent: UUID, workspace: Path, pid: int, *, disabled: tuple[str, ...]
+        self, agent: UUID, workspace: Path, pid: int
     ) -> AbstractContextManager[None]: ...
 
 

@@ -173,8 +173,6 @@ async def _run_codeact(
     sdk: HostSDKServer,
     workspace: Path,
     action: str,
-    *,
-    disabled: tuple[str, ...] = ("agents", "ui"),
 ) -> dict[str, object]:
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
@@ -193,7 +191,7 @@ async def _run_codeact(
         env=env,
     )
     assert proc.pid is not None
-    with sdk.register_harness_process(AGENT, workspace, proc.pid, disabled=disabled):
+    with sdk.register_harness_process(AGENT, workspace, proc.pid):
         out, err = await asyncio.wait_for(proc.communicate(), timeout=20.0)
     assert proc.returncode == 0, f"codeact failed ({proc.returncode}): {err.decode()}"
     return TypeAdapter(dict[str, object]).validate_json(out)
@@ -584,9 +582,7 @@ async def test_socket_shell_errors_and_detached_completion_tokens_use_the_real_s
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_wire_caller(path))
         outsider = await lifetime.enter_async_context(_wire_caller(path))
-        _ = lifetime.enter_context(
-            sdk.register_harness_process(AGENT, home, caller.pid, disabled=())
-        )
+        _ = lifetime.enter_context(sdk.register_harness_process(AGENT, home, caller.pid))
         assert _reply_object(
             await _request(caller, _wire(RenewShellSession(session_id=42, ttl_seconds=60)))
         ) == {"result": "refused", "reason": "shell_not_found"}

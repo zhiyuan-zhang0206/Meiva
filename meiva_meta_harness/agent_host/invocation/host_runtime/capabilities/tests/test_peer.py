@@ -97,7 +97,7 @@ async def test_remote_status_uses_node_calls_or_reports_unavailable(tmp_path: Pa
     assert calls.requests[0][0] is None
     assert calls.requests[0][1] == GRANDCHILD
 
-    caller = AgentCaller(ROOT, lambda _grant: True, lambda: None, lambda _conn: None, nullcontext)
+    caller = AgentCaller(ROOT, lambda: None, lambda _conn: None, nullcontext)
     _ = await host.service.read_peer_status(407, caller)
     assert calls.requests[1][0] == ROOT
 
@@ -255,7 +255,7 @@ def _agent_caller(
 
         return entered()
 
-    return AgentCaller(agent, lambda _grant: True, lambda: None, authorize, scope)
+    return AgentCaller(agent, lambda: None, authorize, scope)
 
 
 async def test_sdk_send_enqueues_through_the_agent_outbox_with_its_claim(tmp_path: Path) -> None:

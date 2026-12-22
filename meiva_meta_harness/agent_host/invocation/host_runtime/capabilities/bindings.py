@@ -205,10 +205,8 @@ AGENT_DIRECTORY = OperationBinding(
     sdk=sdk_binding(
         ReadAgentDirectory,
         result=AgentDirectoryRead,
-        grant="agents.list_agents",
         call=directory_sdk,
         recheck_active=True,
-        grant_before_service=True,
         unavailable="cluster_unavailable",
     ),
     mcp=mcp_binding(AgentDirectoryQuery, AgentDirectoryPage[int], directory_mcp),
@@ -226,10 +224,8 @@ GET_STATUS = OperationBinding(
     sdk=sdk_binding(
         ReadAgentStatus,
         result=AgentStatusRead,
-        grant="agents.get_status",
         call=get_status_sdk,
         recheck_active=True,
-        grant_before_service=True,
     ),
     mcp=mcp_binding(GetStatusQuery, AgentStatusRow, get_status_mcp),
 )
@@ -244,10 +240,8 @@ GET_LAST_MESSAGE = OperationBinding(
     sdk=sdk_binding(
         ReadAgentLastMessage,
         result=AgentLastMessageRead,
-        grant="agents.get_last_message",
         call=get_last_message_sdk,
         recheck_active=True,
-        grant_before_service=True,
     ),
     mcp=mcp_binding(GetLastMessageQuery, AgentMessageRow, get_last_message_mcp),
 )
@@ -280,9 +274,7 @@ SEND_MESSAGE = OperationBinding(
     sdk=sdk_binding(
         SendToAgent,
         result=SendAccepted,
-        grant="agents.send_message",
         call=send_message_sdk,
-        grant_before_service=True,
     ),
     mcp=mcp_binding(SendMessageQuery, SendAccepted, send_message_mcp, caller="required"),
 )
@@ -297,9 +289,7 @@ SPAWN_AGENT = OperationBinding(
     sdk=sdk_binding(
         SpawnAgent,
         result=SpawnAccepted,
-        grant="agents.spawn",
         call=spawn_agent_sdk,
-        grant_before_service=True,
     ),
     mcp=mcp_binding(SpawnAgentQuery, SpawnAgentResult, spawn_agent_mcp, caller="required"),
 )
@@ -315,9 +305,7 @@ INTERRUPT_AGENT = OperationBinding(
     sdk=sdk_binding(
         InterruptAgent,
         result=AgentInterruptResult,
-        grant="agents.interrupt",
         call=interrupt_agent_sdk,
-        grant_before_service=True,
     ),
     mcp=mcp_binding(InterruptAgentQuery, InterruptAgentResult, interrupt_agent_mcp),
 )
@@ -334,8 +322,6 @@ CREATE_SCHEDULE = OperationBinding(
     sdk=sdk_binding(
         CreateSchedule,
         result=ScheduleWritten,
-        grant=lambda request: f"schedules.{request.trigger_kind}",
-        grant_label="schedules.<trigger_kind>",
         call=create_schedule_sdk,
     ),
     mcp=mcp_binding(
@@ -350,8 +336,6 @@ MANAGE_SCHEDULE = OperationBinding(
     sdk=sdk_binding(
         ManageSchedule,
         result=ScheduleWritten,
-        grant=lambda request: f"schedules.{request.operation}",
-        grant_label="schedules.<operation>",
         call=manage_schedule_sdk,
     ),
     mcp=mcp_binding(ManageScheduleQuery, CapabilityScheduleActionRow, manage_schedule_mcp),
@@ -364,7 +348,6 @@ LIST_SCHEDULES = OperationBinding(
     sdk=sdk_binding(
         ReadScheduleDirectory,
         result=ScheduleDirectoryRead,
-        grant="schedules.list",
         call=list_schedules_sdk,
     ),
     mcp=mcp_binding(ListSchedulesQuery, ScheduleListResult, list_schedules_mcp),
@@ -377,7 +360,6 @@ GET_SCHEDULE = OperationBinding(
     sdk=sdk_binding(
         ReadScheduleDetails,
         result=ScheduleDirectoryRead,
-        grant="schedules.get",
         call=get_schedule_sdk,
     ),
     mcp=mcp_binding(GetScheduleQuery, CapabilityScheduleRow, get_schedule_mcp),
@@ -390,7 +372,6 @@ MEMORY_SEARCH = OperationBinding(
     sdk=sdk_binding(
         SearchMemory,
         result=MemorySearchRead,
-        grant="memory.search",
         call=search_memory_sdk,
     ),
     mcp=mcp_binding(MemorySearchQuery, MemorySearchResult, search_memory_mcp),
@@ -410,7 +391,6 @@ BORN_CHAIN = OperationBinding(
     sdk=sdk_binding(
         ReadBornChain,
         result=BornChainRead,
-        grant=None,
         call=born_chain_sdk,
     ),
 )
@@ -422,10 +402,7 @@ IDENTITY = OperationBinding(
     sdk=sdk_binding(
         IdentifyCaller,
         result=CallerIdentity,
-        grant=("self.AGENT_ID", "self.AGENT_UUID"),
-        grant_label="self.AGENT_ID, self.AGENT_UUID",
         local_call=identity_sdk,
-        grant_before_service=True,
         service_required=False,
     ),
 )
@@ -483,9 +460,7 @@ ASK = OperationBinding(
     sdk=sdk_binding(
         AskUser,
         result=QuestionsAsked,
-        grant="ui.ask",
         call=ask_user_sdk,
-        grant_before_service=True,
     ),
     mcp=mcp_binding(AskQuery, AskQuestionsResult, ask_mcp, caller="required"),
 )
@@ -497,9 +472,7 @@ CLOSE_QUESTION = OperationBinding(
     sdk=sdk_binding(
         CloseUserQuestion,
         result=QuestionClosed,
-        grant="ui.close_question",
         call=close_user_question_sdk,
-        grant_before_service=True,
     ),
     mcp=mcp_binding(CloseQuestionQuery, CloseQuestionResult, close_question_mcp, caller="required"),
 )
@@ -526,9 +499,7 @@ SET_STEPS = OperationBinding(
     sdk=sdk_binding(
         SetSteps,
         result=StepsUpdatedResult,
-        grant="ui.set_steps",
         call=set_steps_sdk,
-        grant_before_service=True,
     ),
     mcp=mcp_binding(SetStepsQuery, StepsResult, set_steps_mcp, caller="required"),
 )
@@ -568,9 +539,7 @@ SHELL_ALLOCATE = OperationBinding(
     sdk=sdk_binding(
         AllocateShellSession,
         result=ShellSessionAllocated,
-        grant=None,
         call=allocate_shell_sdk,
-        grant_before_service=True,
     ),
 )
 
@@ -581,9 +550,7 @@ SHELL_RENEW = OperationBinding(
     sdk=sdk_binding(
         RenewShellSession,
         result=ShellSessionRenewed,
-        grant=None,
         call=renew_shell_sdk,
-        grant_before_service=True,
     ),
 )
 
@@ -594,9 +561,7 @@ SHELL_RELEASE = OperationBinding(
     sdk=sdk_binding(
         ReleaseShellSession,
         result=ShellSessionReleased,
-        grant=None,
         call=release_shell_sdk,
-        grant_before_service=True,
     ),
 )
 
@@ -607,9 +572,7 @@ SHELL_LIST = OperationBinding(
     sdk=sdk_binding(
         ListShellSessions,
         result=ShellSessionsListed,
-        grant=None,
         call=list_shells_sdk,
-        grant_before_service=True,
     ),
 )
 
@@ -632,9 +595,7 @@ SELF_RESTART = OperationBinding(
     sdk=sdk_binding(
         RestartSelf,
         result=RestartQueued,
-        grant="self.restart",
         call=restart_self_sdk,
-        grant_before_service=True,
     ),
 )
 
@@ -645,10 +606,8 @@ SELF_TIMELINE = OperationBinding(
     sdk=sdk_binding(
         ReadSelfTimeline,
         result=SelfTimelineRead,
-        grant="self.timeline",
         call=self_timeline_sdk,
         recheck_active=True,
-        grant_before_service=True,
     ),
 )
 

@@ -168,7 +168,6 @@ def _agent_caller() -> AgentCaller:
 
     return AgentCaller(
         agent=service_fixture.ROOT,
-        allowed=lambda _grant: True,
         require_active=lambda: None,
         authorize_source=lambda _conn: None,
         spawn_scope=scope,

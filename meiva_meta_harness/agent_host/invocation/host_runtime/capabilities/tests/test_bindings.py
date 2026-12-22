@@ -11,9 +11,7 @@ import pytest
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.ask import parse_ask_items
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.user_delivery import parse_set_steps
 from base.api_contracts.host.host_capability_wire import (
     HOST_SDK_FRAME_LIMIT,
     HOST_SDK_READ_LIMIT,
@@ -58,16 +56,12 @@ from base.api_contracts.host.self_capability import (
 )
 from base.api_contracts.memory_search import MemoryReadQuery, MemorySearchQuery
 from meiva.support.host_sdk import (
-    AskUser,
-    CloseUserQuestion,
     HostSDKRequest,
-    IdentifyCaller,
     InterruptAgent,
     ReadAgentLastMessage,
     ReadAgentStatus,
     SendAccepted,
     SendToAgent,
-    SetSteps,
     SpawnAgent,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities import sdk_routes
@@ -181,54 +175,24 @@ def test_operation_rows_bind_sdk_and_mcp_transports() -> None:
     }
 
 
-def test_peer_rows_use_agent_grants_and_schedule_rows_the_process_principal() -> None:
+def test_peer_rows_use_the_agent_principal_and_schedule_rows_the_process_principal() -> None:
     by_key = {operation.key: operation for operation in OPERATIONS}
     assert by_key["list_machines"].sdk is None and by_key["list_machines"].mcp is not None
-    for key, request, grant, recheck in (
-        ("get_status", ReadAgentStatus(target=ROOT), "agents.get_status", True),
-        ("get_last_message", ReadAgentLastMessage(target=ROOT), "agents.get_last_message", True),
-        (
-            "send_message",
-            SendToAgent(target=ROOT, operation_key="op", content="hi"),
-            "agents.send_message",
-            False,
-        ),
-        ("spawn_agent", SpawnAgent(model="m", label="worker"), "agents.spawn", False),
-        (
-            "interrupt_agent",
-            InterruptAgent(target=ROOT, message="stop"),
-            "agents.interrupt",
-            False,
-        ),
-        ("identity", IdentifyCaller(), ("self.AGENT_ID", "self.AGENT_UUID"), False),
-        (
-            "ask",
-            AskUser(body=parse_ask_items([{"title": "q"}]), operation_key="k"),
-            "ui.ask",
-            False,
-        ),
-        (
-            "close_question",
-            CloseUserQuestion(id=1),
-            "ui.close_question",
-            False,
-        ),
-        (
-            "set_steps",
-            SetSteps(
-                goal="g",
-                steps=parse_set_steps("g", [{"title": "t", "status": "pending"}]).steps,
-            ),
-            "ui.set_steps",
-            False,
-        ),
+    for key, recheck in (
+        ("get_status", True),
+        ("get_last_message", True),
+        ("send_message", False),
+        ("spawn_agent", False),
+        ("interrupt_agent", False),
+        ("identity", False),
+        ("ask", False),
+        ("close_question", False),
+        ("set_steps", False),
     ):
         binding = by_key[key].sdk
         assert binding is not None
         assert binding.principal == "agent"
-        assert binding.grant(request) == grant
         assert binding.recheck_active is recheck
-        assert binding.grant_before_service is True
     for key in ("schedule_reserve", "schedule_send"):
         operation = by_key[key]
         binding = operation.sdk

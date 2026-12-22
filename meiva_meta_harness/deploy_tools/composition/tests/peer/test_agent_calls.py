@@ -532,7 +532,7 @@ async def test_host_sdk_enforces_local_and_target_permits_and_unknown_machine(
         sdk_server.register_external_bridge(_sdk_bridge(mini))
         sdk = await stack.enter_async_context(serve_host_sdk(sdk_server, euid=os.geteuid()))
         client = HostSDKClient(sdk.path)
-        with sdk.register_harness_process(AGENT, mini.home, os.getpid(), disabled=()):
+        with sdk.register_harness_process(AGENT, mini.home, os.getpid()):
             with pytest.raises(HostSDKError, match="invalid_request"):
                 _ = await asyncio.to_thread(
                     client.spawn,

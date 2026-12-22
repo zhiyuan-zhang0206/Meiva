@@ -91,14 +91,12 @@ class _Wake:
 class _FakeSDK:
     def __init__(self, home: Path) -> None:
         self.path = home / "run" / "host-sdk.sock"
-        self.registered: list[tuple[UUID, Path, int, tuple[str, ...]]] = []
+        self.registered: list[tuple[UUID, Path, int]] = []
         self.active = False
 
     @contextmanager
-    def register_harness_process(
-        self, agent: UUID, workspace: Path, pid: int, *, disabled: tuple[str, ...]
-    ):
-        self.registered.append((agent, workspace, pid, disabled))
+    def register_harness_process(self, agent: UUID, workspace: Path, pid: int):
+        self.registered.append((agent, workspace, pid))
         self.active = True
         try:
             yield
@@ -308,7 +306,7 @@ async def test_resident_child_keeps_sdk_scope_and_projects_successive_batches(
     finally:
         await session.close()
     assert not sdk.active
-    _, _, pid, _ = sdk.registered[0]
+    _, _, pid = sdk.registered[0]
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
     assert not list((home / "run" / "meiva_harness").glob("*"))

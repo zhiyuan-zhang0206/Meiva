@@ -20,6 +20,7 @@ from base.api_contracts.conversation.ask import parse_ask_items
 from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
 from base.api_contracts.conversation.user_delivery import parse_set_steps
 from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.host.host_capability_wire import CreateSchedule
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.system_note import unwrap_system_note
@@ -35,12 +36,14 @@ from meiva.support.host_sdk import (
     ListShellSessions,
     QuestionClosed,
     QuestionsAsked,
+    ReadScheduleDirectory,
     ReadSelfTimeline,
     ReleaseShellSession,
     RenewShellSession,
     RestartSelf,
     SelfRestartOverlay,
     SetSteps,
+    SpawnAgent,
     StepsUpdatedResult,
 )
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
@@ -55,6 +58,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
     HostScopeCheck,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.birth import ManagedBirthService
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities import sdk_routes
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.callers import AgentCaller
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.lifecycle_capability import (
@@ -69,6 +73,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.con
     PendingHarnessRestart,
     StoredRuntimePin,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.host_shells import (
     HostShells,
 )
@@ -81,6 +86,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.runtime_
     record_handoff,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.steps import HostSteps
+from meiva_meta_harness.agent_host.invocation.host_runtime.provision import provision
 from meiva_meta_harness.agent_host.invocation.host_runtime.sdk.host_sdk import HostSDKServer
 from meiva_meta_harness.agent_host.invocation.host_runtime.sdk.host_sdk_socket import (
     host_sdk_socket_path,
@@ -93,8 +99,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture im
 from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import ProcessSDKRegistration
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
+    birth_writer,
     capability_bridge,
     fixture_numbers,
+    managed_birth_state,
 )
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -107,6 +115,7 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
     CLUSTER,
     OTHER_AGENT,
 )
+from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
 from meiva_meta_harness.fleet.agents.agent_calls import AgentPeerCalls
 
 _NOW = datetime(2026, 12, 17, tzinfo=UTC)
@@ -309,6 +318,61 @@ async def test_sdk_follows_the_provider_process_after_its_turn_settled(tmp_path:
         assert (await _request(cli, b"identity")).endswith("unauthorized")
 
 
+async def test_a_nested_harness_process_spawns_and_schedules_and_an_outsider_cannot(
+    tmp_path: Path,
+) -> None:
+    numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
+    request, state, parent = managed_birth_state(tmp_path, numbering=numbering)
+    home = request.home
+    writes = birth_writer(request, state.config)
+    numbers = fixture_numbers(home / "state")
+    _ = provision(writes, state.config, numbers=numbers, home=home, user_home=home)
+
+    async def noop_register(_entry: AgentConfig) -> None:
+        return None
+
+    births = ManagedBirthService(
+        state, writes, numbers, lambda: _NOW, lambda: OTHER_AGENT, noop_register, asyncio.Event()
+    )
+    effects: tuple[HostSDKRequest, ...] = (
+        SpawnAgent(harness=Harness.CODEX, model="child-model", label="worker"),
+        CreateSchedule(name="nested", trigger_kind="every", message="tick", interval_seconds=60),
+    )
+    refused = {"result": "refused", "reason": "unauthorized"}
+    async with AsyncExitStack() as lifetime:
+        path = host_sdk_socket_path(home, lifetime)
+        sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
+        sdk.register_managed_births(births)
+        sdk.register_external_bridge(
+            capability_bridge(
+                state_dir=home / "state",
+                local_node="mini",
+                writes=writes,
+                provider_roster={parent.agent: parent.harness},
+                turns=RecordedTurns(),
+                clock=lambda: _NOW,
+                allocate_uuid=lambda: OTHER_AGENT,
+                numbers=numbers,
+                birth_service=births,
+            )
+        )
+        _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
+        # The harness process is registered; the SDK caller is the Python it started.
+        harness = await lifetime.enter_async_context(_caller(path, nested=True))
+        outsider = await lifetime.enter_async_context(_caller(path, nested=False))
+        with sdk.register_harness_process(parent.agent, parent.workspace, harness.pid):
+            for effect in effects:
+                assert _reply_object(await _request(outsider, _wire(effect))) == refused
+            assert not state.registry.managed_children()
+            answers = [_reply_object(await _request(harness, _wire(e)))["result"] for e in effects]
+            listed = await _request(harness, _wire(ReadScheduleDirectory()))
+        for effect in effects:
+            assert _reply_object(await _request(harness, _wire(effect))) == refused
+    assert answers == ["spawned", "schedule_written"]
+    assert '"nested"' in listed
+    assert [born.agent for born in state.registry.managed_children()] == [OTHER_AGENT]
+
+
 async def test_sdk_refuses_the_process_once_its_agent_moved(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes = _host(home)
@@ -423,9 +487,7 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
         _ = lifetime.callback(registration.close)
         if origin is Harness.MEIVA:
             registration.close()
-            _ = lifetime.enter_context(
-                sdk.register_harness_process(AGENT, home, caller.pid, disabled=())
-            )
+            _ = lifetime.enter_context(sdk.register_harness_process(AGENT, home, caller.pid))
 
         _ = await complete_codex(home, writes)
         tables_before = _tables(writes)
@@ -439,7 +501,7 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
     _verify_successor_handoff(writes, pins[AGENT].transition, origin, target)
 
 
-async def test_socket_lifecycle_and_shell_rows_enforce_grants_and_principal_refusals(
+async def test_socket_lifecycle_and_shell_rows_enforce_principal_refusals(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
@@ -508,16 +570,12 @@ async def test_socket_lifecycle_and_shell_rows_enforce_grants_and_principal_refu
         config = _config(home)
         registration = _register_process(sdk, caller.pid, config)
         registration.close()
-        for grant, request in (
-            ("self.restart", restart_request),
-            ("self.timeline", ReadSelfTimeline()),
-        ):
-            with sdk.register_harness_process(AGENT, home, caller.pid, disabled=(grant,)):
-                assert _reply_object(await _request(caller, _wire(request))) == {
-                    "result": "refused",
-                    "reason": "unauthorized",
-                }, grant
-        with sdk.register_harness_process(AGENT, home, caller.pid, disabled=()):
+        for request in requests:
+            assert _reply_object(await _request(caller, _wire(request))) == {
+                "result": "refused",
+                "reason": "unauthorized",
+            }, type(request).__name__
+        with sdk.register_harness_process(AGENT, home, caller.pid):
             assert _reply_object(await _request(caller, _wire(restart_request))) == {
                 "result": "restart_queued"
             }
@@ -641,7 +699,7 @@ async def test_socket_question_and_steps_writes_recheck_the_live_caller_inside_t
 
         async def fail_claim_after_death(request: HostSDKRequest) -> None:
             dying = await lifetime.enter_async_context(_caller(path, nested=False))
-            with sdk.register_harness_process(AGENT, home, dying.pid, disabled=()):
+            with sdk.register_harness_process(AGENT, home, dying.pid):
                 lock = sqlite3.connect(database, autocommit=True, timeout=5)
                 _ = lock.execute("BEGIN IMMEDIATE")
                 try:
@@ -760,10 +818,9 @@ async def test_sdk_self_rows_dispatch_questions_steps_and_identity(tmp_path: Pat
     bridge.notify = notified.append
     service = bridge.capabilities
 
-    def caller(disabled: tuple[str, ...] = ()) -> AgentCaller:
+    def caller() -> AgentCaller:
         return AgentCaller(
             AGENT,
-            lambda name: name not in disabled,
             lambda: None,
             lambda _conn: None,
             nullcontext,
@@ -801,20 +858,3 @@ async def test_sdk_self_rows_dispatch_questions_steps_and_identity(tmp_path: Pat
     snapshot = HostSteps(writes, lambda: now).read(AGENT)
     assert snapshot.goal == "Ship the fix" and snapshot.steps[0].title == "Phase 1"
     assert notified == [AGENT, AGENT]
-
-    for grant, request in (
-        ("self.AGENT_ID", IdentifyCaller()),
-        ("self.AGENT_UUID", IdentifyCaller()),
-        ("ui.ask", AskUser(body=body, operation_key="sdk-ask-2")),
-        ("ui.close_question", CloseUserQuestion(id=1)),
-        (
-            "ui.set_steps",
-            SetSteps(
-                goal="g",
-                steps=parse_set_steps("g", [{"title": "t", "status": "pending"}]).steps,
-            ),
-        ),
-    ):
-        assert await sdk_routes.dispatch(service, caller((grant,)), request) == HostSDKRefusal(
-            reason="unauthorized"
-        )

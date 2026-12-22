@@ -83,6 +83,7 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import
     birth_writer,
     fixture_numbers,
     fixture_registry,
+    managed_birth_state,
 )
 from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
@@ -397,33 +398,6 @@ def test_antigravity_provider_home_is_user_home_even_when_gemini_is_a_symlink(
     assert HostConfig.default_external_provider_home("antigravity", user_home) == user_home
 
 
-def _managed_birth_state(
-    root: Path,
-    *,
-    numbering: AgentNumbering | None,
-    with_profiles: bool = True,
-    meiva_harness_executable: Path | None = None,
-) -> tuple[BirthRequest, ManagedBirthState, AgentConfig]:
-    root.mkdir(parents=True, exist_ok=True)
-    request, parent = birth_fixture(root)
-    workspace = root / "child-workspaces"
-    workspace.mkdir(mode=0o700)
-    node = read_config(request.config, home=request.home).model_copy(
-        update={
-            "agent_numbering": numbering,
-            "codex": Path("/usr/bin/false").resolve(),
-            "meiva_harness_executable": meiva_harness_executable,
-            "workspace_root": workspace,
-            "enable_sdk": True,
-        }
-    )
-    registry = fixture_registry(request.home)
-    prepared = prepare_managed_birth(node, registry=registry, meiva_home=request.home)
-    assert prepared is not None
-    profiles = prepared.profiles if with_profiles else ()
-    return request, ManagedBirthState(prepared.config, profiles, registry), parent
-
-
 def _make_birth_service(
     request: BirthRequest,
     state: ManagedBirthState,
@@ -451,7 +425,7 @@ def _make_birth_service(
 def test_managed_birth_service_fails_closed_without_numbering_when_head_exists(
     tmp_path: Path,
 ) -> None:
-    request, state, _ = _managed_birth_state(tmp_path, numbering=None)
+    request, state, _ = managed_birth_state(tmp_path, numbering=None)
     writes = birth_writer(request, state.config)
     numbers = fixture_numbers(request.home / "state")
     _ = provision(writes, state.config, numbers=numbers, home=request.home, user_home=request.home)
@@ -479,7 +453,7 @@ async def test_managed_birth_service_distinguishes_unauthorized_from_unavailable
 ) -> None:
     spawn = SpawnAgent(model="child-model", label="worker")
     unknown = UUID(int=5)
-    request, state, parent = _managed_birth_state(tmp_path / "no-numbering", numbering=None)
+    request, state, parent = managed_birth_state(tmp_path / "no-numbering", numbering=None)
     birth = _make_birth_service(request, state)
     assert not birth.allows_parent(parent.agent)
     assert not birth.permits_spawn(parent.agent, spawn)
@@ -497,7 +471,7 @@ async def test_managed_birth_service_distinguishes_unauthorized_from_unavailable
     numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
     stop_event = asyncio.Event()
     stop_event.set()
-    stop_request, stop_state, stop_parent = _managed_birth_state(
+    stop_request, stop_state, stop_parent = managed_birth_state(
         tmp_path / "stopping", numbering=numbering
     )
     stopping_birth = _make_birth_service(stop_request, stop_state, stopping=stop_event)
@@ -510,7 +484,7 @@ async def test_managed_birth_service_distinguishes_unauthorized_from_unavailable
     with pytest.raises(RuntimeError, match="Host is stopping"):
         _ = await stopping_birth.create_external_child(spawn, spawner=stop_parent.agent)
 
-    empty_request, empty_state, empty_parent = _managed_birth_state(
+    empty_request, empty_state, empty_parent = managed_birth_state(
         tmp_path / "no-profiles", numbering=numbering, with_profiles=False
     )
     empty_birth = _make_birth_service(empty_request, empty_state)
@@ -540,7 +514,7 @@ class _BoundedGate:
 
 async def test_a_birth_never_holds_the_commit_gate_across_the_event_loop(tmp_path: Path) -> None:
     numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
-    request, state, parent = _managed_birth_state(tmp_path, numbering=numbering)
+    request, state, parent = managed_birth_state(tmp_path, numbering=numbering)
     opened = birth_writer(request, state.config)
     writes = replace(opened, node=replace(opened.node, commit_gate=_BoundedGate()))
     numbers = fixture_numbers(request.home / "state")
@@ -655,7 +629,7 @@ async def test_birth_workers_register_workspace_for_live_document_and_file_reads
     tmp_path: Path,
 ) -> None:
     numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
-    request, state, parent = _managed_birth_state(tmp_path, numbering=numbering)
+    request, state, parent = managed_birth_state(tmp_path, numbering=numbering)
     writes = birth_writer(request, state.config)
     numbers = fixture_numbers(request.home / "state")
     provisioned = provision(
@@ -749,7 +723,7 @@ async def test_user_created_meiva_agent_runs_live_and_reopens_after_restart(
     tmp_path: Path,
 ) -> None:
     numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
-    request, state, parent = _managed_birth_state(
+    request, state, parent = managed_birth_state(
         tmp_path, numbering=numbering, meiva_harness_executable=Path("/usr/bin/false").resolve()
     )
     writes = birth_writer(request, state.config)
@@ -842,7 +816,7 @@ async def test_sdk_child_birth_on_the_meiva_harness_uses_its_agent_number(
     tmp_path: Path,
 ) -> None:
     numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
-    request, state, parent = _managed_birth_state(
+    request, state, parent = managed_birth_state(
         tmp_path, numbering=numbering, meiva_harness_executable=Path("/usr/bin/false").resolve()
     )
     birth = _make_birth_service(request, state)
@@ -864,7 +838,7 @@ async def test_meiva_birth_refuses_an_agent_number_already_used_as_a_thread(
     tmp_path: Path,
 ) -> None:
     numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
-    request, state, _ = _managed_birth_state(
+    request, state, _ = managed_birth_state(
         tmp_path, numbering=numbering, meiva_harness_executable=Path("/usr/bin/false").resolve()
     )
     workspace = tmp_path / "configured-meiva"
@@ -895,7 +869,7 @@ async def test_meiva_birth_refuses_an_agent_number_already_used_as_a_thread(
 
 
 def test_sdk_spawn_runs_on_the_meiva_harness_only_when_it_names_it(tmp_path: Path) -> None:
-    request, state, _ = _managed_birth_state(
+    request, state, _ = managed_birth_state(
         tmp_path,
         numbering=None,
         meiva_harness_executable=Path("/usr/bin/false").resolve(),

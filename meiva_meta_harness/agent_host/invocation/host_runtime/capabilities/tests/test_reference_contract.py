@@ -6,7 +6,6 @@ from pydantic import BaseModel
 
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.bindings import (
     OPERATIONS,
-    AgentSdkBinding,
     OperationBinding,
 )
 
@@ -21,8 +20,6 @@ def _assert_sdk(operation: OperationBinding) -> None:
     assert sdk is not None, operation.key
     _assert_model(sdk.request, operation.key)
     _assert_model(sdk.result, operation.key)
-    if isinstance(sdk, AgentSdkBinding):
-        assert sdk.grant_label.strip(), operation.key
 
 
 def test_every_operation_row_has_a_summary_and_a_contract() -> None:

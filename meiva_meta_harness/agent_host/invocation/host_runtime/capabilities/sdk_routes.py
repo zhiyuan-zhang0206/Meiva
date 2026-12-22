@@ -53,19 +53,15 @@ class _Admission:
     require_active: Callable[[], None] | None
 
 
-def _grant_allowed(caller: AgentCaller, grant: str | tuple[str, ...] | None) -> bool:
-    if grant is None:
-        return True
-    if isinstance(grant, str):
-        return caller.allowed(grant)
-    return all(caller.allowed(name) for name in grant)
-
-
-def _agent_admission(
+def _admit_agent(
     binding: AgentSdkBinding,
     service: HostCapabilityService | None,
-    caller: AgentCaller,
-) -> _Admission:
+    caller: SdkCaller,
+) -> HostSDKRefusal | _Admission:
+    if not isinstance(caller, AgentCaller):
+        return HostSDKRefusal(reason="unauthorized")
+    if service is None and binding.service_required:
+        return HostSDKRefusal(reason=binding.unavailable)
     return _Admission(
         call=partial(binding.call, service, caller),
         recheck_active=binding.recheck_active,
@@ -73,35 +69,10 @@ def _agent_admission(
     )
 
 
-def _admit_agent(
-    binding: AgentSdkBinding,
-    service: HostCapabilityService | None,
-    caller: SdkCaller,
-    request: HostSDKRequest,
-) -> HostSDKRefusal | _Admission:
-    if not isinstance(caller, AgentCaller):
-        if binding.grant_before_service or service is not None:
-            return HostSDKRefusal(reason="unauthorized")
-        return HostSDKRefusal(reason=binding.unavailable)
-    denied = not _grant_allowed(caller, binding.grant(request))
-    if binding.grant_before_service:
-        if denied:
-            return HostSDKRefusal(reason="unauthorized")
-        if service is None and binding.service_required:
-            return HostSDKRefusal(reason=binding.unavailable)
-        return _agent_admission(binding, service, caller)
-    if service is None and binding.service_required:
-        return HostSDKRefusal(reason=binding.unavailable)
-    if denied:
-        return HostSDKRefusal(reason="unauthorized")
-    return _agent_admission(binding, service, caller)
-
-
 def _admit(
     binding: SdkBinding,
     service: HostCapabilityService | None,
     caller: SdkCaller,
-    request: HostSDKRequest,
 ) -> HostSDKRefusal | _Admission:
     if isinstance(binding, ShellCompletionSdkBinding):
         if not isinstance(caller, (AgentCaller, DetachedShellCaller)):
@@ -122,7 +93,7 @@ def _admit(
             require_active=caller.require_active if isinstance(caller, AgentCaller) else None,
         )
     if isinstance(binding, AgentSdkBinding):
-        return _admit_agent(binding, service, caller, request)
+        return _admit_agent(binding, service, caller)
     if not isinstance(caller, ScheduleProcessCaller):
         return HostSDKRefusal(reason="unauthorized")
     if service is None:
@@ -140,7 +111,7 @@ async def dispatch(
     request: HostSDKRequest,
 ) -> HostSDKResult | HostSDKRefusal:
     binding = _binding_for(request)
-    admitted = _admit(binding, service, caller, request)
+    admitted = _admit(binding, service, caller)
     if isinstance(admitted, HostSDKRefusal):
         return admitted
     # `spawn_agent` checks the caller inside its birth scope, preserving its

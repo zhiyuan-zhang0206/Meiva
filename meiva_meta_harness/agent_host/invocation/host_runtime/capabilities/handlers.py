@@ -1,7 +1,7 @@
 # meiva:note
 # The transport adapters of the capability operation table: each handler shapes one operation
 # row's SDK socket or `/mcp` request into a `HostCapabilityService` call and its answer into the
-# transport's strict wire result. `bindings.py` owns the row descriptions, grants, principal
+# transport's strict wire result. `bindings.py` owns the row descriptions, principal
 # rules and contracts that mount these handlers.
 # meiva:link meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/README.md
 
