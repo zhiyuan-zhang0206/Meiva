@@ -1,5 +1,6 @@
 # PRs run diff checks and one-hop tests. The explicit high-risk paths retain the
-# broader selector and structural gates. Full runs here are scheduled or manual;
+# broader selector and structural gates, and run the full backend suite when the
+# selector cannot bound the change. Other full runs are scheduled or manual;
 # pushes to main run the full suite outside the PR admission gate.
 
 name: CI
@@ -874,7 +875,7 @@ jobs:
         shell: bash
     timeout-minutes: 25
     needs: [classify]
-    if: ${{ needs.classify.outputs.backend == 'true' && (github.event_name != 'pull_request' || (needs.classify.outputs.mode == 'enforce' && needs.classify.outputs.decision == 'SELECTED')) }}
+    if: ${{ needs.classify.outputs.backend == 'true' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.classify.outputs.static_matrix) }}
@@ -1356,7 +1357,7 @@ jobs:
         shell: bash
     timeout-minutes: 20
     needs: [classify]
-    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.classify.outputs.backend == 'true' }}
+    if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' && (needs.classify.outputs.mode != 'enforce' || needs.classify.outputs.decision != 'SELECTED') }}
     strategy:
       fail-fast: false
       matrix:
@@ -1670,7 +1671,7 @@ jobs:
         shell: bash
     timeout-minutes: 25
     needs: [classify]
-    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.classify.outputs.backend == 'true' && needs.classify.outputs.run_serial == 'true' }}
+    if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' && needs.classify.outputs.run_serial == 'true' }}
     env:
       COVERAGE_FILE: coverage-data-serial
     steps:
@@ -1873,7 +1874,6 @@ jobs:
       - name: Verify backend job results
         env:
           DECISION: ${{ needs.classify.outputs.decision }}
-          EVENT_NAME: ${{ github.event_name }}
         run: |
           ok=true
           fail() { echo "::error::$1"; ok=false; }
@@ -1889,31 +1889,6 @@ jobs:
             fi
           }
           check classify "${{ needs.classify.result }}"
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            if [ "${{ needs.classify.outputs.backend }}" != "true" ]; then
-              if [ "$ok" = "false" ]; then exit 1; fi
-              echo "no backend changes; skipping backend gate"
-              exit 0
-            fi
-            check backend-static "${{ needs.backend-static.result }}"
-            check backend-structure "${{ needs.backend-structure.result }}"
-            check_lane helper-signing-smoke "${{ needs.helper-signing-smoke.result }}" "${{ needs.classify.outputs.run_helper_smoke }}"
-            check_lane host-marks "${{ needs.host-marks.result }}" "${{ needs.classify.outputs.run_host_marks }}"
-            case "${{ needs.classify.outputs.selector }}" in
-              failure|cancelled) fail "test selector: ${{ needs.classify.outputs.selector }}";;
-            esac
-            if [ "$TEST_SELECTION_MODE" = "enforce" ] && [ "$DECISION" = "SELECTED" ]; then
-              check backend-selected "${{ needs.backend-selected.result }}"
-              check backend-static-tests "${{ needs.backend-static-tests.result }}"
-            else
-              echo "decision=$DECISION (not SELECTED): full shards run on nightly schedule; backend-static succeeded"
-            fi
-            if [ "$ok" = "false" ]; then
-              exit 1
-            fi
-            echo "backend PR jobs verified (mode=$TEST_SELECTION_MODE decision=$DECISION)"
-            exit 0
-          fi
           check backend-structure "${{ needs.backend-structure.result }}"
           if [ "${{ needs.classify.outputs.backend }}" != "true" ]; then
             if [ "$ok" = "false" ]; then exit 1; fi

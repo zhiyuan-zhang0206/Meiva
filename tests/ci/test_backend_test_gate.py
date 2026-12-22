@@ -37,10 +37,7 @@ _SHAPES = {
 @pytest.mark.parametrize("job", ["backend-shard", "backend", "e2e"])
 def test_fanout_and_summaries_respect_workflow_cancellation(job: str) -> None:
     condition = _JOBS[job]["if"]
-    if job == "backend-shard":
-        assert condition.startswith("${{ github.event_name != 'pull_request' && !cancelled() && ")
-    else:
-        assert condition.startswith("${{ !cancelled() && ")
+    assert condition.startswith("${{ !cancelled() && ")
     assert "always()" not in condition
 
 
