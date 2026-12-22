@@ -17,7 +17,6 @@ import { cn } from "@/lib/format/utils";
 import { harnessDisplayName } from "@/lib/harness/harness";
 
 import {
-  isSilentEphemeralPayload,
   parseHarnessSwitch,
   type HarnessSwitch,
   type LifecycleTag,
@@ -73,10 +72,6 @@ const SYSTEM_NOTICE_META: MarkerVisual = {
   title: "System notice",
 };
 const ERROR_META: MarkerVisual = { icon: AlertTriangle, title: "Error" };
-const UNRECOGNIZED_META: MarkerVisual = {
-  icon: AlertTriangle,
-  title: "Unrecognized system note",
-};
 
 export function markerVisual(cls: MarkerClass): MarkerVisual {
   switch (cls.kind) {
@@ -94,8 +89,6 @@ export function markerVisual(cls: MarkerClass): MarkerVisual {
       return SYSTEM_NOTICE_META;
     case "error":
       return ERROR_META;
-    case "unrecognized":
-      return UNRECOGNIZED_META;
   }
 }
 
@@ -112,50 +105,12 @@ export function MarkerBody({ payload, markdown = false }: { payload: string; mar
   );
 }
 
-// meiva:note
-// The marker vocabulary is generated from the backend NoteTag, so a non-null source this
-// build does not know is a tag newer than the loaded page; reloading picks it up. A null
-// source is an untagged message, which no reload fixes.
-// meiva:link ui/web/src/docs/frontend-components/timeline-view/markers.md
-export function UnknownMarkerChip({
-  source,
-  payload,
-  showHeading = true,
-}: {
-  source: string | null;
-  payload: string;
-  showHeading?: boolean;
-}) {
-  console.warn("[timeline] unrecognized system_note", { source, payload });
-  return (
-    <div
-      data-testid="marker-unrecognized"
-      className="border-l-2 border-destructive/60 bg-destructive/10 text-destructive rounded-r-sm px-3 py-2"
-    >
-      {showHeading ? (
-        <div className="text-[11px] font-mono uppercase tracking-widest mb-1">
-          Unrecognized system note
-        </div>
-      ) : null}
-      {source !== null ? (
-        <div data-testid="marker-unrecognized-reload" className="text-[12px] mb-1">
-          This page is older than the server. Reload to show this note.
-        </div>
-      ) : null}
-      <div className="text-[11px] font-mono opacity-70 mb-1">
-        source = {source === null ? "null" : JSON.stringify(source)}
-      </div>
-      <pre data-quote-body className="whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-[12px] leading-relaxed m-0">{payload}</pre>
-    </div>
-  );
-}
-
 function EphemeralMarker({ label, isError = false }: { label: string; isError?: boolean }) {
   return (
     <div
       data-quote-body
       data-testid={isError ? "marker-error" : undefined}
-      className={cn("font-mono text-xs", isError ? "text-destructive" : "text-muted-foreground")}
+      className={cn("whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-xs", isError ? "text-destructive" : "text-muted-foreground")}
     >
       {label}
     </div>
@@ -165,22 +120,4 @@ function EphemeralMarker({ label, isError = false }: { label: string; isError?: 
 export function ErrorMarkerBody({ payload }: { payload: string }) {
   const content = payload.startsWith("error:") ? payload.slice("error:".length) : payload;
   return <EphemeralMarker label={`[error] ${content}`} isError />;
-}
-
-// meiva:link ui/web/src/docs/frontend-components/timeline-view/markers.md
-export function EphemeralSystemMarker({
-  source,
-  payload,
-}: {
-  source: string | null;
-  payload: string;
-}) {
-  if (isSilentEphemeralPayload(payload)) return null;
-  if (payload.startsWith("error:")) {
-    return <ErrorMarkerBody payload={payload} />;
-  }
-  if (payload.startsWith("status:")) {
-    return <EphemeralMarker label={payload.slice("status:".length)} />;
-  }
-  return <UnknownMarkerChip source={source} payload={payload} />;
 }

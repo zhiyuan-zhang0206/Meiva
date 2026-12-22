@@ -143,34 +143,6 @@ describe("splitEnvelope header length guard", () => {
   });
 });
 
-describe("UnknownMarkerChip console.warn", () => {
-  it("Unrecognized system_marker → console.warn emits source + payload", () => {
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    try {
-      render(
-        <TimelineView
-          items={[
-            makeItem({
-              kind: "system_note",
-              source: "future_source",
-              payload: "future_payload",
-            }),
-          ]}
-        />,
-      );
-      revealCollapsedCards();
-      expect(warnSpy).toHaveBeenCalled();
-      const lastCall = warnSpy.mock.calls.at(-1);
-      if (!lastCall) throw new Error("no warn call");
-      const callJson = JSON.stringify(lastCall);
-      expect(callJson).toContain("future_source");
-      expect(callJson).toContain("future_payload");
-    } finally {
-      warnSpy.mockRestore();
-    }
-  });
-});
-
 describe("ItemTimestamp", () => {
   it("invalid iso → no timestamp span rendered (Number.isNaN(d.getTime()) guard)", () => {
     const { container } = render(

@@ -66,7 +66,7 @@ describe("work block expansion", () => {
     expect(runToggle().textContent).toBe("Worked for 4s");
     expect(screen.queryByText("Nothing to report")).toBeNull();
     fireEvent.click(runToggle());
-    expect(screen.getByText("Platform notice")).toBeTruthy();
+    expect(screen.getByText("Note")).toBeTruthy();
     expect(screen.getByText("Nothing to report")).toBeTruthy();
   });
 
@@ -84,7 +84,7 @@ describe("work block expansion", () => {
       expect(block?.getAttribute("data-turn-member-ids")).toBe("schedule");
       expect(runToggle().textContent).toBe("Working for 1s");
       fireEvent.click(runToggle());
-      expect(screen.getByText("Platform notice").closest("[data-turn-id]")).toBe(block);
+      expect(screen.getByText("Note").closest("[data-turn-id]")).toBe(block);
       rerender(<TimelineView items={[input, step]} turnActive />);
       expect(runToggle().closest("[data-turn-id]")).toBe(block);
     } finally {
@@ -252,7 +252,7 @@ describe("work block expansion", () => {
     },
     { source: null, payload: "error:isolated failure", title: "Error" },
     { source: null, payload: "status:Retrying attempt 2", title: "System notice" },
-    { source: "future_source", payload: "unexpected marker body", title: "System note" },
+    { source: "future_source", payload: "unexpected marker body", title: "Note" },
   ])("keeps $source $payload collapsed in a categorized card through live updates, settling and reload", ({ source, payload, title }) => {
     const marker = makeItem({ item_id: "h18417887.0", kind: "system_note", source, payload });
     const { rerender, unmount } = render(<TimelineView turnActive items={[marker]} />);

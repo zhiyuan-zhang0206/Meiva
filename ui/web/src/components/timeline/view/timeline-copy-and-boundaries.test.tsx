@@ -384,45 +384,6 @@ describe("splitEnvelope boundary", () => {
   });
 });
 
-describe("UnknownMarkerChip source render", () => {
-  it("source=null → renders 'source = null' (no quotes)", () => {
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    try {
-      render(
-        <TimelineView
-          items={[
-            makeItem({ kind: "system_note", source: null, payload: "wat" }),
-          ]}
-        />,
-      );
-      revealCollapsedCards();
-      expect(screen.getByText(/source = null$/)).toBeTruthy();
-    } finally {
-      warnSpy.mockRestore();
-    }
-  });
-  it("source is a string → renders JSON.stringify (with double quotes)", () => {
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    try {
-      render(
-        <TimelineView
-          items={[
-            makeItem({
-              kind: "system_note",
-              source: "future:kind",
-              payload: "wat",
-            }),
-          ]}
-        />,
-      );
-      revealCollapsedCards();
-      expect(screen.getByText(/source = "future:kind"/)).toBeTruthy();
-    } finally {
-      warnSpy.mockRestore();
-    }
-  });
-});
-
 describe("ItemTimestamp: exact title without a zone name", () => {
   it("titles the exact absolute time with the weekday and no zone name", () => {
     render(
@@ -450,19 +411,11 @@ describe("system_marker error prefix boundary", () => {
     revealCollapsedCards();
     expect(screen.getByText(/error/)).toBeTruthy();
   });
-  it("payload contains 'error' but no colon → skips error branch, goes to UnknownMarkerChip", () => {
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    try {
-      render(
-        <TimelineView
-          items={[makeItem({ kind: "system_note", payload: "error_no_colon" })]}
-        />,
-      );
-      revealCollapsedCards();
-      expect(screen.getByText(/System note/)).toBeTruthy();
-    } finally {
-      warnSpy.mockRestore();
-    }
+  it("payload contains 'error' but no colon → plain Note, not the error branch", () => {
+    render(<TimelineView items={[makeItem({ kind: "system_note", payload: "error_no_colon" })]} />);
+    revealCollapsedCards();
+    expect(screen.getByText("Note")).toBeTruthy();
+    expect(screen.queryByTestId("marker-error")).toBeNull();
   });
 });
 
@@ -499,14 +452,6 @@ describe("EphemeralMarker isError path", () => {
     const errEl = container.querySelector(".text-destructive");
     if (!errEl) throw new Error("no destructive el");
     expect(errEl.textContent).toMatch(/error.*failed/);
-  });
-  it("payload='exec_start' → unrecognized, renders text-destructive (red alarm)", () => {
-    const { container } = render(
-      <TimelineView items={[makeItem({ kind: "system_note", payload: "exec_start" })]} />,
-    );
-    revealCollapsedCards();
-    const errEl = container.querySelector(".text-destructive");
-    expect(errEl).toBeTruthy();
   });
   it("payload='compact_done' → no text-destructive rendered (renders nothing)", () => {
     const { container } = render(

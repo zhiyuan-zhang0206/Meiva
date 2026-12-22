@@ -1,5 +1,5 @@
 // meiva:note
-// timeline.tsx component test — ItemView per-kind render + envelope split + system_marker dispatch + LifecycleChip + UnknownMarkerChip + InterruptedNotice + CopyButton. The test DOM lays nothing out, so the scroll tests below run on the `timelineLayout` model (view/timeline-test-mock.tsx). ChatMarkdown / PythonCode / ScrollArea are mocked as stubs to reduce noise and avoid the runtime complexity of react-markdown / Prism / base-ui.
+// timeline.tsx component test — ItemView per-kind render + envelope split + system_marker dispatch + LifecycleChip + InterruptedNotice + CopyButton. The test DOM lays nothing out, so the scroll tests below run on the `timelineLayout` model (view/timeline-test-mock.tsx). ChatMarkdown / PythonCode / ScrollArea are mocked as stubs to reduce noise and avoid the runtime complexity of react-markdown / Prism / base-ui.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/timeline-view.md
 
 import { fireEvent, screen, waitFor } from "@testing-library/react";

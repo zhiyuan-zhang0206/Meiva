@@ -7,7 +7,6 @@ vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock
 vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
 import { TimelineView } from "..";
 import { streamingParseIntervalMs } from "../item";
-import { NOTE_TAGS } from "@/lib/contracts/constants-generated";
 import { BAR_HEIGHT_PX, BAR_STICKY_TOP_GAP_PX } from "@/lib/layout/layout";
 afterEach(() => {
   vi.restoreAllMocks();
@@ -619,38 +618,6 @@ describe("detail-block duration display", () => {
       makeItem({ item_id: "4.0", kind: "system_note", payload: "", show_timestamp: false, runtimeTurnBoundary: "turn_ended", started_at: end, ended_at: end }),
     ]} />);
     expect(screen.getAllByTestId("turn-toggle").map((heading) => heading.textContent)).toEqual(["Worked for 4s"]);
-  });
-});
-
-describe("Marker contract: every NoteTag renders without the red alarm", () => {
-  it.each(NOTE_TAGS)("source=%s renders its chip, never the alarm", (source) => {
-    render(
-      <TimelineView
-        items={[
-          makeItem({
-            kind: "system_note",
-            source,
-            payload: "[system] contract-test payload",
-          }),
-        ]}
-      />,
-    );
-    expect(screen.queryByText(/Unrecognized system note/)).toBeNull();
-  });
-  it("positive control: an unknown source still renders the red alarm", () => {
-    render(
-      <TimelineView
-        items={[
-          makeItem({
-            kind: "system_note",
-            source: "lifecycle_future_tag",
-            payload: "x",
-          }),
-        ]}
-      />,
-    );
-    revealCollapsedCards();
-    expect(screen.getByTestId("marker-unrecognized")).toBeTruthy();
   });
 });
 

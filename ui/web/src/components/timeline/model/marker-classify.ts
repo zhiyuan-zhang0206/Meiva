@@ -63,14 +63,13 @@ export type MarkerClass =
   | { readonly kind: "background_task" }
   | { readonly kind: "note" }
   | { readonly kind: "system_notice" }
-  | { readonly kind: "error" }
-  | { readonly kind: "unrecognized" };
+  | { readonly kind: "error" };
 
 // meiva:note
 // Every rendered system_marker maps to a collapsible card family: background_task /
-// task-notification, NoteTag families (lifecycle, memory, note), payload-typed
-// error: / status: notices, and an unrecognized fallback card so no status or receipt
-// dumps bare text into the timeline.
+// task-notification, NoteTag families (lifecycle, memory, note), the Host's turn
+// status notes, payload-typed error: / status: notices, and a plain note for every
+// other source so no status or receipt dumps bare text into the timeline.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/markers.md
 export function classifyMarker(source: string | null, payload?: string): MarkerClass {
   if (source === "background_task" || source === "task-notification") {
@@ -83,6 +82,9 @@ export function classifyMarker(source: string | null, payload?: string): MarkerC
       transition: parsed && { from: parsed.from, to: parsed.to },
     };
   }
+  // Written by the Host when a turn ends without completing (projection_store.py).
+  if (source === "status:interrupted") return { kind: "lifecycle", tag: "lifecycle_interrupt" };
+  if (source === "status:failed") return { kind: "error" };
   if (source === ARCHIVED_TASK_NOTE) return { kind: "note" };
   if (source !== null && isNoteTag(source)) {
     if (isLifecycleTag(source)) return { kind: "lifecycle", tag: source };
@@ -91,7 +93,7 @@ export function classifyMarker(source: string | null, payload?: string): MarkerC
   }
   if (payload?.startsWith("error:")) return { kind: "error" };
   if (payload?.startsWith("status:")) return { kind: "system_notice" };
-  return { kind: "unrecognized" };
+  return { kind: "note" };
 }
 
 export function stripStatusPrefix(payload: string): string {

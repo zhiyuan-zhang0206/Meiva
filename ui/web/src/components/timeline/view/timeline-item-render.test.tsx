@@ -99,7 +99,7 @@ describe("ItemView: system_prompt", () => {
       />,
     );
     fireEvent.click(screen.getByTestId("turn-toggle"));
-    expect(screen.getByText("Platform notice")).toBeTruthy();
+    expect(screen.getByText("Note")).toBeTruthy();
     expect(screen.queryByText(/lines/)).toBeNull();
     expect(screen.queryByText(/Act via execute_code/)).toBeNull();
     fireEvent.click(screen.getByTestId("card-toggle"));
@@ -314,7 +314,7 @@ describe("ItemView: inbound_chat source-driven rendering", () => {
     expect(container.querySelector('[data-message-role="user"]')).not.toBeNull();
     expect(screen.queryByTestId("card-toggle")).toBeNull();
   });
-  it("source='kernel' → renders secondary CardHeader 'System'", () => {
+  it("source='kernel' → renders a Note card", () => {
     render(
       <TimelineView
         items={[
@@ -328,10 +328,10 @@ describe("ItemView: inbound_chat source-driven rendering", () => {
       />,
     );
     revealCollapsedCards();
-    expect(screen.getByText("Platform notice")).toBeTruthy();
+    expect(screen.getByText("Note")).toBeTruthy();
     expect(screen.getByText("from kernel")).toBeTruthy();
   });
-  it("source=null → renders secondary CardHeader 'System' (default branch)", () => {
+  it("source=null → renders a Note card", () => {
     render(
       <TimelineView
         items={[
@@ -340,7 +340,7 @@ describe("ItemView: inbound_chat source-driven rendering", () => {
       />,
     );
     revealCollapsedCards();
-    expect(screen.getByText("Platform notice")).toBeTruthy();
+    expect(screen.getByText("Note")).toBeTruthy();
     expect(screen.getByText("no source")).toBeTruthy();
   });
 });
@@ -569,11 +569,9 @@ describe("ItemView: monochrome secondary headers and turn child defaults", () =>
     }
     expect(screen.getByText("agent internal output")).toBeTruthy();
     expect(screen.queryByText(/hidden /)).toBeNull();
-    expect(screen.getAllByText("Note")).toHaveLength(2);
-    expect(screen.queryByTestId("marker-unrecognized")).toBeNull();
+    expect(screen.getAllByText("Note")).toHaveLength(6);
     expect(screen.getByText("Background task")).toBeTruthy();
     expect(screen.getByText("System notice")).toBeTruthy();
-    expect(screen.getAllByText("Platform notice")).toHaveLength(4);
     fireEvent.click(toggles[4]);
     expect(screen.getByText("hidden archived note")).toBeTruthy();
   });

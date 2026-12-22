@@ -145,17 +145,6 @@ export function messageCardConfig(
       }
       if (isSilentMarker(item.source, item.payload)) return null;
       const cls = classifyMarker(item.source, item.payload);
-      if (cls.kind === "unrecognized") {
-        const visual = resolveSystemNoteVisual(item);
-        return {
-          rich: null,
-          icon: visual.icon,
-          title: visual.title,
-          fixedDefault: false,
-          showTimestamp: item.show_timestamp,
-          copy: false,
-        };
-      }
       const v = markerVisual(cls);
       return {
         rich: null,

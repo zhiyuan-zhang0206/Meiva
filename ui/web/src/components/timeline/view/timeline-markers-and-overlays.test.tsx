@@ -29,25 +29,46 @@ describe("ItemView: system_marker → LifecycleChip", () => {
     expect(screen.getByText("Interrupted")).toBeTruthy();
     expect(screen.getByText(/interrupted by agent:7/)).toBeTruthy();
   });
-  it("source='lifecycle_unknown' → UnknownMarkerChip red alarm asking for a reload", () => {
-    render(<TimelineView items={[makeItem({ kind: "system_note", source: "lifecycle_future", payload: "x" })]} />);
+});
+
+function expectPlainMarker(container: HTMLElement) {
+  expect(screen.queryByTestId("marker-unrecognized")).toBeNull();
+  expect(screen.queryByText(/older than the server/)).toBeNull();
+  expect(screen.queryByText(/Unrecognized system note/)).toBeNull();
+  expect(screen.queryByText(/source =/)).toBeNull();
+  expect(container.querySelector('[class*="destructive"]')).toBeNull();
+}
+
+describe("ItemView: platform notices outside the NoteTag vocabulary", () => {
+  const notice = (source: string | null, payload: string) =>
+    makeItem({ kind: "system_note", note_type: "platform_notice", source, payload });
+
+  it("source='status:interrupted' → muted Interrupted card", () => {
+    const { container } = render(<TimelineView items={[notice("status:interrupted", "Turn interrupted.")]} />);
     revealCollapsedCards();
-    expect(screen.getByTestId("marker-unrecognized")).toBeTruthy();
-    expect(screen.getByTestId("marker-unrecognized-reload").textContent).toMatch(/Reload/);
+    expect(screen.getByText("Interrupted")).toBeTruthy();
+    expect(screen.getByText("Turn interrupted.")).toBeTruthy();
+    expectPlainMarker(container);
+  });
+
+  it("source='status:failed' → the standard error marker", () => {
+    render(<TimelineView items={[notice("status:failed", "Turn failed.")]} />);
+    revealCollapsedCards();
+    expect(screen.getByText("Error")).toBeTruthy();
+    expect(screen.getByTestId("marker-error").textContent).toBe("[error] Turn failed.");
+    expect(screen.queryByText(/older than the server/)).toBeNull();
+  });
+
+  it.each(["future_tag", null])("source=%s → plain Note card", (source) => {
+    const { container } = render(<TimelineView items={[notice(source, "future body")]} />);
+    revealCollapsedCards();
+    expect(screen.getByText("Note")).toBeTruthy();
+    expect(screen.getByText("future body")).toBeTruthy();
+    expectPlainMarker(container);
   });
 });
 
 describe("ItemView: system_marker → ephemeral by payload", () => {
-  it("payload='exec_start' → unrecognized alarm without the reload hint (untagged, not a stale page)", () => {
-    render(
-      <TimelineView
-        items={[makeItem({ kind: "system_note", payload: "exec_start" })]}
-      />,
-    );
-    revealCollapsedCards();
-    expect(screen.getByTestId("marker-unrecognized")).toBeTruthy();
-    expect(screen.queryByTestId("marker-unrecognized-reload")).toBeNull();
-  });
   it("payload='compact_done' → no visible marker (internal event)", () => {
     render(
       <TimelineView
@@ -75,7 +96,6 @@ describe("ItemView: system_marker → ephemeral by payload", () => {
       />,
     );
     expect(screen.queryByText(/Cancellation requested/)).toBeNull();
-    expect(screen.queryByTestId("marker-unrecognized")).toBeNull();
     expect(screen.getAllByText(/^Worked for 1s$/)).toHaveLength(1);
   });
   it("payload='compact_request:<content>' → no visible marker (internal event)", () => {
@@ -99,21 +119,10 @@ describe("ItemView: system_marker → ephemeral by payload", () => {
     revealCollapsedCards();
     expect(screen.getByText(/error.*redis disconnected/)).toBeTruthy();
   });
-  it("unrecognized payload goes to UnknownMarkerChip red alarm", () => {
-    render(
-      <TimelineView
-        items={[
-          makeItem({ kind: "system_note", payload: "future_kind_not_adapted" }),
-        ]}
-      />,
-    );
-    revealCollapsedCards();
-    expect(screen.getByTestId("marker-unrecognized")).toBeTruthy();
-  });
 });
 
 describe("ItemView: system_marker → system_note chip", () => {
-  it("source='sdk_hint' → neutral Note chip, not the red alarm", () => {
+  it("source='sdk_hint' → Note chip", () => {
     render(
       <TimelineView
         items={[
@@ -130,7 +139,6 @@ describe("ItemView: system_marker → system_note chip", () => {
     expect(
       screen.getByText(/use meiva\.agents\.send_message/),
     ).toBeTruthy();
-    expect(screen.queryByText(/Unrecognized system note/)).toBeNull();
   });
   it("source='memory' → dedicated Memory chip (distinct from a guidance note)", () => {
     render(
@@ -148,7 +156,6 @@ describe("ItemView: system_marker → system_note chip", () => {
     expect(screen.getByText("Memory")).toBeTruthy();
     expect(screen.queryByText("Note")).toBeNull();
     expect(screen.getByText(/your standing memory/)).toBeTruthy();
-    expect(screen.queryByText(/Unrecognized system note/)).toBeNull();
   });
   it("source='compact_reminder' → neutral Note chip", () => {
     render(
@@ -164,7 +171,6 @@ describe("ItemView: system_marker → system_note chip", () => {
     );
     revealCollapsedCards();
     expect(screen.getByText("Note")).toBeTruthy();
-    expect(screen.queryByText(/Unrecognized system note/)).toBeNull();
   });
   it("source='security' → neutral Note chip", () => {
     render(
@@ -181,7 +187,6 @@ describe("ItemView: system_marker → system_note chip", () => {
     revealCollapsedCards();
     expect(screen.getByText("Note")).toBeTruthy();
     expect(screen.getByText(/sensitive content detected/)).toBeTruthy();
-    expect(screen.queryByText(/Unrecognized system note/)).toBeNull();
   });
   it("source='context' → neutral Note chip", () => {
     render(
@@ -198,7 +203,6 @@ describe("ItemView: system_marker → system_note chip", () => {
     revealCollapsedCards();
     expect(screen.getByText("Note")).toBeTruthy();
     expect(screen.getByText(/additional context injected/)).toBeTruthy();
-    expect(screen.queryByText(/Unrecognized system note/)).toBeNull();
   });
   it("source='project_skills' → neutral Note chip", () => {
     render(
@@ -215,7 +219,6 @@ describe("ItemView: system_marker → system_note chip", () => {
     revealCollapsedCards();
     expect(screen.getByText("Note")).toBeTruthy();
     expect(screen.getByText(/project skills listed here/)).toBeTruthy();
-    expect(screen.queryByText(/Unrecognized system note/)).toBeNull();
   });
   it("source='new_skills' → neutral Note chip", () => {
     render(
@@ -232,7 +235,6 @@ describe("ItemView: system_marker → system_note chip", () => {
     revealCollapsedCards();
     expect(screen.getByText("Note")).toBeTruthy();
     expect(screen.getByText(/Skills installed since your index was built/)).toBeTruthy();
-    expect(screen.queryByText(/Unrecognized system note/)).toBeNull();
   });
   it("source='skill_recall' → neutral Note chip", () => {
     render(
@@ -249,7 +251,6 @@ describe("ItemView: system_marker → system_note chip", () => {
     revealCollapsedCards();
     expect(screen.getByText("Note")).toBeTruthy();
     expect(screen.getByText(/look relevant to the current request/)).toBeTruthy();
-    expect(screen.queryByText(/Unrecognized system note/)).toBeNull();
   });
   it("source='preloaded_skills' → neutral Note chip", () => {
     render(
@@ -266,14 +267,10 @@ describe("ItemView: system_marker → system_note chip", () => {
     revealCollapsedCards();
     expect(screen.getByText("Note")).toBeTruthy();
     expect(screen.getByText(/full body of ultra_speed/)).toBeTruthy();
-    expect(screen.queryByText(/Unrecognized system note/)).toBeNull();
   });
 });
 
 describe("ItemView: inbound_compact_*", () => {
-  function expectNoUnrecognizedAlarm() {
-    expect(screen.queryByText(/Unrecognized system note/)).toBeNull();
-  }
   it("inbound_compact_summary renders envelope", () => {
     render(
       <TimelineView
@@ -289,7 +286,6 @@ describe("ItemView: inbound_compact_*", () => {
     const matches = screen.getAllByText(/Context summary|Compact summary/);
     expect(matches.length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText(/body text/)).toBeTruthy();
-    expectNoUnrecognizedAlarm();
   });
   it("inbound_compact_request renders envelope", () => {
     render(
@@ -304,7 +300,6 @@ describe("ItemView: inbound_compact_*", () => {
     );
     revealCollapsedCards();
     expect(screen.getByText(/please compact/)).toBeTruthy();
-    expectNoUnrecognizedAlarm();
   });
 });
 

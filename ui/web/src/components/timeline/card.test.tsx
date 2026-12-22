@@ -76,12 +76,12 @@ describe("messageCardConfig", () => {
     }
   });
 
-  it("system_note without note_type falls back to Layer 1 default System note card", () => {
+  it("system_note without note_type or source is a plain Note card", () => {
     const cfg = messageCardConfig(item("system_note", { payload: "hello" }));
     expect(cfg).not.toBeNull();
     expect(cfg!.rich).toBeNull();
-    expect(cfg!.icon?.displayName).toBe("StickyNote");
-    expect(cfg!.title).toBe("System note");
+    expect(cfg!.icon?.displayName).toBe("Info");
+    expect(cfg!.title).toBe("Note");
     expect(cfg!.fixedDefault).toBe(false);
   });
 
@@ -245,7 +245,7 @@ describe("messageCardConfig", () => {
     }
   });
 
-  it("classifies archived notes, background_task, status, error, and unrecognized system_markers as collapsed cards", () => {
+  it("classifies archived notes, background_task, status, error, and unknown-source system_markers as collapsed cards", () => {
     const taskCfg = messageCardConfig(item("system_note", { source: "task", payload: "Task updated" }));
     expect(taskCfg!.title).toBe("Note");
     expect(taskCfg!.fixedDefault).toBe(false);
@@ -293,12 +293,11 @@ describe("messageCardConfig", () => {
     );
     expect(bareSwitchCfg!.title).toBe("Harness switch");
 
-    const unrecognizedCfg = messageCardConfig(
+    const unknownCfg = messageCardConfig(
       item("system_note", { source: "future_tag", payload: "raw payload" }),
     );
-    expect(unrecognizedCfg!.icon?.displayName).toBe("StickyNote");
-    expect(unrecognizedCfg!.title).toBe("System note");
-    expect(unrecognizedCfg!.fixedDefault).toBe(false);
+    expect(unknownCfg!.title).toBe("Note");
+    expect(unknownCfg!.fixedDefault).toBe(false);
   });
 });
 
@@ -614,7 +613,7 @@ describe("CardHeader", () => {
     expect(focusImport).toHaveBeenCalledTimes(1);
   });
 
-  it("renders plain 'System note' label without a line count", () => {
+  it("renders plain 'Note' label without a line count", () => {
     const sysItem = item("system_note", {
       payload: "line1\nline2\nline3",
     });
@@ -622,7 +621,7 @@ describe("CardHeader", () => {
     const { container } = renderWithQuery(
       <CardHeader item={sysItem} config={cfg} expanded={false} onToggle={noop} />,
     );
-    expect(container.textContent).toContain("System note");
+    expect(container.textContent).toContain("Note");
     expect(container.textContent).not.toContain("lines");
   });
 

@@ -17,8 +17,7 @@
 // system_marker renders inside a collapsible MessageCard for every non-silent
 // family: lifecycle / memory / note render Markdown bodies,
 // background_task / system_notice strip a leading status: prefix into
-// MarkerBody, error renders ErrorMarkerBody, and unrecognized renders
-// UnknownMarkerChip.
+// MarkerBody, and error renders ErrorMarkerBody.
 
 import { FileText } from "lucide-react";
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -43,7 +42,7 @@ import { useStreamReveal } from "@/lib/timeline/reveal/use-stream-reveal";
 import { cn, formatFileSize, isRasterImageType } from "@/lib/format/utils";
 
 import { TimelineItemImageBatch } from "./model/image-loading";
-import { ErrorMarkerBody, harnessSwitchBody, MarkerBody, UnknownMarkerChip } from "./markers";
+import { ErrorMarkerBody, harnessSwitchBody, MarkerBody } from "./markers";
 import { peerSenderBadge, resolveSystemNoteVisual } from "./model/note-registry";
 import { classifyMarker, isSilentMarker, stripStatusPrefix } from "./model/marker-classify";
 import { isLiveReasoning } from "./model/reasoning-clock";
@@ -696,9 +695,6 @@ export const ItemView = memo(function ItemView({
       }
       const cls = classifyMarker(item.source, item.payload);
       if (cls.kind === "error") return <ErrorMarkerBody payload={item.payload} />;
-      if (cls.kind === "unrecognized") {
-        return <UnknownMarkerChip source={item.source} payload={item.payload} showHeading={false} />;
-      }
       if (cls.kind === "background_task" || cls.kind === "system_notice") {
         return <MarkerBody payload={stripStatusPrefix(item.payload)} />;
       }

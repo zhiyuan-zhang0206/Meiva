@@ -1,63 +1,13 @@
-// data-testid hooks on the marker render paths — the stable
-// selectors the panoramic e2e cases assert against:
-//   marker-unrecognized — the #1017 red alarm chip (must never render)
-//   marker-error       — the SSE-error [error] chip (the legit error path)
-// Rendering EphemeralSystemMarker directly (no TimelineView) keeps this file
-// free of the timeline mock harness.
+// Marker classification, the harness switch body, and silent-marker rules.
 
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { NOTE_TAGS } from "@/lib/contracts/constants-generated";
 
-import { EphemeralSystemMarker, harnessSwitchBody } from "./markers";
+import { harnessSwitchBody } from "./markers";
 import { classifyMarker, isSilentMarker } from "./model/marker-classify";
 
-// This repo's convention: explicit cleanup (no vitest globals auto-cleanup).
-afterEach(() => {
-  cleanup();
-});
-
-describe("marker data-testid hooks", () => {
-  it("unrecognized alarm renders data-testid=marker-unrecognized", () => {
-    render(<EphemeralSystemMarker source={null} payload="future_kind_not_adapted" />);
-    const marker = screen.getByTestId("marker-unrecognized");
-    expect(marker).toBeTruthy();
-    expect(marker.hasAttribute("data-quote-body")).toBe(false);
-    expect(marker.querySelector("[data-quote-body]")?.tagName).toBe("PRE");
-    expect(marker.querySelector("[data-quote-body]")?.textContent).toBe("future_kind_not_adapted");
-    expect(screen.getByText("source = null").closest("[data-quote-body]")).toBeNull();
-  });
-
-  it("error marker renders data-testid=marker-error", () => {
-    render(<EphemeralSystemMarker source={null} payload="error:redis disconnected" />);
-    expect(screen.getByTestId("marker-error").hasAttribute("data-quote-body")).toBe(true);
-    expect(screen.queryByTestId("marker-unrecognized")).toBeNull();
-  });
-
-  it("filtered payloads (compact_done / compact_request / cancelled / status:Cancellation requested.) render neither", () => {
-    for (const payload of [
-      "compact_done",
-      "cancelled",
-      "status:Cancellation requested.",
-      "compact_request:x",
-    ]) {
-      const { container, unmount } = render(
-        <EphemeralSystemMarker source={null} payload={payload} />,
-      );
-      expect(container.firstChild).toBeNull();
-      expect(screen.queryByTestId("marker-unrecognized")).toBeNull();
-      expect(screen.queryByTestId("marker-error")).toBeNull();
-      unmount();
-    }
-  });
-});
-
 describe("classifyMarker", () => {
-  it.each(NOTE_TAGS)("NoteTag %s has a card", (tag) => {
-    expect(classifyMarker(tag).kind).not.toBe("unrecognized");
-  });
-
   it("splits known sources and payload prefixes into typed card families", () => {
     expect(classifyMarker("lifecycle_resurrect")).toEqual({
       kind: "lifecycle",
@@ -85,10 +35,18 @@ describe("classifyMarker", () => {
     expect(isSilentMarker("harness_switch", "cancelled")).toBe(false);
   });
 
-  it("sends truly unrecognized sources/payloads to the unrecognized card family", () => {
-    expect(classifyMarker(null)).toEqual({ kind: "unrecognized" });
-    expect(classifyMarker("tag_from_a_newer_server")).toEqual({ kind: "unrecognized" });
-    expect(classifyMarker("tag_from_a_newer_server", "plain body")).toEqual({ kind: "unrecognized" });
+  it("maps the Host's turn status sources to the interrupt and error cards", () => {
+    expect(classifyMarker("status:interrupted", "Turn interrupted.")).toEqual({
+      kind: "lifecycle",
+      tag: "lifecycle_interrupt",
+    });
+    expect(classifyMarker("status:failed", "Turn failed.")).toEqual({ kind: "error" });
+  });
+
+  it("treats any other source as a plain note", () => {
+    expect(classifyMarker(null)).toEqual({ kind: "note" });
+    expect(classifyMarker("tag_from_a_newer_server")).toEqual({ kind: "note" });
+    expect(classifyMarker("tag_from_a_newer_server", "plain body")).toEqual({ kind: "note" });
   });
 });
 
