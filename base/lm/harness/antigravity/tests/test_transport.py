@@ -38,7 +38,8 @@ from base.lm.harness.antigravity.transcript.snapshot import transcript_path
 from base.lm.harness.antigravity.transport import AgyTransport
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.process import PsutilChildProbe
-from base.lm.harness.session.acp.transport import MAX_FRAME_BYTES
+from base.lm.harness.session.acp.transport import MAX_FRAME_BYTES, AcpRequestError
+from base.lm.harness.session.failure import HarnessConfigurationError
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
 
@@ -146,6 +147,41 @@ async def test_cli_that_cannot_start_acp_reports_version_exit_and_stderr(
         await transport.close()
     extras = loguru_records.extras(level="INFO", message="antigravity stderr: unknown command acp")
     assert [extra["agent_id"] for extra in extras] == [456]
+
+
+async def test_refused_model_is_a_configuration_error(tmp_path: Path) -> None:
+    config = AntigravityConfig(
+        cwd=tmp_path,
+        model="gemini-3.8-flash-medium",
+        executable=(sys.executable, str(FAKE_CLI)),
+        extra_args=("--test-unknown-model",),
+    )
+    transport = _transport(config)
+    await transport.start()
+    try:
+        with pytest.raises(
+            HarnessConfigurationError,
+            match=r"agy refused model 'gemini-3\.8-flash-medium'.*Unknown model ID",
+        ):
+            _ = await transport.open_session(resume=None)
+    finally:
+        await transport.close()
+
+
+async def test_other_set_model_failure_is_not_a_configuration_error(tmp_path: Path) -> None:
+    config = AntigravityConfig(
+        cwd=tmp_path,
+        executable=(sys.executable, str(FAKE_CLI)),
+        extra_args=("--test-set-model-internal-error",),
+    )
+    transport = _transport(config)
+    await transport.start()
+    try:
+        with pytest.raises(AcpRequestError) as raised:
+            _ = await transport.open_session(resume=None)
+        assert raised.value.code == -32603
+    finally:
+        await transport.close()
 
 
 async def test_acp_child_receives_closed_cli_environment(

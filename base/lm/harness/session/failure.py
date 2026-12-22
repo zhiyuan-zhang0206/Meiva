@@ -51,14 +51,13 @@ class HarnessTurnStalledError(HarnessTurnFaultedError):
         self.stall_seconds = stall_seconds
 
 
-class HarnessSetupError(RuntimeError):
+# meiva:note
+# The provider CLI answered and refused the session's configuration (its model or reasoning
+# effort). Opening again with the same configuration fails the same way, so the host halts the
+# Agent until its configuration changes instead of retrying.
+# meiva:link meiva_meta_harness/docs/agents/harness/availability.md
+class HarnessConfigurationError(RuntimeError):
     pass
-
-
-class HarnessNotDeliveredError(HarnessSetupError):
-    def __init__(self, message: str, *, keys: frozenset[str] | None = None) -> None:
-        super().__init__(message)
-        self.keys = keys
 
 
 class HarnessCompactError(RuntimeError):

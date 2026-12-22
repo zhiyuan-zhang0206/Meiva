@@ -6,6 +6,7 @@ import asyncio
 import json
 import sys
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
@@ -515,6 +516,62 @@ async def test_antigravity_delivery_batches_pending_rows(tmp_path: Path) -> None
         assert reply is not None
         assert reply.index("first agy input") < reply.index("second agy input")
         assert len((root / "launches").read_text(encoding="utf-8").splitlines()) == 1
+    finally:
+        stop.set()
+        wake.set()
+        delivery.cancel_for_shutdown()
+        await asyncio.wait_for(worker, 5)
+
+
+async def test_antigravity_refused_model_halts_admission_until_the_model_changes(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path.resolve()
+    wake = asyncio.Event()
+    writes = _writes(root, wake)
+    executable = root / "agy"
+    _ = executable.write_text(
+        f"#!{sys.executable}\n{_AGY_CLI.read_text(encoding='utf-8')}", encoding="utf-8"
+    )
+    executable.chmod(0o700)
+    _ = (root / "unknown-model").write_text("gemini-3.8-flash-medium", encoding="utf-8")
+    config = HostHarnessConfig(
+        Harness.ANTIGRAVITY,
+        root,
+        {"HOME": str(root)},
+        executable,
+        root,
+        model="gemini-3.8-flash",
+        reasoning_effort="medium",
+    )
+    clock = system_clock()
+    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
+    driver = external_driver(writes, clock, adapter, config)
+    delivery = DeliveryService(
+        writes,
+        clock,
+        driver,
+        mint_selection=lambda: UUID(int=123).hex,
+        sender_lookup=lambda _agent: lambda _uuid: (None, None),
+        admit=driver.ready,
+    )
+    inbox_id = _accept(writes, "hello", InboxDelivery.QUEUE)
+    launches = root / "launches"
+    stop = asyncio.Event()
+    worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
+    try:
+        await _wait_for(lambda: AGENT in driver.config_halts, "the refused model did not halt")
+        for _ in range(3):
+            wake.set()
+            await asyncio.sleep(0.1)
+        assert len(launches.read_text(encoding="utf-8").splitlines()) == 1
+        with AGENT_DB.read(
+            writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
+        ) as conn:
+            assert read_projected_turn_for_inbox(conn, inbox_id) is None
+        assert not await driver.ready(AGENT)
+        driver.harness.settings[AGENT] = replace(config, model="gemini-4-neon")
+        assert await driver.ready(AGENT)
     finally:
         stop.set()
         wake.set()

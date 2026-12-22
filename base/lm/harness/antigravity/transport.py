@@ -35,6 +35,7 @@ from base.lm.harness.delivery import HarnessInput, InputBlock, TextBlock
 from base.lm.harness.process import ChildProbe, WaitClock, wait_gone
 from base.lm.harness.session.acp.transport import (
     MAX_FRAME_BYTES,
+    AcpRequestError,
     AcpTransport,
     StdioMcpServer,
     StdioMcpToolScope,
@@ -43,9 +44,13 @@ from base.lm.harness.session.acp.transport import (
 from base.lm.harness.session.acp.transport import (
     TransportClosedError as TransportClosedError,
 )
+from base.lm.harness.session.failure import HarnessConfigurationError
 from base.log import logger
 
 CANCEL_POLL_SECONDS = 0.02
+# JSON-RPC 2.0 "Invalid params": the CLI's answer when `session/set_model` names a model ID
+# outside its catalogue (`Unknown model ID: <id>`).
+_JSONRPC_INVALID_PARAMS = -32602
 
 
 def _permission_outcome(params: dict[str, object]) -> dict[str, object]:
@@ -278,9 +283,16 @@ class AgyTransport:
         return session_id
 
     async def _set_model(self, session_id: str) -> None:
-        _ = await self.acp.request(
-            "session/set_model", {"sessionId": session_id, "modelId": self._config.model}
-        )
+        try:
+            _ = await self.acp.request(
+                "session/set_model", {"sessionId": session_id, "modelId": self._config.model}
+            )
+        except AcpRequestError as exc:
+            if exc.code != _JSONRPC_INVALID_PARAMS:
+                raise
+            raise HarnessConfigurationError(
+                f"agy refused model {self._config.model!r}: {exc}"
+            ) from exc
 
     async def _startup_error(self, error: BaseException) -> TransportClosedError:
         await self.acp.wait_for_exit()

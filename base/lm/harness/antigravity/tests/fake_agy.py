@@ -748,6 +748,14 @@ def cancel_or_exit(transcript: Path, original: int | None) -> int | None:
     return original
 
 
+def set_model_reply(request: object, model: str) -> dict[str, object]:
+    if "--test-unknown-model" in sys.argv:
+        return {"id": request, "error": {"code": -32602, "message": f"Unknown model ID: {model}"}}
+    if "--test-set-model-internal-error" in sys.argv:
+        return {"id": request, "error": {"code": -32603, "message": "Internal error"}}
+    return {"id": request, "result": {}}
+
+
 def main() -> None:
     home = Path(os.environ["HOME"])
     transcript = transcript_file(home, SID)
@@ -766,7 +774,7 @@ def main() -> None:
         elif method in ("session/new", "session/load"):
             setup_session(method, request)
         elif method == "session/set_model":
-            frame({"id": request, "result": {}})
+            frame(set_model_reply(request, data["params"]["modelId"]))
         elif method == "session/cancel":
             original = cancel_or_exit(transcript, original)
         elif method == "session/prompt":

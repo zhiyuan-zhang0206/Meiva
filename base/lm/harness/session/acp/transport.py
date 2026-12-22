@@ -128,6 +128,15 @@ class TransportClosedError(RuntimeError):
     pass
 
 
+# meiva:note
+# The peer answered a request without a result. `code` is the JSON-RPC error's integer code when
+# the answer carries one, so a caller can tell a refused argument from any other failure.
+class AcpRequestError(RuntimeError):
+    def __init__(self, message: str, *, code: int | None) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 class StreamEndError(SessionClosedError):
     def __init__(self, stream_end: StreamEnd, detail: str) -> None:
         super().__init__(detail)
@@ -311,9 +320,14 @@ class AcpTransport:
         finally:
             del self._setup[request_id]
         result = response.get("result")
-        if not is_object_dict(result):
-            raise RuntimeError(f"{self._label} ACP {method} failed: {response.get('error')!r}")
-        return result
+        if is_object_dict(result):
+            return result
+        error = response.get("error")
+        code = error.get("code") if is_object_dict(error) else None
+        raise AcpRequestError(
+            f"{self._label} ACP {method} failed: {error!r}",
+            code=code if type(code) is int else None,
+        )
 
     def next_request_id(self) -> int:
         self._request_id += 1

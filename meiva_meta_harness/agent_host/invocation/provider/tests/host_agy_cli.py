@@ -345,6 +345,13 @@ def _is_usage_invocation(argv: list[str]) -> bool:
     )
 
 
+def _set_model_reply(home: Path, req: object, model: object) -> dict[str, object]:
+    unknown = home / "unknown-model"
+    if unknown.exists() and model == unknown.read_text(encoding="utf-8"):
+        return {"id": req, "error": {"code": -32602, "message": f"Unknown model ID: {model}"}}
+    return {"id": req, "result": {}}
+
+
 def main() -> None:
     home = Path(os.environ["HOME"])
     if _is_usage_invocation(sys.argv):
@@ -390,7 +397,7 @@ def main() -> None:
                 raise ValueError("expected the exact existing conversation")
             _frame({"id": req, "result": {}})
         elif method == "session/set_model":
-            _frame({"id": req, "result": {}})
+            _frame(_set_model_reply(home, req, parameters.get("modelId")))
         elif method == "session/prompt" and not _handle_prompt(
             record, cast(int, req), parameters, home
         ):

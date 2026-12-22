@@ -19,6 +19,7 @@ from base.api_contracts.runtime_locators import RecordHarness
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.faults import session_recycle_reason
 from base.lm.harness.protocol import HarnessSession
+from base.lm.harness.session.failure import HarnessConfigurationError
 from base.lm.pricing import PriceBook
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
@@ -43,6 +44,7 @@ from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
     RecordAnalysisBatch,
     load_record_analysis,
 )
+from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import read_delivery_batches
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_sessions,
@@ -65,13 +67,20 @@ class HostDrivers:
     prices: PriceBook
     profile_for: ProfileFor
     auth_halts: dict[UUID, Harness] = field(default_factory=dict)
-    config_halts: dict[UUID, MeivaHarnessConfig] = field(default_factory=dict)
+    # meiva:note
+    # The configuration a session refused, per Agent. Admission stays closed while the Agent still
+    # has that configuration; changing it reopens admission.
+    # meiva:link meiva_meta_harness/docs/agents/harness/availability.md
+    config_halts: dict[UUID, MeivaHarnessConfig | HostHarnessConfig] = field(default_factory=dict)
 
     async def ready(self, agent: UUID) -> bool:
         active = self.harness.active_harness(agent)
         if is_built_in(active):
             config = self.meiva.config(agent)
             return config is not None and self.config_halts.get(agent) != config
+        refused = self.config_halts.get(agent)
+        if refused is not None and refused == self.harness.settings.get(agent):
+            return False
         halted = self.auth_halts.get(agent)
         if halted is None:
             return True
@@ -94,7 +103,12 @@ class HostDrivers:
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
         if is_built_in(self.harness.active_harness(agent)):
             return await self.meiva.open_session(agent, first)
-        return await self.harness.open_session(agent, first)
+        profile = self.harness.settings[agent]
+        try:
+            return await self.harness.open_session(agent, first)
+        except HarnessConfigurationError:
+            self.config_halts[agent] = profile
+            raise
 
     async def prepare_input(
         self, agent: UUID, session: HarnessSession, batch: HarnessTurn
