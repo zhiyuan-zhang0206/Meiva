@@ -13,6 +13,7 @@ from base.host.env.process_lifecycle import DeployOperation
 from meiva_meta_harness.host.system.process_supervisor import ServiceState
 from meiva_meta_harness.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from meiva_meta_harness.host_deploy.config import HostUnitConfig, LocalDeployConfig
+from meiva_meta_harness.host_deploy.launchd import LaunchdSupervisor
 from meiva_meta_harness.host_root.config import RootConfig, root_plist_label
 from meiva_meta_harness.host_root.install import (
     check_aqua_gui_session,
@@ -172,6 +173,59 @@ def test_install_status_and_uninstall_root_macos(tmp_path: Path) -> None:
     assert root_unit_status(cfg, platform="darwin", supervisor=supervisor, uid=501).state is (
         ServiceState.NOT_LOADED
     )
+
+
+class _SlowExitLaunchd:
+    """A loaded job whose process outlives `bootout`; bootstrap fails while it is still there."""
+
+    def __init__(self) -> None:
+        self.polls_until_exit = 3
+        self.booted_out = False
+        self.bootstrapped = False
+
+    def __call__(
+        self,
+        args: Sequence[str],
+        _env: dict[str, str] | None,
+        /,
+        *,
+        cwd: Path | None = None,
+        operation: DeployOperation = DeployOperation.PREFLIGHT,
+    ) -> tuple[int, str]:
+        del cwd, operation
+        match list(args)[:2]:
+            case ["launchctl", "print"]:
+                return 0, "\tstate = running\n\tpid = 7\n"
+            case ["launchctl", "bootout"]:
+                self.booted_out = True
+            case ["kill", "-0"]:
+                self.polls_until_exit -= 1
+                return (0, "") if self.polls_until_exit > 0 else (1, "No such process")
+            case ["launchctl", "bootstrap"]:
+                if not self.booted_out or self.polls_until_exit > 0:
+                    return 5, "Bootstrap failed: 5: Input/output error"
+                self.bootstrapped = True
+            case _:
+                pass
+        return 0, ""
+
+
+def test_reinstall_over_a_running_root_waits_for_the_old_process(tmp_path: Path) -> None:
+    launchd = _SlowExitLaunchd()
+    waits: list[float] = []
+
+    _ = install_root(
+        _config(tmp_path),
+        platform="darwin",
+        environ={},
+        run_subprocess=_manager_runner(0, "Aqua\n"),
+        supervisor=LaunchdSupervisor(launchd, waits.append, lambda: sum(waits)),
+        python_bin=Path("/opt/root/bin/python3.12"),
+        uid=501,
+    )
+
+    assert launchd.bootstrapped
+    assert waits
 
 
 def test_render_root_systemd_unit(tmp_path: Path) -> None:

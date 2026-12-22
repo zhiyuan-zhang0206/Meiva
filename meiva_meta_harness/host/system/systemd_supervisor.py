@@ -23,14 +23,8 @@ SYSTEMD_NOT_IMPLEMENTED = (
 class SystemdSupervisor:
     """Reserved Linux `ProcessSupervisor`; every port method raises `NotImplementedError`."""
 
-    def install(
-        self,
-        unit: UnitSpec,
-        *,
-        start: bool = False,
-        replace_loaded: bool = True,
-    ) -> None:
-        del unit, start, replace_loaded
+    def install(self, unit: UnitSpec) -> None:
+        del unit
         raise NotImplementedError(SYSTEMD_NOT_IMPLEMENTED)
 
     def start(

@@ -63,14 +63,8 @@ class UnitSpec:
 class ProcessSupervisor(Protocol):
     """The lifecycle operations `host_deploy` needs from the platform's service manager."""
 
-    def install(
-        self,
-        unit: UnitSpec,
-        *,
-        start: bool = False,
-        replace_loaded: bool = True,
-    ) -> None:
-        """Write or replace `unit.path`, and optionally load it after replacing any loaded job."""
+    def install(self, unit: UnitSpec) -> None:
+        """Write or replace `unit.path`; `reload` is what makes the service run it."""
         ...
 
     def start(

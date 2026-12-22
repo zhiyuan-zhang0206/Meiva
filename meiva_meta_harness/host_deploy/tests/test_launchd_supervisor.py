@@ -76,14 +76,11 @@ def test_parse_launchctl_outputs() -> None:
 def test_launchd_supervisor_install_and_status_command_lines(tmp_path: Path) -> None:
     ticker = _Ticker()
     unit_path = tmp_path / "meiva.host.mini.plist"
-    cmds = _Commands((0, ""), (0, ""), (113, ""))
+    cmds = _Commands((113, ""))
     supervisor = LaunchdSupervisor(cmds, ticker.sleep, ticker.monotonic)
-    supervisor.install(UnitSpec(_SERVICE, unit_path, b"<plist/>"), start=True)
+    supervisor.install(UnitSpec(_SERVICE, unit_path, b"<plist/>"))
     assert unit_path.read_bytes() == b"<plist/>"
-    assert cmds.calls == [
-        ["launchctl", "bootout", _TARGET],
-        ["launchctl", "bootstrap", "gui/501", str(unit_path)],
-    ]
+    assert cmds.calls == []
     assert supervisor.status(ServiceRef("meiva.host.other", 501)) == ProcessStatus(
         ServiceState.NOT_LOADED
     )
@@ -166,7 +163,7 @@ def test_launchd_supervisor_start_bootstraps_kickstarts_or_keeps_running(
     assert running_cmds.calls == [["launchctl", "print", _TARGET]]
 
 
-def test_launchd_supervisor_install_rewrites_mode_and_skips_bootout_without_replace(
+def test_launchd_supervisor_install_rewrites_the_mode_and_loads_nothing(
     tmp_path: Path,
 ) -> None:
     ticker = _Ticker()
@@ -180,12 +177,6 @@ def test_launchd_supervisor_install_rewrites_mode_and_skips_bootout_without_repl
     supervisor.install(unit)
     assert stat.S_IMODE(unit_path.stat().st_mode) == 0o600
     assert write_only_cmds.calls == []
-
-    skip_bootout_cmds = _Commands((0, ""))
-    LaunchdSupervisor(skip_bootout_cmds, ticker.sleep, ticker.monotonic).install(
-        unit, start=True, replace_loaded=False
-    )
-    assert skip_bootout_cmds.calls == [["launchctl", "bootstrap", "gui/501", str(unit_path)]]
 
 
 def test_launchd_supervisor_reload_times_out_and_raises_after_bootstrap_exhaustion(

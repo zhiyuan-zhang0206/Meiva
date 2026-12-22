@@ -46,8 +46,6 @@ class SupervisorCall:
     unit_path: Path | None = None
     old_pid: int | None = None
     pid: int | None = None
-    started: bool = False
-    replace_loaded: bool = False
 
 
 class FakeProcessSupervisor:
@@ -85,28 +83,13 @@ class FakeProcessSupervisor:
         queue = self._scripts.setdefault(service, deque())
         queue.extend(statuses)
 
-    def install(
-        self,
-        unit: UnitSpec,
-        *,
-        start: bool = False,
-        replace_loaded: bool = True,
-    ) -> None:
+    def install(self, unit: UnitSpec) -> None:
         self.units[unit.service] = unit
         if not _unit_is_current(unit):
             write_bytes_atomic(unit.path, unit.content, mode=unit.mode)
-        if start:
-            if replace_loaded:
-                self._states[unit.service] = ProcessStatus(ServiceState.NOT_LOADED)
-            _ = self._start(unit.service, unit.path)
         self.calls.append(
             SupervisorCall(
-                "install",
-                unit.service,
-                unit_path=unit.path,
-                pid=self.current(unit.service).pid,
-                started=start,
-                replace_loaded=replace_loaded,
+                "install", unit.service, unit_path=unit.path, pid=self.current(unit.service).pid
             )
         )
 

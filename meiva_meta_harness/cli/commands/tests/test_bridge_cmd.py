@@ -92,3 +92,18 @@ def test_chatgpt_is_opened_connected_once_unless_it_is_open(
     assert cmd_bridge_chatgpt(runtime, "once") == 0
     variable = f"CODEX_CLI_PATH={_codex_command(runtime)}"
     assert commands.argvs[-1] == ("open", "-a", "ChatGPT", "--env", variable)
+
+
+def test_reconnecting_waits_for_the_loaded_job_before_loading_it_again(
+    command_runtime: CommandRuntime,
+) -> None:
+    commands = FakeCommands()
+    commands.on(("launchctl", "print"), Reply("\tstate = running\n\tpid = 4242\n"))
+    commands.on(("kill", "-0"), Reply(), Reply(returncode=1))
+    runtime = _on_a_mac(command_runtime, commands)
+    _configure(runtime)
+
+    assert cmd_bridge_chatgpt(runtime, "always") == 0
+
+    steps = [argv[1] if argv[0] == "launchctl" else argv[0] for argv in commands.argvs]
+    assert steps == ["managername", "print", "bootout", "kill", "kill", "bootstrap", "kickstart"]

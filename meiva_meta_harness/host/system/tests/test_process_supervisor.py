@@ -27,9 +27,11 @@ def test_fake_supervisor_installs_starts_restarts_stops_and_removes(tmp_path: Pa
     supervisor = FakeProcessSupervisor(first_pid=200)
     unit_path = tmp_path / "test.plist"
     unit = UnitSpec(_SERVICE, unit_path, b"<plist/>")
-    supervisor.install(unit, start=True)
+    supervisor.install(unit)
     assert unit_path.read_bytes() == b"<plist/>"
     assert unit_path.stat().st_mode & 0o777 == 0o600
+    assert supervisor.status(_SERVICE).state is ServiceState.NOT_LOADED
+    _ = supervisor.reload(_SERVICE, unit_path=unit_path, timeout_s=1.0)
     assert supervisor.status(_SERVICE) == ProcessStatus(ServiceState.RUNNING, 200)
 
     supervisor.restart(_SERVICE, timeout_s=1.0, unit_path=unit_path)
@@ -40,6 +42,7 @@ def test_fake_supervisor_installs_starts_restarts_stops_and_removes(tmp_path: Pa
     assert not unit_path.exists()
     assert [call.action for call in supervisor.calls] == [
         "install",
+        "reload",
         "restart",
         "stop",
         "remove",

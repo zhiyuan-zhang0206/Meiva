@@ -126,21 +126,9 @@ class LaunchdSupervisor:
     sleep: Sleep
     monotonic: Monotonic
 
-    def install(
-        self,
-        unit: UnitSpec,
-        *,
-        start: bool = False,
-        replace_loaded: bool = True,
-    ) -> None:
+    def install(self, unit: UnitSpec) -> None:
         if not _unit_is_current(unit):
             write_launchd_plist(unit.path, unit.content, mode=unit.mode)
-        if not start:
-            return
-        target = _target(unit.service)
-        if replace_loaded:
-            _ = self.run_subprocess(["launchctl", "bootout", target], None)
-        self._bootstrap_job(target, unit.path)
 
     def start(
         self,

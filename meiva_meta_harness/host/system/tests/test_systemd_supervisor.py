@@ -27,7 +27,7 @@ def _invoke(supervisor: SystemdSupervisor, method: str, tmp_path: Path) -> None:
     unit = UnitSpec(_SERVICE, tmp_path / "unit", b"unit")
     match method:
         case "install":
-            supervisor.install(unit, start=True, replace_loaded=False)
+            supervisor.install(unit)
         case "start":
             supervisor.start(_SERVICE, unit_path=unit.path)
         case "stop":
