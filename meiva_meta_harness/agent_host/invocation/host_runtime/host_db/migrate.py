@@ -43,3 +43,15 @@ def ensure_host_db(
     effective_timeout_s = max(timeout_s, HOST_DB_BUSY_TIMEOUT_MS / 1000.0)
     HOST_DB.ensure(host_db, darwin=darwin, timeout_s=effective_timeout_s)
     return host_db
+
+
+def migrate_host_db(host_db: Path, *, darwin: bool) -> None:
+    """Bring an existing host.db to this code's version.
+
+    A starting Host calls this under its instance lock and before its first read, because every
+    read refuses a database of another version.
+    """
+    if host_db.is_file():
+        _ = HOST_DB.migrate_existing(
+            host_db, darwin=darwin, timeout_s=HOST_DB_BUSY_TIMEOUT_MS / 1000.0
+        )

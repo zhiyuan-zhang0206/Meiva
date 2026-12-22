@@ -1,0 +1,4 @@
+exports = ["version_3.py"]
+
+[uses]
+"test_bridge_identity.py" = ["version_3.py"]

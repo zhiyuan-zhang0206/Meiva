@@ -22,48 +22,13 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_identi
     BridgeIdentityError,
     BridgeIdentityStore,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.version_3 import (
+    V3_BRIDGE_TABLES,
+)
 
 _AGENT = UUID("0190a000-0000-7000-8000-00000000f00b")
 _OTHER = UUID("0190a000-0000-7000-8000-00000000f00c")
 _SESSION = "00000000-0000-4000-b000-00000000f020"
-
-# The bridge tables of host.db version 3, before a session could claim its own identity.
-_V3 = """
-CREATE TABLE bridge_clients (
-    client_id TEXT PRIMARY KEY,
-    agent_uuid TEXT NOT NULL,
-    model_token_digest TEXT NOT NULL UNIQUE,
-    daemon_token_digest TEXT NOT NULL UNIQUE,
-    CHECK (model_token_digest <> daemon_token_digest)
-) STRICT;
-CREATE TABLE bridge_claim_grants (
-    grant_digest TEXT PRIMARY KEY,
-    client_id TEXT NOT NULL REFERENCES bridge_clients(client_id),
-    agent_uuid TEXT NOT NULL,
-    provider TEXT NOT NULL,
-    native_session_id TEXT NOT NULL,
-    pairing_verifier BLOB NOT NULL CHECK (length(pairing_verifier) = 32),
-    expires_at REAL NOT NULL
-) STRICT;
-CREATE TABLE bridge_bindings (
-    binding_id TEXT PRIMARY KEY CHECK (length(binding_id) = 32),
-    client_id TEXT NOT NULL REFERENCES bridge_clients(client_id),
-    agent_uuid TEXT NOT NULL,
-    provider TEXT NOT NULL,
-    native_session_id TEXT NOT NULL,
-    generation INTEGER NOT NULL CHECK (generation > 0),
-    pairing_verifier BLOB NOT NULL CHECK (length(pairing_verifier) = 32),
-    claim_digest TEXT UNIQUE REFERENCES bridge_claim_grants(grant_digest),
-    operation_key TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('pending_bridge', 'active', 'revoked')),
-    UNIQUE(client_id, operation_key),
-    UNIQUE(agent_uuid, generation)
-) STRICT;
-CREATE UNIQUE INDEX bridge_bindings_current ON bridge_bindings(agent_uuid) WHERE state <> 'revoked';
-CREATE UNIQUE INDEX bridge_native_current ON bridge_bindings(provider, native_session_id)
-    WHERE state <> 'revoked';
-PRAGMA user_version = 3;
-"""
 
 
 def _store(tmp_path: Path) -> BridgeIdentityStore:
@@ -165,7 +130,7 @@ def test_version_3_keeps_live_bindings_and_their_model_tokens(tmp_path: Path) ->
     live, retired, unused = (sha256(name.encode()).hexdigest() for name in ("live", "old", "idle"))
     binding, gone = "a" * 32, "b" * 32
     with closing(sqlite3.connect(state / "host.db")) as conn, conn:
-        _ = conn.executescript(_V3)
+        _ = conn.executescript(V3_BRIDGE_TABLES)
         _ = conn.executemany(
             "INSERT INTO bridge_clients VALUES (?, ?, ?, ?)",
             [

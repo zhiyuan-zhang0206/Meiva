@@ -47,9 +47,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     require_directory,
     validate_http_url,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import migrate_host_db
 from meiva_meta_harness.agent_host.invocation.host_runtime.provider_settings import (
     linked_file_policy,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import registry_database
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.host_process import (
     HostProcess,
     MeivaHarnessConfigs,
@@ -229,30 +231,31 @@ def main() -> None:
     _ = build_arg_parser().parse_args(namespace=args)
     home = require_directory(args.home)
     image = _start(home)
-    clock = Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS)
-    bootstrap = read_fleet_bootstrap(args.config, home=home)
-    config = apply_external_runtime_overrides(
-        load_registry_config(bootstrap.local(), home=home),
-        issuer_url=args.external_mcp_issuer_url,
-        allow_fake_ip_webhooks=args.external_mcp_allow_fake_ip_webhooks,
-    )
-    credentials = read_host_credentials(home, config.credentials_file, uid=os.geteuid())
-    if credentials.names():
-        _log.info("Host credentials loaded: %s", ", ".join(credentials.names()))
-    user_home = resolve_user_home().resolve()
-    homes = ProcessHomes(user_home, home, home_from_env(os.environ, user_home=user_home))
-    unit_environment = process_environment(
-        ProcessKind.HOST,
-        environ=os.environ,
-        homes=homes,
-        launch_facts={HOST_NAME_ENV: config.node},
-    )
-    system_timezone = system_timezone_of(
-        unit_environment, local_zone=clock.now().astimezone().tzinfo or UTC
-    )
     verify_sqlite_version(sqlite3.sqlite_version_info)
     instance = take_instance_lock(home)
     try:
+        migrate_host_db(registry_database(home), darwin=sys.platform == "darwin")
+        clock = Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS)
+        bootstrap = read_fleet_bootstrap(args.config, home=home)
+        config = apply_external_runtime_overrides(
+            load_registry_config(bootstrap.local(), home=home),
+            issuer_url=args.external_mcp_issuer_url,
+            allow_fake_ip_webhooks=args.external_mcp_allow_fake_ip_webhooks,
+        )
+        credentials = read_host_credentials(home, config.credentials_file, uid=os.geteuid())
+        if credentials.names():
+            _log.info("Host credentials loaded: %s", ", ".join(credentials.names()))
+        user_home = resolve_user_home().resolve()
+        homes = ProcessHomes(user_home, home, home_from_env(os.environ, user_home=user_home))
+        unit_environment = process_environment(
+            ProcessKind.HOST,
+            environ=os.environ,
+            homes=homes,
+            launch_facts={HOST_NAME_ENV: config.node},
+        )
+        system_timezone = system_timezone_of(
+            unit_environment, local_zone=clock.now().astimezone().tzinfo or UTC
+        )
         _ = clean_stale_run_files(home)
         supervisor = select_deployment(
             platform=Platform.current().system,

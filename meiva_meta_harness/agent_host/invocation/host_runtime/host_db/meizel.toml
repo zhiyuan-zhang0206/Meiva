@@ -1,4 +1,4 @@
-exports = ["__init__.py", "agent_numbers.py", "attention.py", "bridge_contracts.py", "bridge_identity.py", "mcp_subscriptions.py", "migrate.py", "oauth_store.py", "subscription_balances.py", "usage_balances.py"]
+exports = ["__init__.py", "agent_numbers.py", "attention.py", "bridge_contracts.py", "bridge_identity.py", "mcp_subscriptions.py", "migrate.py", "oauth_store.py", "subscription_balances.py", "tests", "usage_balances.py"]
 
 [uses]
 "__init__.py" = ["attention.py", "migrate.py", "usage_balances.py"]

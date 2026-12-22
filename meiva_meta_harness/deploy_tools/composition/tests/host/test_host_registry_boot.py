@@ -34,6 +34,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_contra
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_identity import (
     BridgeIdentityStore,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.version_3 import (
+    downgrade_to_version_3,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import agent_row
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import upsert_rows
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
@@ -159,6 +162,21 @@ async def test_seeded_home_boots_with_the_roster_and_aliases_from_host_db(
         after = await _roster(client)
     assert after == before
     assert request.config.read_bytes() == bootstrap
+
+
+async def test_a_host_updated_from_the_previous_release_migrates_before_it_reads(
+    tmp_path: Path, unused_tcp_port: int
+) -> None:
+    request, legacy = seeded_home(tmp_path, agents=1, routes=0, active=1)
+    _ = meiva_token_file(request.home).write_text(_TOKEN)
+    meiva_token_file(request.home).chmod(0o600)
+    config = legacy.model_copy(update={"port": unused_tcp_port})
+    _write_bootstrap(request.config, config)
+    home = request.home.resolve()
+    downgrade_to_version_3(home / "state" / "host.db")
+
+    async with _host(home, request.config, config.port, "host-updated.log") as client:
+        assert str(legacy.agents[0].agent) in await _roster(client)
 
 
 @pytest.mark.parametrize(

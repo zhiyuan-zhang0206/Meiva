@@ -1,5 +1,5 @@
 from .attention import HostAttentionService, record_attention_focus, summarize_host_attention
-from .migrate import ensure_host_db, host_db_connection
+from .migrate import ensure_host_db, host_db_connection, migrate_host_db
 from .usage_balances import (
     discard_prior_subscription_accounts,
     format_utc_us,
@@ -16,6 +16,7 @@ __all__ = [
     "format_utc_us",
     "host_db_connection",
     "hour_utc_str",
+    "migrate_host_db",
     "parse_utc_iso",
     "read_subscription_balances",
     "record_attention_focus",
