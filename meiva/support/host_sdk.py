@@ -471,11 +471,13 @@ class HostSDKClient:
         operation_key: str,
         delivery: InboxDelivery | None = None,
     ) -> None:
-        reply = self._request(
-            SendToAgent(
-                target=target, operation_key=operation_key, content=content, delivery=delivery
-            )
+        request = SendToAgent(
+            target=target, operation_key=operation_key, content=content, delivery=delivery
         )
+        try:
+            reply = self._request(request)
+        except _HostSDKTransportError:
+            reply = self._request(request)
         if not isinstance(reply, SendAccepted):
             raise HostSDKError("Node host SDK returned another response")
 

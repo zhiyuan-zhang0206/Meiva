@@ -54,7 +54,6 @@ from base.api_contracts.host.self_capability import (
     InboxAckResult,
     InboxPageResult,
     OpenQuestionsResult,
-    RegisterAgentResult,
     SetLabelResult,
     StepsResult,
 )
@@ -120,7 +119,6 @@ def test_operation_rows_cover_the_mounted_transports_once() -> None:
         "memory_read",
         "born_chain",
         "identity",
-        "register_agent",
         "set_label",
         "get_inbox",
         "ack_inbox",
@@ -175,7 +173,6 @@ def test_operation_rows_bind_sdk_and_mcp_transports() -> None:
     assert {key for key, row in by_key.items() if row.mcp and not row.sdk} == {
         "memory_read",
         "list_machines",
-        "register_agent",
         "set_label",
         "get_inbox",
         "ack_inbox",
@@ -357,7 +354,6 @@ def test_mcp_descriptors_use_the_shared_strict_contracts(tmp_path: Path) -> None
         "get_schedule",
         "memory_search",
         "memory_read",
-        "register_agent",
         "set_label",
         "get_inbox",
         "ack_inbox",
@@ -384,7 +380,6 @@ def test_mcp_shared_contracts_and_create_caller_schema(tmp_path: Path) -> None:
         ("send_message", SendMessageResult),
         ("spawn_agent", SpawnAgentResult),
         ("interrupt_agent", InterruptAgentResult),
-        ("register_agent", RegisterAgentResult),
         ("set_label", SetLabelResult),
         ("get_inbox", InboxPageResult),
         ("ack_inbox", InboxAckResult),
@@ -418,15 +413,6 @@ def test_mcp_shared_contracts_and_create_caller_schema(tmp_path: Path) -> None:
     assert caller["format"] == "uuid"
     assert "default" not in caller
     assert "ask the user" in str(caller["description"])
-    assert "register_agent" not in str(caller["description"])
-
-
-def test_register_agent_description_matches_user_provisioning(tmp_path: Path) -> None:
-    host = capability_host(tmp_path)
-    descriptors = {tool.name: tool.descriptor for tool in mcp_tools(host.service)}
-    description = str(descriptors["register_agent"]["description"])
-    assert "user provisions" in description
-    assert "Register a new" not in description
 
 
 def test_mcp_send_message_exposes_the_delivery_choice_schema(tmp_path: Path) -> None:
@@ -468,7 +454,6 @@ def test_mcp_caller_rules_match_the_generated_schemas() -> None:
         "get_schedule": "none",
         "memory_search": "none",
         "memory_read": "none",
-        "register_agent": "none",
         "set_label": "required",
         "get_inbox": "required",
         "ack_inbox": "required",

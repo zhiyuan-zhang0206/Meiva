@@ -51,8 +51,6 @@ from base.api_contracts.host.self_capability import (
     InboxPageResult,
     ListOpenQuestionsQuery,
     OpenQuestionsResult,
-    RegisterAgentQuery,
-    RegisterAgentResult,
     SetLabelQuery,
     SetLabelResult,
     SetStepsQuery,
@@ -74,7 +72,7 @@ class CapabilityFake(Protocol):
 
     def record_peer_call(self, name: str, fields: dict[str, object]) -> None: ...
 
-    async def register_agent(self, label: str) -> dict[str, object]: ...
+    async def provision_agent(self, label: str) -> dict[str, object]: ...
 
     async def set_label(self, agent_uuid: str, label: str) -> dict[str, object]: ...
 
@@ -245,12 +243,6 @@ async def _list_machines(_query: ListMachinesQuery, _context: McpToolContext) ->
             ),
         )
     )
-
-
-async def _register_agent(
-    backend: CapabilityFake, query: RegisterAgentQuery, _context: McpToolContext
-) -> RegisterAgentResult:
-    return RegisterAgentResult.model_validate(await backend.register_agent(query.label))
 
 
 async def _set_label(
@@ -425,13 +417,6 @@ def capability_tools(backend: CapabilityFake) -> tuple[McpTool, ...]:
             MemoryReadQuery,
             MemoryReadResult,
             _memory_read,
-        ),
-        McpTool.bind(
-            "register_agent",
-            "Fixture register",
-            RegisterAgentQuery,
-            RegisterAgentResult,
-            lambda query, context: _register_agent(backend, query, context),
         ),
         McpTool.bind(
             "set_label",

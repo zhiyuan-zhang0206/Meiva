@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from base.api_contracts.agent_contract import AgentLaunchFailed as AgentLaunchFailed
 
@@ -200,9 +200,10 @@ def send_message(
 ) -> None:
     """Send a message to a peer and wake it if idle.
 
-    A Node turn uses a UUID or a verified Agent number and an operation
-    key retained across retries.
-    The message is accepted by the machine's durable outbox before returning.
+    A Node turn uses a UUID or a verified Agent number. The message is accepted
+    by the machine's durable outbox before returning. Pass the same
+    operation_key when retrying the same send across calls; when omitted, the
+    runtime supplies one.
     A registered Node schedule uses an approved Agent number and returns
     after its local inbox commits the message.
     Every message is appended to the peer's pending queue in arrival order.
@@ -222,10 +223,14 @@ def send_message(
     ):
         return
     host = attachment_transport.require_node_host_client("meiva.agents.send_message")
-    if operation_key is None:
-        raise ValueError("Node messages require an operation_key")
+    context = process_context.bound_context()
+    key = (
+        context.sdk_operation_uid()
+        if operation_key is None and context is not None
+        else operation_key
+    )
     target = _peer_target(agent_id)
-    host.send(target, content, operation_key=operation_key, delivery=choice)
+    host.send(target, content, operation_key=str(uuid4()) if key is None else key, delivery=choice)
 
 
 def get_last_message(agent_id: int | UUID | str) -> AgentMessageRow:

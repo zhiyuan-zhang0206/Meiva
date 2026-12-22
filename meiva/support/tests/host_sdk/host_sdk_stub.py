@@ -16,7 +16,8 @@ from tempfile import TemporaryDirectory
 from base.host.env.agent_env import HOST_SCHEDULE_SDK_SOCKET_ENV, HOST_SDK_SOCKET_ENV
 from meiva.support.host_sdk import HOST_SDK_REQUEST, HostSDKRefusal, HostSDKRequest, HostSDKResult
 
-type HostSDKAnswer = Callable[[HostSDKRequest], HostSDKResult | HostSDKRefusal]
+# None hangs up without a reply, as a host does when the connection is lost.
+type HostSDKAnswer = Callable[[HostSDKRequest], HostSDKResult | HostSDKRefusal | None]
 
 
 @dataclass(slots=True)
@@ -48,7 +49,9 @@ def _serve(
         with conn, conn.makefile("rb") as reader:
             request = HOST_SDK_REQUEST.validate_json(reader.readline())
             stub.requests.append(request)
-            conn.sendall(answer(request).model_dump_json().encode() + b"\n")
+            reply = answer(request)
+            if reply is not None:
+                conn.sendall(reply.model_dump_json().encode() + b"\n")
 
 
 @contextmanager

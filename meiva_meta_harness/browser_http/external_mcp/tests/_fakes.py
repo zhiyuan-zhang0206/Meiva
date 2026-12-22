@@ -178,7 +178,7 @@ class MemoryBackend:
             raise LookupError(f"Unknown agent UUID {agent_uuid}")
         return rec
 
-    async def register_agent(self, label: str) -> dict[str, object]:
+    async def provision_agent(self, label: str) -> dict[str, object]:
         alias = len(self.agents_by_uuid) + 1
         uid = fixture_agent_uuid(alias)
         row: dict[str, object] = {"alias": alias, "uuid": uid, "label": label}

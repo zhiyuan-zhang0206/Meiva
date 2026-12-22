@@ -181,7 +181,9 @@ async def test_a_closed_thread_is_followed_once_the_user_opens_it(tmp_path: Path
         assert [row.item.payload for row in host.projections(binding)] == ["Typed in the app"]
 
 
-async def test_busy_queue_and_explicit_steer_preserve_native_origin(tmp_path: Path) -> None:
+async def test_busy_steer_takes_the_earlier_queued_message_and_preserves_native_origin(
+    tmp_path: Path,
+) -> None:
     host, fake = host_fixture(tmp_path), FakeDaemon(auto_finish=False)
     async with host.client, daemon_socket(fake) as socket:
         binding = host.bind()
@@ -195,16 +197,23 @@ async def test_busy_queue_and_explicit_steer_preserve_native_origin(tmp_path: Pa
             steer = host.inbox("BRIDGE-STEER-1", InboxDelivery.STEER)
             await sender.cycle(driver)
             assert fake.active == turn
-            (key,) = fake.requested_keys
-            assert host.acks() == [(steer, "codex", key)]
-            assert ("turn/steer", turn) in [
-                (method, params.get("expectedTurnId")) for method, params in fake.calls
-            ]
+            queued_key, steer_key = fake.requested_keys
+            assert host.acks() == [(queued, "codex", queued_key), (steer, "codex", steer_key)]
+            assert [
+                (method, params.get("expectedTurnId"))
+                for method, params in fake.calls
+                if method in {"turn/start", "turn/steer"}
+            ] == [("turn/steer", turn), ("turn/steer", turn)]
             assert [
                 (row.provider_turn_id, row.item.source) for row in host.projections(binding)
             ] == [(turn, "native")]
-            _ = _assert_reconciled_user(host, binding, steer, turn, "item-2")
-            assert _wire_user_sources(host) == [(turn, "native"), (turn, "bridge")]
+            assert "QUEUED-1" in _assert_reconciled_user(host, binding, queued, turn, "item-2")
+            assert "BRIDGE-STEER-1" in _assert_reconciled_user(host, binding, steer, turn, "item-3")
+            assert _wire_user_sources(host) == [
+                (turn, "native"),
+                (turn, "bridge"),
+                (turn, "bridge"),
+            ]
             await fake.finish("Desktop turn completed")
             _ = await fake.start()
             await fake.finish("Unknown native origin")
@@ -215,14 +224,13 @@ async def test_busy_queue_and_explicit_steer_preserve_native_origin(tmp_path: Pa
             (turn, TurnOrigin.HARNESS, "native"),
             ("turn-2", TurnOrigin.HARNESS, "unknown"),
         ]
-        assert [(inbox, provider) for inbox, provider, _ in host.acks()] == [
-            (queued, "codex"),
-            (steer, "codex"),
-        ]
+        # The later cycle, with the turn over, sends neither message again.
+        assert fake.requested_keys == [queued_key, steer_key]
+        assert host.wire.ack_calls == 2
 
 
 @pytest.mark.parametrize("steer_race", ["ended", "replaced"])
-async def test_stale_steer_stays_pending_after_explicit_refusal(
+async def test_refused_steer_is_sent_once_after_its_turn_ends_or_changes(
     tmp_path: Path, steer_race: Literal["ended", "replaced"]
 ) -> None:
     host, fake = host_fixture(tmp_path), FakeDaemon(steer_race=steer_race)
@@ -233,12 +241,26 @@ async def test_stale_steer_stays_pending_after_explicit_refusal(
         sender = host.sender(binding, socket)
         async with _driver(sender) as driver:
             await sender.cycle(driver)
-            await sender.cycle(driver)
             assert [
                 (item.inbox_id, item.delivery_mode) for item in (await sender.bridge.pull(0)).items
             ] == [(inbox, InboxDelivery.STEER)]
-        assert not fake.requested_keys and not host.acks()
-        assert sum(method == "turn/steer" for method, _ in fake.calls) == 1
+            assert not fake.requested_keys and not host.acks()
+            # The turn changes under only the first attempt.
+            fake.steer_race = "none"
+            await sender.cycle(driver)
+            await sender.cycle(driver)
+            assert not (await sender.bridge.pull(0)).items
+        (key,) = fake.requested_keys
+        assert host.acks() == [(inbox, "codex", key)]
+        assert host.wire.ack_calls == 1
+        retry = ("turn/start", None) if steer_race == "ended" else ("turn/steer", "turn-2")
+        assert [
+            (method, params.get("expectedTurnId"))
+            for method, params in fake.calls
+            if method in {"turn/start", "turn/steer"}
+        ] == [("turn/steer", "turn-1"), retry]
+        item_id = "item-1" if steer_race == "ended" else "item-2"
+        assert "BRIDGE-STEER-1" in _assert_reconciled_user(host, binding, inbox, "turn-2", item_id)
 
 
 async def test_disconnect_replays_only_tail_and_dropped_host_ack_is_idempotent(

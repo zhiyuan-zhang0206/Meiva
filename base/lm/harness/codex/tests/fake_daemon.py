@@ -29,6 +29,8 @@ class FakeDaemon:
     drop_reply: bool = False
     omit_key: bool = False
     steer_race: Literal["none", "ended", "replaced"] = "none"
+    # Refuse steers while the turn stays reported as active.
+    refuse_steer: bool = False
     requested_keys: list[str] = field(default_factory=list)
 
     async def serve(self, ws: ServerConnection) -> None:
@@ -112,11 +114,11 @@ class FakeDaemon:
             await self.finish("Desktop finished before steer")
             if self.steer_race == "replaced":
                 _ = await self.start("Desktop replacement turn")
-        if expected == self.active:
+        if expected == self.active and not self.refuse_steer:
             return True
         message = (
             f"expected active turn id `{expected}` but found `{self.active}`"
-            if self.active
+            if self.active and not self.refuse_steer
             else "no active turn to steer"
         )
         await ws.send(json.dumps({"id": request_id, "error": {"code": -32600, "message": message}}))

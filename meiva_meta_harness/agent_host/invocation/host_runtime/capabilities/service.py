@@ -58,7 +58,6 @@ from base.api_contracts.host.self_capability import (
     InboxPageResult,
     ListOpenQuestionsQuery,
     OpenQuestionsResult,
-    RegisterAgentResult,
     SetLabelQuery,
     SetLabelResult,
     SetStepsQuery,
@@ -189,9 +188,6 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
     @property
     def supports_steps(self) -> bool:
         return self._self.steps_available
-
-    async def register_agent(self, label: str) -> RegisterAgentResult:
-        return await self._self.register_agent(label)
 
     async def has_mcp_inbox(self, agent_uuid: str) -> bool:
         return await self._self.has_mcp_inbox(agent_uuid)

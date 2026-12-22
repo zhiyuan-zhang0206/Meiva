@@ -20,8 +20,6 @@ from base.api_contracts.host.self_capability import (
     InboxPageResult,
     OpenQuestionRow,
     OpenQuestionsResult,
-    RegisterAgentQuery,
-    RegisterAgentResult,
     SetLabelQuery,
     SetLabelResult,
     SetStepsQuery,
@@ -39,7 +37,6 @@ def _set_steps_schema() -> dict[str, object]:
 
 def test_self_queries_strictly_bound_caller_fields_and_arguments() -> None:
     for model, args in (
-        (RegisterAgentQuery, {"label": "   "}),
         (SetLabelQuery, {"label": "x"}),
         (GetInboxQuery, {"caller": _CALLER, "unread_only": "true"}),
         (AckInboxQuery, {"caller": _CALLER, "inbox_ids": [True]}),
@@ -157,7 +154,6 @@ def test_self_results_keep_their_wire_names_and_optional_fields() -> None:
         ).model_dump(mode="json")["publication_id"]
         == 7
     )
-    assert RegisterAgentResult(alias=1, uuid=_CALLER, label="L").label == "L"
     assert SetLabelResult(agent_alias=405, agent_uuid=_CALLER, label=None).label is None
     assert (
         CloseQuestionResult(agent_alias=None, agent_uuid=_CALLER, question_id=3, closed=True).closed

@@ -10,7 +10,6 @@ from pathlib import Path
 
 import httpx
 
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.external_bridge.wire import AdmissionReceipt, BridgeInboxItem
 from base.lm.harness.codex.desktop import (
     DesktopAttachError,
@@ -75,22 +74,24 @@ class CodexSender:
     async def _submit(self, driver: CodexDriver, item: BridgeInboxItem) -> bool:
         operation = item.operation_id
         prior = self.state.native_input(operation)
-        if prior is not None:
-            if not prior.admitted and not prior.rejected:
+        if prior is not None and not prior.rejected:
+            if not prior.admitted:
                 await driver.read_tail()
                 prior = self.state.native_input(operation)
-            if prior is not None and prior.admitted:
-                await self._ack(item, prior)
-                return True
-            return bool(prior and prior.rejected)
+            if prior is None or not prior.admitted:
+                return False
+            await self._ack(item, prior)
+            return True
 
         driver.set_status(busy=await driver.session.read_status() == "active")
         driver.drain()
         expected = driver.active_turn
         if driver.status == "running" and (
-            item.delivery_mode != InboxDelivery.STEER or not expected
+            not expected or (prior is not None and prior.expected == expected)
         ):
-            return True
+            # No turn to steer yet, or this one already refused the row. Stopping the sweep keeps
+            # later rows behind it until the turn ends or changes.
+            return False
         if driver.status == "idle":
             expected = None
         scope = self.bridge.binding
@@ -106,7 +107,9 @@ class CodexSender:
         except DesktopSteerRejectedError as error:
             self.state.reject(operation)
             _log.warning(
-                "Inbox %d remains pending after Codex refused the steer: %s", item.inbox_id, error
+                "Inbox %d waits for the turn that refused its steer to end: %s",
+                item.inbox_id,
+                error,
             )
             return False
         except (JsonRpcError, ValueError, OSError, TransportClosedError) as error:

@@ -41,6 +41,7 @@ class NativeInput:
     expected: str | None
     admitted: str | None
     context_item: str | None
+    # `expected` refused the last attempt and Codex took nothing, so the input may be sent again.
     rejected: bool
 
 
@@ -155,9 +156,12 @@ class CodexState(BridgeState):
         return frozenset(found)
 
     def record(self, operation: str, key: str, expected: str | None) -> NativeInput:
+        """Store an attempt before it is sent; a new one replaces a refused one."""
         with self._write() as conn:
             _ = conn.execute(
-                "INSERT INTO codex_inputs (operation_id, native_key, expected_turn) VALUES (?, ?, ?)",
+                "INSERT INTO codex_inputs (operation_id, native_key, expected_turn) VALUES (?, ?, ?) "
+                "ON CONFLICT(operation_id) DO UPDATE "
+                "SET expected_turn = excluded.expected_turn, rejected = 0",
                 (operation, key, expected),
             )
         return NativeInput(operation, key, expected, None, None, rejected=False)

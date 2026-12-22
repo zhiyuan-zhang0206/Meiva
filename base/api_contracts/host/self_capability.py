@@ -42,18 +42,6 @@ def _missing(value: object) -> bool:
     return value is None
 
 
-class RegisterAgentQuery(_Strict):
-    """MCP `register_agent` asks the host to register one external agent identity."""
-
-    label: Annotated[str, Field(min_length=1, pattern=r"\S")]
-
-
-class RegisterAgentResult(_Strict):
-    alias: AgentAlias
-    uuid: str
-    label: str
-
-
 class SetLabelQuery(_Strict):
     """MCP `set_label` updates the calling agent's own directory label."""
 

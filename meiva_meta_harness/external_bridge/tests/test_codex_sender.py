@@ -23,6 +23,7 @@ from base.api_contracts.external_bridge.wire import (
     BridgeEvents,
     BridgeInboxItem,
     BridgePage,
+    BridgePull,
     BridgeStatus,
 )
 from base.api_contracts.harness.arp.events import InputInContext, InputReceived
@@ -61,7 +62,11 @@ class _UnitHost:
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == BRIDGE_PULL:
-            page = BridgePage(items=self.items[:1], next_cursor=None)
+            body = BridgePull.model_validate_json(request.content)
+            rest = [item for item in self.items if item.inbox_id > body.cursor]
+            items = rest[: body.limit]
+            more = len(rest) > len(items)
+            page = BridgePage(items=items, next_cursor=items[-1].inbox_id if more else None)
             return httpx.Response(200, json=page.model_dump(mode="json"))
         if request.url.path == BRIDGE_EVENTS:
             batch = BridgeEvents.model_validate_json(request.content)
@@ -183,6 +188,152 @@ async def test_codex_sender_stale_steer_and_uncertain_recovery(tmp_path: Path) -
             await driver2.session.close()
     assert len(drop_host.acks) == 1
     assert drop_host.acks[0].operation_id == "op-drop"
+
+
+_EARLIER_QUEUE_THEN_STEER = [
+    BridgeInboxItem(
+        inbox_id=1, operation_id="op-queue", content="First", delivery_mode=InboxDelivery.QUEUE
+    ),
+    BridgeInboxItem(
+        inbox_id=2, operation_id="op-steer", content="Second", delivery_mode=InboxDelivery.STEER
+    ),
+]
+
+
+async def test_steer_takes_earlier_queue_rows_into_the_running_turn_in_order(
+    tmp_path: Path,
+) -> None:
+    fake = FakeDaemon(auto_finish=False)
+    host = _UnitHost(_EARLIER_QUEUE_THEN_STEER)
+    async with (
+        daemon_socket(fake) as sock,
+        httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http,
+    ):
+        sender = _sender(http, tmp_path, lambda: (CodexServer(sock, False),))
+        driver = CodexDriver(sender.session(sock, asyncio.Event()), sender.state)
+        await driver.attach()
+        try:
+            _ = await fake.start("human")
+            await sender.cycle(driver)
+        finally:
+            await driver.session.close()
+    assert [ack.operation_id for ack in host.acks] == ["op-queue", "op-steer"]
+    assert [method for method, _ in fake.calls if method.startswith("turn/s")] == [
+        "turn/steer",
+        "turn/steer",
+    ]
+
+
+async def test_running_thread_without_a_known_turn_lets_no_later_row_pass(tmp_path: Path) -> None:
+    fake = FakeDaemon(auto_finish=False)
+    host = _UnitHost(_EARLIER_QUEUE_THEN_STEER)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        response = host.handle(request)
+        # The turn ends while the sweep is between its first and second row.
+        if (
+            request.url.path == BRIDGE_PULL
+            and BridgePull.model_validate_json(request.content).cursor
+        ):
+            fake.active = None
+        return response
+
+    async with (
+        daemon_socket(fake) as sock,
+        httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http,
+    ):
+        sender = _sender(http, tmp_path, lambda: (CodexServer(sock, False),))
+        driver = CodexDriver(sender.session(sock, asyncio.Event()), sender.state)
+        await driver.attach()
+        try:
+            # The thread reports a running turn before any frame has named it.
+            fake.active = "turn-unannounced"
+            await sender.cycle(driver)
+            assert (host.acks, _started(fake)) == ([], False)
+            fake.active = None
+            await sender.cycle(driver)
+        finally:
+            await driver.session.close()
+    assert [ack.operation_id for ack in host.acks][:1] == ["op-queue"]
+
+
+_TWO_STEERS = [
+    BridgeInboxItem(
+        inbox_id=1, operation_id="op-first", content="First", delivery_mode=InboxDelivery.STEER
+    ),
+    BridgeInboxItem(
+        inbox_id=2, operation_id="op-second", content="Second", delivery_mode=InboxDelivery.STEER
+    ),
+]
+
+
+def _sends(fake: FakeDaemon) -> list[str]:
+    return [method for method, _ in fake.calls if method in {"turn/start", "turn/steer"}]
+
+
+async def test_refused_steer_stays_first_and_is_sent_once_after_its_turn_ends(
+    tmp_path: Path,
+) -> None:
+    fake = FakeDaemon(auto_finish=False, refuse_steer=True)
+    host = _UnitHost(_TWO_STEERS)
+    async with (
+        daemon_socket(fake) as sock,
+        httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http,
+    ):
+        servers = (CodexServer(sock, False),)
+        sender = _sender(http, tmp_path, lambda: servers)
+        driver = CodexDriver(sender.session(sock, asyncio.Event()), sender.state)
+        await driver.attach()
+        try:
+            _ = await fake.start("human")
+            for _ in range(3):
+                await sender.cycle(driver)
+        finally:
+            await driver.session.close()
+        assert (_sends(fake), host.acks) == (["turn/steer"], [])
+
+        # A restarted Bridge still knows which turn refused, and sends once that turn is over.
+        fake.refuse_steer = False
+        restarted = _sender(http, tmp_path, lambda: servers)
+        driver = CodexDriver(restarted.session(sock, asyncio.Event()), restarted.state)
+        await driver.attach()
+        try:
+            await restarted.cycle(driver)
+            assert _sends(fake) == ["turn/steer"]
+            await fake.finish("done")
+            for _ in range(2):
+                await restarted.cycle(driver)
+        finally:
+            await driver.session.close()
+    assert _sends(fake) == ["turn/steer", "turn/start", "turn/steer"]
+    assert [ack.operation_id for ack in host.acks] == ["op-first", "op-second"]
+    assert len(set(fake.requested_keys)) == 2
+    first = restarted.state.native_input("op-first")
+    assert first is not None and first.context_item is not None and not first.rejected
+
+
+async def test_refused_steer_goes_into_the_turn_that_replaced_the_refusing_one(
+    tmp_path: Path,
+) -> None:
+    fake = FakeDaemon(auto_finish=False, steer_race="replaced")
+    host = _UnitHost(_TWO_STEERS)
+    async with (
+        daemon_socket(fake) as sock,
+        httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http,
+    ):
+        sender = _sender(http, tmp_path, lambda: (CodexServer(sock, False),))
+        driver = CodexDriver(sender.session(sock, asyncio.Event()), sender.state)
+        await driver.attach()
+        try:
+            _ = await fake.start("human")
+            await sender.cycle(driver)
+            assert host.acks == []
+            fake.steer_race = "none"
+            await sender.cycle(driver)
+        finally:
+            await driver.session.close()
+    assert _sends(fake) == ["turn/steer"] * 3
+    assert [ack.operation_id for ack in host.acks] == ["op-first", "op-second"]
 
 
 _HELLO = BridgeInboxItem(

@@ -67,48 +67,12 @@ async def test_mcp_rpc_options_unauth_and_session_lifecycle_unit() -> None:
         assert closed.headers["mcp-session-id"] == session_id
 
 
-async def test_register_agent_label_validation_unit() -> None:
-    app, _now, _backend = make_unit_app()
-    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
-    async with httpx.AsyncClient(
-        base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
-    ) as client:
-        session_hdrs = await _init_session(client, hdrs)
-        missing_label = await call_tool(
-            client,
-            100,
-            "register_agent",
-            {},
-            session_hdrs,
-        )
-        assert missing_label["isError"] is True
-        blank_label = await call_tool(
-            client,
-            101,
-            "register_agent",
-            {"label": "   "},
-            session_hdrs,
-        )
-        assert blank_label["isError"] is True
-        claimed = await call_tool(
-            client,
-            102,
-            "register_agent",
-            {"label": "PR Reviewer"},
-            session_hdrs,
-        )
-        assert claimed["isError"] is False
-        assert OBJ.validate_python(claimed["structuredContent"])["label"] == "PR Reviewer"
-        assert OBJ.validate_python(claimed["structuredContent"])["alias"] == 1
-
-
 async def _assert_tools_catalog_and_removed_tools(
     client: httpx.AsyncClient,
     session_hdrs: dict[str, str],
     by_name: dict[str, dict[str, object]],
 ) -> None:
     expected_tools = {
-        "register_agent",
         "set_label",
         "get_inbox",
         "ack_inbox",
@@ -132,7 +96,7 @@ async def _assert_tools_catalog_and_removed_tools(
         "set_steps",
     }
     assert expected_tools == set(by_name)
-    assert len(by_name) == 22
+    assert len(by_name) == 21
     assert "human user" in str(by_name["display_to_user"]["description"]).lower()
     assert "agent-to-agent" in str(by_name["send_message"]["description"]).lower()
     for removed_tool in (
@@ -210,14 +174,7 @@ async def test_mcp_tools_list_and_spawn_unit() -> None:
         assert unbound["isError"] is True
         assert "caller" in str(unbound)
         assert backend.peer_calls == []
-        claimed = await call_tool(
-            client,
-            5,
-            "register_agent",
-            {"label": "Spawning Agent"},
-            session_hdrs,
-        )
-        assert claimed["isError"] is False
+        _ = await backend.provision_agent("Spawning Agent")
         spawned = await call_tool(
             client,
             6,
@@ -246,7 +203,7 @@ async def test_mcp_webhook_subscription_delivery() -> None:
         return httpx.Response(202)
 
     app, _now, backend = make_unit_app(webhook_transport=httpx.MockTransport(handler))
-    agent_uuid = str((await backend.register_agent("Webhook Agent"))["uuid"])
+    agent_uuid = str((await backend.provision_agent("Webhook Agent"))["uuid"])
     async with httpx.AsyncClient(
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
@@ -286,20 +243,13 @@ async def test_mcp_webhook_subscription_delivery() -> None:
 
 
 async def test_mcp_identity_and_inbox_tools_unit() -> None:
-    app, _now, _backend = make_unit_app()
+    app, _now, backend = make_unit_app()
     hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
     async with httpx.AsyncClient(
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
         session_hdrs = await _init_session(client, hdrs)
-        claimed = await call_tool(
-            client,
-            1,
-            "register_agent",
-            {"label": "Architect"},
-            session_hdrs,
-        )
-        claimed_data = OBJ.validate_python(claimed["structuredContent"])
+        claimed_data = await backend.provision_agent("Architect")
         assert claimed_data["alias"] == 1
         claimed_uuid = str(claimed_data["uuid"])
         relabeled = await call_tool(
@@ -343,19 +293,13 @@ async def test_mcp_identity_and_inbox_tools_unit() -> None:
 
 
 async def test_mcp_ask_and_question_lifecycle_tools_unit() -> None:
-    app, _now, _backend = make_unit_app()
+    app, _now, backend = make_unit_app()
     hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
     async with httpx.AsyncClient(
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
         session_hdrs = await _init_session(client, hdrs)
-        _ = await call_tool(
-            client,
-            1,
-            "register_agent",
-            {"label": "Questioner"},
-            session_hdrs,
-        )
+        _ = await backend.provision_agent("Questioner")
         asked = await call_tool(
             client,
             6,
@@ -430,14 +374,7 @@ async def test_mcp_agent_listing_messaging_and_interrupt_tools_unit() -> None:
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
         session_hdrs = await _init_session(client, hdrs)
-        claimed = await call_tool(
-            client,
-            10,
-            "register_agent",
-            {"label": "Sender"},
-            session_hdrs,
-        )
-        claimed_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
+        claimed_uuid = str((await backend.provision_agent("Sender"))["uuid"])
         agents_page = await call_tool(
             client,
             11,
@@ -514,19 +451,13 @@ async def test_mcp_agent_listing_messaging_and_interrupt_tools_unit() -> None:
 
 
 async def test_mcp_machines_schedules_memory_and_events_tools_unit() -> None:
-    app, _now, _backend = make_unit_app()
+    app, _now, backend = make_unit_app()
     hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
     async with httpx.AsyncClient(
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
         session_hdrs = await _init_session(client, hdrs)
-        _ = await call_tool(
-            client,
-            15,
-            "register_agent",
-            {"label": "Scheduler"},
-            session_hdrs,
-        )
+        _ = await backend.provision_agent("Scheduler")
         machines = await call_tool(client, 16, "list_machines", {}, session_hdrs)
         assert (
             len(

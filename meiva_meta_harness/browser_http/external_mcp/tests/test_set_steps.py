@@ -16,20 +16,13 @@ from ._fakes import (
 
 
 async def test_mcp_set_steps_validation_and_timestamps_unit() -> None:
-    app, now_box, _backend = make_unit_app()
+    app, now_box, backend = make_unit_app()
     hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
     async with httpx.AsyncClient(
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
         session_hdrs = await init_session(client, hdrs)
-        claimed = await call_tool(
-            client,
-            1,
-            "register_agent",
-            {"label": "Steps Agent"},
-            session_hdrs,
-        )
-        claimed_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
+        claimed_uuid = str((await backend.provision_agent("Steps Agent"))["uuid"])
 
         first = await call_tool(
             client,

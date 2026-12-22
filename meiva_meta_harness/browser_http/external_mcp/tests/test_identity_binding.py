@@ -14,7 +14,7 @@ from ._fakes import (
 
 
 async def test_self_scoped_tools_require_caller_name_even_after_claim() -> None:
-    app, _now, _backend = make_unit_app()
+    app, _now, backend = make_unit_app()
     hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
     async with httpx.AsyncClient(
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
@@ -40,14 +40,7 @@ async def test_self_scoped_tools_require_caller_name_even_after_claim() -> None:
             assert unbound["isError"] is True
             assert "ask the user" in str(unbound["content"])
 
-        claimed = await call_tool(
-            client,
-            91,
-            "register_agent",
-            {"label": "Temp"},
-            session_hdrs,
-        )
-        assert claimed["isError"] is False
+        _ = await backend.provision_agent("Temp")
         missing_name = await call_tool(
             client, 92, "set_label", {"label": "Missing name"}, session_hdrs
         )
@@ -61,8 +54,7 @@ async def test_invalid_caller_is_refused_without_changing_existing_identity() ->
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
         session = await init_session(client, hdrs)
-        claimed = await call_tool(client, 1, "register_agent", {"label": "Original"}, session)
-        uid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
+        uid = str((await backend.provision_agent("Original"))["uuid"])
         bridge_headers = {**session, "X-Meiva-Agent-UUID": fixture_agent_uuid(1)}
         for args, headers, expected in (
             ({}, bridge_headers, "caller is required"),
@@ -111,8 +103,8 @@ async def test_mcp_initialize_protocol_version_negotiation_unit() -> None:
 
 async def test_cloud_oauth_is_bound_to_one_provisioned_agent_and_session() -> None:
     app, _now, backend = make_unit_app()
-    own = str((await backend.register_agent("Cloud Personal"))["uuid"])
-    other = str((await backend.register_agent("Another Agent"))["uuid"])
+    own = str((await backend.provision_agent("Cloud Personal"))["uuid"])
+    other = str((await backend.provision_agent("Another Agent"))["uuid"])
     async with httpx.AsyncClient(
         base_url="https://net.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
@@ -143,7 +135,7 @@ async def test_cloud_oauth_is_bound_to_one_provisioned_agent_and_session() -> No
 
 async def test_unbound_oauth_client_isolates_sessions_and_refuses_webhooks() -> None:
     app, _now, backend = make_unit_app()
-    agent = str((await backend.register_agent("Target Agent"))["uuid"])
+    agent = str((await backend.provision_agent("Target Agent"))["uuid"])
     async with httpx.AsyncClient(
         base_url="https://net.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
@@ -206,32 +198,15 @@ async def test_unbound_oauth_client_isolates_sessions_and_refuses_webhooks() -> 
 
 
 async def test_sse_requires_one_explicit_identity() -> None:
-    app, _now, _backend = make_unit_app()
+    app, _now, backend = make_unit_app()
     hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
     async with httpx.AsyncClient(
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
         s1 = await init_session(client, hdrs)
-        agy = await call_tool(
-            client,
-            20,
-            "register_agent",
-            {"label": "AGY Worker"},
-            s1,
-        )
-        assert agy["isError"] is False
-        agy_uuid = str(OBJ.validate_python(agy["structuredContent"])["uuid"])
+        agy_uuid = str((await backend.provision_agent("AGY Worker"))["uuid"])
 
-        s2 = await init_session(client, hdrs)
-        gpt = await call_tool(
-            client,
-            21,
-            "register_agent",
-            {"label": "GPT Worker"},
-            s2,
-        )
-        assert gpt["isError"] is False
-        gpt_uuid = str(OBJ.validate_python(gpt["structuredContent"])["uuid"])
+        gpt_uuid = str((await backend.provision_agent("GPT Worker"))["uuid"])
 
         missing_sse = await client.get("/mcp", headers=s1)
         assert missing_sse.status_code == 400

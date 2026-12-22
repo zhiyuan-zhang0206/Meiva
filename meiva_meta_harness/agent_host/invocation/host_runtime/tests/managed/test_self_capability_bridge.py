@@ -102,9 +102,6 @@ async def test_bridge_self_rows_refuse_disagreed_unknown_and_ordinary_callers(
             assert ordinary["isError"] is True, name
             error = "record-free home" if name in {"get_inbox", "ack_inbox"} else "own runtime"
             assert error in str(ordinary["content"]), name
-        refused = await _call(client, "register_agent", {"label": "must not register"})
-        assert refused["isError"] is True
-        assert "user before connecting" in str(refused["content"])
         assert state() == before
 
 
@@ -165,19 +162,6 @@ async def test_record_free_self_rows_label_inbox_and_publication(tmp_path: Path)
         assert isinstance(wire["id"], int) and wire["display_id"] == wire["id"]
         replayed = await client_call(mcp, "display_to_user", args)
         assert replayed["structuredContent"] == published["structuredContent"]
-
-        response = await mcp.post(
-            "/mcp",
-            json={
-                "jsonrpc": "2.0",
-                "id": 99,
-                "method": "tools/call",
-                "params": {"name": "register_agent", "arguments": {"label": "Nope"}},
-            },
-        )
-        registered = _OBJ.validate_python(_OBJ.validate_json(response.content)["result"])
-        assert registered["isError"] is True
-        assert "user before connecting" in str(registered["content"])
 
 
 async def test_record_free_self_rows_questions_and_steps(tmp_path: Path) -> None:

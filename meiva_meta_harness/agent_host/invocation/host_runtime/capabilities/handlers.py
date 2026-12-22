@@ -61,8 +61,6 @@ from base.api_contracts.host.self_capability import (
     InboxPageResult,
     ListOpenQuestionsQuery,
     OpenQuestionsResult,
-    RegisterAgentQuery,
-    RegisterAgentResult,
     SetLabelQuery,
     SetLabelResult,
     SetStepsQuery,
@@ -451,12 +449,6 @@ async def set_steps_sdk(
         caller.agent, request.steps, request.goal, caller.authorize_source
     )
     return StepsUpdatedResult(snapshot=snapshot)
-
-
-async def register_agent_mcp(
-    service: HostCapabilityService, query: RegisterAgentQuery, _caller: ExternalCaller
-) -> RegisterAgentResult:
-    return await service.register_agent(query.label)
 
 
 async def set_label_mcp(

@@ -67,7 +67,7 @@ async def test_peer_tool_results_use_the_strict_contract_shapes_unit() -> None:
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
         session_hdrs = await init_session(client, hdrs)
-        _ = await call_tool(client, 1, "register_agent", {"label": "Spawner"}, session_hdrs)
+        _ = await backend.provision_agent("Spawner")
         spawned = await call_tool(
             client,
             2,

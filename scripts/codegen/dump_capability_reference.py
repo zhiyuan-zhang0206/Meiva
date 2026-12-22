@@ -21,7 +21,6 @@ if __name__ == "__main__":
     enter_scratch_home()
 
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.bindings import (  # noqa: E402
-    LOCAL_MCP_TOOLS,
     OPERATIONS,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.table import (  # noqa: E402
@@ -69,9 +68,7 @@ def _surface_names(operation: OperationBinding) -> str:
     if operation.sdk is not None:
         surfaces.append("SDK socket")
     if operation.mcp is not None:
-        surfaces.append("`/mcp`")
-        if operation.key in LOCAL_MCP_TOOLS:
-            surfaces.append("`/mcp/local`")
+        surfaces.extend(("`/mcp`", "`/mcp/local`"))
     if operation.user is not None:
         binding = operation.user
         if binding.local_path is not None:

@@ -61,8 +61,6 @@ from base.api_contracts.host.self_capability import (
     InboxPageResult,
     ListOpenQuestionsQuery,
     OpenQuestionsResult,
-    RegisterAgentQuery,
-    RegisterAgentResult,
     SetLabelQuery,
     SetLabelResult,
     SetStepsQuery,
@@ -148,7 +146,6 @@ from .handlers import (
     manage_schedule_mcp,
     manage_schedule_sdk,
     read_memory_mcp,
-    register_agent_mcp,
     release_shell_sdk,
     renew_shell_sdk,
     reserve_schedule_sdk,
@@ -182,7 +179,6 @@ from .user.table import (
 )
 
 __all__ = [
-    "LOCAL_MCP_TOOLS",
     "OPERATIONS",
     "AgentSdkBinding",
     "McpBinding",
@@ -433,16 +429,6 @@ IDENTITY = OperationBinding(
     ),
 )
 
-REGISTER_AGENT = OperationBinding(
-    key="register_agent",
-    family="self",
-    description=(
-        "Refused: the user provisions each external agent identity before connecting. "
-        "Returning conversations reuse their provisioned UUID."
-    ),
-    mcp=mcp_binding(RegisterAgentQuery, RegisterAgentResult, register_agent_mcp),
-)
-
 SET_LABEL = OperationBinding(
     key="set_label",
     family="self",
@@ -685,7 +671,6 @@ OPERATIONS = OperationTable(
         MEMORY_READ,
         BORN_CHAIN,
         IDENTITY,
-        REGISTER_AGENT,
         SET_LABEL,
         GET_INBOX,
         ACK_INBOX,
@@ -722,48 +707,13 @@ def provider_tools(*, service_available: bool) -> tuple[str, ...]:
     return tuple(name for key, name in PROVIDER_TOOL_NAMES if key in keys)
 
 
-def mcp_tools(service: HostCapabilityService) -> tuple[McpTool, ...]:
-    return _mcp_surface_tools(service, frozenset(OPERATIONS.mcp_bindings()))
-
-
-LOCAL_MCP_TOOLS = frozenset(
-    {
-        "list_agents",
-        "get_status",
-        "get_last_message",
-        HOST_INVENTORY.key,
-        "send_message",
-        "spawn_agent",
-        "interrupt_agent",
-        "create_schedule",
-        "manage_schedule",
-        "list_schedules",
-        "get_schedule",
-        "memory_search",
-        "memory_read",
-        "set_label",
-        "get_inbox",
-        "ack_inbox",
-        "display_to_user",
-        "ask",
-        "close_question",
-        "list_open_questions",
-        "set_steps",
-    }
-)
-
-
 def local_mcp_tools(service: HostCapabilityService, claim: McpTool) -> tuple[McpTool, ...]:
-    return (claim, *_mcp_surface_tools(service, LOCAL_MCP_TOOLS))
+    return (claim, *mcp_tools(service))
 
 
-def _mcp_surface_tools(
-    service: HostCapabilityService, allowed: frozenset[str]
-) -> tuple[McpTool, ...]:
+def mcp_tools(service: HostCapabilityService) -> tuple[McpTool, ...]:
     tools: list[McpTool] = []
     for operation, binding in OPERATIONS.mcp_bindings().values():
-        if operation.key not in allowed:
-            continue
 
         async def call(
             query: BaseModel,

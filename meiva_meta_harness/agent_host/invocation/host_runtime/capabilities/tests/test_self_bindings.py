@@ -12,7 +12,6 @@ from base.api_contracts.host.self_capability import (
     DisplayToUserQuery,
     GetInboxQuery,
     ListOpenQuestionsQuery,
-    RegisterAgentQuery,
     SetLabelQuery,
     SetStepsQuery,
 )
@@ -20,9 +19,6 @@ from base.api_contracts.host.self_capability import (
 from .service_fixture import ROOT
 
 _CASES: list[tuple[type[BaseModel], dict[str, object]]] = [
-    (RegisterAgentQuery, {}),
-    (RegisterAgentQuery, {"label": "   "}),
-    (RegisterAgentQuery, {"label": "x", "extra": True}),
     (SetLabelQuery, {}),
     (SetLabelQuery, {"caller": ROOT}),
     (SetLabelQuery, {"caller": "", "label": "x"}),

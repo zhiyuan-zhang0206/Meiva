@@ -11,7 +11,6 @@ from base.api_contracts.host.self_capability import (
 IDENTITY_INSTRUCTIONS: Final[str] = (
     "Each conversation is its own Meiva agent. The user provisions its UUID before connecting; "
     "reuse that UUID, and pass it as caller on every call that acts as you. "
-    "register_agent is unavailable. "
     "You have no auto-provisioned cluster workspace or personal Meiva memory; shared cluster "
     "memory is read-only via memory_search and memory_read. "
     "Read pending inbox messages with get_inbox and acknowledge them with ack_inbox. "
