@@ -154,7 +154,7 @@ def test_sanitize_anthropic_messages_drops_foreign_thinking() -> None:
     assert sanitized[3].content == [{"type": "text", "text": ""}]
 
 
-def test_sanitize_anthropic_messages_downscales_multi_images() -> None:
+def test_sanitize_anthropic_messages_caps_images_however_many_there_are() -> None:
     from langchain_core.messages import HumanMessage
 
     from meiva_harness.lm.compat.anthropic_thinking import sanitize_anthropic_messages
@@ -165,20 +165,10 @@ def test_sanitize_anthropic_messages_downscales_multi_images() -> None:
         assert max_px == 3000
         return "data:image/png;base64,downscaled_data"
 
-    single_msgs = [HumanMessage(content=[{"type": "image_url", "image_url": {"url": data_uri}}])]
-    result_single = sanitize_anthropic_messages(single_msgs, image_downscaler=mock_downscaler)
-    c0 = result_single[0].content
-    assert isinstance(c0, list) and isinstance(c0[0], dict)
-    assert c0[0]["image_url"]["url"] == data_uri
-
-    multi_msgs = [
-        HumanMessage(content=[{"type": "image_url", "image_url": {"url": data_uri}}]),
-        HumanMessage(content=[{"type": "image_url", "image_url": {"url": data_uri}}]),
-    ]
-    result_multi = sanitize_anthropic_messages(multi_msgs, image_downscaler=mock_downscaler)
-    m0 = result_multi[0].content
-    m1 = result_multi[1].content
-    assert isinstance(m0, list) and isinstance(m0[0], dict)
-    assert isinstance(m1, list) and isinstance(m1[0], dict)
-    assert m0[0]["image_url"]["url"] == "data:image/png;base64,downscaled_data"
-    assert m1[0]["image_url"]["url"] == "data:image/png;base64,downscaled_data"
+    message = HumanMessage(content=[{"type": "image_url", "image_url": {"url": data_uri}}])
+    for history in ([message], [message, message]):
+        for sent in sanitize_anthropic_messages(history, image_downscaler=mock_downscaler):
+            content = sent.content
+            assert isinstance(content, list) and isinstance(content[0], dict)
+            assert content[0]["image_url"]["url"] == "data:image/png;base64,downscaled_data"
+    assert message.content == [{"type": "image_url", "image_url": {"url": data_uri}}]

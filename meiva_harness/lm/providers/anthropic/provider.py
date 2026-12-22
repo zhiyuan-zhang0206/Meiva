@@ -151,17 +151,21 @@ def downscale_image_data_uri(url: str, max_px: int) -> str:
         import base64
         import io
 
-        from PIL import Image
+        from PIL import Image, ImageOps
 
         raw_bytes = base64.b64decode(b64_data)
         with Image.open(io.BytesIO(raw_bytes)) as img:
             w, h = img.size
             if max(w, h) <= max_px:
                 return url
-            img.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
-            out_buf = io.BytesIO()
             fmt = img.format or "PNG"
-            img.save(out_buf, format=fmt)
+            # meiva:note
+            # Re-encoding drops EXIF, and Anthropic applies the EXIF orientation it receives, so
+            # turn the pixels upright first: a phone photo would otherwise arrive sideways.
+            upright = ImageOps.exif_transpose(img)
+            upright.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
+            out_buf = io.BytesIO()
+            upright.save(out_buf, format=fmt)
             new_b64 = base64.b64encode(out_buf.getvalue()).decode("ascii")
             return f"data:{mime};base64,{new_b64}"
     except (OSError, ValueError):
