@@ -20,7 +20,7 @@ from meiva_meta_harness.operations.toolchain.git.memory_repo import (
     run_git,
 )
 
-_RUNNER = MachineFacts.of(name="runner", role="agent-runner")
+_RUNNER = MachineFacts.of(name="runner")
 
 
 @pytest.fixture(autouse=True)

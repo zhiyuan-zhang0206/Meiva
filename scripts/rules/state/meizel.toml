@@ -1,4 +1,4 @@
-exports = ["ambient_state", "machine_role.py"]
+exports = ["ambient_state"]
 
 [uses]
 "env_presence_cli.py" = ["env_presence.py"]
@@ -10,4 +10,3 @@ exports = ["ambient_state", "machine_role.py"]
 [purity]
 "." = "strict"
 "env_presence_cli.py" = { mode = "off", why = "the command-line entry of the env-presence rule: it lists the tracked files, reads the policy and each judged file and prints the findings; which files are judged as which language and what a finding says are decided in env_presence.py and the language table beside it" }
-"machine_role.py" = "strict"

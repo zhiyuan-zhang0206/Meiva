@@ -656,7 +656,7 @@ def build_entry_wiring(
         process_name="browser-mcp",
         image=image,
         process_home=process_home,
-        machine=MachineFacts.of(name=launch.name, role=()),
+        machine=MachineFacts.of(name=launch.name),
         browser_cdp_port=cdp_port,
         clock=system_clock(env),
         launch=launch,

@@ -58,7 +58,7 @@ async def serve_prompt(
             catalog=catalog,
             clock_factory=lambda: clock,
             identity=AgentIdentity(facts.alias, owns_loop=True),
-            machine=MachineFacts.of(name=facts.node, role="agent-runner"),
+            machine=MachineFacts.of(name=facts.node),
             meiva_home=facts.meiva_home,
             host_home=facts.host_home,
             user_home=facts.user_home,

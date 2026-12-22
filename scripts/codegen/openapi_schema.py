@@ -57,13 +57,11 @@ from base.api_contracts.host.create_agent import (
     CreateAgentSubmission,
 )
 from base.api_contracts.host.status import (
-    AgentMachineRow,
     HostTurnActivity,
     LiveHostPeerObservation,
     LiveHostStatus,
     LiveHostUsage,
     LiveSubscriptionBalances,
-    MachineStatus,
     NodeStatusObservation,
     NodeStatusService,
     NodeStatusSnapshot,
@@ -135,7 +133,6 @@ from meiva_meta_harness.domain.upload_delivery.models import (
     Object,
     StagedFile,
 )
-from meiva_meta_harness.operations.ops.cluster_status import ClusterStatus
 
 _RESPONSE_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     Acceptance,
@@ -143,7 +140,6 @@ _RESPONSE_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     AgentCost,
     AgentInspectStatistics,
     AgentLivenessState,
-    AgentMachineRow,
     AgentRoster,
     AgentStatus,
     AgentStepsSnapshot,
@@ -160,7 +156,6 @@ _RESPONSE_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     CompactQueuedReceipt,
     ChatViewReceipt,
     ChatViewState,
-    ClusterStatus,
     CommandItem,
     CommandsResponse,
     ConfigFieldWriteResult,
@@ -199,7 +194,6 @@ _RESPONSE_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     LiveSubagent,
     LiveUserAgent,
     LiveSubscriptionBalances,
-    MachineStatus,
     MemoryNoteResponse,
     NodeStatusObservation,
     NodeStatusService,

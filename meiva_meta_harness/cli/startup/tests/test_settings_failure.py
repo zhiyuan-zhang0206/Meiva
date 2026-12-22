@@ -29,11 +29,11 @@ def test_the_missing_fields_become_the_aliases_the_env_file_takes() -> None:
     ]
 
 
-def test_the_template_ends_with_the_first_start_hint_for_a_runner() -> None:
+def test_the_template_ends_with_what_to_do_next() -> None:
     text = settings_failure_text(_validation_error("db_url"))
 
     assert text.startswith("\n✗ meiva: failed to load settings")
-    assert "meiva init --serve-agent-runner --no-serve-gateway" in text.splitlines()[-1]
+    assert text.splitlines()[-1].endswith("then re-run your command.")
 
 
 def test_an_error_that_names_no_field_lists_no_variable() -> None:

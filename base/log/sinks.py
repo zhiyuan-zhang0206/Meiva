@@ -293,8 +293,8 @@ def rotate_by_size_or_day(
     The day boundary is UTC midnight, not the host's local midnight (tz
     audit, 2026-08, PR-6): the record's own tzinfo used to decide this
     (`message.record["time"].tzinfo`, which loguru stamps from the machine's
-    local zone) made the split point drift per host — a Beijing gateway and
-    a Pacific agent-runner rotated their files ~15-16 hours apart for what is
+    local zone) made the split point drift per host — a Beijing host and
+    a Pacific host rotated their files ~15-16 hours apart for what is
     otherwise the same calendar day everywhere else in this codebase. This
     shifts existing clusters' logfile split points to UTC midnight — ops-
     visible, but only at the moment a file happens to rotate.

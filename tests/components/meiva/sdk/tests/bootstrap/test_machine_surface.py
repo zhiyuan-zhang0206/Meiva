@@ -26,7 +26,6 @@ def test_self_exports_machine_consts() -> None:
 
     machine = MachineFacts.of(
         name="test",
-        role=frozenset({"gateway"}),
         host="localhost",
         description=None,
     )

@@ -41,7 +41,7 @@ def test_environ_pop_is_flagged_although_it_is_a_method_call_not_an_assignment()
     src = (
         '@pytest.fixture(scope="session")\n'
         "def _unset():\n"
-        '    os.environ.pop("MEIVA_MACHINE_SERVE_GATEWAY", None)\n'
+        '    os.environ.pop("MEIVA_MACHINE_NAME", None)\n'
         "    yield\n"
     )
     assert "os.environ.pop(...)" in _findings(src)[0]

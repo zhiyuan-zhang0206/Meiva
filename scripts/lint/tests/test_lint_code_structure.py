@@ -455,7 +455,7 @@ def test_ast_rules_apply_to_application_and_tooling_roles(
 ) -> None:
     path = _write(tmp_path, f"{scope}/example.py", 0)
     path.write_text(
-        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import example\nmachine_role()\n",
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import example\n",
         encoding="utf-8",
     )
     role = _write(tmp_path, "meizel.toml", 0)
@@ -463,62 +463,12 @@ def test_ast_rules_apply_to_application_and_tooling_roles(
     _write(tmp_path, f"{scope}/__init__.py", 0)
     _git(tmp_path, "add", "meizel.toml", f"{scope}/__init__.py")
 
-    governed = scope not in {"tests", "scripts"}
     assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
     output = capsys.readouterr().out
     assert f"{scope}/example.py:2:" in output
     assert "`if TYPE_CHECKING:` is banned" in output
     assert "this is an application, not a library" in output
     assert "docs/conventions/python-conventions.md" in output
-    if governed:
-        assert f"{scope}/example.py:4:" in output
-        assert "machine_role() is retired" in output
-    else:
-        assert "machine_role() is retired" not in output
-
-
-def test_retired_role_reader_has_no_former_file_allowance(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    # The existing TYPE_CHECKING policy is independent of machine retirement.
-    path = _source(
-        tmp_path,
-        "import typing\nif typing.TYPE_CHECKING:\n    import example\n",
-        "meiva_harness/agent/graph/__init__.py",
-    )
-    manifest = _write(tmp_path, "meizel.toml", 0)
-    manifest.write_text(
-        '[roles]\napplication = ["meiva_harness", "meiva_meta_harness"]\n', encoding="utf-8"
-    )
-    policy = _write(tmp_path, "meizel.policy.toml", 0)
-    policy.write_text(
-        '[type-checking.files]\n"meiva_harness/agent/graph/__init__.py" = "Local lazy door"\n',
-        encoding="utf-8",
-    )
-    _write(tmp_path, "meiva_harness/agent/__init__.py", 0)
-    _write(tmp_path, "meiva_meta_harness/cli/__init__.py", 0)
-    _git(
-        tmp_path,
-        "add",
-        "meizel.toml",
-        "meizel.policy.toml",
-        "meiva_harness/agent/__init__.py",
-        "meiva_meta_harness/cli/__init__.py",
-    )
-    role = _source(
-        tmp_path,
-        "def ask():\n    machine_role()\n",
-        "meiva_meta_harness/cli/commands/lifecycle/start.py",
-    )
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
-    assert (
-        "meiva_meta_harness/cli/commands/lifecycle/start.py:2: machine_role() is retired"
-        in capsys.readouterr().out
-    )
-    role.write_text("def ask(machine):\n    return machine.role()\n", encoding="utf-8")
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 0
-    assert capsys.readouterr().out == ""
-    path.write_text("value = 1\n", encoding="utf-8")
 
 
 @pytest.mark.parametrize("destination_scope", ["base", "docs"])

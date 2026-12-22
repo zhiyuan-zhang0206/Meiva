@@ -1,15 +1,10 @@
 # meiva:note
-# The package door of the host snapshot: the status report model, the serving-gate verdict and the
-# session listing and persistent-shell operations. `report.assemble_status` decides what a snapshot
-# says; `sessions` holds the session listing and the operations on an agent's persistent shells.
+# The package door of the session listing and the operations on an agent's persistent shells,
+# both held by `sessions`.
 
 from __future__ import annotations
 
 from meiva_meta_harness.operations.ops.cluster_status.model import AGENT_SHELL_RE as AGENT_SHELL_RE
-from meiva_meta_harness.operations.ops.cluster_status.report import ClusterStatus as ClusterStatus
-from meiva_meta_harness.operations.ops.cluster_status.report import (
-    serving_gate_reason as serving_gate_reason,
-)
 from meiva_meta_harness.operations.ops.cluster_status.sessions import ShellCleanup as ShellCleanup
 from meiva_meta_harness.operations.ops.cluster_status.sessions import (
     ShellNotFoundError as ShellNotFoundError,

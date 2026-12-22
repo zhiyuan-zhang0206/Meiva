@@ -4,14 +4,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from typing import Protocol
 
 from base.api_contracts.machine_identity import (
-    MachineRoles,
     Unset,
-    roles_from_flags,
-    roles_from_input,
     validate_machine_name,
 )
 
@@ -27,10 +24,6 @@ class MachineFields(Protocol):
     @property
     def machine_name(self) -> str: ...
     @property
-    def machine_serve_gateway(self) -> bool | None: ...
-    @property
-    def machine_serve_agent_runner(self) -> bool | None: ...
-    @property
     def machine_host(self) -> str: ...
     @property
     def machine_description(self) -> str: ...
@@ -44,7 +37,6 @@ class ConfiguredMachineIdentity:
     def __init__(self, source: MachineFields | Callable[[], MachineFields]) -> None:
         self._source = source
         self._name: str | None = None
-        self._role: MachineRoles | None = None
         self._description: str | None = None
         self._description_resolved: bool = False
         self._host: str | None = None
@@ -61,14 +53,6 @@ class ConfiguredMachineIdentity:
         if self._name is None:
             self._name = validate_machine_name(self._general().machine_name)
         return self._name
-
-    def role(self) -> MachineRoles:
-        if self._role is None:
-            self._role = roles_from_flags(
-                serve_gateway=bool(self._general().machine_serve_gateway),
-                serve_agent_runner=bool(self._general().machine_serve_agent_runner),
-            )
-        return self._role
 
     def host(self) -> str:
         if self._host is None:
@@ -87,14 +71,11 @@ class ConfiguredMachineIdentity:
         self,
         *,
         name: str | Unset = _UNSET,
-        role: str | Iterable[str] | Unset = _UNSET,
         description: str | Unset | None = _UNSET,
         host: str | Unset = _UNSET,
     ) -> None:
         if name is not _UNSET:
             self._name = name
-        if role is not _UNSET:
-            self._role = roles_from_input(role)
         if description is not _UNSET:
             self._description = description
             self._description_resolved = True
@@ -103,7 +84,6 @@ class ConfiguredMachineIdentity:
 
     def reset(self) -> None:
         self._name = None
-        self._role = None
         self._description = None
         self._description_resolved = False
         self._host = None

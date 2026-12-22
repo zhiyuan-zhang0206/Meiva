@@ -613,7 +613,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         ProcessKind.SIDECAR, environ=os.environ, homes=homes, sidecar=SidecarKind.COMPUTER_MCP
     )
     launch = resolve_launch(name=args.machine_name)
-    machine = MachineFacts.of(name=launch.name, role=())
+    machine = MachineFacts.of(name=launch.name)
     clock = system_clock(env)
     init_gateway_process(
         name="computer-mcp",

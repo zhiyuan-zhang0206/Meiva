@@ -12,26 +12,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from base.api_contracts.machine_identity import MachineIdentityReader, MachineRole, MachineRoles
+from base.api_contracts.machine_identity import MachineIdentityReader
 from base.clock import Clock, Timers
 from base.host.system.hostport import Host
 from base.paths.scratch import ScratchSpace
 from meiva_meta_harness.cli.database.runtime import OsRandom, Terminal, UserSession
 from meiva_meta_harness.host.permissions_helper.client import HelperFactory
 
-ALL_ROLES: frozenset[MachineRole] = frozenset({"gateway", "agent-runner", "observability-station"})
-
-# The same capabilities in a deterministic order, for steps that fan out over
-# whichever ones a unit carries. A frozenset has no order, and `sorted()` over
-# one widens the `MachineRole` literal back to `str`.
-CAPABILITY_ORDER: tuple[MachineRole, ...] = ("agent-runner", "gateway")
-
 
 @dataclass(frozen=True)
 class ConvergeCtx:
     repo: Path
     meiva_home: Path
-    roles: MachineRoles | None  # None = unit not configured yet (fresh install)
     # meiva:note
     # The environment this converge reads its configuration from, booted by the invocation
     environment: Callable[[], Mapping[str, str]]
@@ -79,7 +71,6 @@ class ConvergeCtx:
 class ConvergeStep:
     name: str
     apply: Callable[[ConvergeCtx], None]
-    roles: frozenset[MachineRole] = ALL_ROLES
     requires_unit_config: bool = False
     # host-global wiring (the single `~/.local/bin/meiva` symlink + shell-rc PATH
     # edit) belongs to the host's prod install, not to any one cluster. Skipped
@@ -87,7 +78,7 @@ class ConvergeStep:
     # the host's prod `meiva` or rewrites the shell rc.
     host_global: bool = False
     # Empty means shared host/cluster preparation. Otherwise one selected
-    # consumer is required; role membership alone does not select a service.
+    # consumer is required.
     services: frozenset[str] = frozenset()
     # meiva:note
     # What a failure in this step means for the steps after it and for the host.

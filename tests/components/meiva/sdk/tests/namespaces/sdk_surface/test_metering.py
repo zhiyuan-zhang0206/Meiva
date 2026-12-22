@@ -183,7 +183,7 @@ def test_instrument_targets_does_not_evaluate_raising_dynamic_member() -> None:
     child (rc=1)."""
     import base.api_contracts.machine_identity
 
-    machine = MachineFacts.of(name="", role=(), host="", description=None)
+    machine = MachineFacts.of(name="", host="", description=None)
     prior = process_context.unbind_context()
     process_context.bind_context(
         MeivaContext(machine=machine, meiva_home=meiva_home(), environ=os.environ)
@@ -404,8 +404,8 @@ async def test_awaited_calls_retain_their_entry_identity(
         entered.set()
         await release.wait()
 
-    first_machine = MachineFacts.of(name="first", role=frozenset(), host="", description=None)
-    second_machine = MachineFacts.of(name="second", role=frozenset(), host="", description=None)
+    first_machine = MachineFacts.of(name="first", host="", description=None)
+    second_machine = MachineFacts.of(name="second", host="", description=None)
     clients = ClientSet()
     pin_agent(41, machine=first_machine, clients=clients)
     first_tally = SdkCallTally()

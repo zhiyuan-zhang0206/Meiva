@@ -1,11 +1,9 @@
 # meiva:note
 # The machine this CLI invocation acts for: the `node` its host's `host.json` names.
 #
-# The Agent Host bootstrap is the one record of what the host is called. It holds no capability
-# flags, machine address or description, so every host that has a `host.json` is an agent runner
-# reachable on `localhost`, with no description; the gateway is retired and an observability
-# station is marked by the `lgtm-host` file, not by a flag. A missing or unusable `node` is an
-# error, never a substitute name.
+# The Agent Host bootstrap is the one record of what the host is called. It holds no
+# machine address or description, so the machine is reachable on `localhost`, with no description.
+# A missing or unusable `node` is an error, never a substitute name.
 #
 # The file is read at the first ask, so a verb that never asks the machine reads nothing.
 from __future__ import annotations
@@ -27,13 +25,11 @@ _JSON_OBJECT = TypeAdapter(dict[str, object])
 
 
 # meiva:note
-# The `MachineFields` a host's `host.json` can answer: its node name and the facts that follow
-# from being an agent host.
+# The `MachineFields` a host's `host.json` can answer: its node name, with the defaults for the
+# facts that file does not hold.
 @dataclass(frozen=True)
 class HostNodeFields:
     machine_name: str
-    machine_serve_gateway: bool | None = False
-    machine_serve_agent_runner: bool | None = True
     machine_host: str = ""
     machine_description: str = ""
 

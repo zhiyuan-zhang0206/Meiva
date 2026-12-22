@@ -70,7 +70,7 @@ class ModelCatalog:
         """Models offered in the frontend spawn dropdown + per-agent overlay, by provider.
 
         Registration order within a provider. Provider availability still depends on the
-        corresponding API key being set on the agent-runner.
+        corresponding API key being set on the host.
         """
         grouped: dict[str, list[str]] = {}
         for model_id, spec in self.models.items():

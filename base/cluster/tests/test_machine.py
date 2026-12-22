@@ -1,11 +1,8 @@
 # meiva:note
 # `base.api_contracts.machine_identity` contracts — explicitly owned resolution and validation.
 #
-# `ConfiguredMachineIdentity.role` is derived from independent capability booleans
-# (serve_gateway / serve_agent_runner); None = off. Identity comes from the machine facts source
-# the root supplies (normally the host's host.json bootstrap); identity files in the home are
+# Identity comes from the machine facts source the root supplies (normally the host's host.json bootstrap); identity files in the home are
 # not read (`test_identity_files_in_the_home_are_not_read`).
-# Role injection is exercised through the public `ConfiguredMachineIdentity.set/role` contract.
 # meiva:link base/cluster/docs/machine.md
 
 from __future__ import annotations
@@ -17,13 +14,8 @@ import pytest
 from base.api_contracts.machine_identity import (
     MachineFacts,
     MachineNameMissing,
-    MachineRoleInvalid,
-    MachineRoleMissing,
-    format_capabilities,
-    roles_from_flags,
 )
 from base.cluster.configured_machine import ConfiguredMachineIdentity
-from base.cluster.tests.faults import InvalidRoleIdentity
 from base.cluster.tests.machine_identity import TestMachineConfig
 from base.paths.tests.homes import point_home
 
@@ -43,8 +35,7 @@ def test_owned_identity_reads_fields_independently_and_caches_absence(
             pass
 
     poisoned = ConfiguredMachineIdentity(_BrokenName())
-    poisoned.set(role="agent-runner", host="localhost", description=None)
-    assert poisoned.role() == frozenset({"agent-runner"})
+    poisoned.set(host="localhost", description=None)
     assert poisoned.host() == "localhost"
     assert poisoned.description() is None
     with pytest.raises(UnicodeDecodeError):
@@ -52,13 +43,10 @@ def test_owned_identity_reads_fields_independently_and_caches_absence(
 
     config = TestMachineConfig()
     config.set_field("machine_name", "")
-    config.set_field("machine_serve_gateway", False)
-    config.set_field("machine_serve_agent_runner", True)
     config.set_field("machine_host", "  ")
     config.set_field("machine_description", "")
 
     owner = ConfiguredMachineIdentity(config)
-    assert owner.role() == owner.role() == frozenset({"agent-runner"})
     assert owner.description() is owner.description() is None
     assert owner.host() == owner.host() == "localhost"
     with pytest.raises(MachineNameMissing):
@@ -72,15 +60,11 @@ def test_owned_identity_reads_fields_independently_and_caches_absence(
 def test_owned_identity_reset_reloads_only_its_own_readers() -> None:
     first_config = TestMachineConfig()
     first_config.set_field("machine_name", " initial-a ")
-    first_config.set_field("machine_serve_gateway", True)
-    first_config.set_field("machine_serve_agent_runner", False)
     first_config.set_field("machine_host", " host-a ")
     first_config.set_field("machine_description", " details ")
 
     second_config = TestMachineConfig()
     second_config.set_field("machine_name", "initial-b")
-    second_config.set_field("machine_serve_gateway", False)
-    second_config.set_field("machine_serve_agent_runner", True)
     second_config.set_field("machine_host", "host-b")
     second_config.set_field("machine_description", "")
 
@@ -92,16 +76,13 @@ def test_owned_identity_reset_reloads_only_its_own_readers() -> None:
     assert first.description() == "details"
     first_config.set_field("machine_name", "changed-a")
     second_config.set_field("machine_name", "changed-b")
-    first.set(role="observability-station", description=None)
-    assert first.role() == frozenset({"observability-station"})
+    first.set(description=None)
     assert first.description() is None
     assert first.name() == "initial-a"
     first.reset()
     assert first.name() == "changed-a"
-    assert first.role() == frozenset({"gateway"})
     assert first.description() == "details"
     assert second.name() == "initial-b"
-    assert second.role() == frozenset({"agent-runner"})
 
 
 def test_owned_identity_rejects_invalid_supplied_facts() -> None:
@@ -110,53 +91,31 @@ def test_owned_identity_rejects_invalid_supplied_facts() -> None:
     owner = ConfiguredMachineIdentity(config)
     with pytest.raises(MachineNameMissing):
         owner.name()
-    with pytest.raises(MachineRoleInvalid):
-        owner.set(role="typo")
-    with pytest.raises(MachineRoleMissing):
-        roles_from_flags(
-            serve_gateway=False,
-            serve_agent_runner=False,
-        )
 
 
 def test_declared_machine_facts_are_normalized_without_a_reader_owner() -> None:
-    facts = MachineFacts.of(
-        name=" box ", role="agent-runner,gateway", host=" 10.0.0.2 ", description=" voice "
-    )
+    facts = MachineFacts.of(name=" box ", host=" 10.0.0.2 ", description=" voice ")
     assert facts.name() == "box"
-    assert facts.role() == frozenset({"agent-runner", "gateway"})
     assert facts.host() == "10.0.0.2" and facts.description() == "voice"
     assert not hasattr(facts, "set") and not hasattr(facts, "reset")
-    bare = MachineFacts.of(name="box", role=["gateway"])
+    bare = MachineFacts.of(name="box")
     assert bare.host() == "localhost" and bare.description() is None
 
 
 def test_missing_facts_only_refuse_the_field_a_consumer_needs() -> None:
-    unnamed = MachineFacts.of(name=" ", role="gateway")
-    assert unnamed.role() == frozenset({"gateway"})
+    unnamed = MachineFacts.of(name=" ")
+    assert unnamed.host() == "localhost"
     with pytest.raises(MachineNameMissing):
         unnamed.name()
-    unconfigured = MachineFacts.of(name="m", role=())
-    assert unconfigured.name() == "m"
-    with pytest.raises(MachineRoleMissing):
-        unconfigured.role()
 
 
-@pytest.mark.parametrize("role", ["typo", "gateway,typo", ["gateway", "typo"]])
-def test_declared_unknown_role_tokens_are_rejected_at_construction(role: str | list[str]) -> None:
-    with pytest.raises(MachineRoleInvalid, match="typo"):
-        MachineFacts.of(name="m", role=role)
-
-
-def test_declared_facts_and_replacements_stay_stable_after_the_supplied_list_changes() -> None:
-    roles = ["gateway"]
-    original = MachineFacts.of(name="a", role=roles, host="h1", description="d")
+def test_a_replacement_leaves_the_original_facts_unchanged() -> None:
+    original = MachineFacts.of(name="a", host="h1", description="d")
     recorded = {original: "original"}
-    roles.append("typo")
-    derived = original.replaced(role="agent-runner", description=None)
+    derived = original.replaced(description=None)
     assert (derived.name(), derived.host()) == ("a", "h1")
-    assert derived.role() == frozenset({"agent-runner"}) and derived.description() is None
-    assert original.role() == frozenset({"gateway"}) and original.description() == "d"
+    assert derived.description() is None
+    assert original.description() == "d"
     assert recorded[original] == "original"
 
 
@@ -166,8 +125,6 @@ def test_captured_facts_do_not_follow_a_legacy_owners_repair_and_reset() -> None
         "machine_name": "before",
         "machine_host": "h1",
         "machine_description": "first",
-        "machine_serve_gateway": True,
-        "machine_serve_agent_runner": False,
     }.items():
         config.set_field(field, value)
     owner = ConfiguredMachineIdentity(config)
@@ -175,69 +132,14 @@ def test_captured_facts_do_not_follow_a_legacy_owners_repair_and_reset() -> None
     recorded = {snapshot: "captured"}
     config.set_field("machine_name", "after")
     config.set_field("machine_description", "second")
-    config.set_field("machine_serve_gateway", False)
-    config.set_field("machine_serve_agent_runner", True)
     owner.reset()
-    assert owner.name() == "after" and owner.role() == frozenset({"agent-runner"})
+    assert owner.name() == "after"
     assert (snapshot.name(), snapshot.host(), snapshot.description()) == (
         "before",
         "snapshot-host",
         "first",
     )
-    assert snapshot.role() == frozenset({"gateway"}) and recorded[snapshot] == "captured"
-
-
-def test_explicit_capture_preserves_missing_facts_and_overrides_before_reading_invalid_ones() -> (
-    None
-):
-    invalid = InvalidRoleIdentity(
-        MachineFacts.of(name=" ", role="gateway", host="h", description=None)
-    )
-    repaired = MachineFacts.capture(invalid, role="gateway")
-    assert repaired.role() == frozenset({"gateway"}) and repaired.host() == "h"
-    with pytest.raises(MachineNameMissing):
-        repaired.name()
-    with pytest.raises(MachineRoleInvalid, match="fixed test fault"):
-        MachineFacts.capture(invalid)
-
-    config = TestMachineConfig()
-    config.set_field("machine_name", "configured-name")
-    for flag in [
-        "machine_serve_gateway",
-        "machine_serve_agent_runner",
-    ]:
-        config.set_field(flag, False)
-    missing = MachineFacts.capture(ConfiguredMachineIdentity(config))
-    assert missing.name() == "configured-name"
-    with pytest.raises(MachineRoleMissing):
-        missing.role()
-
-
-def test_capture_does_not_convert_unrelated_reader_failures_to_missing_facts() -> None:
-    class _DeniedFlags(TestMachineConfig):
-        @property
-        def machine_serve_gateway(self) -> bool | None:
-            raise PermissionError("machine flags unreadable")
-
-        @machine_serve_gateway.setter
-        def machine_serve_gateway(self, _value: bool | None) -> None:
-            pass
-
-        @property
-        def machine_serve_agent_runner(self) -> bool | None:
-            raise PermissionError("machine flags unreadable")
-
-        @machine_serve_agent_runner.setter
-        def machine_serve_agent_runner(self, _value: bool | None) -> None:
-            pass
-
-    owner = ConfiguredMachineIdentity(_DeniedFlags(machine_host="h", machine_description=""))
-    with pytest.raises(PermissionError):
-        owner.role()
-    owner.set(name="m", host="h", description=None)
-    assert MachineFacts.capture(owner, role="gateway").role() == frozenset({"gateway"})
-    with pytest.raises(PermissionError):
-        MachineFacts.capture(owner)
+    assert recorded[snapshot] == "captured"
 
 
 @pytest.fixture
@@ -249,46 +151,6 @@ def machine_config() -> TestMachineConfig:
 @pytest.fixture
 def machine_identity(machine_config: TestMachineConfig) -> ConfiguredMachineIdentity:
     return ConfiguredMachineIdentity(machine_config)
-
-
-def test_machine_role_follows_each_settings_flag(
-    monkeypatch: pytest.MonkeyPatch,
-    machine_config: TestMachineConfig,
-    machine_identity: ConfiguredMachineIdentity,
-) -> None:
-    machine_config.set_field("machine_serve_gateway", True)
-    machine_config.set_field("machine_serve_agent_runner", False)
-    assert machine_identity.role() == frozenset({"gateway"})
-
-
-def test_machine_role_single_box(
-    monkeypatch: pytest.MonkeyPatch,
-    machine_config: TestMachineConfig,
-    machine_identity: ConfiguredMachineIdentity,
-) -> None:
-    """Both capability flags true -> single-box gateway,agent-runner set."""
-    machine_config.set_field("machine_serve_gateway", True)
-    machine_config.set_field("machine_serve_agent_runner", True)
-    assert machine_identity.role() == frozenset({"gateway", "agent-runner"})
-
-
-def test_machine_role_raises_when_neither(machine_identity: ConfiguredMachineIdentity) -> None:
-    # every flag unset -> no capability -> Missing.
-    with pytest.raises(MachineRoleMissing):
-        machine_identity.role()
-
-
-def test_machine_role_raises_when_both_false(
-    monkeypatch: pytest.MonkeyPatch,
-    machine_config: TestMachineConfig,
-    machine_identity: ConfiguredMachineIdentity,
-) -> None:
-    """Explicit false in both flags -> no capability -> Missing (not a silent
-    empty set)."""
-    machine_config.set_field("machine_serve_gateway", False)
-    machine_config.set_field("machine_serve_agent_runner", False)
-    with pytest.raises(MachineRoleMissing):
-        machine_identity.role()
 
 
 def test_identity_files_in_the_home_are_not_read(
@@ -308,70 +170,12 @@ def test_identity_files_in_the_home_are_not_read(
     (tmp_path / "machine_name").write_text("from-file")
     (tmp_path / "machine_host").write_text("10.0.0.2")
     (tmp_path / "machine_description").write_text("from-file")
-    (tmp_path / "machine_serve_gateway").write_text("true")
-    (tmp_path / "machine_serve_agent_runner").write_text("true")
     (tmp_path / "gateway_url").write_text("http://from-file:8000")
 
     with pytest.raises(MachineNameMissing):
         machine_identity.name()
-    with pytest.raises(MachineRoleMissing):
-        machine_identity.role()
     assert machine_identity.description() is None
     assert machine_identity.host() == "localhost"
-
-
-def test_owned_identity_set_coerces_string_and_iterable(
-    machine_identity: ConfiguredMachineIdentity,
-) -> None:
-    machine_identity.set(role="gateway,agent-runner")
-    try:
-        assert machine_identity.role() == frozenset({"gateway", "agent-runner"})
-    finally:
-        machine_identity.reset()
-    machine_identity.set(role=["gateway", "agent-runner"])
-    try:
-        assert machine_identity.role() == frozenset({"gateway", "agent-runner"})
-    finally:
-        machine_identity.reset()
-
-
-# Public identity injection validates comma strings and iterable capability sets,
-# guarding invalid-token and empty-set rejections without accessing its private parser.
-
-
-def test_parse_roles_comma_set(machine_identity: ConfiguredMachineIdentity) -> None:
-    """A comma capability set parses to a 2-element frozenset (single box)."""
-    machine_identity.set(role="gateway,agent-runner")
-    assert machine_identity.role() == frozenset({"gateway", "agent-runner"})
-
-
-def test_parse_roles_tolerates_whitespace(machine_identity: ConfiguredMachineIdentity) -> None:
-    machine_identity.set(role=" gateway , agent-runner ")
-    assert machine_identity.role() == frozenset({"gateway", "agent-runner"})
-
-
-def test_parse_roles_empty_after_split_raises(machine_identity: ConfiguredMachineIdentity) -> None:
-    """An all-comma / blank value yields no valid token -> MachineRoleInvalid,
-    not a silent empty 'no capability' set."""
-    with pytest.raises(MachineRoleInvalid):
-        machine_identity.set(role=",,")
-
-
-def test_parse_roles_one_bad_token_rejects_whole_set(
-    machine_identity: ConfiguredMachineIdentity,
-) -> None:
-    with pytest.raises(MachineRoleInvalid):
-        machine_identity.set(role="gateway,bogus")
-
-
-def test_parse_roles_accepts_observability_station(
-    machine_identity: ConfiguredMachineIdentity,
-) -> None:
-    """The station token parses alongside the classic capabilities."""
-    machine_identity.set(role="gateway,observability-station")
-    assert machine_identity.role() == frozenset({"gateway", "observability-station"})
-    machine_identity.set(role="observability-station")
-    assert machine_identity.role() == frozenset({"observability-station"})
 
 
 def test_machine_description_comes_from_settings(
@@ -398,45 +202,12 @@ def test_owned_identity_set_overrides_resolution(
     tmp_path: Path, machine_identity: ConfiguredMachineIdentity
 ) -> None:
 
-    machine_identity.set(name="injected", role="gateway", description="desc")
+    machine_identity.set(name="injected", description="desc")
     try:
         assert machine_identity.name() == "injected"
-        assert machine_identity.role() == frozenset({"gateway"})
         assert machine_identity.description() == "desc"
     finally:
         machine_identity.reset()
-
-
-def test_owned_identity_set_is_per_field_independent(
-    monkeypatch: pytest.MonkeyPatch,
-    machine_config: TestMachineConfig,
-    machine_identity: ConfiguredMachineIdentity,
-) -> None:
-    """Injecting only role must not force name resolution (a role-only test
-    should never hit MachineNameMissing)."""
-
-    machine_config.set_field("machine_name", "")
-    machine_identity.set(role="agent-runner")
-    try:
-        assert machine_identity.role() == frozenset(
-            {"agent-runner"}
-        )  # name never resolved -> no raise
-    finally:
-        machine_identity.reset()
-
-
-def test_owned_identity_reset_reresolves(
-    monkeypatch: pytest.MonkeyPatch,
-    machine_config: TestMachineConfig,
-    machine_identity: ConfiguredMachineIdentity,
-) -> None:
-
-    machine_identity.set(role="gateway")
-    assert machine_identity.role() == frozenset({"gateway"})
-    machine_identity.reset()
-    machine_config.set_field("machine_serve_agent_runner", True)
-    assert machine_identity.role() == frozenset({"agent-runner"})
-    machine_identity.reset()
 
 
 def test_owned_identity_set_description_none_is_explicit(
@@ -480,23 +251,20 @@ def test_owned_identity_set_host_injection(machine_identity: ConfiguredMachineId
         machine_identity.reset()
 
 
-def test_format_capabilities_labels() -> None:
-    """Capability booleans rendered as a single label — shared by meiva status / cluster status."""
-    assert format_capabilities(True, True) == "gateway + agent-runner"
-    assert format_capabilities(True, False) == "gateway"
-    assert format_capabilities(False, True) == "agent-runner"
-    assert format_capabilities(False, False) == "none"
+def test_capture_preserves_a_missing_name_and_overrides_before_reading() -> None:
+    class _DeniedHost(TestMachineConfig):
+        @property
+        def machine_host(self) -> str:
+            raise PermissionError("machine host unreadable")
 
+        @machine_host.setter
+        def machine_host(self, _value: str) -> None:
+            pass
 
-def test_format_capabilities_station_labels() -> None:
-    """The observability-station flag joins the label in every combination — a
-    pure station host renders as "observability-station", and mixed hosts list
-    it in capability order (gateway, agent-runner, observability-station)."""
-    assert format_capabilities(False, False, True) == "observability-station"
-    assert format_capabilities(True, False, True) == "gateway + observability-station"
-    assert format_capabilities(False, True, True) == "agent-runner + observability-station"
-    assert format_capabilities(True, True, True) == "gateway + agent-runner + observability-station"
-    # The third flag defaults False — a caller that only knows the two original
-    # flags keeps the pre-station label.
-    assert format_capabilities(True, True) == "gateway + agent-runner"
-    assert format_capabilities(False, False) == "none"
+    owner = ConfiguredMachineIdentity(_DeniedHost())
+    captured = MachineFacts.capture(owner, host="h")
+    assert captured.host() == "h"
+    with pytest.raises(MachineNameMissing):
+        captured.name()
+    with pytest.raises(PermissionError):
+        MachineFacts.capture(owner)

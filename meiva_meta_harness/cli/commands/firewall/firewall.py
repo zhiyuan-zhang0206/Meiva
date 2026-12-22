@@ -58,9 +58,8 @@ def configured_machine_name(machine: MachineIdentityReader) -> str | None:
 def serving_binaries(interpreter: Path) -> tuple[Path, ...]:
     """The binaries this unit serves a non-loopback port from.
 
-    The interpreter is the one serving binary, whatever the unit's capability: a gateway
-    serves the HTTP port every runner dials (an earlier issue's symptom), and an agent-runner
-    serves the ops port the gateway dials back — same interpreter, same ALF exposure. It is
+    The interpreter is the one serving binary, the one every off-box port of this
+    unit is served from. It is
     version-stamped (`.../cpython-3.12.11-macos-aarch64-none/bin/python3.12`), so a version
     bump orphans its ALF rule.
 

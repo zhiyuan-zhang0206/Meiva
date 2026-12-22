@@ -8,7 +8,7 @@ from dataclasses import replace
 import pytest
 
 import meiva.self as self_mod
-from base.api_contracts.machine_identity import MachineFacts, MachineNameMissing, MachineRoleMissing
+from base.api_contracts.machine_identity import MachineFacts, MachineNameMissing
 from base.cluster.configured_machine import ConfiguredMachineIdentity
 from base.cluster.tests.machine_identity import TestMachineConfig
 from meiva.sdk_surface import install as sdk_install
@@ -33,7 +33,6 @@ def restore_context() -> Iterator[None]:
 def _machine(name: str, description: str | None) -> MachineFacts:
     return MachineFacts.of(
         name=name,
-        role=frozenset({"gateway"}),
         host="localhost",
         description=description,
     )
@@ -77,8 +76,6 @@ def test_no_agent_machine_owner_stays_lazy_and_independent() -> None:
 
     config = TestMachineConfig()
     config.set_field("machine_name", "")
-    config.set_field("machine_serve_gateway", False)
-    config.set_field("machine_serve_agent_runner", False)
     machine = ConfiguredMachineIdentity(config)
     context = MeivaContext(machine=machine)
     process_context.bind_context(context)
@@ -88,8 +85,6 @@ def test_no_agent_machine_owner_stays_lazy_and_independent() -> None:
     config.set_field("machine_name", "")
     config.set_field("machine_description", "mutated")
     assert self_mod.MACHINE_SPEC == ("explicit", "owned")
-    with pytest.raises(MachineRoleMissing):
-        machine.role()
     assert context.identity is None
     process_context.bind_context(replace(context, machine=_machine("other", None)))
     assert self_mod.MACHINE_SPEC == ("other", "")

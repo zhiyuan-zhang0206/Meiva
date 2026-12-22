@@ -446,7 +446,7 @@ def _run_child_process(request_path: str, result_path: str, boot_started_at: flo
 
         request, report_request_read = read_request_deferring_report(Path(request_path))
         launch = request.launch
-        machine = MachineFacts.of(name=launch.machine, role=())
+        machine = MachineFacts.of(name=launch.machine)
         clock = launched_clock(os.environ)
         clients = process_clients(inputs=ClientInputs.launched())
         # meiva:note

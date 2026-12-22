@@ -467,7 +467,7 @@ async def start_daemon_http(
                 await writer.wait_closed()
 
     # Default bind 127.0.0.1 — healthcheck / local RPC; no LAN port. The
-    # agent-runner ops server overrides host=0.0.0.0 so the gateway can
+    # ops server overrides host=0.0.0.0 so the gateway can
     # reach its POST /ops route over the private network (same posture as the gateway).
     server = await asyncio.start_server(handle, host=host, port=port)
     return server

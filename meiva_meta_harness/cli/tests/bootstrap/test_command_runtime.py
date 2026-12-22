@@ -57,7 +57,6 @@ def test_the_machine_is_the_node_the_hosts_host_json_names(tmp_path: Path) -> No
     machine = ConfiguredMachineIdentity(source)
 
     assert machine.name() == "desk"
-    assert machine.role() == frozenset({"agent-runner"})
     assert machine.host() == "localhost"
     assert machine.description() is None
 

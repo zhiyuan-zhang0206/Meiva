@@ -51,7 +51,7 @@ from meizel.api import (  # noqa: E402
 from scripts.lint.diagnostics import no_ambient_fallback  # noqa: E402
 from scripts.rules.language import path_imports  # noqa: E402
 from scripts.rules.owners import decisions  # noqa: E402
-from scripts.rules.state import ambient_state, machine_role  # noqa: E402
+from scripts.rules.state import ambient_state  # noqa: E402
 from scripts.rules.state.ambient_state import allowlist as ambient_allowlist  # noqa: E402
 from scripts.structure import baseline_shards, locality  # noqa: E402
 from scripts.structure.budgets import quality_budget  # noqa: E402
@@ -113,7 +113,6 @@ def _scan_file(tree: ast.Module, rel_path: str, table: decisions.Table) -> list[
     if lint_common.is_test_path(rel_path):
         return []  # tests are outside the AST rules (module docstring)
     out: list[tuple[int, str]] = []
-    out.extend(machine_role.violations(tree))
     out.extend(decisions.allowlist_errors(tree, rel_path, _SCAN_DIRS, table))
     out.extend(no_ambient_fallback.violations(tree, rel_path))
     return out

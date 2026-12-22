@@ -1,4 +1,4 @@
-"""Shared headed Chrome launcher for the agent-runner.
+"""Shared headed Chrome launcher for this host.
 
 Launches a real, headed Chrome with a remote-debugging (CDP) port and a
 dedicated persistent profile. Same entry pattern as the other meiva daemons

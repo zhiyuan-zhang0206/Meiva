@@ -146,13 +146,10 @@ _BREAKS_EVERY_AST_RULE = """\
 import sys
 from typing import TYPE_CHECKING
 
-from base.api_contracts.machine_identity import machine_role
-
 if TYPE_CHECKING:
     import decimal
 
 sys.path.insert(0, "/somewhere")
-machine_role()
 """
 
 
@@ -189,7 +186,6 @@ def test_the_same_source_outside_tests_is_governed(
     assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
     out = capsys.readouterr().out
     assert "`if TYPE_CHECKING:` is banned" in out
-    assert "machine_role() is retired" in out
 
 
 def test_path_import_rule_skips_test_files_at_any_depth() -> None:

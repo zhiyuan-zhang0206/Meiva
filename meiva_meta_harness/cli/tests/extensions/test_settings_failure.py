@@ -3,8 +3,8 @@
 A fresh host with no ~/.meiva/.env (or one missing required fields) makes
 `Settings()` raise pydantic ValidationError on first `meiva_meta_harness.cli.commands` import.
 main() catches it and calls `print_settings_load_failure`, which must turn the
-raw error into a copy-paste list of the missing MEIVA_* vars plus the first-start
-hint that joins an agent-runner.
+raw error into a copy-paste list of the missing MEIVA_* vars plus what to
+do next.
 """
 
 from __future__ import annotations
@@ -34,8 +34,7 @@ def test_friendly_template_lists_missing_vars(capsys: pytest.CaptureFixture[str]
     # Python attr names get uppercased + MEIVA_ prefixed to match the field aliases.
     assert "MEIVA_DB_URL=<value>" in err
     assert "MEIVA_REDIS_URL=<value>" in err
-    # The runner's init is the recommended fix, not a raw traceback.
-    assert "meiva init --serve-agent-runner" in err
+    assert "then re-run your command." in err
     assert "Traceback" not in err
 
 

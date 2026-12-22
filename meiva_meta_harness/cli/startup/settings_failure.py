@@ -30,9 +30,5 @@ def settings_failure_text(e: ValidationError) -> str:
     if missing:
         lines.append("Missing env vars:")
         lines.extend(f"  {var}=<value>" for var in missing)
-    lines.append(
-        "\nAdd the lines above to ~/.meiva/.env, then re-run your command. For the full\n"
-        "agent-runner bring-up flow, use `meiva init --serve-agent-runner --no-serve-gateway --gateway-url <url> --machine-name <name> "
-        "--machine-host <this-host-addr> --db-capability <bundle>`, then `meiva start` with this unit's explicit service selection."
-    )
+    lines.append("\nAdd the lines above to ~/.meiva/.env, then re-run your command.")
     return "\n".join(lines)

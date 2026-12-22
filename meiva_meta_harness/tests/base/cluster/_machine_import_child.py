@@ -21,9 +21,6 @@ def machine_value_imports() -> None:
         MachineFacts,
         MachineIdentityReader,
         MachineNameMissing,
-        MachineRoleInvalid,
-        MachineRoleMissing,
-        roles_from_flags,
     )
 
     assert all(
@@ -31,9 +28,6 @@ def machine_value_imports() -> None:
             MachineFacts,
             MachineIdentityReader,
             MachineNameMissing,
-            MachineRoleInvalid,
-            MachineRoleMissing,
-            roles_from_flags,
         )
     )
     assert "base.config" not in sys.modules

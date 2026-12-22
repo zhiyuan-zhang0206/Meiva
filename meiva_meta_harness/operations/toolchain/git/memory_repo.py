@@ -6,7 +6,6 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from base.api_contracts.machine_identity import MachineIdentityReader
 from base.host.boundary.process import stderr_text, stdout_text
 from base.host.env.lifecycle import child_environment, run_bounded
 from base.host.env.process_lifecycle import ProcessKind
@@ -47,11 +46,9 @@ def memory_remote(raw: str) -> str:
     )
 
 
-def branch_name(*, machine: MachineIdentityReader) -> str:
+def branch_name(machine_name: str) -> str:
     # meiva:link meiva_meta_harness/operations/toolchain/git/docs/memory-repo.md
-    if "agent-runner" in machine.role():
-        return f"machine-{machine.name()}"
-    return "main"
+    return f"machine-{machine_name}"
 
 
 # meiva:note

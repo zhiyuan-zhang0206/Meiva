@@ -87,7 +87,7 @@ def launched_clock(environment: Mapping[str, str]) -> Clock:
 # environment (`MEIVA_MACHINE_NAME`). A launched process serves no machine role of its own. A
 # launch without the name raises at the first read of it, not at construction.
 def launched_machine(environment: Mapping[str, str]) -> MachineFacts:
-    return MachineFacts.of(name=environment.get("MEIVA_MACHINE_NAME", ""), role=())
+    return MachineFacts.of(name=environment.get("MEIVA_MACHINE_NAME", ""))
 
 
 # meiva:note

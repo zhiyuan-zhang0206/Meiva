@@ -3,8 +3,7 @@ the CLI reads/writes.
 
 Downshifted from `gateway/schemas/config.py` so both sides of the wire can name
 one type: the gateway registers these on `GET/PUT /api/config` (so they keep
-their OpenAPI schema names `ConfigFieldView` / `ConfigView` /
-`ConfigFieldWriteResult` / `ConfigWriteResult`), and `meiva config` thin clients
+their OpenAPI schema names `ConfigFieldWriteResult` / `ConfigWriteResult`), and `meiva config` thin clients
 validate the response against them without importing up into `gateway`.
 """
 
@@ -13,89 +12,6 @@ from typing import Literal
 from pydantic import (
     BaseModel,
 )
-
-# The config-panel capability sections. The config registry resolves its metadata to this same
-# Literal (the config metadata once imported it), so the schema field and the metadata
-# it is built from are one type, not two structurally-equal aliases. It is declared here,
-# not in the retired config package, so thin clients can validate gateway responses during repair
-# without importing the config package.
-Capability = Literal["gateway", "agent-runner", "common"]
-
-
-class ConfigFieldView(BaseModel):
-    """View of a single config field — server-side metadata + current value.
-
-    The server composes metadata fields and sends them down; the frontend
-    does not do any "infer config back" logic — it displays + sends PUT
-    back by name.
-
-    `can_enable` / `reason` are a host-side read-time capability hint, only
-    populated for host-scope fields with a static precondition (no field has
-    one today). Both stay
-    None for non-host fields and for host fields with no pre-grey gate (free
-    text / numbers validated only at write time).
-    """
-
-    name: str
-    label: str
-    help_text: str | None = None
-    owner: str | None = None  # None is Core; a plugin name owns its config image.
-    field_type: str  # "bool" | "string" | "int" | "float" | "enum"
-    current_value: object  # bool | str | int | float | None
-    default_value: object
-    description: str
-    group: str  # owning-domain label (e.g. "LLM", "Data plane") — the second-level bucket
-    # meiva:note
-    # Owning machine capability — conceptual ownership + the remote-view field
-    # filter (a pure agent-runner's view shows only agent-runner + common fields).
-    # The panel's DISPLAY grouping is NOT derived from this: the frontend regroups
-    # into finer semantic sections via its own static map (config-group-defs.ts).
-    # "common" = not owned by a single capability (cluster-wide policy or shared
-    # host identity).
-    # meiva:link meiva_meta_harness/docs/base/configuration/configuration.md
-    capability: Capability
-    # meiva:note
-    # "agent" | "ops" | "gateway" | "all" | "schedule" | "" — which process must
-    # restart after a change. "gateway" covers the gateway process plus the
-    # gateway-profile daemons that consume the field (memory_indexer /
-    # memory_search / ...) — an `meiva restart` bounces all of them; "schedule" =
-    # the gateway-hosted schedule runner.
-    restart_required: str
-    writable: bool
-    sensitive: bool
-    env_var: str
-    scope: str  # "cluster-pinned" | "cluster-default" | "host" | "agent"
-    per_agent: bool
-    remote_writable: bool
-    # For an "enum" field, the allowed values (Literal members) the frontend
-    # renders as a select; None for every other field_type.
-    choices: list[str] | None = None
-    can_enable: bool | None = None
-    reason: str | None = None
-
-
-class ConfigView(BaseModel):
-    """GET /api/config response — grouped field list + raw_overrides (PUT body source).
-
-    raw_overrides combines owned persisted inputs — the frontend deltas
-    against this and returns the result via PUT.
-
-    machine_capabilities is the target machine's capability set (`gateway` and/or
-    `agent-runner` and/or `observability-station`) — the gateway's own for the
-    Cluster (self) view, the `?machine=`
-    host's for a remote view. The panel uses it to pick which capability sections to
-    render on a remote view: a pure agent-runner shows only its agent-runner + common
-    sections, while a co-located gateway,agent-runner box shows the gateway section too
-    (so its gateway-daemon toggles stay editable). The Cluster view always shows all
-    sections regardless (it edits every capability's cluster fields).
-    """
-
-    fields: list[ConfigFieldView]
-    raw_overrides: dict[str, object]
-    # The machine's capability tokens — a subset of {gateway, agent-runner,
-    # observability-station} (machine_role() / machines.role); never "common",
-    # which is a config bucket, not a machine capability.
-    machine_capabilities: list[Literal["gateway", "agent-runner", "observability-station"]]
 
 
 class ResolvedFieldView(BaseModel):
@@ -114,7 +30,7 @@ class ResolvedFieldView(BaseModel):
     description: str
     field_type: str  # "bool" | "string" | "int" | "float" | "enum"
     choices: list[str] | None = None
-    group: str  # owning-domain label, same as ConfigFieldView.group
+    group: str  # owning-domain label, e.g. "LLM", "Data plane"
     effective_value: object
     # Which layer produced effective_value. "explicit" = the user pinned it
     # (`.env` / exported env); the two defaults are code (registry.py).

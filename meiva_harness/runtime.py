@@ -344,7 +344,7 @@ class HarnessRuntime:
             catalog=self._catalog,
             provider_keys=self._provider_keys,
             identity=AgentIdentity(spec.thread_id, owns_loop=True),
-            machine=MachineFacts.of(name=spec.node, role="agent-runner"),
+            machine=MachineFacts.of(name=spec.node),
             clients=ClientSet(),
             meiva_home=spec.meiva_home,
             host_home=spec.host_home,

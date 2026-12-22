@@ -230,7 +230,7 @@ def _unreadable_home(root: Path) -> Path:
     home.mkdir(parents=True)
     for name in (".env", "mirror.env"):
         path = home / name
-        path.write_text("MEIVA_MACHINE_SERVE_GATEWAY=true\nMEIVA_CLUSTER_SECRET=canary\n")
+        path.write_text("MEIVA_MACHINE_NAME=canary\nMEIVA_CLUSTER_SECRET=canary\n")
         path.chmod(0)
     return home
 

@@ -93,10 +93,10 @@ _IMPL_KEYWORDS: list[tuple[str, str]] = [
     (r"\bstate_handle\b", "state_handle (framework state plumbing)"),
     (r"\bLangGraph\b", "LangGraph (framework name)"),
     # Deployment topology / infra roles. The agent's world is just "machines";
-    # gateway / agent-runner / gateway / runner / cluster are how the fleet
+    # gateway / host / runner / cluster are how the fleet
     # is deployed, not something the agent reasons over. Say "machine(s)".
     (r"\bcontrol[- ]plane\b", "gateway (deployment topology)"),
-    (r"\bagent[- ]hosts?\b", "agent-runner (deployment role)"),
+    (r"\bagent[- ]hosts?\b", "agent host (infrastructure component)"),
     (r"\bgateway\b", "gateway (infrastructure component)"),
     (r"\bcluster\b", "cluster (deployment topology — say 'machines')"),
     (r"\brunner\b", "runner (deployment component)"),

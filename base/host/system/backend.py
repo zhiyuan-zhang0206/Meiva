@@ -66,7 +66,7 @@ class PlatformBackend(abc.ABC):
         ``"uv"``, …) — ``.venv/bin/<name>``.
 
         `root` is the checkout holding the ``.venv`` (defaults to this one's repo
-        root); the agent-runner self-update passes the repo it is upgrading.
+        root); the self-update passes the repo it is upgrading.
         """
         from base.host.runtime_interpreter import runtime_venv
 

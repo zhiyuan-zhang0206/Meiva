@@ -64,12 +64,6 @@ export interface components {
             cost: components["schemas"]["AgentCost"];
         };
         AgentLivenessState: "working" | "active" | "idle" | "unavailable";
-        AgentMachineRow: {
-            name: string;
-            description?: string | null;
-            live: boolean;
-            is_staging: boolean;
-        };
         AgentRoster: {
             agents: components["schemas"]["LiveRosterAgent"][];
             unavailable_hosts: components["schemas"]["UnavailableHosts"];
@@ -156,26 +150,6 @@ export interface components {
         ClearChatUnread: {
             action: "clear_chat_unread";
             observed_revision: string;
-        };
-        ClusterStatus: {
-            machine_name: string;
-            serve_gateway: boolean;
-            serve_agent_runner: boolean;
-            serve_observability_station: boolean;
-            paused: boolean;
-            paused_reason?: ("no_state" | "startup") | null;
-            head_sha?: string | null;
-            running_sha?: string | null;
-            schema_mismatch?: components["schemas"]["SchemaMismatchStatus"] | null;
-            shell_count: number;
-            agent_host_online?: boolean | null;
-            supervisor_online?: boolean | null;
-            agent_count: number;
-            session_count: number;
-            agent_groups: {
-                [key: string]: unknown;
-            }[];
-            resource?: components["schemas"]["ResourceSample"] | null;
         };
         CommandItem: {
             name: string;
@@ -546,34 +520,6 @@ export interface components {
             worker?: components["schemas"]["LiveSubagent"] | null;
             worker_observations?: components["schemas"]["WorkerObservation"][] | null;
         };
-        MachineStatus: {
-            name: string;
-            serve_gateway: boolean;
-            serve_agent_runner: boolean;
-            serve_observability_station: boolean;
-            gateway_url: string;
-            up_since_at: string;
-            online: boolean;
-            paused: boolean | null;
-            paused_reason?: ("no_state" | "startup") | null;
-            description?: string | null;
-            stopped_at?: string | null;
-            is_staging: boolean;
-            head_sha?: string | null;
-            running_sha?: string | null;
-            schema_mismatch?: components["schemas"]["SchemaMismatchStatus"] | null;
-            identity_mismatch: boolean;
-            observed_at?: string | null;
-            shell_count: number;
-            agent_host_online?: boolean | null;
-            supervisor_online?: boolean | null;
-            agent_count: number;
-            session_count: number;
-            agent_groups: {
-                [key: string]: unknown;
-            }[];
-            resource?: components["schemas"]["ResourceSample"] | null;
-        };
         MarkChatUnread: {
             action: "mark_chat_unread";
         };
@@ -870,11 +816,6 @@ export interface components {
             agent_id: number | null;
             note: string | null;
             scheduled_for?: string | null;
-        };
-        SchemaMismatchStatus: {
-            kind: "schema-ahead-of-code" | "schema-behind-code" | "divergent" | "invalid-migration-layout" | "unavailable";
-            machine: string;
-            detail: string;
         };
         SdkCall: {
             method: string;

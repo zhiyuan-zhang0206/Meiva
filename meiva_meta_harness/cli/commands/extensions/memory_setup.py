@@ -107,7 +107,7 @@ def _initialize_authoring(
         sync_branch,
     )
 
-    branch = branch_name(machine=machine)
+    branch = branch_name(machine.name())
     keep_local = facts.memory_keep_local
     if is_initialized(root=target):
         synced = sync_branch(machine.name())

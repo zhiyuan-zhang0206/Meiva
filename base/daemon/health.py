@@ -52,7 +52,7 @@ another unit's daemon is ``PORT_TAKEN`` — terminal, because no respawn this
 unit can perform will ever free that port.
 
 ``home`` is the identity of a **unit**, not of a cluster, and the difference is
-load-bearing: on 2026-07-26 two agent-runners OF THE SAME CLUSTER shared one
+load-bearing: on 2026-07-26 two units OF THE SAME CLUSTER shared one
 machine's localhost namespace (a mirrored loopback),
 so a mismatch here named a same-cluster neighbour. The message says "another
 unit's daemon" for that reason — reading it as "another cluster" sent the first
@@ -181,7 +181,7 @@ def _healthz_payload(
 # - `name`: daemon name (used in `/healthz` response `name` field + log)
 # - `port`: the daemon's port, from its `ServiceEndpoint`
 # - `host`: bind interface. Default `127.0.0.1` (healthcheck / local RPC
-#   only). The agent-runner ops server passes `0.0.0.0` so the
+#   only). The ops server passes `0.0.0.0` so the
 #   gateway can dial it over the private network; an open port on the
 #   trusted cluster's private network is the same posture as the
 #   gateway's own `0.0.0.0` bind.
@@ -292,7 +292,7 @@ class ProbeVerdict(Enum):
     ``UNAVAILABLE`` means inspection itself failed. It is not evidence of a
     missing listener and forbids automatic respawn during this round.
 
-    The line is the UNIT, not the cluster: two agent-runners of one cluster on
+    The line is the UNIT, not the cluster: two units of one cluster on
     one machine are as unkillable to each other as two clusters would be.
 
     The distinction lives here rather than in a ``startswith("identity
@@ -513,7 +513,7 @@ def probe_unit_home(
     - ``name`` is **pending, not rejected**. ``/api/health`` now emits
       ``name="gateway"``, but adding the arm here is the contract half of an
       expand-contract pair and may only land once every deployed gateway
-      emits the field. A rolling upgrade updates agent-runners and the gateway at
+      emits the field. A rolling upgrade updates runners and the gateway at
       different moments; a ``name`` mismatch is ``PORT_TAKEN``, which is terminal
       (``docs/decisions/runtime/processes/identity/2026-07-29-identity-mismatch-is-terminal.md``), so a runner
       on new code probing a gateway still on old code would read ``name=None`` and
