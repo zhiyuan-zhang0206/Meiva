@@ -56,7 +56,14 @@ def test_deprecated_flash_models_are_superseded_by_3_8_flash(model: str) -> None
 # fatal stall.
 # meiva:link meiva_harness/lm/providers/README.md
 @pytest.mark.parametrize(
-    "model", ("gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon")
+    "model",
+    (
+        "gemini-4-argon",
+        "gemini-4-carbon",
+        "gemini-4-hydrogen",
+        "gemini-4-neon",
+        "gemini-helium",
+    ),
 )
 def test_gemini_4_argon_ttft_budget_clears_the_sdks_silent_retry_window(model: str) -> None:
     tuning = PROVIDER.models[model].tuning

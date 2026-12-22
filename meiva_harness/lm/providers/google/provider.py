@@ -1,5 +1,5 @@
 # meiva:note
-# The Google Gemini provider (`meiva_harness/lm/providers/google/provider.py`) constructs `ChatGoogleGenerativeAI` with `GEMINI_API_KEY` and passes `temperature=None` on every request so deprecated sampling parameters (`temperature`, `top_p`, `top_k`) are never sent, regardless of whether the model id is version-numbered (`gemini-4-argon`, `gemini-3.8-flash`) or an alias (`gemini-flash-lite-latest`). Deprecated `gemini-3.5-flash` and `gemini-3.7-flash` remain spawnable for existing agent configurations while declaring `superseded_by="gemini-3.8-flash"` to hide them in the spawn picker and settle resurrected agents onto `gemini-3.8-flash`. Thinking depth maps through `thinking_level` (`media_thinking_level` on the media path, lowest declared rung plus `include_thoughts=False` when disabled on models that declare `effort_levels`, or `validate_effort` against the model's rungs), while models without `effort_levels` log a warning and omit thinking parameters when disabled. Promotional pricing periods activate price increases at the earliest global occurrence of the calendar date (UTC+14). `gemini-4-argon` pins `llm_stream_ttft_timeout_seconds=90.0` because two silent stretches share the 30s shared floor: Gemini emits no protocol preamble before its first thought/content chunk, and google-genai retries a 429/503 internally (6 attempts, ~31s of exponential backoff) emitting no bytes either, so a throttled-but-healthy request looks exactly like a hung one at 30s (an agent, 2026-10-18: the turn died at 30.02s with zero chunks).
+# The Google Gemini provider (`meiva_harness/lm/providers/google/provider.py`) constructs `ChatGoogleGenerativeAI` with `GEMINI_API_KEY` and passes `temperature=None` on every request so deprecated sampling parameters (`temperature`, `top_p`, `top_k`) are never sent, regardless of whether the model id is version-numbered (`gemini-4-argon`, `gemini-3.8-flash`) or an alias (`gemini-flash-lite-latest`). Deprecated `gemini-3.5-flash` and `gemini-3.7-flash` remain spawnable for existing agent configurations while declaring `superseded_by="gemini-3.8-flash"` to hide them in the spawn picker. Thinking depth maps through `thinking_level` (`media_thinking_level` on the media path, lowest declared rung plus `include_thoughts=False` when disabled on models that declare `effort_levels`, or `validate_effort` against the model's rungs), while models without `effort_levels` log a warning and omit thinking parameters when disabled. Promotional pricing periods activate price increases at the earliest global occurrence of the calendar date (UTC+14). `gemini-4-argon` pins `llm_stream_ttft_timeout_seconds=90.0` because two silent stretches share the 30s shared floor: Gemini emits no protocol preamble before its first thought/content chunk, and google-genai retries a 429/503 internally (6 attempts, ~31s of exponential backoff) emitting no bytes either, so a throttled-but-healthy request looks exactly like a hung one at 30s.
 # meiva:link meiva_harness/lm/providers/README.md
 from __future__ import annotations
 
@@ -217,6 +217,7 @@ PROVIDER = ProviderContribution(
         "gemini-4-hydrogen": ModelSpec(
             provider="gemini",
             spawnable=True,
+            superseded_by="gemini-helium",
             context_window=1_048_576,
             knowledge_cutoff="2026-03",
             # meiva:note
@@ -224,6 +225,23 @@ PROVIDER = ProviderContribution(
             # while `ChatGoogleGenerativeAI.thinking_level` validates `minimal|low|medium|high`
             # only; native sessions cap at `high` and Antigravity probes `xhigh` from `agy models`.
             effort_levels=("low", "medium", "high"),
+            tuning=ModelTuning(
+                reasoning_effort="high",
+                llm_stream_ttft_timeout_seconds=90.0,
+            ),
+            media_types=frozenset({"image", "pdf", "audio", "video"}),
+        ),
+        "gemini-helium": ModelSpec(
+            provider="gemini",
+            spawnable=True,
+            context_window=1_048_576,
+            knowledge_cutoff="2026-03",
+            # meiva:note
+            # Google documents `minimal` through `xhigh` (default `high`); the same
+            # `ChatGoogleGenerativeAI.thinking_level` ceiling as Hydrogen caps native sessions at
+            # `high` (checked 2026-12-22).
+            # https://aistudio.google.com/docs/models/gemini-helium
+            effort_levels=("minimal", "low", "medium", "high"),
             tuning=ModelTuning(
                 reasoning_effort="high",
                 llm_stream_ttft_timeout_seconds=90.0,
@@ -444,6 +462,14 @@ PROVIDER = ProviderContribution(
             output=7.50,
             source_url="https://ai.google.dev/gemini-api/docs/pricing",
             source_checked_at="2026-11-16",
+            vendor="google",
+        ),
+        "gemini-helium": PriceRates(
+            cache_miss=1.50,
+            cache_hit=0.075,
+            output=7.50,
+            source_url="https://ai.google.dev/gemini-api/docs/pricing",
+            source_checked_at="2026-12-22",
             vendor="google",
         ),
         "gemini-4-neon": PriceRates(

@@ -244,6 +244,23 @@ def test_gemini_4_carbon_and_hydrogen_registry_facts(
     )
 
 
+def test_gemini_helium_registry_facts_and_hydrogen_succession(
+    *, model_catalog: ModelCatalog
+) -> None:
+    spec = model_catalog.models["gemini-helium"]
+    assert spec.provider == "gemini"
+    assert spec.spawnable and spec.superseded_by is None
+    assert spec.context_window == 1_048_576
+    assert spec.knowledge_cutoff == "2026-03"
+    # `xhigh` is Antigravity-only: the native SDK validates up to `high`.
+    assert spec.effort_levels == ("minimal", "low", "medium", "high")
+    assert spec.tuning.reasoning_effort == "high"
+    assert spec.media_types == frozenset({"image", "pdf", "audio", "video"})
+    hydrogen = model_catalog.models["gemini-4-hydrogen"]
+    assert hydrogen.spawnable
+    assert hydrogen.superseded_by == "gemini-helium"
+
+
 def test_superseded_chain_validation_rejects_self_link(*, model_catalog: ModelCatalog) -> None:
     from dataclasses import replace
 
@@ -447,6 +464,7 @@ def test_image_media_types_match_the_verified_model_matrix(*, model_catalog: Mod
         "gemini-4-carbon",
         "gemini-4-hydrogen",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-3.8-flash",
         "gemini-3.7-flash",
         "gemini-3.5-flash",
