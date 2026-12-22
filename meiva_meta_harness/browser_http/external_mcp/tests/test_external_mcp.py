@@ -417,14 +417,7 @@ async def test_mcp_agent_listing_messaging_and_interrupt_tools_unit() -> None:
             },
             session_hdrs,
         )
-        sent_data = OBJ.validate_python(sent_res["structuredContent"])
-        assert (
-            sent_data["uuid"],
-            sent_data["alias"],
-            sent_data["label"],
-            sent_data["delivered"],
-            sent_data["inbox_id"],
-        ) == ("u-405", 405, "Lead", True, 1)
+        assert sent_res["structuredContent"] == {"result": "accepted"}
         assert backend.peer_calls[-1] == (
             "send_message",
             {"caller": claimed_uuid, "to": 405, "content": "ping", "operation_key": "msg-1"},

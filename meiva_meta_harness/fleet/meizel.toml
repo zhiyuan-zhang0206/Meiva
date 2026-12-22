@@ -2,7 +2,6 @@ exports = ["activity.py", "agents", "config.py", "create_agent.py", "endpoint.py
 
 [uses]
 "activity.py" = ["agents", "listener.py", "pull.py"]
-"agents" = ["listener.py"]
 "create_agent.py" = ["agents", "listener.py", "pull.py"]
 "endpoint.py" = ["config.py"]
 "host_status.py" = ["agents", "listener.py", "pull.py"]

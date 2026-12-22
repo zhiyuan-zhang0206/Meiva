@@ -201,7 +201,8 @@ def send_message(
     """Send a message to a peer and wake it if idle.
 
     A Node turn uses a UUID or a verified Agent number. The message is accepted
-    by the machine's durable outbox before returning. Pass the same
+    by the machine's durable outbox before returning, which is before it reaches
+    the peer's inbox and before the peer reads it. Pass the same
     operation_key when retrying the same send across calls; when omitted, the
     runtime supplies one.
     A registered Node schedule uses an approved Agent number and returns

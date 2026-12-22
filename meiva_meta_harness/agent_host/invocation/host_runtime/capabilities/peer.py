@@ -21,7 +21,7 @@ from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_liveness import AgentLivenessState, derive_state
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery, delivery_argument
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.harness.values import (
     AgentRunStatus,
     AttachedRunStatus,
@@ -56,14 +56,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.turn_calls
     NODE_CALLER,
     TurnCancelPort,
 )
-from meiva_meta_harness.agent_host.invocation.inbound_result import HostDeliverReply
 from meiva_meta_harness.domain.inbox.host_write import (
     EXTERNAL_MCP_PRINCIPAL,
     InboundRequest,
     NotCurrentHostError,
-    NotHomeError,
     OperationKey,
-    OriginPrincipal,
 )
 from meiva_meta_harness.host.net.read_snapshot import PeerRead
 
@@ -149,21 +146,6 @@ class HostSnapshot(TypedDict):
     harnesses: list[str]
 
 
-class HostDeliverFn(Protocol):
-    def __call__(
-        self,
-        *,
-        target_node: str,
-        target_agent: UUID,
-        sender_principal: str,
-        operation_key: str,
-        content: str,
-        kind: str = "chat",
-        payload_json: str | None = None,
-        delivery: InboxDelivery | None = None,
-    ) -> Awaitable[HostDeliverReply]: ...
-
-
 @dataclass(frozen=True, slots=True)
 class PeerAccess:
     writes: HostLocalWrites
@@ -172,7 +154,6 @@ class PeerAccess:
     births: PeerBirths | None
     delivery: PeerDelivery | None
     calls: PeerCalls | None
-    host_deliver: HostDeliverFn | None
     read_running: Callable[[UUID], str | None]
     read_attached: Callable[[UUID], Awaitable[AttachedRunStatus | None]]
     peer_status: PeerStatusReader | None
@@ -394,104 +375,6 @@ async def list_machines_snapshot(
         )
         for node in sorted(writes.node.known_hosts | {local_node})
     ]
-
-
-def _resolve_send_route(
-    writes: HostLocalWrites,
-    cluster_uuid: UUID,
-    host_node: str | None,
-    local_node: str,
-) -> tuple[str | None, bool]:
-    """The target's host, and whether this node read it from its own registry."""
-    target_node = host_node
-    try:
-        place = writes.read_route_snapshot(cluster_uuid)
-    except NotCurrentHostError:
-        if target_node is None or target_node == local_node:
-            raise
-        return target_node, False
-    return place.host_node, True
-
-
-def _accept_local_cluster_message(
-    writes: HostLocalWrites,
-    cluster_uuid: UUID,
-    *,
-    principal: str,
-    op_key: str,
-    content: str,
-    payload_json: str | None,
-    delivery: InboxDelivery | None,
-) -> int:
-    accepted = writes.accept(
-        InboundRequest(
-            cluster_uuid,
-            OriginPrincipal(principal),
-            OperationKey(op_key),
-            "chat",
-            content,
-            payload_json,
-            **delivery_argument(delivery),
-        )
-    )
-    return accepted.receipt.inbox_id
-
-
-async def send_external_message(
-    *,
-    writes: HostLocalWrites,
-    host_deliver: HostDeliverFn | None = None,
-    local_node: str,
-    cluster_uuid: UUID,
-    host_node: str | None = None,
-    principal: str,
-    op_key: str,
-    content: str,
-    payload_json: str | None = None,
-    delivery: InboxDelivery | None = None,
-) -> int | None:
-    target_node, routed = await asyncio.to_thread(
-        _resolve_send_route, writes, cluster_uuid, host_node, local_node
-    )
-
-    async def deliver_to(node: str | None, *, local_authority: bool) -> int:
-        if node == local_node and local_authority:
-            return await asyncio.to_thread(
-                _accept_local_cluster_message,
-                writes,
-                cluster_uuid,
-                principal=principal,
-                op_key=op_key,
-                content=content,
-                payload_json=payload_json,
-                delivery=delivery,
-            )
-        if node is None or node == local_node or host_deliver is None:
-            raise RuntimeError(f"Cannot route message to host {node}: peer delivery unavailable")
-        receipt = await host_deliver(
-            target_node=node,
-            target_agent=cluster_uuid,
-            sender_principal=principal,
-            operation_key=op_key,
-            content=content,
-            kind="chat",
-            payload_json=payload_json,
-            delivery=delivery,
-        )
-        return receipt.inbox_id
-
-    try:
-        return await deliver_to(target_node, local_authority=routed)
-    except NotHomeError as exc:
-        refreshed, local_authority = await asyncio.to_thread(
-            _resolve_send_route, writes, cluster_uuid, exc.host, local_node
-        )
-        if refreshed == target_node:
-            # The previous host can learn the move before our own registry catches up.
-            refreshed, local_authority = exc.host, False
-        if refreshed is None or refreshed == target_node:
-            raise
-        return await deliver_to(refreshed, local_authority=local_authority)
 
 
 async def spawn_external_agent(

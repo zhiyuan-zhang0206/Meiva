@@ -30,7 +30,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.lifecycl
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.memory import (
     semantic_memory,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer import HostDeliverFn
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedule_engine import (
     HostScheduleDatabases,
     HostScheduleSink,
@@ -444,12 +443,6 @@ def _bridge_model_persister(
     return persist
 
 
-def _peer_host_deliver(peer: PeerWorker | None) -> HostDeliverFn | None:
-    if peer is None or peer.host_deliver is None:
-        return None
-    return peer.host_deliver.deliver
-
-
 async def _run_live_services(
     home: Path,
     process: HostProcess,
@@ -588,9 +581,8 @@ async def _run_live_services(
             loop=asyncio.get_running_loop(),
             issuer_url=config.external_mcp_issuer_url,
             allow_fake_ip_webhooks=config.external_mcp_allow_fake_ip_webhooks,
-            host_deliver=_peer_host_deliver(peer),
             agent_calls=agent_calls,
-            message_outbox=_capability_outbox(process, delivery),
+            message_outbox=delivery,
             peer_status=live_status.peer,
             peer_directory=None if peer is None else peer.directory,
             available_harnesses=config.available_harnesses(),
@@ -890,12 +882,6 @@ def _timezone_name(process: HostProcess) -> str | None:
 def _updating_browser(process: HostProcess, quiesce: QuiesceGate) -> BrowserListenerConfig | None:
     browser = process.browser
     return browser and replace(browser, updating=quiesce.updating)
-
-
-def _capability_outbox(
-    process: HostProcess, delivery: AgentMessageDelivery | None
-) -> AgentMessageDelivery | None:
-    return delivery if process.config.enable_sdk and process.read_nonce is not None else None
 
 
 def _host_status(

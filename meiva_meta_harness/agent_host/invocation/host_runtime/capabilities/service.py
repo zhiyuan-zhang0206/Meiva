@@ -41,7 +41,6 @@ from base.api_contracts.host.peer_capability import (
     AgentMessageRow,
     AgentStatusRow,
     InterruptAgentResult,
-    SendMessageResult,
     SpawnAgentQuery,
     SpawnAgentResult,
 )
@@ -95,7 +94,6 @@ from .peer import (
     interrupt_external_agent,
     no_claim,
     peer_row,
-    send_external_message,
     spawn_external_agent,
     spawn_op_key,
 )
@@ -427,31 +425,9 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         )
 
     # meiva:note
-    # An SDK agent sends as itself through its agent outbox (`agent:<caller>`), while an external
-    # MCP caller must carry a verified identity and sends as `agent:<caller>` through the
-    # node/external route (`send_external_message`), returning the peer row and inbox receipt.
-    @overload
-    async def send_message(
-        self,
-        target: int | str | UUID,
-        content: str,
-        caller: AgentCaller,
-        *,
-        operation_key: str | None,
-        delivery: InboxDelivery | None = None,
-    ) -> None: ...
-
-    @overload
-    async def send_message(
-        self,
-        target: int | str | UUID,
-        content: str,
-        caller: ExternalCaller,
-        *,
-        operation_key: str | None,
-        delivery: InboxDelivery | None = None,
-    ) -> SendMessageResult: ...
-
+    # One send path: an SDK agent and an external MCP agent both write their own outbox as
+    # `agent:<caller>`, and the outbox delivers, so both are answered "accepted" whether or not
+    # the target's host is reachable.
     async def send_message(
         self,
         target: int | str | UUID,
@@ -460,48 +436,35 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         *,
         operation_key: str | None,
         delivery: InboxDelivery | None = None,
-    ) -> SendMessageResult | None:
-        if isinstance(caller, AgentCaller):
-            resolved = await self._agent_peer_target(target)
-            outbox = self._peer.delivery
-            if outbox is None:
-                raise NotCurrentHostError("This host has no agent delivery configured")
-            if operation_key is None:
+    ) -> None:
+        source, authorize_source = self._message_source(caller)
+        outbox = self._peer.delivery
+        if outbox is None:
+            raise NotCurrentHostError("This host has no agent delivery configured")
+        if operation_key is None:
+            if isinstance(caller, AgentCaller):
                 raise ValueError("An agent message requires an operation key")
-            key = OperationKey(operation_key)
-            _ = await asyncio.to_thread(
-                outbox.enqueue,
-                caller.agent,
-                resolved,
-                key,
-                content,
-                kind="chat",
-                delivery=delivery,
-                authorize_source=caller.authorize_source,
-            )
-            return None
+            operation_key = spawn_op_key(self._peer.allocate_uuid, "ext-mcp")
+        resolved = await self._agent_peer_target(target)
+        _ = await asyncio.to_thread(
+            outbox.enqueue,
+            source,
+            resolved,
+            OperationKey(operation_key),
+            content,
+            kind="chat",
+            delivery=delivery,
+            authorize_source=authorize_source,
+        )
+
+    def _message_source(
+        self, caller: AgentCaller | ExternalCaller
+    ) -> tuple[UUID, Callable[[Connection], None]]:
+        if isinstance(caller, AgentCaller):
+            return caller.agent, caller.authorize_source
         if caller.caller is None:
             raise PermissionError("An external message requires a verified caller")
-        resolved, row, peer_host = await self._peer_details(target)
-        op_key = operation_key or spawn_op_key(self._peer.allocate_uuid, "ext-mcp")
-        inbox_id = await send_external_message(
-            writes=self._peer.writes,
-            host_deliver=self._peer.host_deliver,
-            local_node=self._local_node,
-            cluster_uuid=resolved,
-            host_node=peer_host,
-            principal=f"agent:{caller.caller}",
-            op_key=op_key,
-            content=content,
-            delivery=delivery,
-        )
-        return SendMessageResult(
-            uuid=row.uuid,
-            alias=row.alias,
-            label=row.label,
-            delivered=True,
-            inbox_id=inbox_id,
-        )
+        return UUID(caller.caller), no_claim
 
     # meiva:note
     # An SDK agent spawns a child under its live caller scope on this host, or asks the target

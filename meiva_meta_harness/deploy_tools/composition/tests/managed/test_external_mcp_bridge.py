@@ -30,6 +30,7 @@ from base.api_contracts.host.agent_roster import (
     encode_directory_cursor,
 )
 from base.clock.tests.fakes import system_clock
+from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
     record_hosts,
@@ -102,6 +103,7 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
 )
 from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
+from meiva_meta_harness.fleet.agents.agent_message_http import unconfigured_exchange
 
 _OBJ = TypeAdapter(dict[str, object])
 _ROWS = TypeAdapter(list[dict[str, object]])
@@ -259,6 +261,7 @@ def setup_bridge_app(
         attached_run_status=AttachedRunStatusReader(writes, lambda _: None),
         birth_service=birth,
         memory_root=memory_root,
+        message_outbox=AgentMessageDelivery(writes),
     )
     hub.on_gone = bridge.delete_subscription
     auth = McpAuthService(
@@ -284,6 +287,13 @@ def setup_bridge_app(
         )
     )
     return app, bridge, registered
+
+
+async def send_outbox(bridge: HostExternalMcpBridge, source: UUID) -> None:
+    """Run the Host's outbox worker once: an accepted message leaves the sender's outbox."""
+    outbox = bridge.message_outbox
+    assert isinstance(outbox, AgentMessageDelivery)
+    assert await outbox.dispatch_pending(source, unconfigured_exchange) > 0
 
 
 async def _mcp_rpc(
@@ -807,6 +817,7 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         allow_fake_ip_webhooks=over.external_mcp_allow_fake_ip_webhooks,
         workspaces=workspaces,
         birth_service=bridge.birth_service,
+        message_outbox=bridge.message_outbox,
     )
     assert b2.hub.allow_fake_ip_webhooks is True
     browser = build_browser_listener(
@@ -831,7 +842,7 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         ]
 
     async with app.router.lifespan_context(app), mcp_client(app) as client:
-        await _exercise_local_sessions(client, bridge.writes, registered)
+        await _exercise_local_sessions(client, bridge, registered)
     assert all(stat.S_IMODE(entry.workspace.stat().st_mode) == 0o700 for entry in registered)
 
 
@@ -897,7 +908,10 @@ async def _claim_two_sessions(
 
 
 async def _exchange_one_message(
-    client: httpx.AsyncClient, first: dict[str, object], second: dict[str, object]
+    client: httpx.AsyncClient,
+    bridge: HostExternalMcpBridge,
+    first: dict[str, object],
+    second: dict[str, object],
 ) -> dict[str, object]:
     """The second session writes to the first, which reads and acknowledges it itself."""
     me, other = str(first["agent_uuid"]), str(second["agent_uuid"])
@@ -906,6 +920,7 @@ async def _exchange_one_message(
         "send_message",
         {"caller": other, "to": first["agent_alias"], "content": "Hello, Reviewer"},
     )
+    await send_outbox(bridge, UUID(other))
     pulled = await _local_ok(client, "get_inbox", {"caller": me})
     (message,) = _ROWS.validate_python(pulled["messages"])
     assert "Hello, Reviewer" in str(message["content"])
@@ -931,14 +946,15 @@ async def _exchange_one_message(
 
 
 async def _exercise_local_sessions(
-    client: httpx.AsyncClient, writes: HostLocalWrites, registered: list[AgentConfig]
+    client: httpx.AsyncClient, bridge: HostExternalMcpBridge, registered: list[AgentConfig]
 ) -> None:
     """Two sessions join with one machine token, talk to each other, and one is revoked."""
     listing = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
     # The gateway bearer the client carries by default is not a local session's token.
     assert (await client.post("/mcp/local", json=listing)).status_code == 401
     first, second = await _claim_two_sessions(client, registered)
-    scope = await _exchange_one_message(client, first, second)
+    writes = bridge.writes
+    scope = await _exchange_one_message(client, bridge, first, second)
     show = {"caller": first["agent_uuid"], "content": "Visible reply"}
     _ = await _local_ok(client, "display_to_user", show)
 

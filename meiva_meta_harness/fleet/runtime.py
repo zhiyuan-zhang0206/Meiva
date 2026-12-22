@@ -27,7 +27,6 @@ from meiva_meta_harness.fleet.agents.agent_message_http import (
     AgentMessagePeerExchange,
     agent_message_peer_route,
 )
-from meiva_meta_harness.fleet.agents.host_deliver import HostDeliverClient, host_deliver_peer_route
 from meiva_meta_harness.fleet.config import PeerConfig
 from meiva_meta_harness.fleet.endpoint import peer_endpoint, resolve_peer_endpoint
 from meiva_meta_harness.fleet.host_status import (
@@ -62,7 +61,6 @@ class PeerWorker:
     directory: PeerDirectory
     status: HostStatusPeer | None = None
     agent_calls: AgentPeerCalls | None = None
-    host_deliver: HostDeliverClient | None = None
     http_client: httpx.AsyncClient | None = None
     endpoints: Mapping[str, httpx.URL] | None = None
 
@@ -92,13 +90,6 @@ async def start_peer_worker(
     )
     directory = PeerDirectory(exchange, writes.node.local_node, writes.node.known_hosts)
     delivery = AgentMessageDelivery(writes, wake_outbox, directory)
-    host_deliver = HostDeliverClient(
-        client=client,
-        endpoints=endpoints,
-        resolve_endpoint=partial(resolve_peer_endpoint, peer),
-        local_node=writes.node.local_node,
-        bearer_token=bearer_token,
-    )
     status = None
     if clock is not None:
         rank = probe_rank(
@@ -122,7 +113,6 @@ async def start_peer_worker(
         bearer_token,
         directory,
         status,
-        host_deliver=host_deliver,
         http_client=client,
         endpoints=endpoints,
     )
@@ -145,9 +135,6 @@ async def serve_peer_worker(
     )
     routes = (
         PeerRoute(AGENT_MESSAGE_PEER_PATH, handler, MAX_AGENT_MESSAGE_PACKET_BYTES),
-        host_deliver_peer_route(
-            peer.delivery.writes, local_node=peer.delivery.writes.node.local_node
-        ),
         *(() if user is None else user.routes()),
         *(() if peer.status is None else peer.status.routes()),
         *extra_routes,

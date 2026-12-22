@@ -50,7 +50,7 @@ from ..capabilities.bindings import mcp_tools
 from ..capabilities.callers import CapabilityRouting
 from ..capabilities.lifecycle_capability import LifecycleAccess
 from ..capabilities.memory import SemanticMemory
-from ..capabilities.peer import HostDeliverFn, PeerAccess, PeerCalls, PeerStatusReader, peer_row
+from ..capabilities.peer import PeerAccess, PeerCalls, PeerStatusReader, peer_row
 from ..capabilities.self_capability import SelfAccess
 from ..capabilities.service import HostCapabilityService, MemoryAccess, UnknownAgentError
 from ..capabilities.user.capability import UserAccess
@@ -93,7 +93,6 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     birth_service: ManagedBirthService | None = None
     projection: ProjectionReader | None = None
     loop: asyncio.AbstractEventLoop | None = None
-    host_deliver: HostDeliverFn | None = None
     agent_calls: PeerCalls | None = None
     message_outbox: PeerDelivery | None = None
     peer_status: PeerStatusReader | None = None
@@ -123,7 +122,6 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             births=self.birth_service,
             delivery=self.message_outbox,
             calls=self.agent_calls,
-            host_deliver=self.host_deliver,
             read_running=self._read_cluster_turn_id,
             read_attached=self.attached_run_status.read_if_attached,
             read_active=self.read_active,
@@ -271,7 +269,6 @@ def build_external_mcp_router(
     loop: asyncio.AbstractEventLoop | None = None,
     issuer_url: str | None = None,
     allow_fake_ip_webhooks: bool = False,
-    host_deliver: HostDeliverFn | None = None,
     agent_calls: PeerCalls | None = None,
     message_outbox: PeerDelivery | None = None,
     peer_status: PeerStatusReader | None = None,
@@ -314,7 +311,6 @@ def build_external_mcp_router(
         birth_service=birth_service,
         projection=projection,
         loop=loop,
-        host_deliver=host_deliver,
         agent_calls=agent_calls,
         message_outbox=message_outbox,
         peer_status=peer_status,

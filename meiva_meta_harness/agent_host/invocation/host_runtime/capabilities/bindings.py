@@ -32,7 +32,6 @@ from base.api_contracts.host.peer_capability import (
     InterruptAgentQuery,
     InterruptAgentResult,
     SendMessageQuery,
-    SendMessageResult,
     SpawnAgentQuery,
     SpawnAgentResult,
 )
@@ -268,6 +267,8 @@ SEND_MESSAGE = OperationBinding(
     family="peer",
     description=(
         "Send an agent-to-agent message to any agent by numeric alias or UUID string. "
+        "The answer is `accepted`: the message is stored in the sender's outbox, which delivers it "
+        "to the target's inbox, at once or when the target's host is reachable again. "
         "Every send is appended to the target's pending queue in arrival order. Optional delivery "
         "is steer (default) to also ask a running turn to flush all pending messages together at "
         "its next tool-call boundary, or queue to only enqueue for the next steer or turn end. An "
@@ -283,7 +284,7 @@ SEND_MESSAGE = OperationBinding(
         call=send_message_sdk,
         grant_before_service=True,
     ),
-    mcp=mcp_binding(SendMessageQuery, SendMessageResult, send_message_mcp, caller="required"),
+    mcp=mcp_binding(SendMessageQuery, SendAccepted, send_message_mcp, caller="required"),
 )
 
 SPAWN_AGENT = OperationBinding(

@@ -25,7 +25,6 @@ from base.api_contracts.host.peer_capability import (
     InterruptAgentResult,
     ListMachinesQuery,
     SendMessageQuery,
-    SendMessageResult,
     SpawnAgentQuery,
     SpawnAgentResult,
 )
@@ -62,6 +61,7 @@ from base.api_contracts.memory_search import (
     MemorySearchQuery,
     MemorySearchResult,
 )
+from meiva.support.host_sdk import SendAccepted
 from meiva_meta_harness.browser_http.external_mcp.protocol import McpTool, McpToolContext
 
 
@@ -199,12 +199,12 @@ async def _get_last_message(
 
 async def _send_message(
     backend: CapabilityFake, query: SendMessageQuery, context: McpToolContext
-) -> SendMessageResult:
+) -> SendAccepted:
     caller = await context.require_caller(query.caller)
     fields = query.model_dump(mode="json", exclude_defaults=True)
     fields["caller"] = caller
     backend.record_peer_call("send_message", fields)
-    return SendMessageResult(uuid="u-405", alias=405, label="Lead", delivered=True, inbox_id=1)
+    return SendAccepted()
 
 
 async def _spawn_agent(
@@ -359,7 +359,7 @@ def capability_tools(backend: CapabilityFake) -> tuple[McpTool, ...]:
             "send_message",
             "Fixture agent-to-agent message send",
             SendMessageQuery,
-            SendMessageResult,
+            SendAccepted,
             lambda query, context: _send_message(backend, query, context),
         ),
         McpTool.bind(

@@ -79,7 +79,6 @@ from meiva_meta_harness.agent_host.invocation.host_schedules import (
     HostScheduleEngine,
     ScriptLaunch,
 )
-from meiva_meta_harness.agent_host.invocation.inbound_result import HostDeliverReply
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest, OperationKey
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_visibility
@@ -405,38 +404,6 @@ class RecordedDelivery:
         return None
 
 
-@dataclass
-class RecordedHostDeliver:
-    calls: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
-    inbox_id: int = 77
-
-    async def __call__(
-        self,
-        *,
-        target_node: str,
-        target_agent: UUID,
-        sender_principal: str,
-        operation_key: str,
-        content: str,
-        kind: str = "chat",
-        payload_json: str | None = None,
-        delivery: InboxDelivery | None = None,
-    ) -> HostDeliverReply:
-        self.calls.append(
-            {
-                "target_node": target_node,
-                "target_agent": target_agent,
-                "sender_principal": sender_principal,
-                "operation_key": operation_key,
-                "content": content,
-                "kind": kind,
-                "payload_json": payload_json,
-                "delivery": delivery,
-            }
-        )
-        return HostDeliverReply(delivered=True, host=target_node, inbox_id=self.inbox_id)
-
-
 def _default_uuid() -> UUID:
     return UUID("0190a000-0000-7000-8000-000000000900")
 
@@ -481,7 +448,6 @@ class RecordedPeer:
     calls: RecordedCalls | None = None
     births: RecordedBirths | None = None
     delivery: RecordedDelivery | None = None
-    host_deliver: RecordedHostDeliver | None = None
     peer_status: RecordedPeerStatus | None = None
     directory: RecordedDirectory | None = None
     available_harnesses: tuple[str, ...] = ("meiva",)
@@ -565,7 +531,6 @@ def capability_host(
         births=peer.births,
         delivery=peer.delivery,
         calls=peer.calls,
-        host_deliver=peer.host_deliver,
         read_running=peer.turns.running_turn_id,
         read_attached=peer.read_attached,
         peer_status=peer.peer_status,

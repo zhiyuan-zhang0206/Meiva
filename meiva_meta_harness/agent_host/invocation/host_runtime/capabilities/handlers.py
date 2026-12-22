@@ -34,7 +34,6 @@ from base.api_contracts.host.peer_capability import (
     InterruptAgentQuery,
     InterruptAgentResult,
     SendMessageQuery,
-    SendMessageResult,
     SpawnAgentQuery,
     SpawnAgentResult,
 )
@@ -209,14 +208,15 @@ async def send_message_sdk(
 
 async def send_message_mcp(
     service: HostCapabilityService, query: SendMessageQuery, caller: ExternalCaller
-) -> SendMessageResult:
-    return await service.send_message(
+) -> SendAccepted:
+    await service.send_message(
         query.to,
         query.content,
         caller,
         operation_key=query.operation_key,
         delivery=query.delivery,
     )
+    return SendAccepted()
 
 
 async def spawn_agent_sdk(

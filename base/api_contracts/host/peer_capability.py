@@ -112,14 +112,6 @@ class AgentMessageRow(AgentDirectoryRow):
     text: str | None
 
 
-class SendMessageResult(_Strict):
-    uuid: str
-    alias: AgentAlias | None
-    label: str | None
-    delivered: Literal[True]
-    inbox_id: int | None
-
-
 class SpawnAgentResult(_Strict):
     alias: AgentAlias
     uuid: str | None
