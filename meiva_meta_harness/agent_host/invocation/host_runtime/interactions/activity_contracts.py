@@ -56,7 +56,6 @@ class TurnHour(_Wire):
     started: Count
     completed: Count
     failed: Count
-    reconciliation_required: Count
 
 
 class ActivitySnapshot(_Wire):

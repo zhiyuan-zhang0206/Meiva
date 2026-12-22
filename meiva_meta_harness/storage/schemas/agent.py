@@ -10,7 +10,7 @@ from meiva_meta_harness.storage.schemas.timeline_v4 import (
     TIMELINE_V4_TABLES_DDL,
 )
 
-AGENT_DB_VERSION: Final[int] = 6
+AGENT_DB_VERSION: Final[int] = 7
 
 # The turn record's open part, and the index that dates an Agent by its turns.
 _OPEN_TURN_DDL: Final[tuple[str, ...]] = (
@@ -42,6 +42,11 @@ def _one_turn_record(conn: Connection) -> None:
         _ = conn.execute(statement)
     _ = conn.execute("DROP TABLE host_directory_activity")
     _ = conn.execute(f"ALTER TABLE host_bridge_status ADD COLUMN {_BACKGROUND_COLUMN}")
+
+
+def _gaps_only_in_the_timeline(conn: Connection) -> None:
+    """Version 6 to 7: an unreadable record is reported by its timeline item alone."""
+    _ = conn.execute("DROP TABLE host_projection_gaps")
 
 
 _DDL: Final[str] = f"""
@@ -125,15 +130,6 @@ CREATE TABLE host_projected_turn_inputs (
     turn_key TEXT NOT NULL REFERENCES host_projected_turns (turn_key),
     ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
     UNIQUE (turn_key, ordinal)
-) STRICT;
-
-CREATE TABLE host_projection_gaps (
-    gap_key TEXT PRIMARY KEY CHECK (length(gap_key) = 64),
-    harness TEXT NOT NULL,
-    session_id TEXT,
-    source_ref TEXT NOT NULL CHECK (length(source_ref) > 0),
-    detail TEXT NOT NULL CHECK (length(detail) > 0),
-    observed_at TEXT NOT NULL
 ) STRICT;
 
 CREATE TABLE host_harness_process (
@@ -248,5 +244,5 @@ CREATE TABLE host_record_free_client (
 AGENT_DB: Final[SqliteSchema] = SqliteSchema(
     version=AGENT_DB_VERSION,
     ddl=_DDL,
-    migrations=((5, 6, _one_turn_record),),
+    migrations=((5, 6, _one_turn_record), (6, 7, _gaps_only_in_the_timeline)),
 )

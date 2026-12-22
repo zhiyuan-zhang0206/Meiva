@@ -13,6 +13,14 @@ CREATE TABLE host_directory_activity (
     revision INTEGER NOT NULL CHECK (revision > 0),
     last_active_at TEXT NOT NULL
 ) STRICT;
+CREATE TABLE host_projection_gaps (
+    gap_key TEXT PRIMARY KEY CHECK (length(gap_key) = 64),
+    harness TEXT NOT NULL,
+    session_id TEXT,
+    source_ref TEXT NOT NULL CHECK (length(source_ref) > 0),
+    detail TEXT NOT NULL CHECK (length(detail) > 0),
+    observed_at TEXT NOT NULL
+) STRICT;
 INSERT INTO host_directory_activity VALUES (1, 1, '2026-12-01T00:00:00+00:00');
 PRAGMA user_version = 5;
 """

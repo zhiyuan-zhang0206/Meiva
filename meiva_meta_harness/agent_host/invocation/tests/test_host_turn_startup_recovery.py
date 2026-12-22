@@ -323,11 +323,9 @@ def _seed_canonical(
 
 def _gap_details(writes: HostLocalWrites) -> list[str]:
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        rows: list[tuple[str]] = conn.execute("SELECT detail FROM host_projection_gaps").fetchall()
-        notes: list[tuple[int]] = conn.execute(
-            "SELECT COUNT(*) FROM timeline_items WHERE source = 'projection_gap'"
+        rows: list[tuple[str]] = conn.execute(
+            "SELECT payload FROM timeline_items WHERE source = 'projection_gap'"
         ).fetchall()
-    assert notes == [(len(rows),)]
     return [detail for (detail,) in rows]
 
 

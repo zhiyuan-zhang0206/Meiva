@@ -172,10 +172,6 @@ def _replace_interrupted(
             stored.turn_key,
         ),
     )
-    _ = conn.execute(
-        "DELETE FROM host_projection_gaps WHERE source_ref = ?",
-        (f"record:{stored.turn_key}",),
-    )
     return replace(stored, reply_item_id=reply_item_id)
 
 
@@ -482,17 +478,6 @@ def record_projection_gap(conn: Connection, gap: ProjectionGap) -> None:
     observed = normalize_projected_timestamp(gap.observed_at, "observed_at")
     if observed is None:
         raise ValueError("A projection gap needs its observation timestamp")
-    _ = conn.execute(
-        """
-        INSERT INTO host_projection_gaps
-            (gap_key, harness, session_id, source_ref, detail, observed_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-        ON CONFLICT (gap_key) DO UPDATE SET
-            detail = excluded.detail,
-            observed_at = excluded.observed_at
-        """,
-        (gap_key, gap.harness, gap.session_id, gap.source_ref, gap.detail, observed),
-    )
     _ = _STORE.upsert_item(
         conn,
         projection_gap_item_write(
@@ -702,22 +687,6 @@ def primary_projected_input(conn: Connection, turn_key: str) -> tuple[int, str] 
             raise ValueError("Malformed primary projected input")
 
 
-def read_projection_gaps(
-    conn: Connection,
-    *,
-    harness: ProjectedHarness | None = None,
-    session_id: str | None = None,
-) -> tuple[ProjectionGap, ...]:
-    rows = conn.execute(
-        "SELECT harness, session_id, source_ref, detail, observed_at "
-        "FROM host_projection_gaps "
-        "WHERE (? IS NULL OR harness = ?) AND (? IS NULL OR session_id = ?) "
-        "ORDER BY observed_at ASC, gap_key ASC",
-        (harness, harness, session_id, session_id),
-    )
-    return tuple(_projection_gap(row) for row in object_sequence(rows.fetchall()))
-
-
 def projected_reply_created_at(conn: Connection, turn: ProjectedTurn) -> str | None:
     if turn.reply_item_id is None:
         return None
@@ -744,22 +713,3 @@ def read_inbox_operation_ids(conn: Connection) -> dict[str, int]:
 
 def record_input_keys(conn: Connection) -> tuple[str, ...]:
     return (*read_inbox_operation_ids(conn), *read_delivery_batches(conn))
-
-
-def _projection_gap(row: object) -> ProjectionGap:
-    match row:
-        case (
-            str() as harness,
-            (str() | None) as session_id,
-            str() as source_ref,
-            str() as detail,
-            str() as observed_at,
-        ):
-            match harness:
-                case "claude_code" | "codex" | "antigravity" | "meiva":
-                    target: ProjectedHarness = harness
-                case _:
-                    raise ValueError("Malformed projection gap harness")
-            return ProjectionGap(target, session_id, source_ref, detail, observed_at)
-        case _:
-            raise ValueError("Malformed projection gap row")

@@ -252,7 +252,6 @@ class LocalHostActivity:
                     started=acc.started,
                     completed=acc.completed,
                     failed=acc.failed,
-                    reconciliation_required=acc.reconciliation_required,
                 )
                 for hour, acc in sorted(turns.items())
             ),
@@ -302,7 +301,6 @@ def _turn_totals(sources: tuple[ActivitySnapshot, ...]) -> HostTurnActivity | No
         started=sum(row.started for row in turns),
         completed=sum(row.completed for row in turns),
         failed=sum(row.failed for row in turns),
-        reconciliation_required=sum(row.reconciliation_required for row in turns),
     )
 
 

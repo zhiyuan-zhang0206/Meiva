@@ -71,7 +71,6 @@ from meiva_meta_harness.agent_host.invocation.provider.usage_record import (
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import RecordProfile
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn,
-    read_projection_gaps,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import upsert_usage_rows
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
@@ -877,9 +876,13 @@ async def test_unreadable_turn_evidence_records_a_gap_and_a_later_read_commits(
 
     def stored() -> tuple[bool, list[str]]:
         with writes.local_turn_transaction(_AGENT, write=False) as (conn, _):
+            refs: list[tuple[str]] = conn.execute(
+                "SELECT json_extract(meta_json, '$.source_ref') FROM timeline_items "
+                "WHERE source = 'projection_gap'"
+            ).fetchall()
             return (
                 read_projected_turn(conn, observed.turn_key) is not None,
-                [gap.source_ref for gap in read_projection_gaps(conn)],
+                [source_ref for (source_ref,) in refs],
             )
 
     failed = await record(RecordAnalysisBatch(unreadable))

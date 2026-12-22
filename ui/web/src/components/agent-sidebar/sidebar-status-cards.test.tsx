@@ -63,7 +63,7 @@ describe("current Host Usage popover", () => {
         scope: "live_host_usage", unavailable_hosts: [], node: "mini", window_hours: hours,
         as_of: "2026-12-13T08:25:14Z", recording_since: "2026-12-13T07:10:12Z",
         activity: { agents: hours === 24 ? 2 : 5, started: 6, completed: hours === 24 ? 4 : 2,
-          failed: 1, reconciliation_required: 1 },
+          failed: 1 },
         running: 1, tokens: null, cost_usd: null, subscription_cost_usd: null,
       });
     });
@@ -293,7 +293,7 @@ describe("current Host Usage popover", () => {
         window_hours: hours,
         as_of: "2026-12-15T18:25:14Z",
         recording_since: "2026-12-15T00:00:00Z",
-        activity: { agents: 3, started: 10, completed: 8, failed: 1, reconciliation_required: 0 },
+        activity: { agents: 3, started: 10, completed: 8, failed: 1 },
         running: 2,
         tokens: { input: 12_000, output: 3_000, cache_read: 6_000, cache_hit_pct: 50 },
         cost_usd: 1.25,
@@ -329,7 +329,7 @@ describe("current Host Usage popover", () => {
         window_hours: hours,
         as_of: "2026-12-15T18:25:14Z",
         recording_since: "2026-12-15T00:00:00Z",
-        activity: { agents: 2, started: 4, completed: 4, failed: 0, reconciliation_required: 0 },
+        activity: { agents: 2, started: 4, completed: 4, failed: 0 },
         running: 1,
         tokens: null,
         cost_usd: null,

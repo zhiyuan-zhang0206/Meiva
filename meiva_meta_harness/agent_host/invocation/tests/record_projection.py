@@ -70,3 +70,12 @@ def store_scan(
     for gap in scan.gaps:
         record_projection_gap(conn, gap)
     return Stored(tuple(written), scan.gaps)
+
+
+def stored_gap_refs(conn: Connection) -> list[str]:
+    """The record references of the gaps shown in the timeline."""
+    rows: list[tuple[str]] = conn.execute(
+        "SELECT json_extract(meta_json, '$.source_ref') FROM timeline_items "
+        "WHERE source = 'projection_gap'"
+    ).fetchall()
+    return [source_ref for (source_ref,) in rows]

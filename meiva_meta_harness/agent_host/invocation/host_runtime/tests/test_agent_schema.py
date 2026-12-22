@@ -50,7 +50,6 @@ _TABLES = frozenset(
         "host_open_turn",
         "host_projected_turn_inputs",
         "host_projected_turns",
-        "host_projection_gaps",
         "host_question_operations",
         "host_questions",
         "host_record_free_client",
@@ -132,11 +131,11 @@ def test_activation_and_local_opens_reject_an_unstamped_database(tmp_path: Path)
     database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
     with closing(sqlite3.connect(database)) as conn:
         _ = conn.execute("PRAGMA user_version = 0")
-    with pytest.raises(SchemaVersionError, match="version 0, expected 6"):
+    with pytest.raises(SchemaVersionError, match="version 0, expected 7"):
         writes.activate(AGENT)
     for write in (False, True):
         with (
-            pytest.raises(SchemaVersionError, match="version 0, expected 6"),
+            pytest.raises(SchemaVersionError, match="version 0, expected 7"),
             writes.local_turn_transaction(AGENT, write=write),
         ):
             pytest.fail("An unstamped database reached the caller")
@@ -152,6 +151,6 @@ def test_a_version_5_database_migrates_to_the_fresh_schema(tmp_path: Path) -> No
 
     assert AGENT_DB.migrate_existing(database, darwin=False, timeout_s=0)
     with AGENT_DB.read(database, timeout_s=0) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone() == (6,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (7,)
         assert _objects(conn) == fresh
         assert conn.execute("PRAGMA table_info(host_bridge_status)").fetchall() == columns

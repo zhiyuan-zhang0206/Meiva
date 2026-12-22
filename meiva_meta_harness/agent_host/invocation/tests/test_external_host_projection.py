@@ -48,9 +48,11 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     read_projected_turn,
     read_projected_turn_for_inbox,
     read_projected_turn_inputs,
-    read_projection_gaps,
 )
-from meiva_meta_harness.agent_host.invocation.tests.record_projection import store_scan
+from meiva_meta_harness.agent_host.invocation.tests.record_projection import (
+    store_scan,
+    stored_gap_refs,
+)
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
@@ -262,7 +264,7 @@ def test_a_combined_delivery_batch_is_one_turn(tmp_path: Path) -> None:
     reader = ExternalRecordReader(conn, {"claude_code": source})
     assert read_projected_reply(conn, first, reader) == "batched answer"
     assert read_projected_reply(conn, second, reader) == "batched answer"
-    assert read_projection_gaps(conn, harness="claude_code", session_id=_CLAUDE_SESSION) == ()
+    assert follow.gaps == ()
 
 
 def test_claude_merged_inputs_share_the_answering_turn(tmp_path: Path) -> None:
@@ -585,8 +587,7 @@ def test_codex_unreadable_compressed_record_is_recorded_as_a_gap(tmp_path: Path)
     follow = store_scan(conn, source, _CODEX_SESSION, now=_NOW)
     assert follow.written == ()
     assert len(follow.gaps) == 1
-    gaps = read_projection_gaps(conn, harness="codex", session_id=_CODEX_SESSION)
-    assert len(gaps) == 1 and gaps[0].source_ref == "codex:record:" + _CODEX_SESSION
+    assert stored_gap_refs(conn) == ["codex:record:" + _CODEX_SESSION]
 
 
 def _agy_input_row(key: str, prompt: str, *, step: int = 0) -> dict[str, object]:
@@ -713,7 +714,7 @@ def test_claude_late_close_replaces_the_interrupted_projection(tmp_path: Path) -
         _ = stream.write(json.dumps(closing) + "\n")
     follow = store_scan(conn, source, _CLAUDE_SESSION, now=_NOW, writer_alive=False)
     assert follow.written == (stored.turn_key,)
-    assert read_projection_gaps(conn, harness="claude_code", session_id=_CLAUDE_SESSION) == ()
+    assert follow.gaps == ()
     closed = read_projected_turn(conn, stored.turn_key)
     assert closed is not None and closed.status is ProjectedTurnStatus.COMPLETED
     assert closed.result.provider_turn_id == opening
@@ -749,7 +750,7 @@ def test_codex_late_close_replaces_the_interrupted_projection(tmp_path: Path) ->
     _write_codex(path, full)
     follow = store_scan(conn, source, _CODEX_SESSION, now=_NOW, writer_alive=False)
     assert follow.written == (stored.turn_key,)
-    assert read_projection_gaps(conn, harness="codex", session_id=_CODEX_SESSION) == ()
+    assert follow.gaps == ()
     closed = read_projected_turn(conn, stored.turn_key)
     assert closed is not None and closed.status is ProjectedTurnStatus.COMPLETED
     assert closed.result.provider_turn_id == _CODEX_TURN
@@ -792,7 +793,7 @@ def test_agy_late_close_replaces_the_interrupted_projection_with_a_stable_identi
         _ = stream.write(json.dumps(final) + "\n")
     follow = store_scan(conn, source, _AGY_SESSION, now=_NOW, writer_alive=False)
     assert follow.written == (stored.turn_key,)
-    assert read_projection_gaps(conn, harness="antigravity", session_id=_AGY_SESSION) == ()
+    assert follow.gaps == ()
     closed = read_projected_turn(conn, stored.turn_key)
     assert closed is not None and closed.status is ProjectedTurnStatus.COMPLETED
     assert closed.result.provider_turn_id == "agy:0"

@@ -354,7 +354,6 @@ export interface components {
             started: number;
             completed: number;
             failed: number;
-            reconciliation_required: number;
         };
         HostUsageWindow: 0 | 1 | 6 | 24 | 72 | 168 | 720;
         ImageDimensions: {

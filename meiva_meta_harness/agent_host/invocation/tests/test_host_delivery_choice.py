@@ -42,7 +42,6 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     latest_projected_turn,
     read_projected_turn_for_inbox,
     read_projected_turn_inputs,
-    read_projection_gaps,
 )
 from meiva_meta_harness.domain.inbox.host_write import (
     HostWake,
@@ -441,7 +440,9 @@ async def test_unreadable_record_fails_the_turn_and_records_a_gap(tmp_path: Path
         for _ in range(250):
             with host.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
                 assert read_projected_turn_for_inbox(conn, inbox_id) is None
-                if read_projection_gaps(conn, harness="claude_code"):
+                if conn.execute(
+                    "SELECT 1 FROM timeline_items WHERE source = 'projection_gap'"
+                ).fetchall():
                     return
             await asyncio.sleep(0.02)
         pytest.fail("The unreadable record did not create a projection gap")

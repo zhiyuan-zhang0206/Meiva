@@ -200,7 +200,6 @@ class HostTurnActivity(BaseModel):
     started: int
     completed: int
     failed: int
-    reconciliation_required: int
 
 
 class HostAttentionSummary(BaseModel):

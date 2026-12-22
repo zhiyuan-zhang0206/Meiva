@@ -38,9 +38,11 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     attach_projected_reply_publication,
     has_projected_reply,
     read_projected_turn_for_inbox,
-    read_projection_gaps,
 )
-from meiva_meta_harness.agent_host.invocation.tests.record_projection import store_scan
+from meiva_meta_harness.agent_host.invocation.tests.record_projection import (
+    store_scan,
+    stored_gap_refs,
+)
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
@@ -270,7 +272,7 @@ def test_claude_gap_with_a_valid_turn_keeps_the_valid_turn(tmp_path: Path) -> No
     assert len(follow.written) == 1 and len(follow.gaps) == 1
     assert read_projected_turn_for_inbox(conn, good) is not None
     assert read_projected_turn_for_inbox(conn, bad) is None
-    assert len(read_projection_gaps(conn, harness="claude_code", session_id=_CLAUDE_SESSION)) == 1
+    assert stored_gap_refs(conn) == [gap.source_ref for gap in follow.gaps]
 
 
 def test_corrupted_record_reads_return_none(tmp_path: Path) -> None:
@@ -761,7 +763,7 @@ def test_agy_malformed_stop_reason_gaps_only_its_turn(tmp_path: Path) -> None:
     (gap,) = follow.gaps
     assert gap.source_ref == f"agy:turn:agy:{offsets[2]}"
     assert "invalid stop reason" in gap.detail
-    assert len(read_projection_gaps(conn, harness="antigravity", session_id=_AGY_SESSION)) == 1
+    assert stored_gap_refs(conn) == [gap.source_ref for gap in follow.gaps]
 
 
 def test_agy_live_stop_witness_overrides_invalid_record_stop_reason(tmp_path: Path) -> None:

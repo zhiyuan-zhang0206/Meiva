@@ -1,4 +1,4 @@
-"""Windowed counts over the canonical turn projection and unresolved record gaps."""
+"""Windowed counts over the canonical turn projection."""
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -16,7 +16,6 @@ class TurnActivity:
     started: int = 0
     completed: int = 0
     failed: int = 0
-    reconciliation_required: int = 0
 
 
 def _bucket(
@@ -74,20 +73,3 @@ def accumulate_turn_activity(
         and (bucket := _bucket(buckets, agent, open_turn.started_at, since, until)) is not None
     ):
         bucket.started += 1
-    rows = object_sequence(
-        conn.execute(
-            """
-        SELECT MIN(observed_at) FROM host_projection_gaps
-        GROUP BY harness, session_id, source_ref
-        HAVING MIN(observed_at) >= ? AND MIN(observed_at) < ?
-        """,
-            (lower, upper),
-        ).fetchall()
-    )
-    for row in rows:
-        match row:
-            case (str() as observed,):
-                if (bucket := _bucket(buckets, agent, observed, since, until)) is not None:
-                    bucket.reconciliation_required += 1
-            case _:
-                raise ValueError("Invalid projection gap activity row")

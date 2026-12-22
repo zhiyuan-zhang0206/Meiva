@@ -32,7 +32,7 @@ describe("Node Status adapter", () => {
       services: [{ service: "entry_gateway", state: "responding", observed_at: observedAt }] }] };
   const usage = { scope: "live_host_usage", unavailable_hosts: [], node: "node-a", as_of: observedAt,
     recording_since: observedAt, window_hours: 0,
-    activity: { agents: 2, started: 3, completed: 1, failed: 0, reconciliation_required: 1 },
+    activity: { agents: 2, started: 3, completed: 1, failed: 0 },
     running: 1, tokens: null, cost_usd: null, subscription_cost_usd: null };
   const balance = { provider: "codex", account: "one", node: "node-a",
     observed_at: observedAt, expires_at: "2030-01-01T00:00:00Z",
