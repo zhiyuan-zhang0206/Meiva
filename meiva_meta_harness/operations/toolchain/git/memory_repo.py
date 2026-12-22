@@ -54,6 +54,14 @@ def branch_name(*, machine: MachineIdentityReader) -> str:
     return "main"
 
 
+# meiva:note
+# The branch a remote-backed checkout stays on: `main` plus this machine's notes not merged yet.
+# The `memory-sync` schedule moves a checkout on `main` to it and publishes it.
+# meiva:link meiva_meta_harness/operations/toolchain/git/docs/memory-repo.md
+def sync_branch(machine_name: str) -> str:
+    return f"sync/{machine_name}"
+
+
 def pull_main(*, root: Path, keep_local: bool, branch: str) -> str:
     # meiva:note
     # pull_main fast-forwards the supplied root from origin/<branch> and returns its HEAD. keep_local only reads HEAD, including when no remote or requested branch exists. Divergence fails without discarding local commits.
@@ -127,10 +135,10 @@ class RepoStatus:
     last_fetch: str
 
 
-def reconcile_initialized(*, root: Path, branch: str, keep_local: bool) -> None:
+def reconcile_initialized(*, root: Path, branch: str, synced: str, keep_local: bool) -> None:
     # meiva:link meiva_meta_harness/operations/toolchain/git/docs/memory-repo.md
     current = run_git("rev-parse", "--abbrev-ref", "HEAD", cwd=root)
-    if current != branch:
+    if current not in (branch, synced):
         raise MemoryBranchMismatch(
             f"{root} is already a git repo but on branch {current!r}, expected {branch!r}. "
             f"Manually switch: `git -C {root} checkout {branch}` "

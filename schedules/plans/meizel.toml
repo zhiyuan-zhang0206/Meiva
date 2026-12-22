@@ -1,4 +1,4 @@
-exports = ["harness", "schedule_identity.py"]
+exports = ["harness", "memory", "schedule_identity.py"]
 
 [purity]
 "__init__.py" = "strict"

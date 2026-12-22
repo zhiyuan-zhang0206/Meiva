@@ -104,18 +104,21 @@ def _initialize_authoring(
         is_initialized,
         memory_remote,
         reconcile_initialized,
+        sync_branch,
     )
 
     branch = branch_name(machine=machine)
     keep_local = facts.memory_keep_local
     if is_initialized(root=target):
-        reconcile_initialized(root=target, branch=branch, keep_local=keep_local)
+        synced = sync_branch(machine.name())
+        reconcile_initialized(root=target, branch=branch, synced=synced, keep_local=keep_local)
         return
     if keep_local:
         init_local_repo(branch, target)
         return
     target.parent.mkdir(parents=True, exist_ok=True)
-    init(root=target, branch=branch, remote=memory_remote(facts.memory_remote))
+    remote = memory_remote(facts.memory_remote)
+    init(root=target, branch=sync_branch(machine.name()), remote=remote)
 
 
 def _ensure_memory_repo(
@@ -124,13 +127,12 @@ def _ensure_memory_repo(
     # meiva:note
     # Keep the outer probe's logging and error boundary separate from init's probe.
     # meiva:link meiva_builtins/features/memory/docs/memory-pool-scaffold.md
-    from meiva_meta_harness.operations.toolchain.git.memory_repo import branch_name, is_initialized
+    from meiva_meta_harness.operations.toolchain.git.memory_repo import is_initialized
 
     if is_initialized(root=target):
         _initialize_authoring(machine=machine, facts=facts, target=target)
         return
-    branch = branch_name(machine=machine)
-    print(f"    first-time setup: bring up memory pool -> {target} on branch {branch!r}")
+    print(f"    first-time setup: bring up memory pool -> {target}")
     try:
         _initialize_authoring(machine=machine, facts=facts, target=target)
     except subprocess.CalledProcessError as error:

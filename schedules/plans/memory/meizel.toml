@@ -1,0 +1,4 @@
+exports = ["pr_checks.py"]
+
+[purity]
+"pr_checks.py" = "strict"

@@ -1,6 +1,6 @@
 """Child process for the `pool_ops` home tests: a from-scratch interpreter importing `pool_ops`.
 
-Usage: `child_pool_ops.py <pool_dir|machine_name|import_side_effects>`; prints the result.
+Usage: `child_pool_ops.py <pool_dir|follows_variable|import_side_effects>`; prints the result.
 """
 
 import sys
@@ -21,12 +21,6 @@ def resolve_meiva_home() -> Path:
 fn = sys.argv[1]
 if fn == "pool_dir":
     print(str(pool_ops.pool_dir(resolve_meiva_home())))
-elif fn == "machine_name":
-    import os
-
-    from base.paths.home import user_home
-
-    print(pool_ops.machine_name(environ=os.environ, user_home=user_home()))
 elif fn == "follows_variable":
     import os
 

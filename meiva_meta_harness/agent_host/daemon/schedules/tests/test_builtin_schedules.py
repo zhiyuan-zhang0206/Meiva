@@ -31,6 +31,7 @@ class TestLoadManifest:
         assert [s.name for s in load_manifest()] == [
             "harness-cli-update",
             "claude-auth-keepalive",
+            "memory-sync",
         ]
 
     def test_an_unknown_field_fails_fast(self, tmp_path: Path) -> None:

@@ -31,7 +31,7 @@ def main() -> int:
     stage(pool)
     regenerate_indexes(pool)
     stage_and_commit(args.message, pool)
-    run(["git", "-C", str(pool), "push"])
+    run(["git", "-C", str(pool), "push", "origin", "HEAD"])
     return 0
 
 

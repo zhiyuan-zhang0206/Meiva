@@ -20,7 +20,8 @@ with open(log, "a", encoding="utf-8") as fh:
 
 state = json.loads(os.environ["FAKE_GH_STATE"])
 if argv[:2] == ["pr", "list"]:
-    print("\\n".join(str(n) for n in state["open"]))
+    for n in state["open"]:
+        print(n, state["prs"].get(str(n), {}).get("head", "mem/dream"))
 elif argv[:2] == ["pr", "view"] and "--json" in argv:
     number, field = argv[2], argv[argv.index("--json") + 1]
     pr = state["prs"][number]
@@ -152,3 +153,11 @@ def test_it_is_dormant_by_default_and_only_reports(tmp_path: Path) -> None:
     assert not any(c.startswith("pr edit") for c in calls), calls
     assert "would merge an earlier PR" in res.stdout
     assert res.returncode == 0
+
+
+def test_a_memory_sync_pr_is_left_to_its_schedule(tmp_path: Path) -> None:
+    _repo(tmp_path)
+    pr = {"checks": _checks("SUCCESS"), "body": "notes", "head": "sync/box"}
+    res, calls = _run(tmp_path, {"open": [16], "prs": {"16": pr}}, "--apply")
+    assert not any(c.startswith("pr merge") for c in calls), calls
+    assert "(no open PRs)" in res.stdout

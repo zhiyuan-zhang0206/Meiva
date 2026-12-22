@@ -1,0 +1,7 @@
+exports = ["memory-sync-schedule.py", "memory_sync.py"]
+
+[uses]
+"memory-sync-schedule.py" = ["memory_sync.py"]
+
+[roots]
+"memory-sync-schedule.py" = { kinds = ["environ", "home", "pid"], why = "The memory sync entry is the composition root of its one round: it reads the home it runs under the environment its git and gh commands start from and the interpreter whose directory leads their PATH" }

@@ -67,6 +67,14 @@ def test_existing_authoring_checkout_does_not_need_a_remote() -> None:
     assert curated.read_text() == "curated"
 
 
+def test_a_checkout_the_sync_schedule_moved_is_accepted() -> None:
+    target = vault_dir(home=meiva_home())
+    init_local_repo("sync/runner", target)
+    scaffold(machine=_RUNNER, facts=_facts())
+    assert run_git("branch", "--show-current", cwd=target) == "sync/runner"
+    assert (target / "memory" / "MEMORY.md").is_file()
+
+
 def test_keep_local_runner_creates_a_local_checkout() -> None:
     scaffold(machine=_RUNNER, facts=_facts(keep_local=True))
     root = vault_dir(home=meiva_home())
@@ -100,7 +108,7 @@ def test_a_fresh_checkout_clones_the_remote_the_facts_name(tmp_path: Path) -> No
 
     root = vault_dir(home=meiva_home())
     assert run_git("rev-parse", "HEAD", cwd=root) == head
-    assert run_git("branch", "--show-current", cwd=root) == "machine-runner"
+    assert run_git("branch", "--show-current", cwd=root) == "sync/runner"
     assert run_git("remote", "get-url", "origin", cwd=root) == str(remote)
 
 

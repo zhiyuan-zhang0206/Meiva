@@ -175,6 +175,14 @@ def _write_snapshot(pr: int, slug: str, snapshot: str) -> bool:
     return r.returncode == 0
 
 
+# meiva:note
+# `sync/<machine>` pull requests belong to the `memory-sync` schedule, which merges them with a
+# merge commit; a squash here would make that machine's next round conflict with its own notes.
+def _arbiter_numbers(listing: str) -> list[int]:
+    rows = [line.split() for line in listing.splitlines() if line.strip()]
+    return [int(number) for number, head in rows if not head.startswith("sync/")]
+
+
 @dataclass(frozen=True)
 class _Arguments:
     apply: bool
@@ -195,9 +203,10 @@ def main() -> int:
     slug = repo_slug(pool)
 
     _, listing, _ = _gh(
-        "pr", "list", "--repo", slug, "--base", "main", "--json", "number", "-q", ".[].number"
-    )
-    numbers = [int(n) for n in listing.split()]
+        "pr", "list", "--repo", slug, "--base", "main", "--json", "number,headRefName",
+        "-q", r'.[] | "\(.number) \(.headRefName)"',
+    )  # fmt: skip
+    numbers = _arbiter_numbers(listing)
     if not numbers:
         print("  (no open PRs)")
         return 0
