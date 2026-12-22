@@ -84,13 +84,21 @@ def _answered_claude(done: subprocess.CompletedProcess[str], *, now: datetime) -
     return LoginEvidence(signed_in=None, detail="claude auth status reported no login state")
 
 
+# meiva:note
+# `codex login status` exits 0 for every kind of login and words each one differently ("Logged in
+# using ChatGPT", "API key configured - ..."), so the exit code alone proves a login. It exits 1
+# both without a login and when it could not check; only then does its text decide which. The text
+# can hold a masked key or an account email, so it never enters the detail.
+# meiva:link meiva_meta_harness/docs/agents/harness/availability.md
 def _answered_codex(done: subprocess.CompletedProcess[str]) -> LoginEvidence:
-    said = f"{done.stdout}\n{done.stderr}".lower()
-    if done.returncode == 0 and "logged in" in said:
+    if done.returncode == 0:
         return LoginEvidence(signed_in=True, detail="codex login status reports a login")
-    if done.returncode != 0 and "not logged in" in said:
+    if "not logged in" in f"{done.stdout}\n{done.stderr}".lower():
         return LoginEvidence(signed_in=False, detail="codex login status reports no login")
-    return LoginEvidence(signed_in=None, detail="codex login status reported no login state")
+    return LoginEvidence(
+        signed_in=None,
+        detail=f"codex login status could not check the login (exit code {done.returncode})",
+    )
 
 
 def _answered_agy(done: subprocess.CompletedProcess[str]) -> LoginEvidence:

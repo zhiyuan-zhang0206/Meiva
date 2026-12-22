@@ -115,6 +115,23 @@ def _write_exec(path: Path, body: str) -> None:
     path.chmod(0o755)
 
 
+@pytest.mark.parametrize(
+    ("said", "code", "login"),
+    [
+        ("Logged in using ChatGPT", 0, "in"),
+        ("API key configured - sk-fixture***masked", 0, "in"),
+        ("Not logged in", 1, "out"),
+        ("Error checking login status: unreadable", 1, "unknown"),
+    ],
+)
+def test_codex_login_follows_the_exit_code(
+    tmp_path: Path, said: str, code: int, login: str
+) -> None:
+    binary = tmp_path / "codex"
+    _write_exec(binary, f"echo '{said}' >&2\nexit {code}")
+    assert harness_onboarding.collect_login(Host("local"), "codex", str(binary)) == login
+
+
 def test_install_command_redirects_an_unwritable_npm_root() -> None:
     command = catalog.install_command(catalog.spec("dsh"), prefix='"$HOME/.local"')
     assert command == 'npm install -g --prefix "$HOME/.local" @deepseek-ai/dsh@latest'

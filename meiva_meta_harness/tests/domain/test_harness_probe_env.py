@@ -155,7 +155,10 @@ import json
 import sys
 
 if sys.argv[1:] == ["login", "status"]:
-    print("Logged in using ChatGPT", file=sys.stderr)
+    if MODE == "api_key":
+        print("API key configured - sk-fixture***masked", file=sys.stderr)
+    else:
+        print("Logged in using ChatGPT", file=sys.stderr)
     sys.exit(0)
 
 assert tuple(sys.argv[1:]) == LAUNCH_ARGS
@@ -191,7 +194,9 @@ for raw in sys.stdin.buffer:
                     {
                         "id": req["id"],
                         "result": {
-                            "account": {
+                            "account": {"type": "apiKey"}
+                            if MODE == "api_key"
+                            else {
                                 "type": "chatgpt",
                                 "email": "u@example.com",
                                 "planType": "pro",
@@ -360,11 +365,45 @@ def test_stored_login_files_never_answer_when_the_cli_cannot(tmp_path: Path, fai
     assert by_harness[Harness.MEIVA].status == "available"
 
 
-def test_codex_probe_reports_available_without_proactive_refresh_when_account_is_live(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("said", "status", "reason"),
+    [
+        ("Not logged in", "unavailable", "not signed in: codex login status reports no login"),
+        (
+            "Error checking login status: fixture-unreadable-store",
+            "unknown",
+            "login state unknown: codex login status could not check the login (exit code 1)",
+        ),
+    ],
+)
+def test_codex_exit_1_says_whether_there_is_no_login_or_no_answer(
+    tmp_path: Path, said: str, status: str, reason: str
 ) -> None:
     binary = _external_cli(tmp_path, "bin", "codex")
-    _install_codex_app_server_fixture(binary, mode="live")
+    _ = binary.write_text(f"#!/bin/sh\necho '{said}' >&2\nexit 1\n", encoding="utf-8")
+
+    rows = probe_local_harnesses(
+        tmp_path,
+        str(binary.parent),
+        _BIN_DIRS,
+        now=_NOW,
+        environ={"HOME": str(tmp_path)},
+        cli_runner=subprocess.run,
+        model_prober=_stub_model_prober,
+    )
+    row = {candidate.harness: candidate for candidate in rows}[Harness.CODEX]
+
+    assert row.status == status
+    assert reason in row.reason
+    assert "fixture-unreadable-store" not in row.reason
+
+
+@pytest.mark.parametrize("mode", ["live", "api_key"])
+def test_codex_probe_reports_available_without_proactive_refresh_when_account_is_live(
+    tmp_path: Path, mode: str
+) -> None:
+    binary = _external_cli(tmp_path, "bin", "codex")
+    _install_codex_app_server_fixture(binary, mode=mode)
 
     rows = probe_local_harnesses(
         tmp_path,
@@ -378,6 +417,7 @@ def test_codex_probe_reports_available_without_proactive_refresh_when_account_is
     row = {candidate.harness: candidate for candidate in rows}[Harness.CODEX]
 
     assert row.status == "available"
+    assert "sk-fixture" not in row.reason
     assert [model.id for model in row.models] == ["gpt-6.1-sol"]
 
 

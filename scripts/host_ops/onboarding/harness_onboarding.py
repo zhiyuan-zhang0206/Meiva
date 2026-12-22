@@ -156,12 +156,9 @@ def collect_login(host: Host, harness: str, binary: str | None) -> str:
         return "out"
     if cli == "codex":
         result = host.run(f"{binary} login status", timeout=60)
-        text = redact(result.stdout + result.stderr).lower()
-        if "not logged in" in text or "logged out" in text:
-            return "out"
-        if result.ok and "logged in" in text:
+        if result.ok:
             return "in"
-        return "unknown"
+        return "out" if "not logged in" in (result.stdout + result.stderr).lower() else "unknown"
     return ""
 
 
