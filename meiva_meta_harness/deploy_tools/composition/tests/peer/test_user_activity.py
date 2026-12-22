@@ -1,7 +1,7 @@
 import asyncio
 import os
 import sys
-from contextlib import AsyncExitStack, nullcontext
+from contextlib import AsyncExitStack
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -161,9 +161,7 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
     with writes.node.commit_gate:
         await asyncio.wait_for(_assert_no_active_workers(relay), timeout=1)
     alias = await birth.create_child(
-        parent.agent,
-        SpawnAgent(prompt="Run checks", label="Checks", model="child-model"),
-        nullcontext,
+        parent.agent, SpawnAgent(prompt="Run checks", label="Checks", model="child-model")
     )
     expected = {
         "active": False,
@@ -237,7 +235,6 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
             label="Review",
             model="child-model",
         ),
-        nullcontext,
     )
     await _assert_parallel_worker_snapshots(activity, parent.agent)
     await _assert_grandchild_activity(relay, identities, work, kind, expected, writes)
@@ -571,12 +568,12 @@ async def test_birth_selection_allows_all_configured_harnesses_without_permits(
     if expected is None:
         assert not birth.permits_spawn(parent.agent, spawn)
         with pytest.raises(ValueError):
-            _ = await birth.create_child(parent.agent, spawn, nullcontext)
+            _ = await birth.create_child(parent.agent, spawn)
         assert not registered
         return
 
     assert birth.permits_spawn(parent.agent, spawn)
-    alias = await birth.create_child(parent.agent, spawn, nullcontext)
+    alias = await birth.create_child(parent.agent, spawn)
     assert isinstance(alias, int)
     (child,) = registered
     assert (child.harness, child.model, child.reasoning_effort) == expected
@@ -625,15 +622,11 @@ async def test_birth_supports_grandchild_and_external_caller(
         asyncio.Event(),
     )
     _ = await birth.create_child(
-        parent.agent,
-        SpawnAgent(model="claude-sonnet-4-6", label="worker"),
-        nullcontext,
+        parent.agent, SpawnAgent(model="claude-sonnet-4-6", label="worker")
     )
     first_entry = registered[0]
     _ = await birth.create_child(
-        first_entry.agent,
-        SpawnAgent(model="gemini-4-hydrogen", label="worker"),
-        nullcontext,
+        first_entry.agent, SpawnAgent(model="gemini-4-hydrogen", label="worker")
     )
     external_spawn = SpawnAgent(harness=Harness.CODEX, model="gpt-6.3-astra", label="worker")
     external_one = await birth.create_external_child(external_spawn, spawner=_EXTERNAL_A)
@@ -782,9 +775,7 @@ async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
         asyncio.Event(),
     )
     child_alias = await birth.create_child(
-        parent.agent,
-        SpawnAgent(prompt="Run checks", label="Checks", model="m"),
-        nullcontext,
+        parent.agent, SpawnAgent(prompt="Run checks", label="Checks", model="m")
     )
     started_epoch = now.timestamp()
     work: dict[UUID, tuple[BackgroundItem, ...]] = {

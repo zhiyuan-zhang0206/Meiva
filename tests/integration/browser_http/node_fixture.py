@@ -185,7 +185,7 @@ def _sync_node_registry(registry: HostRegistry, document: Mapping[str, object]) 
             for entry in _object_list(document["routes"]):
                 rows.append(route_row(RouteConfig.model_validate_json(json.dumps(entry))))
         if rows:
-            _ = upsert_rows(conn, rows, recorded_at=registry.recorded_at())
+            _ = upsert_rows(conn, rows)
         for name in REGISTRY_DOCUMENTS:
             if name in document:
                 value = document[name]

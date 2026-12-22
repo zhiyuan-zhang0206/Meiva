@@ -8,7 +8,6 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from itertools import count
 from pathlib import Path
-from sqlite3 import Connection
 from threading import Lock
 from uuid import UUID
 
@@ -256,10 +255,6 @@ async def _wire(
         yield exchange, server
 
 
-def require_claim(_conn: Connection) -> None:
-    return None
-
-
 def _assert_interrupt_receipt(host: HostLocalWrites, stopped_id: str, message: str) -> None:
     with host.local_turn_transaction(OTHER_AGENT, write=False) as (conn, _):
         facts = read_inbound_facts(conn, OTHER_AGENT, after_id=0, limit=10)
@@ -300,28 +295,27 @@ async def test_agent_peer_interrupt_replay_leaves_a_new_harness_turn_running(
             request = InterruptAgent(
                 target=42, message="stop background work", operation_key="same-operation"
             )
-            assert await calls.call(AGENT, OTHER_AGENT, status, require_claim) == AgentStatusRead(
+            assert await calls.call(AGENT, OTHER_AGENT, status) == AgentStatusRead(
                 status="running", working=True, active=True, liveness="working"
             )
             if remote:
                 with pytest.raises(ConnectionError, match="lost acknowledgement"):
-                    _ = await calls.call(AGENT, OTHER_AGENT, request, require_claim)
+                    _ = await calls.call(AGENT, OTHER_AGENT, request)
             else:
-                assert await calls.call(
-                    AGENT, OTHER_AGENT, request, require_claim
-                ) == AgentInterruptResult(interrupted=True)
+                assert await calls.call(AGENT, OTHER_AGENT, request) == AgentInterruptResult(
+                    interrupted=True
+                )
             assert await asyncio.wait_for(session.started.get(), 3) == "background-next"
             next_id = turns.running_turn_id(OTHER_AGENT)
             assert next_id is not None and next_id != stopped_id
-            assert await calls.call(
-                AGENT, OTHER_AGENT, request, require_claim
-            ) == AgentInterruptResult(interrupted=True)
+            assert await calls.call(AGENT, OTHER_AGENT, request) == AgentInterruptResult(
+                interrupted=True
+            )
             with pytest.raises(OperationKeyConflictError):
                 _ = await calls.call(
                     AGENT,
                     OTHER_AGENT,
                     request.model_copy(update={"message": "other reason"}),
-                    require_claim,
                 )
             _assert_interrupt_receipt(host, stopped_id, request.message)
             assert turns.running_turn_id(OTHER_AGENT) == next_id
@@ -363,8 +357,8 @@ async def test_cross_machine_spawn_creates_a_distinct_child_per_call(tmp_path: P
             machine="air",
             display_to_user=False,
         )
-        first = await mini.calls.spawn_remote(AGENT, _PARENT_ALIAS, "air", request, require_claim)
-        second = await mini.calls.spawn_remote(AGENT, _PARENT_ALIAS, "air", request, require_claim)
+        first = await mini.calls.spawn_remote(AGENT, _PARENT_ALIAS, "air", request)
+        second = await mini.calls.spawn_remote(AGENT, _PARENT_ALIAS, "air", request)
         assert first > 1000 and second > 1000 and first != second
         assert mini.numbers.agent(first) == _CHILD_ONE
         assert air.numbers.agent(first) == _CHILD_ONE
@@ -437,14 +431,13 @@ async def test_cross_machine_spawn_bidirectional_messaging(tmp_path: Path) -> No
                 model="child-model",
                 machine="air",
             ),
-            require_claim,
         )
         assert await mini.calls.call(
-            AGENT, _CHILD_ONE, ReadAgentStatus(target=alias), require_claim
+            AGENT, _CHILD_ONE, ReadAgentStatus(target=alias)
         ) == AgentStatusRead(status="idling", working=False, active=False, liveness="idle")
         _publish_reply(air.writes, _CHILD_ONE, "reply:Initial task")
         assert await mini.calls.call(
-            AGENT, _CHILD_ONE, ReadAgentLastMessage(target=alias), require_claim
+            AGENT, _CHILD_ONE, ReadAgentLastMessage(target=alias)
         ) == AgentLastMessageRead(text="reply:Initial task")
         assert mini.calls.exchange is not None and air.calls.exchange is not None
         _ = await mini.delivery.send(
@@ -482,7 +475,6 @@ async def test_cross_machine_user_relay_rolls_up_remote_hidden_worker(
                 machine="air",
                 display_to_user=False,
             ),
-            require_claim,
         )
 
         async def unused(*_args: object) -> tuple[int, bytes, str]:
@@ -643,7 +635,7 @@ async def test_a_not_home_answer_refreshes_the_directory_once(tmp_path: Path) ->
             read_attached_status=_no_attached_status,
         )
         status = ReadAgentStatus(target=42)
-        assert await calls.call(AGENT, OTHER_AGENT, status, require_claim) == AgentStatusRead(
+        assert await calls.call(AGENT, OTHER_AGENT, status) == AgentStatusRead(
             status="idling", working=False, active=False, liveness="idle"
         )
     assert (addressed, locator.refreshed) == (["laptop-air", "air"], 2)

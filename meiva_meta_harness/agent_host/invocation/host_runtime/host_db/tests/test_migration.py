@@ -29,6 +29,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.version
     OUTBOX_DDL,
     downgrade_to_version_4,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.version_7 import (
+    restore_registry_columns,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import (
     read_stored_registry,
 )
@@ -45,7 +48,7 @@ from meiva_meta_harness.domain.peer_contract.trust import (
 from meiva_meta_harness.host_deploy import read_active_agent_ids
 
 _SCHEMA_ROWS = TypeAdapter(list[tuple[str, str]])
-_ENTRY_ROWS = TypeAdapter(list[tuple[str, str | None, int, str]])
+_ENTRY_ROWS = TypeAdapter(list[tuple[str, str]])
 EXPECTED_HOST_TABLES = frozenset(
     {
         "subscription_balances",
@@ -117,7 +120,7 @@ def test_fresh_host_db_installs_target_schema_with_private_permissions(tmp_path:
 
     with host_db_connection(host_db, read_only=True) as conn:
         _assert_wal_and_busy_timeout(conn)
-        assert conn.execute("PRAGMA user_version").fetchone() == (7,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (8,)
         assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         tables, indexes = _schema_objects(conn)
         assert tables == EXPECTED_HOST_TABLES
@@ -185,7 +188,7 @@ def test_host_writes_do_not_create_tables_after_ensure(tmp_path: Path) -> None:
 
     with host_db_connection(host_db, read_only=True) as conn:
         assert _schema_objects(conn) == before
-        assert conn.execute("PRAGMA user_version").fetchone() == (7,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (8,)
 
 
 def test_oauth_wakeability_gates_webhook_subscriptions(tmp_path: Path) -> None:
@@ -247,6 +250,7 @@ def test_version_5_cloud_agents_keep_their_last_inbox_pull_as_last_contact(tmp_p
             "INSERT INTO mcp_inbox_observations VALUES ('client', ?, ?, ?, ?)",
             [(pulled, 1, None, last), (pulled, 2, None, first), (only_notified, 1, last, None)],
         )
+        restore_registry_columns(conn)
         _ = conn.execute("PRAGMA user_version = 5")
 
     assert ensure_host_db(state_dir) == host_db
@@ -258,7 +262,7 @@ def test_version_5_cloud_agents_keep_their_last_inbox_pull_as_last_contact(tmp_p
     assert _schema_sql(host_db) == _schema_sql(ensure_host_db(tmp_path / "fresh"))
 
 
-@pytest.mark.parametrize("version", [0, 1, 2, 3, 8])
+@pytest.mark.parametrize("version", [0, 1, 2, 3, 9])
 def test_wrong_version_host_db_fails_owner_readers_without_modification(
     tmp_path: Path, version: int
 ) -> None:
@@ -386,8 +390,7 @@ def test_version_4_agents_keep_their_number_parent_label_and_visibility(tmp_path
         rows = _ENTRY_ROWS.validate_python(
             object_of(
                 conn.execute(
-                    "SELECT agent_uuid, parent_uuid, display_to_user, entry_json "
-                    "FROM host_agent_registry ORDER BY position"
+                    "SELECT agent_uuid, entry_json FROM host_agent_registry ORDER BY position"
                 ).fetchall
             )
         )
@@ -401,12 +404,12 @@ def test_version_4_agents_keep_their_number_parent_label_and_visibility(tmp_path
             == []
         )
     here = {"host_node": "mini"}
-    assert [(agent, parent, shown, json.loads(entry)) for agent, parent, shown, entry in rows] == [
-        (_ROOT, None, 1, here | _named(_ROOT, None, None, shown=True)),
-        (_IMPORTED, _ROOT, 0, here | _named(_IMPORTED, _ROOT, "Output", shown=False)),
-        (_BORN, _IMPORTED, 1, here | _named(_BORN, _IMPORTED, "born", shown=True)),
-        (_ADOPTED, _ROOT, 0, here | _named(_ADOPTED, _ROOT, None, shown=False)),
-        (_REMOTE, None, 1, {"agent": _REMOTE, "host_node": "air"}),
+    assert [(agent, json.loads(entry)) for agent, entry in rows] == [
+        (_ROOT, here | _named(_ROOT, None, None, shown=True)),
+        (_IMPORTED, here | _named(_IMPORTED, _ROOT, "Output", shown=False)),
+        (_BORN, here | _named(_BORN, _IMPORTED, "born", shown=True)),
+        (_ADOPTED, here | _named(_ADOPTED, _ROOT, None, shown=False)),
+        (_REMOTE, {"agent": _REMOTE, "host_node": "air"}),
     ]
     assert _schema_sql(host_db) == _schema_sql(ensure_host_db(tmp_path / "fresh"))
 

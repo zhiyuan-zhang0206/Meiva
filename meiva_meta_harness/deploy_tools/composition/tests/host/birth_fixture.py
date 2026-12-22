@@ -244,7 +244,6 @@ def write_host_config(request: BirthRequest, config: HostConfig) -> None:
                 *(agent_row(entry, "configured") for entry in config.agents),
                 *(route_row(route) for route in config.routes),
             ],
-            recorded_at=registry.recorded_at(),
         )
 
 

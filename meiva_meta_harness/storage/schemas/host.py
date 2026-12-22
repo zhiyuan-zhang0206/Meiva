@@ -19,6 +19,17 @@ CREATE TABLE host_agent_registry (
     agent_uuid TEXT PRIMARY KEY,
     kind TEXT NOT NULL CHECK (kind IN ('configured', 'managed', 'route')),
     status TEXT NOT NULL CHECK (status IN ('active', 'inactive', 'remote')),
+    entry_json TEXT NOT NULL,
+    position INTEGER NOT NULL UNIQUE,
+    host_node TEXT
+) STRICT
+"""
+# The registry table as the version 4 to 5 step creates it.
+_REGISTRY_V5_DDL: Final[str] = """
+CREATE TABLE host_agent_registry (
+    agent_uuid TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('configured', 'managed', 'route')),
+    status TEXT NOT NULL CHECK (status IN ('active', 'inactive', 'remote')),
     parent_uuid TEXT,
     harness TEXT,
     model TEXT,
@@ -146,7 +157,7 @@ def _one_number_table(conn: Connection) -> None:
     entries = {agent: _current_entry(agent, body, numbers, agents) for agent, body in rows}
     _ = conn.execute("DROP INDEX idx_host_agent_registry_kind")
     _ = conn.execute("ALTER TABLE host_agent_registry RENAME TO host_agent_registry_v4")
-    _ = conn.execute(_REGISTRY_DDL)
+    _ = conn.execute(_REGISTRY_V5_DDL)
     _ = conn.execute("INSERT INTO host_agent_registry SELECT * FROM host_agent_registry_v4")
     _ = conn.execute("DROP TABLE host_agent_registry_v4")
     _ = conn.execute(_REGISTRY_INDEX)
@@ -307,7 +318,22 @@ def _one_inbox(conn: Connection) -> None:
     _ = conn.execute("DROP TABLE mcp_inbox_observations")
 
 
-HOST_DB_VERSION: Final = 7
+def _drop_registry_projections(conn: Connection) -> None:
+    """Drop the registry columns nothing read; each value stays in `entry_json`."""
+    for column in (
+        "parent_uuid",
+        "harness",
+        "model",
+        "reasoning_effort",
+        "workspace_path",
+        "display_to_user",
+        "created_at",
+        "updated_at",
+    ):
+        _ = conn.execute(f"ALTER TABLE host_agent_registry DROP COLUMN {column}")
+
+
+HOST_DB_VERSION: Final = 8
 
 HOST_DB: Final[SqliteSchema] = SqliteSchema(
     version=HOST_DB_VERSION,
@@ -315,6 +341,7 @@ HOST_DB: Final[SqliteSchema] = SqliteSchema(
     migrations=(
         (4, 5, _one_number_table),
         (5, 6, _agent_contacts),
-        (HOST_DB_VERSION - 1, HOST_DB_VERSION, _one_inbox),
+        (6, 7, _one_inbox),
+        (7, HOST_DB_VERSION, _drop_registry_projections),
     ),
 )

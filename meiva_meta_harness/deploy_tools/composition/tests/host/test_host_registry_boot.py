@@ -62,7 +62,6 @@ def _upsert_agents(home: Path, entries: list[AgentConfig]) -> None:
         _ = upsert_rows(
             conn,
             [agent_row(entry, "configured") for entry in entries],
-            recorded_at=registry.recorded_at(),
         )
 
 

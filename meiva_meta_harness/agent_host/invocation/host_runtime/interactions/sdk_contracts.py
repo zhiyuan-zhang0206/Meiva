@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -23,3 +24,12 @@ class LaunchSession:
     process: OwnedProcess
     agent: UUID
     workspace: Path
+
+
+# The SDK registration of one schedule script run: a caller only while the engine still lists
+# this run as its running slot.
+@dataclass(frozen=True, slots=True)
+class ScheduleProcess:
+    process: OwnedProcess
+    schedule_id: int
+    nominal: datetime

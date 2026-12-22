@@ -33,9 +33,7 @@ class HarnessRestarts:
         available: Callable[[UUID, HarnessRestartTarget], Awaitable[bool]],
         switch: Callable[[UUID, PendingHarnessRestart], Awaitable[bool]],
         pending: Callable[[UUID], PendingHarnessRestart | None],
-        queue_restart: Callable[
-            [UUID, PendingHarnessRestart, str, Callable[[], None]], Awaitable[None]
-        ],
+        queue_restart: Callable[[UUID, PendingHarnessRestart, str], Awaitable[None]],
         current: Callable[[UUID], Harness | None],
         notify: Callable[[UUID], None],
         clock: Callable[[], datetime],
@@ -63,9 +61,7 @@ class HarnessRestarts:
             return True
         return self.current(agent) is current
 
-    async def request_restart(
-        self, agent: UUID, request: RestartSelf, authorize: Callable[[], None]
-    ) -> None:
+    async def request_restart(self, agent: UUID, request: RestartSelf) -> None:
         current = self.current(agent)
         overlay = request.config_overlay
         if current is None or current is overlay.harness:
@@ -77,7 +73,6 @@ class HarnessRestarts:
         )
         if not await self.available(agent, target):
             raise ValueError("The requested harness cannot run this model on this host")
-        authorize()
         if self.current(agent) is not current:
             raise ValueError("The caller's harness changed during validation")
         transition = HarnessTransition(
@@ -91,7 +86,6 @@ class HarnessRestarts:
             agent,
             PendingHarnessRestart(target=target, transition=transition),
             request.message,
-            authorize,
         )
         self.notify(agent)
 

@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
-from base.native_process.ownership import OwnedProcess
 from meiva.support.host_sdk import (
     AllocateShellSession,
     BackgroundShellCompleted,
@@ -42,9 +39,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.callers 
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.lifecycle_capability import (
     LifecycleAccess,
-)
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedule_process import (
-    ScheduleProcess,
 )
 
 from .service_fixture import ALIASES, GRANDCHILD, ROOT, capability_host
@@ -104,21 +98,9 @@ class _FakeShells:
 def _agent_caller() -> AgentCaller:
     return AgentCaller(
         GRANDCHILD,
-        lambda: None,
-        lambda _conn: None,
-        nullcontext,
         workspace=Path("/work"),
         alias_for=ALIASES.get,
     )
-
-
-def _schedule_caller() -> ScheduleProcessCaller:
-    process = ScheduleProcess(
-        OwnedProcess(pid=123, birth=1.0, starttime=7),
-        3,
-        datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
-    )
-    return ScheduleProcessCaller(process, process.process, lambda: None)
 
 
 async def test_shell_rows_allocate_renew_list_release_and_complete(tmp_path: Path) -> None:
@@ -173,9 +155,8 @@ async def test_shell_rows_report_missing_shells_as_unavailable(tmp_path: Path) -
 async def test_lifecycle_rows_run_their_hooks_and_report_missing_ones(tmp_path: Path) -> None:
     restart_calls: list[UUID] = []
 
-    async def restart(agent: UUID, request: RestartSelf, authorize: Callable[[], None]) -> None:
+    async def restart(agent: UUID, request: RestartSelf) -> None:
         del request
-        authorize()
         restart_calls.append(agent)
 
     async def timeline(agent: UUID, request: ReadSelfTimeline) -> TimelinePageV4:
@@ -234,7 +215,7 @@ async def test_shell_and_lifecycle_rows_refuse_schedule_processes(tmp_path: Path
         tmp_path,
         lifecycle=LifecycleAccess(shells=_FakeShells(), restart=no_restart, timeline=no_timeline),
     )
-    caller = _schedule_caller()
+    caller = ScheduleProcessCaller()
     requests = (
         AllocateShellSession(cwd="/work", ttl_seconds=60),
         RenewShellSession(session_id=0, ttl_seconds=60),
@@ -283,10 +264,7 @@ def test_shell_rows_carry_their_principal_rules() -> None:
     for key in ("shell_allocate", "shell_renew", "shell_release", "shell_list"):
         binding = by_key[key].sdk
         assert isinstance(binding, AgentSdkBinding)
-        assert (
-            binding.principal,
-            binding.recheck_active,
-        ) == ("agent", False)
+        assert binding.principal == "agent"
     completion = by_key["shell_complete_background"].sdk
     assert isinstance(completion, ShellCompletionSdkBinding)
     assert (completion.principal, completion.request) == (
@@ -299,7 +277,7 @@ def test_self_lifecycle_rows_carry_their_principal_rules() -> None:
     by_key = {operation.key: operation for operation in OPERATIONS}
     restart = by_key["self_restart"].sdk
     assert isinstance(restart, AgentSdkBinding)
-    assert (restart.principal, restart.recheck_active) == ("agent", False)
+    assert restart.principal == "agent"
     timeline = by_key["self_timeline"].sdk
     assert isinstance(timeline, AgentSdkBinding)
-    assert (timeline.principal, timeline.recheck_active) == ("agent", True)
+    assert timeline.principal == "agent"

@@ -231,18 +231,6 @@ class RecordedTurns:
         return turn_id == self.running_turn_id(agent)
 
 
-def _no_claim(_conn: Connection) -> None:
-    return None
-
-
-def _claim(authorize_source: Callable[[Connection], None]) -> None:
-    connection = sqlite3.connect(":memory:")
-    try:
-        authorize_source(connection)
-    finally:
-        connection.close()
-
-
 @dataclass
 class RecordedCalls:
     status: AgentRunStatus | Exception = "idling"
@@ -270,9 +258,7 @@ class RecordedCalls:
         source: UUID | None,
         target: UUID,
         request: HostAgentCall,
-        authorize_source: Callable[[Connection], None] = _no_claim,
     ) -> HostAgentResult:
-        _claim(authorize_source)
         self.requests.append((source, target, request))
         if isinstance(request, ReadAgentStatus):
             if isinstance(self.status, Exception):
@@ -294,9 +280,7 @@ class RecordedCalls:
         target: UUID,
         message: str | None,
         operation_key: str | None,
-        authorize_source: Callable[[Connection], None] = _no_claim,
     ) -> InterruptResult:
-        _claim(authorize_source)
         self.interrupt_requests.append((source, target, message, operation_key))
         return InterruptResult(interrupted=self.interrupted, inbox_id=None)
 
@@ -306,9 +290,7 @@ class RecordedCalls:
         source_alias: int | None,
         target_host: str,
         request: SpawnAgent,
-        authorize_source: Callable[[Connection], None],
     ) -> int:
-        _claim(authorize_source)
         self.spawned_remote.append((source, source_alias, target_host, request))
         return self.spawn_alias
 
@@ -361,10 +343,8 @@ class RecordedBirths:
         self,
         parent: UUID,
         request: SpawnAgent,
-        scope: Callable[[], AbstractContextManager[None]],
     ) -> int:
-        with scope():
-            self.children.append((parent, request))
+        self.children.append((parent, request))
         return self.local_alias
 
     def authorize_remote_spawn(self, parent: UUID, request: SpawnAgent) -> str:
@@ -396,11 +376,8 @@ class RecordedDelivery:
         kind: InboxKind,
         payload_json: str | None = None,
         delivery: InboxDelivery | None = None,
-        authorize_source: Callable[[Connection], None] | None = None,
     ) -> object:
         del payload_json
-        if authorize_source is not None:
-            _claim(authorize_source)
         self.sent.append((source, target, operation_key, content, kind, delivery))
         return None
 

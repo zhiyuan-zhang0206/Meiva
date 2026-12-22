@@ -3,7 +3,7 @@
 
 `host.json` is the node bootstrap; the Agent roster (configured Agents, managed children and
 remote routes) and the registry documents live here. Rows hold the validated JSON of each
-entry; the scalar columns are projections of that JSON for direct SQL inspection.
+entry beside the columns the Host selects rows by.
 """
 
 from __future__ import annotations
@@ -43,12 +43,6 @@ class RegistryRow:
     kind: RegistryKind
     status: RegistryStatus
     entry_json: str
-    parent: str | None = None
-    harness: str | None = None
-    model: str | None = None
-    reasoning_effort: str | None = None
-    workspace: str | None = None
-    display_to_user: bool = True
     host_node: str | None = None
 
 
@@ -150,7 +144,7 @@ def stored_entry(conn: sqlite3.Connection, agent: str) -> tuple[RegistryKind, st
     return _kind(kind), entry_json
 
 
-def upsert_rows(conn: sqlite3.Connection, rows: Iterable[RegistryRow], *, recorded_at: str) -> int:
+def upsert_rows(conn: sqlite3.Connection, rows: Iterable[RegistryRow]) -> int:
     """Insert new rows after the existing ones and refresh changed rows; returns rows written."""
     existing = stored_entries(conn)
     head = object_of(conn.execute("SELECT MAX(position) FROM host_agent_registry").fetchone)
@@ -163,33 +157,17 @@ def upsert_rows(conn: sqlite3.Connection, rows: Iterable[RegistryRow], *, record
             raise RegistryConflictError(f"Agent {row.agent} is already registered as {prior[0]}")
         if prior is not None and prior[1] == row.entry_json:
             continue
-        values = (
-            row.kind,
-            row.status,
-            row.parent,
-            row.harness,
-            row.model,
-            row.reasoning_effort,
-            row.workspace,
-            int(row.display_to_user),
-            row.entry_json,
-            recorded_at,
-            row.host_node,
-        )
+        values = (row.kind, row.status, row.entry_json, row.host_node)
         if prior is None:
             _ = conn.execute(
-                "INSERT INTO host_agent_registry (kind, status, parent_uuid, harness, model, "
-                "reasoning_effort, workspace_path, display_to_user, entry_json, updated_at, "
-                "host_node, agent_uuid, position, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (*values, row.agent, following, recorded_at),
+                "INSERT INTO host_agent_registry (kind, status, entry_json, host_node, "
+                "agent_uuid, position) VALUES (?, ?, ?, ?, ?, ?)",
+                (*values, row.agent, following),
             )
             following += 1
         else:
             _ = conn.execute(
-                "UPDATE host_agent_registry SET kind = ?, status = ?, parent_uuid = ?, "
-                "harness = ?, model = ?, reasoning_effort = ?, workspace_path = ?, "
-                "display_to_user = ?, entry_json = ?, updated_at = ?, "
+                "UPDATE host_agent_registry SET kind = ?, status = ?, entry_json = ?, "
                 "host_node = COALESCE(?, host_node) WHERE agent_uuid = ?",
                 (*values, row.agent),
             )

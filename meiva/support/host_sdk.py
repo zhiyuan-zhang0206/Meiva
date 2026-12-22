@@ -56,9 +56,7 @@ from base.api_contracts.host.host_capability_wire import (
     MemoryHit,
     MemorySearchRead,
     ReadBornChain,
-    ReservedScheduleCall,
-    ReserveScheduleCall,
-    ScheduleCallOrdinal,
+    ScheduleId,
     ScheduleWritten,
     SdkWire,
     SearchMemory,
@@ -356,7 +354,7 @@ class ReadScheduleDetails(_Wire):
     sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
     sdk_read_limit_bytes: ClassVar[int] = HOST_SDK_READ_LIMIT
     action: Literal["read_schedule"] = "read_schedule"
-    schedule_id: ScheduleCallOrdinal
+    schedule_id: ScheduleId
 
 
 type HostSDKRead = ReadAgentDirectory | ReadScheduleDirectory | ReadScheduleDetails
@@ -529,16 +527,13 @@ class HostSDKClient:
             raise HostSDKError("Node host SDK returned another response")
         return reply.snapshot
 
-    def reserve_schedule_call(self, target: int) -> int:
-        reply = self._schedule_request(ReserveScheduleCall(target=target))
-        if not isinstance(reply, ReservedScheduleCall):
-            raise HostSDKError("Node host SDK returned another response")
-        return reply.ordinal
-
-    def send_from_schedule(self, target: int, content: str, *, ordinal: int | None = None) -> None:
-        if ordinal is None:
-            ordinal = self.reserve_schedule_call(target)
-        reply = self._request(SendFromSchedule(target=target, content=content, ordinal=ordinal))
+    def send_from_schedule(self, target: int, content: str, *, operation_key: str) -> None:
+        # The resend after a lost reply carries the same key, so it delivers once.
+        request = SendFromSchedule(target=target, content=content, operation_key=operation_key)
+        try:
+            reply = self._request(request)
+        except _HostSDKTransportError:
+            reply = self._request(request)
         if not isinstance(reply, SendDelivered):
             raise HostSDKError("Node host SDK returned another response")
 
@@ -682,12 +677,6 @@ class HostSDKClient:
             raise HostSDKError("Node host SDK returned another response")
         return response.delivered
 
-    def _schedule_request(self, request: ReserveScheduleCall) -> HostSDKResult:
-        try:
-            return self._request(request)
-        except _HostSDKTransportError:
-            return self._request(request)
-
     def _request(self, request: HostSDKRequest) -> HostSDKResult:
         raw = request.model_dump_json().encode() + b"\n"
         if len(raw) > HOST_SDK_FRAME_LIMIT:
@@ -726,9 +715,7 @@ class HostSDKClient:
             raise LookupError(f"schedule {request.schedule_id} does not exist")
         if isinstance(request, CreateSchedule) and reason == "unknown_alias":
             raise LookupError(f"agent {request.target} is not known to this host")
-        if isinstance(request, (ReserveScheduleCall, SendFromSchedule)) and (
-            reason == "unknown_alias"
-        ):
+        if isinstance(request, SendFromSchedule) and reason == "unknown_alias":
             raise LookupError(f"agent {request.target} is not an agent this node hosts")
         if isinstance(request, CloseUserQuestion):
             if reason == "question_not_found":

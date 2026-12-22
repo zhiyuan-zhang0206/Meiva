@@ -44,7 +44,6 @@ class AgentSdkBinding:
     request: type[BaseModel]
     call: Callable[..., Awaitable[_SdkOutcome]]
     result: type[BaseModel] | None = None
-    recheck_active: bool = False
     service_required: bool = True
     unavailable: Literal["unavailable", "cluster_unavailable"] = "unavailable"
     principal: Literal["agent"] = "agent"
@@ -63,7 +62,6 @@ class ScheduleSdkBinding:
     request: type[BaseModel]
     call: Callable[..., Awaitable[_SdkOutcome]]
     result: type[BaseModel] | None = None
-    recheck_active: bool = False
     unavailable: Literal["unavailable", "cluster_unavailable"] = "unavailable"
     principal: Literal["schedule_process"] = "schedule_process"
 
@@ -179,7 +177,6 @@ def sdk_binding[Request: BaseModel](
     call: Callable[..., Awaitable[_SdkOutcome]] | None = None,
     local_call: Callable[[AgentCaller, Request], Awaitable[_SdkOutcome]] | None = None,
     result: type[BaseModel] | None = None,
-    recheck_active: bool = False,
     service_required: bool = True,
     unavailable: Literal["unavailable", "cluster_unavailable"] = "unavailable",
 ) -> AgentSdkBinding:
@@ -199,7 +196,6 @@ def sdk_binding[Request: BaseModel](
         request=request,
         call=dispatch,
         result=result,
-        recheck_active=recheck_active,
         service_required=service_required,
         unavailable=unavailable,
     )
@@ -210,7 +206,6 @@ def schedule_sdk_binding[Request: BaseModel](
     *,
     call: Callable[..., Awaitable[_SdkOutcome]],
     result: type[BaseModel] | None = None,
-    recheck_active: bool = False,
 ) -> ScheduleSdkBinding:
     async def dispatch(
         service: object, caller: ScheduleProcessCaller, raw: HostSDKRequest
@@ -223,7 +218,6 @@ def schedule_sdk_binding[Request: BaseModel](
         request=request,
         call=dispatch,
         result=result,
-        recheck_active=recheck_active,
     )
 
 

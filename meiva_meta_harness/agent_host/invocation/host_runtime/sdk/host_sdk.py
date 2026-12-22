@@ -1,17 +1,17 @@
 # meiva:note
-# The Unix-socket host SDK server: authenticates a launched agent or schedule process, checks its
-# active claim, and routes capability rows through `sdk_routes` to the registered
-# capability service.
+# The Unix-socket host SDK server: identifies the launched agent or schedule process behind each
+# request once, and routes capability rows through `sdk_routes` to the registered capability
+# service.
 # meiva:link meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/README.md
 
 import asyncio
 import logging
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime
 from functools import partial
 from pathlib import Path
-from sqlite3 import Connection, Error
+from sqlite3 import Error
 from typing import Protocol
 from uuid import UUID
 
@@ -54,12 +54,12 @@ from ..capabilities.bindings import (
     SdkCaller,
     provider_tools,
 )
-from ..capabilities.schedule_process import ScheduleProcess
 from ..capabilities.service import AgentCaller
 from ..interactions.external_mcp_bridge import HostExternalMcpBridge
 from ..interactions.host_shells import ShellExpiredError, ShellNotFoundError
 from ..interactions.sdk_contracts import (
     LaunchSession,
+    ScheduleProcess,
     UnverifiedCallerError,
 )
 
@@ -109,14 +109,6 @@ class HostSDKServer:
         if self._births is not None:
             raise RuntimeError("Managed birth service is already registered")
         self._births = service
-
-    @contextmanager
-    def _birth_scope(self, launch: LaunchSession, peer: OwnedProcess) -> Generator[None]:
-        with self._writes.local_turn_transaction(launch.agent, write=False) as (conn, state):
-            if self._authenticate(peer) is not launch or not state.writable:
-                raise UnverifiedCallerError("Managed birth requires its live caller")
-            self._require_registered(launch, conn)
-            yield
 
     # meiva:note
     # The launch's `register` is bound to the agent: a provider enters
@@ -229,33 +221,20 @@ class HostSDKServer:
     async def _capability(
         self,
         launch: LaunchSession | ScheduleProcess,
-        peer: OwnedProcess,
         request: HostSDKRequest,
     ) -> HostSDKResult | HostSDKRefusal:
         bridge = self._external_bridge
         caller: SdkCaller
         if isinstance(launch, LaunchSession):
-
-            def require_active() -> None:
-                if self._authenticate(peer) is not launch:
-                    raise UnverifiedCallerError("SDK caller is no longer live")
-                self._require_active(launch)
-
             caller = AgentCaller(
                 agent=launch.agent,
-                require_active=require_active,
-                authorize_source=self._claim_authorizer(launch, peer),
-                spawn_scope=partial(self._birth_scope, launch, peer),
                 workspace=launch.workspace,
                 alias_for=None if bridge is None else bridge.numbers.number,
             )
         else:
-            caller = ScheduleProcessCaller(
-                process=launch,
-                peer=peer,
-                require_active=partial(self._require_schedule_slot, launch),
-            )
+            caller = ScheduleProcessCaller()
         try:
+            await asyncio.to_thread(self._require_entry, launch)
             result = await sdk_routes.dispatch(
                 bridge.capabilities if bridge is not None else None, caller, request
             )
@@ -275,26 +254,14 @@ class HostSDKServer:
             _log.warning("Host SDK spawn refused (reason=%s)", result.reason)
         return result
 
-    def _require_active(self, launch: LaunchSession) -> None:
-        with self._writes.local_turn_transaction(launch.agent, write=False) as (conn, state):
+    def _require_entry(self, launch: LaunchSession | ScheduleProcess) -> None:
+        """Admit an identified caller once: its Agent is writable here, or its run is current."""
+        if isinstance(launch, ScheduleProcess):
+            self._require_schedule_slot(launch)
+            return
+        with self._writes.local_turn_transaction(launch.agent, write=False) as (_, state):
             if not state.writable:
                 raise NotCurrentHostError("Provider tools require the active local host")
-            self._require_registered(launch, conn)
-
-    def _require_registered(self, launch: LaunchSession, _conn: Connection) -> None:
-        """Admit a caller whose process is still registered; its agent's host is checked apart."""
-        if self._launched.get(launch.process.pid) is not launch:
-            raise UnverifiedCallerError("Provider process no longer has a live SDK registration")
-
-    def _claim_authorizer(
-        self, launch: LaunchSession, peer: OwnedProcess
-    ) -> Callable[[Connection], None]:
-        def authorize(conn: Connection) -> None:
-            if self._authenticate(peer) is not launch:
-                raise UnverifiedCallerError("SDK caller is no longer live")
-            self._require_registered(launch, conn)
-
-        return authorize
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
@@ -329,7 +296,7 @@ class HostSDKServer:
         else:
             launch = self._authenticate(peer)
         if sdk_routes.is_capability_request(request):
-            return await self._capability(launch, peer, request)
+            return await self._capability(launch, request)
         raise ValueError(f"Unsupported SDK request: {type(request).__name__}")
 
     async def _reply(

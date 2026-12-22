@@ -11,11 +11,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
-from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
-from sqlite3 import Connection
 from typing import Protocol, TypedDict
 from uuid import UUID
 
@@ -72,17 +70,12 @@ from meiva_meta_harness.host.net.read_snapshot import PeerRead
 _log = logging.getLogger(__name__)
 
 
-def no_claim(_conn: Connection) -> None:
-    return None
-
-
 class PeerCalls(Protocol):
     async def call(
         self,
         source: UUID | None,
         target: UUID,
         request: HostAgentCall,
-        authorize_source: Callable[[Connection], None] = no_claim,
     ) -> HostAgentResult: ...
 
     async def interrupt_target(
@@ -91,7 +84,6 @@ class PeerCalls(Protocol):
         target: UUID,
         message: str | None,
         operation_key: str | None,
-        authorize_source: Callable[[Connection], None] = no_claim,
     ) -> InterruptResult: ...
 
     async def spawn_remote(
@@ -100,7 +92,6 @@ class PeerCalls(Protocol):
         source_alias: int | None,
         target_host: str,
         request: SpawnAgent,
-        authorize_source: Callable[[Connection], None],
     ) -> int: ...
 
     async def spawn_remote_external(
@@ -111,12 +102,7 @@ class PeerCalls(Protocol):
 class PeerBirths(Protocol):
     def resolve_host(self, target: str | None) -> str: ...
 
-    async def create_child(
-        self,
-        parent: UUID,
-        request: SpawnAgent,
-        scope: Callable[[], AbstractContextManager[None]],
-    ) -> int: ...
+    async def create_child(self, parent: UUID, request: SpawnAgent) -> int: ...
 
     def authorize_remote_spawn(self, parent: UUID, request: SpawnAgent) -> str: ...
 
@@ -136,7 +122,6 @@ class PeerDelivery(Protocol):
         kind: InboxKind,
         payload_json: str | None = None,
         delivery: InboxDelivery | None = None,
-        authorize_source: Callable[[Connection], None] | None = None,
     ) -> object: ...
 
 
@@ -226,7 +211,6 @@ async def read_peer_liveness(
     last_contact: Callable[[UUID], datetime | None] | None = None,
     agent_calls: PeerCalls | None,
     source: UUID | None = None,
-    authorize_source: Callable[[Connection], None] = no_claim,
 ) -> PeerStatusSnapshot:
     if host_node == local_node or host_node is None:
 
@@ -246,9 +230,7 @@ async def read_peer_liveness(
             "unavailable", working=False, active=False, liveness="unavailable"
         )
     try:
-        res = await agent_calls.call(
-            source, cluster_uuid, ReadAgentStatus(target=cluster_uuid), authorize_source
-        )
+        res = await agent_calls.call(source, cluster_uuid, ReadAgentStatus(target=cluster_uuid))
     except PermissionError:
         raise
     except (OSError, ValueError, NotCurrentHostError) as error:
@@ -269,7 +251,6 @@ async def read_peer_message(
     latest_reply: LatestReplyReader,
     agent_calls: PeerCalls | None,
     source: UUID | None = None,
-    authorize_source: Callable[[Connection], None] = no_claim,
 ) -> str | None:
     try:
         local_reply = await latest_reply(cluster_uuid, authorize=lambda _state: None)
@@ -285,7 +266,6 @@ async def read_peer_message(
             source,
             cluster_uuid,
             ReadAgentLastMessage(target=cluster_uuid),
-            authorize_source,
         )
         if isinstance(res, AgentLastMessageRead):
             return res.text

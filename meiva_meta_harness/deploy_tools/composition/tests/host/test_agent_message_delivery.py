@@ -305,16 +305,9 @@ async def test_a_target_no_machine_hosts_is_told_apart_from_a_silent_machine(
         _ = await _send(source, "hello", target=_GONE)
 
 
-async def test_only_an_agent_hosted_here_with_a_live_claim_can_send(tmp_path: Path) -> None:
+async def test_only_an_agent_hosted_here_can_send(tmp_path: Path) -> None:
     source, target, _ = _pair(tmp_path)
 
-    def refuse(_conn: sqlite3.Connection) -> None:
-        raise PermissionError("caller is gone")
-
-    with pytest.raises(PermissionError, match="caller is gone"):
-        _ = await source.send(
-            OTHER_AGENT, AGENT, _KEY, "x", kind=InboxKind.PEER, authorize_source=refuse
-        )
     record_host(
         source.writes.node.host_db, OTHER_AGENT, "air", local_node=source.writes.node.local_node
     )

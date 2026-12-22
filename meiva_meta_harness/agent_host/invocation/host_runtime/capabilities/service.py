@@ -2,13 +2,12 @@
 # `HostCapabilityService`: the one owner of the host capabilities an agent reaches whichever
 # transport it speaks. An agent the host runs calls it through the Unix-socket SDK
 # (`HostSDKServer`, adapted by `sdk_routes.py`); an external agent calls it through its `/mcp`
-# tools (`HostExternalMcpBridge`). It writes and manages the host's schedules, reserves and sends
+# tools (`HostExternalMcpBridge`). It writes and manages the host's schedules, sends
 # schedule-process messages, reads peer status and last messages and lists hosts on demand, sends
 # messages, spawns workers and interrupts peers for both principals, searches the shared memory
 # pool through the memory-search sidecar, reads vault notes and reads the birth chain above an
 # agent. The decisions are `decisions.py` and `reads.py`; this shell reads the stores and runs the
-# effects with the handles a root passed in, `schedule_process.py` holds the record of a running
-# schedule process and `peer.py` holds the peer helpers and port.
+# effects with the handles a root passed in and `peer.py` holds the peer helpers and port.
 # meiva:link meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/README.md
 
 from __future__ import annotations
@@ -65,7 +64,6 @@ from base.api_contracts.host.self_capability import (
 )
 from base.api_contracts.identity import try_parse_agent_alias
 from base.api_contracts.memory_search import MemoryContextBlock, MemorySearchPurpose
-from base.native_process.ownership import OwnedProcess
 from meiva.support.host_sdk import AgentInterruptResult, InterruptAgent, SpawnAgent
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
     AmbiguousAgentAliasError,
@@ -73,14 +71,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_dire
     find_agent,
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules import HostScheduleEngine, ScheduleRow
-from meiva_meta_harness.agent_host.invocation.host_schedules.store import format_instant
 from meiva_meta_harness.domain.inbox.host_write import (
     NotCurrentHostError,
     OperationKey,
-    OperationKeyConflictError,
     PrincipalNotAuthorizedError,
 )
-from meiva_meta_harness.domain.peer_contract.trust import body_digest, canonical_json
 
 from ..config import AgentConfig
 from ..user_views.agent_label import ReadRosterFacts
@@ -93,7 +88,6 @@ from .peer import (
     HostSnapshot,
     PeerAccess,
     interrupt_external_agent,
-    no_claim,
     peer_row,
     spawn_external_agent,
     spawn_op_key,
@@ -108,7 +102,6 @@ from .peer import (
     read_peer_message as read_cluster_last_message,
 )
 from .reads import ancestor_path
-from .schedule_process import ScheduleProcess
 from .schedule_rows import new_message_schedule, schedule_wire
 from .self_capability import SelfAccess, SelfCapability
 from .user.capability import (
@@ -226,23 +219,19 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         agent: UUID,
         body: AskBatch,
         operation_key: str,
-        authorize: Callable[[Connection], None],
     ) -> list[int]:
-        return await self._self.ask_user(agent, body, operation_key, authorize)
+        return await self._self.ask_user(agent, body, operation_key)
 
-    async def close_user_question(
-        self, agent: UUID, question_id: int, authorize: Callable[[Connection], None]
-    ) -> None:
-        await self._self.close_user_question(agent, question_id, authorize)
+    async def close_user_question(self, agent: UUID, question_id: int) -> None:
+        await self._self.close_user_question(agent, question_id)
 
     async def apply_steps(
         self,
         agent: UUID,
         items: Sequence[StepItemIn],
         goal: str | None,
-        authorize: Callable[[Connection], None],
     ) -> AgentStepsSnapshot:
-        return await self._self.apply_steps(agent, items, goal, authorize)
+        return await self._self.apply_steps(agent, items, goal)
 
     async def list_agents(self, query: AgentDirectoryQuery) -> AgentDirectoryPage[int]:
         peers, unavailable = await self._read_directory()
@@ -366,18 +355,14 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
                 return UUID(target)
         return await self.resolve_agent(target)
 
-    def _peer_source(
-        self, caller: AgentCaller | ExternalCaller
-    ) -> tuple[UUID | None, Callable[[Connection], None]]:
-        if isinstance(caller, AgentCaller):
-            return caller.agent, caller.authorize_source
-        return None, no_claim
+    def _peer_source(self, caller: AgentCaller | ExternalCaller) -> UUID | None:
+        return caller.agent if isinstance(caller, AgentCaller) else None
 
     async def read_peer_status(
         self, target: int | str | UUID, caller: AgentCaller | ExternalCaller
     ) -> AgentStatusRow:
         resolved, row, peer_host = await self._peer_details(target)
-        source, authorize_source = self._peer_source(caller)
+        source = self._peer_source(caller)
         snapshot = await read_cluster_liveness(
             cluster_uuid=resolved,
             host_node=peer_host,
@@ -388,7 +373,6 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             last_contact=self._peer.last_contact,
             agent_calls=self._peer.calls,
             source=source,
-            authorize_source=authorize_source,
         )
         return AgentStatusRow(
             uuid=row.uuid,
@@ -406,7 +390,7 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         self, target: int | str | UUID, caller: AgentCaller | ExternalCaller
     ) -> AgentMessageRow:
         resolved, row, peer_host = await self._peer_details(target)
-        source, authorize_source = self._peer_source(caller)
+        source = self._peer_source(caller)
         message = await read_cluster_last_message(
             cluster_uuid=resolved,
             host_node=lambda: peer_host,
@@ -414,7 +398,6 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             latest_reply=self._peer.latest_reply,
             agent_calls=self._peer.calls,
             source=source,
-            authorize_source=authorize_source,
         )
         return AgentMessageRow(uuid=row.uuid, alias=row.alias, label=row.label, text=message)
 
@@ -438,7 +421,7 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         operation_key: str | None,
         delivery: InboxDelivery | None = None,
     ) -> None:
-        source, authorize_source = self._message_source(caller)
+        source = self._message_source(caller)
         sender = self._peer.delivery
         if sender is None:
             raise NotCurrentHostError("This host has no agent delivery configured")
@@ -454,21 +437,18 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             content,
             kind=InboxKind.PEER,
             delivery=delivery,
-            authorize_source=authorize_source,
         )
 
-    def _message_source(
-        self, caller: AgentCaller | ExternalCaller
-    ) -> tuple[UUID, Callable[[Connection], None]]:
+    def _message_source(self, caller: AgentCaller | ExternalCaller) -> UUID:
         if isinstance(caller, AgentCaller):
-            return caller.agent, caller.authorize_source
+            return caller.agent
         if caller.caller is None:
             raise PermissionError("An external message requires a verified caller")
-        return UUID(caller.caller), no_claim
+        return UUID(caller.caller)
 
     # meiva:note
-    # An SDK agent spawns a child under its live caller scope on this host, or asks the target
-    # node through `spawn_remote` after the same birth-scope check. An external MCP caller must
+    # An SDK agent spawns a child on this host, or asks the target node through `spawn_remote`
+    # after the local authorization. An external MCP caller must
     # carry a verified identity; the child records the external spawner. Remote spawns return no
     # local UUID, only the assigned alias.
     @overload
@@ -489,22 +469,18 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             if births is None:
                 raise PrincipalNotAuthorizedError("Managed birth is not configured on this host")
             target_host = await asyncio.to_thread(births.resolve_host, request.machine)
-            scope = caller.spawn_scope
             if target_host == self._local_node:
-                return await births.create_child(caller.agent, request, scope)
+                return await births.create_child(caller.agent, request)
             calls = self._peer.calls
             if calls is None:
                 raise NotCurrentHostError("Remote spawn requires peer agent calls on this host")
 
             def authorize_local() -> int | None:
-                with scope():
-                    _ = births.authorize_remote_spawn(caller.agent, request)
+                _ = births.authorize_remote_spawn(caller.agent, request)
                 return self._routing.alias_for(caller.agent)
 
             parent_alias = await asyncio.to_thread(authorize_local)
-            return await calls.spawn_remote(
-                caller.agent, parent_alias, target_host, request, caller.authorize_source
-            )
+            return await calls.spawn_remote(caller.agent, parent_alias, target_host, request)
         if not isinstance(request, SpawnAgentQuery):
             raise TypeError(
                 f"External spawn request is not SpawnAgentQuery: {type(request).__name__}"
@@ -566,7 +542,6 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
                 caller.agent,
                 resolved,
                 InterruptAgent(target=resolved, message=message, operation_key=operation_key),
-                caller.authorize_source,
             )
             if not isinstance(result, AgentInterruptResult):
                 raise TypeError("Agent interruption returned another result")
@@ -634,70 +609,18 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         return await asyncio.to_thread(run)
 
     # meiva:note
-    # Reserve the next call ordinal of a schedule process for one target before it sends. The
-    # ordinal belongs to this run: another process or slot cannot use it, and a send must name
-    # the target the ordinal was reserved for.
-    async def reserve_schedule_call(
-        self, process: ScheduleProcess, peer: OwnedProcess, target: int
-    ) -> int:
-        resolved = await self.resolve_agent(target)
-
-        def run() -> int:
-            with process.lock:
-                ordinal = next(process.ordinals)
-                process.calls[(*peer.birth_key(), ordinal)] = (resolved, None)
-            return ordinal
-
-        return await asyncio.to_thread(run)
-
-    # meiva:note
     # A schedule process sends as `machine-schedule:<node>` through the host's schedule sink,
-    # keyed by schedule, slot, process birth and call ordinal (a repeated send delivers once).
-    # Returns False when the ordinal was not reserved for this run; a reused ordinal with a
-    # different target or content is an operation conflict.
-    async def send_from_schedule(
-        self,
-        process: ScheduleProcess,
-        peer: OwnedProcess,
-        target: int,
-        ordinal: int,
-        content: str,
-    ) -> bool:
+    # keyed by the operation key its client chose, so a repeated send delivers once.
+    async def send_from_schedule(self, target: int, content: str, operation_key: str) -> None:
         resolved = await self.resolve_agent(target)
 
-        def run() -> bool:
+        def run() -> None:
             send = self._send_schedule_message
             if send is None:
                 raise NotCurrentHostError("This host cannot deliver schedule messages")
-            birth = peer.birth_key()
-            call = (*birth, ordinal)
-            content_digest = body_digest(content.encode())
-            with process.lock:
-                reserved = process.calls.get(call)
-                if reserved is None:
-                    return False
-                if reserved[0] != resolved or reserved[1] not in {None, content_digest}:
-                    raise OperationKeyConflictError(
-                        "schedule call ordinal identifies another effect"
-                    )
-                process.calls[call] = (resolved, content_digest)
-            key_digest = body_digest(
-                canonical_json(
-                    {
-                        "domain": "meiva.schedule-sdk-send.v2",
-                        "node": self._local_node,
-                        "schedule": process.schedule_id,
-                        "slot": format_instant(process.nominal),
-                        "peer": peer.pid,
-                        "peer_birth": f"{birth[1]}:{birth[2]}",
-                        "ordinal": ordinal,
-                    }
-                )
-            )
-            send(resolved, f"schedule-sdk:{key_digest}", content)
-            return True
+            send(resolved, f"schedule-sdk:{operation_key}", content)
 
-        return await asyncio.to_thread(run)
+        await asyncio.to_thread(run)
 
     # meiva:note
     # Two-stage search against the shared memory-search service: Stage 1 embeds the query and

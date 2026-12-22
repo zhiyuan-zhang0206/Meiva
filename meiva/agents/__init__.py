@@ -201,8 +201,9 @@ def send_message(
     choice: InboxDelivery | None = (
         None if raw_delivery is None else parse_inbox_delivery(raw_delivery)
     )
+    fresh_key = str(uuid4())
     if attachment_transport.send_schedule_message(
-        agent_id, content, operation_key=operation_key, delivery=choice
+        agent_id, content, operation_key=operation_key, delivery=choice, fresh_key=fresh_key
     ):
         return
     host = attachment_transport.require_host_client("meiva.agents.send_message")
@@ -213,7 +214,7 @@ def send_message(
         else operation_key
     )
     target = _peer_target(agent_id)
-    host.send(target, content, operation_key=str(uuid4()) if key is None else key, delivery=choice)
+    host.send(target, content, operation_key=fresh_key if key is None else key, delivery=choice)
 
 
 def get_last_message(agent_id: int | UUID | str) -> AgentMessageRow:

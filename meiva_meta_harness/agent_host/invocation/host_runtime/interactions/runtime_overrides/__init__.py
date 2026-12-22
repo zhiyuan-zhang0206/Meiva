@@ -359,12 +359,10 @@ class RuntimeHarnesses:
         agent: UUID,
         restart: PendingHarnessRestart,
         letter: str,
-        authorize: Callable[[], None],
     ) -> None:
         if await asyncio.to_thread(self.store.writes.client_owned, agent):
             raise RuntimeConflictError("The current session is owned by the attached client")
         request = await self._prepare_handoff(agent, restart.transition, letter)
-        authorize()
         if self.store.pending(agent) is not None:
             raise RuntimeConflictError("A harness restart is already queued")
         if self.active_harness(agent) != restart.transition.from_harness:

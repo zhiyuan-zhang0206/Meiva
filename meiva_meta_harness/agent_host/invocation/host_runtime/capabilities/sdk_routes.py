@@ -8,9 +8,7 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 from functools import partial
 
 from pydantic import BaseModel
@@ -20,7 +18,6 @@ from meiva.support.host_sdk import (
     HostSDKRefusal,
     HostSDKRequest,
     HostSDKResult,
-    SpawnAgent,
 )
 
 from .bindings import OPERATIONS
@@ -46,34 +43,26 @@ def _binding_for(request: HostSDKRequest) -> SdkBinding:
     return operation.sdk
 
 
-@dataclass(frozen=True, slots=True)
-class _Admission:
-    call: Callable[[HostSDKRequest], Awaitable[HostSDKResult | HostSDKRefusal]]
-    recheck_active: bool
-    require_active: Callable[[], None] | None
+type _Call = Callable[[HostSDKRequest], Awaitable[HostSDKResult | HostSDKRefusal]]
 
 
 def _admit_agent(
     binding: AgentSdkBinding,
     service: HostCapabilityService | None,
     caller: SdkCaller,
-) -> HostSDKRefusal | _Admission:
+) -> HostSDKRefusal | _Call:
     if not isinstance(caller, AgentCaller):
         return HostSDKRefusal(reason="unauthorized")
     if service is None and binding.service_required:
         return HostSDKRefusal(reason=binding.unavailable)
-    return _Admission(
-        call=partial(binding.call, service, caller),
-        recheck_active=binding.recheck_active,
-        require_active=caller.require_active,
-    )
+    return partial(binding.call, service, caller)
 
 
 def _admit(
     binding: SdkBinding,
     service: HostCapabilityService | None,
     caller: SdkCaller,
-) -> HostSDKRefusal | _Admission:
+) -> HostSDKRefusal | _Call:
     if isinstance(binding, ShellCompletionSdkBinding):
         if not isinstance(caller, (AgentCaller, DetachedShellCaller)):
             return HostSDKRefusal(reason="unauthorized")
@@ -87,22 +76,14 @@ def _admit(
                 )
             return await binding.call(service, caller, raw)
 
-        return _Admission(
-            call=call,
-            recheck_active=False,
-            require_active=caller.require_active if isinstance(caller, AgentCaller) else None,
-        )
+        return call
     if isinstance(binding, AgentSdkBinding):
         return _admit_agent(binding, service, caller)
     if not isinstance(caller, ScheduleProcessCaller):
         return HostSDKRefusal(reason="unauthorized")
     if service is None:
         return HostSDKRefusal(reason=binding.unavailable)
-    return _Admission(
-        call=partial(binding.call, service, caller),
-        recheck_active=binding.recheck_active,
-        require_active=caller.require_active,
-    )
+    return partial(binding.call, service, caller)
 
 
 async def dispatch(
@@ -114,11 +95,4 @@ async def dispatch(
     admitted = _admit(binding, service, caller)
     if isinstance(admitted, HostSDKRefusal):
         return admitted
-    # `spawn_agent` checks the caller inside its birth scope, preserving its
-    # `unauthorized` refusal for a handed-off caller.
-    if admitted.require_active is not None and not isinstance(request, SpawnAgent):
-        await asyncio.to_thread(admitted.require_active)
-    result = await admitted.call(request)
-    if admitted.recheck_active and admitted.require_active is not None:
-        await asyncio.to_thread(admitted.require_active)
-    return result
+    return await admitted(request)

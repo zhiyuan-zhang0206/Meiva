@@ -1,9 +1,7 @@
 import asyncio
-from collections.abc import Callable, Generator
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from sqlite3 import Connection
 from typing import Protocol
 from uuid import UUID
 
@@ -75,19 +73,12 @@ from meiva_meta_harness.host.net.peer_exchange import (
     PeerNotHomeReply,
 )
 
-type _SourceClaim = Callable[[Connection], None]
-
-
-def _no_claim(_conn: Connection) -> None:
-    return None
-
 
 class RemoteBirthHandler(Protocol):
     async def __call__(
         self,
         parent: UUID,
         request: SpawnAgent,
-        scope: Callable[[], AbstractContextManager[None]],
     ) -> tuple[UUID, int]: ...
 
 
@@ -131,15 +122,14 @@ class AgentPeerCalls:
         source: CallSource,
         target: UUID,
         request: HostAgentCall,
-        authorize_source: _SourceClaim = _no_claim,
     ) -> HostAgentResult:
         if isinstance(request, InterruptAgent):
             reply = await self.interrupt_target(
-                source, target, request.message, request.operation_key, authorize_source
+                source, target, request.message, request.operation_key
             )
             return AgentInterruptResult(interrupted=reply.interrupted)
         if isinstance(request, ReadAgentStatus):
-            reply = await self._call(source, target, ReadStatus(), authorize_source)
+            reply = await self._call(source, target, ReadStatus())
             if not isinstance(reply, StatusResult):
                 raise PeerContractError("peer Agent status did not return a status result")
             return AgentStatusRead(
@@ -150,7 +140,7 @@ class AgentPeerCalls:
                 last_seen_at=reply.last_seen_at,
                 unavailable_hosts=reply.unavailable_hosts,
             )
-        reply = await self._call(source, target, LastMessage(), authorize_source)
+        reply = await self._call(source, target, LastMessage())
         if not isinstance(reply, LastMessageResult):
             raise PeerContractError("peer Agent did not return its last message")
         return AgentLastMessageRead(text=reply.text)
@@ -161,29 +151,24 @@ class AgentPeerCalls:
         target: UUID,
         message: str | None,
         operation_key: str | None,
-        authorize_source: _SourceClaim = _no_claim,
     ) -> InterruptResult:
         key = OperationKey(operation_key or self.nonce()).value
-        snapshot = await self._call(source, target, Snapshot(), authorize_source)
+        snapshot = await self._call(source, target, Snapshot())
         if not isinstance(snapshot, TurnSnapshot):
             raise PeerContractError("Agent interruption requires a current turn snapshot")
         reply = await self._call(
             source,
             target,
             Interrupt(turn_id=snapshot.turn_id, operation_key=key, message=message),
-            authorize_source,
         )
         if not isinstance(reply, InterruptResult):
             raise PeerContractError("peer Agent did not return its interruption result")
         return reply
 
-    @contextmanager
-    def _source(self, source: UUID, authorize_source: _SourceClaim) -> Generator[Connection]:
-        with self.writes.local_turn_transaction(source, write=False) as (conn, state):
+    def _require_source(self, source: UUID) -> None:
+        with self.writes.local_turn_transaction(source, write=False) as (_, state):
             if not state.writable:
                 raise NotCurrentHostError("Agent operation requires its active source")
-            authorize_source(conn)
-            yield conn
 
     # meiva:note
     # A route can be stale: the directory remembered a node that is no longer the Agent's host,
@@ -194,19 +179,16 @@ class AgentPeerCalls:
         source: CallSource,
         target: UUID,
         operation: AgentOperation,
-        authorize_source: _SourceClaim,
     ) -> AgentOperationResult:
         try:
-            return await self._call_home(
-                source, target, await self._home(target), operation, authorize_source
-            )
+            return await self._call_home(source, target, await self._home(target), operation)
         except NotHomeError:
             if self.delivery is None:
                 raise
             home = await self.delivery.home_of(target)
             if home is None:
                 raise
-        return await self._call_home(source, target, home, operation, authorize_source)
+        return await self._call_home(source, target, home, operation)
 
     async def _call_home(
         self,
@@ -214,15 +196,13 @@ class AgentPeerCalls:
         target: UUID,
         home: AgentHome,
         operation: AgentOperation,
-        authorize_source: _SourceClaim,
     ) -> AgentOperationResult:
         local = self.writes.node.local_node
         query = AgentCall(target=target, nonce=self.nonce(), operation=operation)
 
         def prepare() -> None:
             if source is not None:
-                with self._source(source, authorize_source):
-                    pass
+                self._require_source(source)
             if home.node != local:
                 self.writes.require_known_host(home.node)
 
@@ -294,17 +274,16 @@ class AgentPeerCalls:
         source_alias: int | None,
         target_host: str,
         request: SpawnAgent,
-        authorize_source: _SourceClaim,
     ) -> int:
         """Spawn a child of `source` on another member; return its number."""
-        alias, _ = await self._spawn(source, source_alias, target_host, request, authorize_source)
+        alias, _ = await self._spawn(source, source_alias, target_host, request)
         return alias
 
     async def spawn_remote_external(
         self, spawner: UUID, target_host: str, request: SpawnAgent
     ) -> tuple[int, UUID]:
         """Spawn an Agent on another member for the external MCP identity `spawner`."""
-        return await self._spawn(None, None, target_host, request, _no_claim, spawner=spawner)
+        return await self._spawn(None, None, target_host, request, spawner=spawner)
 
     async def _spawn(
         self,
@@ -312,7 +291,6 @@ class AgentPeerCalls:
         source_alias: int | None,
         target_node: str,
         request: SpawnAgent,
-        authorize_source: _SourceClaim,
         *,
         spawner: UUID | None = None,
     ) -> tuple[int, UUID]:
@@ -323,8 +301,7 @@ class AgentPeerCalls:
         def prepare() -> AgentMessagePacket:
             self.writes.require_known_host(target_node)
             if source is not None:
-                with self._source(source, authorize_source):
-                    pass
+                self._require_source(source)
             body = RemoteSpawnCall(
                 nonce=self.nonce(),
                 parent_alias=source_alias,
@@ -423,4 +400,4 @@ class AgentPeerCalls:
         parent = parse_agent_uuid(packet.agent)
         if call.parent_alias is not None:
             await asyncio.to_thread(self.learn_number, parent, call.parent_alias)
-        return await remote_birth(parent, request, nullcontext)
+        return await remote_birth(parent, request)

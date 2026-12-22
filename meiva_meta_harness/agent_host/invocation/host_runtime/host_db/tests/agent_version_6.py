@@ -8,6 +8,9 @@ from pathlib import Path
 
 from base.host.boundary.untyped import object_sequence
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.version_4 import OUTBOX_DDL
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.version_7 import (
+    restore_registry_columns,
+)
 
 # The changed tables, copied from that release's DDL.
 _AGENT_TABLES = """
@@ -125,6 +128,7 @@ def downgrade_to_version_6(database: Path) -> None:
 def downgrade_host_to_version_6(database: Path) -> None:
     """Turn a current host.db, with its rows, back into a version 6 one."""
     with closing(sqlite3.connect(database)) as conn, conn:
+        restore_registry_columns(conn)
         _ = conn.executescript(OUTBOX_DDL)
         _ = conn.executescript(_OBSERVATIONS)
         _ = conn.execute("PRAGMA user_version = 6")

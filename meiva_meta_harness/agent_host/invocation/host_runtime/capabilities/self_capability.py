@@ -99,6 +99,10 @@ class SelfAccess:
     notify: Callable[[UUID], None] | None = None
 
 
+def _identified_at_entry(_conn: Connection) -> None:
+    """The SDK socket identified this Agent; external callers bring their own claim."""
+
+
 class SelfCapability:
     def __init__(
         self,
@@ -326,24 +330,21 @@ class SelfCapability:
         agent: UUID,
         body: AskBatch,
         operation_key: str,
-        authorize: QuestionClaim,
     ) -> list[int]:
         questions = self._access.questions
         if questions is None:
             raise RuntimeError("Questions are not configured on this host")
         asked = await asyncio.to_thread(
-            questions.ask, agent, body, OperationKey(operation_key), authorize
+            questions.ask, agent, body, OperationKey(operation_key), _identified_at_entry
         )
         self._notify(agent)
         return asked.ids
 
-    async def close_user_question(
-        self, agent: UUID, question_id: int, authorize: QuestionClaim
-    ) -> None:
+    async def close_user_question(self, agent: UUID, question_id: int) -> None:
         questions = self._access.questions
         if questions is None:
             raise RuntimeError("Questions are not configured on this host")
-        await asyncio.to_thread(questions.close, agent, question_id, authorize)
+        await asyncio.to_thread(questions.close, agent, question_id, _identified_at_entry)
         self._notify(agent)
 
     async def apply_steps(
@@ -351,9 +352,8 @@ class SelfCapability:
         agent: UUID,
         items: Sequence[StepItemIn],
         goal: str | None,
-        authorize: QuestionClaim,
     ) -> AgentStepsSnapshot:
         steps = self._access.steps
         if steps is None:
             raise RuntimeError("Steps are not configured on this host")
-        return await asyncio.to_thread(steps.set, agent, items, authorize, goal=goal)
+        return await asyncio.to_thread(steps.set, agent, items, _identified_at_entry, goal=goal)

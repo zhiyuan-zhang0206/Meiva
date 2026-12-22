@@ -17,8 +17,6 @@ from base.api_contracts.host.host_capability_wire import (
     ManageSchedule,
     MemorySearchRead,
     ReadBornChain,
-    ReservedScheduleCall,
-    ReserveScheduleCall,
     ScheduleWritten,
     SearchMemory,
     SendFromSchedule,
@@ -147,7 +145,6 @@ from .handlers import (
     read_memory_mcp,
     release_shell_sdk,
     renew_shell_sdk,
-    reserve_schedule_sdk,
     restart_self_sdk,
     search_memory_mcp,
     search_memory_sdk,
@@ -206,7 +203,6 @@ AGENT_DIRECTORY = OperationBinding(
         ReadAgentDirectory,
         result=AgentDirectoryRead,
         call=directory_sdk,
-        recheck_active=True,
         unavailable="cluster_unavailable",
     ),
     mcp=mcp_binding(AgentDirectoryQuery, AgentDirectoryPage[int], directory_mcp),
@@ -225,7 +221,6 @@ GET_STATUS = OperationBinding(
         ReadAgentStatus,
         result=AgentStatusRead,
         call=get_status_sdk,
-        recheck_active=True,
     ),
     mcp=mcp_binding(GetStatusQuery, AgentStatusRow, get_status_mcp),
 )
@@ -241,7 +236,6 @@ GET_LAST_MESSAGE = OperationBinding(
         ReadAgentLastMessage,
         result=AgentLastMessageRead,
         call=get_last_message_sdk,
-        recheck_active=True,
     ),
     mcp=mcp_binding(GetLastMessageQuery, AgentMessageRow, get_last_message_mcp),
 )
@@ -507,31 +501,17 @@ SET_STEPS = OperationBinding(
     mcp=mcp_binding(SetStepsQuery, StepsResult, set_steps_mcp, caller="required"),
 )
 
-SCHEDULE_RESERVE = OperationBinding(
-    key="schedule_reserve",
-    family="schedule-process",
-    description=(
-        "Reserve the next call ordinal of a running schedule process for a numeric Agent alias."
-    ),
-    sdk=schedule_sdk_binding(
-        ReserveScheduleCall,
-        result=ReservedScheduleCall,
-        call=reserve_schedule_sdk,
-    ),
-)
-
 SCHEDULE_SEND = OperationBinding(
     key="schedule_send",
     family="schedule-process",
     description=(
-        "Send a message from a running schedule process to a numeric Agent alias using the call "
-        "ordinal it reserved; a repeated ordinal and content delivers once."
+        "Send a message from a running schedule process to a numeric Agent alias; a repeated "
+        "operation key delivers once."
     ),
     sdk=schedule_sdk_binding(
         SendFromSchedule,
         result=SendDelivered,
         call=send_from_schedule_sdk,
-        recheck_active=True,
     ),
 )
 
@@ -610,7 +590,6 @@ SELF_TIMELINE = OperationBinding(
         ReadSelfTimeline,
         result=SelfTimelineRead,
         call=self_timeline_sdk,
-        recheck_active=True,
     ),
 )
 
@@ -628,7 +607,6 @@ OPERATIONS = OperationTable(
         MANAGE_SCHEDULE,
         LIST_SCHEDULES,
         GET_SCHEDULE,
-        SCHEDULE_RESERVE,
         SCHEDULE_SEND,
         MEMORY_SEARCH,
         MEMORY_READ,

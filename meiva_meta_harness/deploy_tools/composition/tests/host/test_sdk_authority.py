@@ -354,14 +354,11 @@ async def test_ordinary_agent_sdk_reads_require_a_registered_process(
             "interrupt",
         )
         with launch.register(caller.pid):
-            for wire in (
-                b'{"action":"schedule_reserve","target":42}',
-                b'{"action":"schedule_send","target":42,"ordinal":1,"content":"tick"}',
-            ):
-                assert object_of(json.loads, await _request(caller, b"wire:" + wire)) == {
-                    "result": "refused",
-                    "reason": "unauthorized",
-                }
+            wire = b'{"action":"schedule_send","target":42,"operation_key":"k","content":"tick"}'
+            assert object_of(json.loads, await _request(caller, b"wire:" + wire)) == {
+                "result": "refused",
+                "reason": "unauthorized",
+            }
             assert await _request(caller, b"status") == "running"
             assert await _request(caller, b"last") == "None"
         await _reject_every_agent_row(caller)
@@ -393,7 +390,8 @@ async def _assert_mounted_directory(
     directory, node = bridge.peer_directory, bridge.writes.node
     assert isinstance(directory, RecordedDirectory)
     directory.on_read = partial(record_host, node.host_db, AGENT, "air", local_node=node.local_node)
-    assert (await _request(caller, b"list")).endswith("unavailable")
+    # The host is checked when a request arrives, so the one already reading still answers.
+    assert await _request(caller, b"list") == "[42]"
     assert (await _request(caller, b"list")).endswith("unavailable")
     assert (await _request(caller, b"status")).endswith("unavailable")
     assert (await _request(caller, b"last")).endswith("unavailable")
@@ -580,9 +578,9 @@ async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_
         sdk.register_schedule_process(caller.pid, 3, nominal)
         slots.running[caller.pid] = (3, nominal)
         for wire in (
-            b'{"action":"schedule_reserve","target":"42"}',
-            b'{"action":"schedule_reserve","target":42,"extra":true}',
-            b'{"action":"schedule_send","target":42,"ordinal":0,"content":"tick"}',
+            b'{"action":"schedule_send","target":"42","operation_key":"k","content":"tick"}',
+            b'{"action":"schedule_send","target":42,"operation_key":"","content":"tick"}',
+            b'{"action":"schedule_send","target":42,"content":"tick"}',
         ):
             assert object_of(json.loads, await _request(caller, b"wire:" + wire)) == {
                 "result": "refused",
@@ -590,33 +588,11 @@ async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_
             }
         assert object_of(
             json.loads,
-            await _request(caller, b'wire:{"action":"schedule_reserve","target":999}'),
-        ) == {"result": "refused", "reason": "unknown_alias"}
-        assert object_of(
-            json.loads,
             await _request(
                 caller,
-                b'wire:{"action":"schedule_send","target":42,"ordinal":999,"content":"tick"}',
-            ),
-        ) == {"result": "refused", "reason": "unauthorized"}
-        assert object_of(
-            json.loads,
-            await _request(
-                caller,
-                b'wire:{"action":"schedule_send","target":999,"ordinal":1,"content":"tick"}',
+                b'wire:{"action":"schedule_send","target":999,"operation_key":"k","content":"tick"}',
             ),
         ) == {"result": "refused", "reason": "unknown_alias"}
-        assert object_of(
-            json.loads,
-            await _request(caller, b'wire:{"action":"schedule_reserve","target":42}'),
-        ) == {"result": "schedule_reserved", "ordinal": 1}
-        assert object_of(
-            json.loads,
-            await _request(
-                caller,
-                b'wire:{"action":"schedule_send","target":43,"ordinal":1,"content":"tick"}',
-            ),
-        ) == {"result": "refused", "reason": "operation_conflict"}
         assert await _request(caller, b"schedule-send") == "delivered"
         assert await _request(caller, b"schedule-send-remote") == "delivered"
         assert [(target, content) for target, _key, content in sent] == [
@@ -624,13 +600,6 @@ async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_
             (OTHER_AGENT, "tick"),
         ]
         assert len({key for _target, key, _content in sent}) == 2
-        assert object_of(
-            json.loads,
-            await _request(
-                caller,
-                b'wire:{"action":"schedule_send","target":42,"ordinal":2,"content":"other"}',
-            ),
-        ) == {"result": "refused", "reason": "operation_conflict"}
         slots.running.clear()
         await _reject_unauthorized(caller, b"schedule-send")
         assert len(sent) == 2
@@ -664,13 +633,9 @@ async def test_a_schedule_process_send_without_a_sink_is_unavailable(
         slots.running[caller.pid] = (3, nominal)
         assert object_of(
             json.loads,
-            await _request(caller, b'wire:{"action":"schedule_reserve","target":42}'),
-        ) == {"result": "schedule_reserved", "ordinal": 1}
-        assert object_of(
-            json.loads,
             await _request(
                 caller,
-                b'wire:{"action":"schedule_send","target":42,"ordinal":1,"content":"tick"}',
+                b'wire:{"action":"schedule_send","target":42,"operation_key":"k","content":"tick"}',
             ),
         ) == {"result": "refused", "reason": "unavailable"}
 

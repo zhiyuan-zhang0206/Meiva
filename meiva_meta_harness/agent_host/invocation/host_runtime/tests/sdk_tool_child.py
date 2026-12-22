@@ -3,7 +3,7 @@ import socket
 import subprocess
 import sys
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from meiva.support.host_sdk import HostSDKClient, HostSDKError, SpawnAgent
@@ -83,7 +83,9 @@ def main() -> None:
             elif action == "identity":
                 reply = str(client.identity().agent)
             elif action.startswith("schedule-send"):
-                client.send_from_schedule(43 if action.endswith("-remote") else 42, "tick")
+                client.send_from_schedule(
+                    43 if action.endswith("-remote") else 42, "tick", operation_key=str(uuid4())
+                )
                 reply = "delivered"
             elif action == "spawn-flexible":
                 reply = str(

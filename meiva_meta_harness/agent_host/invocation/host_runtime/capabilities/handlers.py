@@ -18,8 +18,6 @@ from base.api_contracts.host.host_capability_wire import (
     ManageSchedule,
     MemorySearchRead,
     ReadBornChain,
-    ReservedScheduleCall,
-    ReserveScheduleCall,
     ScheduleWritten,
     SearchMemory,
     SendFromSchedule,
@@ -380,33 +378,15 @@ async def born_chain_sdk(
     return BornChainRead(ancestors=service.born_chain(caller.agent))
 
 
-async def reserve_schedule_sdk(
-    service: HostCapabilityService, caller: ScheduleProcessCaller, request: ReserveScheduleCall
-) -> HostSDKResult | HostSDKRefusal:
-    try:
-        ordinal = await service.reserve_schedule_call(caller.process, caller.peer, request.target)
-    except UnknownAgentError:
-        return HostSDKRefusal(reason="unknown_alias")
-    return ReservedScheduleCall(ordinal=ordinal)
-
-
 async def send_from_schedule_sdk(
-    service: HostCapabilityService, caller: ScheduleProcessCaller, request: SendFromSchedule
+    service: HostCapabilityService, _caller: ScheduleProcessCaller, request: SendFromSchedule
 ) -> HostSDKResult | HostSDKRefusal:
     try:
-        accepted = await service.send_from_schedule(
-            caller.process,
-            caller.peer,
-            request.target,
-            request.ordinal,
-            request.content,
-        )
+        await service.send_from_schedule(request.target, request.content, request.operation_key)
     except UnknownAgentError:
         return HostSDKRefusal(reason="unknown_alias")
     except MessageNotDeliveredError as error:
         return HostSDKRefusal(reason="not_delivered", detail=str(error))
-    if not accepted:
-        return HostSDKRefusal(reason="unauthorized")
     return SendDelivered()
 
 
@@ -428,9 +408,7 @@ async def ask_user_sdk(
 ) -> HostSDKResult | HostSDKRefusal:
     if not service.supports_questions:
         return HostSDKRefusal(reason="unauthorized")
-    ids = await service.ask_user(
-        caller.agent, request.body, request.operation_key, caller.authorize_source
-    )
+    ids = await service.ask_user(caller.agent, request.body, request.operation_key)
     return QuestionsAsked(ids=ids)
 
 
@@ -440,7 +418,7 @@ async def close_user_question_sdk(
     if not service.supports_questions:
         return HostSDKRefusal(reason="unauthorized")
     try:
-        await service.close_user_question(caller.agent, request.id, caller.authorize_source)
+        await service.close_user_question(caller.agent, request.id)
     except KeyError:
         return HostSDKRefusal(reason="question_not_found")
     return QuestionClosed()
@@ -451,9 +429,7 @@ async def set_steps_sdk(
 ) -> HostSDKResult | HostSDKRefusal:
     if not service.supports_steps:
         return HostSDKRefusal(reason="unauthorized")
-    snapshot = await service.apply_steps(
-        caller.agent, request.steps, request.goal, caller.authorize_source
-    )
+    snapshot = await service.apply_steps(caller.agent, request.steps, request.goal)
     return StepsUpdatedResult(snapshot=snapshot)
 
 

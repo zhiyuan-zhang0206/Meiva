@@ -20,7 +20,6 @@ from base.api_contracts.host.host_capability_wire import (
     SDK_SLOW_TIMEOUT_SECONDS,
     CreateSchedule,
     ManageSchedule,
-    ReserveScheduleCall,
     SdkWire,
     SearchMemory,
     SendFromSchedule,
@@ -107,7 +106,6 @@ def test_operation_rows_cover_the_mounted_transports_once() -> None:
         "manage_schedule",
         "list_schedules",
         "get_schedule",
-        "schedule_reserve",
         "schedule_send",
         "memory_search",
         "memory_read",
@@ -153,7 +151,6 @@ def test_operation_rows_bind_sdk_and_mcp_transports() -> None:
     assert {key for key, row in by_key.items() if row.sdk and row.mcp} == both
     assert {key for key, row in by_key.items() if row.sdk and not row.mcp} == {
         "born_chain",
-        "schedule_reserve",
         "schedule_send",
         "identity",
         "shell_allocate",
@@ -178,26 +175,23 @@ def test_operation_rows_bind_sdk_and_mcp_transports() -> None:
 def test_peer_rows_use_the_agent_principal_and_schedule_rows_the_process_principal() -> None:
     by_key = {operation.key: operation for operation in OPERATIONS}
     assert by_key["list_machines"].sdk is None and by_key["list_machines"].mcp is not None
-    for key, recheck in (
-        ("get_status", True),
-        ("get_last_message", True),
-        ("send_message", False),
-        ("spawn_agent", False),
-        ("interrupt_agent", False),
-        ("identity", False),
-        ("ask", False),
-        ("close_question", False),
-        ("set_steps", False),
+    for key in (
+        "get_status",
+        "get_last_message",
+        "send_message",
+        "spawn_agent",
+        "interrupt_agent",
+        "identity",
+        "ask",
+        "close_question",
+        "set_steps",
     ):
         binding = by_key[key].sdk
         assert binding is not None
         assert binding.principal == "agent"
-        assert binding.recheck_active is recheck
-    for key in ("schedule_reserve", "schedule_send"):
-        operation = by_key[key]
-        binding = operation.sdk
-        assert binding is not None and binding.principal == "schedule_process"
-        assert operation.mcp is None
+    operation = by_key["schedule_send"]
+    assert operation.sdk is not None and operation.sdk.principal == "schedule_process"
+    assert operation.mcp is None
 
 
 def test_identity_row_does_not_require_the_capability_service() -> None:
@@ -921,31 +915,22 @@ def test_sdk_peer_effect_requests_keep_their_wire_shape() -> None:
 
 
 @pytest.mark.parametrize(
-    ("model", "args"),
+    "args",
     [
-        (ReserveScheduleCall, {"target": "405"}),
-        (ReserveScheduleCall, {"target": True}),
-        (ReserveScheduleCall, {"target": 405, "extra": True}),
-        (SendFromSchedule, {"target": 405, "ordinal": 0, "content": "tick"}),
-        (SendFromSchedule, {"target": 405, "ordinal": 1}),
-        (SendFromSchedule, {"target": 405, "ordinal": 1, "content": 2}),
-        (SendFromSchedule, {"target": 405, "ordinal": 1, "content": "tick", "extra": True}),
+        {"target": "405", "operation_key": "one", "content": "tick"},
+        {"target": 405, "operation_key": "", "content": "tick"},
+        {"target": 405, "content": "tick"},
+        {"target": 405, "operation_key": "one"},
+        {"target": 405, "operation_key": "one", "content": 2},
+        {"target": 405, "operation_key": "one", "content": "tick", "extra": True},
     ],
 )
-def test_schedule_process_requests_fail_fast_on_invalid_wire_arguments(
-    model: type[ReserveScheduleCall | SendFromSchedule], args: dict[str, object]
-) -> None:
+def test_schedule_send_fails_fast_on_invalid_wire_arguments(args: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
-        _ = model.model_validate(args)
+        _ = SendFromSchedule.model_validate(args)
 
 
 def test_schedule_process_requests_keep_their_wire_shape() -> None:
-    reserve = ReserveScheduleCall.model_validate({"target": 405})
-    send = SendFromSchedule.model_validate({"target": 405, "ordinal": 1, "content": "tick"})
-    assert reserve.model_dump(mode="json") == {"action": "schedule_reserve", "target": 405}
-    assert send.model_dump(mode="json") == {
-        "action": "schedule_send",
-        "target": 405,
-        "ordinal": 1,
-        "content": "tick",
-    }
+    args = {"target": 405, "operation_key": "one", "content": "tick"}
+    send = SendFromSchedule.model_validate(args)
+    assert send.model_dump(mode="json") == {"action": "schedule_send", **args}

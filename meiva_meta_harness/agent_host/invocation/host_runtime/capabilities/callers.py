@@ -8,16 +8,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
-from sqlite3 import Connection
 from uuid import UUID
 
-from base.native_process.ownership import OwnedProcess
 from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
-
-from .schedule_process import ScheduleProcess
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,9 +24,6 @@ class CapabilityRouting:
 @dataclass(frozen=True, slots=True)
 class AgentCaller:
     agent: UUID
-    require_active: Callable[[], None]
-    authorize_source: Callable[[Connection], None]
-    spawn_scope: Callable[[], AbstractContextManager[None]]
     workspace: Path | None = None
     alias_for: Callable[[UUID], int | None] | None = None
 
@@ -45,9 +37,7 @@ class ExternalCaller:
 
 @dataclass(frozen=True, slots=True)
 class ScheduleProcessCaller:
-    process: ScheduleProcess
-    peer: OwnedProcess
-    require_active: Callable[[], None]
+    """A schedule script run the engine still lists as running; it names no Agent."""
 
 
 @dataclass(frozen=True, slots=True)

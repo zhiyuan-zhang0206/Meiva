@@ -1,6 +1,5 @@
 import asyncio
 import json
-from contextlib import nullcontext
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -273,9 +272,7 @@ async def test_managed_birth_writes_only_host_db(
         asyncio.Event(),
     )
     parent = config.agents[0].agent
-    alias = await birth.create_child(
-        parent, SpawnAgent(model="child-model", label="child"), nullcontext
-    )
+    alias = await birth.create_child(parent, SpawnAgent(model="child-model", label="child"))
     (child,) = registered
     assert request.config.read_bytes() == bootstrap
     assert not (request.home / "state" / "births").exists()
@@ -326,12 +323,10 @@ async def test_managed_birth_commits_registry_and_number_together(
     )
     blocker = route_row(RouteConfig(agent=_CHILD, host_node="air"))
     with registry.write() as conn:
-        _ = upsert_rows(conn, (blocker,), recorded_at=registry.recorded_at())
+        _ = upsert_rows(conn, (blocker,))
     parent = config.agents[0].agent
     with pytest.raises(RegistryConflictError, match="registered as a remote route"):
-        _ = await birth.create_child(
-            parent, SpawnAgent(model="child-model", label="child"), nullcontext
-        )
+        _ = await birth.create_child(parent, SpawnAgent(model="child-model", label="child"))
     assert not (tmp_path / "child-workspaces" / str(_CHILD)).exists()
     assert not registered
     with HOST_DB.read(registry.database, timeout_s=2) as conn:
@@ -347,9 +342,7 @@ async def test_managed_birth_commits_registry_and_number_together(
     with registry.write() as conn:
         _ = conn.execute("DELETE FROM host_agent_registry WHERE agent_uuid = ?", (str(_CHILD),))
 
-    alias = await birth.create_child(
-        parent, SpawnAgent(model="child-model", label="child"), nullcontext
-    )
+    alias = await birth.create_child(parent, SpawnAgent(model="child-model", label="child"))
     assert alias == 101
     (child,) = registered
     assert child.agent == _CHILD
@@ -363,7 +356,7 @@ async def test_managed_birth_commits_registry_and_number_together(
         ).fetchone() == (1,)
 
 
-def test_host_registry_update_model_persists_columns_and_entry_json(tmp_path: Path) -> None:
+def test_host_registry_update_model_persists_entry_json(tmp_path: Path) -> None:
     agent = _CHILD
     entry = AgentConfig(
         agent=agent,
@@ -387,14 +380,13 @@ def test_host_registry_update_model_persists_columns_and_entry_json(tmp_path: Pa
         "gemini-4-neon",
         "high",
     )
-    row_adapter = TypeAdapter(tuple[str | None, str | None, str])
+    row_adapter = TypeAdapter(tuple[str])
     with HOST_DB.read(registry.database, timeout_s=2) as conn:
         raw_row: object = conn.execute(
-            "SELECT model, reasoning_effort, entry_json FROM host_agent_registry WHERE agent_uuid = ?",
+            "SELECT entry_json FROM host_agent_registry WHERE agent_uuid = ?",
             (str(agent),),
         ).fetchone()
-    model, effort, entry_json = row_adapter.validate_python(raw_row, strict=True)
-    assert (model, effort) == ("gemini-4-neon", "high")
+    (entry_json,) = row_adapter.validate_python(raw_row, strict=True)
     reloaded = AgentConfig.model_validate_json(entry_json)
     assert (reloaded.model, reloaded.reasoning_effort) == ("gemini-4-neon", "high")
 
@@ -405,10 +397,9 @@ def test_host_registry_update_model_persists_columns_and_entry_json(tmp_path: Pa
     )
     with HOST_DB.read(registry.database, timeout_s=2) as conn:
         raw_row = conn.execute(
-            "SELECT model, reasoning_effort, entry_json FROM host_agent_registry WHERE agent_uuid = ?",
+            "SELECT entry_json FROM host_agent_registry WHERE agent_uuid = ?",
             (str(agent),),
         ).fetchone()
-    model, effort, entry_json = row_adapter.validate_python(raw_row, strict=True)
-    assert (model, effort) == ("gemini-pro-orchestrator", None)
+    (entry_json,) = row_adapter.validate_python(raw_row, strict=True)
     reloaded = AgentConfig.model_validate_json(entry_json)
     assert (reloaded.model, reloaded.reasoning_effort) == ("gemini-pro-orchestrator", None)

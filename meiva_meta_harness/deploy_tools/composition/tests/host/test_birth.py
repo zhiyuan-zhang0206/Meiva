@@ -1,13 +1,10 @@
 import asyncio
 import json
 import os
-import threading
-from collections.abc import Callable, Generator
-from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass, replace
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import Lock
 from typing import cast
 from uuid import UUID
 
@@ -278,7 +275,7 @@ def _fail_birth_once_on_a_remote_route(
     """Make the first birth fail on a conflicting route, then clear it."""
     blocker = route_row(RouteConfig(agent=_BIRTH_AGENT, host_node="air"))
     with registry.write() as conn:
-        _ = upsert_rows(conn, (blocker,), recorded_at="2026-12-17T00:00:00+00:00")
+        _ = upsert_rows(conn, (blocker,))
     with pytest.raises(RegistryConflictError, match="registered as a remote route"):
         _ = configure_birth(request, allocate_agent=allocate, registry=registry)
     assert read_config(request.config, home=request.home).agents == [old_agent]
@@ -457,11 +454,11 @@ async def test_managed_birth_service_distinguishes_unauthorized_from_unavailable
     assert not birth.allows_parent(parent.agent)
     assert not birth.permits_spawn(parent.agent, spawn)
     with pytest.raises(PrincipalNotAuthorizedError):
-        _ = await birth.create_child(unknown, spawn, nullcontext)
+        _ = await birth.create_child(unknown, spawn)
     with pytest.raises(PrincipalNotAuthorizedError):
         _ = birth.authorize_remote_spawn(unknown, spawn)
     with pytest.raises(RuntimeError, match="agent numbering is not configured"):
-        _ = await birth.create_child(parent.agent, spawn, nullcontext)
+        _ = await birth.create_child(parent.agent, spawn)
     with pytest.raises(RuntimeError, match="agent numbering is not configured"):
         _ = birth.authorize_remote_spawn(parent.agent, spawn)
     with pytest.raises(RuntimeError, match="agent numbering is not configured"):
@@ -477,7 +474,7 @@ async def test_managed_birth_service_distinguishes_unauthorized_from_unavailable
     assert not stopping_birth.allows_parent(stop_parent.agent)
     assert not stopping_birth.permits_spawn(stop_parent.agent, spawn)
     with pytest.raises(RuntimeError, match="Host is stopping"):
-        _ = await stopping_birth.create_child(stop_parent.agent, spawn, nullcontext)
+        _ = await stopping_birth.create_child(stop_parent.agent, spawn)
     with pytest.raises(RuntimeError, match="Host is stopping"):
         _ = stopping_birth.authorize_remote_spawn(stop_parent.agent, spawn)
     with pytest.raises(RuntimeError, match="Host is stopping"):
@@ -490,75 +487,11 @@ async def test_managed_birth_service_distinguishes_unauthorized_from_unavailable
     assert not empty_birth.allows_parent(empty_parent.agent)
     assert not empty_birth.permits_spawn(empty_parent.agent, spawn)
     with pytest.raises(RuntimeError, match="no local child birth harnesses are configured"):
-        _ = await empty_birth.create_child(empty_parent.agent, spawn, nullcontext)
+        _ = await empty_birth.create_child(empty_parent.agent, spawn)
     with pytest.raises(RuntimeError, match="no local child birth harnesses are configured"):
         _ = empty_birth.authorize_remote_spawn(empty_parent.agent, spawn)
     with pytest.raises(RuntimeError, match="no local child birth harnesses are configured"):
         _ = await empty_birth.create_external_child(spawn, spawner=empty_parent.agent)
-
-
-# The host's gate waits forever, so a held gate freezes the event loop and the test with it. This
-# one gives up instead: a deadlock is a `TimeoutError` at the coroutine that would have frozen.
-class _BoundedGate:
-    def __init__(self) -> None:
-        self._lock = Lock()
-
-    def __enter__(self) -> None:
-        if not self._lock.acquire(timeout=1.5):
-            raise TimeoutError("the commit gate is held by a birth that waits for this event loop")
-
-    def __exit__(self, *_exc: object) -> None:
-        self._lock.release()
-
-
-async def test_a_birth_never_holds_the_commit_gate_across_the_event_loop(tmp_path: Path) -> None:
-    numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
-    request, state, parent = managed_birth_state(tmp_path, numbering=numbering)
-    opened = birth_writer(request, state.config)
-    writes = replace(opened, node=replace(opened.node, commit_gate=_BoundedGate()))
-    numbers = fixture_numbers(request.home / "state")
-    _ = provision(writes, state.config, numbers=numbers, home=request.home, user_home=request.home)
-    loop = asyncio.get_running_loop()
-    in_scope = asyncio.Event()
-    contending = threading.Event()
-
-    @contextmanager
-    def caller_scope() -> Generator[None]:
-        with writes.local_turn_transaction(parent.agent, write=False):
-            _ = loop.call_soon_threadsafe(in_scope.set)
-            yield
-
-    # The birth allocates its Agent inside the scope, so it cannot finish before the contender runs.
-    def allocate() -> UUID:
-        assert contending.wait(timeout=5)
-        return _BIRTH_AGENT
-
-    async def noop_register(_entry: AgentConfig) -> None:
-        return None
-
-    async def contend_on_the_loop() -> None:
-        _ = await in_scope.wait()
-        contending.set()
-        with writes.local_turn_transaction(parent.agent, write=False):
-            pass
-
-    birth = ManagedBirthService(
-        state,
-        writes,
-        numbers,
-        lambda: datetime(2026, 12, 22, tzinfo=UTC),
-        allocate,
-        noop_register,
-        asyncio.Event(),
-    )
-    spawn = SpawnAgent(harness=Harness.CODEX, model="child-model", label="worker")
-    async with asyncio.TaskGroup() as tasks:
-        child = tasks.create_task(birth.create_child(parent.agent, spawn, caller_scope))
-        _ = tasks.create_task(contend_on_the_loop())
-
-    (born,) = state.registry.managed_children()
-    assert born.agent == _BIRTH_AGENT
-    assert numbers.number(born.agent) == child.result()
 
 
 @dataclass(frozen=True, slots=True)
@@ -681,9 +614,7 @@ async def test_birth_workers_register_workspace_for_live_document_and_file_reads
             active=active,
         )
         _ = await service.create_child(
-            parent.agent,
-            SpawnAgent(model="child-model", label="fresh-child"),
-            nullcontext,
+            parent.agent, SpawnAgent(model="child-model", label="fresh-child")
         )
         assert _BIRTH_AGENT in active
         assert _BIRTH_AGENT in roster

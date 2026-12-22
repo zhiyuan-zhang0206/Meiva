@@ -23,10 +23,9 @@ def _ensure(database: Path) -> None:
 def _record_host(conn: Connection, agent: UUID, host_node: str | None, *, local_node: str) -> None:
     local = host_node == local_node
     _ = conn.execute(
-        "INSERT INTO host_agent_registry (agent_uuid, kind, status, display_to_user, "
-        "entry_json, position, created_at, updated_at, host_node) "
-        "VALUES (?, ?, ?, 1, '{}', "
-        "(SELECT COALESCE(MAX(position), -1) + 1 FROM host_agent_registry), '', '', ?) "
+        "INSERT INTO host_agent_registry (agent_uuid, kind, status, entry_json, position, "
+        "host_node) VALUES (?, ?, ?, '{}', "
+        "(SELECT COALESCE(MAX(position), -1) + 1 FROM host_agent_registry), ?) "
         "ON CONFLICT (agent_uuid) DO UPDATE SET kind = excluded.kind, "
         "status = excluded.status, host_node = excluded.host_node",
         (

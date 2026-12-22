@@ -123,10 +123,6 @@ async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> Attac
     return None
 
 
-def require_claim(_conn: object) -> None:
-    return None
-
-
 @asynccontextmanager
 async def _wire(
     host: HostLocalWrites,
@@ -200,7 +196,7 @@ async def test_peer_status_read_uses_injected_attached_status(
             learn_number=_learns_no_number,
             read_attached_status=_no_attached_status,
         )
-        result = await calls.call(AGENT, OTHER_AGENT, ReadAgentStatus(target=42), require_claim)
+        result = await calls.call(AGENT, OTHER_AGENT, ReadAgentStatus(target=42))
     expected_working = expected == "running"
     expected_liveness = (
         "unavailable" if expected == "unavailable" else ("working" if expected_working else "idle")
@@ -244,7 +240,7 @@ async def test_peer_status_reads_durable_bridge_projection(
             learn_number=_learns_no_number,
             read_attached_status=_no_attached_status,
         )
-        result = await calls.call(AGENT, OTHER_AGENT, ReadAgentStatus(target=42), require_claim)
+        result = await calls.call(AGENT, OTHER_AGENT, ReadAgentStatus(target=42))
     assert result == AgentStatusRead(
         status="running" if has_projection else "unavailable",
         working=has_projection,
@@ -283,7 +279,6 @@ async def test_peer_status_carries_a_cloud_agents_last_contact(tmp_path: Path) -
             read_running=_unexpected_running,
             agent_calls=calls,
             source=AGENT,
-            authorize_source=require_claim,
         )
     assert snapshot == PeerStatusSnapshot(
         "unavailable", working=False, active=False, liveness="unavailable", last_seen_at=_now()

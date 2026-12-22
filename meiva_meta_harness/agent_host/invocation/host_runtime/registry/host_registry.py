@@ -40,12 +40,6 @@ def agent_row(entry: AgentConfig, kind: AgentKind) -> RegistryRow:
         kind=kind,
         status="active" if entry.activate else "inactive",
         entry_json=entry.model_dump_json(exclude_unset=True),
-        parent=None if entry.parent is None else str(entry.parent),
-        harness=entry.harness.value,
-        model=entry.model,
-        reasoning_effort=entry.reasoning_effort,
-        workspace=str(entry.workspace),
-        display_to_user=entry.display_to_user,
         host_node=entry.host_node,
     )
 
@@ -111,7 +105,7 @@ class HostRegistry:
                 *(route_row(route) for route in routes),
             ]
             if rows:
-                _ = upsert_rows(conn, rows, recorded_at=recorded_at)
+                _ = upsert_rows(conn, rows)
             if documents:
                 replace_documents(conn, documents, recorded_at=recorded_at)
             mark_imported(conn, source_sha256, recorded_at=recorded_at)
@@ -138,7 +132,7 @@ class HostRegistry:
                 raise RegistryConflictError("the birth identity is registered as a remote route")
             if AgentConfig.model_validate_json(prior_body) != entry:
                 raise RegistryConflictError("birth identity is already configured differently")
-        _ = upsert_rows(conn, (agent_row(entry, kind),), recorded_at=self.recorded_at())
+        _ = upsert_rows(conn, (agent_row(entry, kind),))
 
     def managed_children(self) -> tuple[AgentConfig, ...]:
         if not self.database.is_file():
@@ -182,7 +176,7 @@ class HostRegistry:
                     "reasoning_effort": target_effort,
                 }
             )
-            _ = upsert_rows(conn, (agent_row(updated, kind),), recorded_at=self.recorded_at())
+            _ = upsert_rows(conn, (agent_row(updated, kind),))
             return True, updated.model, updated.reasoning_effort
 
 

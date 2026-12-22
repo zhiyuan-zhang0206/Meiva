@@ -153,6 +153,7 @@ def send_schedule_message(
     *,
     operation_key: str | None,
     delivery: InboxDelivery | None = None,
+    fresh_key: str,
 ) -> bool:
     client = node_schedule_client()
     if client is None:
@@ -161,5 +162,5 @@ def send_schedule_message(
         raise ValueError("schedule messages require an approved numeric Agent destination")
     if delivery is not None:
         raise ValueError("schedule messages do not choose delivery")
-    client.send_from_schedule(target, content)
+    client.send_from_schedule(target, content, operation_key=fresh_key)
     return True

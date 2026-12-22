@@ -57,7 +57,7 @@ def seeded_home(
             *(route_row(route) for route in remote),
         ]
         if rows:
-            _ = upsert_rows(conn, rows, recorded_at=registry.recorded_at())
+            _ = upsert_rows(conn, rows)
         _ = conn.executemany(
             "INSERT INTO host_agent_numbers (agent, alias) VALUES (?, ?)",
             [

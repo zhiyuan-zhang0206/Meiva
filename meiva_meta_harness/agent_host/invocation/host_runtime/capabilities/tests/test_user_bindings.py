@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import json
-from contextlib import contextmanager
-from datetime import UTC, datetime
 from hashlib import sha256
 
 import httpx
@@ -13,7 +11,6 @@ from fastapi import Response
 from pydantic import BaseModel, ValidationError
 
 from base.api_contracts.host.agent_roster import RosterAgent
-from base.native_process.ownership import OwnedProcess
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.bindings import OPERATIONS
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.callers import (
     AgentCaller,
@@ -21,9 +18,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.callers 
     ExternalCaller,
     ScheduleProcessCaller,
     UserCaller,
-)
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedule_process import (
-    ScheduleProcess,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests import service_fixture
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.bindings import (
@@ -162,25 +156,9 @@ def test_user_contracts_are_strict() -> None:
 
 
 def _agent_caller() -> AgentCaller:
-    @contextmanager
-    def scope():
-        yield
-
     return AgentCaller(
         agent=service_fixture.ROOT,
-        require_active=lambda: None,
-        authorize_source=lambda _conn: None,
-        spawn_scope=scope,
     )
-
-
-def _schedule_caller() -> ScheduleProcessCaller:
-    process = ScheduleProcess(
-        OwnedProcess(pid=4242, birth=1.0, starttime=7),
-        3,
-        datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
-    )
-    return ScheduleProcessCaller(process, process.process, lambda: None)
 
 
 async def test_user_binding_admits_only_an_user_principal() -> None:
@@ -199,7 +177,7 @@ async def test_user_binding_admits_only_an_user_principal() -> None:
 
     for caller in (
         _agent_caller(),
-        _schedule_caller(),
+        ScheduleProcessCaller(),
         DetachedShellCaller(None, None),
         ExternalCaller(None),
         ExternalCaller("0190a000-0000-7000-8000-000000000001"),

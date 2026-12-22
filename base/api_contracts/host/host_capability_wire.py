@@ -1,6 +1,6 @@
 # meiva:note
 # The Unix-socket wire of the host capabilities an agent's SDK reaches through
-# `HostCapabilityService`: schedule writes, schedule-process reserve/send, shared-memory search
+# `HostCapabilityService`: schedule writes, schedule-process send, shared-memory search
 # and the birth chain. The
 # `/mcp` tools of an external agent call the same service; this module is only the socket
 # shape of its requests and answers. `host_sdk.py` folds these into the one request and result
@@ -26,7 +26,7 @@ from base.api_contracts.memory_search import (
     MemoryContextBlock,
     MemorySearchPurpose,
 )
-from base.api_contracts.runtime_event import MAX_SEQ, AgentAlias
+from base.api_contracts.runtime_event import AgentAlias
 
 # The most hits one memory search answers; `memory_recall_inject_max` is bounded by the same
 # number, so a recall request never outgrows it.
@@ -40,8 +40,6 @@ HOST_SDK_READ_LIMIT = 4 * 1024 * 1024
 SDK_DEFAULT_TIMEOUT_SECONDS = 6.0
 SDK_SLOW_TIMEOUT_SECONDS = 20.0
 SDK_RESTART_TIMEOUT_SECONDS = 45.0
-
-type ScheduleCallOrdinal = Annotated[int, Field(gt=0, le=MAX_SEQ)]
 
 
 class SdkWire(BaseModel):
@@ -78,16 +76,11 @@ class ManageSchedule(SdkWire):
     operation: ScheduleOperation
 
 
-class ReserveScheduleCall(SdkWire):
-    action: Literal["schedule_reserve"] = "schedule_reserve"
-    target: AgentAlias
-
-
 class SendFromSchedule(SdkWire):
     sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
     action: Literal["schedule_send"] = "schedule_send"
     target: AgentAlias
-    ordinal: ScheduleCallOrdinal
+    operation_key: Annotated[str, Field(min_length=1, max_length=256)]
     content: str
 
 
@@ -152,19 +145,7 @@ class BornChainRead(SdkWire):
     ancestors: tuple[BornAncestor, ...]
 
 
-class ReservedScheduleCall(SdkWire):
-    result: Literal["schedule_reserved"] = "schedule_reserved"
-    ordinal: ScheduleCallOrdinal
-
-
 type HostCapabilityCall = (
-    CreateSchedule
-    | ManageSchedule
-    | ReserveScheduleCall
-    | SendFromSchedule
-    | SearchMemory
-    | ReadBornChain
+    CreateSchedule | ManageSchedule | SendFromSchedule | SearchMemory | ReadBornChain
 )
-type HostCapabilityResult = (
-    ScheduleWritten | ReservedScheduleCall | MemorySearchRead | BornChainRead
-)
+type HostCapabilityResult = ScheduleWritten | MemorySearchRead | BornChainRead

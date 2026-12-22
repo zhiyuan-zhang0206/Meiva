@@ -7,7 +7,6 @@ import stat
 import sys
 import tempfile
 from collections.abc import Awaitable, Callable, Mapping, Set
-from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -286,12 +285,6 @@ def prepare_managed_birth(
     return ManagedBirthState(combined, profiles, registry)
 
 
-# meiva:note
-# A caller scope holds the host's commit gate, a plain `threading.Lock`, from its entry to its
-# exit. Enter it, do the work and leave it inside one worker-thread call. Held across an `await`
-# on the event loop, it deadlocks the host: the next coroutine that takes the gate blocks the
-# loop, and only the loop can resume the holder.
-type BirthCallerScope = Callable[[], AbstractContextManager[None]]
 type BindSession = Callable[[Connection, UUID], None]
 
 
@@ -544,27 +537,22 @@ class ManagedBirthService:
                 raise result
             return result
 
-    def _birth_in_scope(
-        self,
-        prepare: Callable[[], PreparedBirth],
-        scope: BirthCallerScope,
-        bind: BindSession | None,
+    def _prepare_and_commit(
+        self, prepare: Callable[[], PreparedBirth], bind: BindSession | None
     ) -> tuple[AgentConfig, int]:
-        with scope():
-            prepared = prepare()
-            try:
-                return self._commit_prepared(prepared, bind)
-            except BaseException:
-                _discard_birth_workspace(prepared.workspace)
-                raise
+        prepared = prepare()
+        try:
+            return self._commit_prepared(prepared, bind)
+        except BaseException:
+            _discard_birth_workspace(prepared.workspace)
+            raise
 
     async def _commit_prepared_birth(
         self,
         prepare: Callable[[], PreparedBirth],
-        scope: BirthCallerScope,
         bind: BindSession | None = None,
     ) -> tuple[AgentConfig, int]:
-        entry, alias = await asyncio.to_thread(self._birth_in_scope, prepare, scope, bind)
+        entry, alias = await asyncio.to_thread(self._prepare_and_commit, prepare, bind)
         if entry.agent not in self._entries:
             await self._register(entry)
             self._entries[entry.agent] = entry
@@ -574,14 +562,12 @@ class ManagedBirthService:
         self,
         parent: UUID,
         request: SpawnAgent,
-        scope: BirthCallerScope,
         *,
         remote: bool,
     ) -> tuple[AgentConfig, int]:
         async def commit() -> tuple[AgentConfig, int]:
             entry, alias = await self._commit_prepared_birth(
-                lambda: self._prepare_child(parent, request, remote=remote),
-                scope,
+                lambda: self._prepare_child(parent, request, remote=remote)
             )
             if request.prompt is not None:
                 _ = await asyncio.to_thread(
@@ -616,8 +602,7 @@ class ManagedBirthService:
                     model=model,
                     reasoning_effort=reasoning_effort,
                     label=resolved_label,
-                ),
-                nullcontext,
+                )
             )
 
         return await self._run_serialized_birth(commit)
@@ -639,29 +624,28 @@ class ManagedBirthService:
             if (held := await asyncio.to_thread(claimed)) is not None:
                 return held, False
             entry, _ = await self._commit_prepared_birth(
-                lambda: self._prepare_bridge_agent(harness, label), nullcontext, bind
+                lambda: self._prepare_bridge_agent(harness, label), bind
             )
             return entry.agent, True
 
         return await self._run_serialized_birth(commit)
 
-    async def create_child(self, parent: UUID, request: SpawnAgent, scope: BirthCallerScope) -> int:
-        _, alias = await self._commit_child(parent, request, scope, remote=False)
+    async def create_child(self, parent: UUID, request: SpawnAgent) -> int:
+        _, alias = await self._commit_child(parent, request, remote=False)
         return alias
 
     async def create_external_child(
         self, request: SpawnAgent, *, spawner: UUID
     ) -> tuple[int, UUID]:
-        entry, alias = await self._commit_child(spawner, request, nullcontext, remote=True)
+        entry, alias = await self._commit_child(spawner, request, remote=True)
         return alias, entry.agent
 
     async def create_remote_child(
         self,
         parent: UUID,
         request: SpawnAgent,
-        scope: BirthCallerScope,
     ) -> tuple[UUID, int]:
-        entry, alias = await self._commit_child(parent, request, scope, remote=True)
+        entry, alias = await self._commit_child(parent, request, remote=True)
         return entry.agent, alias
 
 

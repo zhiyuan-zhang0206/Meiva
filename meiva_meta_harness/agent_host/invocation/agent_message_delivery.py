@@ -5,7 +5,6 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from sqlite3 import Connection
 from typing import Protocol
 from uuid import UUID
 
@@ -110,7 +109,6 @@ class AgentMessageDelivery:
         kind: InboxKind,
         payload_json: str | None = None,
         delivery: InboxDelivery | None = None,
-        authorize_source: Callable[[Connection], None] | None = None,
     ) -> DeliveryReceipt:
         """Put an Agent's message in the target's inbox."""
         sender = parse_agent_uuid(source)
@@ -125,7 +123,7 @@ class AgentMessageDelivery:
         )
         outgoing = _Outgoing(sender, request)
         _ = outgoing.packet(self.writes.node.local_node, "")  # refuse an oversized body first
-        await asyncio.to_thread(self._authorize_sender, sender, authorize_source)
+        await asyncio.to_thread(self._require_sender, sender)
         return await self._send(outgoing)
 
     async def send_from_node(
@@ -141,9 +139,7 @@ class AgentMessageDelivery:
         )
         return await self._send(_Outgoing(None, request))
 
-    def _authorize_sender(
-        self, sender: UUID, authorize_source: Callable[[Connection], None] | None
-    ) -> None:
+    def _require_sender(self, sender: UUID) -> None:
         with self.writes.node.commit_gate:
             database = self._database(sender)
             if not database.is_file():
@@ -151,8 +147,6 @@ class AgentMessageDelivery:
             with AGENT_DB.read(database, timeout_s=self.writes.node.timeout_s) as conn:
                 if not self.writes.authority(conn, sender).writable:
                     raise NotCurrentHostError(f"agent {sender} has no active local host")
-                if authorize_source is not None:
-                    authorize_source(conn)
 
     # A target that just moved answers `not_home`: nothing was taken there, so the directory is
     # asked once more.

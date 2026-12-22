@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator
-from contextlib import AbstractContextManager, contextmanager, nullcontext
 from hashlib import sha256
 from pathlib import Path
-from sqlite3 import Connection
 from uuid import UUID
 
 import pytest
@@ -98,7 +95,7 @@ async def test_remote_status_uses_node_calls_or_reports_unavailable(tmp_path: Pa
     assert calls.requests[0][0] is None
     assert calls.requests[0][1] == GRANDCHILD
 
-    caller = AgentCaller(ROOT, lambda: None, lambda _conn: None, nullcontext)
+    caller = AgentCaller(ROOT)
     _ = await host.service.read_peer_status(407, caller)
     assert calls.requests[1][0] == ROOT
 
@@ -233,45 +230,21 @@ async def test_machines_report_local_and_remote_status_and_harnesses(tmp_path: P
     assert (await unconfigured.service.list_machines())[0]["status"] == "offline"
 
 
-def _agent_caller(
-    agent: UUID = ROOT,
-    *,
-    claim: Callable[[Connection], None] | None = None,
-    scope_events: list[str] | None = None,
-) -> AgentCaller:
-    def authorize(_conn: Connection) -> None:
-        if claim is not None:
-            claim(_conn)
-
-    def scope() -> AbstractContextManager[None]:
-        if scope_events is None:
-            return nullcontext()
-        events = scope_events
-
-        @contextmanager
-        def entered() -> Generator[None]:
-            events.append("enter")
-            yield None
-            events.append("exit")
-
-        return entered()
-
-    return AgentCaller(agent, lambda: None, authorize, scope)
+def _agent_caller(agent: UUID = ROOT) -> AgentCaller:
+    return AgentCaller(agent)
 
 
-async def test_sdk_send_goes_to_delivery_with_the_caller_claim(tmp_path: Path) -> None:
-    claims: list[object] = []
+async def test_sdk_send_goes_to_delivery_as_the_caller(tmp_path: Path) -> None:
     host = capability_host(
         tmp_path, peer=RecordedPeer(delivery=RecordedDelivery(), allocate_uuid=lambda: UUID(int=1))
     )
-    caller = _agent_caller(CHILD, claim=claims.append)
+    caller = _agent_caller(CHILD)
     result = await host.service.send_message(405, "hello", caller, operation_key="sdk-op")
     assert result is None
     assert host.peer.delivery is not None
     assert host.peer.delivery.sent == [
         (CHILD, ROOT, OperationKey("sdk-op"), "hello", InboxKind.PEER, None)
     ]
-    assert len(claims) == 1
     with pytest.raises(LookupError, match="Unknown agent: 999"):
         _ = await host.service.send_message(999, "hello", caller, operation_key="sdk-op")
     host.agents.ambiguous.add(405)
@@ -385,28 +358,23 @@ async def test_external_send_carries_the_chosen_delivery_into_delivery(
     assert [sent[-1] for sent in recorded.sent] == [delivery]
 
 
-async def test_sdk_spawn_uses_the_live_scope_for_local_and_remote_children(
+async def test_sdk_spawn_creates_local_and_remote_children(
     tmp_path: Path,
 ) -> None:
-    scope_events: list[str] = []
     births = RecordedBirths(machines={None: "mini", "air": "air"})
     calls = RecordedCalls(spawn_alias=601)
-    claims: list[object] = []
     host = capability_host(tmp_path / "local", peer=RecordedPeer(births=births, calls=calls))
-    caller = _agent_caller(ROOT, claim=claims.append, scope_events=scope_events)
+    caller = _agent_caller(ROOT)
     local = SpawnAgent(model="m", label="local-worker")
     alias = await host.service.spawn_agent(local, caller)
     assert alias == 501
     assert births.children == [(ROOT, local)]
-    assert scope_events == ["enter", "exit"]
 
     remote = SpawnAgent(model="m", label="remote-worker", machine="air")
     alias = await host.service.spawn_agent(remote, caller)
     assert alias == 601
     assert births.remote_authorized == [(ROOT, remote)]
     assert calls.spawned_remote == [(ROOT, 405, "air", remote)]
-    assert len(claims) == 1
-    assert scope_events == ["enter", "exit", "enter", "exit"]
 
     no_calls = capability_host(tmp_path / "no-calls", peer=RecordedPeer(births=births))
     with pytest.raises(NotCurrentHostError, match="peer agent calls"):
@@ -489,11 +457,10 @@ def test_spawn_agent_result_rejects_invalid_harness_and_model() -> None:
         )
 
 
-async def test_sdk_interrupt_uses_the_agent_peer_call_with_its_claim(tmp_path: Path) -> None:
-    claims: list[object] = []
+async def test_sdk_interrupt_uses_the_agent_peer_call(tmp_path: Path) -> None:
     calls = RecordedCalls(interrupted=True)
     host = capability_host(tmp_path, peer=RecordedPeer(calls=calls))
-    caller = _agent_caller(ROOT, claim=claims.append)
+    caller = _agent_caller(ROOT)
     assert (
         await host.service.interrupt_agent(405, caller, message="stop", operation_key="int-op")
         is True
@@ -501,7 +468,6 @@ async def test_sdk_interrupt_uses_the_agent_peer_call_with_its_claim(tmp_path: P
     assert calls.requests == [
         (ROOT, ROOT, InterruptAgent(target=ROOT, message="stop", operation_key="int-op"))
     ]
-    assert len(claims) == 1
     with pytest.raises(LookupError, match="Unknown agent: 999"):
         _ = await host.service.interrupt_agent(999, caller, message="stop", operation_key="int-op")
     no_calls = capability_host(tmp_path / "no-calls")

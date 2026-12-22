@@ -62,7 +62,7 @@ class ShellSessions(Protocol):
 @dataclass(slots=True)
 class LifecycleAccess:
     shells: ShellSessions | None = None
-    restart: Callable[[UUID, RestartSelf, Callable[[], None]], Awaitable[None]] | None = None
+    restart: Callable[[UUID, RestartSelf], Awaitable[None]] | None = None
     timeline: Callable[[UUID, ReadSelfTimeline], Awaitable[TimelinePageV4]] | None = None
 
 
@@ -147,7 +147,7 @@ class LifecycleCapability:
         restart = self._access.restart
         if restart is None:
             raise RuntimeError("Harness restart is not configured on this host")
-        await restart(caller.agent, request, caller.require_active)
+        await restart(caller.agent, request)
 
     async def read_self_timeline(
         self, request: ReadSelfTimeline, caller: AgentCaller
