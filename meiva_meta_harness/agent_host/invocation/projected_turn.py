@@ -34,6 +34,8 @@ class ProjectedTurnFailure(StrEnum):
     PROVIDER_FAILED = "provider_failed"
 
 
+_INPUT_REF = "input:"
+
 type ProjectedHarness = RecordHarness | Literal["meiva"]
 type HostProviderStatus = Literal["refused", "permission_denied", "limit_reached"]
 
@@ -146,6 +148,12 @@ class ProjectionGap:
         _ = normalize_projected_timestamp(self.observed_at, "observed_at")
 
     @property
+    def unfinished_input(self) -> str | None:
+        """The key of the read input whose turn has no recorded end."""
+        ref = self.source_ref
+        return ref.removeprefix(_INPUT_REF) if ref.startswith(_INPUT_REF) else None
+
+    @property
     def gap_key(self) -> str:
         identity = json.dumps(
             [self.harness, self.session_id, self.source_ref, self.detail], separators=(",", ":")
@@ -163,6 +171,19 @@ def projection_gap(
     observed = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
     return ProjectionGap(
         harness, session_id, source_ref, detail or "unreadable record", observed.isoformat()
+    )
+
+
+def unfinished_input_gap(
+    harness: ProjectedHarness, session_id: str | None, key: str, now: datetime
+) -> ProjectionGap:
+    return projection_gap(
+        harness,
+        session_id,
+        f"{_INPUT_REF}{key}",
+        "The host ended while the Agent was working on a message, so that turn has no final reply. "
+        "The message was not run again.",
+        now,
     )
 
 

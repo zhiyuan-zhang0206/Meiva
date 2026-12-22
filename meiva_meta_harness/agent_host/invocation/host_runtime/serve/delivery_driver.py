@@ -55,7 +55,10 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     read_projected_sessions,
     read_projected_turn_for_inbox,
 )
-from meiva_meta_harness.agent_host.invocation.settlement.stop_note import settle_stop
+from meiva_meta_harness.agent_host.invocation.settlement.stop_note import (
+    explains_inputs,
+    settle_stop,
+)
 from meiva_meta_harness.domain.birth.harness_cli_login import cli_login
 
 from ..interactions.runtime_overrides import RuntimeHarnesses
@@ -251,7 +254,12 @@ class HostDrivers:
             agent, session, writer_alive=writer_alive, analyses=analyses
         )
         scan = _live_origin(scan, terminal)
-        return session_id, scan, await self._commit(agent, scan, analyses)
+        # An unfinished input is not shown yet: the stop note may explain it, and the next start
+        # shows the ones without a note.
+        unfinished = tuple(gap for gap in scan.gaps if gap.unfinished_input is not None)
+        shown = tuple(gap for gap in scan.gaps if gap.unfinished_input is None)
+        projected = await self._commit(agent, replace(scan, gaps=shown), analyses)
+        return session_id, scan, replace(projected, gaps=(*projected.gaps, *unfinished))
 
     def _startup_scan(
         self, agent: UUID, keys: tuple[str, ...], analyses: RecordAnalysisBatch
@@ -303,10 +311,14 @@ class HostDrivers:
         whose turn has no readable record."""
         # Before the commit: projecting the record closes the turn an unclean stop left open.
         stop = await asyncio.to_thread(self._mark_crashed, agent)
-        committed = await self._commit(agent, scan, analyses)
-        parked = await asyncio.to_thread(self._unprojected_batches, agent) if committed.gaps else ()
+        committed = await self._commit(agent, replace(scan, gaps=()), analyses)
+        unread = bool(scan.gaps or committed.gaps)
+        parked = await asyncio.to_thread(self._unprojected_batches, agent) if unread else ()
         if stop is not None:
             await asyncio.to_thread(self._settle_stop, agent, stop, parked)
+        # After the note: it already explains the inputs of the turn it is about.
+        unexplained = await asyncio.to_thread(self._unexplained, agent, scan.gaps)
+        _ = await self._commit(agent, RecordScan(gaps=unexplained))
         self.writes.waker.wake(agent)
         return parked
 
@@ -324,6 +336,18 @@ class HostDrivers:
     def _settle_stop(self, agent: UUID, stop: TurnStop, parked: tuple[int, ...]) -> None:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
             settle_stop(conn, agent, stop, parked=parked)
+
+    def _unexplained(
+        self, agent: UUID, gaps: tuple[ProjectionGap, ...]
+    ) -> tuple[ProjectionGap, ...]:
+        with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
+            batches = read_delivery_batches(conn)
+            return tuple(
+                gap
+                for gap in gaps
+                if (key := gap.unfinished_input) is None
+                or not explains_inputs(conn, batches.get(key, ()))
+            )
 
     def _unprojected_batches(self, agent: UUID) -> tuple[int, ...]:
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):

@@ -48,6 +48,7 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     TurnObservation,
     observe_meiva_turn,
     projection_gap,
+    unfinished_input_gap,
 )
 from meiva_meta_harness.domain.upload_delivery.host_attachments import (
     attachment_notice,
@@ -136,13 +137,7 @@ class MeivaHarnessSessions:
                 observations[observation.turn_key] = observation
             if not writer_alive:
                 gaps.extend(
-                    projection_gap(
-                        "meiva",
-                        session_id,
-                        f"input:{key}",
-                        "Consumed input has no final checkpoint seal",
-                        now,
-                    )
+                    unfinished_input_gap("meiva", session_id, key, now)
                     for key in batch.consumed_without_final
                 )
         turns = sorted(observations.values(), key=lambda item: item.result.checkpoint_id or "")

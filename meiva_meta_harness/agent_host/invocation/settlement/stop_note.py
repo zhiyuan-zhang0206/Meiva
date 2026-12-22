@@ -40,6 +40,7 @@ from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, Timel
 _PRINCIPAL = OriginPrincipal("system")
 _TURN_KEY = "host-restart-interrupted:"
 _WORK_KEY = "host-session-stop:"
+_ENDED_ITEM = "stop-notes-ended:"
 # meiva:note
 # Each note starts a turn, and a turn can be what ends the Host. After this many notes with no
 # completed turn between them the Agent stays idle, and its timeline says so.
@@ -68,16 +69,33 @@ def _shown_time(at: str) -> str:
     return datetime.fromisoformat(at).astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
+def _cut(text: str) -> str:
+    return text if len(text) <= _TOOL_CALL_CHARS else f"{text[:_TOOL_CALL_CHARS]}…"
+
+
 def _last_tool_call(conn: Connection, turn: OpenTurn) -> str | None:
-    """The newest tool call the timeline holds for `turn`."""
+    """The newest tool call the timeline holds for `turn`, and what is recorded of its result.
+
+    The status of a call row says that the call was written, not that it ran.
+    """
     row = object_of(
         conn.execute(
-            "SELECT source, payload, status, COALESCE(started_at, created_at) FROM timeline_items "
-            "WHERE kind = 'tool_call' ORDER BY seq DESC LIMIT 1"
+            """
+            SELECT c.source, c.payload, COALESCE(c.started_at, c.created_at), o.payload
+            FROM timeline_items c LEFT JOIN timeline_items o
+                ON o.item_id = 'tool_call_output:' || substr(c.item_id, length('tool_call:') + 1)
+                AND o.status != 'streaming'
+            WHERE c.kind = 'tool_call' ORDER BY c.seq DESC LIMIT 1
+            """
         ).fetchone
     )
     match row:
-        case ((str() | None) as tool, str() as payload, str() as status, str() as at):
+        case (
+            (str() | None) as source,
+            str() as payload,
+            str() as at,
+            (str() | None) as result,
+        ):
             pass
         case _:
             return None
@@ -85,10 +103,20 @@ def _last_tool_call(conn: Connection, turn: OpenTurn) -> str | None:
         turn.started_at
     ):
         return None
-    shown = payload if len(payload) <= _TOOL_CALL_CHARS else f"{payload[:_TOOL_CALL_CHARS]}…"
+    # The timeline leaves out the name `execute_code`; for the Meiva Harness it names the SDK
+    # method the code called instead.
+    tool = source if source and turn.harness != "meiva" else "execute_code"
+    call = (
+        f"Your last recorded tool call was {tool}, started at {_shown_time(at)}:\n\n{_cut(payload)}"
+    )
+    if result is None:
+        return (
+            f"{call}\n\nNo result was recorded. It may have done all, part or none of its work. "
+            "Check before you repeat it."
+        )
     return (
-        f"Your last recorded tool call was {tool or 'a tool'}, started at {_shown_time(at)} "
-        f"({status}):\n\n{shown}\n\nIt may have taken effect. Check before you repeat it."
+        f"{call}\n\nIts recorded result begins:\n\n{_cut(result)}\n\nIf the stop cut the call off, "
+        "it may have done only part of its work. Check before you repeat it."
     )
 
 
@@ -120,7 +148,10 @@ def _note_text(
             f"it:\n\n{listed}"
         )
     else:
-        parts.append("Running tools and shell sessions may not have survived.")
+        parts.append(
+            "Background commands may still be running or may have stopped. Check before you start "
+            "one again."
+        )
     parts.append(
         "Check the state of what you were doing, decide whether it still needs doing, and tell the "
         "user if it matters."
@@ -160,11 +191,35 @@ def _notes_since_a_completed_turn(conn: Connection) -> int:
             raise ValueError("Malformed stop note count")
 
 
+def explains_inputs(conn: Connection, inbox_ids: Collection[int]) -> bool:
+    """Whether a stop note, or the end of the notes, already tells what became of these inputs.
+
+    A note names the first input of its turn. The turn's other inputs lie between that input and
+    the note itself.
+    """
+    if not inbox_ids:
+        return False
+    row = object_of(
+        conn.execute(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM host_inbox WHERE principal = ?1 AND operation_key GLOB ?2 || '*'
+                    AND CAST(substr(operation_key, length(?2) + 1) AS INTEGER) <= ?3 AND id > ?3
+            ) OR EXISTS (
+                SELECT 1 FROM timeline_items WHERE item_id = ?4 || ?3
+            )
+            """,
+            (_PRINCIPAL.value, _TURN_KEY, min(inbox_ids), _ENDED_ITEM),
+        ).fetchone
+    )
+    return row == (1,)
+
+
 def _say_the_agent_stays_idle(conn: Connection, inbox_id: int, at: str) -> None:
     _ = TimelineStoreV4().upsert_item(
         conn,
         TimelineItemWrite(
-            item_id=f"stop-notes-ended:{inbox_id}",
+            item_id=f"{_ENDED_ITEM}{inbox_id}",
             kind=TimelineItemKind.SYSTEM_NOTE,
             status=TimelineItemStatus.FAILED,
             note_type="platform_notice",

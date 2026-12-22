@@ -32,8 +32,8 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnStatus,
     RecordScan,
     TurnObservation,
-    projection_gap,
     result_turn_key,
+    unfinished_input_gap,
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
@@ -279,7 +279,7 @@ def _killed_during_a_turn(
         _ = TimelineStoreV4().upsert_item(
             conn,
             TimelineItemWrite(
-                item_id="tool",
+                item_id="tool_call:last",
                 kind=TimelineItemKind.TOOL_CALL,
                 status=TimelineItemStatus.STREAMING,
                 source="Bash",
@@ -297,8 +297,7 @@ def _record(harness: ProjectedHarness, inbox_id: int) -> RecordScan:
     key = combined_input_key(AGENT, [inbox_id])
     if harness == "meiva":
         now = datetime.now(UTC)
-        gap = projection_gap("meiva", "session", f"input:{key}", "no final seal", now)
-        return RecordScan(gaps=(gap,))
+        return RecordScan(gaps=(unfinished_input_gap("meiva", "session", key, now),))
     turn = TurnObservation(
         ProjectedTurnResult(harness=harness, session_id="session", provider_turn_id="record"),
         ProjectedTurnStatus.INTERRUPTED,
@@ -331,11 +330,63 @@ async def test_the_next_host_tells_an_agent_its_turn_was_killed(
     [note] = _notes(writes)
     assert f"inbox #{inbox_id}" in note
     assert "without a clean stop" in note and "2026-12-20 08:30:00 UTC" in note
-    assert "Bash" in note and "git push origin main" in note
+    tool = "execute_code" if harness == "meiva" else "Bash"
+    assert f"tool call was {tool}, " in note and "git push origin main" in note
+    assert "No result was recorded" in note
     assert _open_turn(writes) is None
 
     _ = await _start(writes, tmp_path, harness, _record(harness, inbox_id))
     assert len(_notes(writes)) == 1, "another start owes nothing more"
+
+
+async def test_the_note_quotes_the_result_a_tool_call_left(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    inbox_id = _killed_during_a_turn(writes, "codex")
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = TimelineStoreV4().upsert_item(
+            conn,
+            TimelineItemWrite(
+                item_id="tool_call_output:last",
+                kind=TimelineItemKind.TOOL_CALL_OUTPUT,
+                status=TimelineItemStatus.COMPLETED,
+                payload="ran for 10s [cancelled by system]",
+                created_at=_AT,
+            ),
+        )
+    _ = await _start(writes, tmp_path, "codex", _record("codex", inbox_id))
+    [note] = _notes(writes)
+    assert "ran for 10s [cancelled by system]" in note
+    assert "No result was recorded" not in note
+
+
+def _gaps(writes: HostLocalWrites) -> list[str]:
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        rows = conn.execute(
+            "SELECT payload FROM timeline_items WHERE source = 'projection_gap'"
+        ).fetchall()
+    return [str(payload) for (payload,) in rows]
+
+
+async def test_the_timeline_does_not_repeat_what_a_stop_note_says(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    inbox_id = _killed_during_a_turn(writes, "meiva")
+    scan = _record("meiva", inbox_id)
+    # The record of the killed turn never ends, so every later start reads the same scan.
+    for _start_number in range(2):
+        _ = await _start(writes, tmp_path, "meiva", scan)
+        assert len(_notes(writes)) == 1 and _gaps(writes) == []
+
+
+async def test_a_killed_turn_without_a_note_is_told_in_plain_words(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    inbox_id = _killed_during_a_turn(writes, "meiva")
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        # The user had stopped the turn.
+        record_open_turn(conn, OpenTurn("meiva", None, "live", _AT, _AT))
+    _ = await _start(writes, tmp_path, "meiva", _record("meiva", inbox_id))
+    assert _notes(writes) == []
+    [gap] = _gaps(writes)
+    assert "The message was not run again" in gap
 
 
 async def test_a_host_killed_while_it_stops_keeps_the_first_cause(tmp_path: Path) -> None:
