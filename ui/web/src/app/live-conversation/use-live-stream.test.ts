@@ -1,5 +1,5 @@
-import { renderHook, waitFor } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { createLiveChatClient, type LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
@@ -13,6 +13,84 @@ const row: LiveChatAgent = {
   alias: "1",
   capabilities: { stop: true },
 };
+
+function showDocument(state: DocumentVisibilityState) {
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+}
+
+// Every stream stays open until the page closes it.
+function openStreams() {
+  const streams: { url: string; signal: AbortSignal; emit: (frame: LiveChatFrame) => void }[] = [];
+  const scope = { roster: { agents: [row], unavailableHosts: [] } };
+  const client = createLiveChatClient(
+    () => scope,
+    () => Promise.reject(new Error("unexpected request")),
+    (url, signal, emit) => new Promise((_resolve, reject) => {
+      streams.push({ url, signal, emit });
+      signal.addEventListener("abort", () => reject(new Error("aborted")));
+    }),
+  );
+  return { client, streams, open: () => streams.filter(({ signal }) => !signal.aborted) };
+}
+
+const upsert = (rev: string): LiveChatFrame => ({
+  type: "item_upsert",
+  rev,
+  item: {
+    seq: "1", rev, item_id: "item-1", kind: "assistant_message", status: "completed",
+    show_timestamp: true, payload: "done", body_state: "available", meta: {},
+  },
+});
+
+afterEach(() => { vi.restoreAllMocks(); });
+
+it("closes the stream while the page is hidden and resumes from the last received revision", () => {
+  const { client, streams, open } = openStreams();
+  const onFrame = vi.fn();
+  renderHook(() => useLiveStream(row, client, "3", onFrame, () => undefined));
+  expect(open()).toHaveLength(1);
+  act(() => { streams[0].emit(upsert("7")); });
+
+  showDocument("hidden");
+  expect(open()).toHaveLength(0);
+
+  showDocument("visible");
+  showDocument("visible");
+  expect(streams).toHaveLength(2);
+  expect(open()).toHaveLength(1);
+  expect(streams[1].url).toContain("after_rev=7");
+  act(() => { streams[1].emit(upsert("9")); });
+  expect(onFrame).toHaveBeenCalledTimes(2);
+});
+
+it("does not reconnect a failed stream while the page is hidden", async () => {
+  vi.useFakeTimers();
+  try {
+    const scope = { roster: { agents: [row], unavailableHosts: [] } };
+    const connect = vi.fn(() => Promise.reject(new Error("offline")));
+    const client = createLiveChatClient(() => scope, () => Promise.reject(new Error("unexpected request")), connect);
+    renderHook(() => useLiveStream(row, client, "3", () => undefined, () => undefined));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(connect).toHaveBeenCalledOnce();
+    showDocument("hidden");
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(connect).toHaveBeenCalledOnce();
+    showDocument("visible");
+    expect(connect).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("opens no stream in a tab that was opened in the background", () => {
+  const { client, streams } = openStreams();
+  showDocument("hidden");
+  renderHook(() => useLiveStream(row, client, "3", () => undefined, () => undefined));
+  expect(streams).toHaveLength(0);
+  showDocument("visible");
+  expect(streams).toHaveLength(1);
+});
 
 it("opens stream with after_rev, advances lastRevRef on item_upsert, and triggers onResync", async () => {
   const seenUrls: string[] = [];

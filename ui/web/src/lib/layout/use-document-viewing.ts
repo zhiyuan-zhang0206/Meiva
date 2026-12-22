@@ -4,7 +4,7 @@
 // automatic read-state advances (advance_chat_seen / clear_chat_unread); the notification bridge
 // applies the same predicate, parity-checked against the shared notification fixture.
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 export interface DocumentViewingSource {
   visibilityState(): string;
@@ -46,4 +46,18 @@ export function useDocumentViewing(source?: DocumentViewingSource): boolean {
     return stop;
   }, [resolved]);
   return isViewing;
+}
+
+function subscribeVisibility(onChange: () => void): () => void {
+  document.addEventListener("visibilitychange", onChange);
+  return () => document.removeEventListener("visibilitychange", onChange);
+}
+
+// Whether the page can be seen at all, focused or not: false in a background tab.
+export function useDocumentVisible(): boolean {
+  return useSyncExternalStore(
+    subscribeVisibility,
+    () => document.visibilityState === "visible",
+    () => false,
+  );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 
+import { useDocumentVisible } from "@/lib/layout/use-document-viewing";
 import type { LiveChatClient, LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 
@@ -19,13 +20,16 @@ export function useLiveStream(
 
   const scope = row ? `${row.node}:${row.agent}:${row.harness}:${row.alias ?? ""}` : undefined;
   const lastRevRef = useRef<string | undefined>(afterRev);
+  // Over HTTP/1.1 a browser opens six connections per site, for all its tabs together. A stream
+  // holds one, so a tab nobody sees gives its own back and catches up when it is shown again.
+  const visible = useDocumentVisible();
 
   useEffect(() => {
     lastRevRef.current = afterRev;
   }, [scope, afterRev]);
 
   useEffect(() => {
-    if (!row || !scope || afterRev === undefined) return;
+    if (!row || !scope || afterRev === undefined || !visible) return;
     let active = true;
     let attempt = 0;
     let abort = new AbortController();
@@ -71,5 +75,5 @@ export function useLiveStream(
       abort.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, scope, afterRev]);
+  }, [client, scope, afterRev, visible]);
 }
