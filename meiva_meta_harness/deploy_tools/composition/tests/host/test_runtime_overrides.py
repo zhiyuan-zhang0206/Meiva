@@ -31,6 +31,17 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import read_co
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity import (
     prepare_host_balances,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import submit_chat
+from meiva_meta_harness.agent_host.invocation.projected_turn import (
+    ProjectedTurn,
+    ProjectedTurnFailure,
+    ProjectedTurnResult,
+    ProjectedTurnStatus,
+    result_turn_key,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    write_projected_turn,
+)
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     birth_fixture,
     birth_writer,
@@ -181,6 +192,57 @@ async def test_host_runtime_changes_live_and_survives_restart(
         await _assert_roster(client, Harness.CLAUDE_CODE, "claude-fixture", None)
     assert request.config.read_text() == original
     _assert_two_starts_logged_to_the_host_log(request.home)
+
+
+async def test_host_restarts_after_the_first_turn_on_a_new_harness_was_interrupted(
+    tmp_path: Path, unused_tcp_port: int
+) -> None:
+    request, entry = birth_fixture(tmp_path)
+    raw = read_config(request.config, home=request.home)
+    _ = meiva_token_file(request.home).write_text(_TOKEN)
+    meiva_token_file(request.home).chmod(0o600)
+    config = raw.model_copy(update={"port": unused_tcp_port, "codex": raw.claude})
+    write_host_config(request, config)
+    agent = str(entry.agent)
+    async with _host(request.home, request.config, config.port) as client:
+        client.headers["Authorization"] = f"Bearer {_TOKEN}"
+        pin = {"harness": "codex", "model": "gpt-6.2-sol"}
+        reply = await client.post(_RUNTIME, json={"agent": agent, "override": pin})
+        assert reply.status_code == 200, reply.text
+
+    now = system_clock().now()
+    completed = ProjectedTurnResult(
+        harness="claude_code", session_id="claude-session", provider_turn_id="claude-turn"
+    )
+    interrupted = ProjectedTurnResult(
+        harness="codex", session_id="codex-session", provider_turn_id="codex-turn"
+    )
+    writes = birth_writer(request, config)
+    inputs = {
+        result_turn_key(result): submit_chat(writes, result.provider_turn_id)
+        for result in (completed, interrupted)
+    }
+    with writes.local_turn_transaction(entry.agent, write=True) as (conn, _):
+        for turn in (
+            ProjectedTurn(
+                result_turn_key(completed),
+                ProjectedTurnStatus.COMPLETED,
+                completed,
+                ended_at=now.isoformat(),
+            ),
+            ProjectedTurn(
+                result_turn_key(interrupted),
+                ProjectedTurnStatus.INTERRUPTED,
+                interrupted,
+                failure_reason=ProjectedTurnFailure.INTERRUPTED,
+                ended_at=(now + timedelta(minutes=1)).isoformat(),
+            ),
+        ):
+            _ = write_projected_turn(conn, turn, inbox_ids=(inputs[turn.turn_key],))
+
+    async with _host(request.home, request.config, config.port) as client:
+        client.headers["Authorization"] = f"Bearer {_TOKEN}"
+        assert await _read_roster(client) == {agent: Harness.CODEX}
 
 
 def _assert_two_starts_logged_to_the_host_log(home: Path) -> None:

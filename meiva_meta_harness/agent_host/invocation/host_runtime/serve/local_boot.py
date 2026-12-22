@@ -285,5 +285,6 @@ async def _provision_harnesses(
         home=home,
         user_home=process.user_home,
         prepare_agent=prepare_agent,
+        switched=runtime.switched_agents(),
     )
     return provisioned, harness_configs, make_settings

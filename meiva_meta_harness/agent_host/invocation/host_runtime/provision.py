@@ -42,6 +42,7 @@ def provision(
     home: Path,
     user_home: Path,
     prepare_agent: Callable[[AgentConfig], None] | None = None,
+    switched: frozenset[UUID] = frozenset(),
 ) -> ProvisionedHost:
     for route in config.routes:
         if route.host_node == config.node:
@@ -70,6 +71,7 @@ def provision(
             user_home=user_home,
             other_workspaces=other_workspaces,
             prepare_agent=prepare_agent,
+            switched=entry.agent in switched,
         )
         if placed is None:
             continue
@@ -167,6 +169,7 @@ def _open_local_placement(
     user_home: Path,
     other_workspaces: tuple[Path, ...],
     prepare_agent: Callable[[AgentConfig], None] | None,
+    switched: bool,
 ) -> tuple[Literal["managed", "attached", "record_free"], Path | None] | None:
     _ensure_existing_agent_db_path(writes, _agent_db_path(writes, entry.agent))
     try:
@@ -191,6 +194,7 @@ def _open_local_placement(
                     config,
                     home=home,
                     user_home=user_home,
+                    switched=switched,
                 )
         except ResumeEvidenceError as exc:
             _log.error(

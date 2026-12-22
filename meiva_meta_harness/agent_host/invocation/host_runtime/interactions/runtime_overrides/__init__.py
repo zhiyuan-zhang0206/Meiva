@@ -36,7 +36,6 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     latest_projected_turn,
 )
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest, NotCurrentHostError
-from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.runtime_overrides import RUNTIME_OVERRIDES_DB
 
 from ....external.host_projection import ExternalRecordSource
@@ -131,25 +130,18 @@ class RuntimeStore:
             }
         )
 
+    def switched_agents(self) -> frozenset[UUID]:
+        return frozenset(agent for agent, saved in self.saved.items() if saved.switched)
+
     def _resume_entry(self, entry: AgentConfig) -> AgentConfig:
+        """The entry on the harness its next session opens on, which its last turn may not be."""
         saved = self.saved.get(entry.agent)
-        if saved is None or not saved.switched or not entry.activate:
+        if saved is None or not saved.switched or saved.pin is None or saved.pin.harness is None:
             return entry
-        node = self.writes.node
-        database = node.agent_state_dir / str(entry.agent) / "agent.db"
-        if database.resolve() != database:
-            raise ValueError("Agent runtime database must belong to the locked Host home")
-        if not database.is_file():
+        if self.config.executable_for(saved.pin.harness) is None:
+            # `effective` refuses this Agent alone when its runtime is prepared.
             return entry
-        with node.commit_gate, AGENT_DB.read(database, timeout_s=node.timeout_s) as conn:
-            if client_owned_home(conn):
-                return entry
-            previous = latest_projected_turn(conn)
-        if previous is None:
-            return entry
-        if is_built_in(previous.result.harness):
-            return entry
-        return _entry(self.config, entry, Harness(previous.result.harness))
+        return _entry(self.config, entry, saved.pin.harness)
 
     def previous_in(self, agent: UUID, harness: Harness) -> TurnResultLike | None:
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):

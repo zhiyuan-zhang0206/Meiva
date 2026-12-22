@@ -30,6 +30,7 @@ def verify_startup_session(
     *,
     home: Path,
     user_home: Path,
+    switched: bool = False,
 ) -> None:
     try:
         if connection is not None:
@@ -39,6 +40,7 @@ def verify_startup_session(
                 config,
                 home=home,
                 user_home=user_home,
+                switched=switched,
             )
     except (OSError, RuntimeError, SQLiteError, ValueError) as exc:
         raise ResumeEvidenceError(str(exc)) from exc
@@ -51,8 +53,9 @@ def _verify_existing_session(
     *,
     home: Path,
     user_home: Path,
+    switched: bool,
 ) -> None:
-    anchor = _resume_anchor(connection)
+    anchor = _resume_anchor(connection, entry, switched=switched)
     if anchor is not None:
         _verify_completed(
             connection,
@@ -64,14 +67,23 @@ def _verify_existing_session(
         )
 
 
-def _resume_anchor(connection: Connection) -> ProjectedTurn | None:
+def _resume_anchor(
+    connection: Connection, entry: AgentConfig, *, switched: bool
+) -> ProjectedTurn | None:
     """The latest completed turn: the only kind a provider record must still hold.
 
     A failed or interrupted turn may never have reached its provider record (a login
     error, an expired token, a refused request), so it stays in the timeline as history
     without anchoring the resume proof.
+
+    A switched Agent resumes only its current harness's own session, so turns it left on
+    another harness prove nothing. Without a switch such a turn is a mismatch to refuse.
     """
-    return latest_projected_turn(connection, status=ProjectedTurnStatus.COMPLETED)
+    return latest_projected_turn(
+        connection,
+        harness=entry.harness.value if switched else None,
+        status=ProjectedTurnStatus.COMPLETED,
+    )
 
 
 def _record_paths(
