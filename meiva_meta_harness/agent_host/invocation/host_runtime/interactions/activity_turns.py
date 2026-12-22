@@ -7,6 +7,7 @@ from uuid import UUID
 
 from base.host.boundary.untyped import object_sequence
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
+from meiva_meta_harness.agent_host.invocation.settlement.open_turn import read_open_turn
 
 
 @dataclass(slots=True)
@@ -67,6 +68,12 @@ def accumulate_turn_activity(
         if (bucket := _bucket(buckets, agent, end or start, since, until)) is not None:
             bucket.completed += status is ProjectedTurnStatus.COMPLETED
             bucket.failed += status is ProjectedTurnStatus.FAILED
+    open_turn = read_open_turn(conn)
+    if (
+        open_turn is not None
+        and (bucket := _bucket(buckets, agent, open_turn.started_at, since, until)) is not None
+    ):
+        bucket.started += 1
     rows = object_sequence(
         conn.execute(
             """

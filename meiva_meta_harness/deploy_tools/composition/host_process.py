@@ -68,9 +68,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity
     ActivitySnapshot,
     read_local_activity,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
-    BridgeBackgroundStore,
-)
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
     build_external_mcp_router,
@@ -223,16 +220,18 @@ async def _reconcile_builtins(
 
 def _combined_schedule_work(
     delivery_service: DeliveryService,
+    clients: PreparedClients,
     now_epoch: Callable[[], float],
-) -> tuple[BridgeBackgroundStore, Callable[[UUID], tuple[BackgroundItem, ...]]]:
-    bridge_background = BridgeBackgroundStore()
-
+) -> Callable[[UUID], tuple[BackgroundItem, ...]]:
     def schedule_work(agent: UUID) -> tuple[BackgroundItem, ...]:
-        managed_items = delivery_service.schedule_work(agent)
-        bridge_items = bridge_background.pending_for(agent, now=now_epoch())
-        return (*managed_items, *bridge_items) if bridge_items else managed_items
+        managed = delivery_service.schedule_work(agent)
+        if agent not in clients.signals.bridged_agents:
+            return managed
+        now = now_epoch()
+        attached = clients.status.background_work(agent)
+        return (*managed, *(item for item in attached if item.pending_at(now)))
 
-    return bridge_background, schedule_work
+    return schedule_work
 
 
 def _attached_displays(
@@ -500,8 +499,8 @@ async def _run_live_services(
             clients.signals.bridged_agents,
         )
         birth_service = await start_birth_service(managed, sdk, numbers, workers)
-        bridge_background, schedule_work = _combined_schedule_work(
-            delivery_service, lambda: process.clock.now().timestamp()
+        schedule_work = _combined_schedule_work(
+            delivery_service, clients, lambda: process.clock.now().timestamp()
         )
         displays = _attached_displays(birth_displays(entries), clients)
         user_activity = UserActivity(
@@ -571,7 +570,6 @@ async def _run_live_services(
             mint_secret=clients.identity.mint_secret,
             hub=clients.signals.hub,
             bridge_identity=clients.identity,
-            bridge_background=bridge_background,
             bridge_prices=usage.usage_ledger.prices,
             on_bridge_model=_bridge_model_persister(
                 HostRegistry(home, darwin=process.darwin, now=process.clock.now),

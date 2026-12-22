@@ -1,6 +1,7 @@
 exports = ["events.py", "service.py"]
 
 [uses]
+"events.py" = ["turns.py"]
 "inbox.py" = ["events.py"]
 "service.py" = ["events.py", "inbox.py"]
 "tests" = ["events.py", "service.py"]

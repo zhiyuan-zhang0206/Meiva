@@ -19,7 +19,6 @@ from base.api_contracts.harness.values import TimelineItem
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
 from base.log import logger
-from meiva_meta_harness.agent_host.invocation.directory_activity import record_directory_activity
 from meiva_meta_harness.agent_host.invocation.host_local import public_reply, public_reply_blocks
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedHarness,
@@ -318,7 +317,6 @@ def write_projection(
         )
     if usage_rows:
         _ = upsert_usage_rows(conn, usage_rows)
-    record_directory_activity(conn, now)
     return stored
 
 

@@ -468,6 +468,13 @@ class HostLocalWrites:
         with AGENT_DB.read(database, timeout_s=self.node.timeout_s) as conn:
             return bridge_home(conn)
 
+    @contextmanager
+    def read_agent(self, agent: UUID) -> Generator[Connection]:
+        """One Agent's database without the commit gate or custody check, for a read that may
+        run inside a turn transaction."""
+        with AGENT_DB.read(self._agent_database(agent), timeout_s=self.node.timeout_s) as conn:
+            yield conn
+
     def accept(self, request: InboundRequest) -> DeliveryResult:
         with self._local_agent_transaction(request.agent) as (conn, _):
             result = self.stage_inbound(conn, request, target=request.agent)

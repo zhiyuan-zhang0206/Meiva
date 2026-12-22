@@ -10,16 +10,26 @@ import pytest
 from pydantic import ValidationError
 
 from base.api_contracts.conversation.live_chat import SetChatVisibility
-from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
 from base.api_contracts.host.agent_roster import AgentDirectoryQuery, RosterAgent
 from base.api_contracts.identity import birth_time, build_agent_uuid
-from meiva_meta_harness.agent_host.invocation.directory_activity import record_directory_activity
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
     record_local,
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.projected_turn import (
+    ProjectedTurn,
+    ProjectedTurnResult,
+    ProjectedTurnStatus,
+    result_turn_key,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
+    OpenTurn,
+    record_open_turn,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    write_projected_turn,
+)
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
-from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
 
 from ..capabilities.directory import collect_agents_page
 from ..user_views.agent_label import RosterFacts, ShownLabels
@@ -116,49 +126,44 @@ def _writes(root: Path, agent: UUID) -> HostLocalWrites:
     return writes
 
 
-def test_activity_is_the_newer_of_the_settled_turn_and_the_timeline(tmp_path: Path) -> None:
+def test_activity_comes_from_closed_and_open_turns(tmp_path: Path) -> None:
     writes = _writes(tmp_path, _EARLY)
     shown = ShownLabels(writes, lambda _agent: "Born", lambda _agent: False)
 
     def facts() -> RosterFacts:
         return shown.facts((_EARLY,))[_EARLY]
 
-    def item(key: str, created_at: str | None) -> None:
-        with writes.local_turn_transaction(_EARLY, write=True) as (conn, _):
-            _ = TimelineStoreV4().append_item(
-                conn,
-                TimelineItemWrite(
-                    item_id=key,
-                    kind=TimelineItemKind.USER_MESSAGE,
-                    status=TimelineItemStatus.COMPLETED,
-                    payload="hello",
-                    created_at=created_at,
-                ),
-            )
-
     assert facts() == RosterFacts("Born", False, None)
-    # An attached session settles no turn here: its timeline alone dates it.
-    item("first", "2026-12-02T00:00:00+00:00")
-    item("undated", None)
-    assert facts().last_active_at == datetime(2026, 12, 2, tzinfo=UTC)
     with writes.local_turn_transaction(_EARLY, write=True) as (conn, _):
-        record_directory_activity(conn, datetime(2026, 12, 3, tzinfo=UTC))
+        result = ProjectedTurnResult(harness="codex", session_id="s", provider_turn_id="t1")
+        _ = write_projected_turn(
+            conn,
+            ProjectedTurn(
+                turn_key=result_turn_key(result),
+                status=ProjectedTurnStatus.COMPLETED,
+                result=result,
+                ended_at="2026-12-02T00:00:00+00:00",
+                origin="harness",
+            ),
+        )
         _ = write_chat_view(
             conn,
             SetChatVisibility(action="set_chat_visibility", hidden=False),
             born_displayed=False,
         )
-    assert facts() == RosterFacts("Born", True, datetime(2026, 12, 3, tzinfo=UTC))
-    item("later", "2026-12-04T00:00:00Z")
+    assert facts() == RosterFacts("Born", True, datetime(2026, 12, 2, tzinfo=UTC))
+    with writes.local_turn_transaction(_EARLY, write=True) as (conn, _):
+        at = "2026-12-04T00:00:00+00:00"
+        record_open_turn(conn, OpenTurn("codex", "s", "t2", at, at))
     assert facts().last_active_at == datetime(2026, 12, 4, tzinfo=UTC)
 
 
 @pytest.mark.parametrize(
     "damage",
     [
-        "DROP TABLE timeline_items",
-        "INSERT INTO host_directory_activity (singleton, revision, last_active_at) "
-        "VALUES (1, 1, 'not-a-date')",
+        "DROP TABLE host_projected_turns",
+        "INSERT INTO host_open_turn (singleton, harness, provider_turn_id, active_at) "
+        "VALUES (1, 'codex', 't', 'not-a-date')",
     ],
 )
 def test_an_unreadable_activity_record_keeps_the_agent_listed(

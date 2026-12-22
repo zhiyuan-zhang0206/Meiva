@@ -1,5 +1,6 @@
 """The schema owner for `state/agents/<uuid>/agent.db`."""
 
+from sqlite3 import Connection
 from typing import Final
 
 from base.db.sqlite.schema import SqliteSchema
@@ -7,8 +8,41 @@ from meiva_meta_harness.storage.schemas.shared import AGENT_MESSAGE_OUTBOX_DDL, 
 from meiva_meta_harness.storage.schemas.timeline_v4 import (
     HOST_PROJECTED_TURNS_V4_DDL,
     TIMELINE_V4_TABLES_DDL,
-    TIMELINE_V5_VERSION,
 )
+
+AGENT_DB_VERSION: Final[int] = 6
+
+# The turn record's open part, and the index that dates an Agent by its turns.
+_OPEN_TURN_DDL: Final[tuple[str, ...]] = (
+    """
+CREATE TABLE host_open_turn (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    harness TEXT NOT NULL CHECK (harness IN ('meiva', 'claude_code', 'codex', 'antigravity')),
+    session_id TEXT,
+    provider_turn_id TEXT NOT NULL CHECK (length(provider_turn_id) > 0),
+    started_at TEXT,
+    active_at TEXT
+) STRICT
+""",
+    """
+CREATE INDEX idx_host_projected_turns_activity
+    ON host_projected_turns (COALESCE(ended_at, started_at))
+""",
+)
+
+_BACKGROUND_COLUMN: Final[str] = (
+    "background_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(background_json))"
+)
+
+
+def _one_turn_record(conn: Connection) -> None:
+    """Version 5 to 6: turns in progress are part of the turn record, the last activity is
+    read from it, and reported background work lives beside the Bridge status."""
+    for statement in _OPEN_TURN_DDL:
+        _ = conn.execute(statement)
+    _ = conn.execute("DROP TABLE host_directory_activity")
+    _ = conn.execute(f"ALTER TABLE host_bridge_status ADD COLUMN {_BACKGROUND_COLUMN}")
+
 
 _DDL: Final[str] = f"""
 CREATE TABLE host_authority (
@@ -109,11 +143,7 @@ CREATE TABLE host_harness_process (
     started_at REAL NOT NULL CHECK (started_at > 0)
 ) STRICT;
 
-CREATE TABLE host_directory_activity (
-    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    revision INTEGER NOT NULL CHECK (revision > 0),
-    last_active_at TEXT NOT NULL
-) STRICT;
+{";".join(_OPEN_TURN_DDL)};
 
 CREATE TABLE host_llm_usage_ledger (
     call_id TEXT PRIMARY KEY,
@@ -202,6 +232,7 @@ CREATE TABLE host_bridge_status (
     binding_id TEXT NOT NULL,
     generation INTEGER NOT NULL CHECK (generation > 0),
     status TEXT NOT NULL CHECK (status IN ('running', 'idle', 'unavailable')),
+    {_BACKGROUND_COLUMN},
     PRIMARY KEY (binding_id, generation)
 ) STRICT, WITHOUT ROWID;
 
@@ -215,6 +246,7 @@ CREATE TABLE host_record_free_client (
 """
 
 AGENT_DB: Final[SqliteSchema] = SqliteSchema(
-    version=TIMELINE_V5_VERSION,
+    version=AGENT_DB_VERSION,
     ddl=_DDL,
+    migrations=((5, 6, _one_turn_record),),
 )

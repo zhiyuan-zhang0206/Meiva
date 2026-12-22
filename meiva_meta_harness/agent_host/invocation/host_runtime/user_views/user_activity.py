@@ -34,7 +34,7 @@ from base.api_contracts.harness.values import AttachedRunStatus
 from base.lm.harness import ContextUsage
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from meiva.support.host_sdk import ShellSessionRow
-from meiva_meta_harness.agent_host.invocation.directory_activity import read_directory_activity
+from meiva_meta_harness.agent_host.invocation.directory_activity import read_last_activity
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
     HostScopeCheck,
@@ -392,7 +392,6 @@ class UserActivity:
     def _worker(
         self, agent: UUID, identity: WorkerIdentity, conn: Connection
     ) -> tuple[LiveSubagent, AttachedRunStatus | None]:
-        activity = read_directory_activity(conn)
         alias = self.alias_for(agent)
         node = self.writes.node.local_node
         platform = None if alias is None else _read_agent_schedules(conn)
@@ -412,7 +411,7 @@ class UserActivity:
                 harness=self.agents[agent],
                 node=node,
                 model=identity.model,
-                last_active_at=None if activity is None else activity[1],
+                last_active_at=read_last_activity(conn),
                 display_to_user=on_user_roster(
                     born_displayed=identity.born_displayed, choice=read_user_choice(conn)
                 ),

@@ -8,8 +8,6 @@ from __future__ import annotations
 
 from typing import Final
 
-TIMELINE_V5_VERSION: Final[int] = 5
-
 TIMELINE_V4_TABLES_DDL: Final[str] = """
 CREATE TABLE timeline_meta (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),

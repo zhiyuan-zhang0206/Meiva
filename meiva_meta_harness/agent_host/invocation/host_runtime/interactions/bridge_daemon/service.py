@@ -27,13 +27,10 @@ from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 
 from .events import (
-    BridgeBackgroundStore,
     append_events_with_items,
     default_bridge_prices,
     event_watermark,
     latest_applied_model,
-    latest_applied_status,
-    projected_status_from_bridge,
 )
 from .inbox import (
     acknowledge,
@@ -52,13 +49,8 @@ class HostBridgeProtocol:
     sender_lookup: SenderLookup | None = None
     notify: Callable[[UUID], None] | None = None
     publish_item: Callable[[UUID, TimelineItemV4], None] | None = None
-    background: BridgeBackgroundStore | None = None
     prices: PriceBook = field(default_factory=default_bridge_prices)
     on_model_observed: Callable[[UUID, str | None, str | None], bool] | None = None
-
-    def clear_background(self, agent: UUID) -> None:
-        if self.background is not None:
-            self.background.clear(agent)
 
     async def read_bindings(self, token: str) -> BridgeBindings:
         def read() -> BridgeBindings:
@@ -116,15 +108,6 @@ class HostBridgeProtocol:
                 watermark, changed, items = append_events_with_items(
                     conn, body, body.events, prices=self.prices
                 )
-                if (
-                    self.background is not None
-                    and (latest_status := latest_applied_status(body.events, before)) is not None
-                ):
-                    _ = self.background.update(
-                        body,
-                        projected_status_from_bridge(latest_status),
-                        latest_status.background_items,
-                    )
                 observed_model = latest_applied_model(body.events, before)
                 return watermark, changed, items, observed_model
 

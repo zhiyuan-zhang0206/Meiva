@@ -62,6 +62,11 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     record_delivery_batch,
     record_delivery_interrupt,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
+    OpenTurn,
+    clear_open_turn,
+    record_open_turn,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_for_inbox,
 )
@@ -326,6 +331,23 @@ class DeliveryService:
         session = state.session
         harness_enum = Harness(session.harness) if session is not None else None
 
+        def record_activity(conn: Connection) -> None:
+            at = self.now().astimezone(UTC).isoformat()
+            record_open_turn(
+                conn,
+                OpenTurn(
+                    "meiva" if harness_enum is None else harness_enum.value,
+                    None,
+                    event.provider_turn_id or event.turn_id,
+                    at,
+                    at,
+                ),
+            )
+
+        with self._writes.local_turn_transaction(agent, write=True) as (conn, authority):
+            if authority.writable:
+                record_activity(conn)
+
         def persist(item: TimelineItem) -> TimelineItemV4 | None:
             status = (
                 TimelineItemStatus.STREAMING
@@ -336,6 +358,8 @@ class DeliveryService:
             with self._writes.local_turn_transaction(agent, write=True) as (conn, authority):
                 if not authority.writable:
                     return None
+                if state.active is active:
+                    record_activity(conn)
                 return store.upsert_item(
                     conn,
                     timeline_item_write_from_item(
@@ -410,6 +434,10 @@ class DeliveryService:
         state.flush = False
         if active is not None:
             active.finished.set()
+            turn_id = active.turn.provider_turn_id or active.turn.turn_id
+            with self._writes.local_turn_transaction(agent, write=True) as (conn, authority):
+                if authority.writable:
+                    clear_open_turn(conn, turn_id)
         if self._on_turn_finished is not None:
             self._on_turn_finished()
         self.notify_timeline(agent)

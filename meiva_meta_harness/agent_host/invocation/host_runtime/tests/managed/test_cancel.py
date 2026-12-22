@@ -19,12 +19,14 @@ from base.lm.harness.cancel import CancelReport, unobserved_cancel
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.protocol import HarnessSession
 from base.lm.harness.session import BackgroundWork
+from meiva_meta_harness.agent_host.invocation.directory_activity import read_last_activity
 from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_session import (
     RecordDrain,
     Terminal,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.open_turn import read_open_turn
 from meiva_meta_harness.agent_host.invocation.settlement.stop_note import stage_stop_note
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -142,6 +144,11 @@ async def test_interrupt_while_steer_write_is_outstanding(tmp_path: Path) -> Non
             assert delivery.running_inputs(AGENT) == (first,)
             old = delivery.running_turn_id(AGENT)
             assert old == "first"
+            # The turn in progress is part of the turn record.
+            with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+                running = read_open_turn(conn)
+                assert running is not None and running.provider_turn_id == "input"
+                assert read_last_activity(conn) is not None
             _ = writes.accept(_request("Steer", InboxDelivery.STEER))
             wake.set()
             await session.writing.wait()
@@ -155,6 +162,10 @@ async def test_interrupt_while_steer_write_is_outstanding(tmp_path: Path) -> Non
             assert not delivery.request_cancel(AGENT, turn_id=old)
             assert session.interrupted.empty()
             assert len(session.inputs) == 1
+            # The reported end removed the first turn; the next one is in progress.
+            with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+                running = read_open_turn(conn)
+                assert running is not None and running.provider_turn_id == "autonomous"
     finally:
         stop.set()
         session.release_write.set()

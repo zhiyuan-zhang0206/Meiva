@@ -1,8 +1,8 @@
-exports = ["delivery_projection.py", "delivery_store.py", "projection_store.py", "stop_note.py", "usage_rows.py"]
+exports = ["delivery_projection.py", "delivery_store.py", "open_turn.py", "projection_store.py", "stop_note.py", "usage_rows.py"]
 
 [uses]
 "delivery_projection.py" = ["delivery_store.py", "projection_store.py", "usage_rows.py"]
-"projection_store.py" = ["delivery_store.py"]
+"projection_store.py" = ["delivery_store.py", "open_turn.py"]
 
 [purity]
 "__init__.py" = "strict"

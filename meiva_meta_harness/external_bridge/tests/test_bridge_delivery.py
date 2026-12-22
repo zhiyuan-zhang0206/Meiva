@@ -177,6 +177,24 @@ async def test_projection_reconciles_from_host_watermark_after_local_checkpoint_
     assert isinstance(host.events[-1].events[-1].payload, BridgeStatus)
 
 
+async def test_record_items_while_idle_repeat_the_status_that_closes_their_turn(
+    tmp_path: Path,
+) -> None:
+    host = _Host()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http:
+        with _sender(tmp_path, http) as sender:
+            await sender.publish_projection("idle")
+            # A whole turn ran between two sweeps, both of which saw the session idle.
+            _ = (tmp_path / "record.jsonl").write_text(
+                '{"type":"PLANNER_RESPONSE","status":"DONE","content":"Between sweeps",'
+                '"tool_calls":[],"created_at":"2026-12-20T08:00:00Z"}\n'
+            )
+            await sender.publish_projection("idle")
+    last = [event.payload for event in host.events[-1].events]
+    assert isinstance(last[0], BridgeProjection)
+    assert isinstance(last[-1], BridgeStatus)
+
+
 def test_native_projection_waits_for_complete_rows_and_resets_on_replacement(
     tmp_path: Path,
 ) -> None:

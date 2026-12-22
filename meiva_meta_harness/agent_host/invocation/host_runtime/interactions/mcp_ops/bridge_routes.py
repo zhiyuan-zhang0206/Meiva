@@ -133,7 +133,6 @@ def bridge_routes(
     notify: Callable[[UUID], None],
 ) -> APIRouter:
     def changed(agent: UUID) -> None:
-        service.clear_background(agent)
         hub.nudge(bridge_hint_key(agent))
         notify(agent)
 

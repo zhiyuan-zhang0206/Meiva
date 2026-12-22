@@ -7,14 +7,14 @@ import pytest
 
 from base.db.sqlite.schema import SchemaVersionError
 from base.host.boundary.untyped import object_sequence
-from meiva_meta_harness.agent_host.invocation.directory_activity import (
-    read_directory_activity,
-    record_directory_activity,
-)
+from meiva_meta_harness.agent_host.invocation.directory_activity import read_last_activity
 from meiva_meta_harness.agent_host.invocation.host_local import (
     bridge_home,
     client_owned_home,
     record_free_home,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_5 import (
+    downgrade_to_version_5,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
@@ -42,12 +42,12 @@ _TABLES = frozenset(
         "host_client_inbox_ack",
         "host_delivery_batch",
         "host_delivery_interrupt_result",
-        "host_directory_activity",
         "host_harness_process",
         "host_inbox",
         "host_inbox_receipts",
         "host_inbox_received",
         "host_llm_usage_ledger",
+        "host_open_turn",
         "host_projected_turn_inputs",
         "host_projected_turns",
         "host_projection_gaps",
@@ -68,6 +68,7 @@ _INDEXES = frozenset(
         "idx_timeline_items_parent",
         "idx_timeline_items_rev",
         "idx_timeline_items_turn_seq",
+        "idx_host_projected_turns_activity",
         "idx_host_inbox_delivery_id",
         "idx_host_llm_usage_ledger_occurred_at",
     ]
@@ -88,7 +89,7 @@ def test_activation_installs_exact_schema_and_operations_run_without_ddl(tmp_pat
     with AGENT_DB.read(database, timeout_s=0) as conn:
         assert conn.execute("PRAGMA user_version").fetchone() == (AGENT_DB.version,)
         assert _objects(conn) == expected
-        assert read_directory_activity(conn) is None
+        assert read_last_activity(conn) is None
 
     first = submit_chat(writes, "first")
     second = submit_chat(writes, "second")
@@ -98,10 +99,8 @@ def test_activation_installs_exact_schema_and_operations_run_without_ddl(tmp_pat
     statements: list[str] = []
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         conn.set_trace_callback(statements.append)
-        record_directory_activity(conn, now)
         record_delivery_batch(conn, key, members, agent=AGENT, created_at=now.isoformat())
         assert read_delivery_batches(conn) == {key: members}
-        assert read_directory_activity(conn) == (1, now)
     assert not any(
         sql.lstrip().upper().startswith(("CREATE", "ALTER", "DROP")) for sql in statements
     )
@@ -133,11 +132,26 @@ def test_activation_and_local_opens_reject_an_unstamped_database(tmp_path: Path)
     database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
     with closing(sqlite3.connect(database)) as conn:
         _ = conn.execute("PRAGMA user_version = 0")
-    with pytest.raises(SchemaVersionError, match="version 0, expected 5"):
+    with pytest.raises(SchemaVersionError, match="version 0, expected 6"):
         writes.activate(AGENT)
     for write in (False, True):
         with (
-            pytest.raises(SchemaVersionError, match="version 0, expected 5"),
+            pytest.raises(SchemaVersionError, match="version 0, expected 6"),
             writes.local_turn_transaction(AGENT, write=write),
         ):
             pytest.fail("An unstamped database reached the caller")
+
+
+def test_a_version_5_database_migrates_to_the_fresh_schema(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path.resolve())
+    database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
+    with AGENT_DB.read(database, timeout_s=0) as conn:
+        fresh = _objects(conn)
+        columns = conn.execute("PRAGMA table_info(host_bridge_status)").fetchall()
+    downgrade_to_version_5(database)
+
+    assert AGENT_DB.migrate_existing(database, darwin=False, timeout_s=0)
+    with AGENT_DB.read(database, timeout_s=0) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone() == (6,)
+        assert _objects(conn) == fresh
+        assert conn.execute("PRAGMA table_info(host_bridge_status)").fetchall() == columns

@@ -1,13 +1,13 @@
 """Transactional Bridge event replay writing directly into Timeline v4 `timeline_items`."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import datetime
 from hashlib import sha256
 from itertools import pairwise
 from sqlite3 import Connection, IntegrityError
-from threading import Lock
-from uuid import UUID
+
+from pydantic import TypeAdapter
 
 from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemKind,
@@ -39,7 +39,10 @@ from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
 from meiva_meta_harness.domain.timeline.mapping import timeline_item_write_from_item
 from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
 
+from .turns import observe_projection, observe_status, observe_turn_event, parse_utc
+
 _STORE = TimelineStoreV4()
+_BACKGROUND: TypeAdapter[list[BridgeBackgroundItem]] = TypeAdapter(list[BridgeBackgroundItem])
 
 
 def _to_background_item(entry: BridgeBackgroundItem) -> BackgroundItem:
@@ -72,58 +75,28 @@ def projected_status_from_bridge(event: BridgeStatus) -> AttachedRunStatus:
     return event.status
 
 
-@dataclass(slots=True)
-class BridgeBackgroundStore:
-    """In-memory latest Bridge-reported background work per Agent binding generation."""
-
-    _items: dict[UUID, tuple[str, int, tuple[BackgroundItem, ...]]] = field(default_factory=dict)
-    _lock: Lock = field(default_factory=Lock)
-
-    def update(
-        self,
-        binding: BridgeBinding,
-        status: AttachedRunStatus,
-        items: Sequence[BridgeBackgroundItem] | None,
-    ) -> bool:
-        next_items: tuple[BackgroundItem, ...] = (
-            ()
-            if status == "unavailable" or not items
-            else tuple(_to_background_item(entry) for entry in items)
-        )
-        with self._lock:
-            prev = self._items.get(binding.agent_uuid)
-            if next_items:
-                entry = (binding.binding_id, binding.generation, next_items)
-                self._items[binding.agent_uuid] = entry
-                return prev != entry
-            _ = self._items.pop(binding.agent_uuid, None)
-            return prev is not None
-
-    def clear(self, agent: UUID) -> None:
-        with self._lock:
-            _ = self._items.pop(agent, None)
-
-    def pending_for(self, agent: UUID, *, now: float) -> tuple[BackgroundItem, ...]:
-        with self._lock:
-            stored = self._items.get(agent)
-        if stored is None:
+def read_bridge_background(
+    conn: Connection, binding_id: str, generation: int
+) -> tuple[BackgroundItem, ...]:
+    """The background work the Bridge last reported with this binding's status."""
+    row = object_of(
+        conn.execute(
+            "SELECT background_json FROM host_bridge_status "
+            "WHERE binding_id = ? AND generation = ?",
+            (binding_id, generation),
+        ).fetchone
+    )
+    match row:
+        case None:
             return ()
-        return tuple(item for item in stored[2] if item.pending_at(now))
+        case (str() as raw,):
+            return tuple(_to_background_item(entry) for entry in _BACKGROUND.validate_json(raw))
+        case _:
+            raise ValueError("Malformed Bridge background row")
 
 
 def default_bridge_prices() -> PriceBook:
     return PriceBook(load_archive(), {})
-
-
-def latest_applied_status(events: Sequence[BridgeEvent], before_seq: int) -> BridgeStatus | None:
-    return next(
-        (
-            event.payload
-            for event in reversed(events)
-            if event.seq > before_seq and isinstance(event.payload, BridgeStatus)
-        ),
-        None,
-    )
 
 
 def latest_applied_model(
@@ -363,21 +336,11 @@ def _complete_inbox_in_context(
             raise ValueError("Malformed Bridge inbox ack row")
 
 
-def _parse_utc(value: str | None) -> datetime | None:
-    if value is None:
-        return None
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return parsed.astimezone(UTC) if parsed.utcoffset() is not None else None
-
-
 def _non_negative_span(
     started_at: str | None, ended_at: str | None
 ) -> tuple[str | None, str | None]:
-    start = _parse_utc(started_at)
-    end = _parse_utc(ended_at)
+    start = parse_utc(started_at)
+    end = parse_utc(ended_at)
     if start is not None and end is not None and end < start:
         return started_at, None
     return started_at, ended_at
@@ -405,9 +368,11 @@ def _apply_bridge_event(
     match event.payload:
         case BridgeArp(event=InputInContext(key=operation_id)):
             return _complete_inbox_in_context(conn, binding, operation_id)
-        case BridgeArp():
+        case BridgeArp(event=arp):
+            observe_turn_event(conn, binding, arp)
             return None
         case BridgeProjection() as item:
+            observe_projection(conn, binding, item)
             if item.item.kind not in {k.value for k in TimelineItemKind}:
                 return None
             item_id = f"br:{binding.binding_id}:{item.provider_turn_id}:{item.provider_item_id}"
@@ -446,14 +411,18 @@ def _apply_bridge_event(
             )
         case BridgeStatus() as bridge_status:
             projected = projected_status_from_bridge(bridge_status)
+            background = (
+                [] if projected == "unavailable" else (bridge_status.background_items or [])
+            )
             _ = conn.execute(
                 """
-                INSERT INTO host_bridge_status (binding_id, generation, status)
-                VALUES (?, ?, ?) ON CONFLICT(binding_id, generation)
-                DO UPDATE SET status = excluded.status
+                INSERT INTO host_bridge_status (binding_id, generation, status, background_json)
+                VALUES (?, ?, ?, ?) ON CONFLICT(binding_id, generation)
+                DO UPDATE SET status = excluded.status, background_json = excluded.background_json
                 """,
-                (*key, projected),
+                (*key, projected, _BACKGROUND.dump_json(list(background)).decode()),
             )
+            observe_status(conn, projected)
             return None
         case BridgeUsage() as usage:
             row = price_usage_row(

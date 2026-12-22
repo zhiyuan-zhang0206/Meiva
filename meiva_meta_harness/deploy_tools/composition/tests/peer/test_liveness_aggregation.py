@@ -46,7 +46,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.mcp_subscript
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import HostLocalAPI
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
-    BridgeBackgroundStore,
     append_events,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_status import (
@@ -204,7 +203,6 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
         provider="antigravity",
         native_session_id="cascade-228",
     )
-    store = BridgeBackgroundStore()
     status_event = BridgeStatus(
         status="running",
         working=False,
@@ -241,11 +239,12 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
                 )
             ],
         )
-    _ = store.update(binding, "idle", status_event.background_items)
     reader = AttachedRunStatusReader(writes, lambda _agent: binding)
 
     def schedule_work(agent: UUID) -> tuple[BackgroundItem, ...]:
-        return store.pending_for(agent, now=_NOW.timestamp())
+        return tuple(
+            item for item in reader.background_work(agent) if item.pending_at(_NOW.timestamp())
+        )
 
     turns = RecordedTurns()
     activity = UserActivity(
@@ -356,7 +355,6 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
                 )
             ],
         )
-    _ = store.update(binding, "unavailable", [])
     http_status, body, _ = await routes.read_timeline(
         UserTimelinePage(agent=_ROOT_228).model_dump_json().encode()
     )

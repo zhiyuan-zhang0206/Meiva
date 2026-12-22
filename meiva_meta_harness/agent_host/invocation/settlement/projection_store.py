@@ -43,6 +43,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     expand_members,
     read_delivery_batches,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.open_turn import settle_open_turn
 from meiva_meta_harness.domain.timeline.mapping import (
     projection_gap_item_write,
     publication_item_write,
@@ -344,13 +345,17 @@ def write_projected_turn(
     *,
     inbox_ids: Sequence[int] = (),
     work_steps: Sequence[TimelineItem] = (),
+    status_note: bool = True,
 ) -> ProjectedTurn:
-    """Insert a projected turn and project its work steps into `timeline_items`."""
+    """Insert a closed turn and project its work steps into `timeline_items`.
+
+    `status_note=False` is for a turn whose timeline already is the provider's record."""
     _require_transaction(conn, "A projected turn")
     stored = _normalized_turn(turn)
     if stored.origin == "input" and not inbox_ids:
         raise ValueError("An input-origin turn needs at least one inbox input")
     _validate_inputs(conn, stored.turn_key, inbox_ids)
+    settle_open_turn(conn, stored.result.provider_turn_id, stored.ended_at)
     existing = read_projected_turn(conn, stored.turn_key)
     if existing is None:
         _insert_turn(conn, stored)
@@ -372,11 +377,27 @@ def write_projected_turn(
             (inbox_id, stored.turn_key, ordinal),
         )
     _mark_inputs_settled(conn, stored, inbox_ids)
-    if stored.status in (ProjectedTurnStatus.INTERRUPTED, ProjectedTurnStatus.FAILED):
+    if status_note and stored.status is not ProjectedTurnStatus.COMPLETED:
         _record_turn_status_note(conn, stored)
     if work_steps:
         _write_work_steps_v4(conn, stored, work_steps)
     return stored
+
+
+def widen_projected_turn(
+    conn: Connection, turn_key: str, started_at: str | None, ended_at: str | None
+) -> None:
+    """Extend a closed turn's time span over record items that arrived after it closed."""
+    _require_transaction(conn, "A projected turn")
+    _ = conn.execute(
+        """
+        UPDATE host_projected_turns SET
+            started_at = COALESCE(min(started_at, ?1), started_at, ?1),
+            ended_at = COALESCE(max(ended_at, ?2), ended_at, ?2)
+        WHERE turn_key = ?3
+        """,
+        (started_at, ended_at, turn_key),
+    )
 
 
 def write_projected_work_step(

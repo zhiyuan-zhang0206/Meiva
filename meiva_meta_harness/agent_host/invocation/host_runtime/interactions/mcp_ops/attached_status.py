@@ -11,6 +11,7 @@ from uuid import UUID
 
 from base.api_contracts.external_bridge.wire import BridgeBinding
 from base.api_contracts.harness.values import AttachedRunStatus
+from base.lm.harness.session import BackgroundItem
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
     HostScopeCheck,
@@ -19,7 +20,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 )
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 
-from ..bridge_daemon.events import read_projected_status
+from ..bridge_daemon.events import read_bridge_background, read_projected_status
 
 type ActiveBridgeBinding = Callable[[UUID], BridgeBinding | None]
 
@@ -36,6 +37,14 @@ class AttachedRunStatusReader:
         if binding is None:
             return "unavailable"
         return read_projected_status(conn, binding.binding_id, binding.generation)
+
+    def background_work(self, agent: UUID) -> tuple[BackgroundItem, ...]:
+        """The background work the attached session last reported for `agent`."""
+        binding = self.active_binding(agent)
+        if binding is None:
+            return ()
+        with self.writes.read_agent(agent) as conn:
+            return read_bridge_background(conn, binding.binding_id, binding.generation)
 
     def _read(self, agent: UUID, authorize: HostScopeCheck | None) -> AttachedRunStatus | None:
         with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (

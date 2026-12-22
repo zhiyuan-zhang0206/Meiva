@@ -62,7 +62,7 @@ from ..host_db import (
 from ..host_db.agent_numbers import AgentNumbers
 from ..host_db.bridge_identity import BridgeIdentityStore
 from ..host_db.mcp_subscriptions import read_last_contact
-from .bridge_daemon.events import BridgeBackgroundStore, default_bridge_prices
+from .bridge_daemon.events import default_bridge_prices
 from .bridge_daemon.service import HostBridgeProtocol
 from .mcp_ops.attached_status import AttachedRunStatusReader
 from .mcp_ops.bridge_routes import bridge_credentials, bridge_routes, session_claims
@@ -285,7 +285,6 @@ def build_external_mcp_router(
     steps_notify: Callable[[UUID], None] | None = None,
     hub: EventHub | None = None,
     bridge_identity: BridgeIdentityStore | None = None,
-    bridge_background: BridgeBackgroundStore | None = None,
     bridge_prices: PriceBook | None = None,
     on_bridge_model: Callable[[UUID, str | None, str | None], bool] | None = None,
     attached_status: AttachedRunStatusReader,
@@ -358,7 +357,6 @@ def build_external_mcp_router(
             bridge_identity.active_bindings,
             sender_lookup=bridge._sender,
             notify=bridge._notify_snapshot,
-            background=bridge_background,
             prices=default_bridge_prices() if bridge_prices is None else bridge_prices,
             on_model_observed=on_bridge_model,
         )

@@ -16,6 +16,7 @@ from base.api_contracts.external_bridge.wire import (
     BridgeBackgroundItem,
     BridgeInboxItem,
     BridgePayload,
+    BridgeProjection,
     BridgeStatus,
 )
 from base.api_contracts.harness.values import AttachedRunStatus
@@ -176,7 +177,16 @@ class AttachedSender:
         self._resync_status = False
         model_pair = (self.record.last_model, self.record.last_effort)
         model_changed = model_pair not in (self._last_model, (None, None))
-        if status != next_point.status or items != self._last_background or model_changed or resync:
+        # A turn can begin and end between two sweeps, so the Host learns that the session
+        # stopped with every batch of record items, not only when the status changes.
+        settled = status != "running" and any(isinstance(p, BridgeProjection) for p in payloads)
+        if (
+            settled
+            or status != next_point.status
+            or items != self._last_background
+            or model_changed
+            or resync
+        ):
             working: bool | None = None if status == "unavailable" else status == "running"
             payloads.append(
                 BridgeStatus(

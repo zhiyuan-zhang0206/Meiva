@@ -36,6 +36,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_contra
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_identity import (
     BridgeIdentityStore,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_5 import (
+    downgrade_to_version_5,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.version_4 import (
     downgrade_to_version_4,
 )
@@ -47,6 +50,7 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import
 )
 from meiva_meta_harness.deploy_tools.composition.tests.host.registry_fixture import seeded_home
 from meiva_meta_harness.host.host_bootstrap import local_mcp_token_file, meiva_token_file
+from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 _TOKEN = "fixture-only-local-token-bbbbbbbbbbbbbbbb"  # noqa: S105
 _HOST = "meiva_meta_harness.deploy_tools.composition.host_runtime"
@@ -363,3 +367,42 @@ async def test_attached_home_serves_bridge_status_projection(
             await _push_status(client, binding, token, status, seq)
             assert await _timeline_run_status(client, attached.agent) == status
             assert await _agent_status(client, attached.agent) == agent_status
+
+
+def _schema_version(database: Path) -> object:
+    with closing(sqlite3.connect(database)) as conn:
+        return conn.execute("PRAGMA user_version").fetchone()
+
+
+async def test_a_host_updated_from_version_5_agent_databases_boots_and_records_turns(
+    tmp_path: Path,
+    unused_tcp_port_factory: Callable[[], int],
+) -> None:
+    request, legacy = seeded_home(tmp_path.resolve(), agents=0, routes=0)
+    home = request.home
+    (original,) = legacy.agents
+    attached = original.model_copy(update={"harness": Harness.ANTIGRAVITY})
+    host_port, browser_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    config = legacy.model_copy(
+        update={"agents": [attached], "port": host_port, "antigravity": Path("/usr/bin/false")}
+    )
+    _write_bootstrap(request.config, config)
+    _upsert_agents(home, [attached])
+    _ = meiva_token_file(request.home).write_text(_TOKEN)
+    meiva_token_file(request.home).chmod(0o600)
+
+    writes = birth_writer(request, config)
+    database = writes.node.agent_state_dir / str(attached.agent) / "agent.db"
+    database.parent.mkdir()
+    writes.activate(attached.agent)
+    binding = _stage_bridge(writes, attached.agent)
+    downgrade_to_version_5(database)
+    assert _schema_version(database) == (5,)
+
+    async with _host(home, request.config, host_port, "host.log", browser=browser_port) as client:
+        assert _schema_version(database) == (AGENT_DB.version,)
+        token = local_mcp_token_file(home).read_text().strip()
+        await _push_status(client, binding, token, "running", 1)
+        assert await _agent_status(client, attached.agent) == "running"
+        await _push_status(client, binding, token, "idle", 2)
+        assert await _timeline_run_status(client, attached.agent) == "idle"
