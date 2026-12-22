@@ -11,8 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
-import time
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -21,16 +20,13 @@ from typing import Final
 from base.host.boundary.json_values import is_object_dict, is_object_list
 
 from .contracts import Clock, Monotonic
-from .fs_ops import CARRIED_STATUS_KEYS, read_deploy_status, write_text_atomic
+from .fs_ops import read_deploy_status, write_text_atomic
 
 _log = logging.getLogger(__name__)
 
 EVENTS_SUFFIX: Final[str] = ".events.jsonl"
-LOG_FORMAT: Final[str] = "%(asctime)s %(levelname)s %(name)s: %(message)s"
-LOG_DATE_FORMAT: Final[str] = "%Y-%m-%dT%H:%M:%SZ"
 
 StageRecord = dict[str, object]
-EchoSink = Callable[[str], None]
 
 
 def iso_utc(moment: datetime) -> str:
@@ -39,19 +35,6 @@ def iso_utc(moment: datetime) -> str:
 
 def events_path_for(status_path: Path) -> Path:
     return status_path.with_suffix(EVENTS_SUFFIX)
-
-
-def configure_deploy_logging(*, level: int = logging.INFO) -> None:
-    """Route root logging through one UTC ISO-8601 timestamped formatter."""
-    formatter = logging.Formatter(LOG_FORMAT, datefmt=LOG_DATE_FORMAT)
-    formatter.converter = time.gmtime
-    handler = logging.StreamHandler()
-    handler.setFormatter(formatter)
-    root = logging.getLogger()
-    for existing in list(root.handlers):
-        root.removeHandler(existing)
-    root.addHandler(handler)
-    root.setLevel(level)
 
 
 class StageRecorder:
@@ -65,29 +48,14 @@ class StageRecorder:
         clock: Clock,
         monotonic: Monotonic,
         status_path: Path | None = None,
-        echo: EchoSink | None = None,
     ) -> None:
         self.release_id = release_id
         self.leg = leg
         self._clock = clock
         self._monotonic = monotonic
         self._status_path = status_path
-        self._echo = echo
         self._lock = threading.Lock()
         self._stages: list[StageRecord] = []
-
-    def begin_run(self) -> None:
-        """Start a fresh run: drop timings and events left by an earlier run of this release."""
-        if self._status_path is None:
-            return
-        with self._lock:
-            events = events_path_for(self._status_path)
-            events.unlink(missing_ok=True)
-            doc = read_deploy_status(self._status_path)
-            if doc is not None:
-                for key in CARRIED_STATUS_KEYS:
-                    _ = doc.pop(key, None)
-                write_text_atomic(self._status_path, json.dumps(doc, indent=2) + "\n")
 
     @contextmanager
     def stage(
@@ -164,11 +132,6 @@ class StageRecorder:
 
     def _event(self, payload: Mapping[str, object]) -> None:
         line = json.dumps({"release_id": self.release_id, **payload}, sort_keys=True)
-        if self._echo is not None:
-            try:
-                self._echo(line)
-            except Exception:
-                _log.warning("stage echo failed", exc_info=True)
         if self._status_path is None:
             return
         try:
@@ -231,8 +194,3 @@ def merge_into_status(
     if extra:
         doc.update(extra)
     write_text_atomic(status_path, json.dumps(doc, indent=2) + "\n")
-
-
-def monotonic_from_clock(clock: Clock) -> Monotonic:
-    """Elapsed-time source derived from a wall clock for callers without a monotonic timer."""
-    return lambda: clock().timestamp()

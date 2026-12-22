@@ -59,14 +59,11 @@ def write_text_atomic(path: Path, text: str, *, mode: int = 0o644) -> None:
 
 
 # Keys a later status write keeps from the earlier document unless it supplies its own: the
-# timing record and prepare-time cache flags must survive each leg's terminal status overwrite.
+# timing record must survive the terminal status overwrite.
 CARRIED_STATUS_KEYS: tuple[str, ...] = (
     "stages",
     "timings",
     "prune",
-    "cache_hits",
-    "skipped_components",
-    "web_unchanged",
 )
 
 
@@ -256,22 +253,6 @@ def prune_releases(
         protected=tuple(sorted(protected)),
         dry_run=dry_run,
     )
-
-
-def prune_backups(
-    backups_dir: Path,
-    *,
-    keep: int = 2,
-    protected_names: set[str] | None = None,
-) -> tuple[str, ...]:
-    if keep < 1 or not backups_dir.is_dir():
-        return ()
-    entries = _collect_release_entries(backups_dir.resolve(), "")
-    _kept, removed = select_releases_to_prune(
-        entries, protected_names=protected_names or set(), keep=keep
-    )
-    _remove_release_entries(backups_dir.resolve(), removed)
-    return removed
 
 
 def _validate_tar_link(member: tarfile.TarInfo, target: Path, resolved_root: Path) -> None:

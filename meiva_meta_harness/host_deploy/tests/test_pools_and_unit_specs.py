@@ -11,7 +11,7 @@ from pydantic import TypeAdapter
 from base.host.env.process_lifecycle import DeployOperation
 from base.native_process.loaded_commit import ReleaseRecord
 from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
-from meiva_meta_harness.host_deploy import git_store, shared_pools
+from meiva_meta_harness.host_deploy import shared_pools
 from meiva_meta_harness.host_deploy.config import (
     HostUnitConfig,
     LocalDeployConfig,
@@ -20,11 +20,9 @@ from meiva_meta_harness.host_deploy.config import (
 from meiva_meta_harness.host_deploy.plist import (
     SIDECAR_MODULES,
     UnitSpecContext,
-    deploy_plist_label,
     discover_installed_services,
     make_unit_context,
     memory_indexer_command,
-    render_deploy_plist,
     render_unit_content,
     render_unit_spec,
     sidecar_plist_label,
@@ -71,91 +69,6 @@ def _source(tmp_path: Path) -> tuple[Path, str, str]:
 
 def _record(sha: str) -> ReleaseRecord:
     return ReleaseRecord(commit=sha, code_version=2, committed_at="2026-01-01T00:00:00Z")
-
-
-def test_parentless_release_bundles_full_delta_fetch_worktree_and_diff(tmp_path: Path) -> None:
-    repo, first, second = _source(tmp_path)
-    ctl, host = tmp_path / "ctl", tmp_path / "host"
-    out = tmp_path / "out"
-    a = git_store.stage_controller_git_bundles(
-        repo,
-        ctl,
-        release_id="rel-a",
-        commit_sha=first,
-        release_record=_record(first),
-        base_release_id=None,
-        out_dir=out,
-        run=_run,
-    )
-    b = git_store.stage_controller_git_bundles(
-        repo,
-        ctl,
-        release_id="rel-b",
-        commit_sha=second,
-        release_record=_record(second),
-        base_release_id="rel-a",
-        out_dir=out,
-        run=_run,
-    )
-    assert a.delta is None and b.delta is not None
-    assert b.delta.size_bytes < b.full.size_bytes
-    store = ctl / "deploy.git"
-    assert _git(store, "rev-list", "--count", git_store.release_ref("rel-b")) == "1"
-    tree_a = git_store.fetch_and_materialize_worktree(
-        host, bundle_path=a.full.path, release_id="rel-a", run=_run
-    )
-    assert (tree_a / "a.txt").read_text() == "one\n"
-    assert json.loads((tree_a / ".meiva-release.json").read_text())["commit"] == first
-    tree_b = git_store.fetch_and_materialize_worktree(
-        host, bundle_path=b.delta.path, release_id="rel-b", run=_run
-    )
-    assert (tree_b / "a.txt").read_text() == "two\n"
-    changed = git_store.diff_release_paths(
-        host, previous_release_id="rel-a", release_id="rel-b", run=_run
-    )
-    assert changed == (".meiva-release.json", "a.txt")
-    assert (
-        git_store.diff_release_paths(host, previous_release_id=None, release_id="rel-b", run=_run)
-        is None
-    )
-    assert (
-        git_store.diff_release_paths(
-            host, previous_release_id="rel-x", release_id="rel-b", run=_run
-        )
-        is None
-    )
-    git_store.remove_release_worktree(host, "rel-a", _run)
-    assert not tree_a.exists()
-    assert (
-        git_store.diff_release_paths(
-            host, previous_release_id="rel-a", release_id="rel-b", run=_run
-        )
-        is None
-    )
-
-
-def test_diff_release_paths_returns_none_when_target_ref_missing(tmp_path: Path) -> None:
-    repo, first, _ = _source(tmp_path)
-    ctl, host = tmp_path / "ctl", tmp_path / "host"
-    a = git_store.stage_controller_git_bundles(
-        repo,
-        ctl,
-        release_id="rel-prev",
-        commit_sha=first,
-        release_record=_record(first),
-        base_release_id=None,
-        out_dir=tmp_path / "out",
-        run=_run,
-    )
-    _ = git_store.fetch_and_materialize_worktree(
-        host, bundle_path=a.full.path, release_id="rel-prev", run=_run
-    )
-    assert (
-        git_store.diff_release_paths(
-            host, previous_release_id="rel-prev", release_id="rel-archive-only", run=_run
-        )
-        is None
-    )
 
 
 def _web_release(root: Path, name: str, page: str) -> Path:
@@ -479,24 +392,6 @@ def test_every_unit_renderer_applies_deploy_proxy_keys(tmp_path: Path) -> None:
             render_unit_content(kind, _unit_context(tmp_path, deploy=deployment))
         )
         assert all(rendered_env[key] == value for key, value in _proxy_environment().items())
-
-
-def test_deploy_plist_uses_process_environment_and_proxy(tmp_path: Path) -> None:
-    deploy_plist = render_deploy_plist(
-        host_home=tmp_path / "host",
-        user_home=tmp_path / "user",
-        python_bin=Path("/opt/toolchain/bin/python"),
-        spec_path=tmp_path / "spec.json",
-        release_id="rel-1",
-        label=deploy_plist_label("n1", "rel-1"),
-        env=_proxy_environment(),
-        meiva_home=(tmp_path / "meiva-home").resolve(),
-    )
-    deploy_env = _plist_env(deploy_plist)
-    assert all(deploy_env[key] == value for key, value in _proxy_environment().items())
-    assert deploy_env["MEIVA_NODE_HOME"] == str((tmp_path / "host").resolve())
-    assert deploy_env["MEIVA_HOME"] == str((tmp_path / "meiva-home").resolve())
-    assert "PYTHONPATH" not in deploy_env
 
 
 def test_node_modules_pool_installs_with_workspace_settings_and_patches(tmp_path: Path) -> None:

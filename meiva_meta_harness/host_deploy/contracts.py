@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Protocol
+from typing import Annotated, Protocol
+
+from pydantic import Field
 
 from base.host.env.process_lifecycle import DeployOperation
 from meiva_meta_harness.host.host_bootstrap import host_config_path
@@ -16,6 +18,7 @@ from .config import LocalDeployConfig
 _NODE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _SHA_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
+GitSha = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 Clock = Callable[[], datetime]
 Monotonic = Callable[[], float]
 Sleep = Callable[[float], None]
@@ -101,10 +104,6 @@ class HostLayout:
         return self.state_dir / "deploy-staging"
 
     @property
-    def deploy_artifacts_dir(self) -> Path:
-        return self.state_dir / "deploy-artifacts"
-
-    @property
     def activation_lock(self) -> Path:
         return self.deploy_runs_dir / "activation.lock"
 
@@ -142,8 +141,6 @@ class ActivateSpec:
     web_port: int
     host_label: str
     web_label: str | None
-    deploy_label: str
-    plist_path: str | None
     node_name: str = ""
     launch_agents_dir: str | None = None
     drain_timeout_s: float = 120.0
@@ -151,9 +148,6 @@ class ActivateSpec:
     web_health_timeout_s: float = 30.0
     keep_releases: int = 2
     force: bool = False
-    python_bin: str | None = None
-    extra_path: str | None = None
-    node_bin: str | None = None
     credentials_file: str | None = None
     deploy: LocalDeployConfig | None = None
     memory_search_uri: str | None = None

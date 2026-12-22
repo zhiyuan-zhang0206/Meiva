@@ -116,8 +116,9 @@ def _status_one(target: RootTarget, client: RootControlClient) -> HostOperationR
             detail=str(exc),
         )
     healthy = _is_healthy_status(reply)
+    root = "unknown" if reply.root_sha is None else reply.root_sha[:10]
     detail = (
-        f"release={reply.current_release or '-'} "
+        f"release={reply.current_release or '-'} root={root} "
         f"host_healthy={reply.host_healthy} web_healthy={reply.web_healthy} "
         f"bridges={len(reply.bridges)}"
     )

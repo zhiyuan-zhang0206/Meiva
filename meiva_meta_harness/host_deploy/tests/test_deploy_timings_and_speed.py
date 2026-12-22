@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import plistlib
 import re
 import threading
@@ -15,11 +14,6 @@ from pydantic import TypeAdapter
 from base.host.env.process_lifecycle import DeployOperation
 from base.native_process.loaded_commit import RELEASE_RECORD
 from meiva_meta_harness.host.net.peer_exchange import HostQuiesceReply
-from meiva_meta_harness.host.system.process_supervisor import (
-    ProcessStatus,
-    ServiceRef,
-    ServiceState,
-)
 from meiva_meta_harness.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from meiva_meta_harness.host_deploy import deploy_prune, deploy_timings
 from meiva_meta_harness.host_deploy.config import HostUnitConfig, LocalDeployConfig
@@ -37,7 +31,6 @@ from meiva_meta_harness.host_deploy.deploy_inputs import (
 )
 from meiva_meta_harness.host_deploy.deploy_timings import (
     StageRecorder,
-    configure_deploy_logging,
     merge_into_status,
     summarize_timings,
 )
@@ -46,8 +39,7 @@ from meiva_meta_harness.host_deploy.fs_ops import (
     read_deploy_status,
     write_deploy_status,
 )
-from meiva_meta_harness.host_deploy.launchd import reap_stale_deploy_plists
-from meiva_meta_harness.host_deploy.plist import deploy_plist_label, sidecar_plist_label
+from meiva_meta_harness.host_deploy.plist import sidecar_plist_label
 from meiva_meta_harness.host_deploy.updater import run_transient_update
 
 _NODE_JSON = '{"node":"mini"}'
@@ -70,16 +62,13 @@ class _Ticker:
             return self.value
 
 
-def _recorder(
-    tmp_path: Path, *, leg: str = "prepare", echo: list[str] | None = None
-) -> StageRecorder:
+def _recorder(tmp_path: Path, *, leg: str = "activate") -> StageRecorder:
     return StageRecorder(
         release_id="rel-x",
         leg=leg,
         clock=lambda: _NOW,
         monotonic=_Ticker(),
         status_path=tmp_path / "state" / "deploy-runs" / "rel-x.json",
-        echo=None if echo is None else echo.append,
     )
 
 
@@ -88,8 +77,7 @@ def _stages_of(doc: dict[str, object]) -> list[dict[str, object]]:
 
 
 def test_stage_recorder_records_events_status_and_failures(tmp_path: Path) -> None:
-    echoed: list[str] = []
-    rec = _recorder(tmp_path, echo=echoed)
+    rec = _recorder(tmp_path)
     with rec.stage("extract", component="web") as meta:
         meta["files"] = 3
     with rec.stage("web_validate") as meta:
@@ -110,8 +98,6 @@ def test_stage_recorder_records_events_status_and_failures(tmp_path: Path) -> No
     assert stages[2]["meta"] == {"error": "boom"}
     assert stages[3]["duration_s"] == 2.5
 
-    assert len(echoed) == 7  # three starts plus four ends
-
 
 def test_stage_recorder_flushes_status_and_events(tmp_path: Path) -> None:
     status_path = tmp_path / "state" / "deploy-runs" / "rel-x.json"
@@ -119,7 +105,7 @@ def test_stage_recorder_flushes_status_and_events(tmp_path: Path) -> None:
     with rec.stage("extract"):
         pass
     rec.add("bundle_fetch", duration_s=2.5)
-    rec.flush(extra={"web_unchanged": False})
+    rec.flush(extra={"ok": False})
     doc = read_deploy_status(status_path)
     assert doc is not None
     assert [s["name"] for s in _stages_of(doc)] == ["extract", "bundle_fetch"]
@@ -133,31 +119,23 @@ def test_stage_recorder_flushes_status_and_events(tmp_path: Path) -> None:
     assert {e["release_id"] for e in events} == {"rel-x"}
 
 
-def test_status_overwrite_keeps_timings_and_begin_run_resets(tmp_path: Path) -> None:
+def test_status_overwrite_keeps_timings(tmp_path: Path) -> None:
     status_path = tmp_path / "state" / "deploy-runs" / "rel-x.json"
     rec = _recorder(tmp_path)
     with rec.stage("extract"):
         pass
-    rec.flush(extra={"web_unchanged": True, "cache_hits": ["web"]})
+    rec.flush(extra={"prune": {"status": "ok"}})
     result = DeployResult("rel-x", "active", None, None, "ok")
     write_deploy_status(status_path, result, now=_NOW, extra={"ok": True})
     doc = read_deploy_status(status_path)
     assert doc is not None
-    assert doc["status"] == "active" and doc["web_unchanged"] is True
+    assert doc["status"] == "active" and doc["prune"] == {"status": "ok"}
     assert [s["name"] for s in _stages_of(doc)] == ["extract"]
-    assert doc["cache_hits"] == ["web"]
 
     # An explicit value in ``extra`` wins over the carried one.
-    write_deploy_status(status_path, result, now=_NOW, extra={"web_unchanged": False})
+    write_deploy_status(status_path, result, now=_NOW, extra={"prune": {"status": "failed"}})
     again = read_deploy_status(status_path)
-    assert again is not None and again["web_unchanged"] is False
-
-    fresh = _recorder(tmp_path)
-    fresh.begin_run()
-    reset = read_deploy_status(status_path)
-    assert reset is not None
-    assert "stages" not in reset and "web_unchanged" not in reset
-    assert not deploy_timings.events_path_for(status_path).exists()
+    assert again is not None and again["prune"] == {"status": "failed"}
 
 
 def test_merge_into_status_replaces_same_stage_and_sums_timings(tmp_path: Path) -> None:
@@ -171,24 +149,6 @@ def test_merge_into_status_replaces_same_stage_and_sums_timings(tmp_path: Path) 
     assert doc is not None
     assert len(_stages_of(doc)) == 2
     assert summarize_timings(rec.stages()) == {"bundle_fetch_s": 3.0}
-
-
-def test_configure_deploy_logging_uses_utc_iso_timestamps(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    root = logging.getLogger()
-    saved_handlers, saved_level = list(root.handlers), root.level
-    try:
-        configure_deploy_logging()
-        logging.getLogger("deploy.test").info("hello %s", "world")
-        err = capsys.readouterr().err.strip().splitlines()[-1]
-    finally:
-        for handler in list(root.handlers):
-            root.removeHandler(handler)
-        for handler in saved_handlers:
-            root.addHandler(handler)
-        root.setLevel(saved_level)
-    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ INFO deploy\.test: hello world", err), err
 
 
 def test_input_digests_ignore_mtime_and_build_outputs(tmp_path: Path) -> None:
@@ -237,8 +197,6 @@ def _spec(tmp_path: Path, *, force: bool = True) -> ActivateSpec:
     home = tmp_path / "host"
     agents = tmp_path / "user" / "Library" / "LaunchAgents"
     agents.mkdir(parents=True, exist_ok=True)
-    plist = agents / "deploy.plist"
-    _ = plist.write_bytes(b"<plist/>")
     for label in ("meiva.host.mini", "meiva.web.mini"):
         _ = (agents / f"{label}.plist").write_text("", encoding="utf-8")
     browser_label = sidecar_plist_label("mini", "browser")
@@ -281,8 +239,6 @@ def _spec(tmp_path: Path, *, force: bool = True) -> ActivateSpec:
         web_port=8290,
         host_label="meiva.host.mini",
         web_label="meiva.web.mini",
-        deploy_label=deploy_plist_label("mini", "rel-new"),
-        plist_path=str(plist),
         keep_releases=1,
         force=force,
         health_timeout_s=0.5,
@@ -352,7 +308,7 @@ def test_status_is_active_before_prune_runs_and_prune_is_recorded_async(tmp_path
     # The controller-visible terminal status landed before any prune work began.
     assert observed["status_at_prune_start"] == "active"
     assert observed["pending"] is True
-    assert {"diff", "bootstrap", "healthz", "web_ready"} <= set(
+    assert {"bootstrap", "healthz", "web_ready"} <= set(
         TypeAdapter(set[str]).validate_python(observed["stage_names"])
     )
     _assert_prune_recorded(layout, status_path)
@@ -398,29 +354,6 @@ def test_prune_failure_never_changes_the_active_outcome(tmp_path: Path) -> None:
     assert TypeAdapter(dict[str, object]).validate_python(doc["prune"])["status"] == "failed"
 
 
-def test_reap_skips_updater_that_is_still_pruning(tmp_path: Path) -> None:
-    host = tmp_path / "host"
-    agents = tmp_path / "user" / "Library" / "LaunchAgents"
-    agents.mkdir(parents=True)
-    label = deploy_plist_label("mini", "rel-busy")
-    _ = (agents / f"{label}.plist").write_bytes(b"<plist/>")
-    runs = host / "state" / "deploy-runs"
-    runs.mkdir(parents=True)
-    _ = (runs / "rel-busy.json").write_text('{"status":"active","prune_pending":true}\n')
-
-    service = ServiceRef(label, 501)
-    supervisor = FakeProcessSupervisor(initial={service: ProcessStatus(ServiceState.RUNNING, 4242)})
-    reaped = reap_stale_deploy_plists(
-        host_home=host,
-        user_home=tmp_path / "user",
-        node="mini",
-        uid=501,
-        supervisor=supervisor,
-    )
-    assert reaped == ()
-    assert (agents / f"{label}.plist").exists()
-
-
 def _quiesce_reply(
     *, ready_at: str | None = None, quiesce_started_at: str | None = None
 ) -> dict[str, object]:
@@ -437,7 +370,6 @@ def _quiesce_reply(
 def _activate(
     tmp_path: Path,
     *,
-    changed: tuple[str, ...] | None,
     force: bool = False,
     posts: list[tuple[str, dict[str, object]]] | None = None,
     post_status: int = 200,
@@ -474,7 +406,6 @@ def _activate(
         probe_health=lambda _u, _t: (True, "n" * 40),
         probe_url=lambda _u, _t: probe_url_ok or layout.current_link.resolve().name == "rel-prev",
         http_post=post,
-        diff_paths=lambda *_a, **_k: changed,
     )
     doc = read_deploy_status(layout.deploy_runs_dir / "rel-new.json")
     assert doc is not None
@@ -515,7 +446,6 @@ def test_update_renders_and_installs_sidecar_specs_before_restart(
         probe_health=lambda _u, _t: (True, "n" * 40),
         probe_url=lambda _u, _t: True,
         http_post=lambda _u, _b, _t, _s: (200, _quiesce_reply()),
-        diff_paths=lambda *_a, **_k: (),
     )
     doc = read_deploy_status(layout.deploy_runs_dir / "rel-new.json")
     assert res.status == "active" and doc is not None and doc["ok"] is True
@@ -556,7 +486,6 @@ def test_update_fails_before_any_change_when_a_sidecar_spec_cannot_be_built(
         probe_health=lambda _u, _t: (True, "n" * 40),
         probe_url=lambda _u, _t: True,
         http_post=lambda _u, _b, _t, _s: (200, _quiesce_reply()),
-        diff_paths=lambda *_a, **_k: (),
     )
     doc = read_deploy_status(layout.deploy_runs_dir / "rel-new.json")
     assert res.status == "failed" and doc is not None and doc["ok"] is False
@@ -564,17 +493,14 @@ def test_update_fails_before_any_change_when_a_sidecar_spec_cannot_be_built(
     assert layout.current_link.resolve() == layout.releases_dir / "rel-prev"
     assert layout.previous_link.resolve() == layout.releases_dir / "rel-old"
     assert doc["restarted_services"] == [] and doc["failed_service"] is None
-    assert [call.action for call in supervisor.calls] == ["remove"]
+    assert supervisor.calls == []
 
 
-def test_release_marker_only_change_restarts_every_release_service(tmp_path: Path) -> None:
+def test_every_activation_restarts_every_release_service(tmp_path: Path) -> None:
     posts: list[tuple[str, dict[str, object]]] = []
-    res, supervisor, doc, layout = _activate(
-        tmp_path, changed=(".meiva-release.json",), posts=posts
-    )
+    res, supervisor, doc, layout = _activate(tmp_path, posts=posts)
     assert res.status == "active"
     assert doc["restarted_services"] == ["host", "web", "browser"]
-    assert doc["changed_paths_count"] == 1
     assert _reloaded_labels(supervisor) == [
         "meiva.host.mini",
         "meiva.web.mini",
@@ -585,7 +511,7 @@ def test_release_marker_only_change_restarts_every_release_service(tmp_path: Pat
 
 
 def test_stale_web_fails_the_update_even_if_http_would_return_200(tmp_path: Path) -> None:
-    res, supervisor, doc, layout = _activate(tmp_path, changed=(), stale_web=True)
+    res, supervisor, doc, layout = _activate(tmp_path, stale_web=True)
     assert res.status == "failed" and doc["ok"] is False
     assert "did not serve /login from rel-new with HTTP 200" in res.message
     # The update stops where it is: nothing flips back and nothing after the web is restarted.
@@ -597,7 +523,7 @@ def test_stale_web_fails_the_update_even_if_http_would_return_200(tmp_path: Path
 
 def test_host_change_quiesces_and_reports_internal_downtime(tmp_path: Path) -> None:
     posts: list[tuple[str, dict[str, object]]] = []
-    res, supervisor, doc, _layout = _activate(tmp_path, changed=("services/x.py",), posts=posts)
+    res, supervisor, doc, _layout = _activate(tmp_path, posts=posts)
     assert res.status == "active"
     assert "meiva.host.mini" in _reloaded_labels(supervisor)
     assert posts[0] == ("http://127.0.0.1:18281/host-local/quiesce", {"timeout_s": 120.0})
@@ -610,7 +536,7 @@ def test_host_change_quiesces_and_reports_internal_downtime(tmp_path: Path) -> N
 
 
 def test_failure_after_quiesce_before_host_reload_reports_left_quiesced(tmp_path: Path) -> None:
-    res, _calls, doc, layout = _activate(tmp_path, changed=("services/x.py",), fail_install=True)
+    res, _calls, doc, layout = _activate(tmp_path, fail_install=True)
     assert res.status == "failed"
     assert doc["ok"] is False
     assert doc["quiesced"] is True
@@ -623,7 +549,6 @@ def test_missing_quiesce_endpoint_aborts_activation(
 ) -> None:
     res, _calls, doc, layout = _activate(
         tmp_path,
-        changed=("services/x.py",),
         post_status=404,
         post_body={"error": "quiesce route missing"},
     )
@@ -633,7 +558,7 @@ def test_missing_quiesce_endpoint_aborts_activation(
 
 
 def test_failed_web_readiness_leaves_the_tree_on_the_new_release(tmp_path: Path) -> None:
-    res, _calls, doc, layout = _activate(tmp_path, changed=("ui/web/app.ts",), probe_url_ok=False)
+    res, _calls, doc, layout = _activate(tmp_path, probe_url_ok=False)
     assert res.status == "failed"
     assert doc["ok"] is False
     assert layout.current_link.resolve() == (layout.releases_dir / "rel-new").resolve()
@@ -649,6 +574,6 @@ def test_iso_timestamps_from_quiesce_endpoint_give_internal_downtime(tmp_path: P
         quiesce_started_at="2026-12-16T12:00:00Z",
         ready_at="2026-12-16T12:00:02.500000+00:00",
     )
-    res, _calls, doc, _layout = _activate(tmp_path, changed=("services/x.py",), post_body=body)
+    res, _calls, doc, _layout = _activate(tmp_path, post_body=body)
     assert res.status == "active"
     assert doc["host_downtime_internal_s"] == 2.5

@@ -17,7 +17,6 @@ from meiva_meta_harness.agent_host.invocation.agent_message_delivery import (
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
-    HostConfig,
     digest_local_token,
     read_local_token,
 )
@@ -37,12 +36,9 @@ from meiva_meta_harness.fleet.host_status import (
     probe_rank,
 )
 from meiva_meta_harness.fleet.listener import PeerRoute, StreamPeerRoute, serve_peer_listener
-from meiva_meta_harness.fleet.ops.peer_routes import PeerDeployService, build_deploy_route_table
 from meiva_meta_harness.fleet.user.directory import PeerDirectory
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
 from meiva_meta_harness.host.host_bootstrap import meiva_token_file
-from meiva_meta_harness.host.system.process_supervisor import ProcessSupervisor
-from meiva_meta_harness.host_deploy.contracts import resolve_host_config_path
 
 
 def read_cluster_token(home: Path) -> str:
@@ -132,40 +128,6 @@ async def start_peer_worker(
     )
 
 
-def _deploy_peer_routes(
-    peer: PeerWorker,
-    home: Path,
-    route_clock: Callable[[], datetime] | None,
-    deploy_context: tuple[HostConfig, Path | None, Path, int] | None,
-    supervisor: ProcessSupervisor | None,
-) -> tuple[StreamPeerRoute, ...]:
-    if deploy_context is None or route_clock is None:
-        return ()
-    if supervisor is None:
-        raise ValueError("deploy peer routes require a ProcessSupervisor")
-    host_config, cfg_path, u_home, u_uid = deploy_context
-    deploy_svc = PeerDeployService(
-        host_home=home,
-        config_path=resolve_host_config_path(home) if cfg_path is None else cfg_path,
-        user_home=u_home,
-        local_node=host_config.node,
-        port=host_config.port,
-        uid=u_uid,
-        deploy_config=host_config.deploy,
-        supervisor=supervisor,
-        memory_search_uri=host_config.memory_search_uri,
-        clock=route_clock,
-        endpoints=dict(peer.endpoints or {}),
-        resolve_endpoint=partial(resolve_peer_endpoint, peer.config),
-        http_client=peer.http_client,
-        bearer_token=peer.bearer_token,
-    )
-    return tuple(
-        StreamPeerRoute(path, handler, limit)
-        for path, handler, limit in build_deploy_route_table(deploy_svc)
-    )
-
-
 async def serve_peer_worker(
     peer: PeerWorker,
     home: Path,
@@ -174,17 +136,13 @@ async def serve_peer_worker(
     *,
     poll_s: float,
     user: UserRelay | None,
-    clock: Callable[[], datetime] | None = None,
     extra_routes: tuple[PeerRoute | StreamPeerRoute, ...] = (),
-    deploy_context: tuple[HostConfig, Path | None, Path, int] | None = None,
-    supervisor: ProcessSupervisor | None = None,
 ) -> None:
     calls = peer.agent_calls
     handler = agent_message_peer_route(
         peer.delivery,
         agent_call=None if calls is None else calls.peer_handler(),
     )
-    route_clock = clock
     routes = (
         PeerRoute(AGENT_MESSAGE_PEER_PATH, handler, MAX_AGENT_MESSAGE_PACKET_BYTES),
         host_deliver_peer_route(
@@ -192,7 +150,6 @@ async def serve_peer_worker(
         ),
         *(() if user is None else user.routes()),
         *(() if peer.status is None else peer.status.routes()),
-        *_deploy_peer_routes(peer, home, route_clock, deploy_context, supervisor),
         *extra_routes,
     )
     cluster_token_digest = digest_local_token(peer.bearer_token)

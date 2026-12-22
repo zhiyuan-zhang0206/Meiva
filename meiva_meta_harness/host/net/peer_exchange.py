@@ -116,37 +116,6 @@ async def post_peer_bytes(
     return bytes(raw)
 
 
-def post_peer_bytes_sync(
-    client: httpx.Client,
-    url: str | httpx.URL,
-    payload: bytes,
-    *,
-    limit: int,
-    timeout_s: float,
-    bearer_token: str | None = None,
-) -> bytes:
-    raw = bytearray()
-    try:
-        with client.stream(
-            "POST",
-            url,
-            content=payload,
-            headers=peer_headers(bearer_token),
-            timeout=timeout_s,
-            follow_redirects=False,
-        ) as response:
-            if response.status_code != 200:
-                body = _read_error_body(response, limit)
-                raise PeerHTTPStatusError(response.status_code, body)
-            for part in response.iter_bytes(chunk_size=65536):
-                if len(raw) + len(part) > limit:
-                    raise PeerReplyTooLargeError("peer reply exceeds the limit")
-                raw.extend(part)
-    except httpx.RequestError as exc:
-        raise ConnectionError(str(exc)) from exc
-    return bytes(raw)
-
-
 @asynccontextmanager
 async def open_peer_stream(
     client: httpx.AsyncClient,

@@ -2,18 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import gzip
-import io
 import os
-import threading
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 import pytest
 
 from base.daemon.http_transport import (
-    STREAM_CHUNK_BYTES,
-    FileBody,
     IteratorBody,
     KeepAlive,
     start_daemon_http,
@@ -71,100 +66,6 @@ async def _serving(
 
 async def _echo(body: bytes) -> tuple[int, bytes, str]:
     return 200, b"echo:" + body, "text/plain"
-
-
-@pytest.mark.asyncio
-async def test_a_file_body_streams_in_chunks_and_its_handle_is_closed(tmp_path: Path) -> None:
-    payload = bytes(range(256)) * ((STREAM_CHUNK_BYTES * 5 + 123) // 256 + 1)
-    source = tmp_path / "big.bin"
-    _ = source.write_bytes(payload)
-    handles: list[io.BufferedReader] = []
-
-    async def file_route(_body: bytes) -> tuple[int, FileBody, str, dict[str, str]]:
-        handle = source.open("rb")
-        _ = handle.seek(7)
-        handles.append(handle)
-        return 206, FileBody(handle, len(payload) - 7), "application/octet-stream", {"X-A": "1"}
-
-    async with _serving({("POST", "/file"): file_route, ("POST", "/echo"): _echo}) as (_, port):
-        reader, writer = await asyncio.open_connection("127.0.0.1", port)
-        writer.write(_request("/file"))
-        status, headers, body = await _read_reply(reader)
-        assert (status, headers["x-a"], headers["connection"]) == (206, "1", "keep-alive")
-        assert headers["content-length"] == str(len(payload) - 7)
-        assert body == payload[7:]
-        writer.write(_request("/echo", body=b"next"))
-        assert (await _read_reply(reader))[2] == b"echo:next"
-        assert handles[0].closed
-        writer.close()
-
-
-@pytest.mark.asyncio
-async def test_the_first_chunk_is_sent_before_the_rest_of_the_file_is_read() -> None:
-    release = threading.Event()
-    total = STREAM_CHUNK_BYTES * 3
-
-    class _SlowTail(io.BytesIO):
-        reads = 0
-
-        def read(self, size: int | None = -1, /) -> bytes:
-            type(self).reads += 1
-            if type(self).reads > 1:
-                assert release.wait(timeout=10)
-            return super().read(size)
-
-    async def route(_body: bytes) -> tuple[int, FileBody, str]:
-        return 200, FileBody(_SlowTail(b"x" * total), total), "application/octet-stream"  # pyright: ignore[reportArgumentType]
-
-    async with _serving({("POST", "/file"): route}) as (_, port):
-        reader, writer = await asyncio.open_connection("127.0.0.1", port)
-        writer.write(_request("/file"))
-        head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=5)
-        assert f"Content-Length: {total}".encode() in head
-        first = await asyncio.wait_for(reader.readexactly(STREAM_CHUNK_BYTES), timeout=5)
-        assert first == b"x" * STREAM_CHUNK_BYTES
-        assert not release.is_set()
-        release.set()
-        rest = await asyncio.wait_for(reader.readexactly(total - STREAM_CHUNK_BYTES), timeout=5)
-        assert rest == b"x" * (total - STREAM_CHUNK_BYTES)
-        writer.close()
-
-
-@pytest.mark.asyncio
-async def test_a_file_shorter_than_its_length_ends_the_connection() -> None:
-
-    async def route(_body: bytes) -> tuple[int, FileBody, str]:
-        return 200, FileBody(io.BytesIO(b"abc"), 10), "text/plain"  # pyright: ignore[reportArgumentType]
-
-    async with _serving({("POST", "/file"): route}) as (_, port):
-        reader, writer = await asyncio.open_connection("127.0.0.1", port)
-        writer.write(_request("/file"))
-        _ = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=5)
-        assert await asyncio.wait_for(reader.read(), timeout=5) == b"abc"
-        writer.close()
-
-
-@pytest.mark.asyncio
-async def test_a_peer_that_disconnects_mid_stream_releases_the_file(tmp_path: Path) -> None:
-    source = tmp_path / "big.bin"
-    _ = source.write_bytes(b"y" * (16 * 1024 * 1024))
-    opened: list[io.BufferedReader] = []
-
-    async def route(_body: bytes) -> tuple[int, FileBody, str]:
-        handle = source.open("rb")
-        opened.append(handle)
-        return 200, FileBody(handle, source.stat().st_size), "application/octet-stream"
-
-    async with _serving({("POST", "/file"): route}) as (_, port):
-        reader, writer = await asyncio.open_connection("127.0.0.1", port)
-        writer.write(_request("/file"))
-        _ = await reader.readexactly(1024)
-        writer.transport.abort()
-        for _ in range(100):
-            if opened[0].closed:
-                break
-            await asyncio.sleep(0.05)
-        assert opened[0].closed
 
 
 @pytest.mark.asyncio

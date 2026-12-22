@@ -10,16 +10,6 @@ from meiva_meta_harness.host_deploy.config import HostUnitConfig, LocalDeployCon
 from meiva_meta_harness.host_deploy.node_deploy import (
     running_host_local_endpoint,
 )
-from meiva_meta_harness.host_deploy.wire import (
-    DeployActionRequest,
-    DeployPrepareRequest,
-    DeployWireError,
-    ReleaseAnnouncement,
-    verify_deploy_action,
-)
-
-_COMMIT = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
-_DIGEST = "b" * 64
 
 
 def test_local_deploy_config_optional_defaults_and_strict() -> None:
@@ -76,85 +66,6 @@ def test_local_deploy_config_optional_defaults_and_strict() -> None:
                 browser_session_db=Path("/Users/mini/.meiva/host/state/sessions.sqlite3")
             ),
         )
-
-
-def test_release_announcement_and_prepare_are_unsigned_and_strict() -> None:
-    ann = ReleaseAnnouncement(
-        release_id=f"rel-{_COMMIT[:10]}",
-        commit_sha=_COMMIT,
-        bundle_sha256=_DIGEST,
-        bundle_bytes=1024,
-        source_node="air",
-    )
-    prepare = DeployPrepareRequest(announcement=ann)
-    assert prepare.announcement == ann
-    with pytest.raises(ValueError, match="extra_forbidden"):
-        _ = DeployPrepareRequest.model_validate_json(
-            json.dumps(
-                {
-                    "signed_announcement": {
-                        "announcement": ann.model_dump(mode="json"),
-                        "signer_kind": "node",
-                        "signature_hex": "0" * 128,
-                    }
-                }
-            )
-        )
-    with pytest.raises(ValueError, match="extra_forbidden"):
-        _ = ReleaseAnnouncement.model_validate_json(
-            json.dumps({**ann.model_dump(mode="json"), "cluster": "preview-a"})
-        )
-
-
-def test_deploy_action_verification_checks_target_and_action() -> None:
-    req = DeployActionRequest(
-        target_node="mini",
-        action="activate",
-        release_id=f"rel-{_COMMIT[:10]}",
-    )
-    assert verify_deploy_action(req, expected_action="activate", local_node="mini") == req
-    with pytest.raises(DeployWireError, match="another node"):
-        _ = verify_deploy_action(req, expected_action="activate", local_node="air")
-    with pytest.raises(DeployWireError, match="action mismatch"):
-        _ = verify_deploy_action(req, expected_action="status", local_node="mini")
-    with pytest.raises(ValueError, match="extra_forbidden"):
-        _ = DeployActionRequest.model_validate_json(
-            json.dumps(
-                {
-                    "target_node": "mini",
-                    "action": "status",
-                    "release_id": "rel-1",
-                    "cluster": "preview-a",
-                    "source_node": "air",
-                    "nonce": "nonce-0001",
-                }
-            )
-        )
-
-
-def _delta_ann(
-    *, bundle_bytes: int = 10, delta_bytes: int = 0, delta: bool = False, base: str | None = None
-) -> ReleaseAnnouncement:
-    return ReleaseAnnouncement(
-        release_id="rel-d",
-        commit_sha=_COMMIT,
-        bundle_sha256=_DIGEST,
-        bundle_bytes=bundle_bytes,
-        delta_bundle_sha256=_DIGEST if delta else None,
-        delta_bundle_bytes=delta_bytes,
-        base_release_id=base,
-        source_node="air",
-    )
-
-
-def test_release_announcement_delta_requires_bytes_and_base() -> None:
-    assert _delta_ann(delta=True, delta_bytes=3, base="rel-b").base_release_id == "rel-b"
-    with pytest.raises(ValueError, match="delta bundle requires"):
-        _ = _delta_ann(delta=True, base="rel-b")
-    with pytest.raises(ValueError, match="delta bundle requires"):
-        _ = _delta_ann(delta=True, delta_bytes=3)
-    with pytest.raises(ValueError, match="greater than 0"):
-        _ = _delta_ann(bundle_bytes=0)
 
 
 def test_running_host_endpoint_reads_the_bootstrap(tmp_path: Path) -> None:

@@ -13,15 +13,14 @@ from pathlib import Path
 
 from .contracts import HostLayout
 from .deploy_timings import StageRecorder, merge_into_status
-from .fs_ops import default_run_subprocess, prune_releases
-from .git_store import remove_release_worktree
+from .fs_ops import prune_releases
 from .shared_pools import prune_shared_pools
 
 _log = logging.getLogger(__name__)
 
 
 def prune_superseded(keep_releases: int, layout: HostLayout) -> dict[str, list[str]]:
-    """Remove releases (worktree and ref), and unused pool entries."""
+    """Remove superseded releases and unused pool entries."""
     plan = prune_releases(
         layout.releases_dir,
         current_link=layout.current_link,
@@ -30,7 +29,6 @@ def prune_superseded(keep_releases: int, layout: HostLayout) -> dict[str, list[s
         dry_run=True,
     )
     for removed in plan.removed:
-        remove_release_worktree(layout.host_home, removed, default_run_subprocess)
         shutil.rmtree(layout.releases_dir / removed)
     survivors = (
         [p for p in sorted(layout.releases_dir.iterdir()) if p.is_dir()]

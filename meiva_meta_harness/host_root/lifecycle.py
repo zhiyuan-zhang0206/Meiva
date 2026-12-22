@@ -417,8 +417,6 @@ def _build_activate_spec(
         web_port=config.deploy.web_port,
         host_label=config.deploy.host_label,
         web_label=config.deploy.web_label,
-        deploy_label=f"meiva.root.{config.node}",
-        plist_path=None,
         node_name=config.node,
         launch_agents_dir=str(config.agents_dir),
         drain_timeout_s=req.drain_timeout_s,

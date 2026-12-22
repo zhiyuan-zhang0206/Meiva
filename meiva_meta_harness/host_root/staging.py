@@ -16,9 +16,12 @@ from base.native_process.loaded_commit import RELEASE_RECORD, read_release_recor
 from base.paths import harness_root
 from meiva.support.credentials import read_host_credentials
 from meiva_meta_harness.host_deploy import (
+    DiskFreeLookup,
     GitSha,
     HostLayout,
     SubprocessRunner,
+    default_disk_free_bytes,
+    ensure_disk_headroom,
     ensure_shared_node_modules,
     ensure_web_build,
     host_plist_path,
@@ -368,12 +371,20 @@ def stage_release(
     run_subprocess: SubprocessRunner,
     uid: int,
     steps: StageSteps | None = None,
+    disk_free_bytes: DiskFreeLookup = default_disk_free_bytes,
 ) -> StageOutcome:
     """Extract and stage a release archive; always remove the extracted tree on exit."""
     validated_id = validate_release_id(release_id)
     validated_sha = _SHA_ADAPTER.validate_python(sha)
     layout = HostLayout(config.host_home)
     _check_not_selected(layout, validated_id)
+    # The uploaded archive sits in the staging directory the cleanup empties.
+    ensure_disk_headroom(
+        layout,
+        min_free_mb=config.deploy.min_free_mb,
+        disk_free_bytes=disk_free_bytes,
+        keep=archive_path.name,
+    )
     active_steps = default_stage_steps() if steps is None else steps
     extract_dir = layout.deploy_staging_dir / f"root-stage-{validated_id}"
     shutil.rmtree(extract_dir, ignore_errors=True)

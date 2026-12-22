@@ -21,12 +21,7 @@ from meiva_meta_harness.host.system.tests.fake_process_supervisor import FakePro
 from meiva_meta_harness.host_deploy.config import HostUnitConfig, LocalDeployConfig
 from meiva_meta_harness.host_deploy.contracts import ActivateSpec, DeployResult, HostLayout
 from meiva_meta_harness.host_deploy.fs_ops import atomic_symlink
-from meiva_meta_harness.host_deploy.plist import deploy_plist_label
-from meiva_meta_harness.host_deploy.updater import (
-    load_activate_spec,
-    run_transient_update,
-    write_activate_spec,
-)
+from meiva_meta_harness.host_deploy.updater import run_transient_update
 
 _NOW = datetime(2026, 12, 18, 12, 0, 0, tzinfo=UTC)
 _OBJ = TypeAdapter(dict[str, object])
@@ -75,7 +70,6 @@ def _activate(
         web_port=8290,
         host=HostUnitConfig(browser_session_db=home / "state" / "sessions.sqlite3"),
     )
-    label = deploy_plist_label("mini", "rel-new")
     spec = ActivateSpec(
         release_id="rel-new",
         commit_sha=_NEW,
@@ -90,8 +84,6 @@ def _activate(
         web_port=8290,
         host_label=_HOST,
         web_label=None,
-        deploy_label=label,
-        plist_path=str(agents / f"{label}.plist"),
         health_timeout_s=0.5,
         force=True,
         deploy=deploy,
@@ -184,28 +176,6 @@ def test_a_healthy_update_prunes_locally_right_after_active(tmp_path: Path) -> N
     layout, _, _, result = _activate(tmp_path, healthy=True, pruned=pruned)
     assert result.status == "active" and pruned == ["rel-new"]
     assert layout.current_link.resolve() == (layout.releases_dir / "rel-new").resolve()
-
-
-def test_the_updater_loads_a_spec_without_any_decision_fields(tmp_path: Path) -> None:
-    layout, _, _, _ = _activate(tmp_path, healthy=True)
-    spec = ActivateSpec(
-        release_id="rel-new",
-        commit_sha=_NEW,
-        host_home=str(layout.host_home),
-        config_path="c",
-        user_home="u",
-        uid=1,
-        port=1,
-        browser_port=None,
-        web_port=2,
-        host_label=_HOST,
-        web_label=None,
-        deploy_label="d",
-        plist_path=None,
-    )
-    path = tmp_path / "spec.json"
-    write_activate_spec(path, spec)
-    assert load_activate_spec(path) == spec
 
 
 def test_activation_leaves_independent_bridge_running(tmp_path: Path) -> None:

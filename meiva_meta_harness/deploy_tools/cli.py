@@ -124,14 +124,6 @@ class _CliArgs(argparse.Namespace):
     detached: bool
     keep: int
     apply: bool
-    action: str
-    repo: Path
-    ref: str
-    targets: str | None
-    controller_home: Path | None
-    dry_run: bool
-    in_session: bool
-    force_rebuild: bool
     release_id: str
     as_json: bool
     out: Path
@@ -222,7 +214,6 @@ def _run_status_command(host_home: Path) -> int:
         "current": str(cur) if (cur := read_symlink_target(layout.current_link)) else None,
         "previous": str(prev) if (prev := read_symlink_target(layout.previous_link)) else None,
         "releases": releases,
-        "deploy_git_present": (layout.host_home / "deploy.git" / "HEAD").is_file(),
         "shared_pools": {
             kind: sorted(p.name for p in (pools / kind).iterdir())
             if (pools / kind).is_dir()

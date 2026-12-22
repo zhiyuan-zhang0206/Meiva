@@ -10,9 +10,11 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from pathlib import Path
 from typing import Annotated, Final
 
+import uvicorn
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, TypeAdapter, ValidationError
+from starlette.background import BackgroundTask
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from base.api_contracts.host.root import (
@@ -32,6 +34,7 @@ from base.api_contracts.host.root import (
     RootStatusReply,
 )
 from base.host.net.auth import verify_bearer
+from base.native_process.loaded_commit import read_release_record
 from meiva_meta_harness.host_deploy import GitSha, HostLayout, validate_release_id
 
 from .config import RootConfig, read_bearer_token
@@ -190,6 +193,11 @@ def _reply_json(reply: RootLifecycleReply | RootActivateReply) -> JSONResponse:
     return JSONResponse(status_code=status_code, content=reply.model_dump(mode="json"))
 
 
+def _runs_another_commit(config: RootConfig, release_id: str, root_sha: str | None) -> bool:
+    record = read_release_record(HostLayout(config.host_home).releases_dir / release_id)
+    return root_sha is not None and record is not None and record.commit != root_sha
+
+
 def _register_routes(
     app: FastAPI,
     config: RootConfig,
@@ -199,6 +207,7 @@ def _register_routes(
     root_sha: str | None,
     lock: asyncio.Lock,
     max_archive_bytes: int,
+    request_exit: Callable[[], None],
 ) -> None:
     router = APIRouter(dependencies=[Depends(_make_auth_dependency(config.host_home))])
     staging_dir = HostLayout(config.host_home).deploy_staging_dir
@@ -264,7 +273,12 @@ def _register_routes(
 
         async def work() -> JSONResponse:
             reply = await asyncio.to_thread(activate_release, config, req, effects=effects)
-            return _reply_json(reply)
+            response = _reply_json(reply)
+            if reply.ok and _runs_another_commit(config, reply.release_id, root_sha):
+                # Runs after the reply is sent; the service manager then starts the
+                # interpreter under `current` again.
+                response.background = BackgroundTask(request_exit)
+            return response
 
         return await _run_serialized(lock, work)
 
@@ -277,9 +291,14 @@ def build_app(
     effects: RootEffects,
     root_pid: int,
     root_sha: str | None,
+    request_exit: Callable[[], None],
     max_archive_bytes: int = DEFAULT_MAX_ARCHIVE_BYTES,
 ) -> FastAPI:
-    """Create the authenticated `meiva-root` FastAPI application."""
+    """Create the authenticated `meiva-root` FastAPI application.
+
+    `request_exit` is called after a successful activation of a commit other than
+    `root_sha` has been answered.
+    """
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
@@ -306,8 +325,34 @@ def build_app(
         root_sha=root_sha,
         lock=lock,
         max_archive_bytes=max_archive_bytes,
+        request_exit=request_exit,
     )
     return app
 
 
-__all__ = ["DEFAULT_MAX_ARCHIVE_BYTES", "build_app"]
+def build_server(
+    config: RootConfig,
+    *,
+    effects: RootEffects,
+    root_pid: int,
+    root_sha: str | None,
+    host: str,
+    port: int,
+) -> uvicorn.Server:
+    """Create the server that exits gracefully once it has activated newer code."""
+
+    def request_exit() -> None:
+        server.should_exit = True
+
+    app = build_app(
+        config,
+        effects=effects,
+        root_pid=root_pid,
+        root_sha=root_sha,
+        request_exit=request_exit,
+    )
+    server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, access_log=False))
+    return server
+
+
+__all__ = ["DEFAULT_MAX_ARCHIVE_BYTES", "build_app", "build_server"]

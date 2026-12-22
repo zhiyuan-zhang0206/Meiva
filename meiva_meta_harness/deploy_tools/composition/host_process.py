@@ -791,7 +791,6 @@ def _start_peer_tasks(
     if peer is None:
         return
     poll_s = process.config.poll_s
-    ctx = process.config, process.config_path, process.user_home, process.euid
     _ = tasks.create_task(
         serve_peer_worker(
             peer,
@@ -800,10 +799,7 @@ def _start_peer_tasks(
             stop,
             poll_s=poll_s,
             user=user,
-            clock=process.clock.now,
             extra_routes=extra_routes,
-            deploy_context=ctx,
-            supervisor=process.supervisor,
         )
     )
 

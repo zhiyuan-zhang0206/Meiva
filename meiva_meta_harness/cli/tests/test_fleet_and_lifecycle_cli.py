@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import plistlib
 import subprocess
 from dataclasses import replace
 from pathlib import Path
@@ -35,13 +36,19 @@ from meiva_meta_harness.cli.commands.host_lifecycle import (
     cmd_host_stop,
     cmd_host_update,
 )
+from meiva_meta_harness.cli.commands.root import cmd_root_install
 from meiva_meta_harness.cli.database.runtime import CommandRuntime, UserSession
 from meiva_meta_harness.cli.database.tests.command_inputs import (
     command_runtime as command_runtime,
 )
 from meiva_meta_harness.cli.database.tests.command_inputs import inert_terminal
 from meiva_meta_harness.cli.parsers import build_parser, command_options
-from meiva_meta_harness.host.system.tests.fake_commands import fake_host
+from meiva_meta_harness.host.system.tests.fake_commands import (
+    DARWIN_ARM64,
+    FakeCommands,
+    Reply,
+    fake_host,
+)
 from meiva_meta_harness.host_root.client import RootControlClient
 
 
@@ -310,3 +317,27 @@ def test_fleet_update_cli_stage_abort_and_remote_before_local(
         )
         act_nodes = [n for n, p, _ in calls if p == ROOT_ACTIVATE_PATH]
         assert act_nodes == ["air", "mini"]
+
+
+def test_root_install_defaults_to_the_selected_release_interpreter(
+    command_runtime: CommandRuntime, tmp_path: Path
+) -> None:
+    rt, host_home = _setup_runtime(command_runtime, tmp_path)
+    commands = FakeCommands()
+    commands.on("launchctl", Reply(), repeat=True)
+    rt = replace(
+        rt,
+        host=fake_host(commands, platform=DARWIN_ARM64, environ=rt.host.environ, uid=rt.host.uid),
+    )
+
+    assert cmd_root_install(rt, allow_non_aqua=True) == 1
+
+    release_python = host_home / "releases" / "rel-a" / ".venv" / "bin" / "python"
+    release_python.parent.mkdir(parents=True)
+    _ = release_python.write_text("", encoding="utf-8")
+    (host_home / "current").symlink_to(host_home / "releases" / "rel-a")
+
+    assert cmd_root_install(rt, allow_non_aqua=True) == 0
+    unit = rt.session.user_home / "Library/LaunchAgents/meiva.root.mini.plist"
+    program = plistlib.loads(unit.read_bytes())["ProgramArguments"][0]
+    assert program == str(host_home / "current" / ".venv" / "bin" / "python")

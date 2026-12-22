@@ -518,8 +518,6 @@ class CoreHostDeployer:
         return active
 
     def prune(self, *, keep: int = 5, dry_run: bool = False) -> PruneResult:
-        if not dry_run and (self.home / "deploy.git" / "HEAD").is_file():
-            raise RuntimeError("fleet releases are pruned after a verified activation")
         return prune_releases(
             self.releases_dir,
             current_link=self.current_link,

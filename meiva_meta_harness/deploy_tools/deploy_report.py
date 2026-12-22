@@ -10,10 +10,7 @@ from meiva_meta_harness.deploy_tools.contracts import HostLayout
 from meiva_meta_harness.host_deploy import read_deploy_status
 
 _SUMMARY_KEYS = (
-    "bundle_kind",
-    "cache_hits",
     "restarted_services",
-    "skipped_services",
     "host_downtime_external_s",
     "host_downtime_internal_s",
 )

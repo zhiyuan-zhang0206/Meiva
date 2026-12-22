@@ -585,4 +585,3 @@ def test_local_prepared_release_uses_the_fleet_updater_and_web_config(tmp_path: 
         8291,
     )
     assert spec.port == 19281
-    assert spec.plist_path is None

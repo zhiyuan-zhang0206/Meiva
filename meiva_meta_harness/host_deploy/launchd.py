@@ -20,9 +20,7 @@ from meiva_meta_harness.host.system.process_supervisor import (
     no_phase,
 )
 
-from .contracts import Monotonic, Sleep, SubprocessRunner, UrlProbe, validate_node_name
-from .fs_ops import read_deploy_status
-from .plist import DEPLOY_PLIST_PREFIX
+from .contracts import Monotonic, Sleep, SubprocessRunner, UrlProbe
 
 _log = logging.getLogger(__name__)
 _DEFAULT_POLL_S: Final[float] = 0.25
@@ -370,42 +368,3 @@ def web_serves_release(
         and bool(binds.intersection(output.splitlines()))
         and probe_url(f"http://127.0.0.1:{port}/login", 2.0)
     )
-
-
-def reap_stale_deploy_plists(
-    *,
-    host_home: Path,
-    user_home: Path,
-    node: str,
-    uid: int,
-    supervisor: ProcessSupervisor,
-    launch_agents_dir: Path | None = None,
-) -> tuple[str, ...]:
-    """Remove leftover transient deploy plists whose launchd jobs are no longer running."""
-    validated_node = validate_node_name(node)
-    agents_dir = (
-        user_home.resolve() / "Library" / "LaunchAgents"
-        if launch_agents_dir is None
-        else launch_agents_dir.resolve()
-    )
-    if not agents_dir.is_dir():
-        return ()
-    prefix = f"{DEPLOY_PLIST_PREFIX}{validated_node}."
-    reaped: list[str] = []
-    for plist_path in sorted(agents_dir.glob(f"{prefix}*.plist")):
-        label = plist_path.stem
-        release_id = label.removeprefix(prefix)
-        status_doc = read_deploy_status(host_home / "state" / "deploy-runs" / f"{release_id}.json")
-        status_val = status_doc.get("status") if status_doc is not None else None
-        service = ServiceRef(label, uid)
-        pid = supervisor.status(service).pid
-        # Never kill an updater that is actively running right now.
-        if pid is not None and status_val in {"scheduled", "activating"}:
-            continue
-        # An updater that already reported "active" may still be pruning old releases.
-        if pid is not None and status_doc is not None and status_doc.get("prune_pending") is True:
-            continue
-        if pid is None or status_val in {"active", "failed"}:
-            supervisor.remove(service, unit_path=plist_path)
-            reaped.append(label)
-    return tuple(reaped)

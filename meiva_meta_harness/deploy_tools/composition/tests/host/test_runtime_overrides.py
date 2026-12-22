@@ -223,6 +223,8 @@ from pathlib import Path
 if sys.argv[1] in ("-v", "--version"):
     print("2.1.322 (Claude Code)")
     sys.exit(0)
+if sys.argv[1] == "auth":  # the account probe runs in the pytest cwd
+    sys.exit(1)
 
 Path("provider-args").write_text("\\n".join(sys.argv[1:]))
 for line in sys.stdin:

@@ -16,22 +16,19 @@ from base.host.env.port_table import DEFAULT_MEMORY_SEARCH_URI
 from base.host.env.process_lifecycle import ProcessKind, SidecarKind, unit_lifecycle
 from base.host.env.processes import ProcessHomes, process_environment
 from base.host.system.launchd import render_unit_plist
-from base.paths.home import home_from_env
 from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
 from meiva_meta_harness.host.host_bootstrap import meiva_token_file
 from meiva_meta_harness.host.system.process_supervisor import ServiceRef, UnitSpec
 
 from .config import (
-    DEFAULT_EXTRA_PATH,
     LocalDeployConfig,
     MemoryIndexerSidecarConfig,
     MemorySearchSidecarConfig,
     SidecarDeployConfig,
 )
-from .contracts import validate_node_name, validate_release_id
+from .contracts import validate_node_name
 
 _HOST_ENTRY_SCRIPT: Final[str] = "node_entry.py"
-DEPLOY_PLIST_PREFIX: str = "meiva.deploy."
 
 
 def host_plist_label(node_name: str) -> str:
@@ -78,10 +75,6 @@ def discover_installed_services(
 
 def web_plist_label(node_name: str) -> str:
     return f"meiva.web.{validate_node_name(node_name)}"
-
-
-def deploy_plist_label(node_name: str, release_id: str) -> str:
-    return f"{DEPLOY_PLIST_PREFIX}{validate_node_name(node_name)}.{validate_release_id(release_id)}"
 
 
 def _normalize_executable_path(executable: Path) -> Path:
@@ -530,48 +523,4 @@ def render_unit_spec(kind: str, context: UnitSpecContext, *, uid: int) -> UnitSp
         context.agents_dir / f"{label}.plist",
         content,
         mode=0o600,
-    )
-
-
-def render_deploy_plist(
-    *,
-    host_home: Path,
-    user_home: Path,
-    python_bin: Path,
-    spec_path: Path,
-    release_id: str,
-    label: str,
-    extra_path: str = DEFAULT_EXTRA_PATH,
-    env: Mapping[str, str] | None = None,
-    meiva_home: Path | None = None,
-) -> bytes:
-    resolved_home = host_home.resolve()
-    resolved_user = user_home.resolve()
-    resolved_meiva = (
-        home_from_env({}, user_home=resolved_user).resolve()
-        if meiva_home is None
-        else meiva_home.resolve()
-    )
-    logs_dir = resolved_home / "logs"
-    environment = process_environment(
-        ProcessKind.DEPLOY,
-        environ={**(env or {}), "PATH": extra_path},
-        homes=ProcessHomes(resolved_user, resolved_home, resolved_meiva),
-    )
-    return render_unit_plist(
-        label=label,
-        program_arguments=[
-            str(_normalize_executable_path(python_bin)),
-            "-I",
-            "-B",
-            "-m",
-            "meiva_meta_harness.host_deploy.updater",
-            "--spec",
-            str(spec_path.resolve()),
-        ],
-        working_directory=resolved_home,
-        stdout_path=logs_dir / f"deploy-{validate_release_id(release_id)}.out.log",
-        stderr_path=logs_dir / f"deploy-{validate_release_id(release_id)}.err.log",
-        environment=environment,
-        lifecycle=unit_lifecycle(ProcessKind.DEPLOY),
     )

@@ -1,23 +1,17 @@
-"""Transient host updater and deployment-mode selection for the installed release services."""
+"""Host release activation and deployment-mode selection for the installed release services."""
 
 from __future__ import annotations
 
-import argparse
-import json
 import logging
-import os
-import sys
-import time
-from collections.abc import Callable, Sequence
-from dataclasses import asdict
-from datetime import UTC, datetime
+from collections.abc import Sequence
+from datetime import datetime
 from importlib.resources import files
 from pathlib import Path
 from typing import Literal, overload
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import ValidationError
 
-from base.native_process.os_platform import Platform, file_lock
+from base.native_process.os_platform import file_lock
 from meiva.support.credentials import NO_CREDENTIALS, read_credentials_file
 from meiva_meta_harness.host.net.peer_exchange import (
     HOST_QUIESCE_PATH,
@@ -32,7 +26,6 @@ from meiva_meta_harness.host.system.process_supervisor import (
 )
 from meiva_meta_harness.host.system.systemd_supervisor import SystemdSupervisor
 
-from .config import DEFAULT_EXTRA_PATH
 from .contracts import (
     ActivateSpec,
     Clock,
@@ -46,11 +39,7 @@ from .contracts import (
     UrlProbe,
 )
 from .deploy_prune import PruneFn, prune_superseded, run_post_active_prune
-from .deploy_timings import (
-    EchoSink,
-    StageRecorder,
-    configure_deploy_logging,
-)
+from .deploy_timings import StageRecorder
 from .fs_ops import (
     atomic_symlink,
     default_health_probe,
@@ -59,9 +48,7 @@ from .fs_ops import (
     read_symlink_target,
     write_bytes_atomic,
     write_deploy_status,
-    write_text_atomic,
 )
-from .git_store import diff_release_paths
 from .launchd import (
     LaunchdSupervisor,
     web_serves_release,
@@ -83,8 +70,6 @@ from .plist import (
 from .release_build import ImmutableOciRelease
 
 _log = logging.getLogger(__name__)
-
-DiffFn = Callable[..., tuple[str, ...] | None]
 
 _RELOAD_EXIT_TIMEOUT_S = 60.0
 
@@ -171,7 +156,6 @@ class _Activation:
         probe_url: UrlProbe,
         http_post: HttpPost,
         recorder: StageRecorder,
-        diff_paths: DiffFn,
         status_path: Path,
     ) -> None:
         self.spec = spec
@@ -179,7 +163,7 @@ class _Activation:
         self.clock, self.monotonic, self.sleep = clock, monotonic, sleep
         self.run, self.probe_health, self.probe_url = run_subprocess, probe_health, probe_url
         self.supervisor = supervisor
-        self.http_post, self.recorder, self.diff_paths = http_post, recorder, diff_paths
+        self.http_post, self.recorder = http_post, recorder
         self.status_path = status_path
         self.quiesce_started_at: float | None = None
         # True while the host was asked to stop admitting turns and was not reloaded yet.
@@ -397,20 +381,6 @@ class _Activation:
                 raise RuntimeError(f"sidecar {kind} is not running after restart")
         return metrics
 
-    def plan_diff(self, prior: Path | None) -> dict[str, object]:
-        spec = self.spec
-        with self.recorder.stage("diff"):
-            changed = self.diff_paths(
-                self.layout.host_home,
-                previous_release_id=prior.name if prior else None,
-                release_id=spec.release_id,
-                run=self.run,
-            )
-        return {
-            "changed_paths_count": None if changed is None else len(changed),
-            "host_plist_reloaded": self.host_plist is not None,
-        }
-
     def stop_admitting(self) -> None:
         """Quiesce the host unless forced."""
         if not self.spec.force:
@@ -435,7 +405,7 @@ class _Activation:
         if "host" in installed:
             self.host_plist = self.agents_dir() / f"{spec.host_label}.plist"
         units = self._rendered_units(installed)
-        extra = self.plan_diff(prior)
+        extra: dict[str, object] = {"host_plist_reloaded": self.host_plist is not None}
         self.stop_admitting()
         if prior is not None and prior != release_dir:
             atomic_symlink(layout.previous_link, prior)
@@ -471,9 +441,6 @@ def run_transient_update(
     probe_health: HealthProbe = default_health_probe,
     probe_url: UrlProbe = default_probe_url,
     http_post: HttpPost = default_http_post,
-    diff_paths: DiffFn = diff_release_paths,
-    spec_path: Path | None = None,
-    echo: EchoSink | None = None,
     prune: PruneFn = prune_superseded,
 ) -> DeployResult:
     layout = HostLayout(Path(spec.host_home).resolve())
@@ -484,128 +451,63 @@ def run_transient_update(
         clock=clock,
         monotonic=monotonic,
         status_path=status_path,
-        echo=echo,
     )
-    try:
-        with file_lock(layout.activation_lock):
-            cur, prev = (
-                read_symlink_target(layout.current_link),
-                read_symlink_target(layout.previous_link),
-            )
-            base_extra: dict[str, object] = {"commit_sha": spec.commit_sha}
-            write_deploy_status(
-                status_path,
-                DeployResult(
-                    release_id=spec.release_id,
-                    status="activating",
-                    current_target=str(cur) if cur else None,
-                    previous_target=str(prev) if prev else None,
-                    message=f"Activating release {spec.release_id}",
-                ),
-                now=clock(),
-                extra=base_extra,
-            )
-            activation = _Activation(
-                spec,
-                clock=clock,
-                monotonic=monotonic,
-                sleep=sleep,
-                run_subprocess=run_subprocess,
-                supervisor=supervisor,
-                probe_health=probe_health,
-                probe_url=probe_url,
-                http_post=http_post,
+    with file_lock(layout.activation_lock):
+        cur, prev = (
+            read_symlink_target(layout.current_link),
+            read_symlink_target(layout.previous_link),
+        )
+        base_extra: dict[str, object] = {"commit_sha": spec.commit_sha}
+        write_deploy_status(
+            status_path,
+            DeployResult(
+                release_id=spec.release_id,
+                status="activating",
+                current_target=str(cur) if cur else None,
+                previous_target=str(prev) if prev else None,
+                message=f"Activating release {spec.release_id}",
+            ),
+            now=clock(),
+            extra=base_extra,
+        )
+        activation = _Activation(
+            spec,
+            clock=clock,
+            monotonic=monotonic,
+            sleep=sleep,
+            run_subprocess=run_subprocess,
+            supervisor=supervisor,
+            probe_health=probe_health,
+            probe_url=probe_url,
+            http_post=http_post,
+            recorder=recorder,
+            status_path=status_path,
+        )
+        try:
+            result, extra = activation.run_activation()
+        except Exception as exc:
+            _log.warning("Update to %s failed and stays where it stopped: %s", spec.release_id, exc)
+            result = activation.result("failed", str(exc))
+            extra = {
+                "restarted_services": list(activation.restarted),
+                "failed_service": activation.restarted[-1] if activation.restarted else None,
+                "quiesced": activation.quiesced,
+            }
+        ok = result.status == "active"
+        recorder.flush()
+        write_deploy_status(
+            status_path,
+            result,
+            now=clock(),
+            extra={**base_extra, **extra, "ok": ok, "prune_pending": ok},
+        )
+        if ok:
+            run_post_active_prune(
+                spec.release_id,
+                spec.keep_releases,
+                activation.layout,
                 recorder=recorder,
-                diff_paths=diff_paths,
                 status_path=status_path,
+                prune=prune,
             )
-            try:
-                result, extra = activation.run_activation()
-            except Exception as exc:
-                _log.warning(
-                    "Update to %s failed and stays where it stopped: %s", spec.release_id, exc
-                )
-                result = activation.result("failed", str(exc))
-                extra = {
-                    "restarted_services": list(activation.restarted),
-                    "failed_service": activation.restarted[-1] if activation.restarted else None,
-                    "quiesced": activation.quiesced,
-                }
-            ok = result.status == "active"
-            recorder.flush()
-            write_deploy_status(
-                status_path,
-                result,
-                now=clock(),
-                extra={**base_extra, **extra, "ok": ok, "prune_pending": ok},
-            )
-            if ok:
-                run_post_active_prune(
-                    spec.release_id,
-                    spec.keep_releases,
-                    activation.layout,
-                    recorder=recorder,
-                    status_path=status_path,
-                    prune=prune,
-                )
-            return result
-    finally:
-        if spec_path is not None:
-            spec_path.unlink(missing_ok=True)
-        if spec.plist_path is not None:
-            supervisor.remove(
-                ServiceRef(spec.deploy_label, spec.uid), unit_path=Path(spec.plist_path)
-            )
-
-
-_ACTIVATE_SPEC_ADAPTER = TypeAdapter(ActivateSpec)
-
-
-def load_activate_spec(spec_path: Path) -> ActivateSpec:
-    return _ACTIVATE_SPEC_ADAPTER.validate_json(spec_path.read_bytes())
-
-
-def write_activate_spec(spec_path: Path, spec: ActivateSpec) -> None:
-    _ = write_text_atomic(
-        spec_path, _ACTIVATE_SPEC_ADAPTER.dump_json(spec).decode("utf-8") + "\n", mode=0o600
-    )
-
-
-class _UpdaterArgs(argparse.Namespace):
-    spec: Path
-
-
-def _echo_event(line: str) -> None:
-    _ = sys.stdout.write(line + "\n")
-    _ = sys.stdout.flush()
-
-
-def main(argv: Sequence[str]) -> int:
-    configure_deploy_logging()
-    parser = argparse.ArgumentParser(description="Transient launchd release updater.")
-    _ = parser.add_argument("--spec", type=Path, required=True)
-    args = _UpdaterArgs()
-    _ = parser.parse_args(list(argv), namespace=args)
-    _ = os.environ.setdefault("PATH", DEFAULT_EXTRA_PATH)
-    spec = load_activate_spec(args.spec)
-    supervisor = select_deployment(
-        platform=Platform.current().system,
-        run_subprocess=default_run_subprocess,
-        sleep=time.sleep,
-        monotonic=time.monotonic,
-    )
-    result = run_transient_update(
-        spec,
-        clock=lambda: datetime.now(UTC),
-        monotonic=time.monotonic,
-        sleep=time.sleep,
-        supervisor=supervisor,
-        spec_path=args.spec,
-        echo=_echo_event,
-    )
-    _ = sys.stdout.write(json.dumps(asdict(result), indent=2) + "\n")
-    return 0 if result.status == "active" else 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+        return result

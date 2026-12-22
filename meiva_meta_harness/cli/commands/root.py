@@ -12,8 +12,8 @@ import httpx
 from base.api_contracts.host.root import ROOT_STATUS_PATH, RootStatusReply
 from base.host.env.process_lifecycle import DeployOperation, deploy_timeout_s
 from meiva_meta_harness.cli.database.runtime import CommandRuntime
-from meiva_meta_harness.host_deploy import SubprocessRunner, select_deployment
-from meiva_meta_harness.host_root.config import load_root_config, read_bearer_token
+from meiva_meta_harness.host_deploy import HostLayout, SubprocessRunner, select_deployment
+from meiva_meta_harness.host_root.config import RootConfig, load_root_config, read_bearer_token
 from meiva_meta_harness.host_root.install import (
     install_root,
     root_unit_status,
@@ -43,6 +43,14 @@ def deploy_runner(runtime: CommandRuntime) -> SubprocessRunner:
     return run
 
 
+def _current_release_python(config: RootConfig) -> Path:
+    """The selected release's interpreter, so a restart of the root loads the active release."""
+    python = HostLayout(config.host_home).current_link / ".venv" / "bin" / "python"
+    if not python.is_file():
+        raise ValueError(f"no release is selected ({python} is missing); pass --python")
+    return python
+
+
 def cmd_root_install(
     runtime: CommandRuntime,
     *,
@@ -58,7 +66,7 @@ def cmd_root_install(
             sleep=runtime.timers.sleep,
             monotonic=runtime.timers.monotonic,
         )
-        chosen_python = config.deploy.python_bin if python_bin is None else python_bin
+        chosen_python = _current_release_python(config) if python_bin is None else python_bin
         unit_path = install_root(
             config,
             platform=runtime.host.platform.system,

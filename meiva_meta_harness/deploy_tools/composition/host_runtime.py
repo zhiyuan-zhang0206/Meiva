@@ -70,10 +70,8 @@ from meiva_meta_harness.browser_http.server import BrowserListenerConfig, build_
 from meiva_meta_harness.deploy_tools.composition.host_process import serve_host
 from meiva_meta_harness.fleet.config import PeerConfig, read_fleet_bootstrap
 from meiva_meta_harness.host.host_bootstrap import meiva_token_file
-from meiva_meta_harness.host.system.process_supervisor import ProcessSupervisor
 from meiva_meta_harness.host_deploy import (
     default_run_subprocess,
-    reap_stale_deploy_plists,
     select_deployment,
 )
 
@@ -165,23 +163,6 @@ def _browser_listener(
     )
 
 
-def _reap_stale_deploys(
-    *, home: Path, user_home: Path, node: str, uid: int, supervisor: ProcessSupervisor
-) -> None:
-    if sys.platform != "darwin":
-        return
-    try:
-        _ = reap_stale_deploy_plists(
-            host_home=home,
-            user_home=user_home,
-            node=node,
-            uid=uid,
-            supervisor=supervisor,
-        )
-    except Exception:
-        _log.warning("Failed to reap stale deploy launchd plists", exc_info=True)
-
-
 def _build_meiva_harness_config(
     entry: AgentConfig,
     *,
@@ -262,13 +243,6 @@ def main() -> None:
             run_subprocess=default_run_subprocess,
             sleep=clock.sleep,
             monotonic=clock.monotonic,
-        )
-        _reap_stale_deploys(
-            home=home,
-            user_home=user_home,
-            node=config.node,
-            uid=os.geteuid(),
-            supervisor=supervisor,
         )
         local_token = read_local_token(meiva_token_file(home), home=home)
         token_digest = digest_local_token(local_token)

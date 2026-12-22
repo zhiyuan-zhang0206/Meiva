@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import sys
 import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-
-import uvicorn
 
 from base.native_process.loaded_commit import LoadedCommit
 from base.native_process.os_platform import Platform
@@ -24,7 +23,7 @@ from meiva_meta_harness.host_deploy import (
     select_deployment,
 )
 
-from .app import build_app
+from .app import build_server
 from .config import load_root_config
 from .lifecycle import RootEffects
 
@@ -74,16 +73,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         monotonic=time.monotonic,
         sleep=time.sleep,
     )
-    app = build_app(
+    server = build_server(
         config,
         effects=effects,
         root_pid=os.getpid(),
         root_sha=LoadedCommit.capture().sha,
+        host=config.bind_host if args.host is None else args.host,
+        port=config.root_port if args.port is None else args.port,
     )
-    bind_host = config.bind_host if args.host is None else args.host
-    port = config.root_port if args.port is None else args.port
-    uvicorn.run(app, host=bind_host, port=port, access_log=False)
-    return 0
+    # uvicorn re-raises SIGINT after its graceful shutdown.
+    with contextlib.suppress(KeyboardInterrupt):
+        server.run()
+    return 0 if server.started else 1
 
 
 __all__ = ["main"]

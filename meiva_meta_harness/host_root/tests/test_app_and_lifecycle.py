@@ -45,7 +45,7 @@ from meiva_meta_harness.host_deploy import (
     atomic_symlink,
     sidecar_plist_label,
 )
-from meiva_meta_harness.host_root.app import build_app
+from meiva_meta_harness.host_root.app import build_app, build_server
 from meiva_meta_harness.host_root.bridges import (
     bridge_release_python,
     bridge_releases_dir,
@@ -55,7 +55,7 @@ from meiva_meta_harness.host_root.bridges import (
 )
 from meiva_meta_harness.host_root.config import RootConfig
 from meiva_meta_harness.host_root.lifecycle import RootEffects
-from meiva_meta_harness.host_root.staging import StageSteps
+from meiva_meta_harness.host_root.staging import StageSteps, stage_release
 
 _NOW = datetime(2026, 12, 21, 9, 0, 0, tzinfo=UTC)
 _OLD_SHA = "1" * 40
@@ -354,6 +354,10 @@ class _Harness:
         )
 
 
+def _no_exit() -> None:
+    pass
+
+
 def _auth_headers(token: str = _TOKEN) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
@@ -361,7 +365,13 @@ def _auth_headers(token: str = _TOKEN) -> dict[str, str]:
 @pytest.mark.asyncio
 async def test_auth_fails_closed_and_tracks_token_rotation(tmp_path: Path) -> None:
     harness = _Harness(tmp_path)
-    app = build_app(harness.config, effects=harness.effects, root_pid=777, root_sha=_OLD_SHA)
+    app = build_app(
+        harness.config,
+        effects=harness.effects,
+        root_pid=777,
+        root_sha=_OLD_SHA,
+        request_exit=_no_exit,
+    )
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         for method, path in (
@@ -495,7 +505,13 @@ async def _assert_stop_without_bridges_and_start(
 @pytest.mark.asyncio
 async def test_full_maintenance_lifecycle_stop_stage_activate_start(tmp_path: Path) -> None:
     harness = _Harness(tmp_path)
-    app = build_app(harness.config, effects=harness.effects, root_pid=777, root_sha=_OLD_SHA)
+    app = build_app(
+        harness.config,
+        effects=harness.effects,
+        root_pid=777,
+        root_sha=_OLD_SHA,
+        request_exit=_no_exit,
+    )
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         await _assert_initial_running_status(client)
@@ -510,7 +526,13 @@ async def test_concurrent_lock_returns_409_while_status_stays_open(tmp_path: Pat
     harness = _Harness(tmp_path)
     harness.stage_entered = threading.Event()
     harness.stage_block = threading.Event()
-    app = build_app(harness.config, effects=harness.effects, root_pid=777, root_sha=_OLD_SHA)
+    app = build_app(
+        harness.config,
+        effects=harness.effects,
+        root_pid=777,
+        root_sha=_OLD_SHA,
+        request_exit=_no_exit,
+    )
     transport = httpx.ASGITransport(app=app)
     archive = _make_release_archive(_NEW_SHA)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -546,6 +568,7 @@ async def test_stage_rejects_traversal_symlink_mismatch_and_oversize(tmp_path: P
         effects=harness.effects,
         root_pid=777,
         root_sha=_OLD_SHA,
+        request_exit=_no_exit,
         max_archive_bytes=4096,
     )
     transport = httpx.ASGITransport(app=app)
@@ -587,6 +610,44 @@ async def test_stage_rejects_traversal_symlink_mismatch_and_oversize(tmp_path: P
         assert missing_hdr.status_code == 400
 
 
+@pytest.mark.parametrize("reclaimable", [True, False])
+def test_stage_requires_disk_headroom_and_keeps_the_uploaded_archive(
+    tmp_path: Path, reclaimable: bool
+) -> None:
+    harness = _Harness(tmp_path, with_bridge=False)
+    staging = harness.layout.deploy_staging_dir
+    stale = staging / "stale"
+    stale.mkdir(parents=True)
+    archive = staging / "upload-1.tar.gz"
+    _ = archive.write_bytes(_make_release_archive(_NEW_SHA))
+
+    def disk_free(_path: Path) -> int:
+        return 10**12 if reclaimable and not stale.exists() else 0
+
+    def stage() -> None:
+        _ = stage_release(
+            archive_path=archive,
+            release_id="rel-new",
+            sha=_NEW_SHA,
+            include_bridges=False,
+            config=harness.config,
+            run_subprocess=harness.effects.run_subprocess,
+            uid=_UID,
+            steps=harness.effects.stage_steps,
+            disk_free_bytes=disk_free,
+        )
+
+    if reclaimable:
+        stage()
+        assert "stage:host:rel-new" in harness.events
+    else:
+        with pytest.raises(RuntimeError, match="Insufficient disk space"):
+            stage()
+        assert harness.events == []
+    assert not stale.exists()
+    assert archive.is_file()
+
+
 @pytest.mark.asyncio
 async def test_activate_fails_cleanly_when_bridge_missing_or_host_fails(tmp_path: Path) -> None:
     harness = _Harness(tmp_path)
@@ -598,7 +659,13 @@ async def test_activate_fails_cleanly_when_bridge_missing_or_host_fails(tmp_path
         ).to_json(),
         encoding="utf-8",
     )
-    app = build_app(harness.config, effects=harness.effects, root_pid=777, root_sha=_OLD_SHA)
+    app = build_app(
+        harness.config,
+        effects=harness.effects,
+        root_pid=777,
+        root_sha=_OLD_SHA,
+        request_exit=_no_exit,
+    )
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         # Missing bridge venv fails before host activation runs.
@@ -710,7 +777,9 @@ async def test_activate_no_prune_skips_host_and_bridge_pruning(tmp_path: Path) -
         prune=_recording_prune,
         activate_host=_activate_with_prune,
     )
-    app = build_app(harness.config, effects=effects, root_pid=99, root_sha=_OLD_SHA)
+    app = build_app(
+        harness.config, effects=effects, root_pid=99, root_sha=_OLD_SHA, request_exit=_no_exit
+    )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://root.test"
     ) as client:
@@ -723,3 +792,57 @@ async def test_activate_no_prune_skips_host_and_bridge_pruning(tmp_path: Path) -
     assert prune_calls == []
     assert seen_host_prune == [{"releases": [], "shared_pools": []}]
     assert (releases / "rel-a").is_dir()
+
+
+@pytest.mark.parametrize(
+    ("root_sha", "activate_ok", "exits"),
+    [(_OLD_SHA, True, True), (_NEW_SHA, True, False), (_OLD_SHA, False, False)],
+)
+async def test_server_exits_after_answering_an_activation_of_another_commit(
+    tmp_path: Path, root_sha: str, activate_ok: bool, exits: bool
+) -> None:
+    harness = _Harness(tmp_path, with_bridge=False)
+    harness.activate_ok = activate_ok
+    release = harness.layout.releases_dir / "rel-new"
+    release.mkdir(parents=True)
+    _ = (release / RELEASE_RECORD).write_text(
+        ReleaseRecord(
+            commit=_NEW_SHA, code_version=1, committed_at="2026-12-21T09:00:00+00:00"
+        ).to_json(),
+        encoding="utf-8",
+    )
+    server = build_server(
+        harness.config,
+        effects=harness.effects,
+        root_pid=777,
+        root_sha=root_sha,
+        host="127.0.0.1",
+        port=0,
+    )
+    # Off the main thread uvicorn leaves this process's signal handlers alone.
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        async with asyncio.timeout(10):
+            while not server.started:
+                await asyncio.sleep(0.01)
+        port = server.servers[0].sockets[0].getsockname()[1]
+        async with httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{port}", trust_env=False, timeout=10
+        ) as client:
+            res = await client.post(
+                ROOT_ACTIVATE_PATH,
+                headers=_auth_headers(),
+                content='{"release_id":"rel-new","include_bridges":false}',
+            )
+            assert RootActivateReply.model_validate_json(res.content).ok is activate_ok
+            if exits:
+                await asyncio.to_thread(thread.join, 10)
+                assert not thread.is_alive()
+            else:
+                status = await client.get(ROOT_STATUS_PATH, headers=_auth_headers())
+                assert status.status_code == 200
+                assert not server.should_exit
+    finally:
+        server.should_exit = True
+        await asyncio.to_thread(thread.join, 10)

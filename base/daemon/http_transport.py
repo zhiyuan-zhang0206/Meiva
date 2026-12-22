@@ -16,7 +16,6 @@ import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import partial
-from typing import BinaryIO
 
 from base.host.net.auth import verify_bearer_digest
 
@@ -25,12 +24,6 @@ RouteHandler = Callable[[bytes], Awaitable[tuple[int, bytes, str]]]
 
 # meiva:link meiva_meta_harness/agent_host/daemon/docs/http-transport.md
 @dataclass(frozen=True, slots=True)
-class FileBody:
-    handle: BinaryIO
-    length: int
-
-
-@dataclass(frozen=True, slots=True)
 class IteratorBody:
     chunks: AsyncIterator[bytes]
     close: Callable[[], Awaitable[None]]
@@ -38,11 +31,10 @@ class IteratorBody:
 
 # meiva:note
 # What the transport serves: a route answers status, body and content type, and may add response
-# headers (a byte-range answer's `Content-Range`) as a fourth element. The body is bytes held in
-# memory or a `FileBody` streamed from disk. Every `RouteHandler` is one.
+# headers as a fourth element. The body is bytes held in memory or an `IteratorBody` streamed
+# in chunks. Every `RouteHandler` is one.
 RouteAnswer = (
-    tuple[int, bytes | FileBody | IteratorBody, str]
-    | tuple[int, bytes | FileBody | IteratorBody, str, Mapping[str, str]]
+    tuple[int, bytes | IteratorBody, str] | tuple[int, bytes | IteratorBody, str, Mapping[str, str]]
 )
 ServedRoute = Callable[[bytes], Awaitable[RouteAnswer]]
 BearerRoute = Callable[[str | None, bytes], Awaitable[RouteAnswer]]
@@ -54,7 +46,6 @@ _log = logging.getLogger("base.daemon.http_transport")
 # meiva:link meiva_meta_harness/agent_host/daemon/docs/http-transport.md
 _HEAD_TIMEOUT_S = 2.0
 _BODY_TIMEOUT_S = 10.0
-STREAM_CHUNK_BYTES = 64 * 1024
 _WRITE_BLOCKED_TIMEOUT_S = 30.0
 
 GZIP_MIN_BYTES = 1024
@@ -91,7 +82,7 @@ class KeepAlive:
 @dataclass(frozen=True, slots=True)
 class _Response:
     status: int
-    body: bytes | FileBody | IteratorBody
+    body: bytes | IteratorBody
     content_type: str
     headers: Mapping[str, str] = field(default_factory=dict[str, str])
     drained: bool = False
@@ -99,7 +90,7 @@ class _Response:
     def framing(self) -> bytes:
         if isinstance(self.body, IteratorBody):
             return b"Transfer-Encoding: chunked\r\n"
-        length = self.body.length if isinstance(self.body, FileBody) else len(self.body)
+        length = len(self.body)
         return f"Content-Length: {length}\r\n".encode("ascii")
 
 
@@ -237,7 +228,7 @@ async def _encoded(request: _Request, response: _Response, served: _Served) -> _
 
 def _response(
     status: int,
-    body: bytes | FileBody | IteratorBody,
+    body: bytes | IteratorBody,
     content_type: str,
     headers: Mapping[str, str] | None = None,
 ) -> _Response:
@@ -327,26 +318,11 @@ async def _send(writer: asyncio.StreamWriter, response: _Response, *, keep_alive
     if isinstance(body, bytes):
         await _write(writer, head + body)
         return True
-    if isinstance(body, IteratorBody):
-        await _write(writer, head)
-        async for chunk in body.chunks:
-            if chunk:
-                await _write(writer, f"{len(chunk):x}\r\n".encode("ascii") + chunk + b"\r\n")
-        await _write(writer, b"0\r\n\r\n")
-        return True
-    if body.length == 0:
-        await _write(writer, head)
-        return True
-    pending = head
-    remaining = body.length
-    while remaining > 0:
-        chunk = await asyncio.to_thread(body.handle.read, min(STREAM_CHUNK_BYTES, remaining))
-        if not chunk:
-            _log.warning("[http_transport] file body ended %d bytes short of its length", remaining)
-            return False
-        await _write(writer, pending + chunk)
-        pending = b""
-        remaining -= len(chunk)
+    await _write(writer, head)
+    async for chunk in body.chunks:
+        if chunk:
+            await _write(writer, f"{len(chunk):x}\r\n".encode("ascii") + chunk + b"\r\n")
+    await _write(writer, b"0\r\n\r\n")
     return True
 
 
@@ -403,11 +379,7 @@ async def _exchange(
     if isinstance(response.body, IteratorBody):
         await _send_iterator(reader, writer, response, response.body)
         return False
-    try:
-        return await _send(writer, response, keep_alive=reusable) and reusable
-    finally:
-        if isinstance(response.body, FileBody):
-            response.body.handle.close()
+    return await _send(writer, response, keep_alive=reusable) and reusable
 
 
 async def _send_iterator(

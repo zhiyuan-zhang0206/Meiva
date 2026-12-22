@@ -25,7 +25,6 @@ from meiva_meta_harness.host_deploy import (
     default_probe_url,
     default_run_subprocess,
     default_spawn_detached,
-    deploy_plist_label,
     host_plist_label,
     read_symlink_target,
     run_transient_update,
@@ -100,7 +99,7 @@ def activate_prepared_release(
     port: int | None = None,
     update: Callable[[ActivateSpec], DeployResult] | None = None,
 ) -> DeployResult | None:
-    """Use the fleet cutover for a prepared release."""
+    """Use the fleet activation for a release that carries a release record."""
     record = read_release_record(deployer.releases_dir / validate_release_id(release_id))
     if record is None:
         return None
@@ -136,16 +135,11 @@ def activate_prepared_release(
         web_port=cfg.web_port,
         host_label=cfg.host_label,
         web_label=cfg.web_label,
-        deploy_label=deploy_plist_label(host.node, release_id),
-        plist_path=None,
         drain_timeout_s=drain_timeout_s,
         health_timeout_s=health_timeout_s,
         web_health_timeout_s=cfg.web_health_timeout_s,
         keep_releases=cfg.keep_releases,
         force=force,
-        python_bin=str(cfg.python_bin),
-        extra_path=cfg.extra_path,
-        node_bin=None if cfg.node_bin is None else str(cfg.node_bin),
         credentials_file=(
             None
             if host.credentials_file is None
