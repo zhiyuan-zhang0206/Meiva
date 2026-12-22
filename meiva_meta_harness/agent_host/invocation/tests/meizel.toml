@@ -1,0 +1,6 @@
+exports = ["record_projection.py"]
+
+[uses]
+"test_external_host_projection.py" = ["record_projection.py"]
+"test_host_projection_records.py" = ["record_projection.py"]
+"test_resume.py" = ["record_projection.py"]

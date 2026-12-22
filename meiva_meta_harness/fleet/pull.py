@@ -36,6 +36,7 @@ async def pull[Snapshot: PeerSnapshot](
     *,
     limit: int,
     timeout: float = PULL_TIMEOUT_S,
+    log_level: int = logging.WARNING,
 ) -> PeerRead[Snapshot]:
     replies: dict[str, Snapshot] = {}
     if exchange is None:
@@ -48,7 +49,7 @@ async def pull[Snapshot: PeerSnapshot](
 
     def lost(node: str, reason: str) -> None:
         elapsed = loop.time() - started
-        _log.warning("Peer %s read %s failed after %.2fs: %s", node, path, elapsed, reason)
+        _log.log(log_level, "Peer %s read %s failed after %.2fs: %s", node, path, elapsed, reason)
 
     async def read(node: str) -> None:
         try:

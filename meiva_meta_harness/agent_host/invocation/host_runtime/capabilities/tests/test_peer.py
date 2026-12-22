@@ -26,10 +26,10 @@ from base.api_contracts.host.peer_capability import (
 from meiva.support.host_sdk import InterruptAgent, SpawnAgent
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer import (
-    read_peer_message as read_peer_message_snapshot,
+    read_peer_liveness,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer import (
-    read_peer_status as read_peer_status_snapshot,
+    read_peer_message as read_peer_message_snapshot,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.service import (
     AgentCaller,
@@ -127,7 +127,7 @@ async def test_unknown_status_fails_fast_and_unknown_or_ambiguous_targets_are_re
         return "bogus"  # type: ignore[return-value]
 
     with pytest.raises(ValueError, match="Unknown attached run status"):
-        _ = await read_peer_status_snapshot(
+        _ = await read_peer_liveness(
             cluster_uuid=ROOT,
             host_node="mini",
             local_node="mini",

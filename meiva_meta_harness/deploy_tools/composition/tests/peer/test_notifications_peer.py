@@ -122,7 +122,8 @@ async def _unused_activity(
     raise AssertionError("notification relay never reads live activity")
 
 
-async def _unused_children(*_roots: UUID) -> tuple[()]:
+async def _unused_children(*_roots: UUID, include_visible: bool = False) -> tuple[()]:
+    del include_visible
     raise AssertionError("notification relay never reads workers")
 
 

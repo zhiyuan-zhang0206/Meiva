@@ -36,7 +36,6 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer import (
     PeerStatusSnapshot,
     read_peer_liveness,
-    read_peer_status,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
@@ -320,16 +319,14 @@ def _unexpected_running(_agent: UUID) -> str | None:
 
 
 async def test_read_peer_status_without_agent_calls_returns_unavailable() -> None:
-    assert (
-        await read_peer_status(
-            cluster_uuid=OTHER_AGENT,
-            host_node="air",
-            local_node="mini",
-            read_running=_unexpected_running,
-            agent_calls=None,
-        )
-        == "unavailable"
+    read = await read_peer_liveness(
+        cluster_uuid=OTHER_AGENT,
+        host_node="air",
+        local_node="mini",
+        read_running=_unexpected_running,
+        agent_calls=None,
     )
+    assert read.status == "unavailable"
 
 
 @pytest.mark.parametrize(
@@ -355,13 +352,11 @@ async def test_read_peer_status_maps_failed_remote_status_to_unavailable(
         learn_number=_learns_no_number,
         read_attached_status=_no_attached_status,
     )
-    assert (
-        await read_peer_status(
-            cluster_uuid=OTHER_AGENT,
-            host_node="air",
-            local_node="mini",
-            read_running=_unexpected_running,
-            agent_calls=calls,
-        )
-        == "unavailable"
+    read = await read_peer_liveness(
+        cluster_uuid=OTHER_AGENT,
+        host_node="air",
+        local_node="mini",
+        read_running=_unexpected_running,
+        agent_calls=calls,
     )
+    assert read.status == "unavailable"

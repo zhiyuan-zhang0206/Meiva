@@ -1,4 +1,5 @@
 from typing import Annotated, Self
+from uuid import UUID
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field, JsonValue, model_validator
 
@@ -14,6 +15,7 @@ USER_PEER_PATH = "/host-local/user-peer"
 USER_DIRECTORY_PATH = "/host-local/user-peer-directory"
 USER_ROSTER_PATH = "/host-local/user-peer-roster"
 USER_NOTIFICATIONS_PATH = "/host-local/user-peer-notifications"
+USER_SUBTREE_PATH = "/host-local/user-peer-subtree"
 MAX_USER_REQUEST = 64 << 10
 MAX_USER_REPLY = 8 << 20
 
@@ -54,6 +56,12 @@ class _PeerRosterRequest(_Wire):
 
 class PeerDirectoryRequest(_PeerRosterRequest):
     focus: RosterFocus | None = Field(default=None, exclude_if=_no_focus)
+
+
+class PeerSubtreeRequest(_PeerRosterRequest):
+    """One host's request for the descendants of some Agents that another host runs."""
+
+    roots: Annotated[tuple[UUID, ...], Field(min_length=1)]
 
 
 class PeerNotificationsRequest(_PeerRosterRequest):

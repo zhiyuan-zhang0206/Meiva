@@ -152,6 +152,12 @@ async def test_depth4_transitive_bubbling_across_visible_child(tmp_path: Path) -
         ),
         exchange=None,
     )
+    root_liveness = (await relay.agent_liveness(_ROOT_228)).derived
+    assert (root_liveness.state, root_liveness.working, root_liveness.active) == (
+        "active",
+        False,
+        True,
+    )
     status, body, _ = await relay.live_roster(b"{}")
     assert status == 200
     rows = _rows_by_id(body)
@@ -186,8 +192,6 @@ async def test_depth4_transitive_bubbling_across_visible_child(tmp_path: Path) -
         subagents[0]["active_hidden_descendants_count"],
         subagents[0]["active_workers_count"],
     ) == (str(_HIDDEN_H1), True, False, "active", "idling", 1, 1, 1)
-    assert await activity.has_active_descendant(_ROOT_228) is True
-    assert await activity.is_agent_active(_ROOT_228) is True
 
 
 async def test_bridge_working_false_with_active_descendant_timeline_roster_and_sdk(
@@ -264,8 +268,6 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
         {_ROOT_228: Harness.ANTIGRAVITY},
         OriginPrincipal("user:fixture"),
         active_bridge_binding=lambda _agent: binding,
-        schedule_work=schedule_work,
-        has_active_descendant=activity.has_active_descendant,
         projection=ProjectionReader(writes, now=lambda: _NOW),
     )
     http_status, body, _ = await routes.read_timeline(
@@ -273,7 +275,7 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
     )
     assert http_status == 200
     page = TimelinePageV4.model_validate_json(body)
-    assert (page.run_status, page.working, page.liveness) == ("idle", False, "active")
+    assert (page.run_status, page.working) == ("idle", False)
 
     relay = UserRelay(
         HostLocalAPI(
@@ -312,7 +314,7 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
     assert schedules[0]["next_launch_at"] == "2026-12-21T12:30:00Z"
 
     local_calls = LocalAgentCalls(
-        writes, turns, reader.read_if_attached, None, read_active=activity.is_agent_active
+        writes, turns, reader.read_if_attached, None, read_liveness=relay.agent_liveness
     )
     status_result = await local_calls.execute(_ROOT_228, ReadStatus(), OriginPrincipal("user"))
     assert status_result == StatusResult(
@@ -330,7 +332,7 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
         local_node="mini",
         read_running=turns.running_turn_id,
         read_attached=reader.read_if_attached,
-        read_active=activity.is_agent_active,
+        read_liveness=relay.agent_liveness,
         agent_calls=None,
     )
     assert (
@@ -360,11 +362,7 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
     )
     assert http_status == 200
     unavailable_page = TimelinePageV4.model_validate_json(body)
-    assert (
-        unavailable_page.run_status,
-        unavailable_page.working,
-        unavailable_page.liveness,
-    ) == ("unavailable", False, "unavailable")
+    assert (unavailable_page.run_status, unavailable_page.working) == ("unavailable", False)
     with nullcontext():
         _, unavailable_body, _ = await relay.live_roster(b"{}")
         assert _rows_by_id(unavailable_body)[str(_ROOT_228)]["liveness"] == "unavailable"

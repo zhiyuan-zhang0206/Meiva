@@ -1,4 +1,5 @@
 import asyncio
+from collections import defaultdict
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from sqlite3 import Connection
@@ -44,8 +45,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roster import (
     AgentRoute,
+    ClusterLiveness,
     ReadWorkerObservations,
     roster_parent_links,
+    solve_agent,
     visible_roster,
 )
 from meiva_meta_harness.browser_http.contracts.user_capability import UserAction
@@ -103,6 +106,18 @@ class LocalRosterSnapshot(BaseModel):
 
     def wire(self) -> bytes:
         return canonical_json(self.model_dump(mode="json"))
+
+
+# A peer on the private network answers within 100 ms; a sleeping one never does. One round
+# waits half the total, so a silent peer leaves time to ask the others for deeper descendants.
+_PEER_LIVENESS_TIMEOUT_S = 2.0
+_PEER_ROUND_TIMEOUT_S = 1.0
+
+# (roots, Hosts not to ask, seconds) -> (the answers, the Hosts that did not give one)
+type ReadRemoteSubtrees = Callable[
+    [tuple[UUID, ...], frozenset[str], float],
+    Awaitable[tuple[tuple[LocalRosterSnapshot, ...], tuple[str, ...]]],
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,6 +178,66 @@ class HostLocalAPI:
             return await self.apply(action, agent, raw, self.scope())
         except NotCurrentHostError:
             return _error_answer(409, "user placement has changed")
+
+    async def agent_liveness(
+        self, agent: UUID, remote: ReadRemoteSubtrees | None = None
+    ) -> ClusterLiveness:
+        """Whether this Host's `agent` is busy, counting its descendants on every Host.
+
+        Only the Agent and its descendants are read. Peers are asked only while the Agent is
+        not yet known to be busy, all within one deadline, and a peer that did not answer is
+        not asked again.
+        """
+        row = await self.activity(
+            agent, live_operations(), self.scope(), include_schedules=True, include_workers=True
+        )
+        parents: dict[UUID, UUID] = {}
+        descendants: list[WorkerObservation] = []
+        unavailable: set[str] = set()
+        seen = frontier = {agent}
+        deadline: float | None = None
+        # A Host answers for its whole local subtree; another round asks every Host for the
+        # children of the Agents this round found.
+        while True:
+            roots = tuple(sorted(frontier))
+            snapshots = [await self.local_subtree(roots)]
+            parents.update(snapshots[0].parents)
+            descendants.extend(snapshots[0].workers)
+            derived = solve_agent(agent, row, descendants, parents)
+            if derived.active or remote is None:
+                break
+            now = asyncio.get_running_loop().time()
+            deadline = now + _PEER_LIVENESS_TIMEOUT_S if deadline is None else deadline
+            replies, lost = await remote(
+                roots, frozenset(unavailable), min(_PEER_ROUND_TIMEOUT_S, deadline - now)
+            )
+            unavailable.update(lost)
+            for snapshot in replies:
+                parents.update(snapshot.parents)
+                descendants.extend(snapshot.workers)
+            snapshots.extend(replies)
+            frontier = {child for snapshot in snapshots for child in snapshot.parents} - seen
+            if not frontier:
+                derived = solve_agent(agent, row, descendants, parents)
+                break
+            seen = seen | frontier
+        return ClusterLiveness(derived, tuple(sorted(unavailable)))
+
+    async def local_subtree(self, roots: tuple[UUID, ...]) -> LocalRosterSnapshot:
+        """The descendants of `roots` hosted here: their parent edges and activity."""
+        children: defaultdict[UUID, list[UUID]] = defaultdict(list)
+        for child, parent in self._local_parent_links().items():
+            children[parent].append(child)
+        parents: dict[UUID, UUID] = {}
+        pending = list(roots)
+        while pending:
+            parent = pending.pop()
+            for child in children.pop(parent, []):
+                parents[child] = parent
+                pending.append(child)
+        async with asyncio.timeout(SNAPSHOT_TIMEOUT_S):
+            workers = await self.local_children(*roots, include_visible=True) if parents else ()
+        return LocalRosterSnapshot(node=self.node, agents=(), workers=workers, parents=parents)
 
     def _local_parent_links(self) -> dict[UUID, UUID]:
         return dict(self.registry_parents) | {
@@ -226,6 +301,18 @@ class HostLocalAPI:
             for agent, choice in choices
             if listed(agent, choice=choice)
         ]
+
+
+@dataclass(slots=True)
+class AgentLivenessLink:
+    """`agent_liveness` of the Host API, which is built after the capabilities that call it."""
+
+    read: Callable[[UUID], Awaitable[ClusterLiveness]] | None = None
+
+    async def __call__(self, agent: UUID) -> ClusterLiveness:
+        if self.read is None:
+            raise RuntimeError("Agent liveness is read before the Host API exists")
+        return await self.read(agent)
 
 
 def parse_scoped_user(raw: bytes) -> ScopedUserCall | JSONAnswer:

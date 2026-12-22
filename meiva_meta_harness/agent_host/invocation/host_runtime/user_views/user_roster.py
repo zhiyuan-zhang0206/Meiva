@@ -41,7 +41,9 @@ type ReadRosterActivity = Callable[[AgentRoute], Awaitable[LiveUserAgent | None]
 
 
 class ReadWorkerObservations(Protocol):
-    async def __call__(self, *roots: UUID) -> tuple[WorkerObservation, ...]: ...
+    async def __call__(
+        self, *roots: UUID, include_visible: bool = False
+    ) -> tuple[WorkerObservation, ...]: ...
 
 
 def _host_observations(row: LiveUserAgent) -> tuple[WorkerObservation, ...]:
@@ -271,6 +273,38 @@ def _build_liveness_nodes(
             _hidden_liveness_node(agent, worker, tuple(live_children.get(agent, ())), nodes)
         )
     return nodes
+
+
+@dataclass(frozen=True, slots=True)
+class ClusterLiveness:
+    """What is known about one Agent, and the Hosts that did not answer while asking."""
+
+    derived: DerivedLiveness
+    unavailable_hosts: tuple[str, ...] = ()
+
+
+def solve_agent(
+    agent: UUID,
+    row: LiveUserAgent | None,
+    descendants: Sequence[WorkerObservation],
+    parents: Mapping[UUID, UUID],
+) -> DerivedLiveness:
+    """Whether one Agent is busy: the roster's graph, built over it and all its descendants.
+
+    `row` is None when the Agent is not running on its Host, so only descendants can be busy.
+    """
+    workers = {
+        item.worker.agent: item.worker
+        for item in descendants
+        if item.worker.agent is not None and item.worker.agent != agent
+    }
+    entries = {} if row is None else {agent: row}
+    nodes = _build_liveness_nodes(entries, workers, parents, {})
+    if row is None:
+        members = {agent, *workers}
+        children = tuple(one for one in workers if lineage_end(one, parents, members) == agent)
+        nodes.append(NodeActivityFacts(agent_id=agent, children=children))
+    return derive_liveness_graph(nodes)[agent]
 
 
 def _apply_worker_liveness(worker: LiveSubagent, derived: DerivedLiveness) -> LiveSubagent:

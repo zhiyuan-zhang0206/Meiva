@@ -383,7 +383,7 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             local_node=self._local_node,
             read_running=self._peer.read_running,
             read_attached=self._peer.read_attached,
-            read_active=self._peer.read_active,
+            read_liveness=self._peer.read_liveness,
             last_contact=self._peer.last_contact,
             agent_calls=self._peer.calls,
             source=source,
@@ -398,6 +398,7 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             active=snapshot.active,
             liveness=snapshot.liveness,
             last_seen_at=snapshot.last_seen_at,
+            unavailable_hosts=snapshot.unavailable_hosts,
         )
 
     async def read_peer_message(

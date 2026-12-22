@@ -23,8 +23,6 @@ from base.lm.harness.claude.transcript.window import project_record_path
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordReader,
     ExternalRecordSource,
-    collect_external_work,
-    follow_external_record,
     scan_external_record,
     startup_external_scan,
 )
@@ -47,13 +45,12 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     attach_projected_reply_publication,
-    persist_record_scan,
-    read_inbox_operation_ids,
     read_projected_turn,
     read_projected_turn_for_inbox,
     read_projected_turn_inputs,
     read_projection_gaps,
 )
+from meiva_meta_harness.agent_host.invocation.tests.record_projection import store_scan
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
@@ -190,7 +187,7 @@ def test_claude_record_follow_and_read_api(tmp_path: Path) -> None:
         "2026-12-17T00:00:00+00:00",
         "2026-12-17T00:00:03+00:00",
     )
-    follow = follow_external_record(conn, source, _CLAUDE_SESSION, now=_NOW)
+    follow = store_scan(conn, source, _CLAUDE_SESSION, now=_NOW)
     assert follow.written == (observed.turn_key,)
     stored = read_projected_turn_for_inbox(conn, inbox_id)
     assert stored is not None and stored.turn_key == observed.turn_key
@@ -215,7 +212,7 @@ def test_claude_record_follow_and_read_api(tmp_path: Path) -> None:
     assert replay is not None and replay[0] == "hi there" and replay[1]
 
 
-def test_follow_external_record_projects_a_combined_delivery_batch(tmp_path: Path) -> None:
+def test_a_combined_delivery_batch_is_one_turn(tmp_path: Path) -> None:
     home, workspace = tmp_path / ".claude", tmp_path / "work"
     home.mkdir()
     workspace.mkdir()
@@ -248,7 +245,7 @@ def test_follow_external_record_projects_a_combined_delivery_batch(tmp_path: Pat
         ],
     )
     source = ExternalRecordSource("claude_code", home, workspace)
-    follow = follow_external_record(conn, source, _CLAUDE_SESSION, now=_NOW)
+    follow = store_scan(conn, source, _CLAUDE_SESSION, now=_NOW)
     assert len(follow.written) == 1
     turn_key = follow.written[0]
     first_turn = read_projected_turn_for_inbox(conn, first)
@@ -265,9 +262,6 @@ def test_follow_external_record_projects_a_combined_delivery_batch(tmp_path: Pat
     reader = ExternalRecordReader(conn, {"claude_code": source})
     assert read_projected_reply(conn, first, reader) == "batched answer"
     assert read_projected_reply(conn, second, reader) == "batched answer"
-    rebuilt = follow_external_record(conn, source, _CLAUDE_SESSION, now=_NOW, rebuild=True)
-    assert rebuilt.written == follow.written
-    assert read_projected_turn_inputs(conn, turn_key) == (first, second)
     assert read_projection_gaps(conn, harness="claude_code", session_id=_CLAUDE_SESSION) == ()
 
 
@@ -339,7 +333,7 @@ def test_claude_merged_inputs_share_the_answering_turn(tmp_path: Path) -> None:
     scan = scan_external_record(source, _CLAUDE_SESSION, (second_key, first_key), now=_NOW)
     assert len(scan.turns) == 1
     assert scan.turns[0].input_keys == (first_key, second_key)
-    follow = follow_external_record(conn, source, _CLAUDE_SESSION, now=_NOW)
+    follow = store_scan(conn, source, _CLAUDE_SESSION, now=_NOW)
     assert follow.written == (scan.turns[0].turn_key,)
     first_turn = read_projected_turn_for_inbox(conn, first)
     second_turn = read_projected_turn_for_inbox(conn, second)
@@ -397,12 +391,12 @@ def test_claude_harness_origin_turn_is_projected_without_inputs(tmp_path: Path) 
     )
     assert cli.result.provider_turn_id == cli_turn_id(_CLAUDE_SESSION, "own-prompt")
     conn = _database()
-    follow = follow_external_record(conn, source, _CLAUDE_SESSION, now=_NOW)
+    follow = store_scan(conn, source, _CLAUDE_SESSION, now=_NOW)
     assert follow.written == (cli.turn_key,)
     stored = read_projected_turn(conn, cli.turn_key)
     assert stored is not None and stored.origin == "harness"
     assert read_projected_turn_inputs(conn, cli.turn_key) == ()
-    assert follow_external_record(conn, source, _CLAUDE_SESSION, now=_NOW).written == ()
+    assert store_scan(conn, source, _CLAUDE_SESSION, now=_NOW).written == ()
 
 
 def test_startup_projects_autonomous_turns_from_the_session_linked_by_an_input(
@@ -550,7 +544,7 @@ def test_codex_record_follow_read_api_and_failure(tmp_path: Path) -> None:
     inbox_id, operation_id = _fact(conn, "codex-input", "question")
     _write_codex(path, _codex_turn(operation_id))
     source = ExternalRecordSource("codex", home, workspace)
-    follow = follow_external_record(conn, source, _CODEX_SESSION, now=_NOW)
+    follow = store_scan(conn, source, _CODEX_SESSION, now=_NOW)
     assert follow.written == (f"codex:{_CODEX_SESSION}:{_CODEX_TURN}",)
     stored = read_projected_turn_for_inbox(conn, inbox_id)
     assert stored is not None and stored.status is ProjectedTurnStatus.COMPLETED
@@ -567,7 +561,7 @@ def test_codex_record_follow_read_api_and_failure(tmp_path: Path) -> None:
     failed_conn = _database()
     failed_id, failed_key = _fact(failed_conn, "codex-failed", "question")
     _write_codex(path, _codex_turn(failed_key, error={"message": "boom"}))
-    failed = follow_external_record(failed_conn, source, _CODEX_SESSION, now=_NOW, rebuild=True)
+    failed = store_scan(failed_conn, source, _CODEX_SESSION, now=_NOW)
     assert failed.written == (f"codex:{_CODEX_SESSION}:{_CODEX_TURN}",)
     failed_turn = read_projected_turn_for_inbox(failed_conn, failed_id)
     assert failed_turn is not None
@@ -588,7 +582,7 @@ def test_codex_unreadable_compressed_record_is_recorded_as_a_gap(tmp_path: Path)
     _ = archive.write_bytes(b"not a zstandard frame")
     conn = _database()
     source = ExternalRecordSource("codex", home, workspace)
-    follow = follow_external_record(conn, source, _CODEX_SESSION, now=_NOW)
+    follow = store_scan(conn, source, _CODEX_SESSION, now=_NOW)
     assert follow.written == ()
     assert len(follow.gaps) == 1
     gaps = read_projection_gaps(conn, harness="codex", session_id=_CODEX_SESSION)
@@ -646,7 +640,7 @@ def test_agy_record_follow_read_api_and_cli_origin_turn(tmp_path: Path) -> None:
     )
     _bind_agy_input(home, path, operation_id, prompt)
     source = ExternalRecordSource("antigravity", home, workspace)
-    follow = follow_external_record(conn, source, _AGY_SESSION, now=_NOW)
+    follow = store_scan(conn, source, _AGY_SESSION, now=_NOW)
     assert follow.written == (f"antigravity:{_AGY_SESSION}:agy:0",)
     stored = read_projected_turn_for_inbox(conn, inbox_id)
     assert stored is not None and stored.status is ProjectedTurnStatus.COMPLETED
@@ -676,7 +670,7 @@ def test_agy_record_follow_read_api_and_cli_origin_turn(tmp_path: Path) -> None:
     with path.open("a", encoding="utf-8") as stream:
         for row in background:
             _ = stream.write(json.dumps(row) + "\n")
-    again = follow_external_record(conn, source, _AGY_SESSION, now=_NOW)
+    again = store_scan(conn, source, _AGY_SESSION, now=_NOW)
     assert len(again.written) == 1 and "agy-background:" in again.written[0]
     scan = scan_external_record(source, _AGY_SESSION, (operation_id,), now=_NOW)
     cli_turns = [turn for turn in scan.turns if turn.origin == "harness"]
@@ -697,7 +691,11 @@ def test_claude_late_close_replaces_the_interrupted_projection(tmp_path: Path) -
         [_claude_row("user", opening, None, [{"type": "text", "text": "hello"}], message_id="")],
     )
     source = ExternalRecordSource("claude_code", home, workspace)
-    _ = follow_external_record(conn, source, _CLAUDE_SESSION, now=_NOW, writer_alive=False)
+    alive = scan_external_record(
+        source, _CLAUDE_SESSION, (operation_id,), now=_NOW, writer_alive=True
+    )
+    assert alive.turns == () and not alive.gaps
+    _ = store_scan(conn, source, _CLAUDE_SESSION, now=_NOW, writer_alive=False)
     stored = read_projected_turn_for_inbox(conn, inbox_id)
     assert stored is not None and stored.status is ProjectedTurnStatus.INTERRUPTED
     assert stored.failure_reason is ProjectedTurnFailure.INTERRUPTED
@@ -713,7 +711,7 @@ def test_claude_late_close_replaces_the_interrupted_projection(tmp_path: Path) -
     )
     with path.open("a", encoding="utf-8") as stream:
         _ = stream.write(json.dumps(closing) + "\n")
-    follow = follow_external_record(conn, source, _CLAUDE_SESSION, now=_NOW, writer_alive=False)
+    follow = store_scan(conn, source, _CLAUDE_SESSION, now=_NOW, writer_alive=False)
     assert follow.written == (stored.turn_key,)
     assert read_projection_gaps(conn, harness="claude_code", session_id=_CLAUDE_SESSION) == ()
     closed = read_projected_turn(conn, stored.turn_key)
@@ -741,11 +739,15 @@ def test_codex_late_close_replaces_the_interrupted_projection(tmp_path: Path) ->
     full = _codex_turn(operation_id)
     _write_codex(path, full[:3])
     source = ExternalRecordSource("codex", home, workspace)
-    _ = follow_external_record(conn, source, _CODEX_SESSION, now=_NOW, writer_alive=False)
+    alive = scan_external_record(
+        source, _CODEX_SESSION, (operation_id,), now=_NOW, writer_alive=True
+    )
+    assert alive.turns == () and not alive.gaps
+    _ = store_scan(conn, source, _CODEX_SESSION, now=_NOW, writer_alive=False)
     stored = read_projected_turn_for_inbox(conn, inbox_id)
     assert stored is not None and stored.status is ProjectedTurnStatus.INTERRUPTED
     _write_codex(path, full)
-    follow = follow_external_record(conn, source, _CODEX_SESSION, now=_NOW, writer_alive=False)
+    follow = store_scan(conn, source, _CODEX_SESSION, now=_NOW, writer_alive=False)
     assert follow.written == (stored.turn_key,)
     assert read_projection_gaps(conn, harness="codex", session_id=_CODEX_SESSION) == ()
     closed = read_projected_turn(conn, stored.turn_key)
@@ -779,14 +781,16 @@ def test_agy_late_close_replaces_the_interrupted_projection_with_a_stable_identi
     )
     _bind_agy_input(home, path, operation_id, prompt)
     source = ExternalRecordSource("antigravity", home, workspace)
-    _ = follow_external_record(conn, source, _AGY_SESSION, now=_NOW, writer_alive=False)
+    alive = scan_external_record(source, _AGY_SESSION, (operation_id,), now=_NOW, writer_alive=True)
+    assert alive.turns == () and not alive.gaps
+    _ = store_scan(conn, source, _AGY_SESSION, now=_NOW, writer_alive=False)
     stored = read_projected_turn_for_inbox(conn, inbox_id)
     assert stored is not None and stored.status is ProjectedTurnStatus.INTERRUPTED
     assert stored.result.provider_turn_id == "agy:0"
     final = _agy_planner_row("MEIVA_DISPLAY_TO_USER\nlate agy answer", step=2)
     with path.open("a", encoding="utf-8") as stream:
         _ = stream.write(json.dumps(final) + "\n")
-    follow = follow_external_record(conn, source, _AGY_SESSION, now=_NOW, writer_alive=False)
+    follow = store_scan(conn, source, _AGY_SESSION, now=_NOW, writer_alive=False)
     assert follow.written == (stored.turn_key,)
     assert read_projection_gaps(conn, harness="antigravity", session_id=_AGY_SESSION) == ()
     closed = read_projected_turn(conn, stored.turn_key)
@@ -829,7 +833,7 @@ def test_agy_record_provider_status_maps_to_the_closed_projection_field(
     )
     _bind_agy_input(home, path, operation_id, prompt)
     source = ExternalRecordSource("antigravity", home, workspace)
-    follow = follow_external_record(conn, source, _AGY_SESSION, now=_NOW)
+    follow = store_scan(conn, source, _AGY_SESSION, now=_NOW)
     assert follow.written == (f"antigravity:{_AGY_SESSION}:agy:0",)
     stored = read_projected_turn_for_inbox(conn, inbox_id)
     assert stored is not None and stored.status is ProjectedTurnStatus.COMPLETED
@@ -843,71 +847,3 @@ def test_agy_record_provider_status_maps_to_the_closed_projection_field(
     )
     reader = ExternalRecordReader(conn, {"antigravity": source})
     assert read_projected_reply(conn, inbox_id, reader) == "status reply"
-
-
-def test_work_replay_failure_keeps_the_completed_turn_and_records_a_work_gap(
-    tmp_path: Path,
-) -> None:
-    home, workspace = tmp_path / ".claude", tmp_path / "work"
-    home.mkdir()
-    workspace.mkdir()
-    conn = _database()
-    inbox_id, operation_id = _fact(conn, "claude-work-gap", "hello")
-    rows = [
-        _claude_row(
-            "user",
-            key_uuid(operation_id),
-            None,
-            [{"type": "text", "text": "hello"}],
-            message_id="",
-        ),
-        _claude_row(
-            "assistant",
-            "final-row",
-            key_uuid(operation_id),
-            [{"type": "text", "text": "MEIVA_DISPLAY_TO_USER\nanswer"}],
-            message_id="msg-final",
-            stop_reason="end_turn",
-        ),
-    ]
-    _ = _claude_record(home, workspace, rows)
-    source = ExternalRecordSource("claude_code", home, workspace)
-    scan = scan_external_record(source, _CLAUDE_SESSION, (operation_id,), now=_NOW)
-    assert len(scan.turns) == 1 and not scan.gaps
-
-    def broken_work(*_args: object, **_kwargs: object) -> None:
-        raise ValueError("unreadable work row")
-
-    operations = read_inbox_operation_ids(conn)
-    work_steps, gaps = collect_external_work(
-        source,
-        object(),
-        scan.turns,
-        operations,
-        _NOW,
-        read_work=broken_work,
-    )
-    assert work_steps == {}
-    assert [gap.source_ref for gap in gaps] == [f"work:{scan.turns[0].turn_key}"]
-    follow = persist_record_scan(
-        conn,
-        scan.__class__(scan.turns, (*scan.gaps, *gaps)),
-        work_steps=work_steps,
-        inbox_ids=operations,
-        rebuild=False,
-        session=(source.harness, _CLAUDE_SESSION),
-        now=_NOW,
-    )
-    assert follow.written == (scan.turns[0].turn_key,)
-    assert [gap.source_ref for gap in follow.gaps] == [f"work:{scan.turns[0].turn_key}"]
-    stored = read_projected_turn_for_inbox(conn, inbox_id)
-    assert stored is not None and stored.status is ProjectedTurnStatus.COMPLETED
-    from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
-
-    assert [
-        it
-        for it in TimelineStoreV4().read_page(conn, limit=50).items
-        if it.turn_id == stored.turn_key and it.inbox_id is None
-    ] == []
-    stored_gaps = read_projection_gaps(conn, harness="claude_code", session_id=_CLAUDE_SESSION)
-    assert [gap.source_ref for gap in stored_gaps] == [f"work:{stored.turn_key}"]

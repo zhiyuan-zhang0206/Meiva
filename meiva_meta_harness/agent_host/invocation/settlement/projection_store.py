@@ -9,7 +9,7 @@ attribution and projection gaps. Work steps and materialized replies are written
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime
 from hashlib import sha256
@@ -32,15 +32,10 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnFailure,
     ProjectedTurnResult,
     ProjectedTurnStatus,
-    ProjectionFollow,
     ProjectionGap,
-    RecordScan,
-    TurnObservation,
     normalize_projected_timestamp,
-    projection_gap,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
-    expand_members,
     read_delivery_batches,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import settle_open_turn
@@ -178,8 +173,8 @@ def _replace_interrupted(
         ),
     )
     _ = conn.execute(
-        "DELETE FROM host_projection_gaps WHERE source_ref IN (?, ?, ?)",
-        (f"input:{stored.turn_key}", f"work:{stored.turn_key}", f"record:{stored.turn_key}"),
+        "DELETE FROM host_projection_gaps WHERE source_ref = ?",
+        (f"record:{stored.turn_key}",),
     )
     return replace(stored, reply_item_id=reply_item_id)
 
@@ -749,136 +744,6 @@ def read_inbox_operation_ids(conn: Connection) -> dict[str, int]:
 
 def record_input_keys(conn: Connection) -> tuple[str, ...]:
     return (*read_inbox_operation_ids(conn), *read_delivery_batches(conn))
-
-
-def clear_projected_session(conn: Connection, harness: ProjectedHarness, session_id: str) -> None:
-    _require_transaction(conn, "A projected session rebuild")
-    rows = conn.execute(
-        """
-        SELECT turn_key FROM host_projected_turns
-        WHERE json_extract(result_json, '$.harness') = ?
-          AND json_extract(result_json, '$.session_id') = ?
-        """,
-        (harness, session_id),
-    )
-    keys = [_turn_key(row) for row in object_sequence(rows.fetchall())]
-    if keys:
-        payload = json.dumps(keys)
-        _ = conn.execute(
-            "DELETE FROM host_projected_turn_inputs "
-            "WHERE turn_key IN (SELECT value FROM json_each(?))",
-            (payload,),
-        )
-        _ = conn.execute(
-            "DELETE FROM host_projected_turns WHERE turn_key IN (SELECT value FROM json_each(?))",
-            (payload,),
-        )
-    _ = conn.execute(
-        "DELETE FROM host_projection_gaps WHERE harness = ? AND session_id = ?",
-        (harness, session_id),
-    )
-
-
-def _turn_key(row: object) -> str:
-    match row:
-        case (str() as turn_key,):
-            return turn_key
-        case _:
-            raise ValueError("Malformed projected turn key")
-
-
-def _clear_rebuild_sessions(
-    conn: Connection, scan: RecordScan, session: tuple[ProjectedHarness, str] | None
-) -> None:
-    sessions: set[tuple[ProjectedHarness, str]] = set()
-    for gap in scan.gaps:
-        if gap.session_id is not None:
-            sessions.add((gap.harness, gap.session_id))
-    for turn in scan.turns:
-        sessions.add((turn.result.harness, turn.result.session_id))
-    if session is not None:
-        sessions.add(session)
-    for harness, session_id in sessions:
-        clear_projected_session(conn, harness, session_id)
-
-
-def _persist_observed(
-    conn: Connection,
-    observed: TurnObservation,
-    operations: Mapping[str, int],
-    batches: Mapping[str, tuple[int, ...]],
-    work: Mapping[str, tuple[TimelineItem, ...]],
-    now: datetime | None,
-    reply_item_id: str | None,
-) -> tuple[str | None, ProjectionGap | None]:
-    turn = ProjectedTurn(
-        observed.turn_key,
-        observed.status,
-        observed.result,
-        reply_item_id,
-        observed.failure_reason,
-        observed.failure_detail,
-        observed.started_at,
-        observed.ended_at,
-        origin=observed.origin,
-    )
-    try:
-        mapped = expand_members(observed, batches, operations)
-        previous = read_projected_turn(conn, turn.turn_key)
-        updated = write_projected_turn(
-            conn, turn, inbox_ids=mapped, work_steps=work.get(turn.turn_key, ())
-        )
-    except ValueError as error:
-        if now is None:
-            raise
-        gap = projection_gap(
-            observed.result.harness,
-            observed.result.session_id,
-            f"input:{observed.turn_key}",
-            f"{type(error).__name__}: {error}",
-            now,
-        )
-        return None, gap
-    return turn.turn_key if previous is None or previous != updated else None, None
-
-
-def persist_record_scan(
-    conn: Connection,
-    scan: RecordScan,
-    *,
-    work_steps: Mapping[str, tuple[TimelineItem, ...]] | None = None,
-    inbox_ids: Mapping[str, int] | None = None,
-    rebuild: bool = False,
-    session: tuple[ProjectedHarness, str] | None = None,
-    now: datetime | None = None,
-) -> ProjectionFollow:
-    """Write a scanned record into the projected-turn store in the caller's transaction."""
-    _require_transaction(conn, "Persisting a record scan")
-    reply_items: dict[str, str] = {}
-    if rebuild:
-        for observed in scan.turns:
-            previous = read_projected_turn(conn, observed.turn_key)
-            if previous is not None and previous.reply_item_id is not None:
-                if observed.status is not ProjectedTurnStatus.COMPLETED:
-                    raise ValueError("A recorded reply requires its completed turn")
-                reply_items[observed.turn_key] = previous.reply_item_id
-        _clear_rebuild_sessions(conn, scan, session)
-    operations = read_inbox_operation_ids(conn) if inbox_ids is None else dict(inbox_ids)
-    batches = read_delivery_batches(conn)
-    work: Mapping[str, tuple[TimelineItem, ...]] = {} if work_steps is None else work_steps
-    written: list[str] = []
-    gaps: list[ProjectionGap] = []
-    for observed in scan.turns:
-        key, gap = _persist_observed(
-            conn, observed, operations, batches, work, now, reply_items.get(observed.turn_key)
-        )
-        if key is not None:
-            written.append(key)
-        if gap is not None:
-            gaps.append(gap)
-    for gap in (*scan.gaps, *gaps):
-        record_projection_gap(conn, gap)
-    return ProjectionFollow(tuple(written), (*scan.gaps, *gaps))
 
 
 def _projection_gap(row: object) -> ProjectionGap:

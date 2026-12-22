@@ -5,7 +5,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from base.api_contracts.agent_liveness import AgentLivenessState
 from base.api_contracts.conversation.live_chat import LiveTurnID
 from base.api_contracts.harness.values import AgentRunStatus
-from base.api_contracts.runtime_event import MAX_SEQ
+from base.api_contracts.runtime_event import MAX_SEQ, UnavailableHosts
 
 type Token = Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
 
@@ -47,6 +47,10 @@ def _unset(value: object) -> bool:
     return value is None
 
 
+def _complete(hosts: tuple[str, ...]) -> bool:
+    return not hosts
+
+
 class StatusResult(_Wire):
     kind: Literal["status"] = "status"
     status: AgentRunStatus
@@ -54,6 +58,7 @@ class StatusResult(_Wire):
     active: bool | None = Field(default=None, exclude_if=_unset)
     liveness: AgentLivenessState | None = Field(default=None, exclude_if=_unset)
     last_seen_at: AwareDatetime | None = Field(default=None, exclude_if=_unset)
+    unavailable_hosts: UnavailableHosts = Field(default=(), exclude_if=_complete)
 
 
 class InterruptResult(_Wire):

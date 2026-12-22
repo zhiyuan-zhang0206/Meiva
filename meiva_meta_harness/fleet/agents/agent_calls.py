@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Awaitable, Callable, Generator
+from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -41,6 +41,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_call
     AgentOperationResult,
     LocalAgentCalls,
     ReadAttachedStatus,
+    ReadLiveness,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.turn_calls import (
     CallSource,
@@ -105,7 +106,7 @@ class AgentPeerCalls:
     external_birth: ExternalBirthHandler | None = None
     learn_number: Callable[[UUID, int], None] = field(kw_only=True)
     read_attached_status: ReadAttachedStatus = field(kw_only=True)
-    read_active: Callable[[UUID], Awaitable[bool]] | None = field(default=None, kw_only=True)
+    read_liveness: ReadLiveness | None = field(default=None, kw_only=True)
     last_contact: Callable[[UUID], datetime | None] | None = field(default=None, kw_only=True)
     projection: ProjectionReader | None = None
 
@@ -120,7 +121,7 @@ class AgentPeerCalls:
                 self.turns,
                 self.read_attached_status,
                 self.projection,
-                self.read_active,
+                self.read_liveness,
                 self.last_contact,
             ),
         )
@@ -147,6 +148,7 @@ class AgentPeerCalls:
                 active=reply.active,
                 liveness=reply.liveness,
                 last_seen_at=reply.last_seen_at,
+                unavailable_hosts=reply.unavailable_hosts,
             )
         reply = await self._call(source, target, LastMessage(), authorize_source)
         if not isinstance(reply, LastMessageResult):

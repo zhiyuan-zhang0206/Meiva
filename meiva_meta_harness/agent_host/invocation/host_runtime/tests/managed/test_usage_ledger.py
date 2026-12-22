@@ -54,6 +54,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.usage_le
     query_usage_window,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.startup import (
+    ObservationCommit,
     ProjectedCommit,
     record_observations,
 )
@@ -68,6 +69,10 @@ from meiva_meta_harness.agent_host.invocation.provider.usage_record import (
     price_usage_row,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import RecordProfile
+from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    read_projected_turn,
+    read_projection_gaps,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import upsert_usage_rows
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
 from meiva_meta_harness.domain.inbox.attention.model import UserSend
@@ -841,3 +846,46 @@ async def test_projection_drops_changed_analysis_from_scan(tmp_path: Path, chang
     assert not result.turns
     (gap,) = result.gaps
     assert gap.detail == "ValueError: Provider record changed during projection"
+
+
+async def test_unreadable_turn_evidence_records_a_gap_and_a_later_read_commits(
+    tmp_path: Path,
+) -> None:
+    writes = _build_node(tmp_path / "host")
+    key = _inbox_key(writes, "hello")
+    provider_home = tmp_path / "agy"
+    _write_agy_replay(transcript_paths(_SESSION, home=provider_home)[0], (key,))
+    profile = RecordProfile("antigravity", provider_home)
+    source = ExternalRecordSource("antigravity", provider_home)
+    scan = scan_external_record(source, _SESSION, (key,), now=_NOW)
+    (observed,) = scan.turns
+
+    def unreadable(_key: RecordAnalysisKey, _inputs: Sequence[str]) -> RecordAnalysis | None:
+        raise OSError("unreadable work row")
+
+    async def record(analyses: RecordAnalysisBatch) -> ObservationCommit:
+        return await record_observations(
+            writes,
+            clock_at(_NOW),
+            lambda _agent, _: profile,
+            None,
+            _AGENT,
+            scan.turns,
+            (),
+            analyses=analyses,
+        )
+
+    def stored() -> tuple[bool, list[str]]:
+        with writes.local_turn_transaction(_AGENT, write=False) as (conn, _):
+            return (
+                read_projected_turn(conn, observed.turn_key) is not None,
+                [gap.source_ref for gap in read_projection_gaps(conn)],
+            )
+
+    failed = await record(RecordAnalysisBatch(unreadable))
+    assert not failed.turns
+    assert [gap.detail for gap in failed.gaps] == ["OSError: unreadable work row"]
+    assert stored() == (False, [f"record:{observed.turn_key}"])
+
+    assert not (await record(RecordAnalysisBatch(load_record_analysis))).gaps
+    assert stored()[0]

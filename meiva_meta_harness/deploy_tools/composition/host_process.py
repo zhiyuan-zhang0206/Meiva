@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, replace
 from functools import partial
@@ -55,6 +55,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.subscription_
     LocalSubscriptionBalances,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import (
+    AgentLivenessLink,
     HostLocalAPI,
     build_local_api,
 )
@@ -125,6 +126,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers i
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.standing_context import (
     standing_context,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_calls import (
+    ReadLiveness,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
     birth_displays,
@@ -496,6 +500,7 @@ async def _run_live_services(
             delivery_service, clients, lambda: process.clock.now().timestamp()
         )
         displays = _attached_displays(birth_displays(entries), clients)
+        liveness_link = AgentLivenessLink()
         user_activity = UserActivity(
             writes,
             provider_roster,
@@ -525,7 +530,7 @@ async def _run_live_services(
             birth_service=birth_service,
             learn_number=numbers.learn,
             attached_status=clients.status,
-            read_active=user_activity.is_agent_active,
+            read_liveness=liveness_link,
         )
         live_status = _host_status(
             config, None if peer is None else peer.status, balances, writes.node.known_hosts
@@ -602,7 +607,7 @@ async def _run_live_services(
                 else (None if peer is None else peer.bearer_token)
             ),
             attached_status=clients.status,
-            read_active=user_activity.is_agent_active,
+            read_liveness=liveness_link,
             send_schedule_message=HostScheduleSink(writes, delivery).from_node,
             steps_notify=_steps_publisher(watch),
             lifecycle=lifecycle,
@@ -648,9 +653,6 @@ async def _run_live_services(
             birth_displays=displays,
             runtime=runtime_route(harness, provider_roster, worker_identities),
             active_bridge_binding=clients.identity.active_binding,
-            schedule_work=schedule_work,
-            shell_counts=shells.active_count,
-            has_active_descendant=user_activity.has_active_descendant,
             user_access=mcp_bridge.user,
             attention_focus=usage.activity.attention.record_focus,
             notifications=notifications,
@@ -664,8 +666,7 @@ async def _run_live_services(
             agent_rows=local_routes.read_agent_rows,
             local_notifications=notifications.local_snapshot,
         )
-        op_relay = _user_relay(local_api, peer)
-        notifications_link.relay = op_relay
+        op_relay = _user_relay(local_api, peer, notifications_link, liveness_link)
         lifecycle.timeline = local_routes.read_self_timeline
 
         sched_service = build_schedule_service(
@@ -823,7 +824,7 @@ def _register_agent_calls(
     birth_service: ManagedBirthService | None = None,
     learn_number: Callable[[UUID, int], None],
     attached_status: AttachedRunStatusReader,
-    read_active: Callable[[UUID], Awaitable[bool]] | None = None,
+    read_liveness: ReadLiveness | None = None,
 ) -> tuple[PeerWorker | None, AgentPeerCalls | None]:
     if peer is None or sdk is None or not process.config.enable_sdk or process.read_nonce is None:
         return peer, None
@@ -839,18 +840,27 @@ def _register_agent_calls(
         external_birth=None if birth_service is None else birth_service.create_external_child,
         learn_number=learn_number,
         read_attached_status=attached_status.read_if_attached,
-        read_active=read_active,
+        read_liveness=read_liveness,
         last_contact=partial(read_last_contact, writes.node.host_db),
     )
     return replace(peer, agent_calls=agent_calls), agent_calls
 
 
-def _user_relay(local_api: HostLocalAPI, peer: PeerWorker | None) -> UserRelay | None:
-    return (
+def _user_relay(
+    local_api: HostLocalAPI,
+    peer: PeerWorker | None,
+    notifications: _NotificationRelayLink,
+    liveness: AgentLivenessLink,
+) -> UserRelay | None:
+    """Build the relay and give it to the parts that were composed before it existed."""
+    relay = (
         None
         if peer is None
         else UserRelay(local_api, peer.exchange, frozenset(peer.endpoints or {}), peer.directory)
     )
+    notifications.relay = relay
+    liveness.read = (relay or local_api).agent_liveness
+    return relay
 
 
 def _schedule_routes(

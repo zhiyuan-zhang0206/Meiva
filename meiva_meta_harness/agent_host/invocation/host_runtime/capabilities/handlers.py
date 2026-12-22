@@ -151,6 +151,7 @@ async def get_status_sdk(
         active=row.active,
         liveness=row.liveness,
         last_seen_at=row.last_seen_at,
+        unavailable_hosts=row.unavailable_hosts,
     )
 
 

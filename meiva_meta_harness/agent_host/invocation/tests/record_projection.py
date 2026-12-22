@@ -1,0 +1,72 @@
+"""Store what a record scan found, for tests that read a projected turn back."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import datetime
+from sqlite3 import Connection
+from typing import NamedTuple
+
+from meiva_meta_harness.agent_host.invocation.external.host_projection import (
+    ExternalRecordSource,
+    scan_external_record,
+)
+from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurn, ProjectionGap
+from meiva_meta_harness.agent_host.invocation.provider.agy_record import AgyTerminalReason
+from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
+    expand_members,
+    read_delivery_batches,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    read_inbox_operation_ids,
+    read_projected_turn,
+    record_input_keys,
+    record_projection_gap,
+    write_projected_turn,
+)
+
+
+class Stored(NamedTuple):
+    written: tuple[str, ...]
+    gaps: tuple[ProjectionGap, ...]
+
+
+def store_scan(
+    conn: Connection,
+    source: ExternalRecordSource,
+    session_id: str,
+    *,
+    now: datetime,
+    writer_alive: bool = False,
+    live_stop_reasons: Mapping[str, AgyTerminalReason] | None = None,
+) -> Stored:
+    """Scan the session and store its turns and gaps; `written` names the turns that changed."""
+    scan = scan_external_record(
+        source,
+        session_id,
+        record_input_keys(conn),
+        now=now,
+        writer_alive=writer_alive,
+        live_stop_reasons=live_stop_reasons,
+    )
+    operations, batches = read_inbox_operation_ids(conn), read_delivery_batches(conn)
+    written: list[str] = []
+    for observed in scan.turns:
+        turn = ProjectedTurn(
+            observed.turn_key,
+            observed.status,
+            observed.result,
+            None,
+            observed.failure_reason,
+            observed.failure_detail,
+            observed.started_at,
+            observed.ended_at,
+            origin=observed.origin,
+        )
+        previous = read_projected_turn(conn, turn.turn_key)
+        members = expand_members(observed, batches, operations)
+        if write_projected_turn(conn, turn, inbox_ids=members) != previous:
+            written.append(turn.turn_key)
+    for gap in scan.gaps:
+        record_projection_gap(conn, gap)
+    return Stored(tuple(written), scan.gaps)

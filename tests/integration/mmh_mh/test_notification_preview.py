@@ -39,7 +39,6 @@ from meiva_harness.process import run_harness
 from meiva_harness.tests.spec_fixture import make_launch_spec
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
-    follow_external_record,
     scan_external_record,
 )
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import (
@@ -62,6 +61,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     attach_projected_reply_publication,
     read_projected_turn_for_inbox,
 )
+from meiva_meta_harness.agent_host.invocation.tests.record_projection import store_scan
 from meiva_meta_harness.browser_http.notification_wire import NotificationSnapshot, unread_tag
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -312,7 +312,7 @@ async def test_preview_resolves_claude_codex_and_antigravity_projected_replies(
         source = ExternalRecordSource(harness, home, workspace)
         sources = {harness: source}
         with writes.local_turn_transaction(_AGENT, write=True) as (conn, _):
-            followed = follow_external_record(conn, source, session, now=_NOW)
+            followed = store_scan(conn, source, session, now=_NOW)
             assert followed.written
             stored = read_projected_turn_for_inbox(conn, receipt.inbox_id)
             assert stored is not None
@@ -508,7 +508,7 @@ async def test_preview_reports_a_publication_when_its_record_is_missing(tmp_path
     _claude_record(home, workspace, "Hidden **preview**", key=receipt.inbox_operation_id)
     source = ExternalRecordSource("claude_code", home, workspace)
     with missing_writes.local_turn_transaction(_AGENT, write=True) as (conn, _):
-        followed = follow_external_record(conn, source, _CLAUDE_SESSION, now=_NOW)
+        followed = store_scan(conn, source, _CLAUDE_SESSION, now=_NOW)
         assert followed.written
         stored = read_projected_turn_for_inbox(conn, receipt.inbox_id)
         assert stored is not None

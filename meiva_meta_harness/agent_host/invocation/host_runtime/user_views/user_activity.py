@@ -13,9 +13,6 @@ from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_liveness import (
-    DerivedLiveness,
-    NodeActivityFacts,
-    derive_liveness_graph,
     derive_state,
 )
 from base.api_contracts.conversation.live_chat import (
@@ -175,58 +172,18 @@ class UserActivity:
             identities[row.agent] = own_identity
         workers = await self._read_workers(identities)
         own_worker = workers.pop(row.agent, None)
-        derived = _derive_local_row_liveness(row, workers, identities)
         return row.model_copy(
             update={
                 "worker_observations": _observations(workers, identities) or None,
                 "worker": own_worker,
-                "working": derived.working,
-                "active": derived.active,
-                "liveness": derived.state,
-                "status": "running" if derived.working else "idling",
-                "active_descendants_count": derived.active_descendants_count,
-                "active_hidden_descendants_count": derived.active_hidden_descendants_count,
-                "active_workers_count": derived.active_hidden_descendants_count,
             }
         )
 
-    async def children(self, *roots: UUID) -> tuple[WorkerObservation, ...]:
-        identities = self._descendant_identities(roots)
+    async def children(
+        self, *roots: UUID, include_visible: bool = False
+    ) -> tuple[WorkerObservation, ...]:
+        identities = self._descendant_identities(roots, include_visible=include_visible)
         return _observations(await self._read_workers(identities), identities)
-
-    async def has_active_descendant(self, root: UUID) -> bool:
-        """Return True when any descendant of `root` (visible, hidden, or harness) is active."""
-        if any(item.kind is BackgroundKind.AGENT for item in self.schedule_work(root)):
-            return True
-        identities = self._descendant_identities((root,), include_visible=True)
-        if not identities:
-            return False
-        workers = await self._read_workers(identities)
-        nodes = _local_descendant_graph(root, workers, identities)
-        return derive_liveness_graph(nodes)[root].active
-
-    async def is_agent_active(self, agent: UUID) -> bool:
-        """Return True when `agent` has live schedules, background work, or active descendants."""
-        if self.schedule_work(agent):
-            return True
-        if self._platform_shell_count(agent) > 0:
-            return True
-        if await asyncio.to_thread(self._has_local_schedule, agent):
-            return True
-        return await self.has_active_descendant(agent)
-
-    def _has_local_schedule(self, agent: UUID) -> bool:
-        if agent not in self.agents:
-            return False
-
-        def project(_agent: UUID, conn: Connection, state: AuthorityState) -> bool:
-            return state.writable and has_enabled_schedule(conn)
-
-        try:
-            rows = tuple(self.writes.read_roster_snapshots((agent,), project))
-        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-            return False
-        return bool(rows and rows[0])
 
     def _descendant_identities(
         self, roots: tuple[UUID, ...], *, include_visible: bool = False
@@ -612,121 +569,6 @@ def _harness_active_descendants(harness_items: tuple[BackgroundItem, ...]) -> in
     )
 
 
-def _synthetic_nested_nodes(
-    nodes: list[NodeActivityFacts[_LocalGraphKey]],
-    *,
-    owner: UUID,
-    harness_id: str | None,
-    count: int,
-) -> tuple[_LocalGraphKey, ...]:
-    keys: list[_LocalGraphKey] = []
-    for index in range(count):
-        key: _LocalGraphKey = (
-            ("nested", owner, index)
-            if harness_id is None
-            else ("nested-h", owner, harness_id, index)
-        )
-        keys.append(key)
-        nodes.append(NodeActivityFacts(agent_id=key, has_live_background=True))
-    return tuple(keys)
-
-
-def _local_descendant_graph(
-    root: UUID,
-    workers: Mapping[UUID, LiveSubagent],
-    identities: Mapping[UUID, WorkerIdentity],
-) -> list[NodeActivityFacts[_LocalGraphKey]]:
-    children: defaultdict[UUID, list[UUID]] = defaultdict(list)
-    for agent, identity in identities.items():
-        if agent in workers:
-            children[identity.parent].append(agent)
-    nodes: list[NodeActivityFacts[_LocalGraphKey]] = [
-        NodeActivityFacts(
-            agent_id=root,
-            visible_to_user=True,
-            children=tuple(children.get(root, ())),
-        )
-    ]
-    for agent, worker in workers.items():
-        nested = (
-            worker.active_descendants_count
-            if worker.active_descendants_count is not None
-            else worker.active_workers_count
-        )
-        synth = _synthetic_nested_nodes(nodes, owner=agent, harness_id=None, count=nested)
-        working = worker.working if worker.working is not None else worker.status == "running"
-        has_sched = (
-            worker.has_live_schedule
-            if worker.has_live_schedule is not None
-            else worker.active_schedules_count > 0
-        )
-        has_bg = (
-            worker.has_live_background
-            if worker.has_live_background is not None
-            else worker.active_shells_count > 0
-        )
-        nodes.append(
-            NodeActivityFacts(
-                agent_id=agent,
-                reachable=worker.liveness != "unavailable",
-                working=working,
-                has_live_schedule=has_sched,
-                has_live_background=has_bg,
-                visible_to_user=worker.display_to_user,
-                children=tuple(children.get(agent, ())),
-                harness_descendants=synth,
-            )
-        )
-    return nodes
-
-
-def _derive_local_row_liveness(
-    row: LiveUserAgent,
-    workers: Mapping[UUID, LiveSubagent],
-    identities: Mapping[UUID, WorkerIdentity],
-) -> DerivedLiveness:
-    nodes = _local_descendant_graph(row.agent, workers, identities)
-    harness_keys: list[_LocalGraphKey] = []
-    for child in row.subagents or ():
-        if child.source != "harness" or child.external_id is None:
-            continue
-        h_key: _LocalGraphKey = ("harness", row.agent, child.external_id)
-        nested = (
-            child.active_descendants_count
-            if child.active_descendants_count is not None
-            else child.active_workers_count
-        )
-        synth = _synthetic_nested_nodes(
-            nodes, owner=row.agent, harness_id=child.external_id, count=nested
-        )
-        h_working = child.working if child.working is not None else child.status == "running"
-        h_sched = bool(child.has_live_schedule)
-        h_bg = bool(child.has_live_background) or (not h_working and not h_sched and not synth)
-        nodes.append(
-            NodeActivityFacts(
-                agent_id=h_key,
-                working=h_working,
-                has_live_schedule=h_sched,
-                has_live_background=h_bg,
-                harness_descendants=synth,
-            )
-        )
-        harness_keys.append(h_key)
-    root = nodes[0]
-    working = row.working if row.working is not None else row.status == "running"
-    nodes[0] = NodeActivityFacts(
-        agent_id=row.agent,
-        reachable=row.liveness != "unavailable",
-        working=working,
-        has_live_schedule=bool(row.has_live_schedule),
-        has_live_background=bool(row.has_live_background),
-        visible_to_user=True,
-        children=root.children,
-        harness_descendants=tuple(harness_keys),
-    )
-    return derive_liveness_graph(nodes)[row.agent]
-
-
 def _unique_harness_token(item: BackgroundItem, *, prefix: str, index: int, used: set[str]) -> str:
     candidate = ""
     if item.item_id:
@@ -832,14 +674,6 @@ def _harness_subagents(
             )
         )
     return tuple(workers)
-
-
-def has_enabled_schedule(conn: Connection) -> bool:
-    try:
-        rows = read_schedules(conn)
-    except (SQLiteError, ValueError):
-        return False
-    return any(row.enabled for row in rows)
 
 
 def _read_agent_schedules(conn: Connection) -> tuple[ActiveSchedule, ...] | None:

@@ -26,6 +26,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_call
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.turn_calls import (
     TurnCancelPort,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roster import (
+    ClusterLiveness,
+)
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     NotCurrentHostError,
@@ -40,6 +43,55 @@ type AgentOperationResult = TurnSnapshot | StatusResult | LastMessageResult | In
 type ReadAttachedStatus = Callable[[UUID, HostScopeCheck], Awaitable[AttachedRunStatus | None]]
 
 
+type ReadLiveness = Callable[[UUID], Awaitable[ClusterLiveness]]
+
+
+async def read_local_status(
+    target: UUID,
+    *,
+    read_attached: Callable[[UUID], Awaitable[AttachedRunStatus | None]] | None,
+    read_running: Callable[[], Awaitable[bool]],
+    read_liveness: ReadLiveness | None,
+    last_contact: Callable[[UUID], datetime | None] | None,
+) -> StatusResult:
+    """The status of an Agent this Host runs, as every caller sees it.
+
+    Without `read_liveness` only the turn itself can make the Agent busy.
+    """
+    attached = None if read_attached is None else await read_attached(target)
+    if attached == "unavailable":
+        return StatusResult(
+            status=agent_run_status_from_attached(attached),
+            working=False,
+            active=False,
+            liveness="unavailable",
+            last_seen_at=(
+                None if last_contact is None else await asyncio.to_thread(last_contact, target)
+            ),
+        )
+    if attached is None:
+        working = await read_running()
+        status: AgentRunStatus = "running" if working else "idling"
+    else:
+        working = attached == "running"
+        status = agent_run_status_from_attached(attached)
+    if read_liveness is None:
+        return StatusResult(
+            status=status,
+            working=working,
+            active=working,
+            liveness=derive_state(reachable=True, working=working, active=working),
+        )
+    known = await read_liveness(target)
+    return StatusResult(
+        status=status,
+        working=known.derived.working,
+        active=known.derived.active,
+        liveness=known.derived.state,
+        unavailable_hosts=known.unavailable_hosts,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class LocalAgentCalls:
     """Apply a call at the Host that owns the target Agent."""
@@ -48,7 +100,7 @@ class LocalAgentCalls:
     turns: TurnCancelPort
     read_attached_status: ReadAttachedStatus
     projection: ProjectionReader | None
-    read_active: Callable[[UUID], Awaitable[bool]] | None = None
+    read_liveness: ReadLiveness | None = None
     last_contact: Callable[[UUID], datetime | None] | None = None
 
     def _target_scope(self, target: UUID, principal: OriginPrincipal) -> HostScopeCheck:
@@ -100,39 +152,15 @@ class LocalAgentCalls:
         return InterruptResult(interrupted=interrupted, inbox_id=inbox_id)
 
     async def _read_target_status(self, target: UUID, authorize: HostScopeCheck) -> StatusResult:
-        attached = await self.read_attached_status(target, authorize)
-        if attached is not None:
-            status = agent_run_status_from_attached(attached)
-            if attached == "unavailable":
-                return StatusResult(
-                    status=status,
-                    working=False,
-                    active=False,
-                    liveness="unavailable",
-                    last_seen_at=(
-                        None
-                        if self.last_contact is None
-                        else await asyncio.to_thread(self.last_contact, target)
-                    ),
-                )
-            working = attached == "running"
-            active = working or (
-                False if self.read_active is None else await self.read_active(target)
-            )
-            return StatusResult(
-                status=status,
-                working=working,
-                active=active,
-                liveness=derive_state(reachable=True, working=working, active=active),
-            )
-        status = await asyncio.to_thread(self._turn_status, target, authorize)
-        working = status == "running"
-        active = working or (False if self.read_active is None else await self.read_active(target))
-        return StatusResult(
-            status=status,
-            working=working,
-            active=active,
-            liveness=derive_state(reachable=True, working=working, active=active),
+        async def running() -> bool:
+            return await asyncio.to_thread(self._turn_status, target, authorize) == "running"
+
+        return await read_local_status(
+            target,
+            read_attached=lambda agent: self.read_attached_status(agent, authorize),
+            read_running=running,
+            read_liveness=self.read_liveness,
+            last_contact=self.last_contact,
         )
 
     def _turn_status(self, target: UUID, authorize: HostScopeCheck) -> AgentRunStatus:

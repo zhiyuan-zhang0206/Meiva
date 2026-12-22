@@ -200,12 +200,6 @@ class RecordScan:
     gaps: tuple[ProjectionGap, ...] = ()
 
 
-@dataclass(frozen=True, slots=True)
-class ProjectionFollow:
-    written: tuple[str, ...] = ()
-    gaps: tuple[ProjectionGap, ...] = ()
-
-
 def normalize_projected_timestamp(value: str | None, name: str) -> str | None:
     if value is None:
         return None

@@ -15,7 +15,6 @@ from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
-    follow_external_record,
 )
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
@@ -50,6 +49,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     read_projected_turn_for_inbox,
     write_projected_turn,
 )
+from meiva_meta_harness.agent_host.invocation.tests.record_projection import store_scan
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
@@ -227,7 +227,7 @@ def test_verify_startup_session_checks_the_projected_record_identity(
     _write_claude_turn(path, key, "completed turn")
     source = ExternalRecordSource("claude_code", provider, workspace)
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = follow_external_record(conn, source, _SESSION, now=fixed_now(), writer_alive=True)
+        _ = store_scan(conn, source, _SESSION, now=fixed_now(), writer_alive=True)
     entry = _entry(home)
     config = _config(home, entry)
     with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
@@ -276,7 +276,7 @@ def test_startup_resume_anchors_on_the_last_completed_turn_past_a_provider_failu
     _write_claude_turn(path, key, "completed turn")
     source = ExternalRecordSource("claude_code", provider, workspace)
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = follow_external_record(conn, source, _SESSION, now=fixed_now(), writer_alive=True)
+        _ = store_scan(conn, source, _SESSION, now=fixed_now(), writer_alive=True)
     _project_provider_failure(writes, "after logout", "00000000-0000-4000-9000-00000000f021")
     entry = _entry(home)
     config = _config(home, entry)

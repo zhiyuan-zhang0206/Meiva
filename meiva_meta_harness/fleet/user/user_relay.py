@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from dataclasses import dataclass
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
@@ -23,6 +24,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.scope impo
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roster import (
     AgentRoute,
+    ClusterLiveness,
 )
 from meiva_meta_harness.browser_http.contracts.session import (
     REQUEST_VERIFICATION_FAILED,
@@ -46,9 +48,11 @@ from meiva_meta_harness.fleet.user.user_wire import (
     USER_NOTIFICATIONS_PATH,
     USER_PEER_PATH,
     USER_ROSTER_PATH,
+    USER_SUBTREE_PATH,
     PeerDirectoryRequest,
     PeerNotificationsReply,
     PeerNotificationsRequest,
+    PeerSubtreeRequest,
     PeerUserRequest,
     UserReply,
 )
@@ -235,6 +239,40 @@ class UserRelay:
             return _unavailable()
         return roster_answer(focus, (local, *remote.replies.values()), remote.unavailable_hosts)
 
+    async def agent_liveness(self, agent: UUID) -> ClusterLiveness:
+        return await self.local.agent_liveness(agent, self._peer_subtrees)
+
+    async def _peer_subtrees(
+        self, roots: tuple[UUID, ...], skip: frozenset[str], timeout: float
+    ) -> tuple[tuple[LocalRosterSnapshot, ...], tuple[str, ...]]:
+        remote = await pull(
+            self.exchange,
+            self._remote_hosts() - skip,
+            USER_SUBTREE_PATH,
+            PeerSubtreeRequest(ingress=self._this_host, roots=roots).wire(),
+            LocalRosterSnapshot.model_validate_json,
+            limit=MAX_USER_REPLY,
+            timeout=timeout,
+            # Every status read asks again, so a sleeping peer must not warn each time.
+            log_level=logging.DEBUG,
+        )
+        return tuple(remote.replies.values()), remote.unavailable_hosts
+
+    async def receive_subtree(self, raw: bytes) -> JSONAnswer:
+        if len(raw) > MAX_USER_REQUEST:
+            return _peer_refused()
+        try:
+            request = PeerSubtreeRequest.model_validate_json(raw)
+        except ValueError:
+            return _peer_refused()
+        if not self._trusted_ingress(request.ingress):
+            return _peer_refused()
+        try:
+            reply = (await self.local.local_subtree(request.roots)).wire()
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
+            return _unavailable()
+        return (200, reply, _JSON_CONTENT) if len(reply) <= MAX_USER_REPLY else _unavailable()
+
     async def receive_notifications(self, raw: bytes) -> JSONAnswer:
         if len(raw) > MAX_USER_REQUEST:
             return _peer_refused()
@@ -282,6 +320,7 @@ class UserRelay:
             PeerRoute(USER_DIRECTORY_PATH, self.receive_directory, MAX_USER_REQUEST),
             PeerRoute(USER_ROSTER_PATH, self.receive_roster, MAX_USER_REQUEST),
             PeerRoute(USER_NOTIFICATIONS_PATH, self.receive_notifications, MAX_USER_REQUEST),
+            PeerRoute(USER_SUBTREE_PATH, self.receive_subtree, MAX_USER_REQUEST),
         )
 
     async def peer_agent_rows(self) -> tuple[dict[str, tuple[RosterAgent, ...]], set[str]]:

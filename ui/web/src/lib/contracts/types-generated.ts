@@ -1043,7 +1043,6 @@ export interface components {
             active_turn_id?: string | null;
             run_status: "running" | "idle" | "unavailable";
             working?: boolean | null;
-            liveness?: components["schemas"]["AgentLivenessState"] | null;
             server_now: string;
         };
         TimelineStreamFrame: components["schemas"]["ItemUpsertFrame"] | components["schemas"]["ItemDeltaFrame"] | components["schemas"]["ResyncFrame"];

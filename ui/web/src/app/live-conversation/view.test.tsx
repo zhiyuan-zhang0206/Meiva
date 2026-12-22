@@ -261,7 +261,7 @@ describe("useLiveConversation v4 single-track flow", () => {
     expect(sentBodies[1]).toEqual({});
   });
 
-  it("does not show foreground Working spinner when page.working is false and liveness is active", async () => {
+  it("does not show foreground Working spinner when page.working is false", async () => {
     const scope = { roster: { agents: [row], unavailableHosts: [] } };
     const client = createLiveChatClient(
       () => scope,
@@ -269,7 +269,7 @@ describe("useLiveConversation v4 single-track flow", () => {
         if (path.includes("/questions")) return Promise.resolve({ open: [] });
         if (path.includes("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
         if (path.includes("/timeline?")) {
-          return Promise.resolve(v4Page([], { run_status: "running", working: false, liveness: "active" }));
+          return Promise.resolve(v4Page([], { run_status: "running", working: false }));
         }
         return Promise.reject(new Error(`unexpected ${path}`));
       },

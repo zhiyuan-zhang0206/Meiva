@@ -12,7 +12,7 @@ from base.api_contracts.conversation.inbox_delivery import StrictInboxDelivery
 from base.api_contracts.harness.values import AgentRunStatus
 from base.api_contracts.host.agent_roster import AgentDirectoryRow
 from base.api_contracts.host.caller_identity import CallerAgent
-from base.api_contracts.runtime_event import AgentAlias
+from base.api_contracts.runtime_event import AgentAlias, UnavailableHosts
 from base.api_contracts.web.submissions import RequiredLabel as SpawnLabel
 
 
@@ -100,12 +100,17 @@ def _unset(value: object) -> bool:
     return value is None
 
 
+def _complete(hosts: tuple[str, ...]) -> bool:
+    return not hosts
+
+
 class AgentStatusRow(AgentDirectoryRow):
     status: AgentRunStatus
     working: bool | None = Field(default=None, exclude_if=_unset)
     active: bool | None = Field(default=None, exclude_if=_unset)
     liveness: AgentLivenessState | None = Field(default=None, exclude_if=_unset)
     last_seen_at: AwareDatetime | None = Field(default=None, exclude_if=_unset)
+    unavailable_hosts: UnavailableHosts = Field(default=(), exclude_if=_complete)
 
 
 class AgentMessageRow(AgentDirectoryRow):

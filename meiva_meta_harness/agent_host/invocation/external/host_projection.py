@@ -1,7 +1,7 @@
 """External-harness record follower and projection reader (step 9, part 2a).
 
-The CLI record is the truth for an external turn. `follow_external_record` scans a session record
-once and writes its input-bearing turns into the projected-turn cache. `ExternalRecordReader`
+The CLI record is the truth for an external turn. `scan_external_record` reads a session record
+into its input-bearing turns. `ExternalRecordReader`
 answers reply and work reads for a projected turn identity from the same parsed
 record context, resolving work per turn from its primary input.
 """
@@ -41,7 +41,6 @@ from meiva_meta_harness.agent_host.invocation.host_turn_projection import (
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurn,
     ProjectedTurnStatus,
-    ProjectionFollow,
     ProjectionGap,
     RecordScan,
     TurnObservation,
@@ -82,7 +81,6 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     read_delivery_batches,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
-    persist_record_scan,
     read_inbox_operation_ids,
     record_input_keys,
 )
@@ -92,7 +90,6 @@ __all__ = [
     "ExternalRecordSource",
     "discover_external_sessions",
     "external_record_signature",
-    "follow_external_record",
     "read_discovery_key_scope",
     "scan_external_record",
     "startup_external_scan",
@@ -145,45 +142,6 @@ def external_record_signature(
             return agy_record_signature(source.provider_home, session_id)
 
 
-def _scan_source(
-    source: ExternalRecordSource,
-    session_id: str,
-    input_keys: Sequence[str],
-    *,
-    now: datetime,
-    writer_alive: bool,
-    live_stop_reasons: Mapping[str, AgyTerminalReason] | None,
-) -> tuple[object | None, RecordScan]:
-    keys = tuple(dict.fromkeys(input_keys))
-    match source.harness:
-        case "claude_code":
-            return scan_claude_record(
-                source.provider_home,
-                _claude_workspace(source),
-                session_id,
-                keys,
-                now=now,
-                writer_alive=writer_alive,
-            )
-        case "codex":
-            return scan_codex_record(
-                source.provider_home,
-                session_id,
-                keys,
-                now=now,
-                writer_alive=writer_alive,
-            )
-        case "antigravity":
-            return scan_agy_record(
-                source.provider_home,
-                session_id,
-                keys,
-                now=now,
-                writer_alive=writer_alive,
-                live_stop_reasons=live_stop_reasons,
-            )
-
-
 def scan_external_record(
     source: ExternalRecordSource,
     session_id: str,
@@ -197,14 +155,34 @@ def scan_external_record(
     """Read one session's record into closed input-bearing turns and record gaps."""
     if analyses is not None and live_stop_reasons is None:
         return _scan_batch(source, session_id, input_keys, now, analyses, writer_alive=writer_alive)
-    return _scan_source(
-        source,
-        session_id,
-        input_keys,
-        now=now,
-        writer_alive=writer_alive,
-        live_stop_reasons=live_stop_reasons,
-    )[1]
+    match source.harness:
+        case "claude_code":
+            _, scan = scan_claude_record(
+                source.provider_home,
+                _claude_workspace(source),
+                session_id,
+                tuple(dict.fromkeys(input_keys)),
+                now=now,
+                writer_alive=writer_alive,
+            )
+        case "codex":
+            _, scan = scan_codex_record(
+                source.provider_home,
+                session_id,
+                tuple(dict.fromkeys(input_keys)),
+                now=now,
+                writer_alive=writer_alive,
+            )
+        case "antigravity":
+            _, scan = scan_agy_record(
+                source.provider_home,
+                session_id,
+                tuple(dict.fromkeys(input_keys)),
+                now=now,
+                writer_alive=writer_alive,
+                live_stop_reasons=live_stop_reasons,
+            )
+    return scan
 
 
 def _scan_batch(
@@ -270,87 +248,6 @@ def _read_work(
             )
         case _:
             raise ValueError("Unsupported projected record context")
-
-
-def collect_external_work(
-    source: ExternalRecordSource,
-    context: object | None,
-    turns: Sequence[TurnObservation],
-    operations: Mapping[str, int],
-    now: datetime,
-    *,
-    read_work: Callable[..., tuple[str | None, tuple[TimelineItem, ...]] | None] = _read_work,
-    batches: Mapping[str, tuple[int, ...]] | None = None,
-) -> tuple[dict[str, tuple[TimelineItem, ...]], list[ProjectionGap]]:
-    work_steps: dict[str, tuple[TimelineItem, ...]] = {}
-    gaps: list[ProjectionGap] = []
-    for observed in turns:
-        if (
-            context is None
-            or observed.status is not ProjectedTurnStatus.COMPLETED
-            or any(
-                key not in operations and (batches is None or key not in batches)
-                for key in observed.input_keys
-            )
-        ):
-            continue
-        try:
-            replay = read_work(
-                context,
-                observed.result.provider_turn_id,
-                next(iter(observed.input_keys), None),
-                None,
-            )
-        except (OSError, RuntimeError, TypeError, ValueError) as error:
-            gaps.append(
-                projection_gap(
-                    source.harness,
-                    observed.result.session_id,
-                    f"work:{observed.turn_key}",
-                    f"{type(error).__name__}: {error}",
-                    now,
-                )
-            )
-            continue
-        if replay is not None:
-            work_steps[observed.turn_key] = replay[1]
-    return work_steps, gaps
-
-
-def follow_external_record(
-    conn: Connection,
-    source: ExternalRecordSource,
-    session_id: str,
-    *,
-    now: datetime,
-    writer_alive: bool = False,
-    rebuild: bool = False,
-    live_stop_reasons: Mapping[str, AgyTerminalReason] | None = None,
-) -> ProjectionFollow:
-    """Project the closed turns of one external session into the projected-turn store."""
-    operations = read_inbox_operation_ids(conn)
-    batches = read_delivery_batches(conn)
-    keys = tuple(dict.fromkeys((*batches, *operations)))
-    context, scan = _scan_source(
-        source,
-        session_id,
-        keys,
-        now=now,
-        writer_alive=writer_alive,
-        live_stop_reasons=live_stop_reasons,
-    )
-    work_steps, work_gaps = collect_external_work(
-        source, context, scan.turns, operations, now, read_work=_read_work, batches=batches
-    )
-    return persist_record_scan(
-        conn,
-        RecordScan(scan.turns, (*scan.gaps, *work_gaps)),
-        work_steps=work_steps,
-        inbox_ids=operations,
-        rebuild=rebuild,
-        session=(source.harness, session_id),
-        now=now,
-    )
 
 
 def _is_uuid(value: str) -> bool:

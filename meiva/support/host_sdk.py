@@ -72,7 +72,7 @@ from base.api_contracts.host.peer_capability import (
     SpawnPrompt,
 )
 from base.api_contracts.host.schedule_capability import Schedule, ScheduleOperation
-from base.api_contracts.runtime_event import AgentAlias, ConfirmedSeq, Seq
+from base.api_contracts.runtime_event import AgentAlias, ConfirmedSeq, Seq, UnavailableHosts
 from base.host.env.agent_env import host_sdk_socket_from
 
 
@@ -316,6 +316,10 @@ def _missing(value: object) -> bool:
     return value is None
 
 
+def _complete(hosts: tuple[str, ...]) -> bool:
+    return not hosts
+
+
 class AgentStatusRead(_Wire):
     result: Literal["agent_status"] = "agent_status"
     status: AgentRunStatus
@@ -324,6 +328,7 @@ class AgentStatusRead(_Wire):
     active: bool | None = Field(default=None, exclude_if=_missing)
     liveness: AgentLivenessState | None = Field(default=None, exclude_if=_missing)
     last_seen_at: AwareDatetime | None = Field(default=None, exclude_if=_missing)
+    unavailable_hosts: UnavailableHosts = Field(default=(), exclude_if=_complete)
 
 
 class AgentLastMessageRead(_Wire):
@@ -550,6 +555,7 @@ class HostSDKClient:
             active=response.active,
             liveness=response.liveness,
             last_seen_at=response.last_seen_at,
+            unavailable_hosts=response.unavailable_hosts,
         )
 
     def agent_last_message(self, target: UUID | int) -> AgentMessageRow:

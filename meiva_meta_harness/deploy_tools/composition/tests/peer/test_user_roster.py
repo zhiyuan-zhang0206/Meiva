@@ -180,7 +180,10 @@ async def test_live_roster_isolates_an_unavailable_host(
     async def transport(request: httpx.Request) -> httpx.Response:
         return await _peer_response_for_failure(request, fleet, failure, blocked, mark_cancelled)
 
-    async def children(*roots: UUID) -> tuple[WorkerObservation, ...]:
+    async def children(
+        *roots: UUID, include_visible: bool = False
+    ) -> tuple[WorkerObservation, ...]:
+        del include_visible
         children_calls.append(roots)
         return _worker_observations(healthy[0])
 
@@ -432,7 +435,8 @@ def _hidden_worker_relay(
             parent=LiveAgentParent(agent=parent) if agent == hidden else None,
         )
 
-    async def children(*_roots: UUID):
+    async def children(*_roots: UUID, include_visible: bool = False) -> tuple[()]:
+        del include_visible
         return ()
 
     return UserRelay(

@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -24,6 +24,9 @@ from base.lm.pricing import PriceBook
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer import PeerDelivery
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_calls import (
+    ReadLiveness,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
     ReadPeerDirectory,
 )
@@ -107,7 +110,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     steps_notify: Callable[[UUID], None] | None = None
     lifecycle: LifecycleAccess = field(default_factory=LifecycleAccess)
     user: UserAccess = field(default_factory=UserAccess)
-    read_active: Callable[[UUID], Awaitable[bool]] | None = None
+    read_liveness: ReadLiveness | None = None
     capabilities: HostCapabilityService = field(init=False)
     labels: ShownLabels = field(init=False)
 
@@ -124,7 +127,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             calls=self.agent_calls,
             read_running=self._read_cluster_turn_id,
             read_attached=self.attached_run_status.read_if_attached,
-            read_active=self.read_active,
+            read_liveness=self.read_liveness,
             last_contact=partial(read_last_contact, self.host_db_path),
             peer_status=self.peer_status,
             directory=self.peer_directory,
@@ -285,7 +288,7 @@ def build_external_mcp_router(
     bridge_prices: PriceBook | None = None,
     on_bridge_model: Callable[[UUID, str | None, str | None], bool] | None = None,
     attached_status: AttachedRunStatusReader,
-    read_active: Callable[[UUID], Awaitable[bool]] | None = None,
+    read_liveness: ReadLiveness | None = None,
     lifecycle: LifecycleAccess | None = None,
     user: UserAccess | None = None,
     workspaces: Mapping[UUID, Path] | None = None,
@@ -321,7 +324,7 @@ def build_external_mcp_router(
         memory_semantic=memory_semantic,
         memory_cluster_token=memory_cluster_token,
         attached_run_status=attached_status,
-        read_active=read_active,
+        read_liveness=read_liveness,
         bridge_identity=bridge_identity,
         send_schedule_message=send_schedule_message,
         steps_notify=steps_notify,
