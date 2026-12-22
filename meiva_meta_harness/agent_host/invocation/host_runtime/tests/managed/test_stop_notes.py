@@ -1,0 +1,395 @@
+"""What each Host stop leaves for the Agent whose turn it cut short."""
+
+import asyncio
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from sqlite3 import Connection
+from typing import Literal, override
+from uuid import UUID
+
+import pytest
+
+from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
+from base.api_contracts.harness.arp.events import TurnFaulted
+from base.clock.tests.fakes import system_clock
+from base.lm.harness.cancel import CancelReport, unobserved_cancel
+from base.lm.harness.protocol import HarnessSession
+from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn, HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_session import (
+    RecordDrain,
+    Terminal,
+)
+from meiva_meta_harness.agent_host.invocation.projected_turn import (
+    ProjectedHarness,
+    ProjectedTurn,
+    ProjectedTurnFailure,
+    ProjectedTurnResult,
+    ProjectedTurnStatus,
+    RecordScan,
+    TurnObservation,
+    projection_gap,
+    result_turn_key,
+)
+from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
+from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
+    combined_input_key,
+    record_delivery_batch,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
+    OpenTurn,
+    StopCause,
+    TurnStop,
+    read_open_turn,
+    record_open_turn,
+    stop_open_turn,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    write_projected_turn,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.stop_note import (
+    MAX_STOP_NOTES_IN_A_ROW,
+    settle_stop,
+)
+from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
+from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
+
+from ..host_fixture import external_driver, fixture_host, submit_chat
+from .session_fixture import ScriptedDriver, ScriptedSession, inbound_request
+
+_AT = datetime(2026, 12, 20, 8, 30, tzinfo=UTC).isoformat()
+_HARNESSES: tuple[ProjectedHarness, ...] = ("meiva", "claude_code", "codex", "antigravity")
+
+type _End = Literal["on interrupt", "on close", "never"]
+
+
+def _close_turn(
+    conn: Connection, harness: ProjectedHarness, inbox_ids: tuple[int, ...], *, completed: bool
+) -> None:
+    result = ProjectedTurnResult(
+        harness=harness,
+        session_id="session",
+        provider_turn_id=f"record-{inbox_ids[0]}",
+        checkpoint_id="1" if harness == "meiva" else None,
+    )
+    _ = write_projected_turn(
+        conn,
+        ProjectedTurn(
+            result_turn_key(result),
+            ProjectedTurnStatus.COMPLETED if completed else ProjectedTurnStatus.INTERRUPTED,
+            result,
+            failure_reason=None if completed else ProjectedTurnFailure.INTERRUPTED,
+        ),
+        inbox_ids=inbox_ids,
+    )
+
+
+class _Session(ScriptedSession):
+    def __init__(self, harness: ProjectedHarness, end: _End) -> None:
+        super().__init__()
+        self.harness = harness
+        self.recorded_by: ProjectedHarness = harness
+        self.end, self.over = end, False
+
+    def _finish(self) -> None:
+        self.over = True
+        self.stream.put_nowait(TurnFaulted("input", "Interrupted"))
+
+    @override
+    async def interrupt(self, *, turn_id: str | None = None) -> CancelReport:
+        self.interrupted.put_nowait(turn_id)
+        assert turn_id is not None
+        if self.end == "on interrupt":
+            self._finish()
+        elif self.end == "never":
+            raise OSError("the interrupt did not reach the harness")
+        return unobserved_cancel(turn_id=turn_id)
+
+    @override
+    async def close(self, *, reason: str = "closed") -> None:
+        if self.end == "on close":
+            self._finish()
+        self.over = True
+        await super().close(reason=reason)
+
+
+class _Driver(ScriptedDriver):
+    """Projects the record of a finished turn, as the real driver does."""
+
+    def __init__(
+        self, writes: HostLocalWrites, session: _Session, *, completed: bool = False
+    ) -> None:
+        super().__init__(session)
+        self._writes, self._ended, self._completed = writes, session, completed
+        self.batches: list[tuple[int, ...]] = []
+
+    @override
+    async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
+        assert first is not None
+        self.batches.append(tuple(fact.receipt.inbox_id for fact in first.members))
+        return await super().open_session(agent, first)
+
+    @override
+    async def project(
+        self,
+        agent: UUID,
+        session: HarnessSession,
+        *,
+        writer_alive: bool,
+        terminal: Terminal | None,
+        submitted: tuple[HarnessTurn, ...],
+    ) -> RecordDrain:
+        ids = tuple(fact.receipt.inbox_id for batch in submitted for fact in batch.members)
+        if not self._ended.over or not ids:
+            return RecordDrain(frozenset())
+        with self._writes.local_turn_transaction(agent, write=True) as (conn, _):
+            _close_turn(conn, self._ended.recorded_by, ids, completed=self._completed)
+        return RecordDrain(frozenset(ids))
+
+
+async def _stop_during_a_turn(
+    writes: HostLocalWrites,
+    driver: _Driver,
+    *,
+    deploying: bool = False,
+    before_stop: Callable[[DeliveryService], None] = lambda _: None,
+) -> None:
+    turns = iter(range(1000))
+    service = DeliveryService(
+        writes,
+        system_clock(),
+        driver,
+        mint_selection=lambda: f"selection-{next(turns)}",
+        deploying=lambda: deploying,
+    )
+    wake, stop = asyncio.Event(), asyncio.Event()
+    worker = asyncio.create_task(service.run_inbox(AGENT, wake, stop))
+    async with asyncio.timeout(5):
+        while not service.running_inputs(AGENT):
+            await asyncio.sleep(0.01)
+        before_stop(service)
+        stop.set()
+        service.cancel_for_shutdown()
+        await worker
+
+
+def _notes(writes: HostLocalWrites) -> list[str]:
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        facts = read_inbound_facts(conn, AGENT, after_id=0, limit=64)
+    return [fact.content for fact in facts if fact.receipt.principal.value == "system"]
+
+
+def _open_turn(writes: HostLocalWrites) -> OpenTurn | None:
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        return read_open_turn(conn)
+
+
+@pytest.mark.parametrize(
+    ("harness", "end"),
+    [
+        ("meiva", "on close"),
+        ("claude_code", "on interrupt"),
+        ("codex", "on interrupt"),
+        ("antigravity", "on interrupt"),
+        ("codex", "never"),
+    ],
+)
+@pytest.mark.parametrize("deploying", [False, True])
+async def test_a_restart_during_a_turn_leaves_one_note(
+    tmp_path: Path, harness: ProjectedHarness, end: _End, deploying: bool
+) -> None:
+    writes = fixture_host(tmp_path)
+    inbox_id = submit_chat(writes, "long work")
+    driver = _Driver(writes, _Session(harness, end))
+    await _stop_during_a_turn(writes, driver, deploying=deploying)
+    [note] = _notes(writes)
+    assert f"inbox #{inbox_id}" in note
+    assert ("for a deploy" in note) is deploying
+    assert _open_turn(writes) is None
+
+
+async def test_a_turn_that_completes_while_the_host_stops_leaves_no_note(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    _ = submit_chat(writes, "short work")
+    driver = _Driver(writes, _Session("codex", "on interrupt"), completed=True)
+    await _stop_during_a_turn(writes, driver)
+    assert _notes(writes) == []
+    assert _open_turn(writes) is None
+
+
+async def test_a_turn_the_user_stopped_is_not_resumed(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    _ = submit_chat(writes, "unwanted work")
+    recorded: list[OpenTurn | None] = []
+
+    def user_stops(service: DeliveryService) -> None:
+        selected = service.running_turn_id(AGENT)
+        assert selected is not None
+        assert service.request_cancel(AGENT, turn_id=selected)
+        recorded.append(_open_turn(writes))
+
+    await _stop_during_a_turn(
+        writes, _Driver(writes, _Session("codex", "on interrupt")), before_stop=user_stops
+    )
+    assert _notes(writes) == []
+    # A Host killed right after the user's stop finds no input to resume either.
+    [kept] = recorded
+    assert kept is not None and kept.inbox_ids == ()
+
+
+async def test_the_note_comes_first_in_one_batch_with_waiting_messages(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    first = submit_chat(writes, "long work")
+    waiting: list[int] = []
+    await _stop_during_a_turn(
+        writes,
+        _Driver(writes, _Session("codex", "on interrupt")),
+        before_stop=lambda _: waiting.append(
+            writes.accept(inbound_request("news", InboxDelivery.QUEUE)).receipt.inbox_id
+        ),
+    )
+    successor = _Driver(writes, _Session("codex", "on interrupt"))
+    await _stop_during_a_turn(writes, successor)
+    [queued] = waiting
+    assert first < queued
+    assert successor.batches == [(queued + 1, queued)]
+
+
+def _killed_during_a_turn(
+    writes: HostLocalWrites, harness: ProjectedHarness, *, stop: TurnStop | None = None
+) -> int:
+    """The agent.db a Host leaves when it is killed while a turn runs."""
+    inbox_id = submit_chat(writes, "long work")
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        record_delivery_batch(
+            conn,
+            combined_input_key(AGENT, [inbox_id]),
+            [inbox_id],
+            agent=AGENT,
+            created_at=_AT,
+        )
+        record_open_turn(conn, OpenTurn(harness, None, "live", _AT, _AT, (inbox_id,)))
+        if stop is not None:
+            stop_open_turn(conn, stop)
+        _ = TimelineStoreV4().upsert_item(
+            conn,
+            TimelineItemWrite(
+                item_id="tool",
+                kind=TimelineItemKind.TOOL_CALL,
+                status=TimelineItemStatus.STREAMING,
+                source="Bash",
+                show_timestamp=True,
+                payload="git push origin main",
+                created_at=_AT,
+                started_at=_AT,
+            ),
+        )
+    return inbox_id
+
+
+def _record(harness: ProjectedHarness, inbox_id: int) -> RecordScan:
+    """What the record of a killed turn says. A Meiva Harness turn has no final checkpoint."""
+    key = combined_input_key(AGENT, [inbox_id])
+    if harness == "meiva":
+        now = datetime.now(UTC)
+        gap = projection_gap("meiva", "session", f"input:{key}", "no final seal", now)
+        return RecordScan(gaps=(gap,))
+    turn = TurnObservation(
+        ProjectedTurnResult(harness=harness, session_id="session", provider_turn_id="record"),
+        ProjectedTurnStatus.INTERRUPTED,
+        (key,),
+        started_at=_AT,
+        ended_at=_AT,
+        failure_reason=ProjectedTurnFailure.INTERRUPTED,
+    )
+    return RecordScan((turn,))
+
+
+async def _start(
+    writes: HostLocalWrites, tmp_path: Path, harness: ProjectedHarness, scan: RecordScan
+) -> tuple[int, ...]:
+    external = Harness.CODEX if harness == "meiva" else Harness(harness)
+    config = HostHarnessConfig(
+        external, tmp_path, {"HOME": str(tmp_path)}, tmp_path / "never-launched", tmp_path
+    )
+    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=system_clock())
+    return await external_driver(writes, system_clock(), adapter, config).recover(AGENT, scan)
+
+
+@pytest.mark.parametrize("harness", _HARNESSES)
+async def test_the_next_host_tells_an_agent_its_turn_was_killed(
+    tmp_path: Path, harness: ProjectedHarness
+) -> None:
+    writes = fixture_host(tmp_path)
+    inbox_id = _killed_during_a_turn(writes, harness)
+    _ = await _start(writes, tmp_path, harness, _record(harness, inbox_id))
+    [note] = _notes(writes)
+    assert f"inbox #{inbox_id}" in note
+    assert "without a clean stop" in note and "2026-12-20 08:30:00 UTC" in note
+    assert "Bash" in note and "git push origin main" in note
+    assert _open_turn(writes) is None
+
+    _ = await _start(writes, tmp_path, harness, _record(harness, inbox_id))
+    assert len(_notes(writes)) == 1, "another start owes nothing more"
+
+
+async def test_a_host_killed_while_it_stops_keeps_the_first_cause(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    inbox_id = _killed_during_a_turn(writes, "codex", stop=TurnStop(StopCause.DEPLOY, _AT))
+    _ = await _start(writes, tmp_path, "codex", _record("codex", inbox_id))
+    [note] = _notes(writes)
+    assert "for a deploy" in note
+
+
+async def test_an_input_the_harness_never_read_is_offered_again_without_a_note(
+    tmp_path: Path,
+) -> None:
+    writes = fixture_host(tmp_path)
+    _ = _killed_during_a_turn(writes, "codex")
+    assert await _start(writes, tmp_path, "codex", RecordScan()) == ()
+    assert _notes(writes) == []
+    assert _open_turn(writes) is None
+
+
+def test_notes_stop_after_three_in_a_row_and_the_timeline_says_so(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    inbox_id = submit_chat(writes, "crashes the host")
+
+    def stopped(latest: int, *, others: tuple[int, ...] = ()) -> int:
+        with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+            ids = (latest, *others)
+            record_open_turn(conn, OpenTurn("codex", None, f"live-{latest}", _AT, _AT, ids))
+            stop_open_turn(conn, TurnStop(StopCause.CRASH, _AT))
+            _close_turn(conn, "codex", ids, completed=False)
+            settle_stop(conn, AGENT, TurnStop(StopCause.CRASH, _AT), parked=())
+            return read_inbound_facts(conn, AGENT, after_id=0, limit=64)[-1].receipt.inbox_id
+
+    def idle_items() -> list[tuple[str, str]]:
+        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            return conn.execute(
+                "SELECT status, payload FROM timeline_items WHERE item_id LIKE 'stop-notes-ended:%'"
+            ).fetchall()
+
+    latest = stopped(inbox_id)
+    # A new message in the same turn does not start the count again.
+    message = submit_chat(writes, "are you there?")
+    latest = stopped(latest, others=(message,))
+    latest = stopped(latest)
+    assert len(_notes(writes)) == MAX_STOP_NOTES_IN_A_ROW and idle_items() == []
+    assert "note 3 of at most 3" in _notes(writes)[-1]
+
+    assert stopped(latest) == latest
+    assert len(_notes(writes)) == MAX_STOP_NOTES_IN_A_ROW
+    [(status, payload)] = idle_items()
+    assert status == "failed" and "Send a message to continue" in payload
+
+    done = submit_chat(writes, "simple question")
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _close_turn(conn, "codex", (done,), completed=True)
+    _ = stopped(submit_chat(writes, "more work"))
+    assert len(_notes(writes)) == MAX_STOP_NOTES_IN_A_ROW + 1

@@ -43,7 +43,6 @@ class InboundKind(StrEnum):
     SYSTEM_NOTE = "system_note"
     COMPACT_REQUEST = "compact_request"
     INTERRUPT = "interrupt"
-    RESTART = "restart"
     HEARTBEAT = "heartbeat"
 
 
@@ -75,8 +74,5 @@ class ClaimedInbound(NamedTuple):
     payload: dict[str, object] | None = None
     created_at: datetime | None = None
     claimed_at: datetime | None = None
-    # meiva:note
-    # Internal dispatch fact: the claimed restart command.
-    durable_lifecycle: bool = False
     peer: InboundPeer | None = None
     attachment_notice: str | None = None

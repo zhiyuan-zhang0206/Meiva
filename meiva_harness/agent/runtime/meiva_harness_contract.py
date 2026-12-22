@@ -33,7 +33,6 @@ class MeivaHarnessObservation:
 @dataclass(frozen=True, slots=True)
 class MeivaHarnessCompletion:
     lifecycle_requested: bool = False
-    restart_resumes: bool = False
     idle: bool = False
     aborted: bool = False
     crashed: bool = False

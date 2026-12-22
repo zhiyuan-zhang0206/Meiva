@@ -6,7 +6,6 @@ from base.agents.messages.inbound import InterruptReason
 from meiva_harness.agent.graph.interrupt import (
     InterruptEvent,
     ModelInterruptedError,
-    interrupt_halt,
     interruptible_model,
 )
 
@@ -90,27 +89,13 @@ async def test_model_completion_and_cancel_same_tick_discards_result() -> None:
         await interruptible_model(completed(), interrupted)
 
 
-@pytest.mark.parametrize(
-    ("reason", "update"),
-    [
-        (InterruptReason.USER, {"halted": True}),
-        (InterruptReason.SYSTEM, {"halted": True}),
-        (InterruptReason.RESTART, {"halted": True, "interrupted_by_restart": True}),
-    ],
-)
-def test_an_interrupted_node_halts_and_only_a_restart_marks_the_turn_unfinished(
-    reason: InterruptReason, update: dict[str, bool]
-) -> None:
-    assert interrupt_halt(reason) == update
-
-
 async def test_the_interrupt_error_carries_the_reason_of_the_event_that_ended_the_call() -> None:
     event = InterruptEvent()
-    event.set(InterruptReason.RESTART)
+    event.set(InterruptReason.SYSTEM)
 
     async def never() -> None:
         await asyncio.Event().wait()
 
     with pytest.raises(ModelInterruptedError) as raised:
         await interruptible_model(never(), event)
-    assert raised.value.reason is InterruptReason.RESTART
+    assert raised.value.reason is InterruptReason.SYSTEM

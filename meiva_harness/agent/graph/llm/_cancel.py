@@ -22,7 +22,6 @@ from meiva.support.context import MeivaContext
 from meiva_harness.agent.graph._callbacks import StreamObserver
 from meiva_harness.agent.graph.interrupt import (
     ModelInterruptedError,
-    interrupt_halt,
     interruptible_model,
     subscribe_interrupt,
 )
@@ -86,14 +85,14 @@ async def race_stream_vs_cancel(
     ) as cancel_event:
         try:
             await interruptible_model(stream_coro, cancel_event)
-        except ModelInterruptedError as interrupted:
+        except ModelInterruptedError:
             logger.info(
                 "[{label}] {body}",
                 label="llm-cancelled",
                 body="discarded partial generation",
                 event="llm_cancelled",
             )
-            return Command[LlmGoto](update=interrupt_halt(interrupted.reason), goto=CLAIM)
+            return Command[LlmGoto](update={"halted": True}, goto=CLAIM)
 
         except LLMStreamError:
             raise

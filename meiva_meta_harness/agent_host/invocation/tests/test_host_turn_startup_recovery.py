@@ -10,12 +10,15 @@ from pathlib import Path
 from threading import Lock
 from uuid import UUID, uuid5
 
+import pytest
+
 from base.agents.messages.reply_intent import DISPLAY_TO_USER
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.clock.tests.fakes import system_clock
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
+from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
     read_discovery_key_scope,
@@ -26,6 +29,7 @@ from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixtu
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.startup import recover_startup
+from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import external_driver
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurn,
     ProjectedTurnStatus,
@@ -42,6 +46,11 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
     record_delivery_batch,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
+    OpenTurn,
+    read_open_turn,
+    record_open_turn,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_sessions,
     read_projected_turn,
@@ -54,6 +63,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OperationKey,
     OriginPrincipal,
 )
+from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
 from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
     CLUSTER,
@@ -279,6 +289,31 @@ async def test_startup_projects_consumed_open_input_as_interrupted(
     assert turn is not None
     assert turn.status is ProjectedTurnStatus.INTERRUPTED
     assert turn.reply_item_id is None
+
+
+@pytest.mark.parametrize("completed", [False, True])
+async def test_the_next_host_reads_the_real_record_of_a_killed_turn(
+    tmp_path: Path, completed: bool
+) -> None:
+    home = tmp_path.resolve()
+    writes = _host(home, _Wake())
+    config = _config(home)
+    inbox_id = writes.accept(_inbound("Killed mid-turn")).receipt.inbox_id
+    at = _now().isoformat()
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        key = combined_input_key(AGENT, [inbox_id])
+        record_delivery_batch(conn, key, [inbox_id], agent=AGENT, created_at=at)
+        record_open_turn(conn, OpenTurn("claude_code", None, "live", at, at, (inbox_id,)))
+    _write_turn(_record_path(config), key, "Killed mid-turn", closed=completed)
+
+    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=system_clock())
+    assert await external_driver(writes, system_clock(), adapter, config).startup(AGENT) == ()
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert read_open_turn(conn) is None
+        later = read_inbound_facts(conn, AGENT, after_id=inbox_id, limit=8)
+    notes = [fact.content for fact in later]
+    assert len(notes) == (0 if completed else 1)
+    assert all(f"inbox #{inbox_id}" in note for note in notes)
 
 
 def _deliver(

@@ -33,7 +33,6 @@ from meiva_meta_harness.agent_host.invocation.external.meiva_harness_config impo
 from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedHarness,
-    ProjectedTurnStatus,
     ProjectionGap,
     RecordScan,
     TurnObservation,
@@ -46,10 +45,17 @@ from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import read_delivery_batches
+from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
+    StopCause,
+    TurnStop,
+    read_open_turn,
+    stop_open_turn,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_sessions,
     read_projected_turn_for_inbox,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.stop_note import settle_stop
 from meiva_meta_harness.domain.birth.harness_cli_login import cli_login
 
 from ..interactions.runtime_overrides import RuntimeHarnesses
@@ -163,20 +169,15 @@ class HostDrivers:
         scan = await adapter.scan(agent, identity, writer_alive=writer_alive, analyses=analyses)
         return identity, scan
 
-    def _consumed(self, agent: UUID, members: set[int]) -> tuple[frozenset[int], frozenset[int]]:
+    def _consumed(self, agent: UUID, members: set[int]) -> frozenset[int]:
         if not members:
-            return frozenset(), frozenset()
+            return frozenset()
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
-            found = {
-                inbox_id: turn.status
+            return frozenset(
+                inbox_id
                 for inbox_id in members
-                if (turn := read_projected_turn_for_inbox(conn, inbox_id)) is not None
-            }
-        return frozenset(found), frozenset(
-            inbox_id
-            for inbox_id, status in found.items()
-            if status is ProjectedTurnStatus.INTERRUPTED
-        )
+                if read_projected_turn_for_inbox(conn, inbox_id) is not None
+            )
 
     async def _commit(
         self, agent: UUID, scan: RecordScan, analyses: RecordAnalysisBatch | None = None
@@ -205,10 +206,10 @@ class HostDrivers:
             agent, session, writer_alive=writer_alive, terminal=terminal
         )
         members = {fact.receipt.inbox_id for batch in submitted for fact in batch.members}
-        consumed, interrupted = await asyncio.to_thread(self._consumed, agent, members)
+        consumed = await asyncio.to_thread(self._consumed, agent, members)
         if not writer_alive and session.harness != "meiva":
             self.harness.sessions.pop(session).forget_session(session)
-        return RecordDrain(consumed, ambiguous, interrupted)
+        return RecordDrain(consumed, ambiguous)
 
     async def _project_record(
         self, agent: UUID, session: HarnessSession, *, writer_alive: bool, terminal: Terminal | None
@@ -293,11 +294,36 @@ class HostDrivers:
             return ()
         analyses = RecordAnalysisBatch(load_record_analysis)
         scan = await asyncio.to_thread(self._startup_scan, agent, keys, analyses)
+        return await self.recover(agent, scan, analyses)
+
+    async def recover(
+        self, agent: UUID, scan: RecordScan, analyses: RecordAnalysisBatch | None = None
+    ) -> tuple[int, ...]:
+        """Settle what the previous Host left, from the record it left, and return the read inputs
+        whose turn has no readable record."""
+        # Before the commit: projecting the record closes the turn an unclean stop left open.
+        stop = await asyncio.to_thread(self._mark_crashed, agent)
         committed = await self._commit(agent, scan, analyses)
+        parked = await asyncio.to_thread(self._unprojected_batches, agent) if committed.gaps else ()
+        if stop is not None:
+            await asyncio.to_thread(self._settle_stop, agent, stop, parked)
         self.writes.waker.wake(agent)
-        if not committed.gaps:
-            return ()
-        return await asyncio.to_thread(self._unprojected_batches, agent)
+        return parked
+
+    def _mark_crashed(self, agent: UUID) -> TurnStop | None:
+        """The stop of the turn the previous Host left open, when it did not settle it."""
+        with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
+            turn = read_open_turn(conn)
+            if turn is None:
+                return None
+            at = turn.active_at or turn.started_at or self.harness.clock.now().isoformat()
+            stop = turn.stop or TurnStop(StopCause.CRASH, at)
+            stop_open_turn(conn, stop)
+            return stop
+
+    def _settle_stop(self, agent: UUID, stop: TurnStop, parked: tuple[int, ...]) -> None:
+        with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
+            settle_stop(conn, agent, stop, parked=parked)
 
     def _unprojected_batches(self, agent: UUID) -> tuple[int, ...]:
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):

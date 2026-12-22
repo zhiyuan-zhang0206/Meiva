@@ -30,7 +30,7 @@ async def test_a_poll_that_fails_in_flight_reaches_the_caller_unwrapped() -> Non
     service = HostedServiceResources()
     stops = ScriptedStops(1)
 
-    async def gone(restart: object) -> None:
+    async def gone() -> None:
         raise _StopStoreGoneError
 
     stops.meiva_harness_turn.poll_stop = gone

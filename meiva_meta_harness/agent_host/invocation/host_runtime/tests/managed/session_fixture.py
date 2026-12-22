@@ -4,6 +4,8 @@ import asyncio
 from collections.abc import AsyncGenerator, Sequence
 from uuid import UUID
 
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.harness.arp.commands import SteerCommand
 from base.api_contracts.harness.arp.events import (
     ArpEvent,
@@ -21,6 +23,12 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_sessio
     RecordDrain,
     Terminal,
 )
+from meiva_meta_harness.domain.inbox.host_write import (
+    InboundRequest,
+    OperationKey,
+    OriginPrincipal,
+)
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 
 
 class FixtureSession:
@@ -107,3 +115,92 @@ class FixtureSessionDriver:
     async def close_session(self, agent: UUID, session: HarnessSession, *, reason: str) -> None:
         del agent
         await session.close(reason=reason)
+
+
+class ScriptedSession:
+    harness = "codex"
+    generation = 1
+
+    def __init__(self) -> None:
+        self.stream: asyncio.Queue[ArpEvent | None] = asyncio.Queue()
+        self.writing = asyncio.Event()
+        self.release_write = asyncio.Event()
+        self.interrupted: asyncio.Queue[str | None] = asyncio.Queue()
+        self.inputs: list[str] = []
+
+    async def start(self, *, resume: str | None = None) -> None:
+        pass
+
+    async def close(self, *, reason: str = "closed") -> None:
+        self.stream.put_nowait(None)
+
+    async def events(self) -> AsyncGenerator[ArpEvent, None]:
+        while (event := await self.stream.get()) is not None:
+            yield event
+
+    async def deliver(self, inputs: Sequence[HarnessInput]) -> None:
+        self.inputs.extend(entry.key for entry in inputs)
+        await self.stream.put(TurnStarted("input", TurnOrigin.INPUT, tuple(self.inputs), 1))
+
+    async def steer(self, command: SteerCommand) -> bool:
+        self.writing.set()
+        await self.release_write.wait()
+        return False
+
+    async def interrupt(self, *, turn_id: str | None = None) -> CancelReport:
+        self.interrupted.put_nowait(turn_id)
+        assert turn_id is not None
+        self.stream.put_nowait(TurnFaulted(turn_id, "Interrupted"))
+        self.stream.put_nowait(TurnStarted("autonomous", TurnOrigin.HARNESS, (), 1))
+        return unobserved_cancel(turn_id=turn_id)
+
+    async def compact(self) -> None:
+        raise AssertionError("This fixture does not compact")
+
+    def context_usage(self) -> ContextUsage | None:
+        return None
+
+    def background_work(self) -> BackgroundWork:
+        return BackgroundWork()
+
+
+class ScriptedDriver:
+    def __init__(self, session: ScriptedSession) -> None:
+        self.session = session
+
+    async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
+        await self.session.start()
+        return self.session
+
+    async def prepare_input(
+        self, agent: UUID, session: HarnessSession, batch: HarnessTurn
+    ) -> HarnessInput:
+        return HarnessInput.of(batch.key, batch.inbound.content)
+
+    async def observe_event(self, agent: UUID, session: HarnessSession, event: ArpEvent) -> bool:
+        return False
+
+    async def close_session(self, agent: UUID, session: HarnessSession, *, reason: str) -> None:
+        await session.close(reason=reason)
+
+    async def project(
+        self,
+        agent: UUID,
+        session: HarnessSession,
+        *,
+        writer_alive: bool,
+        terminal: Terminal | None,
+        submitted: tuple[HarnessTurn, ...],
+    ) -> RecordDrain:
+        return RecordDrain(frozenset())
+
+
+def inbound_request(text: str, delivery: InboxDelivery) -> InboundRequest:
+    return InboundRequest(
+        AGENT,
+        OriginPrincipal("user:fixture"),
+        OperationKey(text),
+        InboxKind.USER,
+        text,
+        delivery=delivery,
+    )

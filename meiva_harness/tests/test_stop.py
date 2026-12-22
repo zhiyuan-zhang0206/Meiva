@@ -22,7 +22,7 @@ async def test_interrupt_is_delivered_once_to_the_open_turn() -> None:
     authority = _authority()
     turn = await authority.authority.open_turn(1)
     authority.request_interrupt()
-    request = await turn.poll_stop(None)
+    request = await turn.poll_stop()
     assert request is not None
     assert (request.kind, request.reason, request.source) == (
         "interrupt",
@@ -31,7 +31,7 @@ async def test_interrupt_is_delivered_once_to_the_open_turn() -> None:
     )
     assert turn.accept_stop(request)
     assert not turn.accept_stop(request)
-    assert await turn.poll_stop(None) is None
+    assert await turn.poll_stop() is None
 
 
 async def test_stall_claim_targets_only_the_active_turn() -> None:

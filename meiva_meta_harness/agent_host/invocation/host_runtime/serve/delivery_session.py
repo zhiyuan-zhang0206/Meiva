@@ -21,7 +21,6 @@ from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact
 class RecordDrain:
     consumed: frozenset[int]
     ambiguous: bool = False
-    interrupted: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +63,7 @@ class LiveTurn:
     members: dict[int, HostInboundFact] = field(default_factory=dict)
     work: dict[str, TimelineItem] = field(default_factory=dict)
     finished: asyncio.Event = field(default_factory=asyncio.Event)
+    cancelled: bool = False
     steps: ProviderWorkSteps | None = None
     drafts: ProviderReplyDrafts | None = None
     stream_revs: dict[str, str] = field(default_factory=dict)

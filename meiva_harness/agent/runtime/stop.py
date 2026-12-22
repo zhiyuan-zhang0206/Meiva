@@ -80,9 +80,7 @@ class LocalStopAuthority:
             self._pending = None
         return current
 
-    async def _poll_stop(self, kind: Literal["restart"] | None) -> StopRequest | None:
-        if kind is not None:
-            return None
+    async def _poll_stop(self) -> StopRequest | None:
         request, self._pending = self._pending, None
         return request
 

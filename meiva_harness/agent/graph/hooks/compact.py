@@ -25,7 +25,6 @@ from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import ExtensionRegistry, activation
 from meiva_harness.agent.graph.interrupt import (
     ModelInterruptedError,
-    interrupt_halt,
     interruptible_model,
     subscribe_interrupt,
 )
@@ -357,8 +356,8 @@ async def auto_compact_for_llm(
                 ),
                 interrupted,
             )
-    except ModelInterruptedError as interrupt:
-        return {**interrupt_halt(interrupt.reason), "goto": CLAIM}
+    except ModelInterruptedError:
+        return {"halted": True, "goto": CLAIM}
 
     logger.info(
         "[{label}] {body}",

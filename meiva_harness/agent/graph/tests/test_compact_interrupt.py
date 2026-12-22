@@ -24,7 +24,6 @@ from base.clock.tests.seeded_rng import seeded_rng
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.env.tests.configuration import defaults, fixture_slices
-from base.native_process.runtime_incarnation import StopKind
 from base.packages.composer_commands import CommandCatalog
 from base.paths import meiva_home, resolve_meiva_home
 from base.tests.langgraph_views import command_update, update_messages
@@ -110,17 +109,8 @@ def _runtime(
     return Runtime(context=replace(host_ctx, claim_meiva_harness_inbox=claim))
 
 
-@pytest.mark.parametrize(
-    ("kind", "expected"),
-    [
-        ("interrupt", {"halted": True}),
-        ("restart", {"halted": True, "interrupted_by_restart": True}),
-    ],
-)
 async def test_auto_compaction_cancels_at_llm_node_without_replacing_context(
     hosted_resources: HostedTurnResources,
-    kind: StopKind,
-    expected: dict[str, bool],
 ) -> None:
     tid = _TID
     stops = ScriptedStops(tid)
@@ -144,14 +134,14 @@ async def test_auto_compaction_cancels_at_llm_node_without_replacing_context(
     )
     try:
         await asyncio.wait_for(model.started.wait(), timeout=_INTERRUPT_WINDOW_S)
-        stops.queue(kind)
+        stops.queue("interrupt")
         result = await asyncio.wait_for(invocation, timeout=_INTERRUPT_WINDOW_S)
     finally:
         invocation.cancel()
         await asyncio.gather(invocation, return_exceptions=True)
     assert model.settled.is_set()
     assert result.goto == "claim"
-    assert result.update == expected
+    assert result.update == {"halted": True}
     assert state.compact.version == 4
     assert state.context_reset.tail == []
     assert state.messages[0].content == "uncompacted original work " * 30

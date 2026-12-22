@@ -64,7 +64,6 @@ def test_wrap_code_output_cancelled_marker(limits: OutputLimits, output_now: dat
     [
         (InterruptReason.USER, "[cancelled by user]"),
         (InterruptReason.SYSTEM, "[cancelled by system]"),
-        (InterruptReason.RESTART, "[interrupted by restart]"),
     ],
 )
 def test_wrap_code_output_names_what_ended_the_run(

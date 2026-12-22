@@ -12,7 +12,6 @@ import asyncio
 import itertools
 from collections import deque
 from datetime import UTC, datetime, timedelta
-from typing import Literal
 
 from base.agents.messages.inbound import InterruptReason
 from base.native_process.runtime_incarnation import StopKind, StopRequest
@@ -39,14 +38,14 @@ class ScriptedStops:
             command_id=next(self._ids),
             kind=kind,
             turn=self.meiva_harness_turn.turn if turn is None else turn,
-            reason=InterruptReason.for_control(kind, source),
+            reason=InterruptReason.USER if source == "user" else InterruptReason.SYSTEM,
             source=source,
             deadline=_NOW + timedelta(minutes=1),
         )
         self._pending.append(request)
         return request
 
-    async def poll(self, restart: Literal["restart"] | None) -> StopRequest | None:
+    async def poll(self) -> StopRequest | None:
         return self._pending.popleft() if self._pending else None
 
     def bind(self, resources: HostedTurnResources) -> HostedTurnResources:
@@ -76,7 +75,7 @@ class ParkedStops(ScriptedStops):
         self._after_cancel = after_cancel
         self._handed_over: StopKind | None = handed_over
 
-    async def poll(self, restart: Literal["restart"] | None) -> StopRequest | None:
+    async def poll(self) -> StopRequest | None:
         self.parked.set()
         try:
             await asyncio.Future()
@@ -89,4 +88,4 @@ class ParkedStops(ScriptedStops):
                 raise
         assert self._handed_over is not None
         self.queue(self._handed_over)
-        return await super().poll(restart)
+        return await super().poll()

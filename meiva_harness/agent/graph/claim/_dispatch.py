@@ -2,8 +2,6 @@
 # Per-kind inbound dispatch for the claim node.
 #
 # Chat appends an envelope; compaction replaces history with its summary.
-# Restart ends the invocation so the host can flush the checkpoint before
-# applying the command.
 
 from __future__ import annotations
 
@@ -14,17 +12,13 @@ from uuid import UUID
 from langchain_core.messages import BaseMessage
 
 from base.agents.messages.inbound import PASSIVE_INBOUND_KEY, ClaimedInbound, InboundKind
-from base.agents.messages.lifecycle_text import (
-    fast_acknowledgement_note,
-    restart_accepted_text,
-)
 from base.log import logger
 from meiva.support.context import MeivaContext
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.graph.hooks import compact
 from meiva_harness.agent.graph.hooks.compact import conversation_messages
-from meiva_harness.agent.messages import NoteTag, system_note_message
-from meiva_harness.agent.nodes import BEFORE_TURN, CLAIM, END
+from meiva_harness.agent.messages import NoteTag
+from meiva_harness.agent.nodes import BEFORE_TURN
 from meiva_harness.agent.preparation.inbound import is_human_wake_item as is_human_wake_item
 from meiva_harness.agent.preparation.inbound import prepare_chat_inbound as prepare_chat_inbound
 from meiva_harness.agent.preparation.inbound import (
@@ -39,7 +33,7 @@ from meiva_harness.agent.preparation.inbound import (
 from meiva_harness.agent.preparation.inbound import system_note_tag
 from meiva_harness.lm.catalog import require_model_catalog
 
-from ._routing import ClaimGoto, Routing
+from ._routing import ClaimGoto
 
 
 @dataclass
@@ -54,8 +48,6 @@ class BatchState:
     next_goto: ClaimGoto = BEFORE_TURN
     compact_summary: str | None = None
     interrupted: bool = False
-    restart_preserves_idle: bool = False
-    restart_requested: bool = False
     committed_chat_ids: list[int] = field(default_factory=list[int])
     quiet_notes: int = 0
 
@@ -79,15 +71,13 @@ async def _handle_system_note(
 ) -> None:
     tag = system_note_tag(item.payload)
     st.new_msgs.extend(prepare_system_note_inbound(ctx, item))
-    if tag is NoteTag.LIFECYCLE_RESTART and st.next_goto == CLAIM:
-        st.next_goto = BEFORE_TURN
     passive = item.payload is not None and item.payload.get(PASSIVE_INBOUND_KEY) is True
     if tag is NoteTag.LIFECYCLE_INTERRUPT and passive:
         st.quiet_notes += 1
 
 
 # meiva:note
-# COMPACT_REQUEST: run the compaction LLM to generate the summary. A request that cannot be satisfied ends in a failure note, not an exception (see `_record_compact_request_failure`). Dropped under an exit winner (the guard is in dispatch_batch via Routing.is_winner). An empty conversation is a normal state for a user-issued /compact (fresh agent), not a fault: consumed as a logged no-op. Past the no-op check the handler ends by overwriting the batch's summary or recording a failure. A newer summary overwrites an earlier one; a failed request supersedes nothing, and the earlier run is still applied. The compaction call can fail (provider error, empty output, a stalled or truncated stream); an exception that is none of those is a programming error and propagates. Only what the auto path retries (an empty summary, a transient provider error) is asked again, since a stall or protocol failure repeats on the same request. When the request cannot be satisfied the batch carries on: the history stays as it is, a system note says why, and the chats claimed beside the request are still delivered. The request row is already consumed ('done'), so the requester asks again after reading the note.
+# COMPACT_REQUEST: run the compaction LLM to generate the summary. A request that cannot be satisfied ends in a failure note, not an exception (see `_record_compact_request_failure`). An empty conversation is a normal state for a user-issued /compact (fresh agent), not a fault: consumed as a logged no-op. Past the no-op check the handler ends by overwriting the batch's summary or recording a failure. A newer summary overwrites an earlier one; a failed request supersedes nothing, and the earlier run is still applied. The compaction call can fail (provider error, empty output, a stalled or truncated stream); an exception that is none of those is a programming error and propagates. Only what the auto path retries (an empty summary, a transient provider error) is asked again, since a stall or protocol failure repeats on the same request. When the request cannot be satisfied the batch carries on: the history stays as it is, a system note says why, and the chats claimed beside the request are still delivered. The request row is already consumed ('done'), so the requester asks again after reading the note.
 async def _handle_compact_request(
     ctx: MeivaContext,
     agent_id: UUID,
@@ -171,56 +161,6 @@ async def handle_heartbeat(ctx: MeivaContext, item: ClaimedInbound, st: BatchSta
     st.new_msgs.extend(prepare_heartbeat_inbound(ctx, item))
 
 
-# meiva:note
-# Take a restart: end this invocation so the host can flush the checkpoint and apply the
-# command, and settle what the agent is told.
-#
-# An agent that was idle stays idle (`restart_preserves_idle`) and reads the acceptance
-# marker. An agent whose turn was unfinished resumes: the host's apply queues the one note
-# that continues it (`restart_resume_note`), so no marker is added here. The two cases are
-# told apart by `_turn_was_idle`. Dropping a restart would leave the command claimed for the next
-# incarnation to claim again, forever.
-async def handle_restart(
-    ctx: MeivaContext,
-    state: _state.AgentState,
-    item: ClaimedInbound,
-    st: BatchState,
-) -> None:
-    st.next_goto = END
-    st.restart_requested = True
-    st.restart_preserves_idle = _turn_was_idle(state, item)
-    if st.restart_preserves_idle:
-        now = ctx.require_clock().now()
-        accepted = restart_accepted_text(item.source, item.content or None)
-        if note := fast_acknowledgement_note(item.payload):
-            accepted = f"{accepted}\n\n{note}"
-        st.new_msgs.append(
-            system_note_message(
-                content=accepted,
-                tag=NoteTag.LIFECYCLE_RESTART,
-                picked_up_at=now,
-                created_at=now,
-                inputs=ctx.timestamp_policy(),
-            )
-        )
-
-
-# meiva:note
-# Whether a restart finds the agent idle, with no unfinished turn to continue.
-#
-#     `halted` alone cannot say so. An interrupt pauses an agent by setting it, and so does a
-#     model call or code run a restart interrupted, though that turn is unfinished:
-#     `interrupted_by_restart` marks the latter. An agent with no history is idle, unless a
-#     restart interrupted its turn: an external harness keeps its history in the CLI's record,
-#     so its checkpoint can hold no messages while a turn runs. A
-#     restart from the agent's own code (`meiva.self.restart()`) leaves its exec halted
-#     with the turn unfinished, so it never counts as idle.
-def _turn_was_idle(state: _state.AgentState, item: ClaimedInbound) -> bool:
-    halted = state.halted and not state.interrupted_by_restart
-    no_history = not state.messages and not state.interrupted_by_restart
-    return (halted or no_history) and item.source != "self"
-
-
 async def _dispatch_item(
     ctx: MeivaContext,
     state: _state.AgentState,
@@ -240,8 +180,6 @@ async def _dispatch_item(
         await _handle_interrupt(st)
     elif kind == InboundKind.HEARTBEAT:
         await handle_heartbeat(ctx, item, st)
-    elif kind == InboundKind.RESTART:
-        await handle_restart(ctx, state, item, st)
     else:
         raise ValueError(f"Unknown inbound kind: {kind!r} (id={item.id})")
 
@@ -251,55 +189,31 @@ async def dispatch_batch(
     state: _state.AgentState,
     agent_id: UUID,
     batch: list[ClaimedInbound],
-    routing: Routing,
     st: BatchState,
 ) -> None:
     """Dispatch each claimed inbound selected for this batch."""
     for item in batch:
-        if routing.is_winner(item):
-            await _dispatch_item(ctx, state, agent_id, item, st)
+        await _dispatch_item(ctx, state, agent_id, item, st)
 
 
 def _is_continuation_item(item: ClaimedInbound) -> bool:
-    if item.kind in (
-        InboundKind.COMPACT_REQUEST,
-        InboundKind.INTERRUPT,
-    ):
-        return True
-    if item.kind == InboundKind.SYSTEM_NOTE and isinstance(item.payload, dict):
-        return item.payload.get("note_tag") == NoteTag.LIFECYCLE_RESTART.value
-    return False
-
-
-def _is_dispatched_for_polarity(
-    item: ClaimedInbound, routing: Routing, *, has_compact: bool
-) -> bool:
-    if not routing.is_winner(item):
-        return False
-    return not (has_compact and item.kind == InboundKind.CHAT)
+    return item.kind in (InboundKind.COMPACT_REQUEST, InboundKind.INTERRUPT)
 
 
 # meiva:note
 # A human-sourced chat flips `non_human_wake`
 # to `False` for the remainder of the run. Mid-run continuation/control mechanics
-# (`COMPACT_REQUEST`, `INTERRUPT`, interrupted-turn restart resume) and
+# (`COMPACT_REQUEST`, `INTERRUPT`) and
 # mid-run secondary arrivals preserve the active run's polarity; waking from idle on purely
 # non-human inbounds sets `True`.
 # meiva:link meiva_harness/agent/docs/state.md
 def resolve_non_human_wake(
     state: _state.AgentState,
     batch: Sequence[ClaimedInbound],
-    routing: Routing,
     st: BatchState,
 ) -> bool:
-    if st.restart_requested:
-        return False if st.restart_preserves_idle else state.non_human_wake
     has_compact = st.compact_summary is not None
-    dispatched = [
-        item
-        for item in batch
-        if _is_dispatched_for_polarity(item, routing, has_compact=has_compact)
-    ]
+    dispatched = [item for item in batch if not (has_compact and item.kind == InboundKind.CHAT)]
     if any(is_human_wake_item(item) for item in dispatched):
         return False
     if dispatched and all(_is_continuation_item(item) for item in dispatched):

@@ -62,8 +62,11 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
 )
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
     OpenTurn,
+    StopCause,
+    TurnStop,
     clear_open_turn,
     record_open_turn,
+    stop_open_turn,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     has_final_row,
@@ -72,7 +75,10 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
 from meiva_meta_harness.agent_host.invocation.settlement.refusal_note import (
     record_session_refusal,
 )
-from meiva_meta_harness.agent_host.invocation.settlement.stop_note import stage_stop_note
+from meiva_meta_harness.agent_host.invocation.settlement.stop_note import (
+    is_stop_note,
+    settle_stop,
+)
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact, read_inbound_facts
 from meiva_meta_harness.domain.timeline.mapping import (
@@ -121,6 +127,7 @@ class DeliveryService:
         frozen: Callable[[UUID], bool] | None = None,
         block_new_claims: Callable[[], bool] | None = None,
         on_turn_finished: Callable[[], None] | None = None,
+        deploying: Callable[[], bool] | None = None,
         agent_lock: Callable[[UUID], asyncio.Lock] | None = None,
         policy: ResidentPolicy = _DEFAULT_POLICY,
     ) -> None:
@@ -134,6 +141,7 @@ class DeliveryService:
         self._admit, self._pending_restart, self._frozen = admit, pending_restart, frozen
         self._block_new_claims, self._on_turn_finished = block_new_claims, on_turn_finished
         self._agent_lock, self._policy = agent_lock, policy
+        self._deploying = deploying
         self._agents: dict[UUID, AgentLane] = {}
 
     @property
@@ -248,11 +256,13 @@ class DeliveryService:
             and (through is None or state.handoff.receipt.inbox_id <= through)
         ):
             return (state.handoff,)
-        return tuple(
+        facts = (
             state.pending[inbox_id]
             for inbox_id in sorted(state.pending)
             if inbox_id not in state.parked and (through is None or inbox_id <= through)
         )
+        # What a stop interrupted comes before the messages that arrived during it.
+        return tuple(sorted(facts, key=lambda fact: not is_stop_note(fact)))
 
     async def _batch(
         self, agent: UUID, state: AgentLane, facts: tuple[HostInboundFact, ...]
@@ -353,6 +363,27 @@ class DeliveryService:
                 state.release(batch.key)
             raise
 
+    def _write_open_turn(self, conn: Connection, state: AgentLane, active: LiveTurn) -> None:
+        at = self.now().astimezone(UTC).isoformat()
+        session, turn = state.session, active.turn
+        record_open_turn(
+            conn,
+            OpenTurn(
+                "meiva" if session is None else Harness(session.harness).value,
+                None,
+                turn.provider_turn_id or turn.turn_id,
+                at,
+                at,
+                # A turn the user stopped is not resumed.
+                () if active.cancelled else tuple(sorted(active.members)),
+            ),
+        )
+
+    def _record_open_turn(self, agent: UUID, state: AgentLane, active: LiveTurn) -> None:
+        with self._writes.local_turn_transaction(agent, write=True) as (conn, authority):
+            if authority.writable:
+                self._write_open_turn(conn, state, active)
+
     def _started(self, agent: UUID, state: AgentLane, event: TurnStarted) -> None:
         active = LiveTurn(event, self._mint_selection(), self.now())
         state.active = active
@@ -363,22 +394,7 @@ class DeliveryService:
         session = state.session
         harness_enum = Harness(session.harness) if session is not None else None
 
-        def record_activity(conn: Connection) -> None:
-            at = self.now().astimezone(UTC).isoformat()
-            record_open_turn(
-                conn,
-                OpenTurn(
-                    "meiva" if harness_enum is None else harness_enum.value,
-                    None,
-                    event.provider_turn_id or event.turn_id,
-                    at,
-                    at,
-                ),
-            )
-
-        with self._writes.local_turn_transaction(agent, write=True) as (conn, authority):
-            if authority.writable:
-                record_activity(conn)
+        self._record_open_turn(agent, state, active)
 
         def persist(item: TimelineItem) -> TimelineItemV4 | None:
             status = (
@@ -391,7 +407,7 @@ class DeliveryService:
                 if not authority.writable:
                     return None
                 if state.active is active:
-                    record_activity(conn)
+                    self._write_open_turn(conn, state, active)
                 if has_final_row(conn, item.item_id):
                     return None
                 return store.upsert_item(
@@ -502,6 +518,7 @@ class DeliveryService:
             return None
         if isinstance(event, InputInContext):
             state.attribute(event.key, active)
+            self._record_open_turn(agent, state, active)
             if (offered := state.offered.get(event.key)) is not None:
                 self._mark_inboxes_delivered(
                     agent, tuple(fact.receipt.inbox_id for fact in offered.members)
@@ -673,6 +690,8 @@ class DeliveryService:
         if state.interrupt_target == selection:
             return True
         state.interrupt_target = selection
+        active.cancelled = True
+        self._record_open_turn(agent, state, active)
         state.interrupt = state.task_group.create_task(
             self._interrupt(agent, state, session, active)
         )
@@ -733,13 +752,30 @@ class DeliveryService:
             return ()
         return state.session.background_work().pending_at(self.now().timestamp()).items
 
-    async def _close(self, agent: UUID, state: AgentLane, *, reason: str) -> None:
+    def _stop(self, cause: StopCause) -> TurnStop:
+        return TurnStop(cause, self.now().astimezone(UTC).isoformat())
+
+    def _mark_stopped(self, agent: UUID, stop: TurnStop) -> None:
+        with self._writes.local_turn_transaction(agent, write=True) as (conn, authority):
+            if authority.writable:
+                stop_open_turn(conn, stop)
+
+    async def _close(
+        self,
+        agent: UUID,
+        state: AgentLane,
+        *,
+        reason: str,
+        cause: StopCause = StopCause.SESSION,
+    ) -> None:
         async with state.close_lock:
             session = state.session
             if session is None:
                 return
             state.closing = True
-            active = state.active
+            stop = self._stop(cause)
+            if state.active is not None:
+                self._mark_stopped(agent, stop)
             lost = tuple(item.description for item in self.schedule_work(agent))
             try:
                 await self._driver.close_session(agent, session, reason=reason)
@@ -763,7 +799,7 @@ class DeliveryService:
                         for batch in state.offered.values()
                         for fact in batch.members
                     )
-                self._stop_note(agent, active, lost, record.interrupted)
+                self._settle_stop(agent, state, stop, lost)
             except Exception:
                 state.unreaped = True
                 raise
@@ -790,20 +826,12 @@ class DeliveryService:
                 record_session_refusal(conn, error, self.now())
         self.notify_timeline(agent)
 
-    def _stop_note(
-        self, agent: UUID, active: LiveTurn | None, lost: tuple[str, ...], consumed: frozenset[int]
+    def _settle_stop(
+        self, agent: UUID, state: AgentLane, stop: TurnStop, lost: tuple[str, ...]
     ) -> None:
-        interrupted = (
-            next((fact for item, fact in active.members.items() if item in consumed), None)
-            if active is not None
-            else None
-        )
-        if not lost and interrupted is None:
-            return
-        key = f"host-session-stop:{self._mint_selection()}"
         with self._writes.local_turn_transaction(agent, write=True) as (conn, authority):
             if authority.writable:
-                stage_stop_note(conn, agent, interrupted=interrupted, lost=lost, key=key)
+                settle_stop(conn, agent, stop, parked=state.parked, lost=lost)
 
     async def quiesce(self, agent: UUID) -> None:
         state = self._agents.get(agent)
@@ -929,6 +957,11 @@ class DeliveryService:
     async def _stop_lane(self, agent: UUID, state: AgentLane) -> None:
         if state.unreaped:
             return
+        deploying = self._deploying is not None and self._deploying()
+        cause = StopCause.DEPLOY if deploying else StopCause.RESTART
+        if state.active is not None:
+            # Before the interrupt: the turn reports its end while the session still closes.
+            self._mark_stopped(agent, self._stop(cause))
         interrupt = state.interrupt
         if interrupt is not None and not interrupt.done():
             with suppress(asyncio.CancelledError):
@@ -938,4 +971,4 @@ class DeliveryService:
             if session.harness != Harness.MEIVA.value:
                 await self._interrupt(agent, state, session, state.active)
         if not state.unreaped:
-            await self._close(agent, state, reason="host shutdown")
+            await self._close(agent, state, reason="host shutdown", cause=cause)

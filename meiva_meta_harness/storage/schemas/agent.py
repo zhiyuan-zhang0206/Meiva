@@ -16,7 +16,7 @@ from meiva_meta_harness.storage.schemas.timeline_v4 import (
     TIMELINE_V4_TABLES_DDL,
 )
 
-AGENT_DB_VERSION: Final[int] = 9
+AGENT_DB_VERSION: Final[int] = 10
 
 # The turn record's open part, and the index that dates an Agent by its turns.
 _OPEN_TURN_DDL: Final[tuple[str, ...]] = (
@@ -116,6 +116,25 @@ def _bridge_without_queue(conn: Connection) -> None:
     _key_record_items_by_offset(conn)
 
 
+_OPEN_TURN_STOP_COLUMNS: Final[tuple[str, ...]] = (
+    "inbox_ids TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(inbox_ids))",
+    "stop_cause TEXT CHECK (stop_cause IN ('restart', 'deploy', 'crash', 'session'))",
+    "stopped_at TEXT CHECK ((stopped_at IS NULL) = (stop_cause IS NULL))",
+)
+
+
+_OPEN_TURN_STOP_DDL: Final[str] = "".join(
+    f"ALTER TABLE host_open_turn ADD COLUMN {column};\n" for column in _OPEN_TURN_STOP_COLUMNS
+)
+
+
+def _open_turn_names_its_inputs(conn: Connection) -> None:
+    """Version 9 to 10: the turn in progress names its inputs and what stopped it, so a Host
+    that ends without a clean stop still tells the Agent."""
+    for column in _OPEN_TURN_STOP_COLUMNS:
+        _ = conn.execute(f"ALTER TABLE host_open_turn ADD COLUMN {column}")
+
+
 _DDL: Final[str] = f"""
 CREATE TABLE host_authority (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -181,6 +200,7 @@ CREATE TABLE host_harness_process (
 ) STRICT;
 
 {";".join(_OPEN_TURN_DDL)};
+{_OPEN_TURN_STOP_DDL}
 
 CREATE TABLE host_llm_usage_ledger (
     call_id TEXT PRIMARY KEY,
@@ -251,6 +271,7 @@ AGENT_DB: Final[SqliteSchema] = SqliteSchema(
         (5, 6, _one_turn_record),
         (6, 7, _gaps_only_in_the_timeline),
         (7, 8, migrate_agent_inbox),
-        (8, AGENT_DB_VERSION, _bridge_without_queue),
+        (8, 9, _bridge_without_queue),
+        (9, AGENT_DB_VERSION, _open_turn_names_its_inputs),
     ),
 )

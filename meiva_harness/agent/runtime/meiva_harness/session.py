@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -23,10 +23,6 @@ from meiva_harness.agent.runtime.meiva_harness_contract import (
 
 from .execution import run_invocation_with_stall_guard
 from .graph_hooks import CompleteAbort, MeivaHarnessGraphHooks
-
-
-def restart_resumes_turn(result: Mapping[str, object]) -> bool:
-    return bool(result["restart_requested"]) and not bool(result["halted"])
 
 
 @dataclass(frozen=True)
@@ -111,8 +107,6 @@ class MeivaRuntimeSession:
                     "turn_active": False,
                     "exit_requested": False,
                     "turn_idle": False,
-                    "restart_requested": False,
-                    "interrupted_by_restart": False,
                 },
                 timing=self._timing,
                 hooks=self._hooks,
@@ -179,10 +173,8 @@ class MeivaRuntimeSession:
         if callable(result):
             completion = await result(planned_stop=planned_stop)
         else:
-            restart = bool(result["restart_requested"])
             completion = MeivaHarnessCompletion(
-                lifecycle_requested=bool(result["exit_requested"]) or restart,
-                restart_resumes=restart_resumes_turn(result),
+                lifecycle_requested=bool(result["exit_requested"]),
                 idle=bool(result["turn_idle"]),
             )
         submission.completion = completion

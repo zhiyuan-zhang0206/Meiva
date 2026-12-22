@@ -4,6 +4,10 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_9 import (
+    downgrade_to_version_9,
+)
+
 # The changed tables, copied from that release's DDL.
 _AGENT_DOWNGRADE = """
 ALTER TABLE host_client_inbox_ack RENAME TO current_ack;
@@ -81,6 +85,7 @@ PRAGMA user_version = 8;
 
 def downgrade_to_version_8(database: Path) -> None:
     """Turn a current agent.db, with its delivery receipts, back into a version 8 one."""
+    downgrade_to_version_9(database)
     with closing(sqlite3.connect(database)) as conn:
         _ = conn.executescript(_AGENT_DOWNGRADE)
 

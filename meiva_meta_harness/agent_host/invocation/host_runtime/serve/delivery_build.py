@@ -177,6 +177,7 @@ def host_delivery(
         frozen=frozen,
         block_new_claims=quiesce.is_quiescing,
         on_turn_finished=quiesce.notify_turn_finished,
+        deploying=quiesce.updating.is_set,
         agent_lock=lambda agent: harness.locks.setdefault(agent, asyncio.Lock()),
     )
     harness.projection = replace(harness.projection, running_inputs=service.running_inputs)

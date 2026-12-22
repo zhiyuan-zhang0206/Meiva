@@ -36,14 +36,12 @@ from meiva_harness.agent.nodes import END
 
 
 # meiva:note
-# Whether this return ends the turn, rather than continuing it into another round. A
-# restart command also ends the invocation, but the loop did not end
-# that turn by running out of input, so it carries no reason of its own.
+# Whether this return ends the turn, rather than continuing it into another round. A lost
+# runtime also ends the invocation, but the loop did not end that turn by running out of
+# input, so it carries no reason of its own.
 def _ends_turn[G: Hashable](command: Command[G]) -> bool:
     update: dict[str, object] = dict(command.update or {})
-    return command.goto == END and not (
-        update.get("exit_requested") or update.get("restart_requested")
-    )
+    return command.goto == END and not update.get("exit_requested")
 
 
 # meiva:note

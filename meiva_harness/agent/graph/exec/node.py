@@ -66,7 +66,6 @@ from base.host.env.agent_slices import AgentSlices, child_settings
 from base.log import logger
 from base.native_process.runtime_incarnation import MEIVA_HARNESS_CHECKPOINT_CHANNEL
 from meiva.support.context import MeivaContext
-from meiva.support.turn_resources import MeivaHarnessTurn
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.execution.agent_traceback import format_full_traceback
 from meiva_harness.agent.execution.protocol import ResultPayload
@@ -75,7 +74,7 @@ from meiva_harness.agent.graph._attach_merge import merge_attachments
 from meiva_harness.agent.graph._shared import require_meiva_harness
 from meiva_harness.agent.graph.exec._notes import merge_exec_notes
 from meiva_harness.agent.graph.hooks.compact import replace_history
-from meiva_harness.agent.graph.interrupt import interrupt_halt, subscribe_interrupt
+from meiva_harness.agent.graph.interrupt import subscribe_interrupt
 from meiva_harness.agent.graph.node_log import node_lifecycle
 from meiva_harness.agent.graph.tool_calls import code_from_args, normalize_tool_calls
 from meiva_harness.agent.messages import exec_output_message
@@ -185,7 +184,6 @@ class ExecStepDelta:
     messages: Sequence[AnyMessage]
     halted: bool
     plugin: Mapping[str, object]
-    halt: Mapping[str, bool]
     attach: AttachState | None
     compact_summary: str | None = None
 
@@ -197,7 +195,6 @@ class ExecStepDelta:
             "messages": self.messages,
             "halted": self.halted,
             **self.plugin,
-            **self.halt,
         }
         if self.attach is not None:
             merged["attach"] = self.attach
@@ -298,8 +295,6 @@ async def run_agent_code(
     result, payload = outcome
     if isinstance(result, ExecCancelled) and cancel_event.is_set():
         result = replace(result, reason=cancel_event.reason)
-    if isinstance(result, ExecLifecycle) and ctx.meiva_harness_turn is not None:
-        await _remember_self_stop(ctx.meiva_harness_turn)
     if payload is not None and payload.state_update_error is not None:
         # The child reported a tampered slot (agent set meiva.state_update to a
         # non-dict) — raise the TypeError the child would have raised.
@@ -310,14 +305,6 @@ async def run_agent_code(
     attachments = plugin_state_update.pop("attach", None)
     sdk_calls = payload.sdk_calls if payload is not None else None
     return result, plugin_state_update, exec_ms, attachments, sdk_calls
-
-
-async def _remember_self_stop(turn: MeivaHarnessTurn) -> None:
-    if turn.first_stop is not None:
-        return
-    request = await turn.poll_stop("restart")
-    if request is not None and turn.deliver_stop(request):
-        turn.settle_stop(request, effective=True)
 
 
 def _emit_exec_boot_failed(agent_id: UUID, crash: CrashFacts) -> None:
@@ -452,7 +439,7 @@ async def _exec_single_call(
             body_start=0,
             created_at=clock.now(),
         )
-        return ExecStepDelta(messages=[error], halted=False, plugin={}, halt={}, attach=None)
+        return ExecStepDelta(messages=[error], halted=False, plugin={}, attach=None)
 
     started_at = clock.now()
     (
@@ -502,7 +489,6 @@ async def _exec_single_call(
             messages=[msg],
             halted=halted,
             plugin=plugin_state_update,
-            halt={},
             attach=None,
             compact_summary=plan.compact_summary,
         )
@@ -530,7 +516,6 @@ async def _exec_single_call(
         messages=state_messages_update,
         halted=halted,
         plugin=plugin_state_update,
-        halt=interrupt_halt(plan.cancel_reason) if plan.cancelled else {},
         attach=attach_state,
     )
 

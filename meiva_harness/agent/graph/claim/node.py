@@ -10,15 +10,14 @@ This module is the pipeline orchestrator; the per-axis logic lives in
 co-located modules (an earlier Task split — the original 979-line file was divided
 by the batch-claim / kind-dispatch / lifecycle-routing axes, behavior preserved):
 
-- `_routing.py`   — lifecycle routing: ClaimGoto vocabulary + batch winner resolution
+- `_routing.py`   — ClaimGoto, the nodes a claim routes to
 - `_dispatch.py`  — per-kind dispatch: batch state, lifecycle markers, handlers, dispatch loop
 - `_decide.py`    — decision: post-dispatch short-circuit rules → single Command
 - `_present.py`   — display: the claimed chat inputs the host observes
 
 Pipeline (see claim_node_impl): container early-return → host claim →
-idle wait (if halted / no conversation) → routing → dispatch → decide → END
-snapshot. The full dispatch-by-kind behavior spec and the routing winner
-semantics are preserved in the submodule docstrings above.
+idle wait (if halted / no conversation) → dispatch → decide → END
+snapshot. The full dispatch-by-kind behavior spec is in the submodule docstrings above.
 
 after_exec **always** routes to claim now (no longer only when halted=True),
 ensuring user chat in the middle of a multi-step loop can also be promptly
@@ -73,7 +72,7 @@ from ._dispatch import (
 # keep working unchanged. New code should import from the submodule that owns them.
 from ._dispatch import handle_heartbeat as handle_heartbeat
 from ._present import observe_claimed_inputs
-from ._routing import ClaimGoto, resolve_routing
+from ._routing import ClaimGoto
 from .turn_end import settle_turn_end, with_meiva_harness_checkpoint
 
 
@@ -96,7 +95,7 @@ async def claim_node_impl(
     runtime: Runtime[MeivaContext],
     config: RunnableConfig,
 ) -> Command[ClaimGoto]:
-    """Claim-node pipeline: container early-return → batch → routing → dispatch → decide.
+    """Claim-node pipeline: container early-return → batch → dispatch → decide.
 
     The original 590-line / cc=70 function is now a ~60-line / cc≈8 pipeline
     of extracted stages, each independently testable.
@@ -133,13 +132,13 @@ async def claim_node_impl(
                 # span and re-invokes on the same thread; the fresh
                 # invocation's claim does the long wait. exit_requested stays
                 # False: this END means "turn over", not "process exit".
-                idle_reset = {} if state.interrupted_by_restart else {"non_human_wake": False}
-                return Command[ClaimGoto](update={"turn_active": False, **idle_reset}, goto=END)
+                return Command[ClaimGoto](
+                    update={"turn_active": False, "non_human_wake": False}, goto=END
+                )
             # The host owns the idle agent and its subscription. End this
             # invocation; the dispatcher creates another task on the next wake.
-            idle_reset = {} if state.interrupted_by_restart else {"non_human_wake": False}
             return Command[ClaimGoto](
-                update={"turn_active": False, "turn_idle": True, **idle_reset}, goto=END
+                update={"turn_active": False, "turn_idle": True, "non_human_wake": False}, goto=END
             )
         return Command[ClaimGoto](
             update={"halted": False, "turn_active": True},
@@ -163,7 +162,7 @@ def _record_meiva_harness_reservations(ctx: MeivaContext, batch: list[ClaimedInb
 
 
 # meiva:note
-# Everything the claim does once it holds a batch: resolve the batch's winner, dispatch every
+# Everything the claim does once it holds a batch: dispatch every
 # item through its handler, tell the frontend which chat inbounds were committed, decide the one
 # Command, publish the end snapshot, and stamp the turn and exit channels. It takes the batch as a
 # value so the dispatch rules can be exercised independently of the claim.
@@ -175,11 +174,10 @@ async def settle_claimed_batch(
 ) -> Command[ClaimGoto]:
     require_meiva_harness(ctx.harness)
     _record_meiva_harness_reservations(ctx, batch)
-    routing = resolve_routing(batch)
     st = BatchState()
-    await dispatch_batch(ctx, state, agent_id, batch, routing, st)
+    await dispatch_batch(ctx, state, agent_id, batch, st)
     observe_claimed_inputs(ctx, state, st.new_msgs)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
-    outcome = await decide(ctx, state, agent_id, st, routing)
+    outcome = await decide(ctx, state, agent_id, st)
     turn = ctx.meiva_harness_turn
     if turn is not None:
         for attempt in turn.unsettled_attempts(st.committed_chat_ids):
@@ -187,18 +185,11 @@ async def settle_claimed_batch(
     # meiva:note
     # A dispatched batch means this invocation is mid-turn: stamp turn_active so a later claim
     # pass that finds nothing to do ends the invocation (the turn boundary) instead of blocking.
-    # A restart can follow an already computed compact summary through INIT_CONTEXT
-    # before reaching END. Carry the restart intent separately from the immediate goto.
     update = dict(outcome.command.update or {})  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
-    resolved_non_human_wake = resolve_non_human_wake(state, batch, routing, st)
+    resolved_non_human_wake = resolve_non_human_wake(state, batch, st)
     update["turn_active"] = True
     update["non_human_wake"] = resolved_non_human_wake
     update["exit_requested"] = False
-    update["restart_requested"] = st.restart_requested
-    if state.interrupted_by_restart:
-        # meiva:note
-        # The claim that takes the restart has read the mark; it describes one interrupt.
-        update["interrupted_by_restart"] = False
 
     return Command[ClaimGoto](update=update, goto=outcome.command.goto)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType, reportArgumentType, reportCallIssue]
 

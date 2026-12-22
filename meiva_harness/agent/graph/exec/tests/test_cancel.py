@@ -22,7 +22,6 @@ from langgraph.types import Command
 
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.log.tests.log_records import LogRecords
-from base.native_process.runtime_incarnation import StopKind
 from meiva.support.turn_resources import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva_harness.agent.execution.protocol import ResultPayload
@@ -51,25 +50,19 @@ _CONFIG: RunnableConfig = {"configurable": {"thread_id": "7"}}
 
 
 # meiva:note
-# A terminate (user or system source) cancels the run with its attribution; a restart the stop
-# authority hands over ends the run, says so, and marks the turn unfinished so the claim that takes
-# it resumes the turn instead of idling the agent.
+# An interrupt (user or system source) cancels the run with its attribution.
 @pytest.mark.parametrize(
-    ("kind", "source", "marker", "unfinished"),
-    [
-        ("restart", "user", "[interrupted by restart]", True),
-    ],
+    ("source", "marker"),
+    [("user", "[cancelled by user]"), ("system", "[cancelled by system]")],
 )
 async def test_exec_node_preserves_durable_interrupt_attribution(
     hosted_resources: HostedTurnResources,
-    kind: StopKind,
     source: str,
     marker: str,
-    unfinished: bool,
 ) -> None:
     """The real watcher aborts once, preserves partial output, and leaves claim its command."""
     stops = ScriptedStops(1)
-    stops.queue(kind, source=source)
+    stops.queue("interrupt", source=source)
 
     class InterruptedProcess(ScriptedExecProcess):
         async def answer(
@@ -92,8 +85,6 @@ async def test_exec_node_preserves_durable_interrupt_attribution(
     assert result.update["halted"] is True
     message = cast(ToolMessage, result.update["messages"][0])
     assert marker in message.content
-    assert cast(dict[str, object], result.update).get("interrupted_by_restart", False) is unfinished
-    assert (kind == "restart") == ("cancelled by" not in message.content)
     assert "external side effect already happened" in message.content
     assert stops.meiva_harness_turn.active_stop is None
 

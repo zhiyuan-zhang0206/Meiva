@@ -24,13 +24,8 @@ MEIVA_HARNESS_CHECKPOINT_METADATA = "meiva_harness_checkpoint"
 class InterruptReason(StrEnum):
     USER = "user"
     SYSTEM = "system"
+    # Only in checkpoint seals an earlier release wrote.
     RESTART = "restart"
-
-    @classmethod
-    def for_control(cls, kind: str, source: str) -> InterruptReason:
-        if kind == "restart":
-            return cls.RESTART
-        return cls.USER if source == "user" else cls.SYSTEM
 
 
 class RowDisposition(StrEnum):
@@ -51,6 +46,7 @@ class RowVerdict(BaseModel):
     disposition: RowDisposition
 
 
+# "restart" is only in checkpoint seals an earlier release wrote.
 type StopKind = Literal["interrupt", "restart", "stall"]
 
 

@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
-from typing import Literal, Never
+from typing import Never
 from uuid import UUID
 
 from base.log import logger
@@ -202,7 +202,7 @@ class MeivaHarnessTurn:
         self,
         agent_id: UUID,
         turn: int,
-        poll_stop: Callable[[Literal["restart"] | None], Awaitable[StopRequest | None]],
+        poll_stop: Callable[[], Awaitable[StopRequest | None]],
         *,
         started_at: datetime | None = None,
     ) -> None:

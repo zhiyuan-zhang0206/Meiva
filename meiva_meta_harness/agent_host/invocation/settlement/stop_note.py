@@ -1,12 +1,31 @@
-"""The one System Note of a host stop, staged from an inbox fact."""
+"""The one System Note of a stop: what it interrupted and which background work it ended.
+
+Every stop follows one rule, whatever the harness and however the Host ended: a turn that a stop
+cut short after it had read its input gets one note, and that input is never replayed.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Collection
+from datetime import UTC, datetime
 from sqlite3 import Connection
 from uuid import UUID
 
 from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
+from base.host.boundary.untyped import object_of
 from base.lm.system_note import wrap_system_note
+from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
+from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
+    OpenTurn,
+    StopCause,
+    TurnStop,
+    drop_stopped_turn,
+    read_open_turn,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    read_projected_turn_for_inbox,
+)
 from meiva_meta_harness.domain.inbox import sqlite_store
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -16,79 +35,185 @@ from meiva_meta_harness.domain.inbox.host_write import (
 )
 from meiva_meta_harness.domain.inbox.host_write import decide_inbound as _decide_inbound
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact
+from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
 
-RESTART_NOTE_PRINCIPAL = OriginPrincipal("system")
-_RESTART_NOTE_KEY = "host-restart-interrupted:"
+_PRINCIPAL = OriginPrincipal("system")
+_TURN_KEY = "host-restart-interrupted:"
+_WORK_KEY = "host-session-stop:"
 # meiva:note
-# A note turn a later restart interrupts gets a note of its own (the agent was resuming work and
-# would otherwise sit idle with it unfinished), up to this many notes in a row for one interrupted
-# input. Each note needs another restart to interrupt it, so the bound only stops a host that
-# restarts on every turn from feeding the agent notes forever.
-MAX_RESTART_NOTES_IN_A_ROW = 3
+# Each note starts a turn, and a turn can be what ends the Host. After this many notes with no
+# completed turn between them the Agent stays idle, and its timeline says so.
+MAX_STOP_NOTES_IN_A_ROW = 3
+_TOOL_CALL_CHARS = 500
+
+_CAUSES = {
+    StopCause.RESTART: "The host restarted and stopped your work at {at}.",
+    StopCause.DEPLOY: "The host restarted for a deploy and stopped your work at {at}.",
+    StopCause.CRASH: (
+        "The host ended without a clean stop (a crash, a kill or a power loss). The last recorded "
+        "activity of your turn was at {at}."
+    ),
+    StopCause.SESSION: "Your harness session ended at {at} while you were working.",
+}
 
 
-def stop_note_text(*, interrupted: int | None, resuming: bool, lost: tuple[str, ...]) -> str:
-    """The one System Note of a host stop: what it interrupted and which background work it ended."""
-    parts = [
-        "The host stopped your work (a deploy, a planned restart, or the host closing your CLI)."
-    ]
+def is_stop_note(fact: HostInboundFact) -> bool:
+    receipt = fact.receipt
+    return receipt.principal == _PRINCIPAL and receipt.operation_key.value.startswith(
+        (_TURN_KEY, _WORK_KEY)
+    )
+
+
+def _shown_time(at: str) -> str:
+    return datetime.fromisoformat(at).astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def _last_tool_call(conn: Connection, turn: OpenTurn) -> str | None:
+    """The newest tool call the timeline holds for `turn`."""
+    row = object_of(
+        conn.execute(
+            "SELECT source, payload, status, COALESCE(started_at, created_at) FROM timeline_items "
+            "WHERE kind = 'tool_call' ORDER BY seq DESC LIMIT 1"
+        ).fetchone
+    )
+    match row:
+        case ((str() | None) as tool, str() as payload, str() as status, str() as at):
+            pass
+        case _:
+            return None
+    if turn.started_at is None or datetime.fromisoformat(at) < datetime.fromisoformat(
+        turn.started_at
+    ):
+        return None
+    shown = payload if len(payload) <= _TOOL_CALL_CHARS else f"{payload[:_TOOL_CALL_CHARS]}…"
+    return (
+        f"Your last recorded tool call was {tool or 'a tool'}, started at {_shown_time(at)} "
+        f"({status}):\n\n{shown}\n\nIt may have taken effect. Check before you repeat it."
+    )
+
+
+def _note_text(
+    stop: TurnStop,
+    *,
+    interrupted: int | None,
+    earlier: int,
+    tool_call: str | None,
+    lost: tuple[str, ...],
+) -> str:
+    parts = [_CAUSES[stop.cause].format(at=_shown_time(stop.at))]
     if interrupted is not None:
         parts.append(
             f"You were working on inbox #{interrupted}. That turn was interrupted and its input "
             "will not be replayed."
         )
-        if resuming:
+        if earlier:
             parts.append(
-                "That input was itself the note of an earlier restart, so the work it resumed is "
-                "not finished."
+                f"This is note {earlier + 1} of at most {MAX_STOP_NOTES_IN_A_ROW} in a row; no "
+                "turn has completed since the first."
             )
+    if tool_call is not None:
+        parts.append(tool_call)
     if lost:
         listed = "\n".join(f"- {item}" for item in lost)
         parts.append(
             "Background work that was still running stopped, and nothing will report back from "
-            f"it:\n\n{listed}\n"
+            f"it:\n\n{listed}"
         )
     else:
         parts.append("Running tools and shell sessions may not have survived.")
     parts.append(
-        "Check the state of what you were doing, tell the user if it matters, and decide how to "
-        "continue."
+        "Check the state of what you were doing, decide whether it still needs doing, and tell the "
+        "user if it matters."
     )
-    return wrap_system_note(" ".join(parts))
+    return wrap_system_note("\n\n".join(parts))
 
 
-# meiva:note
-# The one notice mechanism of a host stop (decision 2026-12-18, rule 5): a stop that interrupted a
-# turn, ended background work, or both, queues one System Note. A note about an interrupted input
-# is keyed by that input's chain, so the note turn a later stop interrupts gets the next note, up
-# to `MAX_RESTART_NOTES_IN_A_ROW`. A stop that interrupted no turn is keyed by `key` (the caller's
-# identity for that stop), so a repeated close of the same work queues it once.
-def stage_stop_note(
+def _interrupted_input(conn: Connection, turn: OpenTurn, parked: Collection[int]) -> int | None:
+    """The first input of `turn` that was read, is not answered, and will not be offered again."""
+    for inbox_id in sorted(turn.inbox_ids):
+        closed = read_projected_turn_for_inbox(conn, inbox_id)
+        if closed is None and inbox_id in parked:
+            return inbox_id
+        if closed is not None and closed.status is ProjectedTurnStatus.INTERRUPTED:
+            return inbox_id
+    return None
+
+
+def _notes_since_a_completed_turn(conn: Connection) -> int:
+    row = object_of(
+        conn.execute(
+            """
+            SELECT COUNT(*) FROM host_inbox
+            WHERE principal = ? AND operation_key GLOB ? AND id > (
+                SELECT COALESCE(MAX(i.inbox_id), 0) FROM host_projected_turn_inputs i
+                JOIN host_projected_turns t ON t.turn_key = i.turn_key
+                WHERE t.status = 'completed'
+            )
+            """,
+            (_PRINCIPAL.value, f"{_TURN_KEY}*"),
+        ).fetchone
+    )
+    match row:
+        case (int() as count,):
+            return count
+        case _:
+            raise ValueError("Malformed stop note count")
+
+
+def _say_the_agent_stays_idle(conn: Connection, inbox_id: int, at: str) -> None:
+    _ = TimelineStoreV4().upsert_item(
+        conn,
+        TimelineItemWrite(
+            item_id=f"stop-notes-ended:{inbox_id}",
+            kind=TimelineItemKind.SYSTEM_NOTE,
+            status=TimelineItemStatus.FAILED,
+            note_type="platform_notice",
+            source="status:failed",
+            show_timestamp=True,
+            payload=(
+                f"This Agent's work was interrupted {MAX_STOP_NOTES_IN_A_ROW + 1} times in a row "
+                "without a completed turn, so it was not started again. Send a message to continue."
+            ),
+            created_at=at,
+        ),
+    )
+
+
+def settle_stop(
     conn: Connection,
     agent: UUID,
+    stop: TurnStop,
     *,
-    interrupted: HostInboundFact | None,
-    lost: tuple[str, ...],
-    key: str | None = None,
+    parked: Collection[int],
+    lost: tuple[str, ...] = (),
 ) -> None:
-    """Queue the one System Note that tells the Agent what a host stop ended."""
-    notes, operation = 0, key
-    if interrupted is not None:
-        receipt = interrupted.receipt
-        notes, root = _note_chain(receipt.operation_key.value, receipt.principal.value)
-        if notes >= MAX_RESTART_NOTES_IN_A_ROW:
-            return
-        operation = _RESTART_NOTE_KEY * (notes + 1) + root
-    if operation is None or (interrupted is None and not lost):
+    """Queue the note a stop owes the Agent, and drop the stopped turn it was owed for.
+
+    `parked` are the read inputs that have no readable record and are not offered again. `lost` is
+    the background work the stop ended.
+    """
+    turn = read_open_turn(conn)
+    stopped = turn if turn is not None and turn.stop is not None else None
+    stop = stop if stopped is None or stopped.stop is None else stopped.stop
+    interrupted = None if stopped is None else _interrupted_input(conn, stopped, parked)
+    drop_stopped_turn(conn)
+    if interrupted is None and not lost:
         return
+    earlier = _notes_since_a_completed_turn(conn)
+    if interrupted is not None and earlier >= MAX_STOP_NOTES_IN_A_ROW:
+        _say_the_agent_stays_idle(conn, interrupted, stop.at)
+        return
+    operation = f"{_WORK_KEY}{stop.at}" if interrupted is None else f"{_TURN_KEY}{interrupted}"
     request = InboundRequest(
         agent=agent,
-        principal=RESTART_NOTE_PRINCIPAL,
+        principal=_PRINCIPAL,
         operation_key=OperationKey(operation),
         kind=InboxKind.SYSTEM_NOTICE,
-        content=stop_note_text(
-            interrupted=None if interrupted is None else interrupted.receipt.inbox_id,
-            resuming=notes > 0,
+        content=_note_text(
+            stop,
+            interrupted=interrupted,
+            earlier=earlier,
+            tool_call=None if stopped is None else _last_tool_call(conn, stopped),
             lost=lost,
         ),
     )
@@ -96,17 +221,3 @@ def stage_stop_note(
     decision = _decide_inbound(receipt, request)
     if isinstance(decision, Insert):
         _ = sqlite_store.insert_inbound(conn, request, digest=decision.digest)
-
-
-def _note_chain(operation_key: str, principal: str) -> tuple[int, str]:
-    """How many restart notes in a row end with the interrupted input, and the input they began from.
-
-    A note's key is one prefix per note in the chain before the operation id of the input the first
-    note was about, so any other input is a chain of none that begins from itself.
-    """
-    if principal != RESTART_NOTE_PRINCIPAL.value or not operation_key.startswith(_RESTART_NOTE_KEY):
-        return 0, operation_key
-    count = 0
-    while operation_key.startswith(_RESTART_NOTE_KEY):
-        operation_key, count = operation_key.removeprefix(_RESTART_NOTE_KEY), count + 1
-    return count, operation_key

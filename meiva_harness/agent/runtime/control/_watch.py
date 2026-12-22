@@ -8,8 +8,7 @@
 # and aborts when the event fires.
 #
 # A signal that lands while no node is interruptible stays pending for the next claim pass.
-# The watcher aborts the current action. The claim node decides whether to halt on interrupt
-# or end the invocation and resume on restart.
+# The watcher aborts the current action, and the claim node ends the turn.
 #
 # The watcher polls on a short cadence (`poll_s`, `INTERRUPT_POLL_S` in production) instead of
 # sharing a wake listener with the claim node's idle wait: a watcher whose cancellation is
@@ -57,7 +56,7 @@ async def watch_for_interrupt(
     meiva_harness_turn: MeivaHarnessTurn,
 ) -> None:
     while not stop.is_set():
-        request = await meiva_harness_turn.poll_stop(None)
+        request = await meiva_harness_turn.poll_stop()
         if request is not None and not stop.is_set() and meiva_harness_turn.deliver_stop(request):
             event.set_request(request)
             return

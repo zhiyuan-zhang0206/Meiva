@@ -4,7 +4,6 @@
 # BaseAgentState (framework layer, static):
 #     messages         — cross-turn LLM history (guarded add_messages reducer: append-only invariant)
 #     halted           — whether the current turn has ended
-#     interrupted_by_restart — a restart ended the model call or code run in flight, so `halted` marks an unfinished turn
 #     turn_active      — the current graph invocation is mid-turn (claim's turn boundary)
 #     non_human_wake   — current run woke solely on non-human inbounds (stamps meiva_non_human_wake)
 #     exit_requested   — claim's END means process exit, not just turn over

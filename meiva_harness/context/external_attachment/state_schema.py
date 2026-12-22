@@ -55,7 +55,6 @@ class BaseAgentState(BaseModel):
     pending_exec_notes: list[AnyMessage] = Field(default_factory=_new_any_messages)
     skill_reads: Annotated[list[str], operator.add] = Field(default_factory=list)
     halted: bool = False
-    interrupted_by_restart: bool = False
     # meiva:note
     # Why this turn ended (`base/api_contracts/ended_with.py`): the agent's own
     # declaration, resolved at claim's turn boundary; the float holds a halting model
@@ -67,7 +66,6 @@ class BaseAgentState(BaseModel):
     turn_active: bool = False
     non_human_wake: bool = False
     exit_requested: bool = False
-    restart_requested: bool = False
     turn_idle: bool = False
     meiva_harness_checkpoint: dict[str, object] | None = None
 

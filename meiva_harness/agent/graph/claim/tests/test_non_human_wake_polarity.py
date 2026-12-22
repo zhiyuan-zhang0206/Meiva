@@ -11,16 +11,11 @@ from base.agents.messages.inbound import ClaimedInbound
 from base.tests.langgraph_views import command_update
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.agent.graph.claim._dispatch import BatchState, resolve_non_human_wake
-from meiva_harness.agent.graph.claim._routing import Routing
 from meiva_harness.agent.graph.claim.node import claim_node_impl, settle_claimed_batch
 from meiva_harness.agent.graph.claim.tests.claim_support import make_runtime, thread_config
 from meiva_harness.agent.messages import NoteTag
 from meiva_harness.agent.state import AgentState
 from meiva_harness.messages.kwargs import read_meiva_kwargs
-
-
-def _routing() -> Routing:
-    return Routing(has_restart=False)
 
 
 def _inbound(
@@ -44,15 +39,13 @@ def test_a_user_message_resolves_human_polarity_from_idle_or_background_run() ->
     human_source = "user"
     idle_state = AgentState(halted=True, turn_active=False, non_human_wake=False)
     assert (
-        resolve_non_human_wake(
-            idle_state, [_inbound(1, source=human_source)], _routing(), BatchState()
-        )
+        resolve_non_human_wake(idle_state, [_inbound(1, source=human_source)], BatchState())
         is False
     )
 
     mixed_batch = [_inbound(1, source="agent:42"), _inbound(2, source=human_source)]
     bg_mid_run = AgentState(halted=False, turn_active=True, non_human_wake=True)
-    assert resolve_non_human_wake(bg_mid_run, mixed_batch, _routing(), BatchState()) is False
+    assert resolve_non_human_wake(bg_mid_run, mixed_batch, BatchState()) is False
 
 
 @pytest.mark.parametrize(
@@ -75,7 +68,7 @@ def test_non_human_wakes_from_idle_resolve_non_human_polarity(
 ) -> None:
     idle_state = AgentState(halted=True, turn_active=False, non_human_wake=False)
     item = _inbound(1, kind=kind, source=source, payload=payload)
-    assert resolve_non_human_wake(idle_state, [item], _routing(), BatchState()) is True
+    assert resolve_non_human_wake(idle_state, [item], BatchState()) is True
 
 
 @pytest.mark.parametrize("initial_polarity", [False, True])
@@ -84,9 +77,7 @@ def test_mid_run_continuations_and_secondary_arrivals_preserve_polarity(
 ) -> None:
     active_state = AgentState(halted=False, turn_active=True, non_human_wake=initial_polarity)
     assert (
-        resolve_non_human_wake(
-            active_state, [_inbound(1, source="agent:99")], _routing(), BatchState()
-        )
+        resolve_non_human_wake(active_state, [_inbound(1, source="agent:99")], BatchState())
         is initial_polarity
     )
 
@@ -94,17 +85,8 @@ def test_mid_run_continuations_and_secondary_arrivals_preserve_polarity(
     for cont_item in (
         _inbound(2, kind="compact_request", source="system"),
         _inbound(3, kind="interrupt", source="user"),
-        _inbound(
-            4,
-            kind="system_note",
-            source="system:restart",
-            payload={"note_tag": NoteTag.LIFECYCLE_RESTART.value},
-        ),
     ):
-        assert (
-            resolve_non_human_wake(halted_mid_run, [cont_item], _routing(), BatchState())
-            is initial_polarity
-        )
+        assert resolve_non_human_wake(halted_mid_run, [cont_item], BatchState()) is initial_polarity
 
 
 # meiva:note
@@ -118,30 +100,10 @@ def test_deferred_human_chat_during_compaction_does_not_flip_polarity_early() ->
         _inbound(1, kind="compact_request", source="system"),
         _inbound(2, kind="chat", source="user"),
     ]
-    assert resolve_non_human_wake(bg_state, batch, _routing(), st) is True
+    assert resolve_non_human_wake(bg_state, batch, st) is True
 
 
-def test_restart_requested_preserves_unfinished_polarity_and_resets_idle() -> None:
-    unfinished_bg = AgentState(halted=False, turn_active=True, non_human_wake=True)
-    st_resume = BatchState(restart_requested=True, restart_preserves_idle=False)
-    assert (
-        resolve_non_human_wake(
-            unfinished_bg, [_inbound(1, kind="restart", source="system")], _routing(), st_resume
-        )
-        is True
-    )
-
-    idle_bg = AgentState(halted=True, turn_active=False, non_human_wake=True)
-    st_idle = BatchState(restart_requested=True, restart_preserves_idle=True)
-    assert (
-        resolve_non_human_wake(
-            idle_bg, [_inbound(2, kind="restart", source="user")], _routing(), st_idle
-        )
-        is False
-    )
-
-
-async def test_claim_node_impl_idle_reset_and_handoff_resume_polarity() -> None:
+async def test_claim_node_impl_resets_polarity_when_the_turn_ends() -> None:
     tid = 7
 
     async def empty_inbox() -> list[ClaimedInbound]:
@@ -162,19 +124,6 @@ async def test_claim_node_impl_idle_reset_and_handoff_resume_polarity() -> None:
         cfg,
     )
     assert command_update(cmd_end).get("non_human_wake") is False
-
-    cmd_restart = await claim_node_impl(
-        AgentState(
-            messages=[SystemMessage(content="sys"), HumanMessage(content="hi")],
-            halted=True,
-            turn_active=True,
-            interrupted_by_restart=True,
-            non_human_wake=True,
-        ),
-        runtime,
-        cfg,
-    )
-    assert "non_human_wake" not in command_update(cmd_restart)
 
 
 async def test_settle_claimed_batch_appends_recency_reminder_only_on_fresh_non_human_wake() -> None:

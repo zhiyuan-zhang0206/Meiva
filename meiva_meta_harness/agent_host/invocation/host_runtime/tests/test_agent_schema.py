@@ -23,6 +23,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_v
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_8 import (
     downgrade_to_version_8,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_9 import (
+    downgrade_to_version_9,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
     read_delivery_batches,
@@ -131,18 +134,24 @@ def test_activation_and_local_opens_reject_an_unstamped_database(tmp_path: Path)
     database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
     with closing(sqlite3.connect(database)) as conn:
         _ = conn.execute("PRAGMA user_version = 0")
-    with pytest.raises(SchemaVersionError, match="version 0, expected 9"):
+    with pytest.raises(SchemaVersionError, match="version 0, expected 10"):
         writes.activate(AGENT)
     for write in (False, True):
         with (
-            pytest.raises(SchemaVersionError, match="version 0, expected 9"),
+            pytest.raises(SchemaVersionError, match="version 0, expected 10"),
             writes.local_turn_transaction(AGENT, write=write),
         ):
             pytest.fail("An unstamped database reached the caller")
 
 
 @pytest.mark.parametrize(
-    "downgrade", [downgrade_to_version_5, downgrade_to_version_6, downgrade_to_version_8]
+    "downgrade",
+    [
+        downgrade_to_version_5,
+        downgrade_to_version_6,
+        downgrade_to_version_8,
+        downgrade_to_version_9,
+    ],
 )
 def test_an_earlier_database_migrates_to_the_fresh_schema(
     tmp_path: Path, downgrade: Callable[[Path], None]
@@ -151,14 +160,14 @@ def test_an_earlier_database_migrates_to_the_fresh_schema(
     database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
     with AGENT_DB.read(database, timeout_s=0) as conn:
         fresh = _objects(conn)
-        columns = conn.execute("PRAGMA table_info(host_bridge_status)").fetchall()
+        columns = conn.execute("PRAGMA table_info(host_open_turn)").fetchall()
     downgrade(database)
 
     assert AGENT_DB.migrate_existing(database, darwin=False, timeout_s=0)
     with AGENT_DB.read(database, timeout_s=0) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone() == (9,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (10,)
         assert _objects(conn) == fresh
-        assert conn.execute("PRAGMA table_info(host_bridge_status)").fetchall() == columns
+        assert conn.execute("PRAGMA table_info(host_open_turn)").fetchall() == columns
 
 
 def test_migration_names_record_items_by_their_place_in_the_record(tmp_path: Path) -> None:

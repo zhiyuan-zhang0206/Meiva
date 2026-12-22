@@ -11,7 +11,7 @@ from base.native_process.runtime_incarnation import RowDisposition
 from meiva.support.context import MeivaContext
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.graph.claim._dispatch import BatchState
-from meiva_harness.agent.graph.claim._routing import ClaimGoto, Routing
+from meiva_harness.agent.graph.claim._routing import ClaimGoto
 from meiva_harness.agent.graph.hooks.compact import (
     build_compact_transition,
     emit_compaction_monitoring,
@@ -76,7 +76,6 @@ async def _compact_outcome(
         _defer_compacted_chats(ctx, st.committed_chat_ids)
         st.new_msgs = _markers_only(st.new_msgs)
         st.committed_chat_ids = []
-    halted = st.restart_preserves_idle and not st.committed_chat_ids
     dump_path = dump_history(
         state.messages,
         ctx.agent_workspace(),
@@ -104,7 +103,7 @@ async def _compact_outcome(
             update={
                 "messages": transition["messages"],
                 "context_reset": transition["context_reset"],
-                "halted": halted,
+                "halted": False,
                 "compact": state.compact.next_segment(),
             },
             goto=INIT_CONTEXT,
@@ -121,8 +120,7 @@ def _defer_compacted_chats(ctx: MeivaContext, row_ids: list[int]) -> None:
 
 
 def _fallthrough_outcome(st: BatchState, *, agent_idle: bool) -> _Outcome:
-
-    halted = st.restart_preserves_idle and not st.committed_chat_ids
+    halted = False
     goto = BEFORE_TURN if st.committed_chat_ids and st.next_goto == CLAIM else st.next_goto
     # meiva:note
     # A batch whose only messages are quiet notes (a failed compaction request, a stop's passive
@@ -147,9 +145,8 @@ async def decide(
     state: _state.AgentState,
     agent_id: UUID,
     st: BatchState,
-    routing: Routing,
 ) -> _Outcome:
-    if st.interrupted and routing.interrupt_applies:
+    if st.interrupted:
         return _interrupt_outcome(st)
 
     if st.compact_summary is not None:
