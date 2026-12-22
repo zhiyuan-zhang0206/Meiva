@@ -81,8 +81,9 @@ def workspace_base() -> Path:
 
 
 # meiva:note
-# The same base for the agent `context` acts as, over the two homes the context carries: its
-# workspace under the Meiva home once an identity is established, else the invoking user's home.
+# The same base for the agent `context` acts as: the workspace the Host names when one launched this
+# process, else the one under the Meiva home the context carries, and the invoking user's home
+# before an identity is established.
 # A caller that holds the process context (an agent turn, a self action) takes the base from here
 # and reads no home of its own; `workspace_base()` is the form for a caller with no context in
 # hand.
@@ -90,7 +91,8 @@ def workspace_base_for(context: MeivaContext) -> Path:
     aid = agent_identity.agent_id(context)
     if aid is None:
         return context.require_user_home()
-    return context.agent_workspace(aid)
+    host = attachment_transport.node_host_client()
+    return context.agent_workspace(aid) if host is None else host.identity().workspace
 
 
 def default_cwd() -> str:

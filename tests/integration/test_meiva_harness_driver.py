@@ -29,6 +29,7 @@ from base.api_contracts.harness.arp.events import (
     SessionFailed,
     SessionStarted,
     TextDelta,
+    ToolResult,
     TurnCompleted,
     TurnStarted,
 )
@@ -82,6 +83,7 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 _MODEL = "claude-haiku-4-5-20251001"
 _FAST = "meiva_harness.tests.fake_model:make_model"
 _SLOW = "meiva_harness.tests.fake_model:make_slow_model"
+_SDK_MEMBERS = "meiva_harness.tests.fake_model:make_sdk_members_model"
 
 
 class _Wake:
@@ -129,7 +131,7 @@ def _host(home: Path) -> HostLocalWrites:
     return writes
 
 
-def _node_config(home: Path) -> HostConfig:
+def _node_config(home: Path, *, enable_sdk: bool) -> HostConfig:
     workspace = home / "workspace"
     workspace.mkdir(exist_ok=True)
     return HostConfig(
@@ -148,6 +150,7 @@ def _node_config(home: Path) -> HostConfig:
             )
         ],
         port=1,
+        enable_sdk=enable_sdk,
         credentials_file=Path("credentials"),
     )
 
@@ -157,6 +160,7 @@ def _config(
     *,
     credentials: HostCredentials | None = None,
     llm_override: str = _FAST,
+    enable_sdk: bool = False,
 ) -> MeivaHarnessConfig:
     homes = ProcessHomes(home.resolve(), home.resolve(), home.resolve())
     environment = process_environment(
@@ -180,7 +184,7 @@ def _config(
     )
     credentials_file.chmod(0o600)
     built = meiva_harness_configs(
-        _node_config(home),
+        _node_config(home, enable_sdk=enable_sdk),
         homes=homes,
         environment=environment,
         credentials_uid=os.geteuid(),
@@ -271,6 +275,35 @@ def _assert_sealed_batches(
     complete = "\n".join(item.payload for item in observations[1].committed.items)
     assert "Queued member one" in complete
     assert "Queued member two" in complete
+
+
+@pytest.mark.parametrize(
+    ("enable_sdk", "present"),
+    [
+        (
+            True,
+            "agents,agents.spawn,files,mcps,schedules,self,self.attach,ui,understand",
+        ),
+        (False, "files,mcps,understand"),
+    ],
+)
+async def test_executed_code_sees_every_sdk_member_that_works(
+    tmp_path: Path, enable_sdk: bool, present: str
+) -> None:
+    home = tmp_path.resolve()
+    writes = _host(home)
+    config = _config(home, llm_override=_SDK_MEMBERS, enable_sdk=enable_sdk)
+    factory = MeivaHarnessSessions(lambda _agent: config, writes, clock=_clock())
+    offer = _offer(writes, "List your SDK")
+    session = await factory.open_session(AGENT, offer)
+    try:
+        async with aclosing(session.events()) as events:
+            await _deliver(factory, session, offer)
+            result = await _wait_for(events, ToolResult)
+            assert f"SDK:{present}\n" in str(result.content)
+            _ = await _wait_for(events, TurnCompleted)
+    finally:
+        await session.close()
 
 
 async def test_resident_child_keeps_sdk_scope_and_projects_successive_batches(

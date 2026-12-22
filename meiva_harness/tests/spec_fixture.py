@@ -38,16 +38,7 @@ def default_settings(*, llm_override: str = "") -> dict[str, JsonValue]:
         for name, domain in SETTING_DOMAINS.items()
     }
     settings["llm_model"] = MODEL
-    settings["sdk_disable"] = [
-        "files",
-        "mcps",
-        "schedules",
-        "understand",
-        "agents.spawn",
-        "agents.spawn_impl",
-        "self.attach",
-        "self.compact",
-    ]
+    settings["sdk_disable"] = ["self.compact"]
     settings["reasoning_effort"] = ""
     settings["llm_override"] = llm_override
     return settings

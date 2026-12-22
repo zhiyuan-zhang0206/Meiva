@@ -14,17 +14,25 @@
 import errno
 import os
 import resource
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from dataclasses import replace
 from multiprocessing import get_context
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
 import meiva
+from meiva.mcps.tests.stub_daemon import CLOSE, Respond, StubDaemon, line
+from meiva.mcps.tests.stub_daemon import stub_daemon as stub_daemon
+from meiva.sdk_surface import process_context
 from meiva.support.context import MeivaContext
 from meiva.support.context.identity import AgentIdentity
 from meiva.tests.fixtures.pin_agent import pin_agent, pin_no_identity
 from meiva.tests.fixtures.workspace import workspace as workspace
+
+_AGENT_UUID = UUID("0190a000-0000-7000-8000-000000000001")
 
 # Permission tests are ineffective when run as root (root bypasses all fs permissions). CI container
 # defaults to root, local dev / prod is non-root.
@@ -432,6 +440,28 @@ def test_the_workspace_base_of_a_context_follows_the_homes_it_carries(tmp_path: 
     assert meiva.files.workspace_base_for(agent) == meiva_home / "workspaces" / "7"
     bare = MeivaContext(meiva_home=meiva_home, user_home=user_home)
     assert meiva.files.workspace_base_for(bare) == user_home
+
+
+# meiva:note
+# A Host names the Agent's workspace, which need not be the numbered directory under the Meiva home.
+# `meiva.files` and `meiva.self.attach` read the base through different doors and must agree, or an
+# Agent could not attach a file it just wrote by its relative name.
+def test_both_workspace_bases_are_the_one_the_host_names(
+    tmp_path: Path, stub_daemon: Callable[[Respond], StubDaemon]
+) -> None:
+    workspace = tmp_path / "host-workspace"
+    host = stub_daemon(
+        lambda _request: [
+            line({"result": "identity", "agent": str(_AGENT_UUID), "workspace": str(workspace)}),
+            CLOSE,
+        ]
+    )
+    pin_agent(7)
+    bound = replace(process_context.current_context(), environ={"MEIVA_HOST_SDK_SOCKET": host.path})
+    process_context.unbind_context()
+    process_context.bind_context(bound)
+    assert meiva.files.workspace_base() == workspace
+    assert meiva.files.workspace_base_for(bound) == workspace
 
 
 def test_tilde_expanduser(default_home: Path) -> None:

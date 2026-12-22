@@ -1,4 +1,4 @@
-exports = ["line_streams.py"]
+exports = ["line_streams.py", "stub_daemon.py"]
 
 [uses]
 "_mcps_helpers.py" = ["stub_daemon.py"]

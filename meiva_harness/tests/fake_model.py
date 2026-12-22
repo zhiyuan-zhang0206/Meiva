@@ -94,6 +94,37 @@ def make_slow_model(model: str, *, agent_id: int | None = None) -> ScriptedHarne
     return ScriptedHarnessModel(responses=[_response("Too late")], first_delay_s=30.0)
 
 
+_SDK_MEMBERS_CODE = """
+import meiva
+names = ("agents", "agents.spawn", "files", "mcps", "schedules", "self", "self.attach",
+         "self.compact", "ui", "understand")
+def present(name):
+    target = meiva
+    for part in name.split("."):
+        target = getattr(target, part, None)
+    return target is not None
+print("SDK:" + ",".join(name for name in names if present(name)))
+"""
+
+
+def make_sdk_members_model(model: str, *, agent_id: int | None = None) -> ScriptedHarnessModel:
+    _ = model, agent_id
+    call = AIMessageChunk(
+        content="",
+        tool_calls=[
+            {
+                "name": "execute_code",
+                "args": {"code": _SDK_MEMBERS_CODE},
+                "id": "sdk-members",
+                "type": "tool_call",
+            }
+        ],
+        response_metadata={"model_provider": "anthropic", "stop_reason": "tool_use"},
+        usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+    )
+    return ScriptedHarnessModel(responses=[call, _response("Members listed")])
+
+
 OVERRIDE = f"{__name__}:make_model"
 
 
