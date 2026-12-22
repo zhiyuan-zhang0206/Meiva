@@ -15,7 +15,6 @@ from base.api_contracts.harness.model.model_catalog import ModelSpec, ModelTunin
 from base.api_contracts.harness.model.reasoning_effort import validate_effort
 from meiva_harness.lm.provider_api import (
     BuildContext,
-    PriceRates,
     ProviderBinding,
     ProviderContribution,
 )
@@ -66,7 +65,7 @@ def build(ctx: BuildContext) -> BaseChatModel:
     # another host is a provider change, not a per-host setting. The
     # `/compatible-mode/v1` suffix is the load-bearing part — `/api/v1` on the same
     # host is DashScope's native protocol and 404s this client's paths. Regions price
-    # differently, so repointing it means re-checking the PriceRates declarations below too.
+    # differently, so repointing it means re-checking the pricing archive entries too.
     # Qwen streams its thinking in the delta's `reasoning_content` field,
     # which ReasoningContentChatModel recovers into canonical thinking blocks —
     # the same reason glm / mimo use it rather than bare ChatOpenAI.
@@ -190,32 +189,6 @@ PROVIDER = ProviderContribution(
             # API), but the compatible-mode binding renders image blocks only —
             # same conservatism as qwen3.8-max's entry.
             media_types=frozenset({"image"}),
-        ),
-    },
-    pricing={
-        "qwen3.8-max": PriceRates(
-            cache_miss=1.65,
-            cache_hit=0.206,
-            output=4.951,
-            source_url="https://www.alibabacloud.com/help/en/model-studio/qwen3-8-max",
-            source_checked_at="2026-08-20",
-            vendor="alibaba",
-        ),
-        "qwen3.8-27b": PriceRates(
-            cache_miss=0.424,
-            cache_hit=0.085,
-            output=1.696,
-            source_url="https://www.alibabacloud.com/help/en/model-studio/qwen3-8-27b",
-            source_checked_at="2026-08-20",
-            vendor="alibaba",
-        ),
-        "qwen3.8-flash": PriceRates(
-            cache_miss=0.113,
-            cache_hit=0.014,
-            output=0.382,
-            source_url="https://www.alibabacloud.com/help/en/model-studio/qwen3-8-flash",
-            source_checked_at="2026-09-02",
-            vendor="alibaba",
         ),
     },
 )

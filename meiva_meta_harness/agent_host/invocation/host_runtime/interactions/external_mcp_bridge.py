@@ -21,6 +21,7 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.host.self_capability import INBOX_MESSAGE_EVENT_TYPE
 from base.api_contracts.identity import try_parse_agent_alias
 from base.lm.pricing import PriceBook
+from base.lm.pricing.archive import load_price_book
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer import PeerDelivery
@@ -65,7 +66,6 @@ from ..host_db import (
 from ..host_db.agent_numbers import AgentNumbers
 from ..host_db.bridge_identity import BridgeIdentityStore
 from ..host_db.mcp_subscriptions import read_last_contact
-from .bridge_daemon.events import default_bridge_prices
 from .bridge_daemon.service import HostBridgeProtocol
 from .mcp_ops.attached_status import AttachedRunStatusReader
 from .mcp_ops.bridge_routes import bridge_credentials, bridge_routes, session_claims
@@ -354,7 +354,7 @@ def build_external_mcp_router(
             bridge_identity.active_bindings,
             sender_lookup=bridge._sender,
             notify=bridge._notify_snapshot,
-            prices=default_bridge_prices() if bridge_prices is None else bridge_prices,
+            prices=load_price_book() if bridge_prices is None else bridge_prices,
             on_model_observed=on_bridge_model,
         )
         router.include_router(

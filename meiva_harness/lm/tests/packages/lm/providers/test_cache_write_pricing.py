@@ -7,10 +7,9 @@ from langchain_anthropic.chat_models import _create_usage_metadata
 from langchain_core.messages import AIMessage
 
 from base.lm import pricing
-from base.lm.pricing import CacheTokens, PriceRates, cost_usd, plugin_model_price, quote
+from base.lm.pricing import CacheTokens, cost_usd, quote
 from base.lm.pricing.cache_writes import cache_write_tokens
 from meiva_harness.lm.catalog import ModelCatalog
-from meiva_harness.lm.provider_api import PricePeriod, PriceTier
 from meiva_harness.lm.usage import UsageOptions, log_usage_from_message
 
 
@@ -120,23 +119,6 @@ def test_quote_rejects_writes_exceeding_total_input(
 
 def test_reported_writes_without_declared_rates_remain_unpriced(prices: pricing.PriceBook) -> None:
     assert quote("gpt-6.1-sol", 100, 10, CacheTokens(write_5m=100), prices=prices) is None
-
-
-@pytest.mark.parametrize("rate", [-1.0, float("nan"), float("inf")])
-def test_invalid_flat_write_rate_is_rejected_even_with_periods(rate: float) -> None:
-    with pytest.raises(ValueError, match="finite and non-negative"):
-        plugin_model_price(
-            "fixture",
-            PriceRates(
-                cache_miss=4,
-                cache_hit=0.2,
-                output=20,
-                cache_write_5m=rate,
-                source_url="https://example.com/pricing",
-                source_checked_at="2026-10-08",
-                periods=(PricePeriod(None, None, (PriceTier(0, None, "4", "0.2", "20"),)),),
-            ),
-        )
 
 
 @pytest.mark.parametrize("speed,multiplier", [("fast", 2), ("standard", 1)])

@@ -21,18 +21,6 @@ if TYPE_CHECKING:
 
 from base.api_contracts.harness.model.model_catalog import ModelSpec
 from base.host.env.agent_env import ModelOverrides, PromptCacheTtl
-from base.lm.pricing.catalog import (
-    PricePeriod as PricePeriod,
-)
-from base.lm.pricing.catalog import (
-    PriceRates as PriceRates,
-)
-from base.lm.pricing.catalog import (
-    PriceTier as PriceTier,
-)
-from base.lm.pricing.catalog import (
-    PriceWindow as PriceWindow,
-)
 from base.lm.provider_keys import ProviderKeys
 from meiva_harness.lm.compat.stop import StopSpec
 
@@ -40,7 +28,7 @@ from meiva_harness.lm.compat.stop import StopSpec
 # current version. A plugin written against an older shape keeps working —
 # consumers of a new field must degrade when it is absent. (Mirrors the
 # plugin-spec-v2 ``engines.meiva`` host-compatibility idea.)
-PROVIDER_API_VERSION = 4
+PROVIDER_API_VERSION = 5
 
 
 class InferenceSpeed(StrEnum):
@@ -136,10 +124,9 @@ class ProviderBinding:
 
 @dataclass(frozen=True)
 class ProviderContribution:
-    """What one provider declares: the dispatch binding, the chat-model rows it owns and
-    their live prices. A `provider.py` returns these from `contribute()`
+    """What one provider declares: the dispatch binding and the chat-model rows it owns.
+    A `provider.py` returns these from `contribute()`
     (`FeatureContributions.providers`); `CatalogBuilder.install` is the only thing that acts on them."""
 
     binding: ProviderBinding
     models: Mapping[str, ModelSpec]
-    pricing: Mapping[str, PriceRates]

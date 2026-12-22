@@ -12,7 +12,6 @@ from base.lm.decision_types import (
     DecisionBuildContext,
     DecisionModelSpec,
 )
-from base.lm.pricing.catalog import PriceRates
 
 from .default_config import LocalDecisionConfig
 from .local_binding import LocalDecisionBinding
@@ -36,17 +35,6 @@ def local_contribution(config: BaseModel) -> DecisionProviderContribution:
                 max_request_tokens=row.max_request_tokens,
             )
             for model_id, row in snapshot.local_models.items()
-        },
-        pricing={
-            model_id: PriceRates(
-                cache_miss=0.0,
-                cache_hit=0.0,
-                output=0.0,
-                source_url="https://github.com/NandhaKishorM/laya/blob/v0.4.17/laya/serve.py",
-                source_checked_at="2026-10-29",
-                vendor="local",
-            )
-            for model_id in snapshot.local_models
         },
         requires_key=False,
     )

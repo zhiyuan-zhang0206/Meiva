@@ -1,4 +1,4 @@
-"""The model catalog: every model, binding, stop vocabulary and price a process knows.
+"""The model catalog: every model, binding and stop vocabulary a process knows, and the prices.
 
 A `ModelCatalog` is an immutable value. `CatalogBuilder` is how one is made: the provider
 registry (`meiva_harness/lm/providers/registry.py`) installs each built-in provider's `ProviderContribution`
@@ -18,21 +18,20 @@ them. A chat prefix may overlap a decision prefix only of the same vendor.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from functools import cached_property
 from types import MappingProxyType
 
 from base.api_contracts.harness.model.model_catalog import ModelSpec, validate_models, validate_spec
 from base.api_contracts.harness.model.operations import ModelFacts
-from base.api_contracts.usage import UsageLedger
 from base.lm.decision.catalog import DecisionCatalog
 from base.lm.decision.provider import (
     ProviderRegistrationError,
     prefixes_overlap,
     require_prefix_form,
 )
-from base.lm.pricing import ModelPrice, PriceBook, plugin_model_price
+from base.lm.pricing import PriceBook
 from meiva_harness.lm.catalog.provider_contract import ProviderBinding, ProviderContribution
 from meiva_harness.lm.compat.stop import StopSpec
 
@@ -45,9 +44,6 @@ class ModelCatalog:
     bindings: Mapping[str, ProviderBinding]
     stops: Mapping[str, StopSpec]
     prices: PriceBook
-    usage_ledger: Callable[[], UsageLedger | None] | None = field(
-        default=None, kw_only=True, repr=False, compare=False
-    )
     decisions: DecisionCatalog
     """The decision models. Disjoint from ``models`` by construction."""
 
@@ -158,20 +154,19 @@ def _check_prefix(
 class CatalogBuilder:
     """Accumulates provider declarations; `build()` validates and freezes them."""
 
-    def __init__(self, archive: Mapping[str, ModelPrice], decisions: DecisionCatalog) -> None:
+    def __init__(self, prices: PriceBook, decisions: DecisionCatalog) -> None:
         self._models: dict[str, ModelSpec] = {}
         self._bindings: dict[str, ProviderBinding] = {}
         self._stops: dict[str, StopSpec] = {}
-        self._plugin_prices: dict[str, ModelPrice] = {}
         self._decisions = decisions
-        self._archive = archive
+        self._prices = prices
 
     @property
     def has_bindings(self) -> bool:
         return bool(self._bindings)
 
     def install(self, plugin: str, contribution: ProviderContribution) -> None:
-        """Install one declared provider. Models validate first, then prices, the stop
+        """Install one declared provider. Models validate first, then the stop
         vocabulary and the binding.
 
         A contract violation raises `ProviderRegistrationError` (a ValueError): installation
@@ -183,10 +178,8 @@ class CatalogBuilder:
     def _install(self, plugin: str, contribution: ProviderContribution) -> None:
         binding = contribution.binding
         models = contribution.models
-        pricing = contribution.pricing
         _check_prefix(plugin, binding, self._bindings, self._decisions)
         self._validate_model_declarations(plugin, contribution)
-        prices = PriceBook(self._archive, self._plugin_prices)
         for model_id, spec in models.items():
             if spec.fast_of is not None and binding.served_speed is None:
                 raise ProviderRegistrationError(
@@ -197,18 +190,10 @@ class CatalogBuilder:
                     model_id,
                     spec,
                     anthropic_protocol=binding.anthropic_protocol,
-                    prices=prices,
-                    pending_price_models=pricing.keys(),
+                    prices=self._prices,
                 )
             except (ValueError, RuntimeError) as exc:
                 raise ProviderRegistrationError(str(exc)) from exc
-        try:
-            new_prices = {
-                model_id: plugin_model_price(model_id, price, plugin=plugin)
-                for model_id, price in pricing.items()
-            }
-        except ValueError as exc:
-            raise ProviderRegistrationError(str(exc)) from exc
         stop_spec = binding.stop_spec
         if stop_spec is not None and stop_spec.provider_key in self._stops:
             raise ProviderRegistrationError(
@@ -218,7 +203,6 @@ class CatalogBuilder:
             )
 
         self._models.update(models)
-        self._plugin_prices.update(new_prices)
         if stop_spec is not None:
             self._stops[stop_spec.provider_key] = stop_spec
         self._bindings[binding.prefix] = binding
@@ -227,15 +211,8 @@ class CatalogBuilder:
         """Reject declaration ownership collisions before changing the builder."""
         binding = contribution.binding
         models = contribution.models
-        pricing = contribution.pricing
         provider = binding.provider_key or binding.prefix.rstrip("-")
 
-        extra_prices = set(pricing) - set(models)
-        if extra_prices:
-            raise ProviderRegistrationError(
-                f"provider {plugin!r}: prices declared for unregistered models "
-                f"{sorted(extra_prices)!r}"
-            )
         for model_id, spec in models.items():
             if not model_id.startswith(binding.prefix):
                 raise ProviderRegistrationError(
@@ -261,7 +238,6 @@ class CatalogBuilder:
 
     def build(self) -> ModelCatalog:
         """Validate the complete model graph and freeze it."""
-        prices = PriceBook(self._archive, self._plugin_prices)
         anthropic_protocol_by_model = {
             model_id: binding.anthropic_protocol
             for prefix, binding in self._bindings.items()
@@ -269,13 +245,15 @@ class CatalogBuilder:
             if model_id.startswith(prefix)
         }
         validate_models(
-            self._models, prices=prices, anthropic_protocol_by_model=anthropic_protocol_by_model
+            self._models,
+            prices=self._prices,
+            anthropic_protocol_by_model=anthropic_protocol_by_model,
         )
         return ModelCatalog(
             models=MappingProxyType(dict(self._models)),
             bindings=MappingProxyType(dict(self._bindings)),
             stops=MappingProxyType(dict(self._stops)),
-            prices=prices,
+            prices=self._prices,
             decisions=self._decisions,
         )
 

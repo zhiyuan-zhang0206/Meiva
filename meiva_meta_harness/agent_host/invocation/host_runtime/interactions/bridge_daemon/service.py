@@ -22,13 +22,13 @@ from base.api_contracts.external_bridge.wire import (
     BridgeWatermark,
 )
 from base.lm.pricing import PriceBook
+from base.lm.pricing.archive import load_price_book
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, SenderLookup
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 
 from .events import (
     append_events_with_items,
-    default_bridge_prices,
     event_watermark,
     latest_applied_model,
 )
@@ -49,7 +49,7 @@ class HostBridgeProtocol:
     sender_lookup: SenderLookup | None = None
     notify: Callable[[UUID], None] | None = None
     publish_item: Callable[[UUID, TimelineItemV4], None] | None = None
-    prices: PriceBook = field(default_factory=default_bridge_prices)
+    prices: PriceBook = field(default_factory=load_price_book)
     on_model_observed: Callable[[UUID, str | None, str | None], bool] | None = None
 
     async def read_bindings(self, token: str) -> BridgeBindings:

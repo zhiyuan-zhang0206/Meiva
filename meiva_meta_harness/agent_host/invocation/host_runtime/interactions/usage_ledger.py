@@ -15,7 +15,7 @@ from base.api_contracts.web.statistics import (
 )
 from base.host.boundary.untyped import object_of
 from base.lm.pricing import PriceBook
-from base.lm.pricing.archive import load_archive
+from base.lm.pricing.archive import load_price_book
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 from meiva_meta_harness.agent_host.invocation.provider.usage_record import (
     HostUsageRow,
@@ -186,16 +186,12 @@ def price_meiva_call(
     return row if call.cost_usd is None else replace(row, cost_usd=call.cost_usd, priced=True)
 
 
-def default_price_book() -> PriceBook:
-    return PriceBook(load_archive(), {})
-
-
 @dataclass(slots=True)
 class HostUsageLedgerService:
     writes: HostLocalWrites
     now: Callable[[], datetime]
     lookup_alias: Callable[[UUID], int | None] | None = None
-    prices: PriceBook = field(default_factory=default_price_book)
+    prices: PriceBook = field(default_factory=load_price_book)
 
     def query_activity(
         self,

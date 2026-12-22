@@ -1,19 +1,13 @@
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime
-from pathlib import Path
-from typing import Any, cast
 
 import pytest
 
-from base.lm import pricing
 from base.lm.pricing import (
     CacheTokens,
     CostQuote,
-    PriceRates,
     Rates,
-    parse_catalog,
     quote,
     rates_at,
 )
@@ -21,24 +15,18 @@ from base.paths import meiva_home
 from meiva_harness.lm.providers.registry import build_model_catalog
 
 # meiva:note
-# Tree scan: the tables below are the checked-in declarations and the archive they mirror, so
-# the PR selector runs this file in every subset (a provider-only edit selects nothing else).
+# Tree scan: these pin rates in the pricing archive, so the PR selector runs this file in every
+# subset (an archive-only edit selects nothing else).
 # meiva:link base/lm/pricing/docs/pricing.md
 pytestmark = pytest.mark.registry
 
-_ARCHIVE_PATH = Path(__file__).resolve().parents[6] / "base/lm/pricing/pricing_catalog_archive.json"
 _HISTORICAL = datetime(2026, 8, 1, tzinfo=UTC)
 _CURRENT = datetime(2026, 9, 5, tzinfo=UTC)
 _PEAK_WINDOW = datetime(2026, 9, 5, 2, tzinfo=UTC)
 _FUTURE = datetime(2027, 1, 5, tzinfo=UTC)
 
 
-def _archive_catalog() -> dict[str, pricing.ModelPrice]:
-    raw = cast(dict[str, Any], json.loads(_ARCHIVE_PATH.read_text(encoding="utf-8")))
-    return parse_catalog(raw)
-
-
-def test_qa_pricing_scenarios_use_plugin_runtime_semantics() -> None:
+def test_qa_pricing_scenarios() -> None:
     model_catalog = build_model_catalog(home=meiva_home())
     assert rates_at(
         "deepseek-v4-pro", _PEAK_WINDOW, 1_000_000, prices=model_catalog.prices
@@ -55,21 +43,6 @@ def test_qa_pricing_scenarios_use_plugin_runtime_semantics() -> None:
     assert rates_at("deepseek-v4-pro", _HISTORICAL, 1, prices=model_catalog.prices) == Rates(
         0.435, 0.003625, 0.87
     )
-
-
-def test_all_plugin_models_match_archive_at_four_instant_classes() -> None:
-    model_catalog = build_model_catalog(home=meiva_home())
-    archive = _archive_catalog()
-
-    assert model_catalog.prices.plugin, "no plugin prices loaded"
-    for model, plugin_price in sorted(model_catalog.prices.plugin.items()):
-        assert model in archive
-        input_tokens = 200_001 if model == "gemini-3.1-pro-preview" else 1_000_000
-        for instant in (_HISTORICAL, _CURRENT, _PEAK_WINDOW, _FUTURE):
-            assert rates_at(model, instant, input_tokens, prices=model_catalog.prices) == archive[
-                model
-            ].rates_at(instant, input_tokens), f"{model} differs at {instant.isoformat()}"
-        assert plugin_price.periods == archive[model].periods
 
 
 def test_sonnet_5_5_cache_read_cut_boundary() -> None:
@@ -143,7 +116,7 @@ def test_new_model_rates_and_272k_boundary() -> None:
         assert rates_at(model, _FUTURE, 272_001, prices=model_catalog.prices) == tier2
 
 
-def test_future_plugin_period_is_used_by_quote_without_bot_sync() -> None:
+def test_future_period_is_used_by_quote() -> None:
     model_catalog = build_model_catalog(home=meiva_home())
     result = quote(
         "gemini-3.7-flash",
@@ -155,30 +128,6 @@ def test_future_plugin_period_is_used_by_quote_without_bot_sync() -> None:
     )
 
     assert result == CostQuote(cost_usd=7.65, rates=Rates(1.50, 0.15, 7.50))
-
-
-def test_flat_plugin_price_remains_an_unbounded_compatibility_shortcut() -> None:
-    model = "fixture-flat-price"
-    price = pricing.plugin_model_price(
-        model,
-        PriceRates(
-            cache_miss=1.0,
-            cache_hit=0.1,
-            output=3.0,
-            source_url="https://example.com/pricing",
-            source_checked_at="2026-09-05",
-            vendor="fixture",
-        ),
-        plugin="fixture",
-    )
-    book = pricing.PriceBook({}, {model: price})
-
-    assert book.rates_at(model, datetime(1900, 1, 1, 2, tzinfo=UTC), 300_000) == Rates(
-        1.0, 0.1, 3.0
-    )
-    assert book.rates_at(model, datetime(2100, 1, 1, 2, tzinfo=UTC), 300_000) == Rates(
-        1.0, 0.1, 3.0
-    )
 
 
 def test_haiku_5_5_whole_request_price_boundary_includes_cached_input() -> None:

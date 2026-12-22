@@ -12,7 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from base.lm.decision.providers.registry import build_decision_catalog
-from base.lm.pricing.archive import load_archive
+from base.lm.pricing.archive import load_price_book
 from meiva_harness.lm.catalog import CatalogBuilder, ModelCatalog
 from meiva_harness.lm.providers.alibaba import provider as alibaba
 from meiva_harness.lm.providers.anthropic import provider as anthropic
@@ -29,7 +29,7 @@ def build_model_catalog(*, home: Path) -> ModelCatalog:
 
     ``home`` locates the user's local decision registrations.
     """
-    builder = CatalogBuilder(load_archive(), build_decision_catalog(home=home))
+    builder = CatalogBuilder(load_price_book(), build_decision_catalog(home=home))
     for owner, contributions in (
         ("alibaba", alibaba.PROVIDERS),
         ("anthropic", anthropic.PROVIDERS),

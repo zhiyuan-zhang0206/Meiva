@@ -6,9 +6,9 @@ from __future__ import annotations
 
 import pkgutil
 
-from base.lm.pricing import ModelPrice, parse_archive
+from base.lm.pricing import ModelPrice, PriceBook, parse_archive
 
-__all__ = ["load_archive"]
+__all__ = ["load_archive", "load_price_book"]
 
 
 def load_archive() -> dict[str, ModelPrice]:
@@ -16,3 +16,8 @@ def load_archive() -> dict[str, ModelPrice]:
     if data is None:
         raise FileNotFoundError("pricing_catalog_archive.json is missing from base.lm.pricing")
     return parse_archive(data)
+
+
+def load_price_book() -> PriceBook:
+    """The one price lookup: the Meiva Harness catalog and Host accounting both use it."""
+    return PriceBook(load_archive())

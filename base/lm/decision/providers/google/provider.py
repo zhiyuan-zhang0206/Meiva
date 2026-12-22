@@ -19,7 +19,6 @@ from base.lm.decision_types import (
     DecisionResult,
     Question,
 )
-from base.lm.pricing.catalog import PriceRates
 
 from . import protocol
 
@@ -80,27 +79,5 @@ DECISION_PROVIDER = DecisionProviderContribution(
     models={
         MODEL: _DECISION_SPEC,
         MODEL_V1: _DECISION_SPEC,
-    },
-    pricing={
-        MODEL: PriceRates(
-            cache_miss=0.10,
-            cache_hit=0.10,
-            output=0.0,
-            source_url=(
-                "https://blog.google/innovation-and-ai/technology/developers-tools/gemini-decisions-api/"
-            ),
-            source_checked_at="2026-12-16",
-            vendor="google",
-        ),
-        MODEL_V1: PriceRates(
-            cache_miss=0.10,
-            cache_hit=0.10,
-            output=0.0,
-            source_url=(
-                "https://blog.google/innovation-and-ai/technology/developers-tools/gemini-decisions-api/"
-            ),
-            source_checked_at="2026-11-12",
-            vendor="google",
-        ),
     },
 )

@@ -16,7 +16,6 @@ from base.lm.decision_types import (
     DecisionResult,
     Question,
 )
-from base.lm.pricing.catalog import PriceRates
 from base.log import logger
 
 _ENDPOINT = "https://console.nace.ai/v1/systemone"
@@ -64,16 +63,6 @@ NACE_PROVIDER = DecisionProviderContribution(
             context_window=262_144,
             media_types=frozenset({"image"}),
             max_questions=_MAX_QUESTIONS,
-        ),
-    },
-    pricing={
-        _MODEL_MAX: PriceRates(
-            cache_miss=0.03,
-            cache_hit=0.03,
-            output=0.0,
-            source_url="https://console.nace.ai/docs/drex/reference/pricing",
-            source_checked_at="2026-11-29",
-            vendor="nace",
         ),
     },
 )

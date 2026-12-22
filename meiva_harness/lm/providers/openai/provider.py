@@ -2,9 +2,9 @@
 
 # meiva:note
 # The provider face: how a ``gpt-*`` call is built, and the contributions the plugin declares.
-# The declarations' bulk — the models served, their price lattice and the independently priced
-# Fast service — lives in sibling modules of this package, so a new OpenAI model adds rows there
-# instead of growing one module past its budget.
+# The models served and the Fast service list live in sibling modules of this package, so a new
+# OpenAI model adds rows there instead of growing one module past its budget. Chat prices are in
+# the pricing archive.
 
 from __future__ import annotations
 
@@ -29,9 +29,8 @@ from meiva_harness.lm.provider_api import (
     ProviderContribution,
     with_fast_variants,
 )
-from meiva_harness.lm.providers.openai.fast_prices import FAST_PRICES, FAST_TPS
+from meiva_harness.lm.providers.openai.fast_services import FAST_MODELS, FAST_TPS
 from meiva_harness.lm.providers.openai.models import EFFORT_LEVELS, MODELS
-from meiva_harness.lm.providers.openai.prices import PRICES
 
 
 class OpenAIServiceTier(StrEnum):
@@ -121,9 +120,8 @@ PROVIDER = ProviderContribution(
         ),
     ),
     models=MODELS,
-    pricing=PRICES,
 )
 
 
 # Standard and independently priced Fast inference services.
-PROVIDERS = (with_fast_variants(PROVIDER, FAST_PRICES, reference_tps=FAST_TPS),)
+PROVIDERS = (with_fast_variants(PROVIDER, FAST_MODELS, reference_tps=FAST_TPS),)

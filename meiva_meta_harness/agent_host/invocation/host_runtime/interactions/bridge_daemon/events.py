@@ -32,7 +32,7 @@ from base.api_contracts.harness.values import AttachedRunStatus, AttachmentInfo
 from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from base.lm.pricing import PriceBook
-from base.lm.pricing.archive import load_archive
+from base.lm.pricing.archive import load_price_book
 from meiva_meta_harness.agent_host.invocation.provider.usage_record import price_usage_row
 from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import upsert_usage_rows
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
@@ -93,10 +93,6 @@ def read_bridge_background(
             return tuple(_to_background_item(entry) for entry in _BACKGROUND.validate_json(raw))
         case _:
             raise ValueError("Malformed Bridge background row")
-
-
-def default_bridge_prices() -> PriceBook:
-    return PriceBook(load_archive(), {})
 
 
 def latest_applied_model(
@@ -552,7 +548,7 @@ def append_events_with_items(
                 "Bridge batch is not contiguous; resume after the watermark",
                 watermark=committed,
             )
-    book = default_bridge_prices() if prices is None else prices
+    book = load_price_book() if prices is None else prices
     upserted: list[TimelineItemV4] = []
     for event in events:
         watermark, item = _append(conn, binding, event, watermark, committed, prices=book)

@@ -26,9 +26,6 @@ skills-scope = "names"
 [sections.single-owner]
 "*" = "reasons"
 sqlite-connect-owners = "names"
-usage-ledger-insert-owners = "names"
-usage-ledger-reprice-owners = "names"
-usage-ledger-writer-owners = "names"
 
 [external]
 "meiva_harness/agent/execution/child.py" = "executes the agent-authored code of one execute_code call"
@@ -272,9 +269,6 @@ family-modules = [
 # single-owner (scripts.rules.owners.decisions): modules that bypass a decision's one owner, per decision.
 [single-owner]
 sqlite-connect-owners = ["base/db/sqlite/schema.py"]
-usage-ledger-insert-owners = ["base/db/usage_ledger.py"]
-usage-ledger-reprice-owners = []
-usage-ledger-writer-owners = ["meiva_harness/lm/usage/__init__.py"]
 
 # type-checking (meizel.language.type_checking): files allowed an `if TYPE_CHECKING:` block.
 [type-checking.files]

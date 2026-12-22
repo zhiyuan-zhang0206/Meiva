@@ -44,8 +44,6 @@ from base.host.boundary.fields import str_field
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.options import options
 from base.host.boundary.untyped import object_of
-from scripts.model_registry.plugin_price_sync import PluginSyncResult
-from scripts.model_registry.plugin_price_sync import sync_plugin_rates as _sync_plugin_rates
 
 
 class Rates(NamedTuple):
@@ -114,7 +112,7 @@ _DEEPSEEK_COLUMNS: dict[str, Column] = {
             "deepseek-v4-flash-vision-exp",
         ),
         note="1",
-        version="DeepSeek-V4.1-Flash-1017",
+        version="DeepSeek-V4.1-Flash-1214",
     ),
     "deepseek-v4-pro": Column(
         models=("deepseek-v4-pro",),
@@ -130,9 +128,10 @@ _DEEPSEEK_COLUMNS: dict[str, Column] = {
 # nothing else on the page is compared.
 _DEEPSEEK_NOTE_BODIES: dict[str, str] = {
     "1": (
-        "Use deepseek-flash as the model name. The legacy names deepseek-v4-flash and "
+        "Use deepseek-flash as the model name. It is now served by DeepSeek-V4.1-Flash-1214, "
+        "and the calling method remains unchanged. The legacy names deepseek-v4-flash and "
         "deepseek-v4-flash-vision-exp are still accepted, but the corresponding models have been "
-        "retired, their requests are served by the DeepSeek-V4.1-Flash-1017 model and billed at "
+        "retired, their requests are served by the DeepSeek-V4.1-Flash-1214 model and billed at "
         "the Flash price."
     ),
 }
@@ -505,22 +504,6 @@ def _detected_at(now: datetime) -> str:
     return now.astimezone(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def sync_plugin_rates(
-    archive_path: Path,
-    repo_root: Path,
-    *,
-    write: bool = True,
-    now: datetime | None = None,
-) -> PluginSyncResult:
-    """Synchronize built-in providers to the archive's complete price semantics."""
-    return _sync_plugin_rates(
-        archive_path,
-        repo_root,
-        now=datetime.now(UTC) if now is None else now,
-        write=write,
-    )
-
-
 def _fetch_deepseek_html() -> str:
     response = requests.get(
         _DEEPSEEK_PRICING_URL,
@@ -531,28 +514,12 @@ def _fetch_deepseek_html() -> str:
     return response.content.decode("utf-8")
 
 
-def _run_sync_plugins(
-    catalog_path: Path, repo_root: Path, *, write: bool, current_now: datetime
-) -> int:
-    result = sync_plugin_rates(catalog_path, repo_root, write=write, now=current_now)
-    if result.drifted_models and not write:
-        print(f"Plugin pricing drift detected for: {', '.join(result.drifted_models)}")
-        return 1
-    if result.changed_files:
-        print(f"Synchronized plugin rates in {len(result.changed_files)} provider file(s).")
-    else:
-        print("Plugin prices match the archive's full period/tier/window semantics.")
-    return 0
-
-
 @dataclass(frozen=True)
 class Options:
     write: bool
     check: bool
-    sync_plugins: bool
     source_file: Path | None
     catalog: Path | None
-    repo_root: Path | None
     detected_at: str | None
 
 
@@ -572,21 +539,11 @@ def main(argv: list[str], *, now: datetime | None = None) -> int:
         help="report drift without writing and exit 1 when changes are needed",
     )
     parser.add_argument(
-        "--sync-plugins",
-        action="store_true",
-        help="synchronize plugin PriceRates from the archive instead of fetching DeepSeek",
-    )
-    parser.add_argument(
         "--source-file",
         type=Path,
         help="read a captured DeepSeek HTML page instead of the live official URL",
     )
     parser.add_argument("--catalog", type=Path)
-    parser.add_argument(
-        "--repo-root",
-        type=Path,
-        help="repository whose built-in provider files are synchronized",
-    )
     parser.add_argument(
         "--detected-at",
         default=None,
@@ -594,17 +551,7 @@ def main(argv: list[str], *, now: datetime | None = None) -> int:
     )
     args = options(parser.parse_args(argv), Options)
 
-    current_now = datetime.now(UTC) if now is None else now
-    repo_root = args.repo_root or _REPO_ROOT
-    catalog_path = args.catalog or (
-        repo_root / "base/lm/pricing/pricing_catalog_archive.json"
-        if args.sync_plugins
-        else _CATALOG_PATH
-    )
-    if args.sync_plugins:
-        if args.source_file is not None or args.detected_at is not None:
-            parser.error("--source-file/--detected-at cannot be used with --sync-plugins")
-        return _run_sync_plugins(catalog_path, repo_root, write=args.write, current_now=current_now)
+    catalog_path = args.catalog or _CATALOG_PATH
 
     html = (
         args.source_file.read_text(encoding="utf-8")
@@ -612,7 +559,7 @@ def main(argv: list[str], *, now: datetime | None = None) -> int:
         else _fetch_deepseek_html()
     )
     catalog = _object(object_of(json.loads, catalog_path.read_text(encoding="utf-8")), "catalog")
-    detected_at = args.detected_at or _detected_at(current_now)
+    detected_at = args.detected_at or _detected_at(datetime.now(UTC) if now is None else now)
     updated = reconcile_deepseek_catalog(
         catalog,
         parse_deepseek_pricing(html),

@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
-from typing import NamedTuple, Protocol
+from typing import Protocol
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 
@@ -13,14 +13,8 @@ __all__ = [
     "CacheTokens",
     "CostQuote",
     "ModelPrice",
-    "PricePeriod",
-    "PriceRates",
-    "PriceTier",
-    "PriceWindow",
     "Rates",
-    "model_vendor",
     "parse_catalog",
-    "plugin_price_provenance",
     "rates_at",
 ]
 
@@ -31,57 +25,6 @@ class CacheTokens:
     write_5m: int = 0
     write_1h: int = 0
     write_30m: int = 0
-
-
-# meiva:note
-# One recurring UTC rate override within a token tier.
-class PriceWindow(NamedTuple):
-    start: str
-    end: str
-    cache_miss: str | Decimal
-    cache_hit: str | Decimal
-    output: str | Decimal
-    cache_write_5m: str | Decimal | None = None
-    cache_write_1h: str | Decimal | None = None
-    cache_write_30m: str | Decimal | None = None
-
-
-# meiva:note
-# One gapless input-token band and its optional daily overrides.
-class PriceTier(NamedTuple):
-    input_tokens_min: int
-    input_tokens_max: int | None
-    cache_miss: str | Decimal
-    cache_hit: str | Decimal
-    output: str | Decimal
-    windows: tuple[PriceWindow, ...] = ()
-    cache_write_5m: str | Decimal | None = None
-    cache_write_1h: str | Decimal | None = None
-    cache_write_30m: str | Decimal | None = None
-
-
-# meiva:note
-# One half-open effective interval containing all input-token tiers.
-class PricePeriod(NamedTuple):
-    effective_from: str | None
-    effective_until: str | None
-    tiers: tuple[PriceTier, ...]
-
-
-# meiva:note
-# One model's complete price and vendor declaration (USD per 1M tokens).
-@dataclass(frozen=True)
-class PriceRates:
-    cache_miss: float
-    cache_hit: float
-    output: float
-    source_url: str
-    source_checked_at: str
-    vendor: str | None = None
-    periods: tuple[PricePeriod, ...] = ()
-    cache_write_5m: float | None = field(default=None, kw_only=True)
-    cache_write_1h: float | None = field(default=None, kw_only=True)
-    cache_write_30m: float | None = field(default=None, kw_only=True)
 
 
 # meiva:note
@@ -179,27 +122,9 @@ class ModelPrice:
             return None
         return None
 
-    @classmethod
-    def from_raw_periods(
-        cls,
-        model: str,
-        *,
-        vendor: str | None,
-        source_url: str,
-        source_checked_at: date,
-        periods: Sequence[object],
-    ) -> ModelPrice:
-        return cls(
-            vendor=vendor,
-            source_url=source_url,
-            source_checked_at=source_checked_at,
-            effective_time_note=None,
-            periods=_parse_periods(model, periods),
-        )
-
 
 # meiva:note
-# The readers of the raw catalog JSON (or a plugin's price periods built in the same shape).
+# The readers of the raw catalog JSON.
 # A missing key is the `KeyError` of the indexing; a value of the wrong type is a `TypeError`
 # naming what was expected.
 def _object(value: object, what: str) -> Mapping[str, object]:
@@ -413,28 +338,12 @@ def _parse_model_price(
 
 
 class _PriceLookup(Protocol):
-    def vendor(self, model: str) -> str | None: ...
-
-    def provenance(self, model: str) -> tuple[str, str] | None: ...
-
     def rates_at(
         self,
         model: str,
         at: datetime | None = None,
         input_tokens: int | None = None,
     ) -> Rates | None: ...
-
-
-# meiva:note
-# Vendor recorded by the catalog or a plugin, or None when unavailable.
-def model_vendor(model: str, *, prices: _PriceLookup) -> str | None:
-    return prices.vendor(model)
-
-
-# meiva:note
-# (source_url, source_checked_at) of a plugin-declared price, or None.
-def plugin_price_provenance(model: str, *, prices: _PriceLookup) -> tuple[str, str] | None:
-    return prices.provenance(model)
 
 
 def rates_at(

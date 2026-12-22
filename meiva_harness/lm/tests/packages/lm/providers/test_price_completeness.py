@@ -1,6 +1,6 @@
 from collections.abc import Mapping
 
-from base.lm.pricing import PriceRates, plugin_model_price
+from base.lm.decision.tests.support import fixture_price
 from base.lm.pricing.cache_writes import VENDOR_CACHE_WRITES, CacheWriteClass, default_write_ttl
 from base.lm.pricing.catalog import ModelPrice, Rates
 from base.paths import meiva_home
@@ -56,56 +56,28 @@ def completeness_failures(
 def test_every_priced_chat_model_declares_the_write_classes_its_vendor_reports() -> None:
     model_catalog = build_model_catalog(home=meiva_home())
     prices = model_catalog.prices
-    every_price = {**prices.archive, **prices.plugin}
+    every_price = prices.entries
     assert len(every_price) > 50
     assert completeness_failures(every_price, skip=frozenset(model_catalog.decisions.models)) == []
 
 
 def test_a_model_missing_a_reportable_class_fails() -> None:
-    openai_without_30m = plugin_model_price(
-        "gpt-test",
-        PriceRates(
-            cache_miss=2.0,
-            cache_hit=0.1,
-            output=10.0,
-            cache_write_5m=2.5,
-            source_url="https://example.com/p",
-            source_checked_at="2026-11-24",
-            vendor="openai",
-        ),
+    openai_without_30m = fixture_price(
+        "openai", input=2.0, cache_read=0.1, output=10.0, cache_write_5m=2.5
     )
     (failure,) = completeness_failures({"gpt-test": openai_without_30m})
     assert "declares write classes ['5m'] but vendor 'openai' reports ['30m']" in failure
 
 
 def test_zero_declares_a_class_reported_but_not_billed() -> None:
-    free_writes = plugin_model_price(
-        "gpt-test",
-        PriceRates(
-            cache_miss=2.0,
-            cache_hit=0.1,
-            output=10.0,
-            cache_write_30m=0.0,
-            source_url="https://example.com/p",
-            source_checked_at="2026-11-24",
-            vendor="openai",
-        ),
+    free_writes = fixture_price(
+        "openai", input=2.0, cache_read=0.1, output=10.0, cache_write_30m=0.0
     )
     assert completeness_failures({"gpt-test": free_writes}) == []
 
 
 def test_a_new_vendor_must_declare_what_its_usage_reports() -> None:
-    unknown = plugin_model_price(
-        "newvendor-1",
-        PriceRates(
-            cache_miss=1.0,
-            cache_hit=0.1,
-            output=2.0,
-            source_url="https://example.com/p",
-            source_checked_at="2026-11-24",
-            vendor="newvendor",
-        ),
-    )
+    unknown = fixture_price("newvendor", input=1.0, cache_read=0.1, output=2.0)
     (failure,) = completeness_failures({"newvendor-1": unknown})
     assert "vendor 'newvendor' has no entry in VENDOR_CACHE_WRITES" in failure
 

@@ -1,10 +1,6 @@
 from __future__ import annotations
 
-import json
-import math
 from dataclasses import replace
-from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
@@ -12,18 +8,18 @@ from langchain_core.messages import AIMessage
 
 from base.api_contracts.harness.model.model_catalog import ModelSpec, ModelTuning
 from base.host.env.agent_slices import ModelOverrides
-from base.lm import pricing
 from base.lm.decision.catalog import DecisionCatalog
-from base.lm.pricing.archive import load_archive
+from base.lm.pricing.archive import load_price_book
 from base.paths import meiva_home
 from meiva_harness.lm import provider_api
 from meiva_harness.lm.catalog import CatalogBuilder, ModelCatalog
 from meiva_harness.lm.compat import stop
 from meiva_harness.lm.factory import build_chat_model, model_supports_vision, provider_key_of_model
-from meiva_harness.lm.provider_api import PriceRates, ProviderBinding, ProviderContribution
+from meiva_harness.lm.provider_api import ProviderBinding, ProviderContribution
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.lm.providers.fake_provider import (
     catalog_of,
+    fake_prices,
     fake_provider,
     install_all,
 )
@@ -100,63 +96,33 @@ _REPO_MODEL_VENDORS = {
 }
 
 
-def _plugin_prices(model_catalog: ModelCatalog) -> dict[str, pricing.ModelPrice]:
-    """Every price a provider declares, chat and decision."""
-    return {**model_catalog.prices.plugin, **model_catalog.decisions.prices.plugin}
-
-
 def test_repo_model_vendor_vocabulary_is_complete(model_catalog: ModelCatalog) -> None:
-    assert {*model_catalog.models, *model_catalog.decisions.models} == _REPO_MODEL_VENDORS.keys()
+    registered = {*model_catalog.models, *model_catalog.decisions.models}
+    assert registered == _REPO_MODEL_VENDORS.keys()
     # meiva:note
-    # The archive rows no chat provider overrides. A model retired from a provider keeps its
+    # The archive rows no provider registers. A model retired from a provider keeps its
     # row here: price history survives the ModelSpec.
-    assert model_catalog.prices.archive.keys() - model_catalog.decisions.models.keys() == {
+    assert set(model_catalog.prices.entries) - registered == {
         "gemini-embedding-2",
         "deepseek-v4-pro",
         "deepseek-v4-flash",
         "deepseek-v4-flash-vision-exp",
         "mimo-v2.5-pro",
+        "local-decision-*",
     }
     assert {
-        model: price.vendor for model, price in _plugin_prices(model_catalog).items()
+        model: model_catalog.prices.vendor(model) for model in registered
     } == _REPO_MODEL_VENDORS
-
-
-def test_repo_plugin_prices_equal_archive_at_frozen_instant(
-    model_catalog: ModelCatalog,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    plugin_prices = _plugin_prices(model_catalog)
-    archive_raw = json.loads(
-        (
-            Path(__file__).resolve().parents[5] / "base/lm/pricing/pricing_catalog_archive.json"
-        ).read_text()
-    )
-    archive_models = archive_raw["models"]
-    archive_only = pricing.PriceBook(pricing.parse_catalog(archive_raw), {})
-    frozen_instant = datetime(2026, 9, 5, tzinfo=UTC)
-    assert set(plugin_prices) == _REPO_MODEL_VENDORS.keys()
-    for model, plugin_price in plugin_prices.items():
-        plugin_rates = plugin_price.rates_at(frozen_instant, input_tokens=0)
-        archive_rates = archive_only.rates_at(model, frozen_instant, input_tokens=0)
-        assert plugin_rates is not None and archive_rates is not None
-        assert plugin_rates.as_tuple() == pytest.approx(archive_rates.as_tuple())
-        assert plugin_price.vendor == archive_models[model]["vendor"]
-        assert (plugin_price.source_url, plugin_price.source_checked_at.isoformat()) == (
-            archive_models[model]["source_url"],
-            archive_models[model]["source_checked_at"],
-        )
 
 
 def _install(
     binding: ProviderBinding,
     *,
     models: dict[str, ModelSpec],
-    pricing: dict[str, PriceRates],
     builder: CatalogBuilder | None = None,
 ) -> CatalogBuilder:
-    builder = builder or CatalogBuilder(load_archive(), DecisionCatalog.of(()))
-    builder.install("test", ProviderContribution(binding, models, pricing))
+    builder = builder or CatalogBuilder(fake_prices(), DecisionCatalog.of((), fake_prices()))
+    builder.install("test", ProviderContribution(binding, models))
     return builder
 
 
@@ -167,8 +133,7 @@ def test_repo_deepseek_provider_registers_complete_contract() -> None:
         "deepseek-flash"
     }
     assert set(catalog.supported_models["deepseek"]) == {"deepseek-flash"}
-    assert "deepseek-v4-pro" not in catalog.prices.plugin
-    assert pricing.model_vendor("deepseek-v4-pro", prices=catalog.prices) == "deepseek"
+    assert catalog.prices.vendor("deepseek-v4-pro") == "deepseek"
 
     from meiva_harness.lm.factory import provider_key_map
 
@@ -208,7 +173,7 @@ def test_repo_google_provider_registers_complete_contract() -> None:
         "gemini-flash-lite-latest",
         "gemini-3.1-pro-preview",
     }
-    assert pricing.model_vendor("gemini-3.8-flash", prices=catalog.prices) == "google"
+    assert catalog.prices.vendor("gemini-3.8-flash") == "google"
 
     from meiva_harness.lm.factory import provider_key_map
 
@@ -235,7 +200,7 @@ def test_repo_alibaba_provider_registers_complete_contract() -> None:
     }
     assert qwen_models <= catalog.models.keys()
     assert set(catalog.supported_models["qwen"]) == qwen_models
-    assert pricing.model_vendor("qwen3.8-max", prices=catalog.prices) == "alibaba"
+    assert catalog.prices.vendor("qwen3.8-max") == "alibaba"
 
     from meiva_harness.lm.factory import provider_key_map
 
@@ -259,7 +224,7 @@ def test_repo_zhipu_provider_registers_complete_contract() -> None:
     }
     assert glm_models <= catalog.models.keys()
     assert set(catalog.supported_models["glm"]) == glm_models
-    assert pricing.model_vendor("glm-5.2", prices=catalog.prices) == "zhipu"
+    assert catalog.prices.vendor("glm-5.2") == "zhipu"
 
     from meiva_harness.lm.factory import provider_key_map, provider_key_of_model
 
@@ -287,7 +252,7 @@ def test_repo_moonshot_provider_registers_complete_contract() -> None:
 
     assert provider_key_map(catalog=catalog)["kimi-"] == ("Moonshot", "MOONSHOT_API_KEY")
     for model in ("kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"):
-        assert pricing.model_vendor(model, prices=catalog.prices) == "moonshot"
+        assert catalog.prices.vendor(model) == "moonshot"
         assert provider_key_of_model(model, catalog=catalog) == "kimi"
     binding = catalog.bindings["kimi-"]
     assert binding.prefix == "kimi-"
@@ -314,7 +279,7 @@ def _assert_mimo_models_registered_with_pricing_vendor(catalog: ModelCatalog) ->
     # Retired upstream on 2026-10-21: no longer spawnable, still priced from the
     # archive row its history lives in.
     assert "mimo-v2.5-pro" not in catalog.models
-    assert pricing.model_vendor("mimo-v2.5-pro", prices=catalog.prices) == "xiaomi"
+    assert catalog.prices.vendor("mimo-v2.5-pro") == "xiaomi"
 
 
 def _assert_mimo_provider_key_and_binding(catalog: ModelCatalog) -> None:
@@ -364,19 +329,6 @@ def test_provider_model_registers_and_builds() -> None:
         overrides=ModelOverrides.from_pins({}),
     )
     assert isinstance(llm2, FakeListChatModel)
-
-
-@pytest.mark.parametrize(
-    ("price_vendor", "expected"), [("test-vendor", "test-vendor"), (None, None)]
-)
-def test_plugin_price_vendor_reaches_pricing_lookup(
-    price_vendor: str | None, expected: str | None
-) -> None:
-    catalog = catalog_of(fake_provider(price_vendor=price_vendor))
-
-    assert catalog.prices.plugin["testp-1"].vendor == expected
-    assert pricing.model_vendor("testp-1", prices=catalog.prices) == expected
-    assert pricing.model_vendor("testp-unpriced", prices=catalog.prices) is None
 
 
 def test_bound_build_preserves_fallback_identity_and_effort(
@@ -464,7 +416,6 @@ def test_nested_prefix_rejected() -> None:
             build=lambda _ctx: FakeListChatModel(responses=["x"]),
         ),
         models={},
-        pricing={},
     )
     with pytest.raises(ValueError, match="nests inside"):
         _install(
@@ -483,15 +434,6 @@ def test_nested_prefix_rejected() -> None:
                     knowledge_cutoff="2026-01",
                     effort_levels=("low",),
                     tuning=ModelTuning(reasoning_effort="low"),
-                )
-            },
-            pricing={
-                "testp-sub-1": provider_api.PriceRates(
-                    cache_miss=1.0,
-                    cache_hit=0.1,
-                    output=2.0,
-                    source_url="https://example.com/pricing",
-                    source_checked_at="2026-08-22",
                 )
             },
         )
@@ -516,43 +458,13 @@ def test_plugin_model_id_must_match_binding_prefix() -> None:
                     tuning=ModelTuning(reasoning_effort="low"),
                 )
             },
-            pricing={
-                "wrong-1": provider_api.PriceRates(
-                    cache_miss=1.0,
-                    cache_hit=0.1,
-                    output=2.0,
-                    source_url="https://example.com/pricing",
-                    source_checked_at="2026-08-22",
-                )
-            },
-        )
-
-
-def test_plugin_price_must_name_registered_model() -> None:
-    with pytest.raises(ValueError, match="unregistered models"):
-        _install(
-            provider_api.ProviderBinding(
-                prefix="testp-",
-                display_name="TestProvider",
-                key_env="TESTP_API_KEY",
-                build=lambda _ctx: FakeListChatModel(responses=["x"]),
-            ),
-            models={},
-            pricing={
-                "testp-1": provider_api.PriceRates(
-                    cache_miss=1.0,
-                    cache_hit=0.1,
-                    output=2.0,
-                    source_url="https://example.com/pricing",
-                    source_checked_at="2026-08-22",
-                )
-            },
         )
 
 
 def test_spawnable_model_without_price_rejected() -> None:
     with pytest.raises(provider_api.ProviderRegistrationError, match="no current price") as excinfo:
-        install_all(fake_provider(with_price=False))
+        prices = load_price_book()
+        CatalogBuilder(prices, DecisionCatalog.of((), prices)).install("test", fake_provider())
     assert "no current price" in str(excinfo.value.__cause__)
 
 
@@ -563,18 +475,11 @@ def test_model_validation_failure_leaves_the_builder_retryable() -> None:
         key_env="TESTP_API_KEY",
         build=lambda _ctx: FakeListChatModel(responses=["x"]),
     )
-    price = provider_api.PriceRates(
-        cache_miss=1.0,
-        cache_hit=0.1,
-        output=3.0,
-        source_url="https://example.com/pricing",
-        source_checked_at="2026-08-22",
-    )
     invalid = ModelSpec(provider="testp", spawnable=True)
-    builder = CatalogBuilder(load_archive(), DecisionCatalog.of(()))
+    builder = CatalogBuilder(fake_prices(), DecisionCatalog.of((), fake_prices()))
 
     with pytest.raises(provider_api.ProviderRegistrationError, match="missing registry facts"):
-        _install(binding, models={"testp-1": invalid}, pricing={"testp-1": price}, builder=builder)
+        _install(binding, models={"testp-1": invalid}, builder=builder)
 
     assert not builder.has_bindings
 
@@ -586,10 +491,10 @@ def test_model_validation_failure_leaves_the_builder_retryable() -> None:
         effort_levels=("low", "high"),
         tuning=ModelTuning(reasoning_effort="high"),
     )
-    _install(binding, models={"testp-1": valid}, pricing={"testp-1": price}, builder=builder)
+    _install(binding, models={"testp-1": valid}, builder=builder)
     catalog = builder.build()
 
-    assert "testp-1" in catalog.prices.plugin
+    assert "testp-1" in catalog.prices
     assert catalog.models["testp-1"] == valid
     assert catalog.bindings["testp-"] == binding
 
@@ -602,27 +507,6 @@ def test_build_revalidates_cross_model_constraints() -> None:
 
     with pytest.raises(RuntimeError):
         builder.build()
-
-
-@pytest.mark.parametrize(
-    ("cache_miss", "source_checked_at", "error"),
-    [
-        (math.nan, "2026-08-22", "finite and non-negative"),
-        (1.0, "2026-8-22", "source_checked_at"),
-    ],
-)
-def test_plugin_price_validation(cache_miss: float, source_checked_at: str, error: str) -> None:
-    with pytest.raises(ValueError, match=error):
-        pricing.plugin_model_price(
-            "invalid-plugin-price",
-            PriceRates(
-                cache_miss=cache_miss,
-                cache_hit=0.1,
-                output=3.0,
-                source_url="https://example.com/pricing",
-                source_checked_at=source_checked_at,
-            ),
-        )
 
 
 def test_stop_spec_registration_reaches_classify_stop() -> None:

@@ -21,13 +21,11 @@ from base.lm.pricing import (
     CostQuote,
     Rates,
     cost_usd,
-    model_vendor,
     parse_catalog,
     quote,
     rates_at,
 )
 from base.paths import meiva_home
-from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.providers.registry import build_model_catalog
 
 _M = 1_000_000
@@ -46,28 +44,22 @@ def _pricing_catalog_models(raw: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return cast(dict[str, dict[str, Any]], models)
 
 
-def _plugin_rates(model: str, at: datetime, *, model_catalog: ModelCatalog) -> Rates:
-    selected = model_catalog.prices.plugin[model].rates_at(at, input_tokens=0)
-    assert selected is not None
-    return selected
-
-
 @pytest.fixture
 def deepseek_archive_catalog() -> pricing.PriceBook:
     """Route explicit DeepSeek history checks through the archived periods."""
-    return pricing.PriceBook(parse_catalog(_pricing_catalog_raw()), {})
+    return pricing.PriceBook(parse_catalog(_pricing_catalog_raw()))
 
 
 @pytest.fixture
 def gemini_archive_catalog() -> pricing.PriceBook:
     """Route explicit Gemini period/tier history checks through the archive."""
-    return pricing.PriceBook(parse_catalog(_pricing_catalog_raw()), {})
+    return pricing.PriceBook(parse_catalog(_pricing_catalog_raw()))
 
 
 @pytest.fixture
 def glm_archive_catalog() -> pricing.PriceBook:
     """Route explicit GLM period/tier history checks through the archive."""
-    return pricing.PriceBook(parse_catalog(_pricing_catalog_raw()), {})
+    return pricing.PriceBook(parse_catalog(_pricing_catalog_raw()))
 
 
 def test_pricing_catalog_schema_v2_vendor_lock() -> None:
@@ -88,6 +80,7 @@ def test_pricing_catalog_schema_v2_vendor_lock() -> None:
         "deepseek",
         "google",
         "liquid",
+        "local",
         "nace",
         "openai",
         "xiaomi",
@@ -207,13 +200,13 @@ def test_mimo_catalog_entries_are_in_the_archive() -> None:
     assert expected <= archive_models.keys()
 
 
-def test_model_vendor_returns_catalog_vendor_or_none() -> None:
+def test_price_book_vendor_returns_catalog_vendor_or_none() -> None:
     prices = build_model_catalog(home=meiva_home()).prices
-    assert model_vendor("claude-sonnet-5", prices=prices) == "anthropic"
-    assert model_vendor("deepseek-v4-pro", prices=prices) == "deepseek"
-    assert model_vendor("gpt-5.6-sol", prices=prices) == "openai"
-    assert model_vendor("qwen3.8-flash", prices=prices) == "alibaba"
-    assert model_vendor("no-such-model", prices=prices) is None
+    assert prices.vendor("claude-sonnet-5") == "anthropic"
+    assert prices.vendor("deepseek-v4-pro") == "deepseek"
+    assert prices.vendor("gpt-5.6-sol") == "openai"
+    assert prices.vendor("qwen3.8-flash") == "alibaba"
+    assert prices.vendor("no-such-model") is None
 
 
 def test_gemini_embedding_2_pricing() -> None:
@@ -225,7 +218,7 @@ def test_gemini_embedding_2_pricing() -> None:
         cost_usd=0.20,
         rates=Rates(0.20, 0.0, 0.0),
     )
-    assert model_vendor("gemini-embedding-2", prices=prices) == "google"
+    assert prices.vendor("gemini-embedding-2") == "google"
 
 
 @pytest.mark.parametrize("vendor", [None, "", "   "])
@@ -527,230 +520,6 @@ def test_rates_at_rejects_a_naive_instant() -> None:
     with pytest.raises(ValueError, match="timezone-aware"):
         rates_at(
             "deepseek-v4-pro", datetime.fromisoformat("2026-08-17T01:00:00"), _M, prices=prices
-        )
-
-
-def test_deepseek_plugin_prices_equal_archive_current_base_tier() -> None:
-    model_catalog = build_model_catalog(home=meiva_home())
-    prices = model_catalog.prices
-    model_ids = ("deepseek-flash",)
-    outside_daily_override = datetime(2026, 9, 5, tzinfo=UTC)
-    plugin_rates = {
-        model: _plugin_rates(model, outside_daily_override, model_catalog=model_catalog)
-        for model in model_ids
-    }
-    archive_raw = _pricing_catalog_raw()
-    archive_models = _pricing_catalog_models(archive_raw)
-    archive_book = pricing.PriceBook(parse_catalog(archive_raw), {})
-
-    for model in model_ids:
-        selected = archive_book.rates_at(model, outside_daily_override, input_tokens=0)
-        assert selected is not None
-        assert plugin_rates[model].as_tuple() == pytest.approx(selected.as_tuple())  # pyright: ignore[reportUnknownMemberType]
-        assert pricing.plugin_price_provenance(model, prices=prices) == (
-            archive_models[model]["source_url"],
-            archive_models[model]["source_checked_at"],
-        )
-
-
-def test_gemini_plugin_prices_equal_archive_current_base_tier() -> None:
-    model_catalog = build_model_catalog(home=meiva_home())
-    prices = model_catalog.prices
-    model_ids = (
-        "gemini-4-carbon",
-        "gemini-4-hydrogen",
-        "gemini-4-neon",
-        "gemini-helium",
-        "gemini-3.8-flash",
-        "gemini-3.7-flash",
-        "gemini-3.5-flash",
-        "gemini-3.1-pro-preview",
-    )
-    current_instant = datetime(2026, 9, 5, tzinfo=UTC)
-    plugin_rates = {
-        model: _plugin_rates(model, current_instant, model_catalog=model_catalog)
-        for model in model_ids
-    }
-    archive_raw = _pricing_catalog_raw()
-    archive_models = _pricing_catalog_models(archive_raw)
-    archive_book = pricing.PriceBook(parse_catalog(archive_raw), {})
-
-    for model in model_ids:
-        selected = archive_book.rates_at(model, current_instant, input_tokens=0)
-        assert selected is not None
-        assert plugin_rates[model].as_tuple() == pytest.approx(selected.as_tuple())  # pyright: ignore[reportUnknownMemberType]
-        assert pricing.plugin_price_provenance(model, prices=prices) == (
-            archive_models[model]["source_url"],
-            archive_models[model]["source_checked_at"],
-        )
-
-
-def test_anthropic_plugin_prices_equal_archive_current_base_tier() -> None:
-    model_catalog = build_model_catalog(home=meiva_home())
-    prices = model_catalog.prices
-    model_ids = (
-        "claude-sonnet-5",
-        "claude-haiku-4-5-20251001",
-        "claude-opus-5",
-        "claude-fable-5",
-        "claude-fable-5-1",
-        "claude-fable-5-2",
-    )
-    current_instant = datetime(2026, 9, 5, tzinfo=UTC)
-    plugin_rates = {
-        model: _plugin_rates(model, current_instant, model_catalog=model_catalog)
-        for model in model_ids
-    }
-    archive_raw = _pricing_catalog_raw()
-    archive_models = _pricing_catalog_models(archive_raw)
-    archive_book = pricing.PriceBook(parse_catalog(archive_raw), {})
-
-    for model in model_ids:
-        selected = archive_book.rates_at(model, current_instant, input_tokens=0)
-        assert selected is not None
-        assert plugin_rates[model].as_tuple() == pytest.approx(selected.as_tuple())  # pyright: ignore[reportUnknownMemberType]
-        assert pricing.plugin_price_provenance(model, prices=prices) == (
-            archive_models[model]["source_url"],
-            archive_models[model]["source_checked_at"],
-        )
-
-
-def test_openai_plugin_prices_equal_archive_current_base_tier() -> None:
-    model_catalog = build_model_catalog(home=meiva_home())
-    prices = model_catalog.prices
-    model_ids = (
-        "gpt-5.6-sol",
-        "gpt-5.6-terra",
-        "gpt-6.1-terra",
-        "gpt-6.2-sol",
-        "gpt-6.2-astra",
-        "gpt-6.3-astra",
-        "gpt-5.6-luna",
-    )
-    current_instant = datetime(2026, 9, 5, tzinfo=UTC)
-    plugin_rates = {
-        model: _plugin_rates(model, current_instant, model_catalog=model_catalog)
-        for model in model_ids
-    }
-    archive_raw = _pricing_catalog_raw()
-    archive_models = _pricing_catalog_models(archive_raw)
-    archive_book = pricing.PriceBook(parse_catalog(archive_raw), {})
-
-    for model in model_ids:
-        selected = archive_book.rates_at(model, current_instant, input_tokens=0)
-        assert selected is not None
-        assert plugin_rates[model].as_tuple() == pytest.approx(selected.as_tuple())  # pyright: ignore[reportUnknownMemberType]
-        assert pricing.plugin_price_provenance(model, prices=prices) == (
-            archive_models[model]["source_url"],
-            archive_models[model]["source_checked_at"],
-        )
-
-
-def test_qwen_plugin_prices_equal_archive_current_base_tier() -> None:
-    model_catalog = build_model_catalog(home=meiva_home())
-    prices = model_catalog.prices
-    model_ids = (
-        "qwen3.8-max",
-        "qwen3.8-27b",
-        "qwen3.8-flash",
-    )
-    current_instant = datetime(2026, 9, 5, tzinfo=UTC)
-    plugin_rates = {
-        model: _plugin_rates(model, current_instant, model_catalog=model_catalog)
-        for model in model_ids
-    }
-    archive_raw = _pricing_catalog_raw()
-    archive_models = _pricing_catalog_models(archive_raw)
-    archive_book = pricing.PriceBook(parse_catalog(archive_raw), {})
-
-    for model in model_ids:
-        selected = archive_book.rates_at(model, current_instant, input_tokens=0)
-        assert selected is not None
-        assert plugin_rates[model].as_tuple() == pytest.approx(selected.as_tuple())  # pyright: ignore[reportUnknownMemberType]
-        assert pricing.plugin_price_provenance(model, prices=prices) == (
-            archive_models[model]["source_url"],
-            archive_models[model]["source_checked_at"],
-        )
-
-
-def test_glm_plugin_prices_equal_archive_current_base_tier() -> None:
-    model_catalog = build_model_catalog(home=meiva_home())
-    prices = model_catalog.prices
-    model_ids = (
-        "glm-5.2",
-        "glm-5.3",
-        "glm-5.3-flash",
-        "glm-5.3-flashx",
-    )
-    current_instant = datetime(2026, 9, 5, tzinfo=UTC)
-    plugin_rates = {
-        model: _plugin_rates(model, current_instant, model_catalog=model_catalog)
-        for model in model_ids
-    }
-    archive_raw = _pricing_catalog_raw()
-    archive_models = _pricing_catalog_models(archive_raw)
-    archive_book = pricing.PriceBook(parse_catalog(archive_raw), {})
-
-    for model in model_ids:
-        selected = archive_book.rates_at(model, current_instant, input_tokens=0)
-        assert selected is not None
-        assert plugin_rates[model].as_tuple() == pytest.approx(selected.as_tuple())  # pyright: ignore[reportUnknownMemberType]
-        assert pricing.plugin_price_provenance(model, prices=prices) == (
-            archive_models[model]["source_url"],
-            archive_models[model]["source_checked_at"],
-        )
-
-
-def test_kimi_plugin_prices_equal_archive_current_base_tier() -> None:
-    model_catalog = build_model_catalog(home=meiva_home())
-    prices = model_catalog.prices
-    model_ids = (
-        "kimi-k3",
-        "kimi-k3.1-pro",
-        "kimi-k3.1-pro-highspeed",
-    )
-    current_instant = datetime(2026, 9, 5, tzinfo=UTC)
-    plugin_rates = {
-        model: _plugin_rates(model, current_instant, model_catalog=model_catalog)
-        for model in model_ids
-    }
-    archive_raw = _pricing_catalog_raw()
-    archive_models = _pricing_catalog_models(archive_raw)
-    archive_book = pricing.PriceBook(parse_catalog(archive_raw), {})
-
-    for model in model_ids:
-        selected = archive_book.rates_at(model, current_instant, input_tokens=0)
-        assert selected is not None
-        assert plugin_rates[model].as_tuple() == pytest.approx(selected.as_tuple())  # pyright: ignore[reportUnknownMemberType]
-        assert pricing.plugin_price_provenance(model, prices=prices) == (
-            archive_models[model]["source_url"],
-            archive_models[model]["source_checked_at"],
-        )
-
-
-def test_mimo_plugin_prices_equal_archive_current_base_tier() -> None:
-    model_catalog = build_model_catalog(home=meiva_home())
-    prices = model_catalog.prices
-    model_ids = (
-        "mimo-v2.6-pro",
-        "mimo-v2.6-pro-ultraspeed",
-    )
-    current_instant = datetime(2026, 9, 5, tzinfo=UTC)
-    plugin_rates = {
-        model: _plugin_rates(model, current_instant, model_catalog=model_catalog)
-        for model in model_ids
-    }
-    archive_raw = _pricing_catalog_raw()
-    archive_models = _pricing_catalog_models(archive_raw)
-    archive_book = pricing.PriceBook(parse_catalog(archive_raw), {})
-
-    for model in model_ids:
-        selected = archive_book.rates_at(model, current_instant, input_tokens=0)
-        assert selected is not None
-        assert plugin_rates[model].as_tuple() == pytest.approx(selected.as_tuple())  # pyright: ignore[reportUnknownMemberType]
-        assert pricing.plugin_price_provenance(model, prices=prices) == (
-            archive_models[model]["source_url"],
-            archive_models[model]["source_checked_at"],
         )
 
 

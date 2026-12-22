@@ -3,7 +3,7 @@
 # meiva:link meiva_harness/docs/lm/model-configuration.md
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from dataclasses import fields as dataclass_fields
 from typing import Literal, Protocol, overload
@@ -102,7 +102,6 @@ class ModelSpec:
         *,
         anthropic_protocol: bool,
         prices: PriceLookup,
-        pending_price_models: Collection[str] = (),
     ) -> None:
         _validate_sdk_help(spec, model_id)
         if spec.attach_modalities is not None and not spec.attach_modalities <= spec.media_types:
@@ -125,14 +124,10 @@ class ModelSpec:
                 f"spawnable model {model_id!r} is missing registry facts {missing} — "
                 "fill them in its ModelSpec"
             )
-        if (
-            model_id not in pending_price_models
-            and prices.rates_at(model_id, input_tokens=0) is None
-        ):
+        if prices.rates_at(model_id, input_tokens=0) is None:
             raise RuntimeError(
-                f"spawnable model {model_id!r} has no current price — a catalog-priced "
-                "model needs an archive entry; a plugin model needs a price in its "
-                "register() call"
+                f"spawnable model {model_id!r} has no current price — add it to the "
+                "pricing archive (base/lm/pricing/pricing_catalog_archive.json)"
             )
         if not spec.tuning.reasoning_effort:
             raise RuntimeError(

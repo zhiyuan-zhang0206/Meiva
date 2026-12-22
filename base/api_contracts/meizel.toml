@@ -1,4 +1,4 @@
-exports = ["agent_contract.py", "agent_liveness.py", "conversation", "ended_with.py", "external_bridge", "harness", "host", "idempotency.py", "identity.py", "lifecycle_signals.py", "machine_identity.py", "memory_search.py", "operation_ids.py", "runtime_event.py", "runtime_locators.py", "usage.py", "web"]
+exports = ["agent_contract.py", "agent_liveness.py", "conversation", "ended_with.py", "external_bridge", "harness", "host", "idempotency.py", "identity.py", "lifecycle_signals.py", "machine_identity.py", "memory_search.py", "operation_ids.py", "runtime_event.py", "runtime_locators.py", "web"]
 
 [uses]
 "conversation" = ["agent_contract.py", "agent_liveness.py", "harness", "idempotency.py", "runtime_event.py"]
@@ -21,7 +21,6 @@ exports = ["agent_contract.py", "agent_liveness.py", "conversation", "ended_with
 "memory_search.py" = "strict"
 "runtime_event.py" = "strict"
 "runtime_locators.py" = "strict"
-"usage.py" = "strict"
 
 [debt.wide-exports]
 "meizel.toml#exports" = { count = 1, owner = "base/api_contracts", until = "waits for the remaining shared runtime contracts to be split by topic: several consumers still import those wire types directly" }

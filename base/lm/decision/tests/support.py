@@ -15,7 +15,8 @@ from base.lm.decision_types import (
     DecisionResult,
     Question,
 )
-from base.lm.pricing.catalog import PriceRates
+from base.lm.pricing import ModelPrice, PriceBook, parse_catalog
+from base.lm.pricing.archive import load_archive
 from base.lm.provider_keys import ProviderKeys
 
 MODEL = "fake-1"
@@ -35,14 +36,48 @@ class FakeBinding:
         return DecisionResult(self._decisions, self._tokens)
 
 
-def price(rate: float = 1.0) -> PriceRates:
-    return PriceRates(
-        cache_miss=rate,
-        cache_hit=rate,
-        output=0.0,
-        source_url="https://example.com/pricing",
-        source_checked_at="2026-10-11",
-        vendor="fakevendor",
+# meiva:note
+# One archive entry holding the given rates at every instant and input size.
+def fixture_price(vendor: str, **rates: float) -> ModelPrice:
+    entry: dict[str, object] = {
+        "vendor": vendor,
+        "source_url": "https://example.com/pricing",
+        "source_checked_at": "2026-10-11",
+        "periods": [
+            {
+                "effective_from": None,
+                "effective_until": None,
+                "tiers": [
+                    {
+                        "input_tokens_min": 0,
+                        "input_tokens_max": None,
+                        "rates": {"input": 1.0, "cache_read": 0.1, "output": 3.0, **rates},
+                        "utc_daily_overrides": [],
+                    }
+                ],
+            }
+        ],
+    }
+    document: dict[str, object] = {
+        "schema_version": 2,
+        "catalog_version": "fixture",
+        "currency": "USD",
+        "unit_tokens": 1_000_000,
+        "models": {"fixture": entry},
+    }
+    return parse_catalog(document)["fixture"]
+
+
+# meiva:note
+# The shipped archive plus fixture entries, keyed like archive entries.
+def price_book_with(entries: Mapping[str, ModelPrice]) -> PriceBook:
+    return PriceBook({**load_archive(), **entries})
+
+
+def decision_prices() -> PriceBook:
+    """The shipped archive plus one price for every other model id."""
+    return price_book_with(
+        {"*": fixture_price("fakevendor", input=1.0, cache_read=1.0, output=0.0)}
     )
 
 
@@ -61,12 +96,11 @@ def provider(
         key_env=key_env,
         build=build or (lambda _ctx: binding),
         models=rows,
-        pricing={model_id: price() for model_id in rows},
     )
 
 
 def catalog_with(binding: DecisionBinding, **kwargs: object) -> DecisionCatalog:
-    return DecisionCatalog.of((provider(binding, **kwargs),))  # pyright: ignore[reportArgumentType]
+    return DecisionCatalog.of((provider(binding, **kwargs),), decision_prices())  # pyright: ignore[reportArgumentType]
 
 
 def _at(body: object, path: tuple[str | int, ...]) -> object:

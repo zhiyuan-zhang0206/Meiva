@@ -15,7 +15,6 @@ from base.api_contracts.harness.model.model_catalog import ModelSpec, ModelTunin
 from base.api_contracts.harness.model.reasoning_effort import validate_effort
 from meiva_harness.lm.provider_api import (
     BuildContext,
-    PriceRates,
     ProviderBinding,
     ProviderContribution,
 )
@@ -144,30 +143,6 @@ PROVIDER = ProviderContribution(
                 # posture used by the retired V2.5 UltraSpeed entry.
                 llm_retry_max_attempts=10,
             ),
-        ),
-    },
-    pricing={
-        "mimo-v2.6-pro": PriceRates(
-            cache_miss=0.435,
-            cache_hit=0.0036,
-            output=0.87,
-            source_url="https://mimo.mi.com/docs/price/pay-as-you-go",
-            source_checked_at="2026-09-22",
-            vendor="xiaomi",
-            # Xiaomi publishes one unbounded per-1M price row for V2.6 Pro
-            # (https://mimo.mi.com/docs/price/pay-as-you-go, checked
-            # 2026-09-22), with no promotional period.
-        ),
-        "mimo-v2.6-pro-ultraspeed": PriceRates(
-            cache_miss=4.35,
-            cache_hit=0.036,
-            output=8.70,
-            source_url="https://mimo.mi.com/docs/price/pay-as-you-go",
-            source_checked_at="2026-09-22",
-            vendor="xiaomi",
-            # Xiaomi publishes one unbounded per-1M price row for V2.6 Pro
-            # UltraSpeed (https://mimo.mi.com/docs/price/pay-as-you-go,
-            # checked 2026-09-22), with no promotional period.
         ),
     },
 )

@@ -24,6 +24,7 @@ from base.lm.decision_types import (
     UnknownDecisionModelError,
     YesNo,
 )
+from base.lm.pricing.archive import load_price_book
 from base.lm.provider_keys import ProviderKeys
 from base.log.tests.log_records import LogRecords
 
@@ -53,7 +54,7 @@ def config_values() -> dict[str, object]:
 
 def catalog(values: dict[str, object] | None = None) -> DecisionCatalog:
     contribution = local_contribution(LocalDecisionConfig.model_validate(values or config_values()))
-    return DecisionCatalog.of((contribution,))
+    return DecisionCatalog.of((contribution,), load_price_book())
 
 
 def body() -> dict[str, object]:
@@ -335,7 +336,7 @@ def test_catalog_snapshot_isolated_and_zero_price_is_api_charge_only() -> None:
     config = LocalDecisionConfig.model_validate(config_values())
     contribution = local_contribution(config)
     config.local_models.clear()
-    selected = DecisionCatalog.of((contribution,))
+    selected = DecisionCatalog.of((contribution,), load_price_book())
     assert MODEL in selected.models
     assert selected.key_envs == ("LOCAL_DECISION_API_KEY",)
     rates = selected.prices.rates_at(MODEL, None, 96)

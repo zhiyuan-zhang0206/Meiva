@@ -6,14 +6,15 @@
 # (``meiva_harness/docs/lm/model-providers.md``,
 # ``docs/decisions/engineering/design/simplification/2026-07-29-no-runtime-model-routing.md``). A ``provider.py`` registers nothing: it
 # exposes a module-level ``PROVIDERS`` tuple, each a
-# ``ProviderContribution`` (the binding, the model rows and the prices). The process's model
+# ``ProviderContribution`` (the binding and the model rows). The process's model
 # catalog (``meiva_harness/lm/catalog/__init__.py``) is built by ``meiva_harness/lm/providers/registry.py``, which lists
 # every built-in provider and installs each declaration into the catalog builder once per
 # process, before the first build / spawn validation / model list; the prefix map is flat — a
 # duplicate prefix, or one that nests inside another (``foo-`` vs ``foo-bar-``), fails fast at
 # installation.
 # Core registers no providers; the built-in provider packages are the sole source of bindings,
-# chat-model rows, provider vocabularies, media fallbacks, keys, and live prices.
+# chat-model rows, provider vocabularies, media fallbacks and keys. Prices are not declared
+# here: the pricing archive (``base/lm/pricing``) is their one source.
 #
 # A ``provider.py`` module may import ``base`` and LangChain packages only —
 # never ``meiva`` / ``agent`` (the gateway, the labeler daemon, and the eval
@@ -49,7 +50,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
 from base.api_contracts.harness.model.model_catalog import ReferenceTps
@@ -59,10 +60,6 @@ from meiva_harness.lm.catalog.provider_contract import PROVIDER_API_VERSION as P
 from meiva_harness.lm.catalog.provider_contract import AttachPolicy as AttachPolicy
 from meiva_harness.lm.catalog.provider_contract import BuildContext as BuildContext
 from meiva_harness.lm.catalog.provider_contract import InferenceSpeed as InferenceSpeed
-from meiva_harness.lm.catalog.provider_contract import PricePeriod as PricePeriod
-from meiva_harness.lm.catalog.provider_contract import PriceRates as PriceRates
-from meiva_harness.lm.catalog.provider_contract import PriceTier as PriceTier
-from meiva_harness.lm.catalog.provider_contract import PriceWindow as PriceWindow
 from meiva_harness.lm.catalog.provider_contract import ProviderBinding as ProviderBinding
 from meiva_harness.lm.catalog.provider_contract import ProviderContribution as ProviderContribution
 from meiva_harness.lm.catalog.provider_contract import ThinkingConfig as ThinkingConfig
@@ -70,35 +67,34 @@ from meiva_harness.lm.catalog.provider_contract import ThinkingConfig as Thinkin
 
 def with_fast_variants(
     provider: ProviderContribution,
-    prices: Mapping[str, PriceRates],
+    standard_ids: Sequence[str],
     *,
     reference_tps: Mapping[str, ReferenceTps] | None = None,
 ) -> ProviderContribution:
-    """Derive separately priced ``<model>-fast`` services from standard rows.
+    """Derive separately priced ``<model>-fast`` services from standard models.
 
-    ``prices`` names standard IDs with vendor-confirmed Fast rates. Model facts
-    and tuning stay owned by the standard row; Fast replacements follow only
-    other declared Fast services. Provider builders translate ``fast_of`` into
-    the wire model and their own Fast parameter.
+    ``standard_ids`` names the models with a vendor-confirmed Fast service; the
+    pricing archive carries each ``<id>-fast`` rate. Model facts and tuning stay
+    owned by the standard model; Fast replacements follow only other declared Fast
+    services. Provider builders translate ``fast_of`` into the wire model and
+    their own Fast parameter.
     """
     if provider.binding.served_speed is None:
         raise ValueError("Fast services require a provider served_speed adapter")
     models = dict(provider.models)
-    pricing = dict(provider.pricing)
     throughput = reference_tps or {}
-    if not throughput.keys() <= prices.keys():
+    if not throughput.keys() <= set(standard_ids):
         raise ValueError("Fast TPS references must name declared Fast services")
-    for standard_id, price in prices.items():
+    for standard_id in standard_ids:
         standard = provider.models[standard_id]
         fast_id = f"{standard_id}-fast"
-        if standard.fast_of is not None or fast_id in models or fast_id in pricing:
+        if standard.fast_of is not None or fast_id in models:
             raise ValueError(f"Invalid or duplicate Fast service {fast_id!r}")
         replacement = standard.superseded_by
         models[fast_id] = replace(
             standard,
             fast_of=standard_id,
             reference_tps=throughput.get(standard_id),
-            superseded_by=f"{replacement}-fast" if replacement in prices else None,
+            superseded_by=f"{replacement}-fast" if replacement in standard_ids else None,
         )
-        pricing[fast_id] = price
-    return replace(provider, models=models, pricing=pricing)
+    return replace(provider, models=models)

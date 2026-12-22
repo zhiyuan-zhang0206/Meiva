@@ -16,6 +16,7 @@ from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.clock import Clock
 from base.host.boundary.untyped import object_of
 from base.lm.pricing import PriceBook
+from base.lm.pricing.archive import load_price_book
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
     client_owned_home,
@@ -55,7 +56,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
 
-from ..interactions.usage_ledger import default_price_book, price_meiva_call
+from ..interactions.usage_ledger import price_meiva_call
 
 _REPLAY_CHUNK_SIZE = 32
 
@@ -157,7 +158,7 @@ def _meiva_evidence_plan(
         item.inbox_id is not None and item.inbox_id not in inbox_ids for item in committed.inputs
     ):
         raise ValueError("Meiva Harness committed inbox differs from the host delivery")
-    book = default_price_book() if prices is None else prices
+    book = load_price_book() if prices is None else prices
     usage = tuple(
         price_meiva_call(
             call,

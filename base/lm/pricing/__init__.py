@@ -1,11 +1,10 @@
 # meiva:note
 # Versioned LLM pricing archive + deterministic quote selection.
 #
-# ``pricing_catalog_archive.json`` is the reviewed catalog source. It preserves
-# effective intervals, input-token tiers, recurring UTC windows, and provenance;
-# providers mirror that complete shape for chat models, while catalog-only
-# services such as embeddings continue to price directly from the archive. Both
-# sources use the same parser and deterministic selection path.
+# ``pricing_catalog_archive.json`` is the only place a price is written. It preserves
+# effective intervals, input-token tiers, recurring UTC windows, and provenance.
+# ``load_price_book`` (``base.lm.pricing.archive``) is the one lookup every reader uses:
+# the Meiva Harness catalog and the Host's accounting quote from the same entries.
 # ``quote`` returns the selected rates with their cost atomically, and
 # ``cost_usd`` remains the compatibility surface for existing readers. Schema v2
 # requires each catalog entry to identify its vendor; the cross-line contract
@@ -70,9 +69,8 @@
 from __future__ import annotations
 
 import json
-import math
-from collections.abc import Iterator, Mapping
-from datetime import UTC, date, datetime
+from collections.abc import Mapping
+from datetime import UTC, datetime
 from decimal import Decimal
 from types import MappingProxyType
 
@@ -82,14 +80,8 @@ from base.lm.pricing.catalog import (
     CacheTokens,
     CostQuote,
     ModelPrice,
-    PricePeriod,
-    PriceRates,
-    PriceTier,
-    PriceWindow,
     Rates,
-    model_vendor,
     parse_catalog,
-    plugin_price_provenance,
     rates_at,
 )
 
@@ -98,17 +90,10 @@ __all__ = [
     "CostQuote",
     "ModelPrice",
     "PriceBook",
-    "PricePeriod",
-    "PriceRates",
-    "PriceTier",
-    "PriceWindow",
     "Rates",
     "cost_usd",
-    "model_vendor",
     "parse_archive",
     "parse_catalog",
-    "plugin_model_price",
-    "plugin_price_provenance",
     "quote",
     "rates_at",
 ]
@@ -121,136 +106,31 @@ def parse_archive(data: bytes) -> dict[str, ModelPrice]:
     return parse_catalog(raw)
 
 
-def plugin_model_price(
-    model: str,
-    price: PriceRates,
-    *,
-    plugin: str = "<unknown>",
-) -> ModelPrice:
-    if not price.source_url.startswith("https://"):
-        raise ValueError(f"provider {plugin!r}: source_url must be HTTPS, got {price.source_url!r}")
-    try:
-        checked_at = date.fromisoformat(price.source_checked_at)
-    except ValueError as e:
-        raise ValueError(
-            f"provider {plugin!r}: source_checked_at must be YYYY-MM-DD, "
-            f"got {price.source_checked_at!r}"
-        ) from e
-    if checked_at.isoformat() != price.source_checked_at:
-        raise ValueError(
-            f"provider {plugin!r}: source_checked_at must be YYYY-MM-DD, "
-            f"got {price.source_checked_at!r}"
-        )
-    for name, value in (
-        ("cache_miss", price.cache_miss),
-        ("cache_hit", price.cache_hit),
-        ("output", price.output),
-        ("cache_write_5m", price.cache_write_5m),
-        ("cache_write_1h", price.cache_write_1h),
-        ("cache_write_30m", price.cache_write_30m),
-    ):
-        if value is not None and (not math.isfinite(value) or value < 0):
-            raise ValueError(
-                f"provider {plugin!r}: {model!r} price {name} must be finite and non-negative"
-            )
-    raw_periods: list[dict[str, object]] = (
-        [
-            {
-                "effective_from": period.effective_from,
-                "effective_until": period.effective_until,
-                "tiers": [
-                    {
-                        "input_tokens_min": tier.input_tokens_min,
-                        "input_tokens_max": tier.input_tokens_max,
-                        "rates": {
-                            "input": tier.cache_miss,
-                            "cache_read": tier.cache_hit,
-                            "output": tier.output,
-                            "cache_write_5m": tier.cache_write_5m,
-                            "cache_write_1h": tier.cache_write_1h,
-                            "cache_write_30m": tier.cache_write_30m,
-                        },
-                        "utc_daily_overrides": [
-                            {
-                                "start": window.start,
-                                "end": window.end,
-                                "rates": {
-                                    "input": window.cache_miss,
-                                    "cache_read": window.cache_hit,
-                                    "output": window.output,
-                                    "cache_write_5m": window.cache_write_5m,
-                                    "cache_write_1h": window.cache_write_1h,
-                                    "cache_write_30m": window.cache_write_30m,
-                                },
-                            }
-                            for window in tier.windows
-                        ],
-                    }
-                    for tier in period.tiers
-                ],
-            }
-            for period in price.periods
-        ]
-        if price.periods
-        else [
-            {
-                "effective_from": None,
-                "effective_until": None,
-                "tiers": [
-                    {
-                        "input_tokens_min": 0,
-                        "input_tokens_max": None,
-                        "rates": {
-                            "input": price.cache_miss,
-                            "cache_read": price.cache_hit,
-                            "output": price.output,
-                            "cache_write_5m": price.cache_write_5m,
-                            "cache_write_1h": price.cache_write_1h,
-                            "cache_write_30m": price.cache_write_30m,
-                        },
-                        "utc_daily_overrides": [],
-                    }
-                ],
-            }
-        ]
-    )
-    return ModelPrice.from_raw_periods(
-        model,
-        vendor=price.vendor,
-        source_url=price.source_url,
-        source_checked_at=checked_at,
-        periods=raw_periods,
-    )
-
-
 class PriceBook:
-    def __init__(self, archive: Mapping[str, ModelPrice], plugin: Mapping[str, ModelPrice]) -> None:
-        self.plugin: Mapping[str, ModelPrice] = MappingProxyType(dict(plugin))
-        self.archive: Mapping[str, ModelPrice] = MappingProxyType(
-            {model: price for model, price in archive.items() if model not in plugin}
+    """The archive's prices by model id; a key ending in ``*`` prices every id with that prefix."""
+
+    def __init__(self, archive: Mapping[str, ModelPrice]) -> None:
+        self.entries: Mapping[str, ModelPrice] = MappingProxyType(dict(archive))
+
+    def _entry(self, model: str) -> ModelPrice | None:
+        entry = self.entries.get(model)
+        if entry is not None:
+            return entry
+        return next(
+            (
+                price
+                for key, price in self.entries.items()
+                if key.endswith("*") and model.startswith(key[:-1])
+            ),
+            None,
         )
 
     def __contains__(self, model: object) -> bool:
-        return model in self.archive or model in self.plugin
-
-    def __iter__(self) -> Iterator[str]:
-        return iter([*self.archive, *self.plugin])
-
-    def __len__(self) -> int:
-        return len(self.archive) + len(self.plugin)
+        return isinstance(model, str) and self._entry(model) is not None
 
     def vendor(self, model: str) -> str | None:
-        entry = self.archive.get(model)
-        if entry is not None:
-            return entry.vendor
-        plugin_price = self.plugin.get(model)
-        return None if plugin_price is None else plugin_price.vendor
-
-    def provenance(self, model: str) -> tuple[str, str] | None:
-        entry = self.plugin.get(model)
-        if entry is None:
-            return None
-        return (entry.source_url, entry.source_checked_at.isoformat())
+        entry = self._entry(model)
+        return None if entry is None else entry.vendor
 
     def rates_at(
         self,
@@ -261,9 +141,7 @@ class PriceBook:
         if input_tokens is not None and input_tokens < 0:
             raise ValueError("input_tokens must be non-negative")
         instant = _aware_utc(at)
-        entry = self.archive.get(model)
-        if entry is None:
-            entry = self.plugin.get(model)
+        entry = self._entry(model)
         if entry is None:
             return None
         return entry.rates_at(instant, input_tokens)

@@ -19,8 +19,7 @@ from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.untyped import object_of
-from base.lm.pricing import PriceBook
-from base.lm.pricing.archive import load_archive
+from base.lm.pricing.archive import load_price_book
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.external.host_projection import ExternalRecordSource
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
@@ -164,7 +163,7 @@ async def _process(
     writes, config, wake = machine.writes, machine.config, machine.wake
     clock = system_clock()
     adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
-    prices = PriceBook(load_archive(), {})
+    prices = load_price_book()
     driver = external_driver(writes, clock, adapter, config, prices=prices)
 
     async def previous_turn(agent: UUID) -> PreviousTurn | None:

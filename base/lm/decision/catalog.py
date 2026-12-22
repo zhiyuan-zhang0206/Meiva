@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from base.lm.decision_types import DecisionModelSpec
-from base.lm.pricing import ModelPrice, PriceBook, plugin_model_price
+from base.lm.pricing import PriceBook
 
 from .provider import (
     DecisionProviderContribution,
@@ -28,19 +28,19 @@ class DecisionCatalog:
     prices: PriceBook
 
     @classmethod
-    def of(cls, contributions: Iterable[DecisionProviderContribution]) -> DecisionCatalog:
+    def of(
+        cls, contributions: Iterable[DecisionProviderContribution], prices: PriceBook
+    ) -> DecisionCatalog:
         """Validate and freeze ``contributions``; the first contract violation raises
         ``ProviderRegistrationError``."""
         models: dict[str, DecisionModelSpec] = {}
         providers: dict[str, DecisionProviderContribution] = {}
-        prices: dict[str, ModelPrice] = {}
         for contribution in contributions:
             _check_prefix(contribution, providers)
-            _check_models(contribution)
+            _check_models(contribution, prices)
             models.update(contribution.models)
-            prices.update(_prices(contribution))
             providers[contribution.prefix] = contribution
-        return cls(MappingProxyType(models), MappingProxyType(providers), PriceBook({}, prices))
+        return cls(MappingProxyType(models), MappingProxyType(providers), prices)
 
     @property
     def key_envs(self) -> tuple[str, ...]:
@@ -66,26 +66,15 @@ def _check_prefix(
             )
 
 
-def _check_models(contribution: DecisionProviderContribution) -> None:
+def _check_models(contribution: DecisionProviderContribution, prices: PriceBook) -> None:
     name, prefix = contribution.display_name, contribution.prefix
-    if contribution.pricing.keys() != contribution.models.keys():
-        raise ProviderRegistrationError(
-            f"decision provider {name!r}: every decision model needs exactly one price; "
-            f"models {sorted(contribution.models)!r}, priced {sorted(contribution.pricing)!r}"
-        )
     for model_id in contribution.models:
         if not model_id.startswith(prefix):
             raise ProviderRegistrationError(
                 f"decision provider {name!r}: model id {model_id!r} must start with "
                 f"the provider prefix {prefix!r}"
             )
-
-
-def _prices(contribution: DecisionProviderContribution) -> dict[str, ModelPrice]:
-    try:
-        return {
-            model_id: plugin_model_price(model_id, price, plugin=contribution.display_name)
-            for model_id, price in contribution.pricing.items()
-        }
-    except ValueError as exc:
-        raise ProviderRegistrationError(str(exc)) from exc
+        if model_id not in prices:
+            raise ProviderRegistrationError(
+                f"decision provider {name!r}: model id {model_id!r} has no price in the archive"
+            )

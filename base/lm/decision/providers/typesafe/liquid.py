@@ -16,7 +16,6 @@ from base.lm.decision_types import (
     DecisionResult,
     Question,
 )
-from base.lm.pricing.catalog import PriceRates
 from base.log import logger
 
 _ENDPOINT = "https://api.liquid.ai/decisions/v1/systemone"
@@ -75,24 +74,6 @@ LIQUID_PROVIDER = DecisionProviderContribution(
             context_window=65_536,
             media_types=frozenset({"image", "audio"}),
             max_questions=_MAX_QUESTIONS,
-        ),
-    },
-    pricing={
-        _MODEL_ULTRA: PriceRates(
-            cache_miss=0.042,
-            cache_hit=0.042,
-            output=0.0,
-            source_url="https://docs.liquid.ai/lfm/models/d1",
-            source_checked_at="2026-11-29",
-            vendor="liquid",
-        ),
-        _MODEL_STANDARD: PriceRates(
-            cache_miss=0.02,
-            cache_hit=0.02,
-            output=0.0,
-            source_url="https://docs.liquid.ai/lfm/models/d1",
-            source_checked_at="2026-11-29",
-            vendor="liquid",
         ),
     },
 )

@@ -84,21 +84,13 @@ jobs:
           esac
           uv run python scripts/model_registry/update_model_pricing.py --catalog "$ARCHIVE" --write
 
-      - name: Sync plugin runtime prices
-        env:
-          CANDIDATE: ${{ steps.candidate.outputs.path }}
-        run: |
-          uv run python scripts/model_registry/update_model_pricing.py --sync-plugins --write --repo-root "$CANDIDATE" \
-            2> >(tee "$RUNNER_TEMP/model-pricing-future-windows.md" >&2)
-
       - name: Detect a pricing change
         id: diff
         env:
           CANDIDATE: ${{ steps.candidate.outputs.path }}
         run: |
           if git -C "$CANDIDATE" diff --quiet -- \
-            base/lm/pricing/pricing_catalog_archive.json \
-            ':(glob)base/lm/providers/*/*.py'; then
+            base/lm/pricing/pricing_catalog_archive.json; then
             echo 'changed=false' >> "$GITHUB_OUTPUT"
           else
             echo 'changed=true' >> "$GITHUB_OUTPUT"
@@ -112,9 +104,7 @@ jobs:
         run: |
           git -C "$CANDIDATE" config user.name 'meiva-pricing-bot'
           git -C "$CANDIDATE" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git -C "$CANDIDATE" add \
-            base/lm/pricing/pricing_catalog_archive.json \
-            ':(glob)base/lm/providers/*/*.py'
+          git -C "$CANDIDATE" add base/lm/pricing/pricing_catalog_archive.json
           git -C "$CANDIDATE" commit -m 'fix: update model pricing'
           git -C "$CANDIDATE" push --force-with-lease origin "HEAD:refs/heads/$BRANCH"
 
@@ -126,37 +116,22 @@ jobs:
         run: |
           PR_NUMBER="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
           PR_BODY="$RUNNER_TEMP/model-pricing-pr.md"
-          FUTURE_WINDOWS="$RUNNER_TEMP/model-pricing-future-windows.md"
           cat > "$PR_BODY" <<'EOF'
           ## Summary
 
-          Meiva’s reviewed archive or runtime plugin rates differ from the current
-          checked-in pricing state. A source adapter may have appended a provisional
-          period, or a previously reviewed scheduled period may now be active.
-          Runtime plugin rates are synchronized to the archive period covering the
-          workflow run.
+          Meiva’s reviewed pricing archive differs from the official pricing
+          source: the source adapter appended a provisional period.
 
           ## File tree
 
           ```text
-          base/lm/pricing/pricing_catalog_archive.json      (M when changed) ★ effective-dated rates and provenance
-          base/lm/providers/*/*.py              (M when changed) ★ synchronized runtime PriceRates
+          base/lm/pricing/pricing_catalog_archive.json      (M) ★ effective-dated rates and provenance
           ```
 
           ## Data flow
 
           Official source → strict provider adapter → normalized rate invariants
-          → append-only archive period → bot sync → human review of the PR.
-
-          ## Upcoming effective windows
-
-          EOF
-          if [ -s "$FUTURE_WINDOWS" ]; then
-            cat "$FUTURE_WINDOWS" >> "$PR_BODY"
-          else
-            echo 'No future rate window differs from the current flat plugin rates.' >> "$PR_BODY"
-          fi
-          cat >> "$PR_BODY" <<'EOF'
+          → append-only archive period → human review of the PR.
 
           ## Not tested automatically
 

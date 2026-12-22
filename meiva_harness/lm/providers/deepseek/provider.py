@@ -13,10 +13,6 @@ from base.api_contracts.harness.model.reasoning_effort import validate_effort
 from meiva_harness.lm.provider_api import (
     AttachPolicy,
     BuildContext,
-    PricePeriod,
-    PriceRates,
-    PriceTier,
-    PriceWindow,
     ProviderBinding,
     ProviderContribution,
 )
@@ -105,47 +101,6 @@ PROVIDER = ProviderContribution(
                 llm_stream_ttft_timeout_seconds=150.0,
                 auto_compact_fraction=0.512,
                 compact_reminder_fraction=0.374,
-            ),
-        ),
-    },
-    pricing={
-        "deepseek-flash": PriceRates(
-            cache_miss=0.15,
-            cache_hit=0.003,
-            output=0.6,
-            source_url="https://api-docs.deepseek.com/quick_start/pricing/",
-            source_checked_at="2026-09-17",
-            vendor="deepseek",
-            periods=(
-                PricePeriod(
-                    effective_from=None,
-                    effective_until=None,
-                    tiers=(
-                        PriceTier(
-                            input_tokens_min=0,
-                            input_tokens_max=None,
-                            cache_miss="0.15",
-                            cache_hit="0.003",
-                            output="0.6",
-                            windows=(
-                                PriceWindow(
-                                    start="01:00:00",
-                                    end="04:00:00",
-                                    cache_miss="0.3",
-                                    cache_hit="0.006",
-                                    output="1.2",
-                                ),
-                                PriceWindow(
-                                    start="06:00:00",
-                                    end="10:00:00",
-                                    cache_miss="0.3",
-                                    cache_hit="0.006",
-                                    output="1.2",
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
             ),
         ),
     },

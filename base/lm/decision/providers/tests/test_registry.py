@@ -67,6 +67,4 @@ def test_repo_decision_prices_are_input_only_with_provenance(
     rates = catalog.prices.rates_at(model, None, 1_000)
     assert rates is not None
     assert rates.as_tuple() == (rate, rate, 0.0)
-    provenance = catalog.prices.provenance(model)
-    assert provenance is not None
-    assert provenance[1] == checked_at
+    assert catalog.prices.entries[model].source_checked_at.isoformat() == checked_at

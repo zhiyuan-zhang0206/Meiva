@@ -23,8 +23,7 @@ from base.api_contracts.harness.arp.jsonl import (
 )
 from base.api_contracts.harness.values import TimelineItem
 from base.host.boundary.untyped import object_mapping, object_sequence
-from base.lm.pricing import PriceBook
-from base.lm.pricing.archive import load_archive
+from base.lm.pricing.archive import load_price_book
 from base.native_process.runtime_incarnation import (
     MEIVA_HARNESS_CHECKPOINT_METADATA,
     CheckpointSeal,
@@ -110,7 +109,7 @@ def read_committed_turn(
             current,
             session_id=session_id,
             ended_at=ended,
-            vendor=PriceBook(load_archive(), {}).vendor,
+            vendor=load_price_book().vendor,
         ),
         context=None
         if used is None

@@ -28,8 +28,7 @@ from base.api_contracts.harness.values import QuestionType, TextQuestion
 from base.api_contracts.host.agent_roster import RosterAgent
 from base.daemon.health import RouteHandler
 from base.lm.harness import ContextUsage
-from base.lm.pricing import PriceBook
-from base.lm.pricing.archive import load_archive
+from base.lm.pricing.archive import load_price_book
 from meiva_meta_harness.agent_host.invocation.external.host_commands import HostCommands
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
@@ -145,7 +144,7 @@ def _build_remote_host_relay(
     has_workspace: Callable[[UUID], bool] | None = None,
 ) -> tuple[LocalRoutes, UserRelay]:
     writes_b = _build_node(tmp_path / "node-b", "mini", host_node="mini", known_hosts=known_hosts)
-    prices = PriceBook(load_archive(), {})
+    prices = load_price_book()
     with writes_b.local_turn_transaction(_RELAY_AGENT, write=True) as (conn, _):
         _ = write_agent_steps(
             conn,

@@ -259,20 +259,6 @@ repos:
         always_run: true
         pass_filenames: false
 
-      # A built-in provider's price lattice is generated from the reviewed archive, and the flat
-      # trio is only the base tier at the last synchronization instant: this compares the committed
-      # periods, tiers, windows and provenance, so a hand edit to either side fails here instead of
-      # billing from a declaration the nightly bot has to rewrite. The run prints the provider-file
-      # and priced-model counts it compared and fails when that count is zero.
-      - id: plugin-price-lattice
-        name: plugin prices match the archive lattice
-        entry: .venv/bin/python -m scripts.model_registry.check_plugin_price_drift
-        language: system
-        stages: [pre-push, manual]
-        files: ^(base/lm/pricing/pricing_catalog_archive\.json|(meiva_harness/lm|base/lm/decision)/providers/[^/]+/[^/]+\.py)$
-        pass_filenames: false
-        verbose: true
-
       # Ban a logger.add(...) sink that does not explicitly pass diagnose=False.
       # loguru's diagnose defaults to True, so logger.exception(...) on an
       # unmarked sink renders every local variable of the failing frames (DSNs,

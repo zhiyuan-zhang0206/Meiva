@@ -2,9 +2,8 @@
 
 # meiva:note
 # The provider face: how a ``claude-*`` call is built, and the contributions the plugin
-# declares. The declarations themselves — the models served and their price lattice — live in
-# sibling modules of this package, so a new Claude model adds rows there instead of growing one
-# module past its budget.
+# declares. The models served are declared in a sibling module of this package, so a new Claude model adds
+# rows there instead of growing one module past its budget. Prices are in the pricing archive.
 
 from __future__ import annotations
 
@@ -26,13 +25,11 @@ from meiva_harness.lm.provider_api import (
     AttachPolicy,
     BuildContext,
     InferenceSpeed,
-    PriceRates,
     ProviderBinding,
     ProviderContribution,
     with_fast_variants,
 )
 from meiva_harness.lm.providers.anthropic.models import MODELS
-from meiva_harness.lm.providers.anthropic.prices import PRICES
 
 # Budget used when the agent's reasoning_effort enables an extended-thinking-only Claude
 # model to its "on" tier and no explicit MEIVA_CLAUDE_THINKING_BUDGET_TOKENS is
@@ -282,45 +279,10 @@ PROVIDER = ProviderContribution(
         ),
     ),
     models=MODELS,
-    pricing=PRICES,
 )
 
 
 # Standard and independently priced Fast inference services.
 PROVIDERS = (
-    with_fast_variants(
-        PROVIDER,
-        {
-            "claude-opus-5": PriceRates(
-                cache_miss=10,
-                cache_hit=1,
-                output=50,
-                cache_write_5m=12.50,
-                cache_write_1h=20,
-                source_url="https://platform.claude.com/docs/en/about-claude/pricing",
-                source_checked_at="2026-10-08",
-                vendor="anthropic",
-            ),
-            "claude-opus-5-5": PriceRates(
-                cache_miss=8,
-                cache_hit=0.4,
-                output=40,
-                cache_write_5m=10.00,
-                cache_write_1h=16,
-                source_url="https://platform.claude.com/docs/en/about-claude/pricing",
-                source_checked_at="2026-10-08",
-                vendor="anthropic",
-            ),
-            "claude-fable-5-2": PriceRates(
-                cache_miss=16,
-                cache_hit=0.4,
-                output=80,
-                cache_write_5m=20.00,
-                cache_write_1h=32,
-                source_url="https://platform.claude.com/docs/en/about-claude/pricing",
-                source_checked_at="2026-11-20",
-                vendor="anthropic",
-            ),
-        },
-    ),
+    with_fast_variants(PROVIDER, ("claude-opus-5", "claude-opus-5-5", "claude-fable-5-2")),
 )

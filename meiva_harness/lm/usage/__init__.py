@@ -1,26 +1,16 @@
 # meiva:note
-# Canonical durable usage accounting and billing spans for completed LLM calls.
+# Usage events and billing spans for completed LLM calls.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from functools import partial
 from typing import Literal
 
 from langchain_core.messages import AIMessage
 from loguru import logger
 
-from base.api_contracts.agent_contract import harness_billing_of_source
-from base.api_contracts.usage import (
-    UsageLedger,
-    UsageLedgerConflictError,
-    UsageLedgerEntry,
-    UsageLedgerWriteError,
-    provider_call_id,
-    provider_request_id,
-)
 from base.host.boundary.json_values import is_object_dict
 from base.lm.pricing import CacheTokens, CostQuote, quote, rates_at
 from base.lm.pricing.cache_writes import cache_write_tokens, default_write_ttl
@@ -74,17 +64,15 @@ class UsageOptions:
     for_agent_id: int | None = None
     attribution: str | None = None
     stamp_message: bool = False
-    call_id: str | None = None
 
     @classmethod
-    def metered(cls, latency_ms: float | None, *, call_id: str | None = None) -> UsageOptions:
+    def metered(cls, latency_ms: float | None) -> UsageOptions:
         agent_id = ambient_agent_id()
         return cls(
             latency_ms=latency_ms,
             for_agent_id=agent_id,
             attribution="process" if agent_id is not None else "unattributed",
             stamp_message=True,
-            call_id=call_id,
         )
 
 
@@ -154,8 +142,6 @@ def log_usage_from_message(
             for_agent_id=options.for_agent_id,
             attribution=options.attribution,
             requested_model=model,
-            call_id=options.call_id,
-            provider_request_id=provider_request_id(msg.response_metadata),
             complete=complete,
             catalog=catalog,
             now=now,
@@ -235,8 +221,6 @@ class _UsageEvent:
     cache_write_30m: int = 0
     attribution: str | None = None
     complete: bool = True
-    call_id: str | None = None
-    provider_request_id: str | None = None
 
 
 def _log_usage(
@@ -278,14 +262,11 @@ def _log_usage(
         **_usage_snapshot(event, priced),
         "attribution": event.attribution or _attribution(event.for_agent_id),
     }
-    vendor = vendor_of_model(event.model, catalog=event.catalog)
-    observe = partial(_emit_usage_observation, event, record, cache_text, reason_pct)
-    booking = _freeze_booking(event, priced, vendor, record)
-    emit_observation = booking is None or _dispatch_booking(booking, observe)
+    if not event.complete:
+        record["complete"] = False
     if record_out is not None:
         record_out.update(record)
-    if emit_observation:
-        observe()
+    _emit_usage_observation(event, record, cache_text, reason_pct)
     return event.in_total + event.out_total, priced.cost_usd if priced is not None else 0.0
 
 
@@ -295,8 +276,7 @@ def _usage_snapshot(event: _UsageEvent, priced: CostQuote | None) -> dict[str, f
     cause, missing = _unpriced_cause(event)
     logger.warning(
         "[llm usage] model {model!r} is unpriced ({cause}{missing_text}); declare the rate in "
-        "base/lm/pricing/pricing_catalog_archive.json and the provider price registry, and the "
-        "ledger reprices this call at its own time on the next maintenance pass",
+        "base/lm/pricing/pricing_catalog_archive.json",
         event="llm_usage_unpriced",
         model=event.model,
         cause=cause,
@@ -325,47 +305,6 @@ def _unpriced_cause(event: _UsageEvent) -> tuple[str, str]:
         if count and rate is None
     )
     return "no_cache_write_rate", missing
-
-
-def _freeze_booking(
-    event: _UsageEvent,
-    priced: CostQuote | None,
-    vendor: str | None,
-    record: dict[str, object],
-) -> tuple[UsageLedger, UsageLedgerEntry] | None:
-    resolve_ledger = event.catalog.usage_ledger
-    ledger = resolve_ledger() if resolve_ledger is not None else None
-    if ledger is None:
-        if not event.complete:
-            record["complete"] = False
-        return None
-    call_id = event.call_id
-    if call_id is None and event.provider_request_id is not None:
-        call_id = provider_call_id(vendor or event.model, event.provider_request_id)
-    if call_id is None:
-        call_id = ledger.new_call_id()
-    record["call_id"] = call_id
-    record["occurred_at"] = _utc_usage_time(event.now).isoformat()
-    if event.provider_request_id is not None:
-        record["provider_request_id"] = event.provider_request_id
-    if priced is not None and priced.exact_usd is not None:
-        record["cost_usd_exact"] = str(priced.exact_usd)
-    record["complete"] = event.complete
-    return ledger, _ledger_entry(ledger, call_id, event, priced, vendor)
-
-
-def _dispatch_booking(
-    booking: tuple[UsageLedger, UsageLedgerEntry],
-    observe: Callable[[], None],
-) -> bool:
-    ledger, entry = booking
-    try:
-        return ledger.write_usage_row(entry)
-    except UsageLedgerConflictError:
-        raise
-    except UsageLedgerWriteError:
-        observe()
-        raise
 
 
 def _emit_usage_observation(
@@ -397,52 +336,9 @@ def _utc_usage_time(now: datetime) -> datetime:
     return now.astimezone(UTC)
 
 
-def _ledger_entry(
-    ledger: UsageLedger,
-    call_id: str,
-    event: _UsageEvent,
-    priced: CostQuote | None,
-    vendor: str | None,
-) -> UsageLedgerEntry:
-    price_snapshot: dict[str, float | str] = {}
-    if priced is not None:
-        price_snapshot.update(_price_snapshot(priced))
-        del price_snapshot["cost_usd"]
-        price_snapshot["priced_at"] = (event.priced_at or _utc_usage_time(event.now)).isoformat()
-        provenance = event.catalog.prices.provenance(event.model)
-        if provenance is not None:
-            price_snapshot["source_url"], price_snapshot["source_checked_at"] = provenance
-    return UsageLedgerEntry(
-        call_id=call_id,
-        occurred_at=_utc_usage_time(event.now),
-        agent_id=event.for_agent_id if event.for_agent_id is not None else ambient_agent_id(),
-        machine=ledger.machine(),
-        cluster=ledger.cluster,
-        source=event.source,
-        billing=harness_billing_of_source(event.source).value,
-        usage_kind=event.usage_kind,
-        model=event.model,
-        requested_model=event.requested_model,
-        provider=vendor,
-        provider_request_id=event.provider_request_id,
-        calls=1,
-        complete=event.complete,
-        tokens_in=event.in_total,
-        tokens_out=event.out_total,
-        tokens_reasoning=event.reasoning,
-        cache_read=event.cache_read,
-        cache_write_5m=event.cache_write_5m or None,
-        cache_write_1h=event.cache_write_1h or None,
-        cache_write_30m=event.cache_write_30m or None,
-        cost_usd=priced.exact_usd if priced is not None else None,
-        price_snapshot=price_snapshot,
-        price_source="live" if priced is not None else None,
-    )
-
-
 # meiva:note
-# The `llm_usage` fields a call carries only when it has them: the model it asked for and the
-# source that stands for a shared text caller or an external harness (with the transport provenance).
+# The `llm_usage` fields a call carries only when it has them: the model it asked for, and the source that stands for a
+# shared text caller or an external harness (with the transport provenance).
 def _optional_fields(event: _UsageEvent) -> dict[str, object]:
     fields: dict[str, object] = {}
     if event.requested_model is not None:

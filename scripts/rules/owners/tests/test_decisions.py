@@ -16,25 +16,16 @@ def _parse(source: str) -> ast.Module:
 # The table a test judges is a value like the CLI's: these tests name the owners and the exemptions
 # they exercise, so they read no checkout and the real policy is free to change.
 _POLICY = (
-    '[sections.single-owner]\n"*" = "reasons"\npostgres-dial-owners = "names"\n\n'
-    '[single-owner]\npostgres-dial-owners = ["base/db/connections.py"]\n'
+    '[sections.single-owner]\n"*" = "reasons"\nsqlite-connect-owners = "names"\n\n'
+    '[single-owner]\nsqlite-connect-owners = ["base/db/sqlite/write.py"]\n'
 )
 _TABLE = decisions.decision_table(allowances.parse(_POLICY)[0])
 
 
 def test_the_owner_module_itself_is_exempt() -> None:
-    tree = _parse("import psycopg\npsycopg.connect('dsn')\n")
+    tree = _parse("import sqlite3\nsqlite3.connect('agent.db')\n")
 
-    assert decisions.owner_bypasses(tree, "base/db/connections.py", (), _TABLE) == {}
-
-
-_SQLITE_POLICY = (
-    _POLICY.replace(
-        'postgres-dial-owners = "names"\n',
-        'postgres-dial-owners = "names"\nsqlite-connect-owners = "names"\n',
-    )
-    + 'sqlite-connect-owners = ["base/db/sqlite/write.py"]\n'
-)
+    assert decisions.owner_bypasses(tree, "base/db/sqlite/write.py", (), _TABLE) == {}
 
 
 @pytest.mark.parametrize(
@@ -65,11 +56,10 @@ _SQLITE_POLICY = (
     ],
 )
 def test_sqlite_connect_references_require_the_owner(source: str, line: int) -> None:
-    table = decisions.decision_table(allowances.parse(_SQLITE_POLICY)[0])
-    assert decisions.owner_bypasses(_parse(source), "gateway/db.py", (), table) == {
+    assert decisions.owner_bypasses(_parse(source), "gateway/db.py", (), _TABLE) == {
         "gateway/db.py::sqlite-connect": [line]
     }
-    assert decisions.owner_bypasses(_parse(source), "base/db/sqlite/write.py", (), table) == {}
+    assert decisions.owner_bypasses(_parse(source), "base/db/sqlite/write.py", (), _TABLE) == {}
 
 
 @pytest.mark.parametrize(
@@ -83,8 +73,7 @@ def test_sqlite_connect_references_require_the_owner(source: str, line: int) -> 
     ],
 )
 def test_sqlite_boundary_permits_other_savers_and_connections_it_already_owns(source: str) -> None:
-    table = decisions.decision_table(allowances.parse(_SQLITE_POLICY)[0])
-    assert decisions.owner_bypasses(_parse(source), "gateway/db.py", (), table) == {}
+    assert decisions.owner_bypasses(_parse(source), "gateway/db.py", (), _TABLE) == {}
 
 
 def test_allowlist_entry_is_stale_once_the_module_stops_bypassing() -> None:

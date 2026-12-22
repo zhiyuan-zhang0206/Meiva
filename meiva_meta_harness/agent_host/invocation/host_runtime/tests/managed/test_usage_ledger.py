@@ -29,7 +29,7 @@ from base.lm.harness.antigravity.transcript.snapshot import transcript_paths
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.pricing import PriceBook
-from base.lm.pricing.archive import load_archive
+from base.lm.pricing.archive import load_price_book
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
     scan_external_record,
@@ -270,7 +270,7 @@ def _assert_long_windows(conn: sqlite3.Connection) -> None:
 
 
 def test_sqlite_ledger_idempotent_upsert_and_window_rollups(tmp_path: Path) -> None:
-    prices = PriceBook(load_archive(), {})
+    prices = load_price_book()
     rows = _sample_window_rows(prices)
     with closing(sqlite3.connect(tmp_path / "agent.db")) as conn:
         _ = conn.executescript(AGENT_DB.ddl)
@@ -578,7 +578,7 @@ async def test_activity_reads_exact_window_from_canonical_ledger_and_projection(
         lambda: _NOW,
         writes,
         lambda: (_AGENT,),
-        PriceBook(load_archive(), {}),
+        load_price_book(),
         attention,
     )
     request = ActivityRequest(ingress="mini", as_of=_NOW + timedelta(seconds=1), hours=1)
@@ -724,7 +724,7 @@ async def test_large_antigravity_replay_uses_one_analysis(
             ticks.append(loop.time())
             await asyncio.sleep(0.01)
 
-    prices = PriceBook(load_archive(), {})
+    prices = load_price_book()
     worker = asyncio.create_task(heartbeat())
     try:
         committed = await record_observations(

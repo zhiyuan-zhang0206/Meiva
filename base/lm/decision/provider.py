@@ -6,19 +6,18 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from base.lm.decision_types import DecisionBinding, DecisionBuildContext, DecisionModelSpec
-from base.lm.pricing.catalog import PriceRates
 
 
 class ProviderRegistrationError(ValueError):
     """A provider declaration violates the registration contract: a malformed, duplicate or
-    nested prefix, a model outside its provider's prefix, or a missing or malformed price.
+    nested prefix, a model outside its provider's prefix, or a model the pricing archive does not price.
 
     It fails the whole catalog build; there is no partial catalog.
     """
 
 
 # meiva:note
-# ``prefix`` owns the ids in ``models``, and every model has one entry in ``pricing``.
+# ``prefix`` owns the ids in ``models``. Prices are in the pricing archive, not here.
 # ``build(ctx)`` is a pure function of ``ctx`` that raises immediately when the key named by
 # ``key_env`` is missing (``ctx.keys.require``), unless ``requires_key=False`` declares an
 # optional credential while retaining its secret-delivery channel.
@@ -30,7 +29,6 @@ class DecisionProviderContribution:
     key_env: str
     build: Callable[[DecisionBuildContext], DecisionBinding]
     models: Mapping[str, DecisionModelSpec]
-    pricing: Mapping[str, PriceRates]
     requires_key: bool = True
 
 

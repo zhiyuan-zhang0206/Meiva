@@ -18,7 +18,6 @@ from base.lm.decision_types import (
     Question,
     YesNo,
 )
-from base.lm.pricing.catalog import PriceRates
 
 _ENDPOINT = "https://inference.baseten.co/v1/systemone"
 _MODEL_BISON = "baseten-bison-1"
@@ -77,16 +76,6 @@ BASETEN_PROVIDER = DecisionProviderContribution(
             context_window=131_072,
             media_types=frozenset({"image"}),
             max_questions=_MAX_YES_NO_QUESTIONS,
-        ),
-    },
-    pricing={
-        _MODEL_BISON: PriceRates(
-            cache_miss=0.10,
-            cache_hit=0.10,
-            output=0.0,
-            source_url="https://www.baseten.co/library/bison-1/",
-            source_checked_at="2026-11-29",
-            vendor="baseten",
         ),
     },
 )

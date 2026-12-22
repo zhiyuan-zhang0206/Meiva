@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 
-from base.lm import pricing
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.compat import stop
 
@@ -43,7 +42,7 @@ def test_repo_anthropic_provider_registers_complete_contract(
         "claude-fable-5-1",
         "claude-fable-5-2",
     }
-    assert pricing.model_vendor("claude-sonnet-5", prices=model_catalog.prices) == "anthropic"
+    assert model_catalog.prices.vendor("claude-sonnet-5") == "anthropic"
 
     from meiva_harness.lm.factory import provider_key_map
 
@@ -266,7 +265,7 @@ def test_repo_openai_provider_registers_complete_contract(*, model_catalog: Mode
         "gpt-6-luna",
         "gpt-6-luna-fast",
     }
-    assert pricing.model_vendor("gpt-5.6-sol", prices=model_catalog.prices) == "openai"
+    assert model_catalog.prices.vendor("gpt-5.6-sol") == "openai"
 
     from meiva_harness.lm.factory import provider_key_map
 
@@ -326,20 +325,12 @@ def test_kimi_k3_1_pro_family_and_display_successor(*, model_catalog: ModelCatal
     assert model_catalog.models["kimi-k3"].thinking_always_on
 
 
-def test_docs_state_the_actual_plugin_catalog_size(*, model_catalog: ModelCatalog) -> None:
+def test_docs_state_the_actual_model_catalog_size(*, model_catalog: ModelCatalog) -> None:
     # meiva:note
-    # The two docs that state the roster size have no other consumer, so they are the check.
+    # The doc that states the roster size has no other consumer, so this is the check.
     repo_root = Path(__file__).resolve().parents[5]
-    plugin_prices = len(model_catalog.prices.plugin) + len(model_catalog.decisions.prices.plugin)
     mappings = len(model_catalog.models) + len(model_catalog.decisions.models)
-    assert plugin_prices == mappings
-    documented = (
-        ("base/lm/pricing/docs/pricing.md", r"all (\d+) repository plugin prices"),
-        ("meiva_harness/docs/lm/model-providers.md", r"all (\d+) model/vendor mappings"),
-    )
-    for relative, pattern in documented:
-        match = re.search(pattern, (repo_root / relative).read_text())
-        assert match is not None, f"{relative}: no sentence matching {pattern!r}"
-        assert int(match.group(1)) == plugin_prices, (
-            f"{relative} says all {match.group(1)} where the registry holds {plugin_prices}"
-        )
+    relative = "meiva_harness/docs/lm/model-providers.md"
+    match = re.search(r"all (\d+) model/vendor mappings", (repo_root / relative).read_text())
+    assert match is not None, f"{relative}: no sentence stating the model/vendor mapping count"
+    assert int(match.group(1)) == mappings

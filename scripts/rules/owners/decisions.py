@@ -12,7 +12,6 @@ from dataclasses import dataclass, field
 
 from meizel.api import allowances
 
-from scripts.rules.owners import runtime_boundaries
 from scripts.rules.owners.runtime_boundaries import access_errors as access_errors
 from scripts.rules.owners.runtime_boundaries import import_errors as import_errors
 
@@ -117,7 +116,6 @@ _DOC = "docs/conventions/python-conventions.md (Rule 5, single decision owners)"
 # reads that checkout's policy.
 def decision_table(policy: allowances.Policy) -> dict[str, Decision]:
     return {
-        **_runtime_state_decisions(policy),
         **_sqlite_owner_decision(policy),
     }
 
@@ -141,29 +139,6 @@ def _state_owners(policy: allowances.Policy, section: str) -> frozenset[str]:
     if policy.section_shape("single-owner", section) != "names":
         return frozenset()
     return frozenset(policy.names("single-owner", section))
-
-
-def _runtime_state_decisions(policy: allowances.Policy) -> dict[str, Decision]:
-    return {
-        "usage-ledger-insert": Decision(
-            owners=_state_owners(policy, "usage-ledger-insert-owners"),
-            find=runtime_boundaries.ledger_inserts,
-            fix="append through base/db/usage_ledger.py",
-            why="one append owner enforces call identity and replay conflict handling",
-        ),
-        "usage-ledger-reprice": Decision(
-            owners=_state_owners(policy, "usage-ledger-reprice-owners"),
-            find=runtime_boundaries.ledger_updates,
-            fix="do not mutate historical llm_usage_ledger rows directly (events_maintenance repricing is retired)",
-            why="historical price repair owns in-place ledger changes",
-        ),
-        "usage-ledger-writer": Decision(
-            owners=_state_owners(policy, "usage-ledger-writer-owners"),
-            find=runtime_boundaries.ledger_writer_access,
-            fix="write usage through base/lm/usage",
-            why="the usage accounting emitter owns ledger writes",
-        ),
-    }
 
 
 # meiva:note

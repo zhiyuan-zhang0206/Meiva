@@ -17,7 +17,7 @@ from typing import TypedDict
 from base.agents.messages.reply_intent import invalid_reply_text
 from base.api_contracts.harness.values import TimelineItem
 from base.lm.pricing import PriceBook
-from base.lm.pricing.archive import load_archive
+from base.lm.pricing.archive import load_price_book
 from base.log import logger
 from meiva_meta_harness.agent_host.invocation.host_local import public_reply, public_reply_blocks
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
@@ -88,10 +88,6 @@ class TurnEvidencePlan:
     reply_text: str | None = None
     invalid_visibility: bool = False
     evidence_error: str | None = None
-
-
-def _default_prices() -> PriceBook:
-    return PriceBook(load_archive(), {})
 
 
 class _UsageContext(TypedDict):
@@ -219,7 +215,7 @@ def plan_turn_evidence(
 ) -> TurnEvidencePlan:
     if observation.status is not ProjectedTurnStatus.COMPLETED:
         return TurnEvidencePlan(work_steps=(), has_reply=False, reply_mode="prefix", usage_rows=())
-    book = _default_prices() if prices is None else prices
+    book = load_price_book() if prices is None else prices
     try:
         return _external_plan(
             profile,

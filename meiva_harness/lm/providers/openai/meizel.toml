@@ -1,5 +1,5 @@
 exports = ["provider.py"]
 
 [uses]
-"provider.py" = ["fast_prices.py", "models.py", "prices.py"]
+"provider.py" = ["fast_services.py", "models.py"]
 "tests" = ["provider.py"]

@@ -1,12 +1,7 @@
-exports = ["check_plugin_price_drift.py", "update_model_pricing.py"]
+exports = ["update_model_pricing.py"]
 
 [uses]
-"check_plugin_price_drift.py" = ["plugin_price_sync.py"]
-"plugin_price_source.py" = ["plugin_price_rates.py"]
-"plugin_price_sync.py" = ["plugin_price_rates.py", "plugin_price_source.py"]
-"tests" = ["check_plugin_price_drift.py", "plugin_price_rates.py", "plugin_price_source.py", "plugin_price_sync.py", "update_model_pricing.py"]
-"update_model_pricing.py" = ["plugin_price_sync.py"]
+"tests" = ["update_model_pricing.py"]
 
 [roots]
-"check_plugin_price_drift.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
 "update_model_pricing.py" = { kinds = ["clock", "argv"], why = "CLI entrypoint stamps provisional pricing updates and selects the active archive period against current UTC time; the __main__ guard reads argv[1:] once and hands it to main" }

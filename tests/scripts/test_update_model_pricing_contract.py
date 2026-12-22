@@ -14,12 +14,12 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # meiva:note
 # The official page as it stands today (checked 2026-10-29): the V4 Pro column carries no
-# footnote marker and the Flash column's identity is the 1017 build.
+# footnote marker and the Flash column's identity is the 1214 build.
 _CURRENT_TABLE = """
 <html><main>
 <table>
   <tr><td colspan="3">MODEL</td><td>deepseek-flash (1)</td><td>deepseek-v4-pro</td></tr>
-  <tr><td colspan="3">MODEL VERSION</td><td>DeepSeek-V4.1-Flash-1017</td><td>DeepSeek-V4-Pro-0813</td></tr>
+  <tr><td colspan="3">MODEL VERSION</td><td>DeepSeek-V4.1-Flash-1214</td><td>DeepSeek-V4-Pro-0813</td></tr>
   <tr><td rowspan="6">PRICING (2)</td><td rowspan="2">1M INPUT TOKENS (CACHE HIT)</td><td>OFF-PEAK</td><td>$0.003</td><td>$0.022</td></tr>
   <tr><td>PEAK</td><td>$0.006</td><td>$0.044</td></tr>
   <tr><td rowspan="2">1M INPUT TOKENS (CACHE MISS)</td><td>OFF-PEAK</td><td>$0.15</td><td>$0.66</td></tr>
@@ -28,7 +28,7 @@ _CURRENT_TABLE = """
   <tr><td>PEAK</td><td>$1.2</td><td>$3.96</td></tr>
 </table>
 <p>Off-peak rates are half of the peak rates. Peak hours are 01:00 - 04:00 and 06:00 - 10:00 UTC, Monday through Friday (all other hours are off-peak).</p>
-<p>(1) Use deepseek-flash as the model name. The legacy names deepseek-v4-flash and deepseek-v4-flash-vision-exp are still accepted, but the corresponding models have been retired, their requests are served by the DeepSeek-V4.1-Flash-1017 model and billed at the Flash price.</p>
+<p>(1) Use deepseek-flash as the model name. It is now served by DeepSeek-V4.1-Flash-1214, and the calling method remains unchanged. The legacy names deepseek-v4-flash and deepseek-v4-flash-vision-exp are still accepted, but the corresponding models have been retired, their requests are served by the DeepSeek-V4.1-Flash-1214 model and billed at the Flash price.</p>
 <p>(2) Off-peak rates are half of the peak rates.</p>
 </main></html>
 """
@@ -156,7 +156,7 @@ def test_reconcile_fails_closed_when_a_model_identity_changes_without_a_price_ch
     with pytest.raises(ValueError, match=r"DeepSeek-V4\.1-Flash'"):
         _reconcile(
             _reviewed_catalog(),
-            _CURRENT_TABLE.replace("DeepSeek-V4.1-Flash-1017", "DeepSeek-V4.1-Flash", 1),
+            _CURRENT_TABLE.replace("DeepSeek-V4.1-Flash-1214", "DeepSeek-V4.1-Flash", 1),
             "2026-10-29T12:34:56Z",
         )
 
@@ -188,9 +188,11 @@ def test_reconcile_fails_closed_when_a_cited_footnote_body_changes() -> None:
 # A cited marker whose text disappeared cannot be reviewed, so it fails instead of matching.
 def test_reconcile_fails_closed_when_a_cited_footnote_body_is_missing() -> None:
     stripped = _CURRENT_TABLE.replace(
-        "<p>(1) Use deepseek-flash as the model name. The legacy names deepseek-v4-flash and "
+        "<p>(1) Use deepseek-flash as the model name. It is now served by "
+        "DeepSeek-V4.1-Flash-1214, and the calling method remains unchanged. The legacy names "
+        "deepseek-v4-flash and "
         "deepseek-v4-flash-vision-exp are still accepted, but the corresponding models have been "
-        "retired, their requests are served by the DeepSeek-V4.1-Flash-1017 model and billed at "
+        "retired, their requests are served by the DeepSeek-V4.1-Flash-1214 model and billed at "
         "the Flash price.</p>",
         "",
     )
@@ -256,11 +258,5 @@ def test_workflow_runs_only_trusted_main_code_with_write_permissions() -> None:
         'python scripts/model_registry/update_model_pricing.py --catalog "$ARCHIVE" --write'
         in workflow
     )
-    assert (
-        "python scripts/model_registry/update_model_pricing.py --sync-plugins --write" in workflow
-    )
-    assert "base/lm/providers/*/*.py" in workflow
-    assert "bot sync → human review of the PR" in workflow
-    assert "model-pricing-future-windows.md" in workflow
     assert 'cd "$CANDIDATE"' not in workflow
     assert "git checkout" not in workflow

@@ -15,6 +15,7 @@ VENDOR_CACHE_WRITES: Mapping[str, frozenset[CacheWriteClass]] = MappingProxyType
         "deepseek": frozenset(),
         "google": frozenset(),
         "liquid": frozenset(),
+        "local": frozenset(),
         "moonshot": frozenset({"5m", "1h"}),
         "nace": frozenset(),
         "openai": frozenset({"30m"}),

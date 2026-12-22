@@ -6,10 +6,11 @@ from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
 from base.api_contracts.harness.model.model_catalog import ModelSpec, ModelTuning
 from base.lm.decision.catalog import DecisionCatalog
-from base.lm.pricing.archive import load_archive
+from base.lm.decision.tests.support import fixture_price, price_book_with
+from base.lm.pricing import PriceBook
 from meiva_harness.lm.catalog import CatalogBuilder, ModelCatalog
 from meiva_harness.lm.compat.stop import StopSpec
-from meiva_harness.lm.provider_api import PriceRates, ProviderBinding, ProviderContribution
+from meiva_harness.lm.provider_api import ProviderBinding, ProviderContribution
 
 
 def fake_provider(
@@ -20,11 +21,9 @@ def fake_provider(
     model_vision: bool = False,
     stop_spec: StopSpec | None = None,
     model: str | None = "testp-1",
-    with_price: bool = True,
-    price_vendor: str | None = None,
     superseded_by: str | None = None,
 ) -> ProviderContribution:
-    """One chat provider declaring a single spawnable model (and its price) under ``prefix``."""
+    """One chat provider declaring a single spawnable model under ``prefix``."""
     models = (
         {
             model: ModelSpec(
@@ -41,20 +40,6 @@ def fake_provider(
         if model
         else {}
     )
-    pricing = (
-        {
-            model: PriceRates(
-                cache_miss=1.0,
-                cache_hit=0.1,
-                output=3.0,
-                source_url="https://example.com/pricing",
-                source_checked_at="2026-08-22",
-                vendor=price_vendor,
-            )
-        }
-        if model and with_price
-        else {}
-    )
     return ProviderContribution(
         binding=ProviderBinding(
             prefix=prefix,
@@ -65,13 +50,17 @@ def fake_provider(
             stop_spec=stop_spec,
         ),
         models=models,
-        pricing=pricing,
     )
+
+
+def fake_prices() -> PriceBook:
+    """The shipped archive plus one price for every ``test*`` model id."""
+    return price_book_with({"test*": fixture_price("test-vendor")})
 
 
 def install_all(*contributions: ProviderContribution, owner: str = "test") -> CatalogBuilder:
     """A fresh builder with every declaration installed (installation errors propagate)."""
-    builder = CatalogBuilder(load_archive(), DecisionCatalog.of(()))
+    builder = CatalogBuilder(fake_prices(), DecisionCatalog.of((), fake_prices()))
     for index, contribution in enumerate(contributions):
         builder.install(f"{owner}{index}", contribution)
     return builder

@@ -16,7 +16,6 @@ from base.lm.decision_types import (
     DecisionResult,
     Question,
 )
-from base.lm.pricing.catalog import PriceRates
 from base.log import logger
 
 from .baseten import BASETEN_PROVIDER
@@ -66,17 +65,6 @@ PROVIDER = DecisionProviderContribution(
         # 32k bounds the state plus the longest single question, 64k the state plus all
         # questions; text only (https://docs.typesafe.ai/models).
         _MODEL: DecisionModelSpec(context_window=32_000, max_request_tokens=64_000),
-    },
-    pricing={
-        # $0.042 per million input tokens, output free, no cache discount.
-        _MODEL: PriceRates(
-            cache_miss=0.042,
-            cache_hit=0.042,
-            output=0.0,
-            source_url="https://docs.typesafe.ai/models",
-            source_checked_at="2026-10-11",
-            vendor="typesafe",
-        ),
     },
 )
 

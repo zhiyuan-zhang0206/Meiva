@@ -27,7 +27,6 @@ from base.lm.decision_types import (
     Score,
     YesNo,
 )
-from base.lm.pricing.catalog import PriceRates
 
 ENDPOINT = "https://api.openai.com/v1/decisions"
 WIRE_MODEL = "gpt-6-luna"
@@ -207,18 +206,6 @@ DECISION_PROVIDER = DecisionProviderContribution(
         # so a call never crosses into the long-context multiplier the guide mentions.
         "gpt-6-luna-decisions": DecisionModelSpec(
             context_window=272_000, media_types=frozenset({"image"})
-        ),
-    },
-    pricing={
-        # $0.10 per million input tokens; output, cache reads and cache writes are not charged,
-        # so cached input is priced like any input.
-        "gpt-6-luna-decisions": PriceRates(
-            cache_miss=0.10,
-            cache_hit=0.10,
-            output=0.0,
-            source_url="https://developers.openai.com/api/docs/guides/decisions",
-            source_checked_at="2026-10-11",
-            vendor="openai",
         ),
     },
 )

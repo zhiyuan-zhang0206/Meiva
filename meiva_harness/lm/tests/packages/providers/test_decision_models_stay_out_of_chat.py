@@ -7,13 +7,11 @@ import pytest
 from base.api_contracts.harness.model.model_catalog import ModelSpec
 from base.host.env.agent_slices import ModelOverrides
 from base.lm.decision.catalog import DecisionCatalog
-from base.lm.decision.tests.support import MODEL, FakeBinding, provider
+from base.lm.decision.tests.support import MODEL, FakeBinding, decision_prices, provider
 from base.lm.decision_types import DecisionModelSpec
-from base.lm.pricing.archive import load_archive
 from meiva_harness.lm.catalog import CatalogBuilder, ModelCatalog
 from meiva_harness.lm.factory import build_chat_model, validate_model_config
 from meiva_harness.lm.provider_api import (
-    PriceRates,
     ProviderBinding,
     ProviderContribution,
     ProviderRegistrationError,
@@ -30,22 +28,14 @@ def _chat_contribution(prefix: str, model_id: str, vendor: str = "Chat") -> Prov
             build=lambda _ctx: pytest.fail("not built"),
         ),
         models={model_id: ModelSpec(provider=prefix.rstrip("-"), spawnable=False)},
-        pricing={
-            model_id: PriceRates(
-                cache_miss=1.0,
-                cache_hit=0.1,
-                output=3.0,
-                source_url="https://example.com/pricing",
-                source_checked_at="2026-10-11",
-                vendor="chatvendor",
-            )
-        },
     )
 
 
 def _decisions(prefix: str, model_id: str) -> DecisionCatalog:
     spec = DecisionModelSpec(context_window=10)
-    return DecisionCatalog.of((provider(FakeBinding({}), prefix=prefix, models={model_id: spec}),))
+    return DecisionCatalog.of(
+        (provider(FakeBinding({}), prefix=prefix, models={model_id: spec}),), decision_prices()
+    )
 
 
 def test_the_chat_path_rejects_every_decision_id(model_catalog: ModelCatalog) -> None:
@@ -66,7 +56,9 @@ def test_the_chat_path_rejects_every_decision_id(model_catalog: ModelCatalog) ->
 
 
 def test_a_catalog_reads_the_keys_of_both_kinds() -> None:
-    builder = CatalogBuilder(load_archive(), DecisionCatalog.of((provider(FakeBinding({})),)))
+    builder = CatalogBuilder(
+        decision_prices(), DecisionCatalog.of((provider(FakeBinding({})),), decision_prices())
+    )
     builder.install("chat_plugin", _chat_contribution("chat-", "chat-1"))
     catalog = builder.build()
     assert catalog.key_envs == ("CHAT_API_KEY", "FAKE_API_KEY")
@@ -81,17 +73,17 @@ def test_a_prefix_overlap_across_vendors_is_rejected(
     chat_prefix: str, decision_prefix: str
 ) -> None:
     builder = CatalogBuilder(
-        load_archive(), _decisions(decision_prefix, f"{decision_prefix}decisions")
+        decision_prices(), _decisions(decision_prefix, f"{decision_prefix}decisions")
     )
     with pytest.raises(ProviderRegistrationError, match="share one prefix namespace"):
         builder.install("chat_plugin", _chat_contribution(chat_prefix, f"{chat_prefix}1"))
 
 
 def test_one_vendor_may_hold_both_kinds_under_one_prefix_with_distinct_ids() -> None:
-    builder = CatalogBuilder(load_archive(), _decisions("same-", "same-1-decisions"))
+    builder = CatalogBuilder(decision_prices(), _decisions("same-", "same-1-decisions"))
     builder.install("vendor", _chat_contribution("same-", "same-1", "Fake"))
     assert "same-1" in builder.build().models
 
-    clashing = CatalogBuilder(load_archive(), _decisions("same-", "same-1"))
+    clashing = CatalogBuilder(decision_prices(), _decisions("same-", "same-1"))
     with pytest.raises(ProviderRegistrationError, match="already a decision model id"):
         clashing.install("vendor", _chat_contribution("same-", "same-1", "Fake"))

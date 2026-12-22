@@ -179,6 +179,7 @@ def external_driver(
     *,
     prices: PriceBook | None = None,
 ) -> HostDrivers:
+    from base.lm.pricing.archive import load_price_book
     from meiva_meta_harness.agent_host.invocation.external.meiva_harness import MeivaHarnessSessions
     from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
         AgentConfig,
@@ -187,9 +188,6 @@ def external_driver(
     from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.runtime_overrides import (
         RuntimeHarnesses,
         RuntimeStore,
-    )
-    from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.usage_ledger import (
-        default_price_book,
     )
     from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_driver import (
         HostDrivers,
@@ -224,7 +222,7 @@ def external_driver(
         writes,
         runtime,
         meiva,
-        prices or default_price_book(),
+        prices or load_price_book(),
         lambda _agent, _harness: RecordProfile(
             profile.harness.value, provider_home=profile.provider_home, workspace=profile.workspace
         ),

@@ -21,7 +21,6 @@ from base.api_contracts.harness.model.reasoning_effort import validate_effort
 from meiva_harness.lm.compat.stop import StopSpec
 from meiva_harness.lm.provider_api import (
     BuildContext,
-    PriceRates,
     ProviderBinding,
     ProviderContribution,
 )
@@ -158,38 +157,6 @@ PROVIDER = ProviderContribution(
                 llm_stream_ttft_timeout_seconds=120.0,
             ),
             media_types=frozenset({"image"}),
-        ),
-    },
-    pricing={
-        "kimi-k3": PriceRates(
-            cache_miss=3.0,
-            cache_hit=0.30,
-            output=15.0,
-            cache_write_5m=3.0,
-            cache_write_1h=6.0,
-            source_url="https://platform.moonshot.ai/docs/pricing",
-            source_checked_at="2026-10-24",
-            vendor="moonshot",
-        ),
-        "kimi-k3.1-pro": PriceRates(
-            cache_miss=2.0,
-            cache_hit=0.20,
-            output=10.0,
-            cache_write_5m=2.0,
-            cache_write_1h=4.0,
-            source_url="https://platform.moonshot.ai/docs/pricing",
-            source_checked_at="2026-10-24",
-            vendor="moonshot",
-        ),
-        "kimi-k3.1-pro-highspeed": PriceRates(
-            cache_miss=4.0,
-            cache_hit=0.20,
-            output=20.0,
-            cache_write_5m=4.0,
-            cache_write_1h=8.0,
-            source_url="https://platform.moonshot.ai/docs/pricing",
-            source_checked_at="2026-10-24",
-            vendor="moonshot",
         ),
     },
 )
