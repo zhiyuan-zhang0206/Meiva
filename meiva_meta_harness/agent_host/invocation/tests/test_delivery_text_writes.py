@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -14,9 +15,20 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus, TimelineItemV4
 from base.api_contracts.harness.arp.events import ArpEvent, TurnFaulted
+from base.api_contracts.harness.values import TimelineItem, work_item_id
 from base.clock.tests.fakes import system_clock
 from base.lm.harness import ReasoningDelta, TextBlockCompleted, TextDelta, ToolUse
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
+from meiva_meta_harness.agent_host.invocation.projected_turn import (
+    ProjectedTurn,
+    ProjectedTurnResult,
+    ProjectedTurnStatus,
+    result_turn_key,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    attach_projected_reply_publication,
+    write_projected_turn,
+)
 from meiva_meta_harness.agent_host.invocation.tests.delivery_fixture import (
     GapSession,
     OrderDriver,
@@ -74,11 +86,16 @@ class _Viewer:
         assert (item_id, rev) == (open_id, open_rev)
         self.shown[kind] += text
 
-    def stored(self) -> dict[str, tuple[TimelineItemStatus, str]]:
+    def _page(self) -> tuple[TimelineItemV4, ...]:
         path = self.writes.node.agent_state_dir / str(AGENT) / "agent.db"
         with AGENT_DB.read(path, timeout_s=2) as conn:
-            items = TimelineStoreV4().read_page(conn, limit=50).items
-        return {item.kind.value: (item.status, item.payload) for item in items}
+            return tuple(TimelineStoreV4().read_page(conn, limit=50).items)
+
+    def stored(self) -> dict[str, tuple[TimelineItemStatus, str]]:
+        return {item.kind.value: (item.status, item.payload) for item in self._page()}
+
+    def rows(self, *kinds: str) -> list[str]:
+        return [item.payload for item in self._page() if item.kind in kinds]
 
     async def send(self, *events: ArpEvent) -> None:
         for event in events:
@@ -173,3 +190,65 @@ async def test_a_call_without_a_result_is_closed_when_its_turn_ends(
             lambda: viewer.stored()["tool_call"][0] is TimelineItemStatus.INTERRUPTED,
             "The call was left open",
         )
+
+
+_AT = datetime(2026, 12, 23, tzinfo=UTC)
+
+
+def _project(viewer: _Viewer, turn: str, *steps: tuple[str, str], reply: str) -> None:
+    """Write the final rows of `turn`, whose record holds `steps` and a reply in block `answer`."""
+    result = ProjectedTurnResult(
+        harness="meiva", session_id="42", provider_turn_id=turn, checkpoint_id=f"end-{turn}"
+    )
+    at = _AT.isoformat()
+    projected = ProjectedTurn(
+        result_turn_key(result),
+        ProjectedTurnStatus.COMPLETED,
+        result,
+        started_at=at,
+        ended_at=at,
+        origin="harness",
+    )
+    work = tuple(
+        TimelineItem(item_id=work_item_id("reasoning", block), kind="reasoning", payload=text)
+        for block, text in steps
+    )
+    with viewer.writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        stored = write_projected_turn(conn, projected, work_steps=work)
+        _ = attach_projected_reply_publication(
+            conn,
+            stored,
+            mode="naive",
+            created_at=_AT,
+            reply_text=reply,
+            preferred_item_id=work_item_id("assistant_message", "answer"),
+        )
+
+
+async def test_a_step_shown_live_after_its_final_row_adds_no_second_row(tmp_path: Path) -> None:
+    viewer = _Viewer(tmp_path.resolve(), Harness.MEIVA)
+    async with viewer.turn():
+        # A fast turn can be in the record before the host has read its events.
+        _project(viewer, "fast", ("thought", "final thought"), reply="final reply")
+        await viewer.send(
+            *_thinking(),
+            TextBlockCompleted(_TURN, "thought", "reasoning"),
+            TextDelta(_TURN, "MEIVA_DISPLAY_TO_USER\nfinal reply", block="answer"),
+            TextBlockCompleted(_TURN, "answer", "reply"),
+            ToolUse(_TURN, "call", "Bash", {"command": "ls"}),
+        )
+        await wait_for(lambda: "tool_call" in viewer.stored(), "The events were not read")
+        assert viewer.rows("reasoning", "assistant_message") == ["final thought", "final reply"]
+
+
+async def test_a_later_turn_that_reuses_a_step_id_keeps_both_rows(tmp_path: Path) -> None:
+    viewer = _Viewer(tmp_path.resolve(), Harness.MEIVA)
+    async with viewer.turn():
+        _project(viewer, "one", ("thought", "first thought"), reply="first")
+        _project(viewer, "two", ("thought", "second thought"), reply="second")
+        assert viewer.rows("reasoning", "assistant_message") == [
+            "first thought",
+            "first",
+            "second thought",
+            "second",
+        ]

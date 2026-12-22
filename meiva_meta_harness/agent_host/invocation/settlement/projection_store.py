@@ -79,26 +79,31 @@ def _coerce_harness(value: str) -> Harness | None:
         return None
 
 
-def _turn_item_id(turn: ProjectedTurn, item: TimelineItem) -> str:
-    return f"turn:{turn.turn_key}:{item.item_id}"
-
-
-def _live_reusable_item_id(
-    conn: Connection, turn: ProjectedTurn, item_id: str, kind: str
-) -> str | None:
+def has_final_row(conn: Connection, item_id: str) -> bool:
+    """Whether a projected turn wrote this row, so that a live step must not write it again."""
     existing = _STORE.get_item(conn, item_id)
-    if existing is None or existing.kind.value != kind:
-        return None
-    if existing.turn_id is None or existing.turn_id == turn.turn_key:
-        return existing.item_id
-    # Only reuse a row stamped with an ephemeral live selection (not another settled turn_key).
-    other = read_projected_turn(conn, existing.turn_id)
-    return existing.item_id if other is None else None
+    return (
+        existing is not None
+        and existing.turn_id is not None
+        and read_projected_turn(conn, existing.turn_id) is not None
+    )
 
 
-def _resolve_step_item_id(conn: Connection, turn: ProjectedTurn, item: TimelineItem) -> str:
-    reused = _live_reusable_item_id(conn, turn, item.item_id, item.kind)
-    return reused if reused is not None else _turn_item_id(turn, item)
+def _step_row_id(conn: Connection, turn: ProjectedTurn, item_id: str, kind: str) -> str:
+    """The step's own ID, which its live row has whether that is written before or after this one.
+
+    Only a step whose ID another projected turn already used gets an ID that names its turn."""
+    named = f"turn:{turn.turn_key}:{item_id}"
+    if _STORE.get_item(conn, named) is not None:
+        return named
+    existing = _STORE.get_item(conn, item_id)
+    if existing is None:
+        return item_id
+    if existing.kind.value != kind:
+        return named
+    if existing.turn_id != turn.turn_key and has_final_row(conn, item_id):
+        return named
+    return item_id
 
 
 def _turn_reply_item_id(turn: ProjectedTurn, source_key: str) -> str:
@@ -303,7 +308,7 @@ def _write_work_steps_v4(
     for item in work_steps:
         if item.kind not in allowed_kinds:
             continue
-        item_id = _resolve_step_item_id(conn, stored, item)
+        item_id = _step_row_id(conn, stored, item.item_id, item.kind)
         parent_item_id: str | None = None
         if item.kind == "tool_call":
             suffix = _strip_prefix(item.item_id, _TOOL_CALL_PREFIXES)
@@ -401,7 +406,7 @@ def write_projected_work_step(
         raise ValueError("Projected turn does not exist for work step")
     if item.kind not in {k.value for k in TimelineItemKind}:
         return False
-    item_id = _resolve_step_item_id(conn, turn, item)
+    item_id = _step_row_id(conn, turn, item.item_id, item.kind)
     before = _STORE.get_item(conn, item_id)
     after = _STORE.upsert_item(
         conn,
@@ -437,14 +442,13 @@ def attach_projected_reply_publication(
     if current.reply_item_id is not None:
         return current
     source_key = f"meiva.projected-turn-reply.v1:{turn.turn_key}"
-    reused_id = (
-        None
+    reply_item_id = (
+        _turn_reply_item_id(current, source_key)
         if preferred_item_id is None
-        else _live_reusable_item_id(
+        else _step_row_id(
             conn, current, preferred_item_id, TimelineItemKind.ASSISTANT_MESSAGE.value
         )
     )
-    reply_item_id = reused_id if reused_id is not None else _turn_reply_item_id(current, source_key)
     text = reply_text if reply_text is not None else current.result.meiva_reply
     available = text is not None
     item = _STORE.upsert_item(

@@ -66,6 +66,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
     record_open_turn,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    has_final_row,
     read_projected_turn_for_inbox,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.refusal_note import (
@@ -391,6 +392,8 @@ class DeliveryService:
                     return None
                 if state.active is active:
                     record_activity(conn)
+                if has_final_row(conn, item.item_id):
+                    return None
                 return store.upsert_item(
                     conn,
                     timeline_item_write_from_item(
@@ -425,7 +428,7 @@ class DeliveryService:
                         conn,
                         authority,
                     ):
-                        if not authority.writable:
+                        if not authority.writable or has_final_row(conn, item_id):
                             return
                         stored = store.upsert_item(
                             conn,
