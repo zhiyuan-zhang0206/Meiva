@@ -249,7 +249,6 @@ def run_code(
     import meiva
     from meiva.sdk_surface import process_context
     from meiva.sdk_surface.help import HelpRouter
-    from meiva.sdk_surface.installation import installed
     from meiva.support.sdk import telemetry as sdk_usage_telemetry
     from meiva_harness.agent.execution.agent_traceback import (
         format_agent_traceback,
@@ -274,19 +273,13 @@ def run_code(
     }
     tally = sdk_usage_telemetry.SdkCallTally()
     execution_context = process_context.current_context()
-    installation = installed()
-    sampling = (
-        contextlib.nullcontext() if installation is None else installation.sampling.execution()
-    )
     operation_ids = None if execution_identity is None else OperationIds(execution_identity)
     process_context.bind_context(
         replace(execution_context, sdk_calls=tally, operation_ids=operation_ids)
     )
     try:
         payload.code_reached = True
-
-        with sampling:
-            exec(compile(code, "<agent_code>", "exec"), fresh_globals)
+        exec(compile(code, "<agent_code>", "exec"), fresh_globals)
     except BaseException as exc:
         from meiva.support.lifecycle import LifecycleExit
 

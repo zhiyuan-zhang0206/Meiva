@@ -1,8 +1,8 @@
 """SDK-call events and optional per-execution tallies.
 
-Every wrapped public SDK entry emits by default, including nested, external Python
-and framework calls. Live sampling policy affects events only. The execution owner
-passes its optional full tally explicitly; it never gates instrumentation.
+Every wrapped public SDK entry emits, including nested, external Python
+and framework calls. The execution owner passes its optional full tally
+explicitly; it never gates instrumentation.
 Each call retains the explicit caller-identity snapshot its recorder supplied.
 """
 
@@ -12,7 +12,6 @@ import contextlib
 import time
 from collections.abc import Awaitable, Callable, Generator, Mapping
 
-from meiva.support.sdk import SamplingPolicy, SamplingPolicyLike
 from meiva.support.sdk.tally import SdkCall, SdkCallTally
 
 # Event name written to events for each public SDK entry.
@@ -43,19 +42,12 @@ def emit(
     *,
     target_agent_id: int | None = None,
     identity: Mapping[str, object],
-    sampling_owner: SamplingPolicyLike,
-    sampling_policy: SamplingPolicy | None = None,
 ) -> None:
     """Write one ``sdk_call`` event; invalid input and emitter errors propagate.
     ``detail`` is omitted from the payload when empty, so a plain call stays ``{fn}``;
     ``duration`` (seconds, measured by ``run_metered``) rides as a top-level payload
-    key. Policy errors propagate before emission; metered
-    calls supply their entry snapshot so a refresh cannot mask the SDK outcome."""
-    current = sampling_owner.read() if sampling_policy is None else sampling_policy
-    every = current.sample_every if current.sampling_enabled else 1
-    if not sampling_owner.should_sample(every):
-        return
-    extra: dict[str, object] = {"fn": fn, "sample_rate": every}
+    key."""
+    extra: dict[str, object] = {"fn": fn}
     if detail:
         extra["detail"] = dict(detail)
     if duration is not None:
@@ -90,9 +82,7 @@ def _measure(
     target_agent_id: int | None,
     identity: Mapping[str, object],
     tally: SdkCallTally | None,
-    sampling_owner: SamplingPolicyLike,
 ) -> Generator[None, None, None]:
-    snapshot = sampling_owner.read()
     caller_identity = dict(identity)
     t0 = time.monotonic()
     primary: BaseException | None = None
@@ -110,8 +100,6 @@ def _measure(
                 duration=time.monotonic() - t0,
                 target_agent_id=target_agent_id,
                 identity=caller_identity,
-                sampling_owner=sampling_owner,
-                sampling_policy=snapshot,
             )
         except BaseException as secondary:
             if primary is None:
@@ -129,12 +117,11 @@ def run_metered[ResultT](
     kwargs: Mapping[str, object],
     *,
     identity: Mapping[str, object],
-    sampling_owner: SamplingPolicyLike,
     tally: SdkCallTally | None = None,
 ) -> ResultT:
     """Validate each public entry before execution and retain its call-local snapshots."""
     target = _target_agent(fn, args, kwargs)
-    with _measure(fn, target, identity, tally, sampling_owner):
+    with _measure(fn, target, identity, tally):
         return original(*args, **kwargs)
 
 
@@ -145,12 +132,11 @@ async def run_metered_async[ResultT](
     kwargs: Mapping[str, object],
     *,
     identity: Mapping[str, object],
-    sampling_owner: SamplingPolicyLike,
     tally: SdkCallTally | None = None,
 ) -> ResultT:
     """Validate when awaited, preserving cancellation."""
     target = _target_agent(fn, args, kwargs)
-    with _measure(fn, target, identity, tally, sampling_owner):
+    with _measure(fn, target, identity, tally):
         return await original(*args, **kwargs)
 
 

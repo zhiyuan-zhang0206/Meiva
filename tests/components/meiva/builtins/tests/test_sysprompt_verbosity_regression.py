@@ -7,7 +7,6 @@ import pytest
 import meiva
 from meiva.sdk_surface import install
 from meiva.sdk_surface.installation import Installation
-from meiva.support.sdk.tests.sampling_owners import fixed_sampling_owner
 from meiva_harness.features.code import surface
 
 
@@ -24,7 +23,6 @@ def load_meiva_code_plugin(model_installation: Installation) -> Iterator[None]:
         surface.surface(),
         catalog=model_installation.require_catalog(),
         authority=model_installation.authority,
-        sampling=fixed_sampling_owner(),
     )
 
     yield

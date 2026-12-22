@@ -59,19 +59,6 @@ from meiva.support.context import MeivaContext
 from meiva.support.context.clients import ClientSet
 from meiva.support.context.identity import launched_identity
 from meiva.support.credentials import CredentialSource, HostCredentials
-from meiva.support.sdk import call_policy
-from meiva.support.sdk.call_policy import SamplingPolicyOwner
-
-
-# meiva:note
-# A process without a service lifespan closes sampling at interpreter exit.
-# `uninstall` unregisters that callback.
-def process_sampling_owner(
-    rng: random.Random, *, environ: Mapping[str, str]
-) -> SamplingPolicyOwner:
-    owner = call_policy.process_sampling_owner(rng, environ=environ)
-    atexit.register(owner.close)
-    return owner
 
 
 # meiva:note
@@ -326,8 +313,8 @@ def process_disable_entries() -> tuple[str, ...]:
 # Everything one surface load reads, resolved by its caller. `disabled` are the SDK-disable
 # entries applied before any wrap. `authority` (the agent settings) and `machine` are the owners
 # the installation retains, `clients` the set its model catalog is built with, `clock` is the root clock it serves timestamped operations
-# with, `home` the MEIVA_HOME and `catalog` the model facts it hands to model consumers. `sampling` is the owner of SDK-call sampling the installation retains and
-# `caller` the external tool profile the process opted into, parsed once by the facade.
+# with, `home` the MEIVA_HOME and `catalog` the model facts it hands to model consumers.
+# `caller` is the external tool profile the process opted into, parsed once by the facade.
 @dataclass(frozen=True, slots=True)
 class LoadInputs:
     sdk: SdkSurface
@@ -336,7 +323,6 @@ class LoadInputs:
     authority: FieldReader
     machine: MachineIdentityReader
     clients: ClientSet
-    sampling: SamplingPolicyOwner
     caller: CallerIdentity | None
     clock: Clock
     home: Path
@@ -346,8 +332,8 @@ class LoadInputs:
 
 
 # meiva:note
-# The random generator of an SDK process, built once per load for the sampling owner. Sampling is
-# not a secret, so it is a plain `random.Random`.
+# The random generator a launched process's context carries. It draws no secret, so it is a plain
+# `random.Random`.
 def _new_rng() -> random.Random:
     return random.Random()  # noqa: S311
 
@@ -392,10 +378,6 @@ def _load_inputs(
         {key: value for key, value in os.environ.items() if key not in FORBIDDEN_ENV_NAMES},
         home,
     )
-    sampling = process_sampling_owner(
-        context.rng if context is not None and context.rng is not None else _new_rng(),
-        environ=os.environ,
-    )
     credential_source = _sdk_credentials(context, credentials)
     return LoadInputs(
         sdk=sdk,
@@ -404,7 +386,6 @@ def _load_inputs(
         authority=authority,
         machine=machine,
         clients=clients,
-        sampling=sampling,
         caller=caller,
         clock=clock,
         home=home,
@@ -452,7 +433,6 @@ def load_surface(inputs: LoadInputs) -> None:
             model_endpoint=inputs.model_endpoint,
             credentials=inputs.credentials,
             authority=inputs.authority,
-            sampling=inputs.sampling,
             clock=inputs.clock,
             external_caller=inputs.caller,
             disabled_entries=inputs.disabled,

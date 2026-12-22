@@ -9,7 +9,6 @@ from meiva.sdk_surface import install, process_context, settings
 from meiva.sdk_surface.installation import NO_SURFACE
 from meiva.support.context import MeivaContext
 from meiva.support.context.clients import ClientSet
-from meiva.support.sdk.tests.sampling_owners import fixed_sampling_owner
 
 
 @pytest.fixture
@@ -19,16 +18,13 @@ def clock_scope() -> Iterator[None]:
     try:
         yield
     finally:
-        current = install.uninstall()
-        if current is not None:
-            current.sampling.close()
+        install.uninstall()
         if prior is not None:
             install.install(
                 NO_SURFACE,
                 catalog=prior.catalog,
                 provider_keys=prior.provider_keys,
                 authority=prior.authority,
-                sampling=prior.sampling,
                 clock=prior.clock,
             )
         if prior_context is not None:
@@ -46,7 +42,6 @@ def test_bare_sdk_clock_is_the_installation_clock(clock_scope: None) -> None:
     install.install(
         NO_SURFACE,
         clock=clock,
-        sampling=fixed_sampling_owner(),
     )
 
     assert settings.clock() is clock
@@ -57,7 +52,6 @@ def test_bound_sdk_clock_uses_context_without_borrowing_installation(clock_scope
     install.install(
         NO_SURFACE,
         clock=_clock("Asia/Shanghai"),
-        sampling=fixed_sampling_owner(),
     )
     context_clock = _clock("UTC")
     process_context.bind_context(
@@ -73,7 +67,6 @@ def test_partial_context_refuses_clock_instead_of_falling_back(clock_scope: None
     install.install(
         NO_SURFACE,
         clock=_clock("UTC"),
-        sampling=fixed_sampling_owner(),
     )
     process_context.bind_context(MeivaContext(clients=ClientSet()))
     try:
@@ -86,7 +79,6 @@ def test_partial_context_refuses_clock_instead_of_falling_back(clock_scope: None
 def test_inventory_installation_remains_cold_and_refuses_clock(clock_scope: None) -> None:
     install.install(
         NO_SURFACE,
-        sampling=fixed_sampling_owner(),
     )
     with pytest.raises(RuntimeError, match="carries no Clock"):
         settings.clock()

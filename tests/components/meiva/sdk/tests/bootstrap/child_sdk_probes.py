@@ -50,9 +50,8 @@ def non_agent_import_unbound_context() -> None:
     process_context.unbind_context()
     process_context.bind_host_process()
     from meiva.sdk_surface.tests.installation_holder import held_installation
-    from meiva.support.sdk.tests.sampling_owners import fixed_sampling_owner
 
-    with held_installation(installation.Installation.bare(sampling=fixed_sampling_owner())):
+    with held_installation(installation.Installation.bare()):
         meiva.ensure_sdk_surface_installed()
     assert process_context.is_host_process()
     assert getattr(meiva, "context", None) is None

@@ -212,8 +212,6 @@ check-typed-exception = true
 "tests/components/meiva/sdk/tests/bootstrap/child_sdk_disable.py" = ["T201"]
 "tests/components/meiva/sdk/tests/bootstrap/child_sdk_probes.py" = ["T201"]
 "tests/components/meiva/sdk/tests/bootstrap/test_lazy_lm_import.py" = ["T201"]
-"tests/components/meiva/sdk/tests/namespaces/sdk_surface/child_sampling_atexit.py" = ["T201"]
-"tests/components/meiva/sdk/tests/namespaces/sdk_surface/child_sampling_atexit_uninstalled.py" = ["T201"]
 "tests/components/meiva/sdk/tests/namespaces/self/machine_probe.py" = ["T201"]
 # ops CLI runs cron / curl — all hardcoded commands + static args;
 # S603 (subprocess untrusted input) is meaningless.

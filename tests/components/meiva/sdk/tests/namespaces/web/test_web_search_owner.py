@@ -13,7 +13,6 @@ from meiva.sdk_surface import install, process_context
 from meiva.sdk_surface.installation import NO_SURFACE, installed
 from meiva.support.context import MeivaContext
 from meiva.support.context.clients import ClientSet
-from meiva.support.sdk.tests.sampling_owners import fixed_sampling_owner
 from meiva.web import wiring
 
 
@@ -21,20 +20,17 @@ from meiva.web import wiring
 def non_model_installation() -> Iterator[None]:
     """Install the real SDK with no model catalog but explicit provider keys, restored after the
     test."""
-    sampling = fixed_sampling_owner()
     previous = getattr(meiva, "context", None)
     clients = ClientSet()
     process_context.bind_context(replace(previous or MeivaContext(), clients=clients))
     install.install(
         NO_SURFACE,
-        sampling=sampling,
         provider_keys=ProviderKeys({"BRAVE_API_KEY": "owner-key"}),
     )
     try:
         yield
     finally:
         install.uninstall()
-        sampling.close()
         if previous is None:
             process_context.unbind_context()
         else:

@@ -11,7 +11,6 @@ from meiva.sdk_surface import process_context
 from meiva.sdk_surface.process_context import MeivaContext
 from meiva.sdk_surface.pure.caller.identity_plan import (
     ActorFacts,
-    CallerFacts,
     actor_after_external,
     actor_before_external,
     caller_facts,
@@ -90,20 +89,6 @@ def require_agent_id(context: MeivaContext | None = None) -> int:
             "of a shell session launched by one"
         )
     return resolved
-
-
-# meiva:note
-# The bound caller's facts, or None when nothing is bound: the non-raising read.
-#
-# Its one consumer is the schedule steering rule (`schedule_capability.py`); a second consumer
-# comes to the owner of this door first; it is not a same-shape reuse.
-#
-# `None` means no identity is bound at all.
-#
-# It stays out of the `meiva.*` user surface: `meiva.sdk_surface` is the SDK's own namespace, not
-# the one agents call, and this read is not there to make that easier.
-def bound_caller() -> CallerFacts | None:
-    return caller_facts(_bound())
 
 
 def require_actor(context: MeivaContext | None = None) -> str:

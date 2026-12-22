@@ -10,7 +10,6 @@ from base.host.env.tests.configuration import SettingValues, defaults, fixture_s
 from base.paths import meiva_home
 from meiva.sdk_surface import install
 from meiva.sdk_surface.installation import NO_SURFACE, installed
-from meiva.support.sdk.tests.sampling_owners import fixed_sampling_owner
 from meiva_harness.input_composer.prompt.live import SectionInputs, read_live_sdk
 from meiva_harness.input_composer.prompt.system_prompt import sdk_expand_section
 from meiva_harness.lm.catalog import ModelCatalog
@@ -34,7 +33,6 @@ def _bare_sdk() -> Iterator[None]:
             catalog=prior.catalog,
             provider_keys=prior.provider_keys,
             authority=prior.authority,
-            sampling=fixed_sampling_owner(),
         )
 
 
@@ -47,7 +45,6 @@ def test_p95_contracts_leave_rare_namespaces_on_demand(
         NO_SURFACE,
         catalog=model_catalog,
         authority=setting_values,
-        sampling=fixed_sampling_owner(),
     )
 
     slices = fixture_slices(

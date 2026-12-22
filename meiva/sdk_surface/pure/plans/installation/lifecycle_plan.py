@@ -1,7 +1,6 @@
 # meiva:note
 # What an SDK load and its rollback settle on, decided from values their callers collected: the
-# sampling owner and the clock a full load keeps from the installation it replaces
-# (and the refusal of a first load with no owner to retain), and the failure a rollback ends with.
+# clock a full load keeps from the installation it replaces, and the failure a rollback ends with.
 # The loader (`extensions.py`) and the installer (`install.py`) read the process and run the
 # effects; these functions only choose.
 # meiva:link meiva/docs/sdk-surface/install-lifetime.md
@@ -9,36 +8,18 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
 
 from base.clock import Clock
-from meiva.sdk_surface.installation import Installation, SamplingPolicyOwner
-
-
-@dataclass(frozen=True, slots=True)
-class Carried:
-    sampling: SamplingPolicyOwner
-    clock: Clock | None
+from meiva.sdk_surface.installation import Installation
 
 
 # meiva:note
-# The owner and clock one load runs with: each the caller named, else the replaced
-# installation's (`previous`, absent for a surface-only load and for a first load). A load with
-# no owner after that is refused, because the installation it builds must retain one.
-def carry_over(
-    previous: Installation | None,
-    *,
-    sampling: SamplingPolicyOwner | None,
-    clock: Clock | None,
-) -> Carried:
-    if previous is not None:
-        if sampling is None:
-            sampling = previous.sampling
-        if clock is None:
-            clock = previous.clock
-    if sampling is None:
-        raise ValueError("the first SDK load needs the sampling owner its root retains")
-    return Carried(sampling=sampling, clock=clock)
+# The clock one load runs with: the one the caller named, else the replaced installation's
+# (`previous`, absent for a first load).
+def carried_clock(previous: Installation | None, clock: Clock | None) -> Clock | None:
+    if clock is None and previous is not None:
+        return previous.clock
+    return clock
 
 
 def _also_failed(exc: BaseException) -> str:

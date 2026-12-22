@@ -10,7 +10,6 @@ import pytest
 
 from meiva.sdk_surface import install, process_context
 from meiva.sdk_surface.installation import NO_SURFACE
-from meiva.support.sdk.tests.sampling_owners import fixed_sampling_owner
 from meiva_harness.agent.state import build_agent_state
 from meiva_harness.features.code import _state_access
 from meiva_harness.features.code.tests.surface_support import code_registry
@@ -18,7 +17,7 @@ from meiva_harness.features.code.tests.surface_support import code_registry
 
 @pytest.fixture(autouse=True)
 def _installed_surface() -> Iterator[None]:
-    _ = install.install(NO_SURFACE, sampling=fixed_sampling_owner())
+    _ = install.install(NO_SURFACE)
     yield
     _ = install.uninstall()
     process_context.unbind_exec_turn()

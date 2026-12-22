@@ -1,7 +1,7 @@
 """The installed SDK surface as a value, and the one slot on the `meiva` module that holds it.
 
 `Installation` is what `meiva.sdk_surface.install` put into the process: the project-context reader, skill
-providers, the metering ledger, the sampling owner and the SDK-disable entries. It is frozen: a change builds a new value
+providers, the metering ledger and the SDK-disable entries. It is frozen: a change builds a new value
 and swaps the holder. The holder is a single attribute on the `meiva` module (`__sdk_installation__`);
 `installed()` reads it.
 
@@ -21,8 +21,6 @@ from base.api_contracts.host.caller_identity import CallerIdentity
 from base.clock import Clock
 from base.host.env.credential_contract import CredentialSource
 from base.lm.provider_keys import ProviderKeys
-from meiva.support.sdk import InertSamplingPolicy
-from meiva.support.sdk import SamplingPolicyLike as SamplingPolicyOwner
 
 from . import meiva_module
 
@@ -98,7 +96,6 @@ class Installation:
     metered: tuple[tuple[object, str], ...]
     disabled: frozenset[str]
     undo: tuple[Reversal, ...]
-    sampling: SamplingPolicyOwner
     read_project_context: Callable[[Path], None] | None = None
     disable_batches: tuple[tuple[str, ...], ...] = ((),)
     catalog: ModelFacts | None = None
@@ -115,7 +112,6 @@ class Installation:
     def bare(
         cls,
         *,
-        sampling: SamplingPolicyOwner,
         catalog: ModelFacts | None = None,
         provider_keys: ProviderKeys | None = None,
         credentials: CredentialSource | None = None,
@@ -126,7 +122,6 @@ class Installation:
             metered=(),
             disabled=frozenset(),
             undo=(),
-            sampling=sampling,
             catalog=catalog,
             provider_keys=provider_keys,
             credentials=credentials,
@@ -135,11 +130,10 @@ class Installation:
 
     # meiva:note
     # The installation of a process that mounts a skill root before the SDK surface installs. It
-    # meters nothing, so the sampling owner it carries is never read; a later `install` replaces
-    # the whole value with its own root's owner.
+    # meters nothing; a later `install` replaces the whole value.
     @classmethod
     def bare_provider_mount(cls, provider: SkillProvider) -> Installation:
-        return replace(cls.bare(sampling=InertSamplingPolicy()), skill_providers=(provider,))
+        return replace(cls.bare(), skill_providers=(provider,))
 
     def require_catalog(self) -> ModelFacts:
         """Return this installation's explicit model facts or refuse a non-model installation."""

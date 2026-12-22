@@ -11,10 +11,7 @@ Transparency contract — the recorder MUST NOT perturb the SDK surface:
     and sets ``__wrapped__``, so ``inspect.signature`` (and therefore ``meiva.help``)
     resolves the original signature byte-for-byte, and function-attached members
     (``meiva.understand.UnderstandError``) survive via the ``__dict__`` copy.
-  - A valid sampling policy is captured before each call executes. Invalid
-    configuration or caller identity prevents execution; transient fetch failures
-    may use its last valid snapshot. An emitter error after a successful body
-    propagates without retrying the body.
+  - An emitter error after a successful body propagates without retrying the body.
     If the body already failed, its original exception and cause remain primary;
     the emitter failure is attached as an exception note, including cancellation
     and lifecycle exceptions.
@@ -38,7 +35,7 @@ from typing import TypeGuard, assert_never
 from base.host.boundary.untyped import object_of
 from meiva.sdk_surface import process_context
 from meiva.sdk_surface.discovery import agent_visible_names
-from meiva.sdk_surface.installation import SamplingPolicyOwner, installed
+from meiva.sdk_surface.installation import installed
 from meiva.sdk_surface.pure.plans.metering.meter_plan import (
     MemberKind,
     call_identity,
@@ -47,8 +44,6 @@ from meiva.sdk_surface.pure.plans.metering.meter_plan import (
 )
 from meiva.sdk_surface.pure.plans.metering.recorder_plan import (
     RECORDER_MARK,
-    SAMPLING_MARK,
-    foreign_recorder,
     is_recorder,
     restore_target,
 )
@@ -56,15 +51,9 @@ from meiva.support.sdk.tally import SdkCallTally
 from meiva.support.sdk.telemetry import run_metered, run_metered_async
 
 
-def _recorder[F: Callable[..., object]](fn: F, sampling: SamplingPolicyOwner) -> F:
+def _recorder[F: Callable[..., object]](fn: F) -> F:
     setattr(fn, RECORDER_MARK, fn)
-    setattr(fn, SAMPLING_MARK, sampling)
     return fn
-
-
-def _check_sampling(fn: object, sampling: SamplingPolicyOwner) -> None:
-    if foreign_recorder(fn, sampling):
-        raise ValueError("SDK recorders already belong to another sampling owner")
 
 
 def _caller() -> tuple[dict[str, object], SdkCallTally | None]:
@@ -91,7 +80,6 @@ def _coroutine_callable(
 def make_recorder(
     original: Callable[..., object],
     fq: str,
-    sampling: SamplingPolicyOwner,
 ) -> Callable[..., object]:
     """Transparent proxy around ``original`` that meters the call as ``fq`` (the call /
     tally / emit logic lives in ``meiva.support.sdk.telemetry.run_metered``)."""
@@ -106,7 +94,6 @@ def make_recorder(
             kwargs,
             identity=identity,
             tally=tally,
-            sampling_owner=sampling,
         )
 
     if _coroutine_callable(original):
@@ -121,12 +108,11 @@ def make_recorder(
                 kwargs,
                 identity=identity,
                 tally=tally,
-                sampling_owner=sampling,
             )
 
-        return _recorder(async_recorder, sampling)
+        return _recorder(async_recorder)
 
-    return _recorder(recorder, sampling)
+    return _recorder(recorder)
 
 
 # meiva.mcps exposes its tools dynamically (the servers come from configuration), so the namespace
@@ -139,7 +125,6 @@ _MCP_CALL_FUNNEL = "call_raw"
 
 def make_mcp_recorder(
     original: Callable[..., object],
-    sampling: SamplingPolicyOwner,
 ) -> Callable[..., object]:
     """Recorder for the MCP call funnel — derives the fq from the runtime args."""
 
@@ -153,10 +138,9 @@ def make_mcp_recorder(
             kwargs,
             identity=identity,
             tally=tally,
-            sampling_owner=sampling,
         )
 
-    return _recorder(recorder, sampling)
+    return _recorder(recorder)
 
 
 # meiva:note
@@ -241,14 +225,9 @@ _MISSING = object()
 #
 # Returns the restore ledger: the ``(parent, attr)`` pairs this call actually wrapped, in wrap
 # order. The installation carries it; ``uninstall(ledger)`` restores from it.
-def install(
-    sampling: SamplingPolicyOwner, *, surface: MeterSurface
-) -> tuple[tuple[object, str], ...]:
+def install(*, surface: MeterSurface) -> tuple[tuple[object, str], ...]:
     funnel_mod = surface.funnel_module
     funnel = None if funnel_mod is None else object_of(getattr, funnel_mod, _MCP_CALL_FUNNEL, None)
-    for parent, attr, _fq in surface.routines:
-        _check_sampling(object_of(getattr, parent, attr, None), sampling)
-    _check_sampling(funnel, sampling)
     wrapped: list[tuple[object, str]] = []
     for parent, attr, fq in surface.routines:
         current = object_of(getattr, parent, attr, _MISSING)
@@ -259,11 +238,11 @@ def install(
                 f"meiva.{fq} is no longer callable ({type(current).__name__}); "
                 "the surface changed since install() enumerated it"
             )
-        setattr(parent, attr, make_recorder(current, fq, sampling))
+        setattr(parent, attr, make_recorder(current, fq))
         wrapped.append((parent, attr))
 
     if funnel_mod is not None and callable(funnel) and not is_recorder(funnel):
-        setattr(funnel_mod, _MCP_CALL_FUNNEL, make_mcp_recorder(funnel, sampling))
+        setattr(funnel_mod, _MCP_CALL_FUNNEL, make_mcp_recorder(funnel))
         wrapped.append((funnel_mod, _MCP_CALL_FUNNEL))
     return tuple(wrapped)
 

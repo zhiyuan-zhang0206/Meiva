@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import atexit
 from typing import Unpack, assert_never
 
 from . import meiva_module
@@ -14,7 +13,6 @@ from .installation import (
     Loading,
     MeteringAdded,
     Reversal,
-    SamplingPolicyOwner,
     SDKDisabled,
     SdkSurface,
     installed,
@@ -73,7 +71,6 @@ def _run(undo: list[Reversal], primary: BaseException | None = None) -> None:
 def install(
     surface: SdkSurface,
     *,
-    sampling: SamplingPolicyOwner,
     resolve_properties: bool = True,
     **options: Unpack[InstallOptions],
 ) -> None:
@@ -91,7 +88,6 @@ def install(
         if disabled:
             sdk_disable.apply_entries(disabled, undo=undo)
         metered = metering.install(
-            sampling,
             surface=metering.read_surface(meiva_module(), resolve_properties=resolve_properties),
         )
         undo.append(MeteringAdded(metered))
@@ -103,7 +99,6 @@ def install(
         read_project_context=surface.read_project_context,
         skill_providers=surface.skill_sources,
         metered=metered,
-        sampling=sampling,
         disabled=frozenset(disabled),
         disable_batches=(tuple(disabled),),
         undo=tuple(undo),
@@ -119,18 +114,13 @@ def install(
 
 
 # meiva:note
-# Remove the surface and return its owners. A replacement names the exact sampling owner it
-# retains so that root keeps its existing exit cleanup even if loading the replacement fails.
-# An ordinary uninstall removes the installed owner's registration.
-def uninstall(*, retaining_sampling: SamplingPolicyOwner | None = None) -> Installation | None:
+# Remove the surface and return the installation it was.
+def uninstall() -> Installation | None:
     installation = installed()
     if installation is None:
         # A `LOADING` marker is not an installation: leave it in place (a load may be
         # in flight; a failed attempt stays un-retried), a fresh install overwrites it.
         return None
-    # meiva:link meiva/docs/sdk-surface/install-lifetime.md
-    if installation.sampling is not retaining_sampling:
-        atexit.unregister(installation.sampling.close)
     setattr(meiva_module(), SLOT, None)
     _run(list(installation.undo))
     return installation

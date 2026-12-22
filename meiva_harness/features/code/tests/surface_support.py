@@ -12,7 +12,6 @@ from base.host.env.tests.configuration import SettingValues
 from base.lm.provider_keys import ProviderKeys
 from base.paths import meiva_home
 from meiva.support.context.extensions import ExtensionRegistry
-from meiva.support.sdk.tests.sampling_owners import fixed_sampling_owner
 from meiva.understand.plans import Plan, TargetSpec
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.catalog.provider_contract import BuildContext
@@ -73,8 +72,7 @@ def code_registry() -> ExtensionRegistry:
 
 
 # meiva:note
-# Install meiva_code's SDK surface over this test's catalog and
-# configuration authority, with a sampling policy that never reaches for the gateway.
+# Install meiva_code's SDK surface over this test's catalog and configuration authority.
 def install_code_surface(catalog: ModelCatalog, authority: SettingValues) -> None:
     from meiva.sdk_surface import install
     from meiva_harness.features.code import surface
@@ -85,7 +83,6 @@ def install_code_surface(catalog: ModelCatalog, authority: SettingValues) -> Non
         clock=system_clock(),
         provider_keys=inert_keys(catalog),
         authority=authority,
-        sampling=fixed_sampling_owner(),
     )
 
 

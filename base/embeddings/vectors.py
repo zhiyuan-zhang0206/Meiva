@@ -34,7 +34,6 @@ class EmbeddingAPIError(RuntimeError):
     #
     # The indexer daemon records the failure; a follow-up reconcile pass
     # retries the remaining dirty paths while keeping liveness beating.
-    # `meiva.memory.search` wraps this as `IndexerUnavailable` and raises to the caller.
     pass
 
 

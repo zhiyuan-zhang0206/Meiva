@@ -7,7 +7,6 @@ import pytest
 from base.host.env.tests.configuration import SettingValues
 from meiva.sdk_surface.installation import Installation
 from meiva.sdk_surface.tests.installation_holder import held_installation
-from meiva.support.sdk.tests.sampling_owners import fixed_sampling_owner
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.tests.packages.model_catalog import inert_keys
 
@@ -21,7 +20,6 @@ def model_installation(model_catalog: ModelCatalog, setting_values: SettingValue
         catalog=model_catalog,
         provider_keys=inert_keys(model_catalog),
         authority=setting_values,
-        sampling=fixed_sampling_owner(),
     )
 
 

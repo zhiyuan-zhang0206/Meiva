@@ -11,14 +11,13 @@ from __future__ import annotations
 from typing import Unpack
 
 from . import install as sdk_install
-from .installation import NO_SURFACE, InstallOptions, SamplingPolicyOwner, SdkSurface, installed
-from .pure.plans.installation.lifecycle_plan import carry_over
+from .installation import NO_SURFACE, InstallOptions, SdkSurface, installed
+from .pure.plans.installation.lifecycle_plan import carried_clock
 
 
 # meiva:note
 # Keyword arguments accepted by `load_extensions` on top of `InstallOptions`.
 class LoadExtensionsOptions(InstallOptions, total=False):
-    sampling: SamplingPolicyOwner | None
     resolve_properties: bool
 
 
@@ -29,23 +28,16 @@ class LoadExtensionsOptions(InstallOptions, total=False):
 #
 # Model and configuration consumers receive their composition root's explicit ``catalog``,
 # ``provider_keys`` and ``authority``; a load supplies none of them for an inventory-only use, and
-# accessing those SDK capabilities then still requires a bound owner. The root names the
-# ``sampling`` owner the installation retains and closes. A load that replaces an installation
-# carries that installation's owner and clock over unless the caller names its own; a first
-# load has nothing to carry, so it refuses to run without an owner. ``external_caller`` is the
-# opt-in external tool profile its root read from the process once; none means the process
-# declared no external caller. ``resolve_properties`` is False for a process that must not
-# evaluate a dynamic namespace's property surface while metering.
+# accessing those SDK capabilities then still requires a bound owner. A load that replaces an
+# installation carries that installation's clock over unless the caller names its own.
+# ``external_caller`` is the opt-in external tool profile its root read from the process once;
+# none means the process declared no external caller. ``resolve_properties`` is False for a
+# process that must not evaluate a dynamic namespace's property surface while metering.
 def load_extensions(
     surface: SdkSurface = NO_SURFACE, **options: Unpack[LoadExtensionsOptions]
 ) -> None:
-    prior = installed()
-    carried = carry_over(
-        prior,
-        sampling=options.get("sampling"),
-        clock=options.get("clock"),
-    )
-    sdk_install.uninstall(retaining_sampling=carried.sampling)
+    clock = carried_clock(installed(), options.get("clock"))
+    sdk_install.uninstall()
     sdk_install.install(
         surface,
         resolve_properties=options.get("resolve_properties", True),
@@ -54,8 +46,7 @@ def load_extensions(
         provider_keys=options.get("provider_keys"),
         credentials=options.get("credentials"),
         authority=options.get("authority"),
-        sampling=carried.sampling,
-        clock=carried.clock,
+        clock=clock,
         external_caller=options.get("external_caller"),
         disabled_entries=options.get("disabled_entries", ()),
     )

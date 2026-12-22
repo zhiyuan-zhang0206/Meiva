@@ -28,7 +28,6 @@ from meiva.sdk_surface.pure.plans.installation.slot_plan import (
     mounted,
     unmounted,
 )
-from meiva.support.sdk import InertSamplingPolicy
 
 
 def _provider(name: str) -> SkillProvider:
@@ -37,7 +36,7 @@ def _provider(name: str) -> SkillProvider:
 
 
 def _installation() -> Installation:
-    return Installation.bare(sampling=InertSamplingPolicy())
+    return Installation.bare()
 
 
 def test_a_recorded_failure_is_what_a_failed_load_leaves() -> None:
@@ -77,7 +76,6 @@ def test_mounting_appends_to_an_installation() -> None:
     prior = replace(_installation(), skill_providers=(first,))
     after = mounted(prior, second)
     assert after.skill_providers == (first, second)
-    assert after.sampling is prior.sampling
 
 
 @pytest.mark.parametrize("prior", [None, Loading(), Loading(_installation())])

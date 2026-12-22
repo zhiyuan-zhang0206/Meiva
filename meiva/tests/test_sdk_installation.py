@@ -14,7 +14,6 @@ from base.cluster.tests.machine_identity import machine_identity as machine_iden
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
 from meiva.sdk_surface import install, skill_sources
 from meiva.sdk_surface.installation import NO_SURFACE, SdkSurface, installed
-from meiva.support.sdk.tests.sampling_owners import fixed_sampling_owner
 from meiva.tests.fixtures.probe_namespace import add_probe_namespace
 from meiva.tests.fixtures.sdk import sdk_environment as sdk_environment
 
@@ -30,12 +29,7 @@ def _surface(sdk_environment: object) -> Iterator[None]:
 
 
 def _install(surface: SdkSurface = NO_SURFACE) -> None:
-    sampling = fixed_sampling_owner()
-    try:
-        install.install(surface, sampling=sampling)
-    except BaseException:
-        sampling.close()
-        raise
+    install.install(surface)
 
 
 def _ping() -> str:
@@ -143,7 +137,7 @@ def test_load_extensions_installs_metering() -> None:
     agent's SDK calls get metered."""
     from meiva.sdk_surface import extensions
 
-    extensions.load_extensions(sampling=fixed_sampling_owner())
+    extensions.load_extensions()
 
     installation = installed()
     assert installation is not None

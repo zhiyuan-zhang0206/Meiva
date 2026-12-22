@@ -4,7 +4,6 @@ import pytest
 
 from base.host.boundary.untyped import object_of
 from meiva.sdk_surface import meiva_module, metering
-from meiva.support.sdk.tests.sampling_owners import fixed_sampling_owner
 
 
 def test_a_plugin_load_is_undone_by_the_autouse_teardown(request: pytest.FixtureRequest) -> None:
@@ -19,7 +18,7 @@ def test_a_plugin_load_is_undone_by_the_autouse_teardown(request: pytest.Fixture
     install.uninstall()
     bare_funnel = meiva.mcps.call_funnel.call_raw
 
-    load_extensions(sampling=fixed_sampling_owner())
+    load_extensions()
     metered = {
         fq
         for p, a, fq in metering.read_surface(meiva_module()).routines

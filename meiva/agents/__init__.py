@@ -4,20 +4,6 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID, uuid4
 
-from base.api_contracts.agent_contract import AgentLaunchFailed as AgentLaunchFailed
-
-# Redundant-alias re-exports: importable from this module but deliberately not
-# in __all_for_meiva__ — error types never render into the SDK docs every agent carries;
-# a traceback names them clearly on the rare occasion one fires. The aliases keep
-# pyright from flagging them unused.
-from base.api_contracts.agent_contract import AgentNotFound as AgentNotFound
-from base.api_contracts.agent_contract import (
-    CrossMachineGatewayUnavailable as CrossMachineGatewayUnavailable,
-)
-from base.api_contracts.agent_contract import HarnessNotLaunchable as HarnessNotLaunchable
-from base.api_contracts.agent_contract import InvalidModelConfig as InvalidModelConfig
-from base.api_contracts.agent_contract import MachineNotRegistered as MachineNotRegistered
-from base.api_contracts.agent_contract import SpawnTargetNotAgentRunner as SpawnTargetNotAgentRunner
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery, parse_inbox_delivery
 from base.api_contracts.host.agent_roster import DEFAULT_DIRECTORY_LIMIT
 from base.api_contracts.host.agent_roster import AgentDirectoryRow as AgentRow
@@ -27,7 +13,6 @@ from base.api_contracts.identity import (
     try_parse_agent_alias,
 )
 from base.api_contracts.web.submissions import REQUIRED_LABEL_ADAPTER
-from meiva.agents import schedule_capability
 from meiva.sdk_surface import attachment_transport, process_context
 from meiva.sdk_surface.validation import coerce_str, coerce_typed
 from meiva.support.host_sdk import AgentMessageRow, AgentStatusRow, ReadAgentDirectory, SpawnAgent
@@ -178,9 +163,6 @@ def interrupt(
     sessions continue independently. On a Node, retain the same operation key
     to confirm a result after an uncertain response."""
     target = _peer_target(agent_id)
-    schedule_capability.assert_schedule_capability(
-        "agents.interrupt", target_agent_id=target if isinstance(target, int) else None
-    )
     message = coerce_str(message, "message")
     if not message.strip():
         raise ValueError("message must not be blank")

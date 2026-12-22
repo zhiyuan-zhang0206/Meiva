@@ -6,25 +6,15 @@ and the event write (`emit`).
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import pytest
 
-from base.clock.tests.seeded_rng import seeded_rng
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
-from meiva.support.sdk import call_policy, keep_sample
 from meiva.support.sdk import telemetry as sdk_usage_telemetry
-from meiva.support.sdk.call_policy import SamplingPolicy
 from meiva.support.sdk.tally import SdkCallTally
-from meiva.support.sdk.tests.sampling_owners import fixed_sampling_owner, sampling_owner_serving
 from meiva_harness.history.sdk_calls import sdk_calls_by_tool_call_id
-
-
-@pytest.fixture
-def sampling_owner() -> call_policy.SamplingPolicyOwner:
-    return fixed_sampling_owner()
 
 
 # meiva:note
@@ -39,9 +29,7 @@ def _emitted_calls(emitted_events: EmittedEvents) -> list[tuple[str, object]]:
 # ── scope gate ────────────────────────────────────────────────────────────────
 
 
-def test_emit_without_execution_tally(
-    emitted_events: EmittedEvents, sampling_owner: call_policy.SamplingPolicyOwner
-) -> None:
+def test_emit_without_execution_tally(emitted_events: EmittedEvents) -> None:
     assert (
         sdk_usage_telemetry.run_metered(
             "ns.fn",
@@ -49,7 +37,6 @@ def test_emit_without_execution_tally(
             (),
             {},
             identity={},
-            sampling_owner=sampling_owner,
         )
         == "ok"
     )
@@ -68,7 +55,6 @@ def test_emit_without_execution_tally(
 )
 def test_an_agents_call_records_the_agent_it_was_aimed_at(
     emitted_events: EmittedEvents,
-    sampling_owner: call_policy.SamplingPolicyOwner,
     fn: str,
     args: tuple[object, ...],
     kwargs: dict[str, object],
@@ -80,16 +66,13 @@ def test_an_agents_call_records_the_agent_it_was_aimed_at(
         args,
         kwargs,
         identity={"agent_id": 3, "source": "agent:3"},
-        sampling_owner=sampling_owner,
     )
 
     [event] = emitted_events
     assert event.target_agent_id == target
 
 
-def test_call_owns_its_entry_identity_snapshot(
-    emitted_events: EmittedEvents, sampling_owner: call_policy.SamplingPolicyOwner
-) -> None:
+def test_call_owns_its_entry_identity_snapshot(emitted_events: EmittedEvents) -> None:
     """Mutation of the caller's mapping during the body cannot relabel the emitted event."""
     identity: dict[str, Any] = {"agent_id": 41, "source": "agent:41"}
 
@@ -104,7 +87,6 @@ def test_call_owns_its_entry_identity_snapshot(
             (),
             {},
             identity=identity,
-            sampling_owner=sampling_owner,
         )
         == "done"
     )
@@ -113,9 +95,7 @@ def test_call_owns_its_entry_identity_snapshot(
     assert emitted.source == "agent:41"
 
 
-def test_emit_with_explicit_execution_tally(
-    emitted_events: EmittedEvents, sampling_owner: call_policy.SamplingPolicyOwner
-) -> None:
+def test_emit_with_explicit_execution_tally(emitted_events: EmittedEvents) -> None:
     tally = SdkCallTally()
     assert (
         sdk_usage_telemetry.run_metered(
@@ -125,7 +105,6 @@ def test_emit_with_explicit_execution_tally(
             {},
             identity={},
             tally=tally,
-            sampling_owner=sampling_owner,
         )
         == "ok"
     )
@@ -135,9 +114,7 @@ def test_emit_with_explicit_execution_tally(
 # ── independent public entries ───────────────────────────────────────────────
 
 
-def test_each_public_entry_emits(
-    emitted_events: EmittedEvents, sampling_owner: call_policy.SamplingPolicyOwner
-) -> None:
+def test_each_public_entry_emits(emitted_events: EmittedEvents) -> None:
     def inner() -> str:
         return sdk_usage_telemetry.run_metered(
             "ns.inner",
@@ -146,7 +123,6 @@ def test_each_public_entry_emits(
             {},
             identity={},
             tally=tally,
-            sampling_owner=sampling_owner,
         )
 
     tally = SdkCallTally()
@@ -157,15 +133,12 @@ def test_each_public_entry_emits(
         {},
         identity={},
         tally=tally,
-        sampling_owner=sampling_owner,
     )
     assert out == "inner"
     assert _emitted_calls(emitted_events) == [("ns.inner", None), ("ns.outer", None)]
 
 
-def test_return_and_exception_pass_through(
-    emitted_events: EmittedEvents, sampling_owner: call_policy.SamplingPolicyOwner
-) -> None:
+def test_return_and_exception_pass_through(emitted_events: EmittedEvents) -> None:
     _ = emitted_events
 
     def add(a: int, b: int) -> int:
@@ -180,7 +153,6 @@ def test_return_and_exception_pass_through(
             {},
             identity={},
             tally=tally,
-            sampling_owner=sampling_owner,
         )
         == 5
     )
@@ -196,13 +168,10 @@ def test_return_and_exception_pass_through(
             {},
             identity={},
             tally=tally,
-            sampling_owner=sampling_owner,
         )
 
 
-def test_failed_call_still_emits(
-    emitted_events: EmittedEvents, sampling_owner: call_policy.SamplingPolicyOwner
-) -> None:
+def test_failed_call_still_emits(emitted_events: EmittedEvents) -> None:
     def boom() -> None:
         raise ValueError("x")
 
@@ -215,50 +184,39 @@ def test_failed_call_still_emits(
             {},
             identity={},
             tally=tally,
-            sampling_owner=sampling_owner,
         )
     assert _emitted_calls(emitted_events) == [
         ("ns.boom", None)
     ]  # invocation counts even when the call raises
 
 
-def test_emit_carries_top_level_duration(
-    emitted_events: EmittedEvents, sampling_owner: call_policy.SamplingPolicyOwner
-) -> None:
+def test_emit_carries_top_level_duration(emitted_events: EmittedEvents) -> None:
     sdk_usage_telemetry.emit(
         "shell.run",
         {"k": 1},
         duration=0.42,
         identity={},
-        sampling_owner=sampling_owner,
     )
     assert [event.attributes for event in emitted_events] == [
-        {"fn": "shell.run", "duration": 0.42, "detail": {"k": 1}, "sample_rate": 1}
+        {"fn": "shell.run", "duration": 0.42, "detail": {"k": 1}}
     ]
 
 
-def test_default_records_every_call(
-    emitted_events: EmittedEvents, sampling_owner: call_policy.SamplingPolicyOwner
-) -> None:
+def test_every_call_is_recorded(emitted_events: EmittedEvents) -> None:
     for _ in range(10):
-        sdk_usage_telemetry.emit("files.read", identity={}, sampling_owner=sampling_owner)
+        sdk_usage_telemetry.emit("files.read", identity={})
     assert len(emitted_events) == 10
-    assert all(event.attributes["sample_rate"] == 1 for event in emitted_events)
 
 
-def test_emit_omits_detail_when_empty(
-    emitted_events: EmittedEvents, sampling_owner: call_policy.SamplingPolicyOwner
-) -> None:
-    sdk_usage_telemetry.emit("files.read", identity={}, sampling_owner=sampling_owner)
+def test_emit_omits_detail_when_empty(emitted_events: EmittedEvents) -> None:
+    sdk_usage_telemetry.emit("files.read", identity={})
     assert "detail" not in next(iter(emitted_events)).attributes
 
 
-# ── explicit execution tally, independent of event sampling ───────────────────
+# ── explicit execution tally ──────────────────────────────────────────────────
 
 
-def test_explicit_owner_collects_full_tally_per_fn(
-    emitted_events: EmittedEvents, sampling_owner: call_policy.SamplingPolicyOwner
-) -> None:
+def test_explicit_owner_collects_full_tally_per_fn(emitted_events: EmittedEvents) -> None:
     """Loop N executions count N; a call that never runs counts nothing; emit's
     spy sees the same order of calls."""
     tally = SdkCallTally()
@@ -270,7 +228,6 @@ def test_explicit_owner_collects_full_tally_per_fn(
             {},
             identity={},
             tally=tally,
-            sampling_owner=sampling_owner,
         )
     sdk_usage_telemetry.run_metered(
         "shell.run",
@@ -279,7 +236,6 @@ def test_explicit_owner_collects_full_tally_per_fn(
         {},
         identity={},
         tally=tally,
-        sampling_owner=sampling_owner,
     )
     assert tally.snapshot() == {"files.read": 3, "shell.run": 1}
     assert [fn for fn, _ in _emitted_calls(emitted_events)] == [
@@ -290,74 +246,7 @@ def test_explicit_owner_collects_full_tally_per_fn(
     ]
 
 
-def test_live_sampling_keeps_tally_complete(
-    emitted_events: EmittedEvents,
-    tmp_path: Path,
-) -> None:
-    first_owner = sampling_owner_serving(SamplingPolicy(sampling_enabled=True, sample_every=10))
-    tally = SdkCallTally()
-    reference = seeded_rng()
-    sampled = sum(keep_sample(10, reference.random()) for _ in range(40))
-    assert sampled > 0
-    for _ in range(40):
-        sdk_usage_telemetry.run_metered(
-            "files.read",
-            lambda: None,
-            (),
-            {},
-            identity={},
-            tally=tally,
-            sampling_owner=first_owner,
-        )
-    sdk_usage_telemetry.run_metered(
-        "files.read",
-        lambda: None,
-        (),
-        {},
-        identity={},
-        tally=tally,
-        sampling_owner=sampling_owner_serving(
-            SamplingPolicy(sampling_enabled=False, sample_every=10)
-        ),
-    )
-    assert [event.attributes["sample_rate"] for event in emitted_events] == [10] * sampled + [1]
-    assert tally.snapshot() == {"files.read": 41}
-
-
-# meiva:note
-# The symptom the shared counter had: two SDK functions called in turn, sampled 1 in 2, kept one
-# function's events for good and dropped the other's. Each sampled call is independent, so both
-# functions keep about half of theirs.
-def test_two_alternating_functions_are_each_sampled(
-    emitted_events: EmittedEvents,
-    tmp_path: Path,
-) -> None:
-    alternating_owner = sampling_owner_serving(
-        SamplingPolicy(sampling_enabled=True, sample_every=2)
-    )
-    tally = SdkCallTally()
-    for _ in range(1000):
-        for fn in ("files.read", "files.write"):
-            sdk_usage_telemetry.run_metered(
-                fn,
-                lambda: None,
-                (),
-                {},
-                identity={},
-                tally=tally,
-                sampling_owner=alternating_owner,
-            )
-
-    kept = [str(event.attributes["fn"]) for event in emitted_events]
-
-    assert 400 <= kept.count("files.read") <= 600
-    assert 400 <= kept.count("files.write") <= 600
-    assert tally.snapshot() == {"files.read": 1000, "files.write": 1000}
-
-
-def test_tally_counts_a_failed_public_entry_too(
-    emitted_events: EmittedEvents, sampling_owner: call_policy.SamplingPolicyOwner
-) -> None:
+def test_tally_counts_a_failed_public_entry_too(emitted_events: EmittedEvents) -> None:
     """Like its event, a call that raises still counts — it really executed."""
     _ = emitted_events
 
@@ -373,14 +262,11 @@ def test_tally_counts_a_failed_public_entry_too(
             {},
             identity={},
             tally=tally,
-            sampling_owner=sampling_owner,
         )
     assert tally.snapshot() == {"ns.boom": 1}
 
 
-def test_tally_counts_each_public_entry(
-    emitted_events: EmittedEvents, sampling_owner: call_policy.SamplingPolicyOwner
-) -> None:
+def test_tally_counts_each_public_entry(emitted_events: EmittedEvents) -> None:
     """Internal public SDK fan-out is a separate entry in the execution tally."""
     _ = emitted_events
 
@@ -392,7 +278,6 @@ def test_tally_counts_each_public_entry(
             {},
             identity={},
             tally=tally,
-            sampling_owner=sampling_owner,
         )
 
     tally = SdkCallTally()
@@ -403,17 +288,14 @@ def test_tally_counts_each_public_entry(
         {},
         identity={},
         tally=tally,
-        sampling_owner=sampling_owner,
     )
     assert tally.snapshot() == {"ns.inner": 1, "ns.outer": 1}
 
 
-def test_calls_keep_their_explicit_tally_owner(
-    emitted_events: EmittedEvents, sampling_owner: call_policy.SamplingPolicyOwner
-) -> None:
+def test_calls_keep_their_explicit_tally_owner(emitted_events: EmittedEvents) -> None:
     _ = emitted_events
     sdk_usage_telemetry.run_metered(
-        "ns.fn", lambda: "ok", (), {}, identity={}, sampling_owner=sampling_owner
+        "ns.fn", lambda: "ok", (), {}, identity={}
     )  # framework-internal: no tally
     first = SdkCallTally()
     sdk_usage_telemetry.run_metered(
@@ -423,7 +305,6 @@ def test_calls_keep_their_explicit_tally_owner(
         {},
         identity={},
         tally=first,
-        sampling_owner=sampling_owner,
     )
     second = SdkCallTally()
     sdk_usage_telemetry.run_metered(
@@ -433,7 +314,6 @@ def test_calls_keep_their_explicit_tally_owner(
         {},
         identity={},
         tally=second,
-        sampling_owner=sampling_owner,
     )
     assert first.snapshot() == {"a.fn": 1}
     assert second.snapshot() == {"b.fn": 1}

@@ -42,7 +42,6 @@ def launched_imports_share_boot() -> None:
     assert installed() is installation
     _assert_captured_timezone(context, installation)
     _assert_runtime_resources_cold(context, installation)
-    assert installation.sampling.stopped is False
     importlib.reload(meiva)
     assert meiva.context is context
     assert installed() is installation

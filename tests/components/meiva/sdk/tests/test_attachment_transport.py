@@ -20,7 +20,6 @@ from meiva.sdk_surface import process_context
 from meiva.sdk_surface.attachment_transport import plan_media, record_media, register
 from meiva.sdk_surface.installation import Installation
 from meiva.sdk_surface.tests.installation_holder import held_installation
-from meiva.support.sdk.tests.sampling_owners import fixed_sampling_owner
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.tests.packages.model_catalog import AddModels
 
@@ -213,11 +212,7 @@ def test_register_reads_the_process_and_records_into_the_turn(
     image = tmp_path / "result.png"
     image.write_bytes(b"png")
 
-    with held_installation(
-        Installation.bare(
-            catalog=model_catalog, authority=authority, sampling=fixed_sampling_owner()
-        )
-    ):
+    with held_installation(Installation.bare(catalog=model_catalog, authority=authority)):
         register(image, label="render result", base=tmp_path, user_home=tmp_path)
 
     assert exec_turn["attach"] == [{"path": str(image.resolve()), "label": "render result"}]
@@ -238,11 +233,7 @@ def test_register_gates_on_the_model_its_settings_configure(
     image.write_bytes(b"png")
 
     with (
-        held_installation(
-            Installation.bare(
-                catalog=model_catalog, authority=authority, sampling=fixed_sampling_owner()
-            )
-        ),
+        held_installation(Installation.bare(catalog=model_catalog, authority=authority)),
         pytest.raises(RuntimeError, match=f"{_TEXT_ONLY_MODEL}.*text-only"),
     ):
         register(image, label=None, base=tmp_path, user_home=tmp_path)
@@ -279,11 +270,7 @@ def test_attach_resolves_a_relative_path_under_the_workspace_of_the_contexts_hom
     assert context_home != unit_home
     assert user_home != Path.home()
 
-    with held_installation(
-        Installation.bare(
-            catalog=model_catalog, authority=authority, sampling=fixed_sampling_owner()
-        )
-    ):
+    with held_installation(Installation.bare(catalog=model_catalog, authority=authority)):
         attach("result.png")
 
     assert exec_turn["attach"] == [{"path": str(image.resolve()), "label": None}]
@@ -317,11 +304,7 @@ def test_attach_expands_a_tilde_path_against_the_contexts_user_home(
     )
     assert user_home != Path.home()
 
-    with held_installation(
-        Installation.bare(
-            catalog=model_catalog, authority=authority, sampling=fixed_sampling_owner()
-        )
-    ):
+    with held_installation(Installation.bare(catalog=model_catalog, authority=authority)):
         attach("~/delivered/result.png")
 
     assert exec_turn["attach"] == [{"path": str(image.resolve()), "label": None}]
@@ -346,11 +329,7 @@ def test_register_in_a_turn_it_does_not_run_is_refused(
     process_context.unbind_exec_turn()
 
     with (
-        held_installation(
-            Installation.bare(
-                catalog=model_catalog, authority=authority, sampling=fixed_sampling_owner()
-            )
-        ),
+        held_installation(Installation.bare(catalog=model_catalog, authority=authority)),
         pytest.raises(RuntimeError, match="only works inside an agent turn"),
     ):
         register(image, label=None, base=tmp_path, user_home=tmp_path)

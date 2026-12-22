@@ -23,7 +23,6 @@ from base.paths import meiva_home
 from meiva.sdk_surface import install, process_context
 from meiva.sdk_surface.installation import NO_SURFACE
 from meiva.support.host_sdk import CallerIdentity, HostSDKRefusal, HostSDKRequest, IdentifyCaller
-from meiva.support.sdk.tests.sampling_owners import fixed_sampling_owner
 from meiva.support.tests.host_sdk.host_sdk_stub import host_sdk_stub
 
 # ── Install the SDK surface (meiva.memory is a framework namespace) ───────────────
@@ -33,7 +32,6 @@ from meiva.support.tests.host_sdk.host_sdk_stub import host_sdk_stub
 def _install_memory_sdk() -> Iterator[None]:
     install.install(
         NO_SURFACE,
-        sampling=fixed_sampling_owner(),
     )
     yield
     install.uninstall()

@@ -1,12 +1,8 @@
-exports = ["schedule_capability.py"]
-
 [uses]
-"__init__.py" = ["schedule_capability.py"]
 "tests" = ["__init__.py", "row_text.py"]
 
 [purity]
 "row_text.py" = "strict"
-"schedule_capability.py" = { mode = "off", why = "the schedule steering rule: it reads the bound caller through the SDK identity door and refuses an action aimed at the agent that caller speaks for; the action table and the refusal text are the whole rule" }
 
 [roots]
 "__init__.py" = { kinds = ["random"], why = "For a detached host SDK caller the public send_message doorway gives a new call its operation identity before using its private Host socket." }

@@ -12,18 +12,16 @@ import pytest
 
 from base.paths.tests.homes import unit_home as unit_home
 from meiva import boot
-from meiva.sdk_surface import install, process_context
-from meiva.sdk_surface.installation import Installation, Loading, installed, slot
+from meiva.sdk_surface.installation import Installation, Loading, slot
 from meiva.sdk_surface.pure.plans.load_plan import LoadStep
 from meiva.sdk_surface.tests.installation_holder import held_installation
-from meiva.support.sdk.tests.sampling_owners import fixed_sampling_owner
 from tests.components.meiva.sdk.tests.bootstrap.probe_runner import run_probe
 
 
 # meiva:note
 @pytest.mark.parametrize("step", [LoadStep.BIND_CATALOG, LoadStep.NOTHING])
 def test_steps_that_change_nothing_leave_the_slot_as_it_was(step: LoadStep) -> None:
-    held = Installation.bare(sampling=fixed_sampling_owner())
+    held = Installation.bare()
     with held_installation(held):
         boot.settle_installed(step)
         assert slot() is held
@@ -53,7 +51,7 @@ def test_a_missing_name_after_a_recorded_failure_raises_it() -> None:
 
 
 def test_a_missing_name_on_an_installed_process_loads_nothing() -> None:
-    with held_installation(Installation.bare(sampling=fixed_sampling_owner())):
+    with held_installation(Installation.bare()):
         assert boot.maybe_load_plugins_for_missing("memory") is False
 
 
@@ -79,11 +77,8 @@ def test_a_launched_context_takes_the_system_zone_and_the_stated_node() -> None:
 
 # meiva:note
 # A launched script's context carries the same values, with a plain generator (nothing it draws
-# is a secret), and the SDK's sampling owner is built over that same generator, so the process has
-# one.
-def test_a_launched_context_carries_the_homes_and_the_generator_its_sampling_owner_uses(
-    unit_home: Path,
-) -> None:
+# is a secret).
+def test_a_launched_context_carries_the_homes_and_a_plain_generator(unit_home: Path) -> None:
     host_home = unit_home / "node"
     meiva_home = unit_home / "data"
     env = {
@@ -98,21 +93,6 @@ def test_a_launched_context_carries_the_homes_and_the_generator_its_sampling_own
     assert context.require_meiva_home() == meiva_home
     assert context.require_environ() == env
     assert not isinstance(context.require_rng(), random.SystemRandom)
-
-    previous = process_context.unbind_context()
-    try:
-        boot.ensure_sdk_surface_installed(
-            context=context,
-            clients=context.clients,
-        )
-        installation = installed()
-        assert installation is not None
-        assert installation.sampling.rng is context.require_rng()
-    finally:
-        install.uninstall()
-        process_context.unbind_context()
-        if previous is not None:
-            process_context.bind_context(previous)
 
 
 # meiva:note

@@ -1,7 +1,7 @@
 # meiva:note
 # What the SDK usage recorder is and where it goes, decided over the callables the installer
-# read: whether a callable is a recorder, whether it belongs to another sampling owner, what
-# stripping the recorders leaves and what an uninstall puts back. The metering shell (`metering.py`)
+# read: whether a callable is a recorder, what stripping the recorders leaves and what an
+# uninstall puts back. The metering shell (`metering.py`)
 # walks the live namespace and writes the recorders; these functions only choose, so the
 # identity rule that tells a recorder from a wrapper that copied its attributes is tested as
 # values.
@@ -18,18 +18,10 @@ from base.host.boundary.untyped import object_of
 # wrapper built over a recorder inherits the marker through `__dict__`, but there it points at
 # the inner recorder, not at the wrapper.
 RECORDER_MARK = "__meiva_recorder__"
-SAMPLING_MARK = "__meiva_sampling_owner__"
 
 
 def is_recorder(fn: object) -> bool:
     return fn is not None and getattr(fn, RECORDER_MARK, None) is fn
-
-
-# meiva:note
-# Whether `fn` is a recorder that belongs to a sampling owner other than `sampling`: installing
-# over it would meter one call under two owners.
-def foreign_recorder(fn: object, sampling: object) -> bool:
-    return is_recorder(fn) and getattr(fn, SAMPLING_MARK) is not sampling
 
 
 # meiva:note
