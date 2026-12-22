@@ -1,18 +1,32 @@
-"""Book the model calls the Meiva Harness reports, each as soon as the Host hears of it.
+"""Book each model call once, as soon as the Host hears of it, whatever its turn ends in.
 
-A call can reach the Host more than once: from the live session, then from the harness's journal when
-a record is read again. The ledger keeps one row per call id.
+The Meiva Harness reports its calls; an external CLI writes them to its session record, where the Host
+reads them. Either way a call can come up again, and the ledger keeps one row per call id.
 """
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
+from typing import Final
 from uuid import UUID
 
 from base.api_contracts.harness.arp.jsonl import CallUsage
+from base.host.boundary.untyped import object_sequence
+from base.lm.pricing import PriceBook
 from base.log import logger
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
-from meiva_meta_harness.agent_host.invocation.provider.usage_record import HostUsageRow
+from meiva_meta_harness.agent_host.invocation.provider.recorded_calls import (
+    CallReader,
+    RecordedCall,
+    RecordHome,
+)
+from meiva_meta_harness.agent_host.invocation.provider.usage_record import (
+    HostUsageRow,
+    price_recorded_call,
+)
 
 from .usage_rows import upsert_usage_rows
 
@@ -54,3 +68,104 @@ async def book_reported_calls(
         await asyncio.to_thread(book_model_calls, writes, agent, calls)
     except (OSError, RuntimeError, ValueError, SQLiteError) as error:
         logger.error("{} model calls of agent {} were not booked: {}", len(calls), agent, error)
+
+
+# Until this time the Host booked an external CLI's calls by completed turn. The calls that rule missed
+# are booked by `deploy_tools/usage_backfill.py`, which the user approves; the Host leaves them alone.
+# meiva:link docs/decisions/llm/2026-12-23-external-calls-are-booked-from-the-record.md
+BOOKED_PER_CALL_FROM: Final = datetime(2026, 12, 23, tzinfo=UTC)
+
+_LEDGER_IDS: Final = {
+    "claude_code": ("claude:", "claude;"),
+    "codex": ("codex:", "codex;"),
+    "antigravity": ("agy:", "agy;"),
+}
+
+
+def call_key(call_id: str) -> str:
+    """What makes a call one call. A resumed or forked Claude Code session can hold a copy of an
+    earlier session's messages, so there it is the message, whichever session has it."""
+    harness, _session, rest = call_id.split(":", 2)
+    return f"claude:{rest}" if harness == "claude" and rest.startswith("msg_") else call_id
+
+
+def unbooked_calls(
+    conn: Connection, home: RecordHome, calls: Iterable[RecordedCall]
+) -> tuple[RecordedCall, ...]:
+    """The calls the ledger lacks, or holds with a smaller reply than the record has now."""
+    booked: dict[str, tuple[str, int]] = {}
+    for row in object_sequence(
+        conn.execute(
+            "SELECT call_id, tokens_out FROM host_llm_usage_ledger "
+            "WHERE call_id >= ? AND call_id < ?",
+            _LEDGER_IDS[home.harness],
+        ).fetchall()
+    ):
+        match row:
+            case (str() as call_id, int() as tokens_out):
+                booked[call_key(call_id)] = (call_id, tokens_out)
+            case _:
+                raise ValueError("Malformed usage ledger row")
+    wanted: list[RecordedCall] = []
+    for call in calls:
+        call_id, tokens_out = booked.get(call_key(call.call_id), (call.call_id, -1))
+        if call_id == call.call_id and call.tokens_out > tokens_out:
+            wanted.append(call)
+    return tuple(wanted)
+
+
+@dataclass(slots=True)
+class RecordedCallBooks:
+    """Books the calls external CLIs record. One per Host process: it remembers what it has read."""
+
+    writes: HostLocalWrites
+    prices: PriceBook
+    booked_from: datetime = BOOKED_PER_CALL_FROM
+    reader: CallReader = field(default_factory=CallReader)
+
+    async def book(
+        self,
+        agent: UUID,
+        home: RecordHome,
+        sessions: Iterable[str],
+        *,
+        fallback_model: str | None,
+        now: datetime,
+    ) -> None:
+        """Book what `sessions` recorded without letting a failure stop their delivery."""
+        for session_id in sessions:
+            try:
+                await asyncio.to_thread(
+                    self._book_session, agent, home, session_id, fallback_model, now
+                )
+            except (OSError, RuntimeError, ValueError, SQLiteError) as error:
+                logger.error(
+                    "Model calls of {} session {} were not booked: {}",
+                    home.harness,
+                    session_id,
+                    error,
+                )
+
+    def _book_session(
+        self,
+        agent: UUID,
+        home: RecordHome,
+        session_id: str,
+        fallback_model: str | None,
+        now: datetime,
+    ) -> None:
+        unread = self.reader.unread(home, session_id)
+        calls = [call for call in unread.calls if (call.occurred_at or now) >= self.booked_from]
+        if calls:
+            with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
+                wanted = unbooked_calls(conn, home, calls)
+            if wanted:
+                rows = tuple(
+                    price_recorded_call(
+                        call, fallback_model=fallback_model, now=now, prices=self.prices
+                    )
+                    for call in wanted
+                )
+                with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
+                    _ = upsert_usage_rows(conn, rows)
+        self.reader.confirm(unread)

@@ -416,18 +416,6 @@ def _agy_turn_view(
     return rows, relative, planners
 
 
-def read_agy_turn_call_rows(
-    analysis: AgyRecordAnalysis, provider_turn_id: str
-) -> tuple[RecordRow, ...]:
-    turn = agy_turn_for_identity(analysis, provider_turn_id)
-    _, _, planners = _agy_turn_view(analysis, turn)
-    if turn.turn.origin is TurnOrigin.HARNESS:
-        return planners
-    return tuple(
-        RecordRow(turn.start + row.offset, turn.start + row.end, row.fields) for row in planners
-    )
-
-
 def read_agy_turn_reply_blocks(
     analysis: AgyRecordAnalysis, provider_turn_id: str
 ) -> tuple[str, ...]:

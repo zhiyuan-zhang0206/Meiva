@@ -59,6 +59,14 @@ def compressed_file(home: Path, thread_id: str) -> Path | None:
     return found[-1] if found else None
 
 
+# meiva:note
+# The rollout of a thread its user archived: the CLI moves the file here, plain or compressed, and out again when the
+# thread is unarchived.
+def archived_file(home: Path, thread_id: str) -> Path | None:
+    found = sorted((home / "archived_sessions").rglob(f"rollout-*{thread_id}.jsonl*"))
+    return found[-1] if found else None
+
+
 def unique_resume_rollout(home: Path, session_id: str, *, allow_compressed: bool) -> Path:
     live, archived = home / "sessions", home / "archived_sessions"
     filename = f"rollout-*-{session_id}.jsonl"

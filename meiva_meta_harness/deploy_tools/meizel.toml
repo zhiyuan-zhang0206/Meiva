@@ -3,7 +3,9 @@ exports = ["__init__.py", "cli.py", "composition", "plist.py"]
 [uses]
 "__main__.py" = ["cli.py"]
 "cli.py" = ["plist.py"]
+"composition" = ["usage_backfill.py"]
 
 [roots]
 "__main__.py" = { kinds = ["argv"], why = "the `__main__` guard reads argv[1:] once and hands it to main" }
 "cli.py" = { kinds = ["argv", "environ", "home", "pid"], why = "the staged preflight reads its arguments and environment and resolves account and Host homes" }
+"usage_backfill.py" = { kinds = ["argv", "clock", "environ", "home", "platform"], why = "a one-shot command: main reads its arguments, the clock and the Host home once and hands them to the repair" }

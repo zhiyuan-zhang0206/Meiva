@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from uuid import UUID
 
@@ -21,7 +22,6 @@ from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.faults import session_recycle_reason
 from base.lm.harness.protocol import HarnessSession
 from base.lm.harness.session.failure import HarnessConfigurationError
-from base.lm.pricing import PriceBook
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
     read_discovery_key_scope,
@@ -36,7 +36,6 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedHarness,
     ProjectionGap,
     RecordScan,
-    TurnObservation,
     observe_meiva_turn,
     projection_gap,
 )
@@ -44,9 +43,13 @@ from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
     RecordAnalysisBatch,
     load_record_analysis,
 )
+from meiva_meta_harness.agent_host.invocation.provider.recorded_calls import RecordHome
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import read_delivery_batches
-from meiva_meta_harness.agent_host.invocation.settlement.model_calls import book_reported_calls
+from meiva_meta_harness.agent_host.invocation.settlement.model_calls import (
+    RecordedCallBooks,
+    book_reported_calls,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
     StopCause,
     TurnStop,
@@ -75,7 +78,7 @@ class HostDrivers:
     writes: HostLocalWrites
     harness: RuntimeHarnesses
     meiva: MeivaHarnessSessions
-    prices: PriceBook
+    recorded_calls: RecordedCallBooks
     profile_for: ProfileFor
     auth_halts: dict[UUID, Harness] = field(default_factory=dict)
     # meiva:note
@@ -150,6 +153,11 @@ class HostDrivers:
                 self.config_halts[agent] = config
             return False
         await self.harness.sessions[session].observe_event(agent, session, event)
+        if isinstance(event, ContextUsage):
+            # The CLI sends this after a model call, so a long turn's calls are booked while it runs.
+            await self._book_recorded_calls(
+                agent, session.harness, (self.harness.sessions[session].session_identity(session),)
+            )
         if isinstance(event, TurnCompleted) and session_recycle_reason(event) is not None:
             self.auth_halts[agent] = Harness(session.harness)
             return True
@@ -201,11 +209,24 @@ class HostDrivers:
             self.writes,
             self.harness.clock,
             self.profile_for,
-            self.prices,
             agent,
             scan.turns,
             scan.gaps,
             analyses=analyses,
+        )
+
+    async def _book_recorded_calls(
+        self, agent: UUID, harness: str, sessions: Iterable[str]
+    ) -> None:
+        profile = self.profile_for(agent, harness)
+        if profile is None or profile.harness == "meiva" or profile.provider_home is None:
+            return
+        await self.recorded_calls.book(
+            agent,
+            RecordHome(profile.harness, profile.provider_home),
+            sessions,
+            fallback_model=profile.fallback_model,
+            now=self.harness.clock.now(),
         )
 
     async def project(
@@ -274,6 +295,8 @@ class HostDrivers:
         unfinished = tuple(gap for gap in scan.gaps if gap.unfinished_input is not None)
         shown = tuple(gap for gap in scan.gaps if gap.unfinished_input is None)
         projected = await self._commit(agent, replace(scan, gaps=shown), analyses)
+        if session_id is not None:
+            await self._book_recorded_calls(agent, session.harness, (session_id,))
         return session_id, scan, replace(projected, gaps=(*projected.gaps, *unfinished))
 
     def _startup_scan(
@@ -281,35 +304,45 @@ class HostDrivers:
     ) -> RecordScan:
         if is_built_in(self.harness.active_harness(agent)):
             return self.meiva.scan_record(agent, keys, writer_alive=False)
+        source = self._current_source(agent)
+        if source is None:
+            return RecordScan()
+        with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
+            scoped_keys = read_discovery_key_scope(conn, agent)
+        return startup_external_scan(
+            source,
+            keys,
+            self._known_sessions(agent, source),
+            now=self.harness.clock.now(),
+            analyses=analyses,
+            agent=agent,
+            scoped_keys=scoped_keys,
+        )
+
+    def _current_source(self, agent: UUID) -> ExternalRecordSource | None:
         profile = self.harness.settings.get(agent)
         if profile is None:
-            return RecordScan()
-        sources: list[ExternalRecordSource] = []
-        current_home = profile.record_provider_home(profile.harness.value)
-        if current_home is not None:
-            sources.append(
-                ExternalRecordSource(
-                    _external_harness(profile.harness.value), current_home, profile.workspace
-                )
-            )
-        turns: list[TurnObservation] = []
-        gaps: list[ProjectionGap] = []
+            return None
+        home = profile.record_provider_home(profile.harness.value)
+        if home is None:
+            return None
+        return ExternalRecordSource(
+            _external_harness(profile.harness.value), home, profile.workspace
+        )
+
+    def _known_sessions(self, agent: UUID, source: ExternalRecordSource) -> tuple[str, ...]:
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
-            known = {source: read_projected_sessions(conn, source.harness) for source in sources}
-            scoped_keys = read_discovery_key_scope(conn, agent)
-        for source in sources:
-            scan = startup_external_scan(
-                source,
-                keys,
-                (*self.harness.initial.bound_sessions(agent, source), *known[source]),
-                now=self.harness.clock.now(),
-                analyses=analyses,
-                agent=agent,
-                scoped_keys=scoped_keys,
-            )
-            turns.extend(scan.turns)
-            gaps.extend(scan.gaps)
-        return RecordScan(tuple(turns), tuple(gaps))
+            projected = read_projected_sessions(conn, source.harness)
+        return (*self.harness.initial.bound_sessions(agent, source), *projected)
+
+    async def _book_known_sessions(self, agent: UUID) -> None:
+        if is_built_in(self.harness.active_harness(agent)):
+            return
+        source = self._current_source(agent)
+        if source is None:
+            return
+        known = await asyncio.to_thread(self._known_sessions, agent, source)
+        await self._book_recorded_calls(agent, source.harness, dict.fromkeys(known))
 
     async def startup(self, agent: UUID) -> tuple[int, ...]:
         keys = await asyncio.to_thread(startup_keys, self.writes, agent)
@@ -317,7 +350,9 @@ class HostDrivers:
             return ()
         analyses = RecordAnalysisBatch(load_record_analysis)
         scan = await asyncio.to_thread(self._startup_scan, agent, keys, analyses)
-        return await self.recover(agent, scan, analyses)
+        parked = await self.recover(agent, scan, analyses)
+        await self._book_known_sessions(agent)
+        return parked
 
     async def recover(
         self, agent: UUID, scan: RecordScan, analyses: RecordAnalysisBatch | None = None

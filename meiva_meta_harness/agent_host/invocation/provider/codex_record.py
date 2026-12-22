@@ -462,12 +462,6 @@ def _validate_input_items(
         prior = binding.offset
 
 
-def read_codex_turn_call_rows(
-    analysis: CodexRecordAnalysis, provider_turn_id: str
-) -> tuple[RecordRow, ...]:
-    return _codex_completed_turn(analysis, provider_turn_id)[1]
-
-
 def _codex_reply_text(stop: RecordRow, turn_id: str) -> str:
     payload = stopped_payload(stop, turn_id)
     if payload is None:

@@ -266,19 +266,6 @@ def read_claude_turn_reply(context: ClaudeRecordContext, provider_turn_id: str) 
     return _claude_reply_text(context, turn, _claude_turn_view(context, turn))
 
 
-def read_claude_turn_call_rows(
-    context: ClaudeRecordContext, provider_turn_id: str
-) -> tuple[RecordRow, ...]:
-    turn = claude_turn_for_identity(context, provider_turn_id)
-    view = _claude_turn_view(context, turn)
-    return tuple(
-        row
-        for row in view.rows
-        if row.fields.get("sessionId") == context.session_id
-        and row.fields.get("isSidechain") is False
-    )
-
-
 def read_claude_turn_reply_with_work(
     context: ClaudeRecordContext,
     provider_turn_id: str,

@@ -186,7 +186,6 @@ def _profiles(config: HostHarnessConfig) -> Callable[[UUID, str], RecordProfile]
             harness,  # pyright: ignore[reportArgumentType]
             provider_home=config.provider_home,
             workspace=config.workspace,
-            fallback_model="claude-fixture",
         )
 
     return profile_for
@@ -221,7 +220,6 @@ async def _recover(writes: HostLocalWrites, config: HostHarnessConfig) -> None:
         writes,
         system_clock(),
         _profiles(config),
-        None,
         _startup_observations(writes, config),
         AGENT,
     )

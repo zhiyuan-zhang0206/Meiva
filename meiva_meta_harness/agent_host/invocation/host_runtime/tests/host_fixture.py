@@ -37,6 +37,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection imp
     RecordProfile,
     write_projection,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
@@ -44,6 +45,8 @@ from meiva_meta_harness.domain.inbox.host_write import (
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact, read_inbound_fact
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 def fleet_store(writes: HostLocalWrites, *known: tuple[UUID, int]) -> FleetAliasStore:
@@ -233,7 +236,7 @@ def external_driver(
         writes,
         runtime,
         meiva,
-        prices or load_price_book(),
+        RecordedCallBooks(writes, prices or load_price_book(), booked_from=_EPOCH),
         lambda _agent, _harness: RecordProfile(
             profile.harness.value, provider_home=profile.provider_home, workspace=profile.workspace
         ),

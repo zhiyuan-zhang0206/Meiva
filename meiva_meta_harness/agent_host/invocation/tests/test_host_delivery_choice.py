@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sys
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +19,7 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.clock.tests.fakes import system_clock
-from base.host.boundary.untyped import object_of
+from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.pricing.archive import load_price_book
 from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
@@ -472,3 +473,34 @@ async def test_delivered_turn_updates_host_usage_and_activity(tmp_path: Path) ->
                 assert used > 0 and calls > 0
             case _:
                 raise AssertionError("The turn did not write canonical usage")
+
+
+def _booked_calls(writes: HostLocalWrites) -> Sequence[object]:
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        return object_sequence(conn.execute("SELECT call_id FROM host_llm_usage_ledger").fetchall())
+
+
+async def test_a_call_is_booked_while_its_turn_still_runs(tmp_path: Path) -> None:
+    async with _hosted(tmp_path) as host:
+        inbox_id = host.accept("fixture work step")
+        # The CLI holds the turn open after its first call.
+        await _wait_until(lambda: len(_booked_calls(host.writes)) == 1, "the call was not booked")
+        assert host.delivery.running_turn_id(AGENT) is not None
+        host.release("release-work-fixture")
+        _ = await _wait_turn(host.writes, inbox_id)
+
+
+async def test_startup_books_a_call_the_last_host_did_not_see(tmp_path: Path) -> None:
+    machine = _machine(tmp_path)
+    async with _process(machine) as first:
+        _ = await _wait_turn(first.writes, first.accept("First input"))
+    booked = len(_booked_calls(machine.writes))
+    ((_, session),) = _launches(machine.config)
+    (record,) = (machine.config.provider_home / "projects").glob(f"*/{session}.jsonl")
+    (row,) = [line for line in record.read_text().splitlines() if '"assistant"' in line]
+    with record.open("a") as stream:
+        _ = stream.write(re.sub(r'"id": "msg-[^"]*"', '"id": "msg-late"', row) + "\n")
+
+    async with _process(machine) as second:
+        _ = await second.driver.startup(AGENT)
+    assert len(_booked_calls(machine.writes)) == booked + 1

@@ -14,8 +14,6 @@ from base.agents.messages.envelope import sender_class
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.clock import Clock
-from base.host.boundary.untyped import object_of
-from base.lm.pricing import PriceBook
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
     client_owned_home,
@@ -33,7 +31,6 @@ from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
     RecordAnalysisBatch,
     load_record_analysis,
 )
-from meiva_meta_harness.agent_host.invocation.provider.usage_record import HostUsageRow
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
     RecordProfile,
     TurnEvidencePlan,
@@ -68,7 +65,6 @@ type StartupObservations = Callable[
 class ProjectedCommit:
     observation: TurnObservation
     inbox_ids: tuple[int, ...]
-    usage_rows: tuple[HostUsageRow, ...]
     invalid_visibility: bool
 
 
@@ -82,7 +78,6 @@ async def recover_startup(
     writes: HostLocalWrites,
     clock: Clock,
     profile_for: ProfileFor,
-    prices: PriceBook | None,
     startup_observations: StartupObservations,
     agent: UUID,
 ) -> ObservationCommit:
@@ -93,7 +88,7 @@ async def recover_startup(
     analyses = RecordAnalysisBatch(load_record_analysis)
     scan = await asyncio.to_thread(startup_observations, agent, keys, analyses)
     committed = await record_observations(
-        writes, clock, profile_for, prices, agent, scan.turns, scan.gaps, analyses=analyses
+        writes, clock, profile_for, agent, scan.turns, scan.gaps, analyses=analyses
     )
     writes.waker.wake(agent)
     return committed
@@ -106,28 +101,15 @@ def startup_keys(writes: HostLocalWrites, agent: UUID) -> tuple[str, ...] | None
         return record_input_keys(conn)
 
 
-def _prior_usage_inbox(conn: Connection) -> int:
-    match object_of(
-        conn.execute("SELECT COALESCE(MAX(inbox_id), 0) FROM host_projected_turn_inputs").fetchone
-    ):
-        case (int() as inbox_id,):
-            return inbox_id
-        case _:
-            raise ValueError("Malformed projected usage attribution")
-
-
 def _evidence_plan(
     profile: RecordProfile,
     observation: TurnObservation,
     inbox_ids: tuple[int, ...],
-    primary: int,
-    now: datetime,
-    prices: PriceBook | None,
     analyses: RecordAnalysisBatch,
     input_keys: Callable[[], tuple[str, ...]],
 ) -> TurnEvidencePlan:
     if observation.status is not ProjectedTurnStatus.COMPLETED:
-        return TurnEvidencePlan(work_steps=(), has_reply=False, reply_mode="prefix", usage_rows=())
+        return TurnEvidencePlan(work_steps=(), has_reply=False, reply_mode="prefix")
     if profile.harness == "meiva":
         return _meiva_evidence_plan(observation, inbox_ids)
     return plan_turn_evidence(
@@ -135,9 +117,6 @@ def _evidence_plan(
         observation,
         analyses=analyses,
         input_keys=input_keys,
-        primary_inbox_id=primary,
-        now=now,
-        prices=prices,
     )
 
 
@@ -152,7 +131,7 @@ def _meiva_evidence_plan(
     ):
         raise ValueError("Meiva Harness committed inbox differs from the host delivery")
     work = tuple(item for item in committed.items if item.kind != "user_message")
-    return TurnEvidencePlan(work, committed.reply is not None, "naive", (), committed.reply)
+    return TurnEvidencePlan(work, committed.reply is not None, "naive", committed.reply)
 
 
 def _observation_gap(observation: TurnObservation, detail: str, now: datetime) -> ProjectionGap:
@@ -217,21 +196,16 @@ def _commit_projection(
     observation: TurnObservation,
     profile: RecordProfile,
     now: datetime,
-    prices: PriceBook | None,
     analyses: RecordAnalysisBatch,
 ) -> ProjectedCommit | None:
     with writes.local_turn_transaction(agent, write=False) as (conn, authority):
         members = resolve_members(conn, observation)
         if not authority.writable or _already_projected(conn, observation, members):
             return None
-        primary = members[0] if members else _prior_usage_inbox(conn)
     plan = _evidence_plan(
         profile,
         observation,
         members,
-        primary,
-        now,
-        prices,
         analyses,
         partial(_input_keys, writes, agent),
     )
@@ -250,11 +224,10 @@ def _commit_projection(
             has_reply=plan.has_reply,
             reply_mode=plan.reply_mode,
             reply_text=plan.reply_text,
-            usage_rows=plan.usage_rows,
         )
         if plan.invalid_visibility and members:
             _stage_reply_correction(conn, writes, agent, members[-1])
-    return ProjectedCommit(observation, members, plan.usage_rows, plan.invalid_visibility)
+    return ProjectedCommit(observation, members, plan.invalid_visibility)
 
 
 def _input_keys(writes: HostLocalWrites, agent: UUID) -> tuple[str, ...]:
@@ -266,7 +239,6 @@ def _record_chunk(
     writes: HostLocalWrites,
     now: datetime,
     profile_for: ProfileFor,
-    prices: PriceBook | None,
     agent: UUID,
     observations: Sequence[TurnObservation],
     analyses: RecordAnalysisBatch,
@@ -278,7 +250,7 @@ def _record_chunk(
         if profile is None:
             raise ValueError(f"No delivery record profile for harness {observed.result.harness!r}")
         try:
-            projected = _commit_projection(writes, agent, observed, profile, now, prices, analyses)
+            projected = _commit_projection(writes, agent, observed, profile, now, analyses)
         except (OSError, RuntimeError, ValueError) as error:
             all_gaps.append(_observation_gap(observed, str(error), now))
         else:
@@ -299,7 +271,6 @@ async def record_observations(
     writes: HostLocalWrites,
     clock: Clock,
     profile_for: ProfileFor,
-    prices: PriceBook | None,
     agent: UUID,
     observations: Sequence[TurnObservation],
     gaps: Sequence[ProjectionGap],
@@ -317,7 +288,6 @@ async def record_observations(
             writes,
             now,
             profile_for,
-            prices,
             agent,
             observations[start : start + _REPLAY_CHUNK_SIZE],
             cache,

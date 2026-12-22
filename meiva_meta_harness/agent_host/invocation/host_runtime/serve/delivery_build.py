@@ -38,6 +38,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat 
 )
 from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import RecordProfile
+from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 
 from ...settlement.projection_store import latest_projected_turn
 from ..birth import fresh_agent
@@ -148,7 +149,7 @@ def host_delivery(
         writes,
         harness,
         driver,
-        usage.usage_ledger.prices,
+        RecordedCallBooks(writes, usage.usage_ledger.prices),
         partial(_profile, meiva_config, harness),
     )
     service = DeliveryService(

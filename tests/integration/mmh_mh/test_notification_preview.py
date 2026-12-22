@@ -466,7 +466,6 @@ async def test_preview_resolves_autonomous_and_replacing_inline_replies(tmp_path
             writes,
             clock,
             lambda _agent, _: profile,
-            None,
             _AGENT,
             scan.turns,
             scan.gaps,

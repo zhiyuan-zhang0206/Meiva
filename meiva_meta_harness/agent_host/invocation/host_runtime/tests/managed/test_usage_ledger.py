@@ -65,11 +65,13 @@ from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
     RecordAnalysisKey,
     load_record_analysis,
 )
+from meiva_meta_harness.agent_host.invocation.provider.recorded_calls import RecordHome
 from meiva_meta_harness.agent_host.invocation.provider.usage_record import (
     HostUsageRow,
     price_usage_row,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import RecordProfile
+from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn,
 )
@@ -130,12 +132,19 @@ async def _project(
         writes,
         clock_at(_NOW),
         lambda _agent, _: profile,
-        None,
         _AGENT,
         scanned.turns,
         scanned.gaps,
     )
     assert not committed.gaps
+    books = RecordedCallBooks(writes, load_price_book(), booked_from=_NOW - timedelta(days=1))
+    await books.book(
+        _AGENT,
+        RecordHome(source.harness, source.provider_home),
+        (_SESSION,),
+        fallback_model=model,
+        now=_NOW,
+    )
     return committed.turns
 
 
@@ -724,14 +733,12 @@ async def test_large_antigravity_replay_uses_one_analysis(
             ticks.append(loop.time())
             await asyncio.sleep(0.01)
 
-    prices = load_price_book()
     worker = asyncio.create_task(heartbeat())
     try:
         committed = await record_observations(
             writes,
             clock_at(_NOW),
             lambda _agent, _: profile,
-            prices,
             _AGENT,
             scan.turns,
             (),
@@ -752,7 +759,6 @@ async def test_large_antigravity_replay_uses_one_analysis(
         writes,
         clock_at(_NOW),
         lambda _agent, _: profile,
-        prices,
         _AGENT,
         scan.turns,
         (),
@@ -803,7 +809,6 @@ async def test_external_turns_share_batch_analysis(
         writes,
         clock_at(_NOW),
         lambda _agent, _: profile,
-        None,
         _AGENT,
         scan.turns,
         (),
@@ -839,7 +844,6 @@ async def test_a_record_that_grows_during_projection_is_no_fault(
             writes,
             clock_at(_NOW),
             lambda _agent, _: RecordProfile("antigravity", provider_home),
-            None,
             _AGENT,
             scan.turns,
             scan.gaps,
@@ -882,7 +886,6 @@ async def test_unreadable_turn_evidence_records_a_gap_and_a_later_read_commits(
             writes,
             clock_at(_NOW),
             lambda _agent, _: profile,
-            None,
             _AGENT,
             scan.turns,
             (),
