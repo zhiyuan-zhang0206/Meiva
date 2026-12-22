@@ -161,7 +161,13 @@ async def test_live_roster_isolates_an_unavailable_host(
     local = dict.fromkeys(fleet.mini, Harness.MEIVA)
     healthy = list(fleet.laptop)
     activity = UserActivity(
-        writes, local, None, lambda _agent: (), {}, {}, running_turn_id=lambda _agent: None
+        writes,
+        local,
+        lambda _agent: None,
+        lambda _agent: (),
+        {},
+        {},
+        running_turn_id=lambda _agent: None,
     )
     blocked = asyncio.Event()
     cancelled = 0
@@ -241,7 +247,7 @@ async def test_route_and_roster_read_committed_snapshots_while_writers_hold_lock
     activity = UserActivity(
         writes,
         {agent: Harness.MEIVA},
-        None,
+        lambda _agent: None,
         lambda _agent: (),
         {},
         {},
@@ -282,7 +288,7 @@ async def test_user_activity_caches_unchanged_worker_snapshots(tmp_path: Path) -
     activity = UserActivity(
         writes,
         {parent: Harness.MEIVA, child: Harness.MEIVA},
-        None,
+        lambda _agent: None,
         lambda _agent: (),
         {},
         {child: WorkerIdentity(parent, 9001, "cached-worker", False, "gemini-4-neon")},

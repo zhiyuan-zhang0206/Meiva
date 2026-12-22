@@ -42,6 +42,7 @@ from ..host_db import (
     summarize_host_attention,
     upsert_subscription_balance,
 )
+from ..user_views.agent_label import agent_alias
 from .activity_contracts import (
     ActivityRequest,
     ActivitySnapshot,
@@ -391,15 +392,10 @@ def build_usage_ledger(
     births: Mapping[UUID, ManagedBirthFacts],
     now: Callable[[], datetime],
 ) -> HostUsageLedgerService:
-    def lookup_usage_alias(agent: UUID) -> int | None:
-        if (birth := births.get(agent)) is not None:
-            return birth.alias
-        return None if aliases is None else aliases.by_agent.get(agent)
-
     return HostUsageLedgerService(
         writes=writes,
         now=now,
-        lookup_alias=lookup_usage_alias,
+        lookup_alias=partial(agent_alias, aliases=aliases, managed_births=births),
     )
 
 
@@ -418,13 +414,11 @@ class HostUsageServices:
     births: dict[UUID, ManagedBirthFacts]
     aliases: LegacyAgentAliases | None = None
 
+    def agent_number(self, agent: UUID) -> int | None:
+        return agent_alias(agent, self.aliases, self.births)
+
     def observe_user_send(self, agent: UUID) -> None:
-        alias: int | None = None
-        if (birth := self.births.get(agent)) is not None:
-            alias = birth.alias
-        elif self.aliases is not None:
-            alias = self.aliases.by_agent.get(agent)
-        if alias is not None:
+        if (alias := self.agent_number(agent)) is not None:
             self.activity.attention.record_user_send(alias)
 
     def query_activity(

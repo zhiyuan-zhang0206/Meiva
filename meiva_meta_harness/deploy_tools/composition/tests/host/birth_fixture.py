@@ -390,12 +390,12 @@ async def _start_peer_node(
     aliases = (
         LegacyAgentAliases({CROSS_PARENT_ALIAS: AGENT}, {AGENT: CROSS_PARENT_ALIAS})
         if include_parent
-        else None
+        else LegacyAgentAliases({}, {})
     )
     activity = UserActivity(
         writes,
         roster,
-        aliases,
+        aliases.by_agent.get,
         lambda _agent: (),
         {},
         identities,

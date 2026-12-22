@@ -136,7 +136,7 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
     activity = UserActivity(
         writes,
         roster,
-        aliases,
+        aliases.by_agent.get,
         lambda agent: work.get(agent, ()),
         {},
         identities,
@@ -268,7 +268,7 @@ async def test_user_live_agents_reports_running_and_idling_status(tmp_path: Path
     activity = UserActivity(
         writes,
         roster,
-        aliases,
+        aliases.by_agent.get,
         lambda _agent: (),
         {},
         {},
@@ -304,7 +304,7 @@ async def test_live_rows_carry_the_user_label_over_the_birth_label(tmp_path: Pat
     activity = UserActivity(
         writes,
         {parent.agent: parent.harness},
-        None,
+        lambda _agent: None,
         lambda _a: (),
         {},
         {},
@@ -342,7 +342,7 @@ async def test_a_live_row_starts_hidden_when_its_agent_was_born_hidden(
     activity = UserActivity(
         writes,
         {parent.agent: parent.harness},
-        None,
+        lambda _agent: None,
         lambda _a: (),
         {},
         {},
@@ -814,7 +814,7 @@ async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
     activity = UserActivity(
         writes,
         roster,
-        aliases,
+        aliases.by_agent.get,
         lambda agent: work.get(agent, ()),
         {},
         identities,
@@ -916,7 +916,7 @@ async def test_bridge_background_store_feeds_user_activity_and_roster(tmp_path: 
     activity = UserActivity(
         writes,
         {parent.agent: Harness.ANTIGRAVITY},
-        aliases,
+        aliases.by_agent.get,
         lambda agent: store.pending_for(agent, now=now.timestamp()),
         {},
         {},

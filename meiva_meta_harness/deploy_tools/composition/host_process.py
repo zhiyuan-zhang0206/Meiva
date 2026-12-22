@@ -127,7 +127,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.standing_contex
     standing_context,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
-    agent_alias,
     birth_displays,
     birth_labels,
     timeline_sender_lookup,
@@ -513,7 +512,7 @@ async def _run_live_services(
         user_activity = UserActivity(
             writes,
             provider_roster,
-            provisioned.aliases,
+            usage.agent_number,
             schedule_work,
             harness.models,
             worker_identities,
@@ -640,7 +639,7 @@ async def _run_live_services(
             provider_roster,
             displays,
             mcp_bridge.labels.birth,
-            lambda agent: agent_alias(agent, provisioned.aliases, usage.births),
+            usage.agent_number,
             harness.projection,
             process.clock.monotonic,
         )
@@ -681,6 +680,7 @@ async def _run_live_services(
             lambda: tuple(active),
             local_routes.apply_user,
             user_activity,
+            aliases=provisioned.aliases,
             agent_rows=local_routes.read_agent_rows,
             local_notifications=notifications.local_snapshot,
         )

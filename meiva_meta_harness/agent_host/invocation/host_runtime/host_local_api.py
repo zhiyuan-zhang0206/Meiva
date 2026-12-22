@@ -50,6 +50,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roste
 from meiva_meta_harness.browser_http.contracts.user_capability import UserAction
 from meiva_meta_harness.browser_http.notification_wire import NotificationSnapshot
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.peer_contract.trust import (
     canonical_json,
 )
@@ -284,6 +285,7 @@ async def build_local_api(
     apply: ApplyUser,
     activity: UserActivity,
     *,
+    aliases: LegacyAgentAliases | None,
     agent_rows: ReadAgentRows,
     local_notifications: LocalNotificationSnapshot,
 ) -> HostLocalAPI:
@@ -298,6 +300,6 @@ async def build_local_api(
         activity.children,
         workers=activity.workers,
         agent_rows=agent_rows,
-        registry_parents=archived | registry_parent_links(config.agents, activity.aliases),
+        registry_parents=archived | registry_parent_links(config.agents, aliases),
         local_notifications=local_notifications,
     )

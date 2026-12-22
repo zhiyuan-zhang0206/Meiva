@@ -215,7 +215,7 @@ def _build_remote_host_relay(
     activity_b = UserActivity(
         writes_b,
         {_RELAY_AGENT: harness},
-        None,
+        lambda _agent: None,
         _no_schedules,
         {},
         {},
@@ -317,7 +317,7 @@ async def _relay_http(
         activity_a = UserActivity(
             writes_a,
             {},
-            None,
+            lambda _agent: None,
             _no_schedules,
             {},
             {},
@@ -625,7 +625,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
     activity_b = UserActivity(
         writes_b,
         {_RELAY_AGENT: Harness.CODEX},
-        None,
+        lambda _agent: None,
         _no_schedules,
         {},
         {},
@@ -673,7 +673,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
         activity_a = UserActivity(
             writes_a,
             {},
-            None,
+            lambda _agent: None,
             _no_schedules,
             {},
             {},

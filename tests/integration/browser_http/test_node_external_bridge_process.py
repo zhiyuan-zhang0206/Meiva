@@ -16,6 +16,7 @@ import httpx
 from pydantic import TypeAdapter
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.live_chat import AgentRoster
 from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
 from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.transcript import app_record_root, record_paths
@@ -222,6 +223,13 @@ def _shows_exchange(response: httpx.Response, message: str, replies: int) -> boo
     )
 
 
+async def _listed_number(client: httpx.AsyncClient, agent: UUID) -> str | None:
+    response = await client.get("/api/chat/live/agents")
+    _ = response.raise_for_status()
+    roster = AgentRoster.model_validate_json(response.content)
+    return next(row.alias for row in roster.agents if row.agent == agent)
+
+
 def _admissions(home: Path, claimed: BridgeClaimResult) -> list[str]:
     database = home / "state" / "agents" / str(claimed.agent_uuid) / "agent.db"
     with AGENT_DB.write(database, darwin=False, timeout_s=2) as conn:
@@ -271,6 +279,7 @@ async def test_a_session_joins_and_is_served_by_the_machine_bridge(tmp_path: Pat
             assert claimed.workspace == str(
                 (tmp_path / "workspaces" / str(claimed.agent_uuid)).resolve()
             )
+            assert await _listed_number(host, claimed.agent_uuid) == str(claimed.agent_alias)
             timeline = f"/api/agents/{claimed.agent_uuid}/timeline?order=desc"
             await _send(host, claimed.agent_uuid, "First message")
             _ = await get_when(host, timeline, lambda page: _shows_exchange(page, "First", 1))

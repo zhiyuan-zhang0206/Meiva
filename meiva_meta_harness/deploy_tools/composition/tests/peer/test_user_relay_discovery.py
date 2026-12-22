@@ -103,7 +103,7 @@ def _relay(
     activity = UserActivity(
         writes,
         harnesses,
-        None,
+        lambda _agent: None,
         _no_schedules,
         {},
         {},

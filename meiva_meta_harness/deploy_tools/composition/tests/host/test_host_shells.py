@@ -264,7 +264,7 @@ async def test_codeact_shells_lifecycle_and_active_counts(short_tmp: Path) -> No
     activity = UserActivity(
         writes,
         {AGENT: Harness.MEIVA},
-        None,
+        lambda _agent: None,
         lambda _agent: (),
         {},
         {

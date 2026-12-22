@@ -148,7 +148,7 @@ def registry_parent_links(
 class UserActivity:
     writes: HostLocalWrites
     agents: Mapping[UUID, Harness]
-    aliases: LegacyAgentAliases | None
+    alias_for: Callable[[UUID], int | None]
     schedule_work: LiveScheduleWork
     models: Mapping[UUID, LiveHostModel]
     workers: Mapping[UUID, WorkerIdentity]
@@ -224,7 +224,6 @@ class UserActivity:
             update={
                 "worker_observations": _observations(workers, identities) or None,
                 "worker": own_worker,
-                "alias": row.alias if own_worker is None else own_worker.alias,
                 "working": derived.working,
                 "active": derived.active,
                 "liveness": derived.state,
@@ -518,7 +517,7 @@ class UserActivity:
         identity = self.workers.get(agent)
         if identity is None:
             return None
-        alias = None if self.aliases is None else self.aliases.by_agent.get(identity.parent)
+        alias = self.alias_for(identity.parent)
         return LiveAgentParent(agent=identity.parent, alias=None if alias is None else str(alias))
 
     def _chat_view_for(
@@ -539,7 +538,7 @@ class UserActivity:
         include_schedules: bool,
         include_shells: bool = False,
     ) -> LiveUserAgent:
-        alias = None if self.aliases is None else self.aliases.by_agent.get(agent)
+        alias = self.alias_for(agent)
         node = self.writes.node.local_node
         capabilities = self._effective_capabilities(agent, conn, capabilities)
         attached = (

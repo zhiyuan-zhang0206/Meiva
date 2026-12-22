@@ -134,7 +134,7 @@ async def test_depth4_transitive_bubbling_across_visible_child(tmp_path: Path) -
     activity = UserActivity(
         writes,
         roster,
-        aliases,
+        aliases.by_agent.get,
         lambda agent: harness_work.get(agent, ()),
         {},
         identities,
@@ -249,7 +249,7 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
     activity = UserActivity(
         writes,
         {_ROOT_228: Harness.ANTIGRAVITY},
-        LegacyAgentAliases({228: _ROOT_228}, {_ROOT_228: 228}),
+        LegacyAgentAliases({228: _ROOT_228}, {_ROOT_228: 228}).by_agent.get,
         schedule_work,
         {},
         {},
@@ -390,7 +390,7 @@ async def test_harness_schedule_preserves_description_until_scheduled_at_and_fal
     activity = UserActivity(
         writes,
         {_ROOT_228: Harness.ANTIGRAVITY},
-        None,
+        lambda _agent: None,
         lambda _agent: items,
         {},
         {},
