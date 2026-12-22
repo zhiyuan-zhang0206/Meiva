@@ -1,6 +1,7 @@
 """Meiva Harness implementations of SDK model requests."""
 
 import random
+from collections.abc import Mapping
 
 from base.api_contracts.harness.arp.jsonl import (
     ModelCatalogView,
@@ -12,6 +13,9 @@ from base.api_contracts.harness.arp.jsonl import (
 from base.clock import Clock
 from base.lm.provider_keys import ProviderKeys
 from meiva_harness.lm.providers.registry import build_model_catalog
+
+# The most of a refusal's own words the result repeats.
+_REASON_CHARS = 1_000
 
 
 def describe_models(request: ModelsRequest) -> ModelCatalogView:
@@ -67,6 +71,21 @@ def run_model(request: SDKModelRequest, clock: Clock, rng: random.Random) -> SDK
                 ),
                 timers=clock,
             )
-    except (UnderstandError, FetchError) as error:
-        return SDKModelResult(version=2, type="sdk_model_result", answers=(), error=str(error))
+    except (UnderstandError, FetchError, OSError) as error:
+        return SDKModelResult(
+            version=2,
+            type="sdk_model_result",
+            answers=(),
+            error=_outgoing_reason(str(error), request.credentials),
+        )
     return SDKModelResult(version=2, type="sdk_model_result", answers=tuple(answers), error=None)
+
+
+# meiva:note
+# A provider may quote the key it refused. The reason leaves this process, so every key the request
+# carried is taken out of it, before the cut that could otherwise leave half a key.
+def _outgoing_reason(reason: str, credentials: Mapping[str, str]) -> str:
+    for key in credentials.values():
+        if key:
+            reason = reason.replace(key, "[redacted]")
+    return reason if len(reason) <= _REASON_CHARS else f"{reason[:_REASON_CHARS]}…"

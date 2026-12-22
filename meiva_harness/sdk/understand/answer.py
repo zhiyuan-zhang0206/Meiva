@@ -29,6 +29,7 @@ from meiva.understand.plans import Plan, TargetSpec
 from meiva_harness.lm import factory
 from meiva_harness.lm.call import invoke_text
 from meiva_harness.lm.catalog import ModelCatalog
+from meiva_harness.lm.errors import build_refusal_reason
 from meiva_harness.lm.usage.metering import unmeter
 from meiva_harness.sdk.understand import calls, routing
 from meiva_harness.sdk.understand.calls import MediaSettings, ModelCall
@@ -233,7 +234,7 @@ def _call_paths(
 
 # meiva:note
 # Build the planned model through the real provider factory and invoke it once on `content`. A
-# build failure (missing API key etc.) surfaces as `UnderstandError`.
+# build failure (missing API key, an effort the model does not have) surfaces as `UnderstandError`.
 def _invoke(deps: UnderstandDeps, call: ModelCall, content: list[dict[str, object]]) -> str:
     options = call.build
     try:
@@ -249,8 +250,8 @@ def _invoke(deps: UnderstandDeps, call: ModelCall, content: list[dict[str, objec
             media_thinking_level=options.media_thinking_level,
             base_url=options.base_url,
         )
-    except RuntimeError as e:
-        raise UnderstandError(str(e)) from e
+    except (RuntimeError, ValueError) as e:
+        raise UnderstandError(build_refusal_reason(e)) from e
     return invoke_text(
         unmeter(llm),
         content,

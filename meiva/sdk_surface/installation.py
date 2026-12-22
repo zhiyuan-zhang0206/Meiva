@@ -201,5 +201,8 @@ def model_catalog() -> ModelFacts:
 def require_model_endpoint() -> ModelEndpoint:
     installation = installed()
     if installation is None or installation.model_endpoint is None:
-        raise RuntimeError("the SDK installation carries no model configuration (ModelCatalog)")
+        raise RuntimeError(
+            "this process has no model access: meiva.understand and meiva.web.fetch work in code "
+            "a Meiva Harness Agent or a schedule runs, not in an external harness's shell"
+        )
     return installation.model_endpoint

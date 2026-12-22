@@ -17,6 +17,7 @@ import httpx2
 import openai
 import pytest
 from langchain_core.messages import AIMessage
+from pydantic import BaseModel, ValidationError
 
 from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort
 from base.host.env.agent_slices import ModelOverrides
@@ -25,6 +26,7 @@ from base.lm.provider_keys import ProviderKeys
 from base.log.tests.log_records import LogRecords
 from meiva_harness.lm.call import answer_text, extract_text, invoke_text
 from meiva_harness.lm.catalog import ModelCatalog
+from meiva_harness.lm.errors import build_refusal_reason
 from meiva_harness.lm.tests.packages.model_catalog import inert_keys
 
 
@@ -222,6 +224,56 @@ def test_invoke_text_upstream_error_wrapped_in_error_type(
     assert events[-1]["extra"]["vendor"] == "deepseek"
 
 
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        (
+            {"message": "this model does not support images", "input": "SECRET MATERIAL"},
+            "HTTP 400: this model does not support images",
+        ),
+        (
+            {"detail": [{"msg": "bad", "input": "SECRET MATERIAL"}]},
+            "HTTP 400: the provider gave no message",
+        ),
+    ],
+)
+def test_a_refusal_gives_the_providers_message_without_its_body(
+    body: dict[str, Any], reason: str, *, model_catalog: ModelCatalog
+) -> None:
+    class _Refusing:
+        def invoke(self, messages: list[Any]) -> Any:
+            response = httpx2.Response(400, request=httpx2.Request("POST", "https://audit.invalid"))
+            raise openai.BadRequestError(f"Error code: 400 - {body}", response=response, body=body)
+
+    with pytest.raises(KeyError) as raised:
+        invoke_text(
+            _Refusing(),
+            [{"type": "text", "text": "SECRET MATERIAL"}],
+            desc="d",
+            error_type=KeyError,
+            catalog=model_catalog,
+            now=_now,
+            rng=_seeded_rng(),
+        )
+
+    assert reason in str(raised.value)
+    assert "SECRET MATERIAL" not in str(raised.value)
+
+
+class _Options(BaseModel):
+    api_key: int
+
+
+def test_a_refused_build_option_is_named_without_its_value() -> None:
+    with pytest.raises(ValidationError) as refused:
+        _Options.model_validate({"api_key": "sk-secret"})
+
+    reason = build_refusal_reason(refused.value)
+
+    assert reason.startswith("api_key: ")
+    assert "sk-secret" not in reason
+
+
 # ─── answer_text ──────────────────────────────────────────────────────────
 
 
@@ -319,9 +371,9 @@ def test_answer_text_build_failure_uses_build_error_when_given(
     ) -> Any:
         raise RuntimeError("DEEPSEEK_API_KEY not set")
 
-    def _wrap(model: str, e: Exception) -> Exception:
+    def _wrap(model: str, reason: str) -> Exception:
         seen["model"] = model
-        return KeyError(f"Building model {model!r} for <url> failed: {e}")
+        return KeyError(f"Building model {model!r} for <url> failed: {reason}")
 
     with pytest.raises(KeyError, match=r"Building model 'm1' for <url> failed"):
         answer_text(

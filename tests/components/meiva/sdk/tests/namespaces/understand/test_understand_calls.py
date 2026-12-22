@@ -102,7 +102,7 @@ def test_gemini_media_effort_preserves_the_supported_levels(
 def test_gemini_media_effort_rejects_an_unsupported_grade(
     model_catalog: ModelCatalog, media_model: str
 ) -> None:
-    with pytest.raises(ValueError, match="unsupported reasoning effort"):
+    with pytest.raises(UnderstandError, match="unsupported reasoning effort"):
         _call(model_catalog, media_model, effort="xhigh")
 
 

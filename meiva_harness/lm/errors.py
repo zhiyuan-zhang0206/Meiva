@@ -21,6 +21,7 @@ from langchain_core.exceptions import (
     ModelPermissionDeniedError,
     ModelTimeoutError,
 )
+from pydantic import ValidationError
 
 from base.host.boundary.json_values import is_object_dict
 from base.log import logger
@@ -363,6 +364,31 @@ def classify_error(exc: BaseException) -> ErrorClassification:
         _error_field(body, "message"),
         model_context_overflow=isinstance(exc, ContextOverflowError),
     )
+
+
+# meiva:note
+# Why the provider refused, for the text of the error a caller reads: the exception type, the HTTP
+# status and the provider's own `message`. A response body can quote the request back (validation
+# errors do), so a body without a `message` is reported as such and never copied.
+def provider_reason(exc: Exception) -> str:
+    """Name a typed provider failure without its response body."""
+    status, body = _sdk_fields(exc)
+    if status is None or body is None:
+        detail = str(exc)
+    else:
+        message = _error_field(body, "message") or "the provider gave no message"
+        detail = f"HTTP {status}: {message}"
+    return f"{type(exc).__name__}: {detail}"
+
+
+# meiva:note
+# Why a model could not be built. A pydantic error prints the values it refused, which are the
+# build options with the key among them, so only its fields and rules are named.
+def build_refusal_reason(exc: Exception) -> str:
+    if isinstance(exc, ValidationError):
+        problems = exc.errors(include_input=False, include_url=False, include_context=False)
+        return "; ".join(f"{'.'.join(map(str, item['loc']))}: {item['msg']}" for item in problems)
+    return str(exc)
 
 
 def is_retryable_provider_error(exc: BaseException) -> bool:

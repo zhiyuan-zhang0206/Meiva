@@ -104,8 +104,7 @@ def plan_text_call(text_model: str, timeout: float, effort: str | ReasoningEffor
 #
 # Raises:
 #     UnderstandError: a Gemini media call's configured resolution is not one of low/medium/high,
-#         or the model declares no effort vocabulary.
-#     ValueError: `effort` is not one of the Gemini model's levels.
+#         the model declares no effort vocabulary, or `effort` is not one of its levels.
 def plan_call(
     catalog: ModelCatalog,
     model: str,
@@ -160,11 +159,14 @@ def _gemini_media_build(
         levels = catalog.models[model].effort_levels
         if not levels:
             raise UnderstandError(f"model {model!r} does not declare a reasoning-effort vocabulary")
-        thinking_level = (
-            levels[0]
-            if effort == ReasoningEffort.NONE
-            else validate_effort(effort, levels, target=model)
-        )
+        try:
+            thinking_level = (
+                levels[0]
+                if effort == ReasoningEffort.NONE
+                else validate_effort(effort, levels, target=model)
+            )
+        except ValueError as error:
+            raise UnderstandError(str(error)) from error
     return BuildOptions(
         reasoning_effort=effort,
         timeout=timeout,

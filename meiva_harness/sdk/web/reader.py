@@ -67,7 +67,9 @@ def _answer(
         effort=request.effort,
         error_type=FetchError,
         desc=request.desc,
-        build_error=lambda m, e: FetchError(f"Building model {m!r} for {request.url} failed: {e}"),
+        build_error=lambda m, reason: FetchError(
+            f"Building model {m!r} for {request.url} failed: {reason}"
+        ),
         retry_attempts=fm.retry_attempts,
         retry_delay_seconds=fm.retry_delay_seconds,
         retry_max_delay_seconds=fm.retry_max_delay_seconds,

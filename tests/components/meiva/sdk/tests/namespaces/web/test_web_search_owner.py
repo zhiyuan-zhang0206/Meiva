@@ -38,12 +38,11 @@ def non_model_installation() -> Iterator[None]:
 
 
 @pytest.mark.usefixtures("non_model_installation")
-def test_fetch_reports_a_missing_model_configuration() -> None:
+def test_fetch_says_a_process_without_model_access_cannot_use_it() -> None:
     with pytest.raises(meiva.web.FetchError) as caught:
         meiva.web.fetch([("https://example.com/article", "summarize")])
 
-    assert "model configuration" in str(caught.value)
-    assert "ModelCatalog" in str(caught.value)
+    assert "no model access" in str(caught.value)
 
 
 # meiva:note

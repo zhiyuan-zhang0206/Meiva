@@ -155,6 +155,7 @@ def invoke_response(
         emit_provider_error,
         is_retryable_provider_error,
         normalize_provider_transport_error,
+        provider_reason,
     )
 
     retry_attempts = max(0, retry_attempts)  # a negative budget must not empty the loop
@@ -188,7 +189,7 @@ def invoke_response(
                 sleep(jittered(delay, mode=retry_jitter, rng=rng))
                 continue
             raise error_type(
-                f"Model call ({desc}) failed after {attempt + 1} attempt(s): {type(e).__name__}: {e}"
+                f"Model call ({desc}) failed after {attempt + 1} attempt(s): {provider_reason(e)}"
             ) from e
 
     # Unreachable through the loop: every failed attempt raises inside it. The
@@ -276,7 +277,7 @@ def answer_text(
     effort: str | ReasoningEffort,
     error_type: type[Exception],
     desc: str,
-    build_error: Callable[[str, Exception], Exception] | None = None,
+    build_error: Callable[[str, str], Exception] | None = None,
     retry_attempts: int = 0,
     retry_delay_seconds: float = 2.0,
     retry_max_delay_seconds: float = 30.0,
@@ -295,9 +296,9 @@ def answer_text(
 
     The shared tail of `meiva.web.fetch`'s answer step and `meiva.understand`'s
     text path: `build_chat_model(model, reasoning_effort=effort)` then
-    `invoke_text`. A build failure (missing API key etc.) raises `error_type` —
-    `build_error(model, e)` when given (caller-specific message), else
-    `error_type(str(e))`. `retry_attempts` / `retry_delay_seconds` /
+    `invoke_text`. A build failure (missing API key, an effort the model does not have)
+    raises `error_type` — `build_error(model, reason)` when given (caller-specific
+    message), else `error_type(reason)`. `retry_attempts` / `retry_delay_seconds` /
     `retry_max_delay_seconds` pass through to `invoke_text`'s
     transient-failure retry; `timeout` is the provider-client request timeout
     (None = provider SDK default). `usage_source` forwards to `invoke_text`.
@@ -312,10 +313,13 @@ def answer_text(
             llm_override=llm_override,
             overrides=overrides,
         )
-    except RuntimeError as e:
+    except (RuntimeError, ValueError) as e:
+        from meiva_harness.lm.errors import build_refusal_reason
+
+        reason = build_refusal_reason(e)
         if build_error is not None:
-            raise build_error(model, e) from e
-        raise error_type(str(e)) from e
+            raise build_error(model, reason) from e
+        raise error_type(reason) from e
     from meiva_harness.lm.usage.metering import unmeter
 
     return invoke_text(

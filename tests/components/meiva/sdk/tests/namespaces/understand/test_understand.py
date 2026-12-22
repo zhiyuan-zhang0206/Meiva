@@ -62,7 +62,7 @@ def test_effort_invalid_value_raises(understand_harness: UnderstandHarness) -> N
 def test_gemini_media_effort_rejects_an_unsupported_grade_before_asking_the_model(
     understand_harness: UnderstandHarness, fake_pdf: Path
 ) -> None:
-    with pytest.raises(ValueError, match="unsupported reasoning effort"):
+    with pytest.raises(UnderstandError, match="unsupported reasoning effort"):
         understand_harness.understand([{"prompt": "x", "paths": [str(fake_pdf)]}], effort="xhigh")
 
     assert understand_harness.pdf.requests == []
