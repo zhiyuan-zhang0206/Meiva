@@ -178,7 +178,7 @@ def test_environment_creation_names_the_checkout_python_pin(
     ) -> int:
         calls.append(argv)
         if "--output-file" in argv:
-            Path(argv[argv.index("--output-file") + 1]).write_text("", encoding="utf-8")
+            Path(argv[argv.index("--output-file") + 1]).write_text("-e .\n", encoding="utf-8")
         return 0
 
     assert (
@@ -600,9 +600,106 @@ def test_a_git_pin_is_installed_apart_from_the_hashed_requirements() -> None:
     )
     hashed, direct = python_install.split_direct_references(exported)
     assert direct == [
-        "meizel @ git+https://example.invalid/meizel@0123456789abcdef0123456789abcdef01234567"
+        ["meizel @ git+https://example.invalid/meizel@0123456789abcdef0123456789abcdef01234567"]
     ]
     assert hashed == (
         "anyio==4.9.0 \\\n    --hash=sha256:aaaa\n    # via httpx\n"
         "zipp==3.23.0 \\\n    --hash=sha256:bbbb\n"
     )
+
+
+@pytest.mark.parametrize(
+    ("line", "arguments"),
+    [
+        ("-e .", ["--editable", "."]),
+        ("-e ./packaging/mh", ["--editable", "./packaging/mh"]),
+        (
+            "-e ./packaging/mh ; sys_platform == 'win32'",
+            ["--editable", "./packaging/mh ; sys_platform == 'win32'"],
+        ),
+        ("-e file:///checkout/packaging/mh", ["--editable", "file:///checkout/packaging/mh"]),
+        ("./packaging/mh", ["./packaging/mh"]),
+        ("../sibling", ["../sibling"]),
+        ("file:///checkout/packaging/mh", ["file:///checkout/packaging/mh"]),
+        ("mh @ file:///checkout/packaging/mh", ["mh @ file:///checkout/packaging/mh"]),
+    ],
+)
+def test_a_local_directory_is_installed_apart_from_the_hashed_requirements(
+    line: str, arguments: list[str]
+) -> None:
+    from meiva_meta_harness.cli import python_install
+
+    pinned = "anyio==4.9.0 \\\n    --hash=sha256:aaaa\n"
+    hashed, direct = python_install.split_direct_references(f"{line}\n    # via meiva\n{pinned}")
+    assert direct == [arguments]
+    assert hashed == f"    # via meiva\n{pinned}"
+
+
+@pytest.mark.parametrize(
+    "exported",
+    [
+        "anyio==4.9.0\n",
+        "probe @ https://example.invalid/probe-1.0.0-py3-none-any.whl\n",
+        "./vendor/probe-1.0.0-py3-none-any.whl\n",
+        "./vendor/probe-1.0.0-py3-none-any.whl \\\n    --hash=sha256:aaaa\n",
+        "file:///vendor/probe-1.0.0.tar.gz\n",
+    ],
+)
+def test_a_remote_or_archive_requirement_never_leaves_the_hash_checked_file(exported: str) -> None:
+    from meiva_meta_harness.cli import python_install
+
+    assert python_install.split_direct_references(exported) == (exported, [])
+
+
+# meiva:note
+# The shape of this repository: a virtual root (`package = false`) whose workspace members are
+# the local projects. The root has nothing to build, so only the members are installed.
+def test_mirror_installs_workspace_members_of_a_virtual_root(python_mirror: PythonMirror) -> None:
+    root = python_mirror.repo
+    member = root / "packaging" / "probe"
+    member.mkdir(parents=True)
+    for name in ["pyproject.toml", "mirror_probe.py", "probe_backend.py"]:
+        (root / name).rename(member / name)
+    (root / "pyproject.toml").write_text("""[project]
+name = "virtual-root"
+version = "1.0.0"
+requires-python = ">=3.12"
+dependencies = ["mirror-probe"]
+[tool.uv]
+package = false
+[tool.uv.workspace]
+members = ["packaging/probe"]
+[tool.uv.sources]
+mirror-probe = { workspace = true }
+""")
+    lock = python_mirror.lock.decode().replace(
+        'source = { editable = "." }', 'source = { editable = "packaging/probe" }'
+    )
+    lock = lock.replace(
+        "\n[[package]]\n",
+        """
+[manifest]
+members = ["mirror-probe", "virtual-root"]
+
+[[package]]
+name = "virtual-root"
+version = "1.0.0"
+source = { virtual = "." }
+dependencies = [{ name = "mirror-probe" }]
+
+[package.metadata]
+requires-dist = [{ name = "mirror-probe", editable = "packaging/probe" }]
+
+[[package]]
+""",
+        1,
+    )
+    (root / "uv.lock").write_text(lock)
+
+    result = python_mirror.install("--no-dev")
+
+    assert result.returncode == 0, result.stderr
+    actual = python_mirror.inspect()
+    assert set(actual["packages"]) == {"mirror-probe", "probe-runtime", "probe-transitive"}
+    assert actual["direct"] == {"url": member.as_uri(), "dir_info": {"editable": True}}
+    assert (root / "uv.lock").read_text() == lock

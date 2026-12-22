@@ -195,7 +195,6 @@ def install(
                 "--locked",
                 "--offline",
                 "--no-config",
-                "--no-emit-project",
                 "--no-header",
                 "--output-file",
                 str(requirements),
@@ -263,7 +262,7 @@ def _install_from_mirror(
     reinstall_package: str | None,
     run: UvRunner,
 ) -> int:
-    """Install the exported hashes, then the checkout itself, through a configured mirror."""
+    """Install the exported hashes, then the git pins and local projects, through a mirror."""
     target = repo / ".venv" / "bin/python"
     result = _mirror_environment(repo, target, interpreter, request, env, run)
     if result:
@@ -292,26 +291,43 @@ def _install_from_mirror(
     if result:
         return result
     for reference in direct:
-        result = run([*common, reference, *reinstall], repo, env)
+        result = run([*common, *reference, *reinstall], repo, env)
         if result:
             return result
-    return run([*common, "--editable", str(repo), *reinstall], repo, env)
+    return 0
 
 
 # meiva:note
-# A requirement the lock pins to a git commit (`name @ git+<url>@<sha>`) carries no artifact hash:
-# the full commit id already names its content, and `--require-hashes` refuses a requirement without
-# one. The export is split so the hashed pins stay hash-checked and each git pin is installed on its
-# own, by the commit the lock names; a git pin is one line with no continuation in uv's export.
-def split_direct_references(text: str) -> tuple[str, list[str]]:
+# uv exports two kinds of requirement without an artifact hash, and `--require-hashes` refuses a
+# file that holds either: a git pin (`name @ git+<url>@<sha>`), whose full commit id already names
+# its content, and a local directory (`-e ./packaging/mh`, or `-e .` for a root that is itself a
+# package), whose content is the source being installed. Each is one line with no continuation, is
+# split out and is installed on its own. Everything else, including a remote requirement or a local
+# archive that lost its hash, stays in the hash-checked file, where uv refuses it.
+# meiva:link meiva_meta_harness/cli/docs/python-install.md
+def split_direct_references(text: str) -> tuple[str, list[list[str]]]:
+    """Split a uv export into its hash-checked text and the `uv pip install` arguments of the rest."""
     hashed: list[str] = []
-    direct: list[str] = []
+    direct: list[list[str]] = []
     for line in text.splitlines(keepends=True):
-        if " @ git+" in line and not line.startswith((" ", "#")):
-            direct.append(line.strip())
+        requirement = line.strip()
+        if line.startswith("-e "):
+            direct.append(["--editable", requirement.removeprefix("-e ")])
+        elif _is_unhashed_reference(line):
+            direct.append([requirement])
         else:
             hashed.append(line)
     return "".join(hashed), direct
+
+
+def _is_unhashed_reference(line: str) -> bool:
+    if line.startswith((" ", "#")) or line.rstrip().endswith("\\"):
+        return False
+    target = line.partition(" ; ")[0].strip()
+    if " @ git+" in target:
+        return True
+    is_local = target.startswith(("./", "../", "/", "file://")) or " @ file://" in target
+    return is_local and not target.endswith((".whl", ".zip", ".tar.gz"))
 
 
 # meiva:note

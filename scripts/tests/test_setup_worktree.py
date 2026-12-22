@@ -77,7 +77,7 @@ class _World:
         (self.main / "ui/web").mkdir(parents=True)
         (self.main / "ui/web/pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n")
         (self.main / "uv.lock").write_text("version = 1\n")
-        (self.main / ".gitignore").write_text(".venv/\nnode_modules/\n.worktrees/\n")
+        (self.main / ".gitignore").write_text("__pycache__/\n.venv/\nnode_modules/\n.worktrees/\n")
         self.git(self.main, "add", "-A")
         self.git(self.main, "commit", "-q", "-m", "seed")
         self.git(self.main, "remote", "add", "origin", str(self.origin))
