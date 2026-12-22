@@ -43,13 +43,6 @@ def combined_input_key(agent: UUID, inbox_ids: Sequence[int]) -> str:
     return sha256(f"meiva.host-delivery-input.v2:{agent}:".encode() + encoded).hexdigest()
 
 
-def legacy_combined_input_key(inbox_ids: Sequence[int]) -> str:
-    """The retired unscoped v1 batch key, kept solely to recognize historical collisions."""
-    return sha256(
-        b"meiva.host-delivery-input.v1:" + _encode_members(_batch_members(inbox_ids))
-    ).hexdigest()
-
-
 def expand_members(
     observation: TurnObservation,
     batches: Mapping[str, tuple[int, ...]],

@@ -268,10 +268,10 @@ class LocalRoutes(UserRouteActions):
                 handler = self._local_user_route(endpoint, binding)
             routes["POST", f"/host-local{binding.local_path}"] = _errors(handler)
         routes["POST", "/host-local/cancel"] = _errors(
-            self._routed_legacy("cancel", UserCancelTurn, self.cancel_turn, user)
+            self._routed_cancel("cancel", UserCancelTurn, self.cancel_turn, user)
         )
         routes["POST", RUNTIME_CONFIGURE_PATH] = _errors(
-            current.route_legacy("configure", UserConfigure)
+            current.route_action("configure", UserConfigure)
         )
         routes["POST", "/host-local/notifications"] = _errors(self.read_notifications)
         return routes
@@ -350,7 +350,7 @@ class LocalRoutes(UserRouteActions):
 
         return call
 
-    def _routed_legacy(
+    def _routed_cancel(
         self,
         action: UserAction,
         model: type[UserCancelTurn],

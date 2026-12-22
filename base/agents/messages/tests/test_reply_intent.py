@@ -6,94 +6,27 @@ from base.agents.messages.reply_intent import (
     DISPLAY_TO_USER,
     HIDE_FROM_USER,
     REPLY_VISIBILITY_RULE,
-    USER_REPLY_HEADER,
-    USER_REPLY_PREFIX,
     normalize_last_message_text,
     parse_reply_visibility,
     resolve_agent_reply,
-    strip_user_reply_prefix,
 )
 
 
-def test_header_constants_match_contract() -> None:
-    assert USER_REPLY_HEADER == "Meiva agent to user:"
-    assert USER_REPLY_PREFIX == "Meiva agent to user: "
-    assert USER_REPLY_PREFIX.startswith(USER_REPLY_HEADER)
+def test_the_visibility_rule_names_both_markers() -> None:
     assert DISPLAY_TO_USER in REPLY_VISIBILITY_RULE
     assert HIDE_FROM_USER in REPLY_VISIBILITY_RULE
 
 
-@pytest.mark.parametrize(
-    ("raw", "expected"),
-    [
-        ("Meiva agent to user: Hello there", "Hello there"),
-        ("Meiva agent to user:Hello", "Hello"),
-        ("  Meiva agent to user:   Hello\nworld", "Hello\nworld"),
-        ("Meiva agent to user:\t  Hello", "Hello"),
-        ("Meiva agent to user:\n  indented\n  next", "  indented\n  next"),
-        ("Meiva agent to user: \r\n  indented", "  indented"),
-        ("Meiva agent to user:\n\nParagraph", "\nParagraph"),
-    ],
-)
-def test_strip_user_reply_prefix_removes_header_and_at_most_one_linebreak(
-    raw: str, expected: str
-) -> None:
-    matched, body = strip_user_reply_prefix(raw)
-    assert matched is True
-    assert body == expected
-
-
-@pytest.mark.parametrize(
-    "raw",
-    [
-        "Plain reply",
-        "meiva agent to user: lowercase does not match",
-        "Note: Meiva agent to user: mid-sentence does not match",
-        "Meiva agent to user without colon",
-    ],
-)
-def test_strip_user_reply_prefix_ignores_non_matching_text(raw: str) -> None:
-    matched, body = strip_user_reply_prefix(raw)
-    assert matched is False
-    assert body == raw
-
-
 def test_resolve_agent_reply_polarity_matrix() -> None:
     assert resolve_agent_reply("Direct answer.", non_human_wake=False) == ("Direct answer.", True)
-    assert resolve_agent_reply("Meiva agent to user: Direct answer.", non_human_wake=False) == (
-        "Direct answer.",
-        True,
-    )
     assert resolve_agent_reply("Worker #42 finished.", non_human_wake=True) == (
         "Worker #42 finished.",
         False,
     )
-    assert resolve_agent_reply("Meiva agent to user: an earlier PR is ready.", non_human_wake=True) == (
-        "an earlier PR is ready.",
-        True,
-    )
 
 
-@pytest.mark.parametrize(
-    "empty_prefixed",
-    [
-        "Meiva agent to user:",
-        "Meiva agent to user:   ",
-        "Meiva agent to user:\n   \t",
-    ],
-)
-@pytest.mark.parametrize("non_human_wake", [False, True])
-def test_resolve_agent_reply_rejects_blank_legacy_wake_header(
-    empty_prefixed: str, non_human_wake: bool
-) -> None:
-    with pytest.raises(ValueError, match="blank body"):
-        _ = resolve_agent_reply(empty_prefixed, non_human_wake=non_human_wake)
-
-
-def test_normalize_last_message_text_strips_prefix_and_drops_header_only() -> None:
+def test_normalize_last_message_text_strips_the_marker_and_drops_a_bare_one() -> None:
     assert normalize_last_message_text("Plain text") == "Plain text"
-    assert normalize_last_message_text("Meiva agent to user: Shipped.") == "Shipped."
-    assert normalize_last_message_text("Meiva agent to user:   \n ") == ""
     assert normalize_last_message_text("MEIVA_DISPLAY_TO_USER\nShipped.") == "Shipped."
     assert normalize_last_message_text("MEIVA_HIDE_FROM_USER Waiting...") == "Waiting..."
     assert normalize_last_message_text("MEIVA_DISPLAY_TO_USER\u4f60\u597d") == "\u4f60\u597d"
@@ -175,7 +108,7 @@ def test_parse_reply_visibility_accepts_relaxed_prefix_forms(
         ("prefix", "MEIVA_HIDE_FROM_USER", False, ""),
     ],
 )
-def test_delivery_mode_overrides_wake_and_legacy_visibility(
+def test_delivery_mode_overrides_wake_and_explicit_visibility(
     mode: str, text: str, visible: bool, body: str, background: bool
 ) -> None:
     assert resolve_agent_reply(

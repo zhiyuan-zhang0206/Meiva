@@ -229,7 +229,6 @@ class TimelineItemMeta(_Wire):
     checkpoint_id: str | None = Field(default=None, exclude_if=_omitted)
     failure_reason: str | None = Field(default=None, exclude_if=_omitted)
     failure_detail: str | None = Field(default=None, exclude_if=_omitted)
-    legacy_ref: str | None = Field(default=None, exclude_if=_omitted)
     gap_key: str | None = Field(default=None, exclude_if=_omitted)
     source_ref: str | None = Field(default=None, exclude_if=_omitted)
 

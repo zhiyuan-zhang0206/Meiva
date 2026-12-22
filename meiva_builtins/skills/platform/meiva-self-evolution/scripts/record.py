@@ -329,14 +329,14 @@ def _prompt_fields(
     }
 
 
-def _grade(ev: Evidence, *, legacy_terminated: bool) -> tuple[str, str | None]:
+def _grade(ev: Evidence, *, terminated: bool) -> tuple[str, str | None]:
     if ev["telemetry_events"] == 0:
         return "none", "no_telemetry"
     if ev["tokens_in"] + ev["tokens_out"] == 0:
         return "none", "no_telemetry"
     if ev["task_prompt_chars"] == 0:
         return "partial", "no_task"
-    if not legacy_terminated and not ev.get("episode_closed", False):
+    if not terminated and not ev.get("episode_closed", False):
         return "partial", "no_terminal"
     return "complete", None
 
@@ -362,20 +362,6 @@ def _evidence_block(
         "exec_ok": stats.exec_ok,
         "exec_failed": stats.exec_failed,
     }
-
-
-def _historically_terminated(run: RunInputs) -> bool:
-    if run.meta.status == "terminated":
-        return True
-    if run.meta.status != "idling":
-        return False
-    if run.meta.completed_terminate_in_window:
-        return True
-    last_boundary = next(
-        (name for name in reversed(run.log_events) if name in {"status_change", "terminate"}),
-        None,
-    )
-    return last_boundary == "terminate" and run.meta.legacy_terminate_without_admission
 
 
 def build_record(run: RunInputs) -> Record:
@@ -408,7 +394,7 @@ def build_record(run: RunInputs) -> Record:
         "exec_failed": stats.exec_failed,
         "last_exec_failed": stats.last_exec_failed,
         "compactions": compactions,
-        "terminated": _historically_terminated(run),
+        "terminated": run.meta.status == "terminated",
         "duration_s": stats.duration_s,
     }
     if run.leak_paths is not None:
@@ -418,7 +404,7 @@ def build_record(run: RunInputs) -> Record:
     evidence = _evidence_block(run, stats, prompts, record["final_output"])
     record["evidence"] = evidence
     record["evidence_grade"], record["unknown_reason"] = _grade(
-        evidence, legacy_terminated=record["terminated"]
+        evidence, terminated=record["terminated"]
     )
     record["schema_version"] = 3
     return Record(**record, label=label(record))

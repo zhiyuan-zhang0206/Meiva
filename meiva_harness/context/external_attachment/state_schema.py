@@ -29,7 +29,6 @@ from meiva_harness.context.external_attachment.state_channels import (
     memory_state_merge,
 )
 from meiva_harness.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
-from meiva_harness.history.checkpoint_serializer import CheckpointSerializer
 from meiva_harness.messages.guard import guarded_add_messages, guarded_delta_reducer
 
 MESSAGES_DELTA_SNAPSHOT_FREQUENCY = 1000
@@ -301,7 +300,7 @@ def checkpoint_msgpack_allowlist(
 def build_checkpoint_serde(
     plugin_state_classes: Iterable[type[BaseModel]] = (),
 ) -> JsonPlusSerializer:
-    return CheckpointSerializer(
+    return JsonPlusSerializer(
         allowed_msgpack_modules=checkpoint_msgpack_allowlist(plugin_state_classes)
     )
 

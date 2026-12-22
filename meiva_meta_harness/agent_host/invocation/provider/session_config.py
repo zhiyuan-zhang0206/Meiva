@@ -7,7 +7,6 @@ from pathlib import Path
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.arp.events import RateLimitObserved
 from meiva.support.credentials import CREDENTIAL_NAMES
-from meiva_meta_harness.agent_host.invocation.host_local import ExternalHarnessHandoff
 from meiva_meta_harness.agent_host.invocation.provider.prompt_settings import PromptSettings
 
 from .sdk_tools import HostToolLaunch
@@ -27,21 +26,13 @@ class HostHarnessConfig:
     tools: HostToolLaunch | None = None
     observe_claude_rate_limit: ClaudeRateLimitObserver | None = None
     harness_skip_permissions: bool = False
-    external_handoff: ExternalHarnessHandoff | None = None
     display_to_user: bool = True
     meiva_home: Path | None = None
     input_settings: PromptSettings | None = None
     label: str | None = None
 
     def record_provider_home(self, harness: str) -> Path | None:
-        if harness == self.harness.value:
-            return self.provider_home
-        handoff = self.external_handoff
-        return (
-            handoff.from_provider_home
-            if handoff is not None and harness == handoff.from_harness
-            else None
-        )
+        return self.provider_home if harness == self.harness.value else None
 
     def __post_init__(self) -> None:
         if not isinstance(self.harness, Harness) or self.harness is Harness.MEIVA:

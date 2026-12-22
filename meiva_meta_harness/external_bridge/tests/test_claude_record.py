@@ -289,7 +289,7 @@ def test_claude_record_holds_user_input_until_assistant_and_backfills_usage(
     ]
     assert [(o.native_key, o.turn_id) for o in openings] == [(bridge_key, "p1")]
 
-    # Simulate legacy checkpoint where usage_offset lags behind offset.
+    # A checkpoint whose usage_offset lags behind its offset.
     backfill_reader = ClaudeRecord(record_path, session_id=_SESSION_ID)
     _, backfill_payloads, backfill_openings = backfill_reader.read(
         replace(point, usage_offset=0),

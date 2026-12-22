@@ -200,10 +200,10 @@ def send_message(
 ) -> None:
     """Send a message to a peer and wake it if idle.
 
-    A Node turn uses a UUID or a verified legacy Agent number and an operation
+    A Node turn uses a UUID or a verified Agent number and an operation
     key retained across retries.
     The message is accepted by the machine's durable outbox before returning.
-    A registered Node schedule uses an approved legacy Agent number and returns
+    A registered Node schedule uses an approved Agent number and returns
     after its local inbox commits the message.
     Every message is appended to the peer's pending queue in arrival order.
     `delivery` is "steer" (the default) to also ask a running turn to flush

@@ -17,7 +17,7 @@ from meiva_meta_harness.agent_host.invocation.external.meiva_harness_config impo
 from ..config import AgentConfig, require_external_directory
 
 _UNAVAILABLE_SDK = ("files", "mcps", "schedules", "understand")
-_LEGACY_SDK = (
+_REPLACED_SDK = (
     "agents.spawn",
     "agents.spawn_impl",
     "self.attach",
@@ -132,7 +132,7 @@ def meiva_harness_configs(
         raise ValueError("Meiva Harness requires its configured executable")
     profiles: dict[tuple[str, str | None], AgentSlices] = {}
     disabled_sdk = _UNAVAILABLE_SDK + (
-        _LEGACY_SDK if config.enable_sdk else ("agents", "self", "ui")
+        _REPLACED_SDK if config.enable_sdk else ("agents", "self", "ui")
     )
     return {
         entry.agent: _entry_harness_config(

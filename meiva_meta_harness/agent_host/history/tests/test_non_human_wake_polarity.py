@@ -23,12 +23,6 @@ def test_record_projector_propagates_non_human_wake() -> None:
                 cause=HarnessCause.SCHEDULED_WAKE,
             ),
             AgentText(key="m1", order=Order(2), turn="t1", text="Checking worker..."),
-            AgentText(
-                key="m2",
-                order=Order(3),
-                turn="t1",
-                text="Meiva agent to user: All green.",
-            ),
         ],
         tail=True,
         release_held=False,
@@ -44,5 +38,4 @@ def test_record_projector_propagates_non_human_wake() -> None:
         if p.item.kind == "assistant_message"
     ] == [
         ("Checking worker...", "Checking worker...", False),
-        ("Meiva agent to user: All green.", "All green.", True),
     ]

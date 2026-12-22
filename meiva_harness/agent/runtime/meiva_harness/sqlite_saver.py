@@ -12,6 +12,7 @@ from langgraph.checkpoint.base import (
     CheckpointTuple,
     DeltaChannelHistory,
 )
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.constants import START
 
 from base.native_process.runtime_incarnation import (
@@ -36,7 +37,6 @@ from meiva_harness.agent.runtime.meiva_harness.sqlite_checkpoint import (
     checkpoint_coordinates,
 )
 from meiva_harness.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
-from meiva_harness.history.checkpoint_serializer import CheckpointSerializer
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,9 +51,9 @@ class SQLiteCheckpointAccess:
 
 class SQLiteMeivaHarnessSaver(MeivaHarnessCheckpointCodec):
     def __init__(
-        self, access: SQLiteCheckpointAccess, *, serde: CheckpointSerializer | None = None
+        self, access: SQLiteCheckpointAccess, *, serde: JsonPlusSerializer | None = None
     ) -> None:
-        self._codec = serde or CheckpointSerializer(
+        self._codec = serde or JsonPlusSerializer(
             allowed_msgpack_modules=STATIC_CHECKPOINT_MSGPACK_TYPES
         )
         super().__init__(serde=self._codec)

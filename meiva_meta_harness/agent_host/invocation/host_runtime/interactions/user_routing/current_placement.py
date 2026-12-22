@@ -48,7 +48,7 @@ class CurrentPlacement:
             raise ValueError("A current-placement user binding needs a wire action")
         return self._route(binding.action, binding.request)
 
-    def route_legacy(
+    def route_action(
         self, action: UserAction, model: type[BaseModel]
     ) -> Callable[[bytes], Awaitable[JSONAnswer]]:
         return self._route(action, model)

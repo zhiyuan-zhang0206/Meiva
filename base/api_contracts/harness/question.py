@@ -58,9 +58,6 @@ QuestionSpec = Annotated[ChoiceQuestion | TextQuestion, Field(discriminator="typ
 class QuestionAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid")
     option_ids: list[NonBlank] = Field(default_factory=list)
-    other_text: NonBlank | None = Field(
-        default=None, description="Legacy stored answer; new answers cannot supply other_text."
-    )
     text: NonBlank | None = None
     comment: NonBlank | None = None
 
@@ -75,8 +72,8 @@ def parse_question(value: object) -> QuestionSpec:
 # Reject invalid answers and canonicalize selections into the frozen option order.
 def validate_answer(question: QuestionSpec, answer: QuestionAnswer) -> QuestionAnswer:
     if isinstance(question, TextQuestion):
-        if answer.text is None or answer.option_ids or answer.other_text is not None:
-            raise ValueError("text questions require text and cannot select options or Other")
+        if answer.text is None or answer.option_ids:
+            raise ValueError("text questions require text and cannot select options")
         return answer
     _validate_choice_fields(question, answer)
     selected_count = len(answer.option_ids)
@@ -102,8 +99,6 @@ def _validate_choice_fields(question: ChoiceQuestion, answer: QuestionAnswer) ->
     valid_ids = {option.id for option in question.options}
     if not set(answer.option_ids) <= valid_ids:
         raise ValueError("answer contains an unknown option id")
-    if answer.other_text is not None:
-        raise ValueError("Other is not an answer option; use a choice with an optional comment")
 
 
 # meiva:note

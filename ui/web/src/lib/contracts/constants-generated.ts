@@ -264,6 +264,5 @@ export const TIMELINE_NOTE_REGISTRY = {
 } as const;
 
 // meiva:link base/agents/messages/reply_intent.py
-export const USER_REPLY_HEADER = "Meiva agent to user:";
 export const DISPLAY_TO_USER = "MEIVA_DISPLAY_TO_USER";
 export const HIDE_FROM_USER = "MEIVA_HIDE_FROM_USER";

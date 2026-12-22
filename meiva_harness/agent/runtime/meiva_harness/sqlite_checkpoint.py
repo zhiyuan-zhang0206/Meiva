@@ -19,6 +19,7 @@ from langgraph.checkpoint.base import (
     get_serializable_checkpoint_metadata,
     writes_sort_key,
 )
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.checkpoint.serde.types import _DeltaSnapshot
 from pydantic import JsonValue, TypeAdapter, ValidatorFunctionWrapHandler, WrapValidator
 
@@ -30,7 +31,6 @@ from meiva_harness.agent.runtime.meiva_harness.checkpoint_messages import (
 )
 from meiva_harness.agent.runtime.meiva_harness.checkpoint_messages import as_messages as as_messages
 from meiva_harness.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
-from meiva_harness.history.checkpoint_serializer import CheckpointSerializer
 
 _WRITE_STATEMENT = """INSERT INTO meiva_harness_checkpoint_writes
     (thread_id, checkpoint_ns, checkpoint_id, task_id, task_path, idx, channel, type, blob)
@@ -198,11 +198,11 @@ class SQLiteCheckpointStore(MeivaHarnessCheckpointCodec):
     def __init__(
         self,
         conn: Connection,
-        serde: CheckpointSerializer | None,
+        serde: JsonPlusSerializer | None,
     ) -> None:
         super().__init__(
             serde=serde
-            or CheckpointSerializer(allowed_msgpack_modules=STATIC_CHECKPOINT_MSGPACK_TYPES)
+            or JsonPlusSerializer(allowed_msgpack_modules=STATIC_CHECKPOINT_MSGPACK_TYPES)
         )
         self._conn = conn
 
@@ -470,7 +470,7 @@ def read_meiva_harness_checkpoint(
     thread_id: str,
     checkpoint_ns: str = "",
     checkpoint_id: str | None = None,
-    serde: CheckpointSerializer | None = None,
+    serde: JsonPlusSerializer | None = None,
 ) -> CheckpointTuple | None:
     _require_transaction(conn)
     reader = SQLiteCheckpointStore(conn, serde)

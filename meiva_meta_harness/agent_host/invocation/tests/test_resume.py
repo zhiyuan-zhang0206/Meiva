@@ -1,10 +1,9 @@
-"""Runtime override resume, handoff anchors and startup verification on the projection."""
+"""Runtime override resume and startup verification on the projection."""
 
 from __future__ import annotations
 
 import json
 from datetime import timedelta
-from hashlib import sha256
 from pathlib import Path
 from uuid import UUID, uuid5
 
@@ -19,7 +18,6 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     follow_external_record,
 )
 from meiva_meta_harness.agent_host.invocation.host_local import (
-    ExternalHarnessHandoff,
     HostLocalWrites,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.contracts import (
@@ -56,7 +54,6 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 from ..host_runtime.tests.host_fixture import (
-    complete_codex,
     fixed_now,
     fixture_host,
     submit_chat,
@@ -87,7 +84,6 @@ def _entry(
     home: Path,
     *,
     harness: Harness = Harness.CLAUDE_CODE,
-    handoff: ExternalHarnessHandoff | None = None,
 ) -> AgentConfig:
     workspace = home / "workspace"
     workspace.mkdir(exist_ok=True)
@@ -98,7 +94,6 @@ def _entry(
         activate=True,
         harness=harness,
         model="fixture-model",
-        external_handoff=handoff,
     )
 
 
@@ -241,39 +236,6 @@ def test_verify_startup_session_checks_the_projected_record_identity(
         path.unlink()
         with pytest.raises(ResumeEvidenceError):
             verify_startup_session(conn, entry, config, home=home, user_home=home)
-
-
-async def test_verify_startup_session_checks_the_external_handoff_anchor(
-    tmp_path: Path,
-) -> None:
-    home = tmp_path.resolve()
-    writes = fixture_host(home)
-    _ = submit_chat(writes, "old request")
-    old_home = home / "codex-home"
-    old_home.mkdir()
-    _ = await complete_codex(old_home, writes)
-    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        anchor = read_projected_turn_for_inbox(conn, 1)
-    assert anchor is not None
-    handoff = ExternalHarnessHandoff(
-        from_harness="codex",
-        from_provider_home=old_home,
-        inbox_id=1,
-        session_id=anchor.result.session_id,
-        provider_turn_id=anchor.result.provider_turn_id,
-        result_sha256=sha256(anchor.result.model_dump_json().encode()).hexdigest(),
-    )
-    entry = _entry(home, harness=Harness.ANTIGRAVITY, handoff=handoff)
-    config = _config(home, entry)
-    # A provider failure on the new harness leaves the handoff anchor as the resume anchor.
-    _project_provider_failure(writes, "after handoff", "0190a000-0000-48bb-8584-63d011ca4a0a")
-    with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
-        verify_startup_session(conn, entry, config, home=home, user_home=home)
-        bad = entry.model_copy(
-            update={"external_handoff": handoff.model_copy(update={"result_sha256": "0" * 64})}
-        )
-        with pytest.raises(ResumeEvidenceError, match="does not match"):
-            verify_startup_session(conn, bad, config, home=home, user_home=home)
 
 
 def _project_provider_failure(writes: HostLocalWrites, text: str, session_id: str) -> None:

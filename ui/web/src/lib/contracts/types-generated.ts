@@ -654,7 +654,6 @@ export interface components {
         };
         QuestionAnswer: {
             option_ids?: string[];
-            other_text?: string | null;
             text?: string | null;
             comment?: string | null;
         };
@@ -992,7 +991,6 @@ export interface components {
             checkpoint_id?: string | null;
             failure_reason?: string | null;
             failure_detail?: string | null;
-            legacy_ref?: string | null;
             gap_key?: string | null;
             source_ref?: string | null;
         };

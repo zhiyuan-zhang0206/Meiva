@@ -9,7 +9,6 @@ from typing import Final, Literal
 
 from base.api_contracts.conversation.timeline_v4 import (
     TimelineBodyState,
-    TimelineItemKind,
     TimelineItemStatus,
     TimelineItemV4,
 )
@@ -110,21 +109,6 @@ def append_inline_publication(
         ),
     )
     return _from_item(item, key)
-
-
-def publication_by_key(conn: sqlite3.Connection, key: str) -> StoredPublication | None:
-    item = _STORE.get_item_by_source_key(conn, key)
-    if item is None or item.kind is not TimelineItemKind.ASSISTANT_MESSAGE:
-        return None
-    return _from_item(item, key)
-
-
-def publication_by_id(conn: sqlite3.Connection, publication_id: int) -> StoredPublication | None:
-    item = _STORE.get_item_by_seq(conn, publication_id)
-    if item is None or item.kind is not TimelineItemKind.ASSISTANT_MESSAGE:
-        return None
-    source_key = item.meta.legacy_ref or item.item_id
-    return _from_item(item, source_key)
 
 
 def _from_item(item: TimelineItemV4, source_key: str) -> StoredPublication:

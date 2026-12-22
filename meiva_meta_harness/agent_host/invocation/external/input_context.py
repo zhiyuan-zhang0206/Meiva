@@ -22,7 +22,7 @@ from base.lm.system_note import context_window_note, unwrap_system_note
 from base.log import logger
 from meiva.sdk_surface.harness_cli import request_harness
 from meiva.support.notes.external_notes import project_skills_note
-from meiva_meta_harness.agent_host.invocation.host_local import ExternalHarnessHandoff, HarnessTurn
+from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 
 from .meiva_harness import hosted_context_frame
@@ -198,8 +198,3 @@ async def render_external_window(
         "The harness compacted its context. The following is your standing MMH context "
         "for the new window. Continue your current work.\n\n" + standing,
     )
-
-
-def external_handoff_context(handoff: ExternalHarnessHandoff) -> str:
-    who = "the same Agent" if handoff.alias is None else f"Agent #{handoff.alias}"
-    return f"Continue as {who} in a new provider session. Use the existing workspace and memory for any background needed by the new request below. Earlier turns are already recorded. Do not repeat them."

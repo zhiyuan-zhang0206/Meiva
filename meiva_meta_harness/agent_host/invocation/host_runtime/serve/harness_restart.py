@@ -122,7 +122,7 @@ def bind_harness_restarts(
         if harness_adapter_facts(entry.harness).kind is HarnessAdapterKind.EXTERNAL_CLI:
             return await catalogue.supports(entry.harness, entry.model, entry.reasoning_effort)
         configured = harnesses.store.entries[agent]
-        if configured.meiva_harness_fallback is None and configured.meiva_harness is None:
+        if configured.meiva_harness is None:
             return False
         pin = StoredRuntimePin(
             harness=entry.harness, model=entry.model, reasoning_effort=entry.reasoning_effort

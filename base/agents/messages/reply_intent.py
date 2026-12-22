@@ -5,15 +5,6 @@ from typing import Literal
 
 from base.api_contracts.conversation.user_delivery import UserDeliveryMode
 
-# meiva:note
-# Explicit user-reply header for background/non-human wakes. `USER_REPLY_PREFIX` is the canonical
-# opening taught in the system prompt;
-# `USER_REPLY_HEADER` is the exact colon-terminated token matched by both backend timeline
-# projection and frontend SSE stream folding.
-# meiva:link base/agents/messages/docs/metadata-contracts.md
-USER_REPLY_HEADER = "Meiva agent to user:"
-USER_REPLY_PREFIX = "Meiva agent to user: "
-
 DISPLAY_TO_USER = "MEIVA_DISPLAY_TO_USER"
 HIDE_FROM_USER = "MEIVA_HIDE_FROM_USER"
 REPLY_VISIBILITY_RULE = (
@@ -43,7 +34,7 @@ EMPTY_REPLY_CORRECTION = (
 )
 
 
-def _strip_header_separator(rest: str) -> str:
+def _strip_marker_separator(rest: str) -> str:
     idx = 0
     while idx < len(rest) and rest[idx] in (" ", "\t"):
         idx += 1
@@ -60,7 +51,7 @@ def parse_reply_visibility(text: str) -> tuple[str, bool] | None:
     trimmed = text.lstrip()
     for marker, visible in ((DISPLAY_TO_USER, True), (HIDE_FROM_USER, False)):
         if trimmed.startswith(marker):
-            body = _strip_header_separator(trimmed[len(marker) :])
+            body = _strip_marker_separator(trimmed[len(marker) :])
             return (body, visible) if body.strip() else ("", False)
     return None
 
@@ -80,19 +71,6 @@ def _resolve_prefix_reply(text: str) -> tuple[str, bool] | None:
 
 
 # meiva:note
-# Leading whitespace before the header is tolerated. Horizontal whitespace after the colon
-# and at most one line break (`\r\n` or `\n`) are stripped so both `Meiva agent to user: Hello`
-# and `Meiva agent to user:\nHello` render cleanly while preserving indentation on later lines.
-# meiva:link base/agents/messages/docs/metadata-contracts.md
-def strip_user_reply_prefix(text: str) -> tuple[bool, str]:
-    trimmed = text.lstrip()
-    if not trimmed.startswith(USER_REPLY_HEADER):
-        return False, text
-    return True, _strip_header_separator(trimmed[len(USER_REPLY_HEADER) :])
-
-
-# meiva:note
-# A legacy wake header with a blank body is an old stored shape and raises.
 # Prefix-mode marker fragments keep their item identity with an empty payload.
 # meiva:link base/agents/messages/docs/metadata-contracts.md
 def resolve_agent_reply(
@@ -109,14 +87,6 @@ def resolve_agent_reply(
         return _resolve_prefix_reply(text) or (text, False)
     if explicit_visibility:
         return _resolve_prefix_reply(text) or (text, False)
-    matched, body = strip_user_reply_prefix(text)
-    if matched:
-        if not body.strip():
-            raise ValueError(
-                "legacy wake header 'Meiva agent to user:' has a blank body; "
-                "the final migration rewrites it to the current visibility marker"
-            )
-        return body, True
     return text, not non_human_wake
 
 
@@ -125,10 +95,7 @@ def normalize_last_message_text(text: str) -> str:
     explicit = parse_reply_visibility(text)
     if explicit is not None:
         return explicit[0]
-    matched, body = strip_user_reply_prefix(text)
-    if not matched:
-        return text
-    return body if body.strip() else ""
+    return text
 
 
 @dataclass(frozen=True, slots=True)

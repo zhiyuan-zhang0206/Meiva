@@ -12,6 +12,7 @@ from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.serde.jsonplus import (
     EXT_DELTA_SNAPSHOT,
     EXT_PYDANTIC_V2,
+    JsonPlusSerializer,
     _msgpack_enc,
 )
 
@@ -23,7 +24,6 @@ from meiva_harness.history.checkpoint_serde import (
     observed_checkpoint_types,
     retired_type,
 )
-from meiva_harness.history.checkpoint_serializer import CheckpointSerializer
 
 
 def _envelope(module: str, name: str) -> ormsgpack.Ext:
@@ -115,13 +115,13 @@ def test_every_retirement_carries_the_commit_and_the_time_it_landed() -> None:
         assert entry.note
 
 
-def test_checkpoint_serializer_does_not_special_case_retired_root_envelopes(
+def test_the_serializer_does_not_special_case_retired_root_envelopes(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     import langgraph.checkpoint.serde.jsonplus as _jsonplus
 
     _jsonplus._warned_blocked_types.clear()
-    serde = CheckpointSerializer(allowed_msgpack_modules=STATIC_CHECKPOINT_MSGPACK_TYPES)
+    serde = JsonPlusSerializer(allowed_msgpack_modules=STATIC_CHECKPOINT_MSGPACK_TYPES)
     serde_logger = "langgraph.checkpoint.serde.jsonplus"
 
     for entry in RETIRED_CHECKPOINT_MSGPACK_TYPES:

@@ -189,7 +189,7 @@ def _startup_observations(
     ) -> RecordScan:
         with writes.local_turn_transaction(agent, write=False) as (conn, _):
             known = read_projected_sessions(conn, source.harness)
-            scoped_keys, legacy_digests = read_discovery_key_scope(conn, agent)
+            scoped_keys = read_discovery_key_scope(conn, agent)
         return startup_external_scan(
             source,
             keys,
@@ -198,7 +198,6 @@ def _startup_observations(
             analyses=analyses,
             agent=agent,
             scoped_keys=scoped_keys,
-            legacy_digests=legacy_digests,
         )
 
     return startup_observations

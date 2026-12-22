@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
@@ -16,6 +15,7 @@ from base.lm.harness.codex.desktop import DesktopSession
 from base.lm.harness.codex.frames import JsonObject
 from meiva_meta_harness.external_bridge.core.codex_driver import CodexDriver
 from meiva_meta_harness.external_bridge.core.codex_state import CodexState, open_codex_state
+from meiva_meta_harness.external_bridge.core.state import Checkpoint
 
 _BINDING = BridgeBinding(
     agent_uuid=UUID("0190a000-0000-7000-8000-000000000002"),
@@ -219,38 +219,6 @@ def _usages(state: CodexState) -> list[BridgeUsage]:
     ]
 
 
-def _seed_v1_codex_db(db_path: Path, thread_id: str, *, seq: int) -> None:
-    conn = sqlite3.connect(db_path)
-    try:
-        _ = conn.execute(
-            "CREATE TABLE checkpoint (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), "
-            "offset INTEGER NOT NULL, file_id TEXT NOT NULL, anchor TEXT NOT NULL, "
-            "seq INTEGER NOT NULL, status TEXT NOT NULL) STRICT"
-        )
-        _ = conn.execute(
-            "CREATE TABLE event_outbox (seq INTEGER PRIMARY KEY, event_json TEXT NOT NULL) STRICT"
-        )
-        _ = conn.execute(
-            "CREATE TABLE attempts (operation_id TEXT PRIMARY KEY, native_key TEXT NOT NULL UNIQUE, "
-            "admitted INTEGER NOT NULL CHECK (admitted IN (0, 1)), "
-            "acked INTEGER NOT NULL DEFAULT 0 CHECK (acked IN (0, 1)), "
-            "in_context INTEGER NOT NULL DEFAULT 0 CHECK (in_context IN (0, 1))) STRICT"
-        )
-        _ = conn.execute(
-            "CREATE TABLE codex_inputs (operation_id TEXT PRIMARY KEY, "
-            "native_key TEXT NOT NULL UNIQUE, expected_turn TEXT, admitted_turn TEXT, "
-            "context_item TEXT, rejected INTEGER NOT NULL DEFAULT 0 CHECK (rejected IN (0, 1))) STRICT"
-        )
-        _ = conn.execute(
-            "CREATE TABLE codex_turns (turn_id TEXT PRIMARY KEY, projection TEXT NOT NULL) STRICT"
-        )
-        _ = conn.execute("INSERT INTO checkpoint VALUES (1, 0, ?, '', ?, 'idle')", (thread_id, seq))
-        _ = conn.execute("PRAGMA user_version = 1")
-        conn.commit()
-    finally:
-        conn.close()
-
-
 def test_codex_driver_tracks_model_effort_reroute_and_live_usage_fallback(tmp_path: Path) -> None:
     driver, transport, state = _make_driver(tmp_path)
     driver.clock = lambda: 1_700_000_000.0
@@ -337,7 +305,7 @@ def test_codex_driver_tracks_model_effort_reroute_and_live_usage_fallback(tmp_pa
         driver.drain()
 
 
-def test_codex_driver_backfills_rollout_usage_v1_to_v2_without_double_counting(
+def test_codex_driver_backfills_rollout_usage_without_double_counting(
     tmp_path: Path,
 ) -> None:
     rollout = tmp_path / "rollout-thread-1.jsonl"
@@ -387,10 +355,9 @@ def test_codex_driver_backfills_rollout_usage_v1_to_v2_without_double_counting(
     ]
     _ = rollout.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
 
-    db_path = tmp_path / "legacy-codex.db"
-    _seed_v1_codex_db(db_path, "thread-1", seq=5)
-    state = open_codex_state(db_path, _BINDING, darwin=False)
-    assert state.checkpoint().usage_offset == 0
+    state = open_codex_state(tmp_path / "codex.db", _BINDING, darwin=False)
+    # The thread was observed, and none of its rollout usage is counted yet.
+    state.stage(Checkpoint(offset=0, file_id="thread-1", anchor="", seq=5, status="idle"), ())
 
     transport = _FakeTransport()
     session = DesktopSession("thread-1", cast(DaemonAppServer, transport), asyncio.Event())

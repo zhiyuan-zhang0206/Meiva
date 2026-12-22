@@ -1,13 +1,12 @@
-exports = ["checkpoint_serde.py", "checkpoint_serializer.py", "closing_request.py", "sdk_calls.py", "timeline.py"]
+exports = ["checkpoint_serde.py", "closing_request.py", "sdk_calls.py", "timeline.py"]
 
 [purity]
 "sdk_calls.py" = "strict"
 "checkpoint_serde.py" = "strict"
-"checkpoint_serializer.py" = "strict"
 "closing_request.py" = "strict"
 "meiva_harness_source.py" = "strict"
 "timeline.py" = "strict"
 
 [uses]
-"tests" = ["checkpoint_serde.py", "checkpoint_serializer.py", "timeline.py"]
+"tests" = ["checkpoint_serde.py", "timeline.py"]
 "timeline.py" = ["meiva_harness_source.py", "sdk_calls.py"]

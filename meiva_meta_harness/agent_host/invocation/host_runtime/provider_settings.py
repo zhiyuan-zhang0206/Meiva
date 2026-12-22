@@ -17,7 +17,6 @@ from base.host.env.processes import ProcessHomes, probe_environment
 from base.paths import workspaces_path
 from meiva.sdk_surface.harness_cli import request_harness
 from meiva.support.host_sdk import SpawnAgent
-from meiva_meta_harness.agent_host.invocation.host_local import ExternalHarnessHandoff
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.subscription_balances import (
     LocalSubscriptionBalances,
 )
@@ -97,29 +96,11 @@ def harness_config(
         model=entry.model,
         reasoning_effort=entry.reasoning_effort,
         harness_skip_permissions=config.harness_skip_permissions,
-        external_handoff=resolved_external_handoff(config, home, entry, user_home=user_home),
         observe_claude_rate_limit=_claude_observer(entry, balances),
         meiva_home=meiva_home,
         input_settings=None if input_settings is None else input_settings.for_agent(entry),
         label=entry.label,
         display_to_user=entry.display_to_user,
-    )
-
-
-def resolved_external_handoff(
-    config: HostConfig, home: Path, entry: AgentConfig, *, user_home: Path
-) -> ExternalHarnessHandoff | None:
-    del config
-    handoff = entry.external_handoff
-    if handoff is None:
-        return None
-    provider = handoff.from_provider_home or default_provider_home(handoff.from_harness, user_home)
-    return handoff.model_copy(
-        update={
-            "from_provider_home": require_external_directory(
-                provider, home=home, allow_parent_of_home=True
-            )
-        }
     )
 
 

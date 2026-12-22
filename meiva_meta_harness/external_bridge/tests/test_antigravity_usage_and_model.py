@@ -1,7 +1,6 @@
-"""Tests for Antigravity Bridge model, effort, usage projection, and v1->v2 backfill."""
+"""Tests for Antigravity Bridge model, effort, usage projection, and usage backfill."""
 
 import json
-import sqlite3
 from hashlib import sha256
 from pathlib import Path
 from uuid import UUID
@@ -20,7 +19,7 @@ from base.api_contracts.harness.values import AttachedRunStatus
 from meiva_meta_harness.external_bridge.core.antigravity_record import AntigravityRecord
 from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender
 from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
-from meiva_meta_harness.external_bridge.core.state import BridgeState, open_state
+from meiva_meta_harness.external_bridge.core.state import BridgeState, Checkpoint, open_state
 
 _BINDING = BridgeBinding(
     agent_uuid=UUID("0190a000-0000-7000-8000-000000000001"),
@@ -42,36 +41,6 @@ class _EventHost:
         self.events.append(batch)
         self.watermark = batch.events[-1].seq
         return httpx.Response(200, json={"watermark": self.watermark})
-
-
-def _seed_legacy_v1_bridge_db(db_path: Path, record: Path, *, offset: int, seq: int) -> None:
-    stat = record.stat()
-    raw = record.read_bytes()
-    anchor_slice = raw[max(0, offset - 4096) : offset]
-    conn = sqlite3.connect(db_path)
-    try:
-        _ = conn.execute(
-            "CREATE TABLE checkpoint (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), "
-            "offset INTEGER NOT NULL, file_id TEXT NOT NULL, anchor TEXT NOT NULL, "
-            "seq INTEGER NOT NULL, status TEXT NOT NULL) STRICT"
-        )
-        _ = conn.execute(
-            "CREATE TABLE event_outbox (seq INTEGER PRIMARY KEY, event_json TEXT NOT NULL) STRICT"
-        )
-        _ = conn.execute(
-            "CREATE TABLE attempts (operation_id TEXT PRIMARY KEY, native_key TEXT NOT NULL UNIQUE, "
-            "admitted INTEGER NOT NULL CHECK (admitted IN (0, 1)), "
-            "acked INTEGER NOT NULL DEFAULT 0 CHECK (acked IN (0, 1)), "
-            "in_context INTEGER NOT NULL DEFAULT 0 CHECK (in_context IN (0, 1))) STRICT"
-        )
-        _ = conn.execute(
-            "INSERT INTO checkpoint VALUES (1, ?, ?, ?, ?, 'idle')",
-            (offset, f"{stat.st_dev}:{stat.st_ino}", sha256(anchor_slice).hexdigest(), seq),
-        )
-        _ = conn.execute("PRAGMA user_version = 1")
-        conn.commit()
-    finally:
-        conn.close()
 
 
 def test_antigravity_record_projects_model_effort_and_usage_excluding_checkpoint(
@@ -201,7 +170,7 @@ async def _publish_once(
     return active, [ev.payload for batch in host.events for ev in batch.events]
 
 
-async def test_antigravity_upgrade_backfills_usage_and_tracks_live_model_switches(
+async def test_antigravity_backfills_uncounted_usage_and_tracks_live_model_switches(
     tmp_path: Path,
 ) -> None:
     record = tmp_path / "record.jsonl"
@@ -222,12 +191,18 @@ async def test_antigravity_upgrade_backfills_usage_and_tracks_live_model_switche
     )
     _ = record.write_text(row1 + "\n")
     stat = record.stat()
-    db_path = tmp_path / "legacy-v1.db"
-    _seed_legacy_v1_bridge_db(db_path, record, offset=stat.st_size, seq=10)
-
-    state = open_state(db_path, _BINDING, darwin=False)
-    migrated = state.checkpoint()
-    assert (migrated.offset, migrated.usage_offset, migrated.seq) == (stat.st_size, 0, 10)
+    state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
+    # The whole record is read, and none of its usage is counted yet.
+    state.stage(
+        Checkpoint(
+            offset=stat.st_size,
+            file_id=f"{stat.st_dev}:{stat.st_ino}",
+            anchor=sha256(record.read_bytes()[-4096:]).hexdigest(),
+            seq=10,
+            status="idle",
+        ),
+        (),
+    )
 
     host = _EventHost(watermark=10)
     async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http:

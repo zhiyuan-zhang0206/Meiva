@@ -409,10 +409,9 @@ class ManagedBirthService:
 
     def _meiva_harness_threads(self) -> set[int]:
         return {
-            profile.thread_id
+            entry.meiva_harness.thread_id
             for entry in self._entries.values()
-            for profile in (entry.meiva_harness, entry.meiva_harness_fallback)
-            if profile is not None
+            if entry.meiva_harness is not None
         }
 
     def _prepare_entry(

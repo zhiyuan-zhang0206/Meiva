@@ -3,11 +3,7 @@
 // Stored `timeline_items.payload` holds the raw text emitted by the model or harness;
 // display stripping and primary vs. secondary routing happen exclusively here at read time.
 
-import {
-  DISPLAY_TO_USER,
-  HIDE_FROM_USER,
-  USER_REPLY_HEADER,
-} from "@/lib/contracts/constants-generated";
+import { DISPLAY_TO_USER, HIDE_FROM_USER } from "@/lib/contracts/constants-generated";
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 
 export interface AssistantVisibility {
@@ -24,7 +20,7 @@ export interface AssistantVisibilityInput {
   readonly explicit_visibility?: boolean | null;
 }
 
-function stripHeaderSeparator(rest: string): string {
+function stripMarkerSeparator(rest: string): string {
   let idx = 0;
   while (idx < rest.length && (rest[idx] === " " || rest[idx] === "\t")) {
     idx += 1;
@@ -49,7 +45,7 @@ export function parseReplyVisibility(
     [HIDE_FROM_USER, false],
   ] as const) {
     if (trimmed.startsWith(marker)) {
-      const body = stripHeaderSeparator(trimmed.slice(marker.length));
+      const body = stripMarkerSeparator(trimmed.slice(marker.length));
       return body.trim().length > 0
         ? { displayText: body, visible }
         : { displayText: "", visible: false };
@@ -68,16 +64,6 @@ function resolvePrefixReply(
     return { displayText: "", visible: false };
   }
   return null;
-}
-
-export function stripUserReplyPrefix(
-  text: string,
-): { readonly matched: boolean; readonly body: string } {
-  const trimmed = text.trimStart();
-  if (!trimmed.startsWith(USER_REPLY_HEADER)) {
-    return { matched: false, body: text };
-  }
-  return { matched: true, body: stripHeaderSeparator(trimmed.slice(USER_REPLY_HEADER.length)) };
 }
 
 export function classifyAssistantReply(item: AssistantVisibilityInput): AssistantVisibility {
@@ -107,12 +93,6 @@ export function classifyAssistantReply(item: AssistantVisibilityInput): Assistan
       return { displayText: resolved.displayText, userFacing: resolved.visible };
     }
     return { displayText: item.payload, userFacing: false };
-  }
-  const legacy = stripUserReplyPrefix(item.payload);
-  if (legacy.matched) {
-    return legacy.body.trim().length > 0
-      ? { displayText: legacy.body, userFacing: true }
-      : { displayText: "", userFacing: false };
   }
   return { displayText: item.payload, userFacing: !nonHumanWake };
 }

@@ -254,9 +254,6 @@ def _selected_client(
 
 
 def _verify_agent_number(entry: AgentConfig, number: int | None) -> None:
-    handoff = entry.external_handoff
-    if handoff is not None and handoff.alias is not None and number != handoff.alias:
-        raise ResumeEvidenceError("External handoff names another Agent number")
     if entry.meiva_harness is None or number is None:
         return
     if number != entry.meiva_harness.thread_id:

@@ -67,7 +67,6 @@ from .host_projection import (
     scan_external_record,
 )
 from .input_context import (
-    external_handoff_context,
     render_external_window,
 )
 
@@ -81,7 +80,6 @@ class _SessionContext:
     identity: str
     window: ContextWindow
     registration: ProcessSDKRegistration
-    handoff: str | None
     history: tuple[str, ...]
     fresh: bool
     initial: bool = True
@@ -138,7 +136,7 @@ class HostHarnessAdapter:
         config = self._configs[agent]
         validate_directories(config)
         binding = await asyncio.to_thread(self._resumable_binding, agent, config)
-        resume, handoff, history = await asyncio.to_thread(
+        resume, history = await asyncio.to_thread(
             self._resume_context, agent, first, config, binding
         )
         if config.harness is Harness.ANTIGRAVITY:
@@ -175,7 +173,6 @@ class HostHarnessAdapter:
             identity,
             ContextWindow(resumed=resume is not None),
             registration,
-            handoff,
             history,
             resume is None,
         )
@@ -216,23 +213,23 @@ class HostHarnessAdapter:
         first: HarnessTurn | None,
         config: HostHarnessConfig,
         binding: SessionRecord | None,
-    ) -> tuple[str | None, str | None, tuple[str, ...]]:
+    ) -> tuple[str | None, tuple[str, ...]]:
         with self._writes.local_turn_transaction(agent, write=False) as (conn, authority):
             if not authority.writable:
                 raise ValueError("Agent is not active on this host")
             if first is None:
                 if binding is not None:
-                    return binding.session_id, None, ()
+                    return binding.session_id, ()
                 previous = latest_projected_turn(conn, harness=config.harness.value)
                 if previous is None:
                     raise ValueError("There is no provider session to compact")
-                return previous.result.session_id, None, ()
-        resume, handoff, history = self._prepare_resume(first, config)
+                return previous.result.session_id, ()
+        resume, history = _prepare_resume(first, config)
         if binding is not None and (
             first.previous is None or first.previous.result.harness == config.harness.value
         ):
-            return binding.session_id, None, history if resume == binding.session_id else ()
-        return resume, handoff, history
+            return binding.session_id, history if resume == binding.session_id else ()
+        return resume, history
 
     def _bind_session(
         self,
@@ -329,7 +326,6 @@ class HostHarnessAdapter:
         entry = await self._input.prepare(
             turn,
             config,
-            context.handoff if initial else None,
             fresh_session=fresh,
             history=context.history if initial else (),
             prompted=context.prompted,
@@ -403,33 +399,20 @@ class HostHarnessAdapter:
     def context_usage_store(self) -> ContextUsageStore:
         return self._context_usage
 
-    def _prepare_resume(
-        self, request: HarnessTurn, config: HostHarnessConfig
-    ) -> tuple[str | None, str | None, tuple[str, ...]]:
-        previous, handoff = request.previous, config.external_handoff
-        if previous is None:
-            if handoff is not None:
-                raise ValueError("The external handoff has no completed source turn")
-            return None, None, ()
-        result = previous.result
-        provider_home = config.record_provider_home(result.harness)
-        if provider_home is None:
-            raise ValueError("The confirmed provider session belongs to a different harness")
-        if result.harness == config.harness.value:
-            reply = previous.reply
-            return result.session_id, None, () if reply is None else (reply,)
-        receipt = request.inbound.receipt
-        if (
-            handoff is None
-            or not handoff.matches_result(result)
-            or receipt.inbox_id <= handoff.inbox_id
-        ):
-            raise ValueError("The input is outside the external handoff boundary")
-        return None, None if request.opening_notes else external_handoff_context(handoff), ()
-
     def _record_keys(self, agent: UUID) -> tuple[str, ...]:
         with self._writes.local_turn_transaction(agent, write=False) as (conn, _):
             return record_input_keys(conn)
+
+
+def _prepare_resume(
+    request: HarnessTurn, config: HostHarnessConfig
+) -> tuple[str | None, tuple[str, ...]]:
+    previous = request.previous
+    if previous is None:
+        return None, ()
+    if previous.result.harness != config.harness.value:
+        raise ValueError("The confirmed provider session belongs to a different harness")
+    return previous.result.session_id, () if previous.reply is None else (previous.reply,)
 
 
 def _record_source(config: HostHarnessConfig) -> ExternalRecordSource:

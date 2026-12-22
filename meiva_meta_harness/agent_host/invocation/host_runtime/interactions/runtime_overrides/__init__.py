@@ -87,7 +87,6 @@ def _entry(config: HostConfig, base: AgentConfig, harness: Harness) -> AgentConf
             **base.model_dump(),
             "harness": harness,
             "meiva_harness": None,
-            "external_handoff": None,
             "reasoning_effort": None,
         }
     )
@@ -148,10 +147,7 @@ class RuntimeStore:
             previous = latest_projected_turn(conn)
         if previous is None:
             return entry
-        handoff = entry.external_handoff
-        if is_built_in(previous.result.harness) or (
-            handoff is not None and handoff.matches_result(previous.result)
-        ):
+        if is_built_in(previous.result.harness):
             return entry
         return _entry(self.config, entry, Harness(previous.result.harness))
 
@@ -172,9 +168,6 @@ class RuntimeStore:
                     **base.model_dump(),
                     **updates,
                     "harness": harness,
-                    "meiva_harness": base.meiva_harness or base.meiva_harness_fallback,
-                    "meiva_harness_fallback": None,
-                    "external_handoff": None,
                 }
             )
         entry = _entry(self.config, base, harness)
@@ -342,10 +335,6 @@ class RuntimeHarnesses:
             and (saved.switched or (saved.pin is not None and saved.pin.transition is not None))
             and previous is not None
             and previous.result.harness != profile.harness.value
-            and (
-                profile.external_handoff is None
-                or not profile.external_handoff.matches_result(previous.result)
-            )
         ):
             switch_previous = await asyncio.to_thread(
                 self.store.previous_in, agent, profile.harness
@@ -356,8 +345,6 @@ class RuntimeHarnesses:
                 if switch_previous is None
                 else PreviousTurn(switch_previous, previous.reply),
             )
-            if profile.external_handoff is not None:
-                adapter = self.make_adapter({agent: replace(profile, external_handoff=None)})
         session = await adapter.open_session(agent, first)
         self.sessions[session] = adapter
         return session

@@ -325,10 +325,7 @@ def _attach_image_captions(content: MessageContent) -> list[str] | None:
             continue
         previous = blocks[index - 1] if index > 1 else None
         if not (isinstance(previous, dict) and previous.get("type") == "text"):
-            raise ValueError(
-                "attach image has no per-image caption block; "
-                "legacy attach messages require the final migration"
-            )
+            raise ValueError("attach image has no per-image caption block")
         caption = previous.get("text")
         if not isinstance(caption, str):
             raise TypeError("attach caption block text must be a string")

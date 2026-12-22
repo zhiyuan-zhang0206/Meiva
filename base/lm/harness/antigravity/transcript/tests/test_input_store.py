@@ -19,7 +19,6 @@ from base.lm.harness.antigravity.transcript.input_store import (
     input_row_digest,
     inputs_path,
     inputs_path_for,
-    legacy_received_keys,
     load_ledger,
     prompt_image_count,
     prompt_text_sha256,
@@ -301,7 +300,6 @@ def test_projection_binding_retains_explicit_legacy_delivery_proof(
     assert bindings == (
         BoundInput("steer-1", file_rows[1].offset, input_row_digest(file_rows[1].row)),
     )
-    assert legacy_received_keys(bound_rows, ["steer-1", "legacy", "spoof"]) == {"legacy"}
 
 
 def test_verified_context_keys_requires_done_user_input_and_llm_entry_evidence() -> None:

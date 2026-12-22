@@ -430,18 +430,6 @@ def received_keys(rows: Iterable[Mapping[str, object]], keys: Sequence[str]) -> 
     return {key for row in rows if (key := row_input_key(row, keys)) is not None}
 
 
-def legacy_received_keys(rows: Iterable[Mapping[str, object]], keys: Sequence[str]) -> set[str]:
-    by_digest = {text_sha256(key): key for key in keys}
-    found: set[str] = set()
-    for row in rows:
-        content = row.get("content")
-        if row.get("type") == "USER_INPUT" and isinstance(content, str):
-            key = by_digest.get(legacy_marker_digest(content) or "")
-            if key is not None:
-                found.add(key)
-    return found
-
-
 _PLANNER_STARTED_STATUSES = frozenset({"DONE", "GENERATING", "RUNNING"})
 
 

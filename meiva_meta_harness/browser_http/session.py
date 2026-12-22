@@ -21,7 +21,6 @@ from meiva_meta_harness.storage.schemas.browser_sessions import BROWSER_SESSIONS
 
 _BROWSER_ORIGIN = "X-Meiva-Browser-Origin"
 _COOKIE_PATH = "/api"
-_LEGACY_COOKIE_PATH = "/api/node"
 _TTL = 12 * 60 * 60
 _IDLE_TTL = 2 * 60 * 60
 _MAX_SESSIONS = 512
@@ -275,14 +274,13 @@ class NodeSessions:
             scope = self._browser(request)
             self._revoke(request, scope)
             reply = JSONResponse(AuthAck(ok=True).model_dump(mode="json"), headers=_NO_CACHE)
-            for cookie_path in (_COOKIE_PATH, _LEGACY_COOKIE_PATH):
-                reply.delete_cookie(
-                    scope.cookie,
-                    path=cookie_path,
-                    secure=scope.secure,
-                    httponly=True,
-                    samesite="strict",
-                )
+            reply.delete_cookie(
+                scope.cookie,
+                path=_COOKIE_PATH,
+                secure=scope.secure,
+                httponly=True,
+                samesite="strict",
+            )
             return reply
 
         return router

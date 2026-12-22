@@ -64,7 +64,7 @@ def __getattr__(name: str) -> object:
         if host is not None:
             alias = host.identity().alias
             if alias is None:
-                raise ValueError("This Node Agent has no verified legacy number; use AGENT_UUID")
+                raise ValueError("This Node Agent has no verified number; use AGENT_UUID")
             return alias
         # Re-export the framework-internal identity as a plain int (the None
         # placeholder before bootstrap). `meiva.help(meiva.self)` still documents

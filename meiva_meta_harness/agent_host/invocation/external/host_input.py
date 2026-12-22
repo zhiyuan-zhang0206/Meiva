@@ -109,10 +109,10 @@ class ExternalInputComposer:
         return blocks, raw_content, source
 
     async def _steps_context(
-        self, request: HarnessTurn, config: HostHarnessConfig, handoff: str | None, *, fresh: bool
+        self, request: HarnessTurn, config: HostHarnessConfig, *, fresh: bool
     ) -> str | None:
         if not (
-            (handoff is not None or fresh)
+            fresh
             and not request.opening_notes
             and config.display_to_user
             and (config.tools is None or config.tools.may_set_steps)
@@ -142,7 +142,6 @@ class ExternalInputComposer:
         self,
         request: HarnessTurn,
         config: HostHarnessConfig,
-        handoff: str | None = None,
         *,
         fresh_session: bool = False,
         history: tuple[str, ...] = (),
@@ -175,13 +174,12 @@ class ExternalInputComposer:
             now=now,
             inputs=policy,
         )
-        steps_context = await self._steps_context(request, config, handoff, fresh=fresh_session)
+        steps_context = await self._steps_context(request, config, fresh=fresh_session)
         lead = _turn_notes(
             policy=policy,
             now=now,
             notes=notes,
             opening=request.opening_notes,
-            handoff_context=handoff,
             steps_context=steps_context,
         )
         return HarnessInput(request.key, self._typed_blocks(blocks, lead))
@@ -259,11 +257,8 @@ def _turn_notes(
     now: datetime,
     notes: list[str],
     opening: tuple[OpeningNote, ...],
-    handoff_context: str | None,
     steps_context: str | None,
 ) -> str:
-    if handoff_context is not None:
-        notes.append(note(handoff_context, NoteTag.HARNESS_SWITCH, now=now, inputs=policy).text)
     if steps_context is not None:
         notes.append(note(steps_context, NoteTag.CONTEXT, now=now, inputs=policy).text)
     return "\n\n".join((*(item.text for item in opening), *notes))

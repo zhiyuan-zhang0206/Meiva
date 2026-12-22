@@ -46,7 +46,6 @@ def test_multi_select_and_comment_keep_canonical_order() -> None:
 def test_numbered_reply_without_other_preserves_following_lines_as_note() -> None:
     answer = parse_numbered_answer(choice(), "2,1\nUse option 2 first.\nThen option 1.")
     assert answer.option_ids == ["web", "desktop"]
-    assert answer.other_text is None
     assert answer.comment == "Use option 2 first.\nThen option 1."
 
 
@@ -80,7 +79,7 @@ def test_a_bare_zero_is_not_an_answer() -> None:
         {"option_ids": ["unknown"]},
         {"option_ids": ["web", "web"]},
         {"text": "yes"},
-        {"other_text": " "},
+        {"other_text": "Desktop"},
         {"extra": "ignored?"},
     ],
 )

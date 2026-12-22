@@ -31,7 +31,6 @@ from base.api_contracts.host.status import (
 from base.api_contracts.identity import parse_agent_uuid
 from base.api_contracts.runtime_event import MAX_SEQ
 from meiva.support.credentials import relative_credentials_path
-from meiva_meta_harness.agent_host.invocation.host_local import ExternalHarnessHandoff
 from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
 from meiva_meta_harness.host_deploy import LocalDeployConfig
 
@@ -109,10 +108,8 @@ class AgentConfig(_ConfiguredRoute):
     label: str | None = None
     display_to_user: bool = True
     meiva_harness: MeivaHarnessProfile | None = None
-    meiva_harness_fallback: MeivaHarnessProfile | None = None
     model: Annotated[str, Field(min_length=1)] | None = None
     reasoning_effort: str | None = None
-    external_handoff: ExternalHarnessHandoff | None = None
 
     @field_validator("reasoning_effort")
     @classmethod
@@ -128,24 +125,8 @@ class AgentConfig(_ConfiguredRoute):
         return self
 
     @model_validator(mode="after")
-    def validate_external_handoff(self) -> Self:
-        handoff = self.external_handoff
-        if handoff is not None and (
-            not self.activate
-            or self.harness is Harness.MEIVA
-            or self.model is None
-            or self.harness.value == handoff.from_harness
-        ):
-            raise ValueError(
-                "An external handoff requires two different harnesses on the active placement"
-            )
-        return self
-
-    @model_validator(mode="after")
     def validate_meiva_harness_profile(self) -> Self:
         if self.harness is Harness.MEIVA:
-            if self.meiva_harness_fallback is not None:
-                raise ValueError("A Meiva agent cannot configure Meiva as its fallback")
             self._require_meiva_harness_launch_profile()
         elif self.meiva_harness is not None:
             raise ValueError("Meiva Harness launch configuration requires harness 'meiva'")
@@ -272,10 +253,9 @@ class HostConfig(NodeConfig):
     @model_validator(mode="after")
     def validate_meiva_harness_threads(self) -> Self:
         meiva_harness_threads = [
-            profile.thread_id
+            agent.meiva_harness.thread_id
             for agent in self.agents
-            for profile in (agent.meiva_harness, agent.meiva_harness_fallback)
-            if profile is not None
+            if agent.meiva_harness is not None
         ]
         if len(set(meiva_harness_threads)) != len(meiva_harness_threads):
             raise ValueError("Meiva Harness thread IDs on this node must be unique")
@@ -290,12 +270,6 @@ class HostConfig(NodeConfig):
                 and self.executable_for(agent.harness) is None
             ):
                 raise ValueError(f"{agent.harness.value} requires an executable")
-            if (
-                agent.activate
-                and agent.meiva_harness_fallback
-                and self.meiva_harness_executable is None
-            ):
-                raise ValueError("Meiva Harness fallback requires an executable")
         return self
 
     def provider_for(self, agent: AgentConfig, *, user_home: Path) -> tuple[Path, Path]:

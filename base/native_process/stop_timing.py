@@ -22,16 +22,6 @@ TURN_NO_PROGRESS_TIMEOUT_S = 2400.0
 
 
 # meiva:note
-# Legacy graceful-exit drain bound (30 s) retained beside the stop clocks; no code in
-# the current tree reads it.
-HOST_GRACEFUL_EXIT_DRAIN_S = 30.0
-
-# meiva:note
-# Legacy restart interrupt grace (10 s) retained beside the stop clocks; no code in the
-# current tree reads it.
-RESTART_INTERRUPT_GRACE_S = 10.0
-
-# meiva:note
 # Poll cadence of the interrupt watcher: how soon an in-flight model call or code run
 # notices a durable cancel. The watcher polls the running turn's stop state in the
 # agent's `agent.db` (`host_turns` and `host_turn_cancel_requests`, read by the
@@ -39,24 +29,6 @@ RESTART_INTERRUPT_GRACE_S = 10.0
 # sharing a wake listener with the claim node's idle wait; see
 # `meiva_harness/agent/runtime/control/_watch.py`.
 INTERRUPT_POLL_S = 2.0
-
-# meiva:note
-# Legacy host stop ceiling (50 s) retained beside the stop clocks; no code in the
-# current tree reads it. The host plist rendered by `host_deploy` uses
-# `unit_lifecycle`'s service shape 30 s `ExitTimeOut`.
-HOST_STOP_CEILING_S = 50.0
-
-# meiva:note
-# Legacy ops drain bound (15 s) retained beside the stop clocks; no code in the current
-# tree reads it.
-OPS_DRAIN_S = 15.0
-
-
-# meiva:note
-# Legacy stop margin retained beside the stop clocks after the root supervisor was
-# retired; nothing in the current tree reads it.
-STOP_MARGIN_S = 5.0
-
 
 # meiva:note
 # The process-lifecycle stop ladder's shared bounds (table rows in

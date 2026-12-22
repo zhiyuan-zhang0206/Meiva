@@ -11,16 +11,13 @@ from typing import Literal, NoReturn, TypeGuard, get_args
 from langchain_core.messages import (
     AIMessage,
     AIMessageChunk,
-    AnyMessage,
     BaseMessage,
-    SystemMessage,
 )
 from langchain_core.runnables import RunnableConfig
 from langgraph.errors import GraphBubbleUp
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 
-from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
 from base.api_contracts.conversation.user_delivery import UserDeliveryMode
 from base.api_contracts.ended_with import BUDGET
 from base.api_contracts.harness.values import NoteTag
@@ -51,7 +48,6 @@ from meiva_harness.input_composer.reply_visibility import (
     reply_visibility_note,
 )
 from meiva_harness.lm.catalog import ModelCatalog, require_model_catalog
-from meiva_harness.lm.content import message_content
 from meiva_harness.messages.kwargs import read_meiva_kwargs
 
 from ._backoff import WAIT_JITTER_SPAN_S, Attempt, RetryPolicy, assess_failure, budget_spent
@@ -292,24 +288,6 @@ def _is_reply_correction(messages: Sequence[BaseMessage]) -> bool:
     return False
 
 
-def _messages_with_current_visibility_rule(messages: Sequence[AnyMessage]) -> list[AnyMessage]:
-    messages = list(messages)
-    if messages and isinstance(head := messages[0], SystemMessage):
-        content = message_content(head)
-        if isinstance(content, str) and "## Output visibility by wake source" in content:
-            start = content.index("## Output visibility by wake source")
-            end = content.find("\n\nOn a new question", start)
-            if end >= 0:
-                updated = (
-                    content[:start]
-                    + REPLY_VISIBILITY_RULE
-                    + content[end:]
-                    + "\n\nThe visibility rule above supersedes any earlier reply-prefix instructions."
-                )
-                messages[0] = head.model_copy(update={"content": updated})
-    return messages
-
-
 async def _llm_node_impl(
     state: _state.AgentState,
     runtime: Runtime[MeivaContext],
@@ -342,7 +320,7 @@ async def _llm_node_impl(
 
     chunks: list[AIMessageChunk] = []
 
-    messages = _messages_with_current_visibility_rule(state.messages)
+    messages = list(state.messages)
 
     cancelled_cmd = await race_stream_vs_cancel(
         ctx,
