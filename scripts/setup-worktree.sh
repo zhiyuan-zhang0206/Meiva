@@ -145,13 +145,20 @@ bootstrap() {
   python3 "$SCRIPT_DIR/host_ops/guard_editable_venv.py" "$REPO_ROOT"
 
   echo "→ locked Python install …"
+  # An older Python can link a SQLite the stores refuse: `.venv` on one is rebuilt, never kept.
+  local python
+  if [ -x .venv/bin/python ] && ! python3 "$SCRIPT_DIR/provision/project_python.py" --check .venv/bin/python; then
+    echo "→ rebuilding .venv on a Python that fits …"
+    rm -rf .venv
+  fi
   # System `python3` on macOS is 3.9 (no `tomllib`), so before `.venv` exists run the
-  # stdlib installer under uv's checkout-pinned Python in a single uncompiled pass.
+  # stdlib installer under the interpreter `.venv` gets, in a single uncompiled pass.
   if [ -x .venv/bin/python ]; then
     .venv/bin/python "$REPO_ROOT/meiva_meta_harness/cli/python_install.py" --locked --inexact --no-compile-bytecode
   else
-    uv run --no-project --python "$(tr -d '[:space:]' < "$REPO_ROOT/.python-version")" \
-      python "$REPO_ROOT/meiva_meta_harness/cli/python_install.py" --locked --inexact --no-compile-bytecode
+    python="$(python3 "$SCRIPT_DIR/provision/project_python.py")"
+    uv run --no-project --python "$python" \
+      python "$REPO_ROOT/meiva_meta_harness/cli/python_install.py" --locked --inexact --no-compile-bytecode --python "$python"
   fi
 
   # meiva:note
@@ -177,6 +184,8 @@ bootstrap() {
   echo "→ verifying …"
   { [ -d .venv ] && [ ! -L .venv ]; } || die ".venv must be a real directory inside $REPO_ROOT, never a symlink"
   [ -x .venv/bin/python ] || die ".venv/bin/python is missing"
+  python3 "$SCRIPT_DIR/provision/project_python.py" --check .venv/bin/python \
+    || die ".venv is on a Python this checkout cannot use — delete .venv and rerun"
   # meiva:note
   # The Python-side hooks run the TypeScript analyzer, which loads the frontend dependencies of
   # this checkout; without them every hook fails with a module-not-found stack that reads like a

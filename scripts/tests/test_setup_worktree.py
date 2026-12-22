@@ -24,15 +24,23 @@ _SEEDED = (
     "scripts/setup-worktree.sh",
     "scripts/hooks/prod-source.sh",
     "scripts/provision/check_git_hooks.py",
+    "scripts/provision/project_python.py",
     "scripts/host_ops/guard_editable_venv.py",
 )
+# meiva:note
+# The interpreters are stubs too: `-B` marks the fitness probe of `project_python.py`, which a
+# virtualenv holding an `unfit` file fails.
 _UV = """\
 #!/bin/sh
+if [ "$1" = python ] && [ "$2" = list ]; then
+  [ -n "${NO_FIT_PYTHON:-}" ] || echo "cpython-3.12-stub    $(dirname "$0")/fit-python"
+  exit 0
+fi
 echo "uv $* @ $PWD" >> "$SETUP_CALLS"
 [ -z "${FAIL_UV:-}" ] || { echo "uv: simulated failure" >&2; exit 1; }
 if [ "$1" = run ]; then
   mkdir -p .venv/bin
-  printf '#!/bin/sh\\necho "python $* @ $PWD" >> "$SETUP_CALLS"\\nif [ "$1" = -I ] && [ -n "${FAIL_IMPORT_PROOF:-}" ]; then echo "schedules imports /elsewhere/site-packages/schedules instead of this worktree" >&2; exit 1; fi\\n' > .venv/bin/python
+  printf '#!/bin/sh\\nif [ "$2" = -B ]; then [ ! -e .venv/unfit ] || { echo "linked SQLite is too old" >&2; exit 1; }; exit 0; fi\\necho "python $* @ $PWD" >> "$SETUP_CALLS"\\nif [ "$1" = -I ] && [ -n "${FAIL_IMPORT_PROOF:-}" ]; then echo "schedules imports /elsewhere/site-packages/schedules instead of this worktree" >&2; exit 1; fi\\n' > .venv/bin/python
   chmod +x .venv/bin/python
   [ -z "${REWRITE_LOCK:-}" ] || echo rewritten >> uv.lock
 fi
@@ -60,7 +68,7 @@ class _World:
     def __init__(self, root: Path, *, hooks: bool = True, main: Path | None = None) -> None:
         self.root = root
         self.calls_file = root / "calls.log"
-        self.stubs = _stub_dir(root, "stubs", uv=_UV, pnpm=_PNPM)
+        self.stubs = _stub_dir(root, "stubs", uv=_UV, pnpm=_PNPM, **{"fit-python": "#!/bin/sh\n"})
         self.origin = root / "origin.git"
         self.main = main or (root / "main-clone")
         self.git(root, "init", "-q", "--bare", "--initial-branch=main", str(self.origin))
@@ -218,11 +226,11 @@ def test_creates_the_worktree_off_fresh_origin_main_and_bootstraps_in_order(
         check=False,
     )
     assert tracking.returncode == 1
-    pin = (_REPO / ".python-version").read_text().strip()
+    fit = world.stubs / "fit-python"
     assert world.calls() == [
         (
-            f"uv run --no-project --python {pin} python {path}/meiva_meta_harness/cli/python_install.py"
-            " --locked --inexact --no-compile-bytecode",
+            f"uv run --no-project --python {fit} python {path}/meiva_meta_harness/cli/python_install.py"
+            f" --locked --inexact --no-compile-bytecode --python {fit}",
             path,
         ),
         ("pnpm install --frozen-lockfile", path / "ui/web"),
@@ -256,12 +264,12 @@ def test_rerunning_only_rebootstraps_the_existing_worktree(world: _World) -> Non
     assert again.stdout.splitlines()[-1] == _ready_line(path, "meiva-t1")
     assert world.git(path, "rev-parse", "HEAD") == head
     assert world.git(world.main, "worktree", "list").count("\n") == 1  # main + t1 only
-    pin = (_REPO / ".python-version").read_text().strip()
+    fit = world.stubs / "fit-python"
     first_calls, rerun_calls = world.calls()[:3], world.calls()[3:]
     assert first_calls == [
         (
-            f"uv run --no-project --python {pin} python {path}/meiva_meta_harness/cli/python_install.py"
-            " --locked --inexact --no-compile-bytecode",
+            f"uv run --no-project --python {fit} python {path}/meiva_meta_harness/cli/python_install.py"
+            f" --locked --inexact --no-compile-bytecode --python {fit}",
             path,
         ),
         ("pnpm install --frozen-lockfile", path / "ui/web"),
@@ -411,6 +419,28 @@ def test_a_symlinked_venv_is_refused_on_rerun(world: _World, tmp_path: Path) -> 
 
     assert done.returncode != 0
     assert "symlink" in done.stderr
+
+
+def test_a_venv_on_an_unfit_python_is_rebuilt(world: _World) -> None:
+    assert world.setup("t1").returncode == 0
+    path = world.worktree("t1")
+    (path / ".venv/unfit").touch()
+
+    done = world.setup(cwd=path)
+
+    assert done.returncode == 0, done.stderr
+    assert "linked SQLite is too old" in done.stderr
+    assert not (path / ".venv/unfit").exists()
+    assert [command.split()[:2] for command, _ in world.calls()].count(["uv", "run"]) == 2
+
+
+def test_without_a_fit_python_the_bootstrap_stops_before_installing(world: _World) -> None:
+    done = world.setup("t1", NO_FIT_PYTHON="1")
+
+    assert done.returncode != 0
+    assert "Upgrade uv" in done.stderr
+    assert not (world.worktree("t1") / ".venv").exists()
+    assert not any(command.startswith("pnpm") for command, _ in world.calls())
 
 
 def test_a_leaked_virtual_env_does_not_steer_the_bootstrap(world: _World, tmp_path: Path) -> None:
