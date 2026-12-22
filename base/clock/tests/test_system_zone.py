@@ -1,3 +1,4 @@
+import zoneinfo
 from datetime import UTC, timedelta, timezone
 from pathlib import Path
 
@@ -34,3 +35,11 @@ def test_without_tz_or_a_link_the_local_offset_is_the_zone(tmp_path: Path) -> No
 def test_a_zone_without_an_iana_name_keeps_utc() -> None:
     assert zone_name("Asia/Shanghai") == "Asia/Shanghai"
     assert zone_name(_OFFSET) == "UTC"
+
+
+def test_zones_are_known_on_a_system_without_zone_data() -> None:
+    zoneinfo.reset_tzpath(())
+    try:
+        assert zoneinfo.ZoneInfo.no_cache("UTC").key == "UTC"
+    finally:
+        zoneinfo.reset_tzpath()

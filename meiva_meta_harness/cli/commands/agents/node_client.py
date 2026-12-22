@@ -238,18 +238,27 @@ def _send(client: httpx.Client, opts: _SendOptions) -> None:
     key = opts.client_message_id
     if opts.node_operation_id is not None:
         key = node_operation_key(opts.node_operation_id)
-        print(f"meiva agents: retry with --client-message-id {key}", file=sys.stderr, flush=True)
     if key is None:
         raise ValueError(
             "supply --new-operation for a new Node chat or --client-message-id to retry"
         )
     agent = opts.agent_id
     delivery = "queue" if opts.queue else "steer"
-    response = client.post(
-        f"{_AGENTS}/{agent}/inbox",
-        json={"operation_key": key, "content": opts.content, "delivery": delivery},
-    )
-    _ = response.raise_for_status()
+    try:
+        response = client.post(
+            f"{_AGENTS}/{agent}/inbox",
+            json={"operation_key": key, "content": opts.content, "delivery": delivery},
+        )
+        _ = response.raise_for_status()
+    except (httpx.HTTPError, KeyboardInterrupt) as error:
+        refused = isinstance(error, httpx.HTTPStatusError) and error.response.is_client_error
+        if opts.client_message_id is None and not refused:
+            print(
+                f"meiva agents: the message may or may not have arrived; to try again without a "
+                f"second one, use --client-message-id {key}",
+                file=sys.stderr,
+            )
+        raise
     receipt = SendReceipt.model_validate_json(response.content)
     if receipt.operation_key != key:
         raise ValueError("host returned a receipt for another operation")

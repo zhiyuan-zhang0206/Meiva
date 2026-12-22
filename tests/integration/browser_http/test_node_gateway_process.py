@@ -159,7 +159,7 @@ async def test_node_user_keyspace_preserves_receipts(
             assert code == 0, error
             accepted = _RECEIPT.validate_json(output)
             new_key = str(accepted["operation_key"])
-            assert new_key.startswith("node-send-v2:") and error.endswith(f"{new_key}\n")
+            assert new_key.startswith("node-send-v2:") and error == ""
             assert accepted["inserted"] is True
             _ = await _completed(web, accepted["inbox_id"], "reply 2: a distinct new operation")
             code, output, error = await user_cli(home, *operation, "--client-message-id", new_key)
