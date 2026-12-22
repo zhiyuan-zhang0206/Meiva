@@ -104,7 +104,9 @@ class PeerBirths(Protocol):
 
     async def create_child(self, parent: UUID, request: SpawnAgent) -> int: ...
 
-    def authorize_remote_spawn(self, parent: UUID, request: SpawnAgent) -> str: ...
+    def with_harness(self, parent: UUID, request: SpawnAgent) -> SpawnAgent: ...
+
+    def authorize_remote_spawn(self, parent: UUID, request: SpawnAgent) -> SpawnAgent: ...
 
     async def create_external_child(
         self, request: SpawnAgent, *, spawner: UUID
@@ -312,7 +314,7 @@ async def spawn_external_agent(
     raw = dict(params)
     if isinstance(raw.get("harness"), str):
         raw["harness"] = Harness(str(raw["harness"]))
-    request = SpawnAgent.model_validate(raw)
+    request = births.with_harness(spawner_uuid, SpawnAgent.model_validate(raw))
     target_host = births.resolve_host(request.machine)
     if target_host == local_node:
         alias, agent_uuid = await births.create_external_child(request, spawner=spawner_uuid)

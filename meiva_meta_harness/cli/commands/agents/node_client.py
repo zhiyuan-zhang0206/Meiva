@@ -50,6 +50,8 @@ from .node_questions import (
 _AGENTS = "/api/agents"
 # How long a Node gateway call may take before the CLI reports a timeout (not unreachable).
 GATEWAY_TIMEOUT_S = 10.0
+# Longer than a configure waits for another machine to check the model against its catalogue.
+_CONFIGURE_TIMEOUT_S = 30.0
 _NODE_ERROR = TypeAdapter(dict[str, object])
 
 
@@ -289,7 +291,7 @@ def _post_host_local(
         token_file = meiva_token_file(config_path.parent)
         config = _Config(url=f"http://127.0.0.1:{host.port}", token_file=token_file)
         with _open_client(config) as client:
-            response = client.post(path, json=payload)
+            response = client.post(path, json=payload, timeout=_CONFIGURE_TIMEOUT_S)
         if response.is_error:
             error = _NODE_ERROR.validate_json(response.content).get("error")
             print(

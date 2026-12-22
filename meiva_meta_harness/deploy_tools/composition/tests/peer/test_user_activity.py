@@ -490,7 +490,7 @@ def _birth_selection_config(
             True,
             Harness.CLAUDE_CODE,
             SpawnAgent(model="gemini-4-hydrogen", label="worker"),
-            (Harness.ANTIGRAVITY, "gemini-4-hydrogen", None),
+            (Harness.CLAUDE_CODE, "gemini-4-hydrogen", None),
         ),
         (
             True,
@@ -513,7 +513,7 @@ def _birth_selection_config(
             True,
             Harness.CODEX,
             SpawnAgent(model="claude-sonnet-4-6", label="worker"),
-            (Harness.CLAUDE_CODE, "claude-sonnet-4-6", None),
+            (Harness.CODEX, "claude-sonnet-4-6", None),
         ),
         (
             True,
@@ -626,7 +626,8 @@ async def test_birth_supports_grandchild_and_external_caller(
     )
     first_entry = registered[0]
     _ = await birth.create_child(
-        first_entry.agent, SpawnAgent(model="gemini-4-hydrogen", label="worker")
+        first_entry.agent,
+        SpawnAgent(harness=Harness.ANTIGRAVITY, model="gemini-4-hydrogen", label="worker"),
     )
     external_spawn = SpawnAgent(harness=Harness.CODEX, model="gpt-6.3-astra", label="worker")
     external_one = await birth.create_external_child(external_spawn, spawner=_EXTERNAL_A)

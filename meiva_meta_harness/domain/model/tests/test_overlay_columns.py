@@ -1,18 +1,14 @@
 # meiva:note
 # The overlay keys that are columns of the agent's row (`harness`), read by one function: a
 # missing key is None, a present key must name a `Harness` (an unknown value, a non-string or a null
-# is refused, never defaulted), the config fields come back without it, and the config-field
-# validators reject the key as unknown if it reaches them.
+# is refused, never defaulted), and the config fields come back without it.
 
 from __future__ import annotations
-
-from pathlib import Path
 
 import pytest
 
 from base.api_contracts.agent_contract import Harness
-from meiva.support.model.overlay_columns import COLUMN_OVERLAY_KEYS, split_overlay_columns
-from meiva.support.model.overlay_validation import InvalidConfigOverlay, resolve_overlay_targets
+from meiva.support.model.overlay_columns import InvalidConfigOverlay, split_overlay_columns
 
 
 def test_a_missing_key_is_none_and_the_fields_are_untouched() -> None:
@@ -37,9 +33,3 @@ def test_the_split_does_not_mutate_its_input() -> None:
     overlay: dict[str, object] = {"harness": "codex", "llm_model": "m"}
     split_overlay_columns(overlay)
     assert overlay == {"harness": "codex", "llm_model": "m"}
-
-
-def test_the_config_field_validators_reject_a_key_that_was_not_taken_out(tmp_path: Path) -> None:
-    assert {"harness"} == COLUMN_OVERLAY_KEYS
-    with pytest.raises(InvalidConfigOverlay, match="overlay key 'harness' is not in"):
-        resolve_overlay_targets({"harness": "codex"})

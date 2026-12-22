@@ -25,6 +25,7 @@ AGENT_CALL_REPLY = "agent.sdk.reply"
 AGENT_SPAWN = "agent.sdk.spawn"
 AGENT_SPAWN_NODE = "agent.sdk.spawn-node"
 AGENT_SPAWN_REPLY = "agent.sdk.spawn.reply"
+SPAWN_ACTIONS = frozenset({AGENT_SPAWN, AGENT_SPAWN_NODE})
 
 
 class _Wire(BaseModel):

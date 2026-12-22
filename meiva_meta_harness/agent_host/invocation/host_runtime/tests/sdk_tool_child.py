@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from uuid import UUID, uuid4
 
+from base.api_contracts.agent_contract import Harness
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from meiva.support.host_sdk import HostSDKClient, HostSDKError, SpawnAgent
 
@@ -90,7 +91,12 @@ def main() -> None:
             elif action == "spawn-flexible":
                 reply = str(
                     client.spawn(
-                        SpawnAgent(model="gpt-6.3-astra", reasoning_effort="xhigh", label="worker")
+                        SpawnAgent(
+                            harness=Harness.CODEX,
+                            model="gpt-6.3-astra",
+                            reasoning_effort="xhigh",
+                            label="worker",
+                        )
                     )
                 )
             elif action == "set_steps":

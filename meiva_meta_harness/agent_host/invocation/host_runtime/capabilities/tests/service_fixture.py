@@ -347,11 +347,15 @@ class RecordedBirths:
         self.children.append((parent, request))
         return self.local_alias
 
-    def authorize_remote_spawn(self, parent: UUID, request: SpawnAgent) -> str:
+    def with_harness(self, parent: UUID, request: SpawnAgent) -> SpawnAgent:
+        del parent
+        return request
+
+    def authorize_remote_spawn(self, parent: UUID, request: SpawnAgent) -> SpawnAgent:
         self.remote_authorized.append((parent, request))
         if self.authorize_remote_exception is not None:
             raise self.authorize_remote_exception
-        return self.resolve_host(request.machine)
+        return request
 
     async def create_external_child(
         self, request: SpawnAgent, *, spawner: UUID

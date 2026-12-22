@@ -45,6 +45,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.turn_calls
     CallSource,
     TurnCancelPort,
 )
+from meiva_meta_harness.domain.birth.spawn_refusal import SpawnRefusedError
 from meiva_meta_harness.domain.inbox.host_write import (
     EXTERNAL_MCP_PRINCIPAL,
     NotCurrentHostError,
@@ -62,6 +63,7 @@ from meiva_meta_harness.fleet.agents.agent_call_wire import (
     AGENT_SPAWN,
     AGENT_SPAWN_NODE,
     AGENT_SPAWN_REPLY,
+    SPAWN_ACTIONS,
     AgentCall,
     AgentCallReply,
     RemoteSpawnCall,
@@ -71,6 +73,7 @@ from meiva_meta_harness.host.net.peer_exchange import (
     NOT_HOME_STATUS,
     PeerHTTPStatusError,
     PeerNotHomeReply,
+    PeerUnreachableError,
 )
 
 
@@ -328,11 +331,21 @@ class AgentPeerCalls:
         try:
             reply = await self.exchange(packet)
         except PeerHTTPStatusError as exc:
+            refusal = f"{target_node} refused the spawn: {exc.reason or exc}"
             if exc.status == 403:
-                raise PrincipalNotAuthorizedError("Remote spawn refused by target node") from exc
+                raise PrincipalNotAuthorizedError(refusal) from exc
             if exc.status == 422:
-                raise ValueError(f"{target_node} refused the spawn: {exc.reason or exc}") from exc
-            raise
+                raise ValueError(refusal) from exc
+            raise ConnectionError(refusal) from exc
+        except PeerUnreachableError as exc:
+            raise PeerUnreachableError(
+                f"{target_node} cannot be reached, so no Agent was created: {exc}"
+            ) from exc
+        except ConnectionError as exc:
+            raise ConnectionError(
+                f"{target_node} did not answer the spawn ({exc}). The Agent may exist: look for "
+                "it with meiva.agents.list_agents before you spawn again."
+            ) from exc
         if (reply.action, reply.sender, reply.audience) != (AGENT_SPAWN_REPLY, target_node, local):
             raise PeerContractError("Remote spawn reply is from a different node")
         verified = RemoteSpawnReply.model_validate_json(reply.body)
@@ -342,11 +355,11 @@ class AgentPeerCalls:
         return verified.alias, verified.agent
 
     def peer_handler(self) -> tuple[frozenset[str], PeerMessageExchange]:
-        return frozenset({AGENT_CALL, AGENT_CALL_NODE, AGENT_SPAWN, AGENT_SPAWN_NODE}), self.receive
+        return frozenset({AGENT_CALL, AGENT_CALL_NODE}) | SPAWN_ACTIONS, self.receive
 
     async def receive(self, packet: AgentMessagePacket) -> AgentMessagePacket:
         """Serve one call from another member; the peer route has admitted the sender."""
-        if packet.action in {AGENT_SPAWN, AGENT_SPAWN_NODE}:
+        if packet.action in SPAWN_ACTIONS:
             return await self.receive_spawn(packet)
         query = AgentCall.model_validate_json(packet.body)
         if packet.action == AGENT_CALL_NODE:
@@ -379,7 +392,10 @@ class AgentPeerCalls:
             machine=local,
             display_to_user=call.display_to_user,
         )
-        child_agent, child_alias = await self._birth(packet, call, spawn_request)
+        try:
+            child_agent, child_alias = await self._birth(packet, call, spawn_request)
+        except (ValueError, RuntimeError, PermissionError) as exc:
+            raise SpawnRefusedError(str(exc)) from exc
         body = RemoteSpawnReply(attempt=packet.attempt_digest, agent=child_agent, alias=child_alias)
         return AgentMessagePacket(
             local, packet.sender, child_agent, AGENT_SPAWN_REPLY, body.model_dump_json().encode()

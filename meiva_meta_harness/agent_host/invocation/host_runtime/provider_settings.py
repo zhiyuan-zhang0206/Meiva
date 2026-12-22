@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
-from collections.abc import Callable, Mapping, Set
+from collections.abc import Awaitable, Callable, Mapping, Set
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -17,7 +18,6 @@ from base.host.env.processes import ProcessHomes, probe_environment
 from base.paths import workspaces_path
 from meiva.sdk_surface.harness_cli import request_harness
 from meiva.support.credentials import read_host_credentials
-from meiva.support.host_sdk import SpawnAgent
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.subscription_balances import (
     LocalSubscriptionBalances,
 )
@@ -28,7 +28,6 @@ from meiva_meta_harness.agent_host.invocation.provider.session_config import (
 )
 from meiva_meta_harness.domain.birth.harness_cli_login import cli_login
 from meiva_meta_harness.domain.birth.harness_model_probe import probe_cli_models
-from meiva_meta_harness.domain.birth.model_credential import MissingModelCredentialError
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 
 from .config import (
@@ -43,6 +42,8 @@ CREATION_DISABLED = (
     "Agent creation is not enabled on this host: host.json needs "
     '"enable_sdk": true and the path of at least one harness executable'
 )
+
+_log = logging.getLogger(__name__)
 
 
 def default_provider_home(harness: Harness | str, user_home: Path) -> Path:
@@ -157,77 +158,15 @@ def build_local_birth_profiles(
     return tuple(profiles)
 
 
-def _narrow_birth_profiles(
-    profiles: tuple[ChatBirthConfig, ...],
-    request: SpawnAgent,
-    default_harness: Harness | None,
-) -> tuple[ChatBirthConfig, ...]:
-    # The built-in Meiva harness serves a child only when the spawn names it.
-    candidates = tuple(
-        p
-        for p in profiles
-        if request.harness is p.harness
-        or (request.harness is None and p.harness is not Harness.MEIVA)
-    )
-    exact = tuple(p for p in candidates if p.model == request.model)
-    if exact:
-        return exact
-    if request.harness is not None:
-        return candidates
-    narrowed = _model_family_profiles(candidates, request.model)
-    if len(narrowed) > 1 and default_harness is not None:
-        preferred = tuple(p for p in narrowed if p.harness is default_harness)
-        if preferred:
-            return preferred
-    return narrowed
-
-
 def select_birth_profile(
-    profiles: tuple[ChatBirthConfig, ...],
-    request: SpawnAgent,
-    *,
-    default_harness: Harness | None = None,
+    profiles: tuple[ChatBirthConfig, ...], harness: Harness, *, node: str
 ) -> ChatBirthConfig:
-    if not request.model.strip():
-        raise ValueError("SDK child birth requires an explicit model")
-    candidates = _narrow_birth_profiles(profiles, request, default_harness)
-    if not candidates:
-        raise ValueError("The requested child harness is not configured on this node")
-    profile = candidates[0]
-    _ = ChatBirthConfig.model_validate(
-        {
-            **profile.model_dump(),
-            "model": request.model,
-            "reasoning_effort": request.reasoning_effort
-            if request.reasoning_effort is not None
-            else profile.reasoning_effort,
-        }
-    )
-    return profile
-
-
-def select_user_birth_profile(
-    profiles: tuple[ChatBirthConfig, ...],
-    *,
-    harness: Harness,
-    model: str,
-    reasoning_effort: str | None,
-) -> ChatBirthConfig:
-    if not model.strip():
-        raise ValueError("Agent creation requires an explicit model")
-    candidates = tuple(p for p in profiles if p.harness is harness)
-    if not candidates:
-        raise ValueError("The requested harness is not configured on this host")
-    profile = candidates[0]
-    _ = ChatBirthConfig.model_validate(
-        {
-            **profile.model_dump(),
-            "model": model,
-            "reasoning_effort": reasoning_effort
-            if reasoning_effort is not None
-            else profile.reasoning_effort,
-        }
-    )
+    profile = next((entry for entry in profiles if entry.harness is harness), None)
+    if profile is None:
+        offered = ", ".join(sorted(entry.harness.value for entry in profiles))
+        raise ValueError(
+            f"Machine {node} has no {harness.value} harness configured. It has: {offered}."
+        )
     return profile
 
 
@@ -255,28 +194,6 @@ def resolve_target_machine(raw: str | None, *, local_node: str, peer_nodes: Set[
     raise ValueError(f"Unknown target machine: {raw!r}")
 
 
-def _model_family_profiles(
-    profiles: tuple[ChatBirthConfig, ...], model: str
-) -> tuple[ChatBirthConfig, ...]:
-    prefix = model.casefold().partition("-")[0]
-    enrolled = tuple(
-        p
-        for p in profiles
-        if p.model is not None and p.model.casefold().partition("-")[0] == prefix
-    )
-    family = {
-        "claude": Harness.CLAUDE_CODE,
-        "codex": Harness.CODEX,
-        "gpt": Harness.CODEX,
-        "o1": Harness.CODEX,
-        "o3": Harness.CODEX,
-        "o4": Harness.CODEX,
-        "gemini": Harness.ANTIGRAVITY,
-    }.get(prefix)
-    matched = enrolled or tuple(p for p in profiles if p.harness is family)
-    return matched if (matched or family is not None) else profiles
-
-
 _RESTART_CATALOGUE_TTL = timedelta(minutes=1)
 _MEIVA_CATALOG_TIMEOUT_S = 15
 
@@ -300,6 +217,9 @@ def meiva_model_options(catalog: ModelCatalogView) -> tuple[CreateAgentModelOpti
         for model_id, spec in catalog.models.items()
         if spec.spawnable and spec.superseded_by is None
     )
+
+
+type CheckModel = Callable[[Harness, str, str | None], Awaitable[tuple[str, str | None]]]
 
 
 class HarnessRestartCatalogue:
@@ -337,7 +257,8 @@ class HarnessRestartCatalogue:
                 command="--models",
                 timeout=_MEIVA_CATALOG_TIMEOUT_S,
             )
-        except (OSError, SubprocessError, ValueError):
+        except (OSError, SubprocessError, ValueError) as exc:
+            _log.warning("Meiva Harness model catalog could not be read from %s: %s", binary, exc)
             return CreateAgentHarnessOption(
                 harness=Harness.MEIVA,
                 launchable=False,
@@ -431,34 +352,49 @@ class HarnessRestartCatalogue:
             )
         return tuple(await asyncio.gather(*(self.inspect(harness) for harness in Harness)))
 
-    async def validate_creation(
+    async def check_model(
         self, harness: Harness, model: str, effort: str | None
     ) -> tuple[str, str | None]:
-        canonical = normalize_model_id(model)
-        if not canonical:
-            raise ValueError("Selected model must not be blank")
+        """The one check of a model and effort an Agent is about to run on, on this host.
+
+        Creation, `configure` and self restart all call it. Returns the catalogue's model id; no
+        effort means the model's own default. A refusal names what is available instead."""
+        node = self.config.node
         option = await self.inspect(harness)
         if not option.launchable:
-            raise ValueError(option.reason or "Harness is not available on this host")
+            reason = option.reason or "Harness is not available on this host"
+            raise ValueError(f"{harness.value} cannot run on machine {node}: {reason}.")
+        canonical = normalize_model_id(model)
         matched = next((entry for entry in option.models if entry.id == canonical), None)
         if matched is None:
-            raise ValueError("Selected model is not available for this harness on this host")
-        if matched.reasoning_effort_options:
-            if effort is None:
-                raise ValueError("Selected model requires a reasoning effort")
-            if effort not in matched.reasoning_effort_options:
-                raise ValueError("Selected reasoning effort is not supported for this model")
-        elif effort is not None:
-            raise ValueError("Selected model does not accept a reasoning effort")
+            raise ValueError(
+                f"{harness.value} on machine {node} does not offer model {model!r}. Available: "
+                f"{', '.join(entry.id for entry in option.models)}."
+                f"{await self._other_harness_hint(harness, canonical)}"
+            )
+        if effort is not None and effort not in matched.reasoning_effort_options:
+            efforts = ", ".join(matched.reasoning_effort_options)
+            raise ValueError(
+                f"Model {canonical} on {harness.value} does not support reasoning effort "
+                f"{effort!r}. " + (f"Available: {efforts}." if efforts else "It takes none.")
+            )
+        if harness is Harness.MEIVA:
+            await self._require_model_credential(canonical)
         return canonical, effort
 
-    async def require_model_credential(self, harness: Harness, model: str) -> None:
-        """Refuse a Meiva Harness model whose provider credential this host does not hold.
+    async def _other_harness_hint(self, refused: Harness, model: str) -> str:
+        options = await self.inspect_all(birth_enabled=True)
+        offering = [
+            option.harness.value
+            for option in options
+            if option.harness is not refused and any(entry.id == model for entry in option.models)
+        ]
+        if not offering:
+            return ""
+        return f" {model} runs on {' or '.join(offering)}: name that harness to use it."
 
-        External CLIs own their login. A model outside the catalog is not this check's question."""
-        if harness is not Harness.MEIVA:
-            return
-        _ = await self.inspect(harness)
+    async def _require_model_credential(self, model: str) -> None:
+        # External CLIs own their login; the Meiva Harness calls the provider with the host's key.
         credential = self._model_credentials.get(model)
         if credential is None:
             return
@@ -467,11 +403,7 @@ class HarnessRestartCatalogue:
             read_host_credentials, self.host_home, self.config.credentials_file, uid=self.uid
         )
         if held.get(credential) is None:
-            raise MissingModelCredentialError(credential, model=model, node=self.config.node)
-
-    async def supports(self, harness: Harness, model: str, effort: str | None) -> bool:
-        option = await self.inspect(harness)
-        return any(
-            entry.id == model and (effort is None or effort in entry.reasoning_effort_options)
-            for entry in option.models
-        )
+            raise ValueError(
+                f"Machine {self.config.node} has no {credential}, which model {model} needs. Add "
+                "it to that machine's credentials file, or choose another model or machine."
+            )

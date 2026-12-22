@@ -51,6 +51,7 @@ from ...capabilities.user.contracts import (
 )
 from ...capabilities.user.contracts import user_json as json_response
 from ...config import AgentConfig, HostConfig, StrictJSON
+from ...provider_settings import CheckModel
 from .handoff import compose_handoff as compose_handoff
 from .handoff import prepare_handoff as prepare_handoff
 from .handoff import record_handoff, switch_handoff, user_pin
@@ -249,6 +250,7 @@ class RuntimeHarnesses:
         self.sender_lookup: SenderLookup | None = None
         self.standing_context: Callable[[UUID], HostedContext] | None = None
         self.admit_restart: Callable[[UUID], Awaitable[bool]] | None = None
+        self.check_model: CheckModel | None = None
         self.revisions: dict[UUID, HostHarnessAdapter] = {}
         self.sessions: dict[HarnessSession, HostHarnessAdapter] = {}
         self.retire_session: Callable[[UUID], Awaitable[None]] | None = None
@@ -504,6 +506,28 @@ class RuntimeHarnesses:
             workers[agent] = replace(worker, model=pin.model)
         return model
 
+    async def _checked(
+        self, agent: UUID, request: UserConfigure, current: Harness
+    ) -> UserConfigure:
+        """The request with its model as this host's catalogue names it, or a refusal."""
+        pin = request.override
+        if pin is None or self.check_model is None:
+            return request
+        try:
+            model, effort = await self.check_model(
+                pin.harness or current, pin.model, pin.reasoning_effort
+            )
+        except ValueError as exc:
+            running = self.models.get(agent)
+            if running is None or running.model != pin.model or pin.harness not in {None, current}:
+                raise
+            raise ValueError(
+                f"{exc} The Agent already runs on {pin.model} and can keep it, but any change to "
+                "its settings, reasoning effort included, is checked against this list."
+            ) from exc
+        checked = pin.model_copy(update={"model": model, "reasoning_effort": effort})
+        return request.model_copy(update={"override": checked})
+
     async def route(
         self, raw: bytes, roster: dict[UUID, Harness], workers: dict[UUID, WorkerIdentity]
     ) -> tuple[int, bytes, str]:
@@ -516,6 +540,7 @@ class RuntimeHarnesses:
             if self.store.pending(agent) is not None:
                 return json_response(409, {"error": "Agent has a running turn or runtime update"})
             self.store.check_idle(agent)
+            request = await self._checked(agent, request, roster[agent])
             async with lock:
                 if self.store.pending(agent) is not None:
                     return json_response(409, {"error": "Agent has a queued harness switch"})

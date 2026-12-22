@@ -96,7 +96,6 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     two_node_birth_cluster as _two_node_cluster,
 )
-from meiva_meta_harness.domain.birth.model_credential import MissingModelCredentialError
 from meiva_meta_harness.domain.inbox.host_write import (
     EXTERNAL_MCP_PRINCIPAL,
     OperationKey,
@@ -354,6 +353,7 @@ async def test_cross_machine_spawn_creates_a_distinct_child_per_call(tmp_path: P
         request = SpawnAgent(
             prompt="Run remote checks",
             label="Remote Worker",
+            harness=Harness.CLAUDE_CODE,
             model="child-model",
             machine="air",
             display_to_user=False,
@@ -373,17 +373,47 @@ async def test_cross_machine_spawn_creates_a_distinct_child_per_call(tmp_path: P
             assert facts[0].receipt.principal.value == f"agent:{AGENT}"
 
 
-async def test_a_remote_spawn_names_the_model_credential_its_target_lacks(tmp_path: Path) -> None:
-    async def refuse(harness: Harness, model: str) -> None:
-        del harness
-        raise MissingModelCredentialError("DEEPSEEK_API_KEY", model=model, node="air")
+async def test_a_remote_spawn_is_checked_once_on_its_target_for_the_parents_harness(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    checked: list[tuple[Harness, str, str | None]] = []
 
-    async with _two_node_cluster(tmp_path, air_requires=refuse) as (mini, air):
+    async def refuse(harness: Harness, model: str, effort: str | None) -> tuple[str, str | None]:
+        checked.append((harness, model, effort))
+        raise ValueError(f"{harness.value} on machine air does not offer model {model!r}.")
+
+    async with (
+        _two_node_cluster(tmp_path, air_checks=refuse) as (mini, air),
+        AsyncExitStack() as stack,
+    ):
         before = set(air.active)
-        request = SpawnAgent(label="Remote Worker", model="child-model", machine="air")
-        with pytest.raises(ValueError, match=r"air refused the spawn.* no DEEPSEEK_API_KEY"):
-            _ = await mini.calls.spawn_remote(AGENT, _PARENT_ALIAS, "air", request)
+        # Air does not run the parent, so only mini can tell which harness it is on by now.
+        mini.roster[AGENT] = Harness.CODEX
+        sdk_server = HostSDKServer(
+            host_sdk_socket_path(mini.home, stack),
+            Path(sys.executable),
+            os.getppid(),
+            mini.writes,
+            mini.delivery,
+        )
+        sdk_server.register_managed_births(mini.birth)
+        sdk_server.register_external_bridge(_sdk_bridge(mini))
+        sdk = await stack.enter_async_context(serve_host_sdk(sdk_server, euid=os.geteuid()))
+        request = SpawnAgent(label="Remote Worker", model="typo", machine="air")
+        with (
+            sdk.register_harness_process(AGENT, mini.home, os.getpid()),
+            pytest.raises(HostSDKError) as refused,
+        ):
+            _ = await asyncio.to_thread(HostSDKClient(sdk.path).spawn, request)
+        reason = "air refused the spawn: codex on machine air does not offer model 'typo'."
+        assert str(refused.value) == reason
+        assert checked == [(Harness.CODEX, "typo", None)]
         assert set(air.active) == before
+        logged = [record.getMessage() for record in caplog.records]
+        assert f"Host SDK spawn of 'Remote Worker' refused (reason=invalid_request): {reason}" in (
+            logged
+        )
+        assert any(line.startswith("Spawn for another machine refused: codex") for line in logged)
 
 
 _EXTERNAL_SPAWNER = UUID("0190a000-0000-7000-8000-000000000998")
@@ -399,7 +429,11 @@ async def test_a_node_call_reaches_a_remote_agent_without_borrowing_a_local_one(
 ) -> None:
     async with _two_node_cluster(tmp_path) as (mini, air):
         request = SpawnAgent(
-            prompt="External task", label="External Worker", model="child-model", machine="air"
+            prompt="External task",
+            label="External Worker",
+            harness=Harness.CLAUDE_CODE,
+            model="child-model",
+            machine="air",
         )
         alias, first = await mini.calls.spawn_remote_external(_EXTERNAL_SPAWNER, "air", request)
         duplicate, second = await mini.calls.spawn_remote_external(
@@ -442,6 +476,7 @@ async def test_cross_machine_spawn_bidirectional_messaging(tmp_path: Path) -> No
             SpawnAgent(
                 prompt="Initial task",
                 label="Child Worker",
+                harness=Harness.CLAUDE_CODE,
                 model="child-model",
                 machine="air",
             ),
@@ -485,6 +520,7 @@ async def test_cross_machine_user_relay_rolls_up_remote_hidden_worker(
             SpawnAgent(
                 prompt="Remote hidden task",
                 label="Air Worker",
+                harness=Harness.CLAUDE_CODE,
                 model="child-model",
                 machine="air",
                 display_to_user=False,
@@ -546,7 +582,7 @@ async def test_host_sdk_enforces_local_and_target_permits_and_unknown_machine(
         sdk = await stack.enter_async_context(serve_host_sdk(sdk_server, euid=os.geteuid()))
         client = HostSDKClient(sdk.path)
         with sdk.register_harness_process(AGENT, mini.home, os.getpid()):
-            with pytest.raises(HostSDKError, match="invalid_request"):
+            with pytest.raises(HostSDKError, match="Unknown target machine: 'no-such-machine'"):
                 _ = await asyncio.to_thread(
                     client.spawn,
                     SpawnAgent(

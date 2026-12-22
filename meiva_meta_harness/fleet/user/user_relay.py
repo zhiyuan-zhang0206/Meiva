@@ -57,6 +57,7 @@ from meiva_meta_harness.fleet.user.user_wire import (
     UserReply,
 )
 from meiva_meta_harness.host.net.peer_exchange import (
+    CATALOGUE_CHECK_TIMEOUT_S,
     PeerErrorReply,
     PeerHTTPStatusError,
     PeerNotHomeReply,
@@ -130,14 +131,22 @@ class UserRelay:
         return await self._remote_exchange(route, action, values)
 
     async def _post(
-        self, node: str, path: str, body: bytes, *, request_limit: int = MAX_USER_REQUEST
+        self,
+        node: str,
+        path: str,
+        body: bytes,
+        *,
+        request_limit: int = MAX_USER_REQUEST,
+        timeout_s: float = _EXCHANGE_TIMEOUT,
     ) -> bytes:
         if self.exchange is None:
             raise ConnectionError("user relay has no enrolled peer exchange")
         if len(body) > request_limit:
             raise ValueError("user relay request exceeds its limit")
-        async with asyncio.timeout(_EXCHANGE_TIMEOUT):
-            return await self.exchange.post_peer(node, path, body, limit=MAX_USER_REPLY)
+        async with asyncio.timeout(timeout_s):
+            return await self.exchange.post_peer(
+                node, path, body, limit=MAX_USER_REPLY, timeout_s=timeout_s
+            )
 
     async def _remote_exchange(
         self, route: AgentRoute, action: UserAction, values: dict[str, JsonValue]
@@ -153,6 +162,7 @@ class UserRelay:
             USER_PEER_PATH,
             outgoing,
             request_limit=_action_request_limit(action),
+            timeout_s=CATALOGUE_CHECK_TIMEOUT_S if action == "configure" else _EXCHANGE_TIMEOUT,
         )
         try:
             return UserReply.model_validate_json(reply)

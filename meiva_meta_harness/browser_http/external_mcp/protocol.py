@@ -260,6 +260,8 @@ class McpService:
             PermissionError,
             ConnectionError,
         ) as exc:
+            if name == "spawn_agent":
+                _log.warning("MCP spawn refused: %s", exc)
             return _rpc_ok(
                 rpc_id,
                 {"content": [{"type": "text", "text": str(exc)}], "isError": True},

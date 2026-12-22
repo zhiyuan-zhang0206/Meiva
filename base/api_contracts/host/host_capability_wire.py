@@ -39,7 +39,8 @@ HOST_SDK_FRAME_LIMIT = RESTART_REQUEST_LIMIT
 HOST_SDK_READ_LIMIT = 4 * 1024 * 1024
 SDK_DEFAULT_TIMEOUT_SECONDS = 6.0
 SDK_SLOW_TIMEOUT_SECONDS = 20.0
-SDK_RESTART_TIMEOUT_SECONDS = 45.0
+# Spawn and self restart check the model against a harness catalogue, possibly on another machine.
+SDK_CATALOGUE_TIMEOUT_SECONDS = 45.0
 
 
 class SdkWire(BaseModel):

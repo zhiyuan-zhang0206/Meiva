@@ -2,9 +2,18 @@ from collections.abc import Mapping
 from typing import NamedTuple
 
 from base.api_contracts.agent_contract import Harness
-from meiva.support.model.overlay_validation import InvalidConfigOverlay
 
-__all__ = ["COLUMN_OVERLAY_KEYS", "OverlayColumns", "require_spawn_model", "split_overlay_columns"]
+__all__ = [
+    "COLUMN_OVERLAY_KEYS",
+    "InvalidConfigOverlay",
+    "OverlayColumns",
+    "require_spawn_model",
+    "split_overlay_columns",
+]
+
+
+class InvalidConfigOverlay(Exception):  # noqa: N818
+    pass
 
 
 # meiva:note
@@ -28,7 +37,7 @@ class OverlayColumns(NamedTuple):
 
 # meiva:note
 # The one reading of an overlay's row-column keys, shared by spawn and restart. A missing key is
-# None (the caller's own default: a plain spawn runs the Meiva Harness, a restart keeps the
+# None (the caller's own default: a spawn runs on its parent's harness, a restart keeps the
 # stored one). A present key must name a `Harness`: an unknown value or a
 # non-string, including an explicit null, is refused instead of falling back to the default.
 def split_overlay_columns(overlay: Mapping[str, object] | None) -> OverlayColumns:

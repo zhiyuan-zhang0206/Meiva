@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -13,7 +14,7 @@ from meiva_meta_harness.agent_host.invocation.agent_message_wire import (
     decode_agent_message,
     encode_agent_message,
 )
-from meiva_meta_harness.domain.birth.model_credential import MissingModelCredentialError
+from meiva_meta_harness.domain.birth.spawn_refusal import SpawnRefusedError
 from meiva_meta_harness.domain.inbox.host_write import (
     NotCurrentHostError,
     NotHomeError,
@@ -24,7 +25,9 @@ from meiva_meta_harness.domain.peer_contract.trust import (
     AgentNumberConflictError,
     PeerContractError,
 )
+from meiva_meta_harness.fleet.agents.agent_call_wire import SPAWN_ACTIONS
 from meiva_meta_harness.host.net.peer_exchange import (
+    CATALOGUE_CHECK_TIMEOUT_S,
     NOT_HOME_STATUS,
     PeerErrorReply,
     PeerNotHomeReply,
@@ -37,6 +40,7 @@ from meiva_meta_harness.host.net.peer_exchange import (
 AGENT_MESSAGE_PEER_PATH = "/host-local/agent-message"
 
 _JSON = "application/json"
+_log = logging.getLogger(__name__)
 
 
 def _error(status: int, message: str) -> tuple[int, bytes, str]:
@@ -66,6 +70,7 @@ class AgentMessagePeerExchange:
             AGENT_MESSAGE_PEER_PATH,
             encode_agent_message(packet),
             limit=MAX_AGENT_MESSAGE_PACKET_BYTES,
+            timeout_s=(CATALOGUE_CHECK_TIMEOUT_S if packet.action in SPAWN_ACTIONS else None),
         )
         return decode_agent_message(raw)
 
@@ -90,7 +95,15 @@ class AgentMessagePeerExchange:
             self.client, await self._url(node, path), payload, self.bearer_token
         )
 
-    async def post_peer(self, node: str, path: str, payload: bytes, *, limit: int) -> bytes:
+    async def post_peer(
+        self,
+        node: str,
+        path: str,
+        payload: bytes,
+        *,
+        limit: int,
+        timeout_s: float | None = None,
+    ) -> bytes:
         url = await self._url(node, path)
         try:
             return await post_peer_bytes(
@@ -99,6 +112,7 @@ class AgentMessagePeerExchange:
                 payload,
                 limit=limit,
                 bearer_token=self.bearer_token,
+                timeout_s=timeout_s,
             )
         except PeerReplyTooLargeError as exc:
             raise PeerContractError("peer reply exceeds the limit") from exc
@@ -130,7 +144,8 @@ def agent_message_peer_route(
             return _error(409, "agent message operation key conflict")
         except PrincipalNotAuthorizedError:
             return _error(403, "agent message principal refused")
-        except MissingModelCredentialError as exc:
+        except SpawnRefusedError as exc:
+            _log.warning("Spawn for another machine refused: %s", exc)
             return _error(422, str(exc))
         except ValueError:
             return _error(422, "agent message peer request refused")

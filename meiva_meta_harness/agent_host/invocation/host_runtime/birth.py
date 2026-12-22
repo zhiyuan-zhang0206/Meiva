@@ -14,7 +14,7 @@ from sqlite3 import Connection
 from typing import Literal
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_contract import DEFAULT_HARNESS, Harness
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.identity import build_agent_uuid, parse_agent_uuid
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
@@ -51,10 +51,10 @@ from .config import (
     require_external_directory,
 )
 from .provider_settings import (
+    CheckModel,
     build_local_birth_profiles,
     resolve_target_machine,
     select_birth_profile,
-    select_user_birth_profile,
 )
 from .registry.host_registry import HostRegistry
 from .registry_store import read_stored_registry
@@ -284,7 +284,6 @@ def prepare_managed_birth(
 
 
 type BindSession = Callable[[Connection, UUID], None]
-type RequireModelCredential = Callable[[Harness, str], Awaitable[None]]
 
 
 class ManagedBirthService:
@@ -300,9 +299,10 @@ class ManagedBirthService:
         *,
         active: Set[UUID] | None = None,
         peer_nodes: frozenset[str] = frozenset(),
-        require_model_credential: RequireModelCredential | None = None,
+        check_model: CheckModel | None = None,
+        current_harness: Callable[[UUID], Harness | None] | None = None,
     ) -> None:
-        self._require_model_credential = require_model_credential
+        self._check_model, self._current_harness = check_model, current_harness
         self._state, self._writes, self._now = state, writes, now
         self._allocate, self._register, self._stopping = allocate, register, stopping
         self._serial = asyncio.Lock()
@@ -370,11 +370,24 @@ class ManagedBirthService:
     def allows_parent(self, parent: UUID) -> bool:
         return bool(self._parent_profiles(parent))
 
-    def authorize_remote_spawn(self, parent: UUID, request: SpawnAgent) -> str:
+    def with_harness(self, parent: UUID, request: SpawnAgent) -> SpawnAgent:
+        """A spawn that names no harness runs on the one its parent runs on now.
+
+        The parent's own host resolves it; a caller no host runs gets the built-in harness."""
+        if request.harness is not None:
+            return request
+        harness = None if self._current_harness is None else self._current_harness(parent)
+        if harness is None:
+            entry = self._entries.get(parent)
+            harness = DEFAULT_HARNESS if entry is None else entry.harness
+        return request.model_copy(update={"harness": harness})
+
+    def authorize_remote_spawn(self, parent: UUID, request: SpawnAgent) -> SpawnAgent:
+        """The request to send to another host, once this one has admitted its parent."""
         self._require_authorized_parent(parent)
         _ = self._require_active_profiles()
         _require_spawn_text(request)
-        return self.resolve_host(request.machine)
+        return self.with_harness(parent, request)
 
     def permits_spawn(self, parent: UUID, request: SpawnAgent) -> bool:
         try:
@@ -392,9 +405,8 @@ class ManagedBirthService:
         if self.resolve_host(request.machine) != self._state.config.node:
             raise ValueError("Child birth differs from its approved local scope")
         _require_spawn_text(request)
-        parent_entry = None if remote else self._entries.get(parent)
-        default_harness = None if parent_entry is None else parent_entry.harness
-        return select_birth_profile(choices, request, default_harness=default_harness)
+        harness = self.with_harness(parent, request).harness or DEFAULT_HARNESS
+        return select_birth_profile(choices, harness, node=self._state.config.node)
 
     def _next_alias(self, numbering: AgentNumberStore) -> int:
         node = self._writes.node
@@ -456,12 +468,7 @@ class ManagedBirthService:
         label: str | None,
     ) -> PreparedBirth:
         choices = self._require_active_profiles()
-        profile = select_user_birth_profile(
-            choices,
-            harness=harness,
-            model=model,
-            reasoning_effort=reasoning_effort,
-        )
+        profile = select_birth_profile(choices, harness, node=self._state.config.node)
         return self._prepare_entry(
             profile=profile,
             parent=None,
@@ -556,9 +563,17 @@ class ManagedBirthService:
         *,
         remote: bool,
     ) -> tuple[AgentConfig, int]:
+        profile = self._select_profile(parent, request, remote=remote)
+        model, effort = await self._checked_model(
+            profile.harness, request.model, request.reasoning_effort
+        )
+        checked = request.model_copy(
+            update={"harness": profile.harness, "model": model, "reasoning_effort": effort}
+        )
+
         async def commit() -> tuple[AgentConfig, int]:
             entry, alias = await self._commit_prepared_birth(
-                lambda: self._prepare_child(parent, request, remote=remote)
+                lambda: self._prepare_child(parent, checked, remote=remote)
             )
             if request.prompt is not None:
                 _ = await asyncio.to_thread(
@@ -573,13 +588,14 @@ class ManagedBirthService:
                 )
             return entry, alias
 
-        profile = self._select_profile(parent, request, remote=remote)
-        await self._check_credential(profile.harness, request.model)
         return await self._run_serialized_birth(commit)
 
-    async def _check_credential(self, harness: Harness, model: str) -> None:
-        if self._require_model_credential is not None:
-            await self._require_model_credential(harness, model)
+    async def _checked_model(
+        self, harness: Harness, model: str, effort: str | None
+    ) -> tuple[str, str | None]:
+        if self._check_model is None:
+            return model, effort
+        return await self._check_model(harness, model, effort)
 
     async def create_user_agent(
         self,
@@ -591,18 +607,18 @@ class ManagedBirthService:
     ) -> tuple[AgentConfig, int]:
         cleaned_label = label.strip() if label is not None else ""
         resolved_label = cleaned_label or None
+        checked, effort = await self._checked_model(harness, model, reasoning_effort)
 
         async def commit() -> tuple[AgentConfig, int]:
             return await self._commit_prepared_birth(
                 lambda: self._prepare_user_agent(
                     harness=harness,
-                    model=model,
-                    reasoning_effort=reasoning_effort,
+                    model=checked,
+                    reasoning_effort=effort,
                     label=resolved_label,
                 )
             )
 
-        await self._check_credential(harness, model)
         return await self._run_serialized_birth(commit)
 
     async def claim_session(

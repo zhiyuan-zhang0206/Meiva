@@ -2,3 +2,4 @@ exports = ["agent_call_wire.py", "agent_calls.py", "agent_message_http.py"]
 
 [uses]
 "agent_calls.py" = ["agent_call_wire.py"]
+"agent_message_http.py" = ["agent_call_wire.py"]

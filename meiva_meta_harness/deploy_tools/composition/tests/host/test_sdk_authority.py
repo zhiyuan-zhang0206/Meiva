@@ -36,6 +36,7 @@ from meiva.support.host_sdk import (
     AllocateShellSession,
     AskUser,
     CloseUserQuestion,
+    HostSDKRefusal,
     HostSDKRequest,
     IdentifyCaller,
     InterruptAgent,
@@ -300,10 +301,9 @@ async def _reject_every_agent_row(caller: asyncio.subprocess.Process) -> None:
     }
     for request in _AGENT_ROW_REQUESTS:
         wire = request.model_dump_json().encode()
-        assert object_of(json.loads, await _request(caller, b"wire:" + wire)) == {
-            "result": "refused",
-            "reason": "unauthorized",
-        }, type(request).__name__
+        raw = await _request(caller, b"wire:" + wire)
+        refusal = HostSDKRefusal.model_validate_json(raw)
+        assert refusal.reason == "unauthorized", type(request).__name__
 
 
 async def test_ordinary_agent_sdk_reads_require_a_registered_process(
@@ -532,10 +532,8 @@ async def test_a_schedule_process_cannot_use_agent_or_schedule_features_even_wit
             b'{"action":"read_schedules"}',
             b'{"action":"read_schedule","schedule_id":1}',
         ):
-            assert object_of(json.loads, await _request(caller, b"wire:" + wire)) == {
-                "result": "refused",
-                "reason": "unauthorized",
-            }
+            raw = await _request(caller, b"wire:" + wire)
+            assert HostSDKRefusal.model_validate_json(raw).reason == "unauthorized"
 
 
 async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_its_slot(
@@ -793,6 +791,11 @@ async def test_spawn_without_numbering_returns_unavailable_and_logs_warning(
             caplog.at_level("WARNING"),
         ):
             raw = await _request(caller, b'wire:{"action":"spawn","model":"m","label":"worker"}')
-    assert object_of(json.loads, raw) == {"result": "refused", "reason": "unavailable"}
+    reason = "Local child birth is unavailable: host agent numbering is not configured"
+    assert object_of(json.loads, raw) == {
+        "result": "refused",
+        "reason": "unavailable",
+        "detail": reason,
+    }
     assert "reason=unavailable" in caplog.text
-    assert "agent numbering is not configured" in caplog.text
+    assert reason in caplog.text

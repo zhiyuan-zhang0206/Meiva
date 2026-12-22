@@ -135,7 +135,9 @@ async def test_bridge_peer_send_stores_the_chosen_delivery(
     ]
 
 
-async def test_bridge_peer_effects_admit_only_matching_known_callers(tmp_path: Path) -> None:
+async def test_bridge_peer_effects_admit_only_matching_known_callers(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     app, bridge, registered = setup_bridge_app(tmp_path)
     unknown = "01900000-0000-7000-8000-000000009999"
     async with mcp_client(app) as client:
@@ -164,6 +166,7 @@ async def test_bridge_peer_effects_admit_only_matching_known_callers(tmp_path: P
                 expect_error=True,
             )
             assert "Unknown caller" in str(unknown_caller["content"])
+        assert "MCP spawn refused: Unknown caller" in caplog.text
         with bridge.open_db(read_only=True) as conn:
             assert tuple(conn.iterdump()) == before
         with bridge.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
@@ -237,7 +240,7 @@ async def test_bridge_peer_effects_reach_a_remote_host_through_peer_calls(
         )
         spawned = await mini_bridge.capabilities.spawn_agent(query, ExternalCaller(str(AGENT)))
         assert spawned.machine == "air"
-        assert spawned.harness is None
+        assert spawned.harness is Harness.CLAUDE_CODE
         assert spawned.alias > 1000
         child = air.numbers.agent(spawned.alias)
         assert child is not None and child in air.active

@@ -10,10 +10,6 @@ from base.api_contracts.harness.model.model_catalog import resolve_setting
 from base.host.env.agent_slices import AgentSlices, ModelOverrides
 from base.host.env.tests.configuration import defaults, model_overrides
 from base.lm.provider_keys import ProviderKeys
-from meiva.support.model.overlay_validation import (
-    InvalidConfigOverlay,
-    validate_config_overlay_shape,
-)
 from meiva_harness.lm.attach.context_budget import resolve_context_budget
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.factory import build_chat_model
@@ -253,17 +249,6 @@ def test_a_model_built_outside_the_turn_loop_keeps_the_cheaper_cache_write(
     )
     assert isinstance(one_shot, ChatAnthropic)
     assert one_shot.model_kwargs["cache_control"] == {"type": "ephemeral", "ttl": "5m"}
-
-
-@pytest.mark.parametrize("ttl", ["5m", "1h"])
-def test_an_overlay_may_name_a_cache_lifetime_anthropic_offers(ttl: str) -> None:
-    validate_config_overlay_shape({"claude_cache_ttl": ttl})
-
-
-@pytest.mark.parametrize("ttl", ["30m", "", None, 3600])
-def test_an_overlay_with_another_cache_lifetime_is_refused(ttl: object) -> None:
-    with pytest.raises(InvalidConfigOverlay, match="must be '5m' or '1h'"):
-        validate_config_overlay_shape({"claude_cache_ttl": ttl})
 
 
 def test_the_chat_model_is_built_with_the_agents_thinking_budget(

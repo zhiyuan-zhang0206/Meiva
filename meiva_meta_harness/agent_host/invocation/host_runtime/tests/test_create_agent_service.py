@@ -63,10 +63,6 @@ class _FakeCatalogue:
             ),
         )
 
-    async def validate_creation(self, harness: Harness, model: str, effort: str | None):
-        del harness
-        return model, effort
-
 
 def _make_service(remote_calls: list[tuple[str, CreateAgentSubmission]]) -> HostCreateAgentService:
     async def pull_peers(nodes: frozenset[str]):
@@ -208,14 +204,27 @@ def _meiva_catalog() -> ModelCatalogView:
     )
 
 
-def _meiva_catalogue(tmp_path: Path, *, script: str | None) -> HarnessRestartCatalogue:
+def _meiva_catalogue(
+    tmp_path: Path,
+    *,
+    script: str | None,
+    antigravity: Path | None = None,
+    credentials_file: Path | None = None,
+) -> HarnessRestartCatalogue:
     executable = None
     if script is not None:
         executable = tmp_path / "meiva-harness"
         _ = executable.write_text(f"#!/bin/sh\ncat >/dev/null\n{script}\n", encoding="utf-8")
         executable.chmod(0o755)
     return HarnessRestartCatalogue(
-        HostConfig(node="mini", cluster="fixture", port=1, meiva_harness_executable=executable),
+        HostConfig(
+            node="mini",
+            cluster="fixture",
+            port=1,
+            meiva_harness_executable=executable,
+            antigravity=antigravity,
+            credentials_file=credentials_file,
+        ),
         tmp_path,
         host_home=tmp_path,
         meiva_home=tmp_path,
@@ -244,18 +253,51 @@ async def test_meiva_create_options_offer_the_harness_model_catalog(tmp_path: Pa
             ),
         ),
     )
-    assert await catalogue.validate_creation(Harness.MEIVA, "claude-current", "high") == (
-        "claude-current",
-        "high",
+
+
+async def test_a_model_check_names_what_is_available_instead(tmp_path: Path) -> None:
+    frame = tmp_path / "catalog.jsonl"
+    _ = frame.write_bytes(dump_frame(_meiva_catalog()))
+    agy = tmp_path / "agy"
+    _ = agy.write_text("#!/bin/sh\necho 'gemini-3.1-pro-high  Gemini fixture'\n")
+    agy.chmod(0o755)
+    key = tmp_path / "credentials.txt"
+    _ = key.write_text("")
+    key.chmod(0o600)
+    catalogue = _meiva_catalogue(
+        tmp_path, script=f"cat '{frame}'", antigravity=agy, credentials_file=Path(key.name)
     )
-    with pytest.raises(ValueError, match="not available"):
-        _ = await catalogue.validate_creation(Harness.MEIVA, "claude-old", "high")
-    with pytest.raises(ValueError, match="requires a reasoning effort"):
-        _ = await catalogue.validate_creation(Harness.MEIVA, "claude-current", None)
+
+    with pytest.raises(ValueError, match=r"^Machine mini has no ANTHROPIC_API_KEY, which model"):
+        _ = await catalogue.check_model(Harness.MEIVA, "claude-current", "high")
+    _ = key.write_text("ANTHROPIC_API_KEY=fixture\n")
+    for effort in ("high", None):
+        checked = await catalogue.check_model(Harness.MEIVA, "claude-current", effort)
+        assert checked == ("claude-current", effort)
+
+    async def refusal(harness: Harness, model: str, effort: str | None) -> str:
+        with pytest.raises(ValueError) as refused:
+            _ = await catalogue.check_model(harness, model, effort)
+        return str(refused.value)
+
+    assert await refusal(Harness.MEIVA, "claude-old", "high") == (
+        "meiva on machine mini does not offer model 'claude-old'. Available: claude-current."
+    )
+    assert await refusal(Harness.MEIVA, "claude-current", "xhigh") == (
+        "Model claude-current on meiva does not support reasoning effort 'xhigh'. "
+        "Available: low, medium, high."
+    )
+    assert await refusal(Harness.MEIVA, "gemini-3.1-pro", None) == (
+        "meiva on machine mini does not offer model 'gemini-3.1-pro'. Available: claude-current. "
+        "gemini-3.1-pro runs on antigravity: name that harness to use it."
+    )
+    assert await refusal(Harness.CODEX, "claude-current", None) == (
+        "codex cannot run on machine mini: Not configured on this host."
+    )
 
 
 async def test_meiva_create_options_fail_closed_without_a_readable_catalog(
-    tmp_path: Path,
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     missing = await _meiva_catalogue(tmp_path / "missing", script=None).inspect(Harness.MEIVA)
     assert missing == CreateAgentHarnessOption(
@@ -268,8 +310,9 @@ async def test_meiva_create_options_fail_closed_without_a_readable_catalog(
     assert broken == CreateAgentHarnessOption(
         harness=Harness.MEIVA, launchable=False, reason="Model catalog could not be read"
     )
+    assert "Meiva Harness model catalog could not be read from" in caplog.text
     with pytest.raises(ValueError, match="Model catalog could not be read"):
-        _ = await _meiva_catalogue(broken_home, script="exit 3").validate_creation(
+        _ = await _meiva_catalogue(broken_home, script="exit 3").check_model(
             Harness.MEIVA, "claude-current", "high"
         )
 

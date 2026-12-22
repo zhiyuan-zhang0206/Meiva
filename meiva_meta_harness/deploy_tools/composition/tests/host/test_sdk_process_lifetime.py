@@ -218,6 +218,10 @@ def _reply_object(raw: str) -> dict[str, object]:
     return dict(parsed)
 
 
+def _refusal(raw: str) -> str:
+    return HostSDKRefusal.model_validate_json(raw).reason
+
+
 class _Slots:
     def __init__(self, running: dict[int, tuple[int, datetime]]) -> None:
         self.running = running
@@ -310,7 +314,6 @@ async def test_a_nested_harness_process_spawns_and_schedules_and_an_outsider_can
         SpawnAgent(harness=Harness.CODEX, model="child-model", label="worker"),
         CreateSchedule(name="nested", trigger_kind="every", message="tick", interval_seconds=60),
     )
-    refused = {"result": "refused", "reason": "unauthorized"}
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
@@ -334,12 +337,12 @@ async def test_a_nested_harness_process_spawns_and_schedules_and_an_outsider_can
         outsider = await lifetime.enter_async_context(_caller(path, nested=False))
         with sdk.register_harness_process(parent.agent, parent.workspace, harness.pid):
             for effect in effects:
-                assert _reply_object(await _request(outsider, _wire(effect))) == refused
+                assert _refusal(await _request(outsider, _wire(effect))) == "unauthorized"
             assert not state.registry.managed_children()
             answers = [_reply_object(await _request(harness, _wire(e)))["result"] for e in effects]
             listed = await _request(harness, _wire(ReadScheduleDirectory()))
         for effect in effects:
-            assert _reply_object(await _request(harness, _wire(effect))) == refused
+            assert _refusal(await _request(harness, _wire(effect))) == "unauthorized"
     assert answers == ["spawned", "schedule_written"]
     assert '"nested"' in listed
     assert [born.agent for born in state.registry.managed_children()] == [OTHER_AGENT]
@@ -389,8 +392,9 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
     queued: dict[UUID, PendingHarnessRestart] = {}
     pins: dict[UUID, StoredRuntimePin] = {}
 
-    async def available(agent: UUID, entry: HarnessRestartTarget) -> bool:
-        return agent == AGENT and entry.harness == target
+    async def check(agent: UUID, entry: HarnessRestartTarget) -> HarnessRestartTarget:
+        assert agent == AGENT and entry.harness == target
+        return entry
 
     async def switch(agent: UUID, restart: PendingHarnessRestart) -> bool:
         assert restart.target.harness == target and queued[agent] == restart
@@ -409,7 +413,7 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
         queued[agent] = restart.model_copy(update={"transition": transition})
 
     restarts = HarnessRestarts(
-        available=available,
+        check=check,
         switch=switch,
         pending=queued.get,
         queue_restart=queue_restart,

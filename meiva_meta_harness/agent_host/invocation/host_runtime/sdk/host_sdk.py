@@ -75,6 +75,27 @@ _UNAUTHORIZED_ERRORS = (
 _UNAVAILABLE_ERRORS = (NotCurrentHostError, Error, LookupError, OSError, RuntimeError)
 
 
+def _refusal(exc: Exception) -> HostSDKRefusal | None:
+    """The refusal a failed request answers with; None for a defect of the host itself."""
+    match exc:
+        case AmbiguousAgentAliasError():
+            return HostSDKRefusal(reason="ambiguous_alias", candidates=exc.candidates)
+        case ShellNotFoundError():
+            return HostSDKRefusal(reason="shell_not_found")
+        case ShellExpiredError():
+            return HostSDKRefusal(reason="shell_expired")
+        case AgentNumberConflictError() | OperationKeyConflictError():
+            return HostSDKRefusal(reason="operation_conflict")
+        case _ if isinstance(exc, _UNAUTHORIZED_ERRORS):
+            return HostSDKRefusal(reason="unauthorized")
+        case _ if isinstance(exc, _UNAVAILABLE_ERRORS):
+            return HostSDKRefusal(reason="unavailable")
+        case ValueError():
+            return HostSDKRefusal(reason="invalid_request")
+        case _:
+            return None
+
+
 class ScheduleSlots(Protocol):
     def running_slot(self, pid: int) -> tuple[int, datetime] | None: ...
 
@@ -233,26 +254,10 @@ class HostSDKServer:
             )
         else:
             caller = ScheduleProcessCaller()
-        try:
-            await asyncio.to_thread(self._require_entry, launch)
-            result = await sdk_routes.dispatch(
-                bridge.capabilities if bridge is not None else None, caller, request
-            )
-        except _UNAUTHORIZED_ERRORS as exc:
-            if isinstance(request, SpawnAgent):
-                _log.warning("Host SDK spawn refused (reason=unauthorized): %s", exc)
-            raise
-        except _UNAVAILABLE_ERRORS as exc:
-            if isinstance(request, SpawnAgent):
-                _log.warning("Host SDK spawn refused (reason=unavailable): %s", exc)
-            raise
-        if (
-            isinstance(request, SpawnAgent)
-            and isinstance(result, HostSDKRefusal)
-            and result.reason in {"unauthorized", "unavailable"}
-        ):
-            _log.warning("Host SDK spawn refused (reason=%s)", result.reason)
-        return result
+        await asyncio.to_thread(self._require_entry, launch)
+        return await sdk_routes.dispatch(
+            bridge.capabilities if bridge is not None else None, caller, request
+        )
 
     def _require_entry(self, launch: LaunchSession | ScheduleProcess) -> None:
         """Admit an identified caller once: its Agent is writable here, or its run is current."""
@@ -282,6 +287,27 @@ class HostSDKServer:
         self, peer: OwnedProcess, line: bytes
     ) -> HostSDKResult | HostSDKRefusal:
         request = HOST_SDK_REQUEST.validate_json(line)
+        if not isinstance(request, SpawnAgent):
+            return await self._serve(peer, request)
+        try:
+            result = await self._serve(peer, request)
+        except Exception as exc:
+            refusal = _refusal(exc)
+            if refusal is None:
+                raise
+            result = refusal.model_copy(update={"detail": str(exc) or type(exc).__name__})
+        if isinstance(result, HostSDKRefusal):
+            _log.warning(
+                "Host SDK spawn of %r refused (reason=%s): %s",
+                request.label,
+                result.reason,
+                result.detail,
+            )
+        return result
+
+    async def _serve(
+        self, peer: OwnedProcess, request: HostSDKRequest
+    ) -> HostSDKResult | HostSDKRefusal:
         if isinstance(request, CompleteBackgroundShell):
             try:
                 launch = self._authenticate(peer)
@@ -311,17 +337,7 @@ class HostSDKServer:
             if not line.endswith(b"\n") or len(line) > HOST_SDK_FRAME_LIMIT:
                 return HostSDKRefusal(reason="invalid_request")
             return await self._route_request(peer, line)
-        except _UNAUTHORIZED_ERRORS:
-            return HostSDKRefusal(reason="unauthorized")
-        except ShellNotFoundError:
-            return HostSDKRefusal(reason="shell_not_found")
-        except ShellExpiredError:
-            return HostSDKRefusal(reason="shell_expired")
-        except AmbiguousAgentAliasError as exc:
-            return HostSDKRefusal(reason="ambiguous_alias", candidates=exc.candidates)
-        except (AgentNumberConflictError, OperationKeyConflictError):
-            return HostSDKRefusal(reason="operation_conflict")
-        except _UNAVAILABLE_ERRORS:
-            return HostSDKRefusal(reason="unavailable")
-        except ValueError:
-            return HostSDKRefusal(reason="invalid_request")
+        except Exception as exc:
+            if (refusal := _refusal(exc)) is None:
+                raise
+            return refusal

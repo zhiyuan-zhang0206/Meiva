@@ -53,7 +53,7 @@ async def pull[Snapshot: PeerSnapshot](
 
     async def read(node: str) -> None:
         try:
-            raw = await exchange.post_peer(node, path, request, limit=limit)
+            raw = await exchange.post_peer(node, path, request, limit=limit, timeout_s=timeout)
             reply = await asyncio.to_thread(decode, raw)
         except (OSError, ValueError) as error:
             lost(node, _reason(error))

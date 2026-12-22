@@ -15,7 +15,7 @@ from meiva.support.host_sdk import (
     SpawnAccepted,
     SpawnAgent,
 )
-from meiva.support.model.overlay_validation import InvalidConfigOverlay
+from meiva.support.model.overlay_columns import InvalidConfigOverlay
 from meiva.tests.fixtures.host_sdk import bound_host
 
 

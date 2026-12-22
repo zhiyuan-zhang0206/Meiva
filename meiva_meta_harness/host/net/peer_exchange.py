@@ -6,6 +6,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Annotated, Final, Literal, Self
 
 import httpx
+from httpx import USE_CLIENT_DEFAULT
 from pydantic import BaseModel, ConfigDict, Field
 
 NOT_HOME_STATUS: Final[int] = 421
@@ -47,6 +48,12 @@ class HostQuiesceReply(_Wire):
     running_turns: Annotated[int, Field(ge=0)]
     ready_at: str | None = None
     quiesce_started_at: str | None = None
+
+
+# How long to wait for a peer that checks a model against its harness catalogue before it answers.
+# It reads the catalogue at most once a minute. The first read took up to 5.2 s on an idle machine
+# (Antigravity), and the slowest login probe gives up after 18 s.
+CATALOGUE_CHECK_TIMEOUT_S = 22.0
 
 
 class PeerHTTPStatusError(ConnectionError):
@@ -106,7 +113,9 @@ async def post_peer_bytes(
     *,
     limit: int,
     bearer_token: str | None = None,
+    timeout_s: float | None = None,
 ) -> bytes:
+    """`timeout_s` replaces the client's own timeout for a reply that is known to be slow."""
     raw = bytearray()
     try:
         async with client.stream(
@@ -115,6 +124,7 @@ async def post_peer_bytes(
             content=payload,
             headers=peer_headers(bearer_token),
             follow_redirects=False,
+            timeout=USE_CLIENT_DEFAULT if timeout_s is None else httpx.Timeout(5, read=timeout_s),
         ) as response:
             if response.status_code != 200:
                 body = await read_peer_error_body(response, limit)

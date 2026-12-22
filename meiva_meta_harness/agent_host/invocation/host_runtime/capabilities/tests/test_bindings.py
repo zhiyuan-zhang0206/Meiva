@@ -15,8 +15,8 @@ from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.host.host_capability_wire import (
     HOST_SDK_FRAME_LIMIT,
     HOST_SDK_READ_LIMIT,
+    SDK_CATALOGUE_TIMEOUT_SECONDS,
     SDK_DEFAULT_TIMEOUT_SECONDS,
-    SDK_RESTART_TIMEOUT_SECONDS,
     SDK_SLOW_TIMEOUT_SECONDS,
     CreateSchedule,
     ManageSchedule,
@@ -240,9 +240,7 @@ _READ_SDK_KEYS = frozenset(
         "self_timeline",
     }
 )
-_SLOW_SDK_KEYS = frozenset(
-    {"interrupt_agent", "spawn_agent", "manage_schedule", "send_message", "schedule_send"}
-)
+_SLOW_SDK_KEYS = frozenset({"interrupt_agent", "manage_schedule", "send_message", "schedule_send"})
 
 
 def _expected_sdk_limits(key: str) -> tuple[float, int]:
@@ -250,8 +248,8 @@ def _expected_sdk_limits(key: str) -> tuple[float, int]:
         return SDK_SLOW_TIMEOUT_SECONDS, HOST_SDK_READ_LIMIT
     if key in _SLOW_SDK_KEYS:
         return SDK_SLOW_TIMEOUT_SECONDS, HOST_SDK_FRAME_LIMIT
-    if key == "self_restart":
-        return SDK_RESTART_TIMEOUT_SECONDS, HOST_SDK_FRAME_LIMIT
+    if key in {"self_restart", "spawn_agent"}:
+        return SDK_CATALOGUE_TIMEOUT_SECONDS, HOST_SDK_FRAME_LIMIT
     return SDK_DEFAULT_TIMEOUT_SECONDS, HOST_SDK_FRAME_LIMIT
 
 

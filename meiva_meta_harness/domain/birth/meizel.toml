@@ -1,4 +1,4 @@
-exports = ["harness.py", "harness_cli_login.py", "harness_model_probe.py", "model_credential.py"]
+exports = ["harness.py", "harness_cli_login.py", "harness_model_probe.py", "spawn_refusal.py"]
 
 [uses]
 "harness.py" = ["harness_cli_login.py", "harness_model_probe.py"]

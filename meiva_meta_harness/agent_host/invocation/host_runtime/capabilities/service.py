@@ -475,12 +475,12 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             if calls is None:
                 raise NotCurrentHostError("Remote spawn requires peer agent calls on this host")
 
-            def authorize_local() -> int | None:
-                _ = births.authorize_remote_spawn(caller.agent, request)
-                return self._routing.alias_for(caller.agent)
+            def authorize_local() -> tuple[SpawnAgent, int | None]:
+                admitted = births.authorize_remote_spawn(caller.agent, request)
+                return admitted, self._routing.alias_for(caller.agent)
 
-            parent_alias = await asyncio.to_thread(authorize_local)
-            return await calls.spawn_remote(caller.agent, parent_alias, target_host, request)
+            admitted, parent_alias = await asyncio.to_thread(authorize_local)
+            return await calls.spawn_remote(caller.agent, parent_alias, target_host, admitted)
         if not isinstance(request, SpawnAgentQuery):
             raise TypeError(
                 f"External spawn request is not SpawnAgentQuery: {type(request).__name__}"

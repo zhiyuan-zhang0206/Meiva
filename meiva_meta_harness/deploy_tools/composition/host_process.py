@@ -498,7 +498,7 @@ async def _run_live_services(
             sdk,
             numbers,
             workers,
-            (catalogue := harness_catalogue(process)).require_model_credential,
+            (catalogue := harness_catalogue(process)).check_model,
         )
         schedule_work = _combined_schedule_work(
             delivery_service, clients, lambda: process.clock.now().timestamp()

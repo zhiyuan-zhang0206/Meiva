@@ -46,10 +46,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.runtime_
     RuntimeStore,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.provider_settings import (
+    CheckModel,
     build_local_birth_profiles,
     harness_config,
     linked_file_policy,
-    select_birth_profile,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.provision import provision
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
@@ -396,6 +396,8 @@ def _make_birth_service(
     state: ManagedBirthState,
     *,
     stopping: asyncio.Event | None = None,
+    check_model: CheckModel | None = None,
+    current_harness: Callable[[UUID], Harness | None] | None = None,
 ) -> ManagedBirthService:
     writes = birth_writer(request, state.config)
     numbers = fixture_numbers(request.home / "state")
@@ -412,6 +414,8 @@ def _make_birth_service(
         lambda: _BIRTH_AGENT,
         noop_register,
         asyncio.Event() if stopping is None else stopping,
+        check_model=check_model,
+        current_harness=current_harness,
     )
 
 
@@ -752,24 +756,59 @@ async def test_sdk_child_birth_on_the_meiva_harness_threads_by_its_uuid(
     assert child.parent == parent.agent
 
 
-def test_sdk_spawn_runs_on_the_meiva_harness_only_when_it_names_it(tmp_path: Path) -> None:
-    request, state, _ = managed_birth_state(
+@pytest.mark.parametrize("parent_harness", list(Harness))
+async def test_a_spawn_without_a_harness_runs_on_its_parents_current_one(
+    tmp_path: Path, parent_harness: Harness
+) -> None:
+    executable = Path("/usr/bin/false").resolve()
+    request, original, parent = managed_birth_state(
         tmp_path,
-        numbering=None,
-        meiva_harness_executable=Path("/usr/bin/false").resolve(),
+        numbering=AgentNumbering("a" * 64, 100, (("mini", 0),)),
+        meiva_harness_executable=executable,
     )
-    del request
-    assert Harness.MEIVA in {profile.harness for profile in state.profiles}
-    for model in ("sonnet", "kimi-k3.1-pro"):
-        chosen = select_birth_profile(
-            state.profiles,
-            SpawnAgent(model=model, label="child"),
-            default_harness=Harness.MEIVA,
+    config = original.config.model_copy(update={"antigravity": executable})
+    state = prepare_managed_birth(config, registry=original.registry, meiva_home=request.home)
+    assert state is not None
+    checked: list[tuple[Harness, str, str | None]] = []
+
+    async def check_model(
+        harness: Harness, model: str, effort: str | None
+    ) -> tuple[str, str | None]:
+        checked.append((harness, model, effort))
+        return "canonical-model", effort
+
+    # The registry still has the parent on Claude Code: it was switched after it was created.
+    assert parent.harness is Harness.CLAUDE_CODE
+    birth = _make_birth_service(
+        request, state, check_model=check_model, current_harness={parent.agent: parent_harness}.get
+    )
+    spawn = SpawnAgent(model="gpt-6.3-astra", label="child")
+    assert birth.authorize_remote_spawn(parent.agent, spawn).harness is parent_harness
+
+    _ = await birth.create_child(parent.agent, spawn)
+
+    (child,) = state.registry.managed_children()
+    assert (child.harness, child.model) == (parent_harness, "canonical-model")
+    assert checked == [(parent_harness, "gpt-6.3-astra", None)]
+
+
+async def test_a_refused_model_creates_no_child(tmp_path: Path) -> None:
+    request, state, parent = managed_birth_state(
+        tmp_path, numbering=AgentNumbering("a" * 64, 100, (("mini", 0),))
+    )
+
+    async def refuse(harness: Harness, model: str, effort: str | None) -> tuple[str, str | None]:
+        raise ValueError(f"{harness.value} does not offer {model} at {effort}")
+
+    birth = _make_birth_service(request, state, check_model=refuse)
+    with pytest.raises(ValueError, match="claude_code does not offer typo at None"):
+        _ = await birth.create_child(parent.agent, SpawnAgent(model="typo", label="child"))
+    with pytest.raises(ValueError, match="codex does not offer typo at high"):
+        _ = await birth.create_user_agent(
+            harness=Harness.CODEX, model="typo", reasoning_effort="high", label=None
         )
-        assert chosen.harness is not Harness.MEIVA
-    named = select_birth_profile(
-        state.profiles,
-        SpawnAgent(harness=Harness.MEIVA, model="kimi-k3.1-pro", label="child"),
-        default_harness=Harness.CODEX,
-    )
-    assert named.harness is Harness.MEIVA
+    with pytest.raises(ValueError, match="Machine mini has no antigravity harness configured"):
+        _ = await birth.create_child(
+            parent.agent, SpawnAgent(harness=Harness.ANTIGRAVITY, model="m", label="child")
+        )
+    assert state.registry.managed_children() == ()

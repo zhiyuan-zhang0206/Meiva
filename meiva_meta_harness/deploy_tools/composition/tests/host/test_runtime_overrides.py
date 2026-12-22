@@ -60,6 +60,7 @@ from meiva_meta_harness.storage.schemas.runtime_overrides import RUNTIME_OVERRID
 _TOKEN = "fixture-only-local-token-aaaaaaaaaaaaaaaa"  # noqa: S105
 _RUNTIME = "/host-local/agents/runtime"
 _HOST = "meiva_meta_harness.deploy_tools.composition.host_runtime"
+_CODEX_MODELS = {"gpt-6.3-astra": ("high", "xhigh"), "gpt-6.2-sol": ("low", "high")}
 _HOST_LOG_LINE = TypeAdapter(dict[str, str | int | None])
 
 
@@ -80,7 +81,7 @@ async def _host(home: Path, config: Path, port: int) -> AsyncGenerator[httpx.Asy
         )
         try:
             async with httpx.AsyncClient(
-                base_url=f"http://127.0.0.1:{port}", timeout=2, trust_env=False
+                base_url=f"http://127.0.0.1:{port}", timeout=10, trust_env=False
             ) as client:
                 for _ in range(200):
                     assert process.returncode is None
@@ -110,6 +111,39 @@ async def _host(home: Path, config: Path, port: int) -> AsyncGenerator[httpx.Asy
                     raise
 
 
+def _fixture_codex(tmp_path: Path) -> Path:
+    """A codex that is signed in and lists its models, and exits when asked to run a turn."""
+    models = [
+        {"id": model, "supportedReasoningEfforts": [{"reasoningEffort": e} for e in efforts]}
+        for model, efforts in _CODEX_MODELS.items()
+    ]
+    replies = {
+        "initialize": {},
+        "account/read": {"account": {"type": "chatgpt"}},
+        "model/list": {"data": models},
+    }
+    executable = tmp_path / "codex"
+    _ = executable.write_text(
+        f"#!{sys.executable}\nREPLIES = {replies!r}\n"
+        """import json
+import sys
+
+if sys.argv[1:] == ["login", "status"]:
+    print("Logged in using ChatGPT")
+    sys.exit(0)
+for line in sys.stdin:
+    frame = json.loads(line)
+    if "id" not in frame:
+        continue
+    if frame["method"] not in REPLIES:
+        sys.exit(1)
+    print(json.dumps({"id": frame["id"], "result": REPLIES[frame["method"]]}), flush=True)
+"""
+    )
+    executable.chmod(0o700)
+    return executable
+
+
 async def _assert_roster(
     client: httpx.AsyncClient,
     harness: Harness,
@@ -134,7 +168,7 @@ async def test_host_runtime_changes_live_and_survives_restart(
         update={
             "agents": [entry.model_copy(update={"model": "claude-fixture"})],
             "port": unused_tcp_port,
-            "codex": raw.claude,
+            "codex": _fixture_codex(tmp_path),
         }
     )
     write_host_config(request, config)
@@ -194,6 +228,58 @@ async def test_host_runtime_changes_live_and_survives_restart(
     _assert_two_starts_logged_to_the_host_log(request.home)
 
 
+async def test_configure_refuses_what_the_harness_does_not_offer(
+    tmp_path: Path, unused_tcp_port: int
+) -> None:
+    request, entry = birth_fixture(tmp_path)
+    raw = read_config(request.config, home=request.home)
+    _ = meiva_token_file(request.home).write_text(_TOKEN)
+    meiva_token_file(request.home).chmod(0o600)
+    retired = {"harness": Harness.CODEX, "model": "gpt-5.5", "reasoning_effort": "low"}
+    config = raw.model_copy(
+        update={
+            "agents": [entry.model_copy(update=retired)],
+            "port": unused_tcp_port,
+            "codex": _fixture_codex(tmp_path),
+        }
+    )
+    write_host_config(request, config)
+    not_offered = (
+        "codex on machine mini does not offer model '{}'. Available: gpt-6.3-astra, gpt-6.2-sol."
+    )
+
+    async with _host(request.home, request.config, config.port) as client:
+        client.headers["Authorization"] = f"Bearer {_TOKEN}"
+
+        async def refusal(**override: str) -> str:
+            reply = await client.post(
+                _RUNTIME, json={"agent": str(entry.agent), "override": override}
+            )
+            assert reply.status_code == 400, reply.text
+            await _assert_roster(client, Harness.CODEX, "gpt-5.5", "low")
+            return str(reply.json()["error"])
+
+        assert await refusal(model="gpt-typo") == not_offered.format("gpt-typo")
+        assert await refusal(model="gpt-6.2-sol", reasoning_effort="xhigh") == (
+            "Model gpt-6.2-sol on codex does not support reasoning effort 'xhigh'. "
+            "Available: low, high."
+        )
+        # /usr/bin/false reports no login, so the Claude Code list cannot be read.
+        assert await refusal(harness="claude_code", model="claude-opus-5-6") == (
+            "claude_code cannot run on machine mini: claude auth status printed no JSON."
+        )
+        # Only the effort changes, but the Agent's own model is no longer offered.
+        assert await refusal(model="gpt-5.5", reasoning_effort="high") == (
+            not_offered.format("gpt-5.5")
+            + " The Agent already runs on gpt-5.5 and can keep it, but any change to its settings, "
+            "reasoning effort included, is checked against this list."
+        )
+        override = {"model": "gpt-6.2-sol", "reasoning_effort": "high"}
+        reply = await client.post(_RUNTIME, json={"agent": str(entry.agent), "override": override})
+        assert reply.status_code == 200, reply.text
+        await _assert_roster(client, Harness.CODEX, "gpt-6.2-sol", "high")
+
+
 async def test_host_restarts_after_the_first_turn_on_a_new_harness_was_interrupted(
     tmp_path: Path, unused_tcp_port: int
 ) -> None:
@@ -201,7 +287,7 @@ async def test_host_restarts_after_the_first_turn_on_a_new_harness_was_interrupt
     raw = read_config(request.config, home=request.home)
     _ = meiva_token_file(request.home).write_text(_TOKEN)
     meiva_token_file(request.home).chmod(0o600)
-    config = raw.model_copy(update={"port": unused_tcp_port, "codex": raw.claude})
+    config = raw.model_copy(update={"port": unused_tcp_port, "codex": _fixture_codex(tmp_path)})
     write_host_config(request, config)
     agent = str(entry.agent)
     async with _host(request.home, request.config, config.port) as client:
@@ -285,8 +371,13 @@ from pathlib import Path
 if sys.argv[1] in ("-v", "--version"):
     print("2.1.322 (Claude Code)")
     sys.exit(0)
-if sys.argv[1] == "auth":  # the account probe runs in the pytest cwd
-    sys.exit(1)
+if sys.argv[1] == "auth":
+    print(json.dumps({"loggedIn": True}))
+    sys.exit(0)
+if "--no-session-persistence" in sys.argv:  # the model probe runs in the pytest cwd
+    models = [{"value": "claude-hot-override", "supportedEffortLevels": ["high"]}]
+    print(json.dumps({"type": "control_response", "response": {"response": {"models": models}}}))
+    sys.exit(0)
 
 Path("provider-args").write_text("\\n".join(sys.argv[1:]))
 for line in sys.stdin:

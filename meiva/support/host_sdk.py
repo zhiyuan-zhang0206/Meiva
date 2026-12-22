@@ -45,7 +45,7 @@ from base.api_contracts.host.host_capability_wire import (
     HOST_SDK_FRAME_LIMIT,
     HOST_SDK_READ_LIMIT,
     MAX_RESTART_LETTER_BYTES,
-    SDK_RESTART_TIMEOUT_SECONDS,
+    SDK_CATALOGUE_TIMEOUT_SECONDS,
     SDK_SLOW_TIMEOUT_SECONDS,
     BornChainRead,
     CreateSchedule,
@@ -103,7 +103,7 @@ type RestartLetter = Annotated[str, AfterValidator(_restart_letter)]
 
 
 class RestartSelf(_Wire):
-    sdk_timeout_seconds: ClassVar[float] = SDK_RESTART_TIMEOUT_SECONDS
+    sdk_timeout_seconds: ClassVar[float] = SDK_CATALOGUE_TIMEOUT_SECONDS
     action: Literal["self_restart"] = "self_restart"
     message: RestartLetter
     config_overlay: SelfRestartOverlay
@@ -128,7 +128,7 @@ class SelfTimelineRead(_Wire):
 
 
 class SpawnAgent(_Wire):
-    sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
+    sdk_timeout_seconds: ClassVar[float] = SDK_CATALOGUE_TIMEOUT_SECONDS
     action: Literal["spawn"] = "spawn"
     prompt: SpawnPrompt | None = None
     label: SpawnLabel

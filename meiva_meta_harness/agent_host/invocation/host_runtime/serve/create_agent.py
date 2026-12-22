@@ -36,14 +36,11 @@ class HostCreateAgentService:
     async def create_local(self, submission: CreateAgentSubmission) -> CreateAgentResult:
         if self.birth_service is None:
             raise RuntimeError(CREATION_DISABLED)
-        canonical_model, effort = await self.catalogue.validate_creation(
-            submission.harness, submission.model, submission.reasoning_effort
-        )
         cleaned_label = submission.label.strip() or None
         entry, alias = await self.birth_service.create_user_agent(
             harness=submission.harness,
-            model=canonical_model,
-            reasoning_effort=effort,
+            model=submission.model,
+            reasoning_effort=submission.reasoning_effort,
             label=cleaned_label,
         )
         return CreateAgentResult(
@@ -51,7 +48,7 @@ class HostCreateAgentService:
             alias=alias,
             node=self.node,
             harness=entry.harness,
-            model=entry.model or canonical_model,
+            model=entry.model or submission.model,
             reasoning_effort=entry.reasoning_effort,
             label=entry.label,
         )
