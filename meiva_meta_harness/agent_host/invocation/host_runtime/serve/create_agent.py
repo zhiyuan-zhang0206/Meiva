@@ -112,7 +112,7 @@ class HostCreateAgentService:
                 result = await self.create_remote(target, submission)
         except PeerHTTPStatusError as exc:
             status = exc.status if exc.status in {400, 409, 422, 503} else 503
-            return user_json(status, {"error": str(exc) or "Agent creation failed"})
+            return user_json(status, {"error": exc.reason or str(exc)})
         except ValueError as exc:
             return user_json(400, {"error": str(exc)})
         except (OSError, RuntimeError) as exc:

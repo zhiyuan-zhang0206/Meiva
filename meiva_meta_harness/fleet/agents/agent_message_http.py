@@ -13,6 +13,7 @@ from meiva_meta_harness.agent_host.invocation.agent_message_wire import (
     decode_agent_message,
     encode_agent_message,
 )
+from meiva_meta_harness.domain.birth.model_credential import MissingModelCredentialError
 from meiva_meta_harness.domain.inbox.host_write import (
     NotCurrentHostError,
     NotHomeError,
@@ -129,6 +130,8 @@ def agent_message_peer_route(
             return _error(409, "agent message operation key conflict")
         except PrincipalNotAuthorizedError:
             return _error(403, "agent message principal refused")
+        except MissingModelCredentialError as exc:
+            return _error(422, str(exc))
         except ValueError:
             return _error(422, "agent message peer request refused")
         except NotHomeError as exc:

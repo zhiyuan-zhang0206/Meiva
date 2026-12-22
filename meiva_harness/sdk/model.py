@@ -12,6 +12,7 @@ from base.api_contracts.harness.arp.jsonl import (
 )
 from base.clock import Clock
 from base.lm.provider_keys import ProviderKeys
+from meiva_harness.lm.hosted_model import model_key_alias
 from meiva_harness.lm.providers.registry import build_model_catalog
 
 # The most of a refusal's own words the result repeats.
@@ -25,6 +26,11 @@ def describe_models(request: ModelsRequest) -> ModelCatalogView:
         type="model_catalog",
         models=dict(catalog.models),
         vision_prefixes=dict(catalog.vision_prefixes),
+        credentials={
+            model: name
+            for model in catalog.models
+            if (name := model_key_alias(model, catalog)) is not None
+        },
     )
 
 

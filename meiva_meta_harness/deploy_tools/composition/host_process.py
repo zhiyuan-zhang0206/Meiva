@@ -115,6 +115,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.create_agent im
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_build import host_delivery
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.harness_restart import (
+    harness_catalogue,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.host_process import HostProcess
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.local_boot import (
     PreparedClients,
@@ -482,7 +485,13 @@ async def _run_live_services(
             _initial_workspaces(config.agents, provisioned),
             clients.signals.bridged_agents,
         )
-        birth_service = await start_birth_service(managed, sdk, numbers, workers)
+        birth_service = await start_birth_service(
+            managed,
+            sdk,
+            numbers,
+            workers,
+            (catalogue := harness_catalogue(process)).require_model_credential,
+        )
         schedule_work = _combined_schedule_work(
             delivery_service, clients, lambda: process.clock.now().timestamp()
         )
@@ -533,6 +542,7 @@ async def _run_live_services(
             writes.node.known_hosts,
             birth_service,
             peer,
+            catalogue,
         )
         if peer is not None:
             peer = replace(peer, status=live_status.peer)

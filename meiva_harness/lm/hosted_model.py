@@ -24,7 +24,8 @@ class BoundModel:
     provider_keys: ProviderKeys
 
 
-def _model_key_alias(model: str, catalog: ModelCatalog) -> str | None:
+def model_key_alias(model: str, catalog: ModelCatalog) -> str | None:
+    """The name of the provider credential `model` needs, or None for an unknown model."""
     if model not in catalog.models:
         return None
     return next(
@@ -51,7 +52,7 @@ def read_spec_credentials(spec: HarnessLaunchSpec) -> HostCredentials:
 def bind_harness_model(
     spec: HarnessLaunchSpec, slices: AgentSlices, catalog: ModelCatalog
 ) -> BoundModel:
-    alias = _model_key_alias(spec.model, catalog)
+    alias = model_key_alias(spec.model, catalog)
     if alias is None:
         raise HarnessModelUnavailableError(
             f"Meiva Harness model {spec.model} is not in the configured catalog"
@@ -89,5 +90,6 @@ __all__ = [
     "BoundModel",
     "HarnessModelUnavailableError",
     "bind_harness_model",
+    "model_key_alias",
     "read_spec_credentials",
 ]

@@ -90,6 +90,19 @@ class HarnessRestarts:
         self.notify(agent)
 
 
+def harness_catalogue(process: HostProcess) -> HarnessRestartCatalogue:
+    return HarnessRestartCatalogue(
+        process.config,
+        process.user_home,
+        host_home=process.homes.host_home,
+        meiva_home=process.homes.meiva_home,
+        environ=process.environ,
+        meiva_harness_environ=process.schedules.environ,
+        clock=process.clock.now,
+        uid=process.euid,
+    )
+
+
 def bind_harness_restarts(
     process: HostProcess,
     harnesses: RuntimeHarnesses,
@@ -99,18 +112,9 @@ def bind_harness_restarts(
     workers: dict[UUID, WorkerIdentity],
     lifecycle: LifecycleAccess,
     *,
-    catalogue: HarnessRestartCatalogue | None = None,
-) -> HarnessRestartCatalogue:
+    catalogue: HarnessRestartCatalogue,
+) -> None:
     config = process.config
-    catalogue = catalogue or HarnessRestartCatalogue(
-        config,
-        process.user_home,
-        host_home=process.homes.host_home,
-        meiva_home=process.homes.meiva_home,
-        environ=process.environ,
-        meiva_harness_environ=process.schedules.environ,
-        clock=process.clock.now,
-    )
 
     async def available(agent: UUID, entry: HarnessRestartTarget) -> bool:
         if harness_adapter_facts(entry.harness).kind is HarnessAdapterKind.EXTERNAL_CLI:
@@ -144,4 +148,3 @@ def bind_harness_restarts(
     harnesses.admit_restart = restarts.admit
     if config.enable_sdk:
         lifecycle.restart = restarts.request_restart
-    return catalogue

@@ -9,6 +9,7 @@ import httpx
 from pydantic import JsonValue, TypeAdapter
 
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
+from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     configure_node,
@@ -39,7 +40,9 @@ os.execv({harness!r}, [{harness!r}, *sys.argv[1:]])
 """
 
 
-def _configure_meiva(home: Path, port: int, model: str) -> Path:
+def _configure_meiva(
+    home: Path, port: int, model: str, credential: str = "ANTHROPIC_API_KEY"
+) -> Path:
     config = configure_node(home, port, numbered=True)
     executable = home / "scripted-harness"
     _ = executable.write_text(
@@ -52,7 +55,7 @@ def _configure_meiva(home: Path, port: int, model: str) -> Path:
     )
     executable.chmod(0o700)
     credentials = home / "credentials"
-    _ = credentials.write_text("ANTHROPIC_API_KEY=fixture-model-key\n", encoding="utf-8")
+    _ = credentials.write_text(f"{credential}=fixture-model-key\n", encoding="utf-8")
     credentials.chmod(0o600)
     document = read_node_document(home, config)
     (agent,) = _ROWS.validate_python(document["agents"])
@@ -64,6 +67,7 @@ def _configure_meiva(home: Path, port: int, model: str) -> Path:
         meiva_harness_executable=str(executable),
         credentials_file=credentials.name,
         enable_sdk=True,
+        agent_numbering=AgentNumbering("a" * 64, 100, (("mini", 0),)).wire_fields(),
     )
     save_node_config(home, config, document)
     return config
@@ -116,3 +120,52 @@ async def test_each_step_has_one_row_and_a_peer_reads_the_hidden_reply(tmp_path:
         outputs = [str(row["payload"]) for row in rows if row["kind"] == "tool_call_output"]
         assert "worked 42" in outputs[0]
         assert "Handed to the delegator" in outputs[1]
+
+
+async def test_a_missing_model_credential_is_named_at_creation_and_in_the_timeline(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    port, browser_port = lease_fixture_ports(2)
+    config = _configure_meiva(
+        home, port, "meiva_harness.tests.fake_model:make_model", credential="GEMINI_API_KEY"
+    )
+    site = f"http://127.0.0.1:{browser_port}"
+    base = f"{site}/api/agents/{AGENT}"
+    timeline = f"{base}/timeline?limit=256"
+    async with (
+        serve_fixture(
+            home, "host.log", partial(start_host, home, config, browser_port=browser_port)
+        ),
+        httpx.AsyncClient(
+            trust_env=False, timeout=20, headers={"Authorization": f"Bearer {HOST_TOKEN}"}
+        ) as client,
+    ):
+        _ = await get_when(client, timeline, lambda response: response.status_code == 200)
+        refused = await client.post(
+            f"{site}/api/agents",
+            json={
+                "machine": "mini",
+                "harness": "meiva",
+                "model": "deepseek-flash",
+                "reasoning_effort": "high",
+                "label": "No key",
+            },
+        )
+        assert refused.status_code == 400, refused.text
+        assert "no DEEPSEEK_API_KEY, which model deepseek-flash needs" in refused.text
+
+        sent = await client.post(
+            f"{base}/inbox", json={"operation_key": user_key("hello"), "content": "hello"}
+        )
+        assert sent.status_code == 200, sent.text
+        answer = await get_when(
+            client,
+            timeline,
+            lambda response: any(row["kind"] == "system_note" for row in _rows(response)),
+        )
+        (message, note) = _rows(answer)
+        assert message["kind"] == "user_message"
+        assert (note["status"], note["source"]) == ("failed", "status:failed")
+        assert f"missing model credential ANTHROPIC_API_KEY for {_MODEL}" in str(note["payload"])
+        assert "fixture-model-key" not in answer.text + refused.text

@@ -29,6 +29,7 @@ from base.api_contracts.harness.arp.events import (
     SessionClosed,
     SessionFailed,
     SessionStarted,
+    StreamEndReason,
     TurnCompleted,
     TurnFaulted,
     TurnStarted,
@@ -38,6 +39,7 @@ from base.clock import Clock
 from base.host.boundary.untyped import object_of
 from base.lm.harness.protocol import HarnessSession
 from base.lm.harness.session import BackgroundItem, InputsNotWrittenError
+from base.lm.harness.session.failure import HarnessConfigurationError
 from base.log import logger
 from meiva.support.context import HostedContext
 from meiva_meta_harness.agent_host.invocation.external.resident_policy import ResidentPolicy
@@ -65,6 +67,9 @@ from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_for_inbox,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.refusal_note import (
+    record_session_refusal,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.stop_note import stage_stop_note
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest
@@ -281,7 +286,11 @@ class DeliveryService:
     async def _open(
         self, agent: UUID, state: AgentLane, batch: HarnessTurn | None
     ) -> HarnessSession:
-        session = await self._driver.open_session(agent, batch)
+        try:
+            session = await self._driver.open_session(agent, batch)
+        except HarnessConfigurationError as error:
+            self._note_refusal(agent, str(error))
+            raise
         state.session = session
         state.last_used = self._clock.monotonic()
         state.reader = state.task_group.create_task(self._read(agent, state, session))
@@ -477,8 +486,10 @@ class DeliveryService:
                     self._finished(agent, state)
             case ContextCompacted() | SessionStarted():
                 state.tail_dirty = True
-            case SessionFailed(error=error):
+            case SessionFailed(error=error, stream_end=end):
                 logger.warning("Harness session failed for agent {}: {}", agent, error)
+                if end is not None and end.reason is StreamEndReason.CONFIGURATION_ERROR:
+                    self._note_refusal(agent, error)
                 state.exited = True
             case SessionClosed():
                 state.exited = True
@@ -710,6 +721,12 @@ class DeliveryService:
             finally:
                 state.closing = False
                 state.wake.set()
+
+    def _note_refusal(self, agent: UUID, error: str) -> None:
+        with self._writes.local_turn_transaction(agent, write=True) as (conn, authority):
+            if authority.writable:
+                record_session_refusal(conn, error, self.now())
+        self.notify_timeline(agent)
 
     def _stop_note(
         self, agent: UUID, active: LiveTurn | None, lost: tuple[str, ...], consumed: frozenset[int]

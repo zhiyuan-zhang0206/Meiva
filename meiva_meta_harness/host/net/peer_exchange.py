@@ -57,6 +57,14 @@ class PeerHTTPStatusError(ConnectionError):
         self.status = status
         self.body = body
 
+    @property
+    def reason(self) -> str | None:
+        """What the peer said about its refusal."""
+        try:
+            return PeerErrorReply.model_validate_json(self.body).error
+        except ValueError:
+            return None
+
 
 class PeerUnreachableError(ConnectionError):
     """No connection to the peer was made, so it received nothing."""

@@ -14,6 +14,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.lifecycl
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.runtime_overrides import (
     RuntimeHarnesses,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.provider_settings import (
+    HarnessRestartCatalogue,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.create_agent import (
     HostCreateAgentService,
 )
@@ -47,8 +50,9 @@ def compose_create_agent_service(
     known_hosts: frozenset[str],
     birth_service: ManagedBirthService | None,
     peer: PeerWorker | None,
+    catalogue: HarnessRestartCatalogue,
 ) -> tuple[HostCreateAgentService, tuple[PeerRoute, ...]]:
-    catalogue = bind_harness_restarts(
+    bind_harness_restarts(
         process,
         harness,
         delivery_service,
@@ -56,6 +60,7 @@ def compose_create_agent_service(
         provider_roster,
         worker_identities,
         lifecycle,
+        catalogue=catalogue,
     )
     exchange = None if peer is None else peer.exchange
     create_remote = None

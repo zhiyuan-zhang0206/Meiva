@@ -37,6 +37,8 @@ class ModelCatalogView(HarnessWire):
     type: Literal["model_catalog"]
     models: dict[str, ModelSpec]
     vision_prefixes: dict[str, bool]
+    credentials: dict[str, str]
+    """The name of the provider credential each model needs."""
 
 
 class UnderstandTarget(HarnessWire):

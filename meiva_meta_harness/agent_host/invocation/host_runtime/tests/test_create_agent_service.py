@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -202,6 +203,7 @@ def _meiva_catalog() -> ModelCatalogView:
             "embedding-only": ModelSpec("openai"),
         },
         vision_prefixes={},
+        credentials={"claude-current": "ANTHROPIC_API_KEY", "claude-old": "ANTHROPIC_API_KEY"},
     )
 
 
@@ -219,6 +221,7 @@ def _meiva_catalogue(tmp_path: Path, *, script: str | None) -> HarnessRestartCat
         environ={},
         meiva_harness_environ={"PATH": "/usr/bin:/bin"},
         clock=lambda: datetime(2026, 12, 22, tzinfo=UTC),
+        uid=os.geteuid(),
     )
 
 

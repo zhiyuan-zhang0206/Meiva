@@ -14,7 +14,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     worker_identity,
 )
 
-from ..birth import ManagedBirthService, ManagedBirthState, fresh_agent
+from ..birth import ManagedBirthService, ManagedBirthState, RequireModelCredential, fresh_agent
 from ..config import AgentConfig
 from ..host_db.agent_numbers import AgentNumbers
 from ..interactions.runtime_overrides import RuntimeHarnesses
@@ -80,6 +80,7 @@ async def start_birth_service(
     sdk: HostSDKServer | None,
     numbers: AgentNumbers,
     workers: BirthWorkers,
+    require_model_credential: RequireModelCredential,
 ) -> ManagedBirthService | None:
     if managed is None:
         return None
@@ -97,6 +98,7 @@ async def start_birth_service(
         workers.stop,
         active=workers.active,
         peer_nodes=workers.writes.node.known_hosts - {workers.writes.node.local_node},
+        require_model_credential=require_model_credential,
     )
     sdk.register_managed_births(service)
     return service

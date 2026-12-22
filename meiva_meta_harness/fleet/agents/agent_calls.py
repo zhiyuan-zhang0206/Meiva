@@ -331,7 +331,7 @@ class AgentPeerCalls:
             if exc.status == 403:
                 raise PrincipalNotAuthorizedError("Remote spawn refused by target node") from exc
             if exc.status == 422:
-                raise ValueError("Remote spawn request refused by target node") from exc
+                raise ValueError(f"{target_node} refused the spawn: {exc.reason or exc}") from exc
             raise
         if (reply.action, reply.sender, reply.audience) != (AGENT_SPAWN_REPLY, target_node, local):
             raise PeerContractError("Remote spawn reply is from a different node")

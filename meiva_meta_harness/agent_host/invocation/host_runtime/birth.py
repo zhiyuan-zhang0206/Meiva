@@ -286,6 +286,7 @@ def prepare_managed_birth(
 
 
 type BindSession = Callable[[Connection, UUID], None]
+type RequireModelCredential = Callable[[Harness, str], Awaitable[None]]
 
 
 class ManagedBirthService:
@@ -301,7 +302,9 @@ class ManagedBirthService:
         *,
         active: Set[UUID] | None = None,
         peer_nodes: frozenset[str] = frozenset(),
+        require_model_credential: RequireModelCredential | None = None,
     ) -> None:
+        self._require_model_credential = require_model_credential
         self._state, self._writes, self._now = state, writes, now
         self._allocate, self._register, self._stopping = allocate, register, stopping
         self._serial = asyncio.Lock()
@@ -582,7 +585,13 @@ class ManagedBirthService:
                 )
             return entry, alias
 
+        profile = self._select_profile(parent, request, remote=remote)
+        await self._check_credential(profile.harness, request.model)
         return await self._run_serialized_birth(commit)
+
+    async def _check_credential(self, harness: Harness, model: str) -> None:
+        if self._require_model_credential is not None:
+            await self._require_model_credential(harness, model)
 
     async def create_user_agent(
         self,
@@ -605,6 +614,7 @@ class ManagedBirthService:
                 )
             )
 
+        await self._check_credential(harness, model)
         return await self._run_serialized_birth(commit)
 
     async def claim_session(

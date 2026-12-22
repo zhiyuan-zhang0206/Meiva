@@ -570,6 +570,12 @@ async def test_antigravity_refused_model_halts_admission_until_the_model_changes
             writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:
             assert read_projected_turn_for_inbox(conn, inbox_id) is None
+            notes = [
+                item
+                for item in TimelineStoreV4().read_page(conn).items
+                if item.source == "status:failed"
+            ]
+        assert ["Unknown model ID" in note.payload for note in notes] == [True]
         assert not await driver.ready(AGENT)
         driver.harness.settings[AGENT] = replace(config, model="gemini-4-neon")
         assert await driver.ready(AGENT)

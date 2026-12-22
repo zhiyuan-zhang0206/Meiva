@@ -32,6 +32,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
     ManagedBirthService,
     ManagedBirthState,
+    RequireModelCredential,
     prepare_managed_birth,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.lifecycle_capability import (
@@ -350,6 +351,7 @@ async def _start_peer_node(
     urls: dict[str, httpx.URL],
     include_parent: bool,
     allocated_ids: tuple[UUID, ...],
+    require_model_credential: RequireModelCredential | None = None,
 ) -> PeerNodeFixture:
     home, config = _make_peer_config(
         tmp_path,
@@ -413,6 +415,7 @@ async def _start_peer_node(
         asyncio.Event(),
         active=active,
         peer_nodes=frozenset({peer_name}),
+        require_model_credential=require_model_credential,
     )
     directory = PeerDirectory(exchange, name, frozenset({peer_name}))
     delivery = AgentMessageDelivery(writes, locator=directory, exchange=exchange)
@@ -515,7 +518,7 @@ async def _start_peer_node(
 
 @asynccontextmanager
 async def two_node_birth_cluster(
-    tmp_path: Path,
+    tmp_path: Path, *, air_requires: RequireModelCredential | None = None
 ) -> AsyncGenerator[tuple[PeerNodeFixture, PeerNodeFixture]]:
     now = datetime(2026, 12, 13, tzinfo=UTC)
     urls: dict[str, httpx.URL] = {}
@@ -543,5 +546,6 @@ async def two_node_birth_cluster(
             urls=urls,
             include_parent=False,
             allocated_ids=(CROSS_CHILD_ONE, CROSS_CHILD_TWO),
+            require_model_credential=air_requires,
         )
         yield mini, air

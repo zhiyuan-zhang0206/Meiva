@@ -16,6 +16,7 @@ from base.host.env.agent_slices import AgentSlices, agent_default_reader
 from base.host.env.processes import ProcessHomes, probe_environment
 from base.paths import workspaces_path
 from meiva.sdk_surface.harness_cli import request_harness
+from meiva.support.credentials import read_host_credentials
 from meiva.support.host_sdk import SpawnAgent
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.subscription_balances import (
     LocalSubscriptionBalances,
@@ -27,6 +28,7 @@ from meiva_meta_harness.agent_host.invocation.provider.session_config import (
 )
 from meiva_meta_harness.domain.birth.harness_cli_login import cli_login
 from meiva_meta_harness.domain.birth.harness_model_probe import probe_cli_models
+from meiva_meta_harness.domain.birth.model_credential import MissingModelCredentialError
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 
 from .config import (
@@ -306,7 +308,9 @@ class HarnessRestartCatalogue:
         environ: Mapping[str, str],
         meiva_harness_environ: Mapping[str, str],
         clock: Callable[[], datetime],
+        uid: int,
     ) -> None:
+        self.uid = uid
         self.config = config
         self.user_home = user_home
         self.host_home = host_home
@@ -316,6 +320,7 @@ class HarnessRestartCatalogue:
         self.clock = clock
         self._cache: dict[Harness, tuple[datetime, CreateAgentHarnessOption]] = {}
         self._locks: dict[Harness, asyncio.Lock] = {harness: asyncio.Lock() for harness in Harness}
+        self._model_credentials: dict[str, str] = {}
 
     def _read_meiva_option(self, binary: Path) -> CreateAgentHarnessOption:
         try:
@@ -333,6 +338,7 @@ class HarnessRestartCatalogue:
                 launchable=False,
                 reason="Model catalog could not be read",
             )
+        self._model_credentials = catalog.credentials
         models = meiva_model_options(catalog)
         if not models:
             return CreateAgentHarnessOption(
@@ -440,6 +446,23 @@ class HarnessRestartCatalogue:
         elif effort is not None:
             raise ValueError("Selected model does not accept a reasoning effort")
         return canonical, effort
+
+    async def require_model_credential(self, harness: Harness, model: str) -> None:
+        """Refuse a Meiva Harness model whose provider credential this host does not hold.
+
+        External CLIs own their login. A model outside the catalog is not this check's question."""
+        if harness is not Harness.MEIVA:
+            return
+        _ = await self.inspect(harness)
+        credential = self._model_credentials.get(model)
+        if credential is None:
+            return
+        # Read the file now: a session does too, and it may have changed since the host started.
+        held = await asyncio.to_thread(
+            read_host_credentials, self.host_home, self.config.credentials_file, uid=self.uid
+        )
+        if held.get(credential) is None:
+            raise MissingModelCredentialError(credential, model=model, node=self.config.node)
 
     async def supports(self, harness: Harness, model: str, effort: str | None) -> bool:
         option = await self.inspect(harness)

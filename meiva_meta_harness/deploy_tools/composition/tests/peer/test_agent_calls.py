@@ -96,6 +96,7 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     two_node_birth_cluster as _two_node_cluster,
 )
+from meiva_meta_harness.domain.birth.model_credential import MissingModelCredentialError
 from meiva_meta_harness.domain.inbox.host_write import (
     EXTERNAL_MCP_PRINCIPAL,
     OperationKey,
@@ -370,6 +371,19 @@ async def test_cross_machine_spawn_creates_a_distinct_child_per_call(tmp_path: P
                 facts = read_inbound_facts(conn, child, after_id=0, limit=10)
             assert [f.content for f in facts] == ["Run remote checks"]
             assert facts[0].receipt.principal.value == f"agent:{AGENT}"
+
+
+async def test_a_remote_spawn_names_the_model_credential_its_target_lacks(tmp_path: Path) -> None:
+    async def refuse(harness: Harness, model: str) -> None:
+        del harness
+        raise MissingModelCredentialError("DEEPSEEK_API_KEY", model=model, node="air")
+
+    async with _two_node_cluster(tmp_path, air_requires=refuse) as (mini, air):
+        before = set(air.active)
+        request = SpawnAgent(label="Remote Worker", model="child-model", machine="air")
+        with pytest.raises(ValueError, match=r"air refused the spawn.* no DEEPSEEK_API_KEY"):
+            _ = await mini.calls.spawn_remote(AGENT, _PARENT_ALIAS, "air", request)
+        assert set(air.active) == before
 
 
 _EXTERNAL_SPAWNER = UUID("0190a000-0000-7000-8000-000000000998")
