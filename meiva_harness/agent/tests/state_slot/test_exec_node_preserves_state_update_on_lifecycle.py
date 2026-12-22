@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import AsyncMock
 
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, RemoveMessage
 
 from base.host.boundary.json_values import is_object_dict
 from base.tests.langgraph_views import command_update, update_messages
@@ -17,7 +17,7 @@ from meiva_harness.agent.execution.tests.launch import install_harness_entrypoin
 from meiva_harness.agent.graph.exec.node import exec_node_impl
 from meiva_harness.agent.graph.exec.process import SubprocessExecProcess
 from meiva_harness.agent.graph.exec.tests.process_inputs import live_parent_facts
-from meiva_harness.agent.state import AttachEntry, AttachState, BaseAgentState
+from meiva_harness.agent.state import AttachEntry, AttachState, BaseAgentState, ContextReset
 from meiva_harness.agent.tests.test_state_slot import (
     ai_message_with_code,
     make_runtime_and_config,
@@ -132,9 +132,8 @@ async def test_exec_node_checkpoints_child_attachment(tmp_path: Path):
 
 
 # meiva:note
-# The compact path (SystemHalt) writes nothing back — claim REMOVE_ALLs
-#     the whole history — so plugin notes must not
-#     leak into the update.
+# A compaction (SystemHalt) replaces the whole history, so plugin notes and attachments from the
+# same call must not leak into the update.
 async def test_exec_node_compact_path_drops_notes_and_findings(tmp_path: Path):
 
     state_cls = messages_plugin_state_cls()
@@ -150,7 +149,7 @@ async def test_exec_node_compact_path_drops_notes_and_findings(tmp_path: Path):
         "meiva.state_update['messages'] = [HumanMessage(content='x')]\n"
         f"meiva.self.attach({str(image)!r})\n"
         "from meiva.support.lifecycle import SystemHalt\n"
-        "raise SystemHalt()\n"
+        "raise SystemHalt('what matters')\n"
     )
     state = state_cls(
         messages=[ai_message_with_code(code)],
@@ -167,8 +166,11 @@ async def test_exec_node_compact_path_drops_notes_and_findings(tmp_path: Path):
     )
 
     update = command_update(cmd)
-    assert update.get("messages") == [], (
-        f"compact path must write no messages back, got {update.get('messages')!r}"
-    )
-    assert update.get("halted") is True
+    [removal] = update_messages(update)
+    assert isinstance(removal, RemoveMessage)
+    reset = update["context_reset"]
+    assert isinstance(reset, ContextReset)
+    [summary] = reset.tail
+    assert "what matters" in summary.text
+    assert update.get("halted") is False
     assert "attach" not in update

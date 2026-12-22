@@ -18,6 +18,7 @@ from meiva_harness.agent.execution.parent_facts import ParentFacts as ParentFact
 from meiva_harness.agent.execution.protocol import ResultPayload
 
 from ._result import (
+    CompactSummary,
     ExecChildError,
     ExecCrashed,
     ExecLifecycleKind,
@@ -126,7 +127,7 @@ def _abort_message(returncode: int | None) -> str:
 
 
 # meiva:note
-# The lifecycle kind or exception the child's outcome stands for, or None for a clean exit. A
+# The compaction, lifecycle kind or exception the child's outcome stands for, or None for a clean exit. A
 # crash, or a signal exception the agent raised itself (KeyboardInterrupt / TimeoutError written
 # by its own code), is an `ExecChildError`: when the parent's flags confirm the signal,
 # `construct_exec_result` still lets cancel and timeout outrank it.
@@ -135,9 +136,11 @@ def _child_outcome(
     envelope_error: str | None,
     *,
     returncode: int | None,
-) -> ExecLifecycleKind | BaseException | None:
+) -> ExecLifecycleKind | CompactSummary | BaseException | None:
     if envelope_error is not None:
         return ExecChildError("exec_result_envelope_invalid", envelope_error, None)
+    if payload is not None and payload.compact_summary is not None:
+        return CompactSummary(payload.compact_summary)
     if payload is not None and payload.kind == "lifecycle" and payload.lifecycle_type:
         kind = lifecycle_kind_from_name(payload.lifecycle_type)
         if kind is None:

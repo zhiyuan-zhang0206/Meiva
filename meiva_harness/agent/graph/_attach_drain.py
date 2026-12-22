@@ -7,7 +7,7 @@ Two call sites share the pack:
   message lands right after the exec-output ToolMessage in the same turn and
   the model can use the files on its very next step;
 - the claim node keeps a fallback drain for edge paths that skip the exec
-  update (compact halt, a crashed exec), appending at the turn boundary as
+  update (a compaction, a crashed exec), appending at the turn boundary as
   before.
 """
 
@@ -62,7 +62,7 @@ def build_attach_drain(state: BaseAgentState, ctx: MeivaContext) -> AttachDrainU
 
     Fallback path only: the exec node normally drains attachments in its own
     update (see module docstring); this survives edge paths where the exec
-    update never ran (compact halt / crashed exec).
+    update never ran (a compaction / crashed exec).
     """
     model = getattr(ctx.llm, "model_name", None) or ctx.require_agent().brain.llm_model
     message = build_attach_message(

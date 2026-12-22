@@ -393,12 +393,6 @@ COMPACT_SECTIONS = (
 )
 
 
-def compact_summary_row(tid: int, content: str, row_id: int = 1) -> ClaimedInbound:
-    return ClaimedInbound(
-        id=row_id, agent_id=tid, content=content, kind="compact_summary", source="system"
-    )
-
-
 # meiva:note
 # A Meiva Harness host's runtime whose inbox hands over `batch` on the first claim and is empty after.
 def owning_inbox(ctx: MeivaContext, batch: list[ClaimedInbound]) -> Runtime[MeivaContext]:

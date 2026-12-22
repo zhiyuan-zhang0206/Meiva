@@ -241,7 +241,7 @@ _COMPACT_SECTIONS = (
 # ============================================================
 # claim node compact edge case tests
 # ============================================================
-# The following tests claim_node's boundary handling of compact_summary / compact_request.
+# The following tests claim_node's boundary handling of compact_request.
 # Testing style matches the other claim dispatch tests — directly call claim_node to test dispatch.
 
 

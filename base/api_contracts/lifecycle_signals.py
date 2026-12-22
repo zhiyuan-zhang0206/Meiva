@@ -29,7 +29,9 @@ class AgentRestart(LifecycleExit):
 
 
 # meiva:note
-# Raised by `compact()` — framework takes over history compaction. Agent doesn't raise directly.
+# Raised by `compact()` — framework takes over history compaction, replacing the history with
+# `summary`. Agent doesn't raise directly.
 class SystemHalt(LifecycleExit):
-    def __init__(self) -> None:
+    def __init__(self, summary: str) -> None:
         super().__init__(SYSTEM_HALT_EXIT_CODE)
+        self.summary = summary

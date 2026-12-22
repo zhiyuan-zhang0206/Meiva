@@ -14,10 +14,10 @@ from meiva_harness.messages.kwargs import ExecStatus
 
 from ._result import (
     ExecCancelled,
+    ExecCompacted,
     ExecCrashed,
     ExecDone,
     ExecLifecycle,
-    ExecLifecycleKind,
     ExecResult,
     ExecTimedOut,
 )
@@ -49,8 +49,8 @@ class CrashFacts:
 
 
 # meiva:note
-# The outcome of one exec as values; the shell executes it (wrap, log). `writes_back`
-# is False for a compaction halt: claim wipes the history, so no ToolMessage follows. `halt_log` words the halt line a lifecycle outcome logs. `boot_failed` marks a child
+# The outcome of one exec as values; the shell executes it (wrap, log). A compaction carries the
+# summary that replaces the history, so no ToolMessage is written and the turn goes on. `halt_log` words the halt line a lifecycle outcome logs. `boot_failed` marks a child
 # that died before the agent's code ran, the user-visible boot-failure signal.
 @dataclass(frozen=True)
 class DispatchPlan:
@@ -59,7 +59,7 @@ class DispatchPlan:
     status: ExecStatus
     body: str
     cancel_reason: InterruptReason = InterruptReason.USER
-    writes_back: bool = True
+    compact_summary: str | None = None
     halt_log: str | None = None
     crash: CrashFacts | None = None
     boot_failed: bool = False
@@ -117,14 +117,14 @@ def _crash_facts(result: ExecCrashed) -> CrashFacts:
 # as "(no output)", which would assert the code ran, so it says what happened.
 def plan_dispatch(result: ExecResult) -> DispatchPlan:
     match result:
-        case ExecLifecycle(output=output, kind=ExecLifecycleKind.SYSTEM_HALT):
+        case ExecCompacted(output=output, summary=summary):
             separator = "" if not output or output.endswith("\n") else "\n"
             return DispatchPlan(
                 DispatchKind.COMPACT,
-                halted=True,
+                halted=False,
                 status=ExecStatus.HALTED,
                 body=output + separator + SYSTEM_HALT_NOTE,
-                writes_back=False,
+                compact_summary=summary,
                 halt_log="system_halt (compact)",
             )
         case ExecLifecycle(output=output, kind=kind):

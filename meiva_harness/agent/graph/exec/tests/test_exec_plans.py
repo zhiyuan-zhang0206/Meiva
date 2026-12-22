@@ -14,6 +14,7 @@ from meiva_harness.agent.graph.exec._poll import Stop, poll_stop
 from meiva_harness.agent.graph.exec._result import (
     ExecCancelled,
     ExecChildError,
+    ExecCompacted,
     ExecCrashed,
     ExecDone,
     ExecLifecycle,
@@ -32,7 +33,7 @@ def test_a_finished_run_continues_the_turn() -> None:
         ExecStatus.COMPLETED,
     )
     assert plan.body == "hello\n"
-    assert plan.writes_back
+    assert plan.compact_summary is None
 
 
 def test_a_timeout_is_feedback_not_a_halt() -> None:
@@ -69,20 +70,22 @@ def test_restart_halts_without_a_note() -> None:
     )
     assert plan.body == "before\n"
     assert plan.halt_log == "lifecycle AgentRestart"
-    assert plan.writes_back
+    assert plan.compact_summary is None
 
 
 @pytest.mark.parametrize(("output", "joined"), [("", ""), ("work\n", "work\n"), ("work", "work\n")])
-def test_compaction_appends_its_note_and_writes_nothing_back(output: str, joined: str) -> None:
-    plan = plan_dispatch(ExecLifecycle(output=output, kind=ExecLifecycleKind.SYSTEM_HALT))
+def test_compaction_appends_its_note_and_carries_its_summary_without_halting(
+    output: str, joined: str
+) -> None:
+    plan = plan_dispatch(ExecCompacted(output=output, summary="what matters"))
 
     assert (plan.kind, plan.halted, plan.status) == (
         DispatchKind.COMPACT,
-        True,
+        False,
         ExecStatus.HALTED,
     )
     assert plan.body == joined + SYSTEM_HALT_NOTE
-    assert not plan.writes_back
+    assert plan.compact_summary == "what matters"
 
 
 def test_a_crash_with_output_keeps_the_agent_facing_traceback() -> None:

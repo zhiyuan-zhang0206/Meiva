@@ -91,7 +91,7 @@ def test_mid_run_continuations_and_secondary_arrivals_preserve_polarity(
 
     halted_mid_run = AgentState(halted=True, turn_active=True, non_human_wake=initial_polarity)
     for cont_item in (
-        _inbound(2, kind="compact_summary", source="system"),
+        _inbound(2, kind="compact_request", source="system"),
         _inbound(3, kind="interrupt", source="user"),
         _inbound(
             4,
@@ -107,14 +107,14 @@ def test_mid_run_continuations_and_secondary_arrivals_preserve_polarity(
 
 
 # meiva:note
-# When a compaction summary/request wins the batch, co-batched CHAT rows are deferred back to
+# When a compaction request wins the batch, co-batched CHAT rows are deferred back to
 # `pending` by `_compact_outcome` rather than dispatched in this pass.
 # meiva:link meiva_harness/agent/docs/state.md
 def test_deferred_human_chat_during_compaction_does_not_flip_polarity_early() -> None:
     bg_state = AgentState(halted=True, turn_active=True, non_human_wake=True)
-    st = BatchState(compact_payload=("summary", "compact_summary"))
+    st = BatchState(compact_summary="summary")
     batch = [
-        _inbound(1, kind="compact_summary", source="system"),
+        _inbound(1, kind="compact_request", source="system"),
         _inbound(2, kind="chat", source="user"),
     ]
     assert resolve_non_human_wake(bg_state, batch, _routing(), st) is True

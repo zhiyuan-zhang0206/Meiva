@@ -4,7 +4,7 @@ __description__ = "Auto-compact history when token count exceeds threshold"
 import asyncio
 from collections.abc import Callable, Sequence
 from datetime import datetime
-from typing import NotRequired, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
@@ -365,48 +365,15 @@ async def auto_compact_for_llm(
         body=f"done: summary {len(summary)} chars",
     )
 
-    emit_compaction_monitoring(
-        state.messages,
-        summary,
-        agent_id=agent_id,
-        compact_kind="auto",
-        compact=state.compact,
+    return dict(
+        replace_history(state, runtime.context, summary, agent_id=agent_id, compact_kind="auto")
     )
-    now = runtime.context.require_clock().now()
-    dump_path = dump_history(
-        state.messages,
-        runtime.context.agent_workspace(agent_id),
-        runtime.context.require_agent().history_dump,
-        now=now,
-    )
-    summary_extras: dict[str, object] = {
-        "meiva_msg_type": MeivaMsgType.COMPACT_SUMMARY.value,
-        "meiva_created_at": now.isoformat(),
-    }
-    summary_kwargs: dict[str, object] = {"additional_kwargs": summary_extras}
-    transition = build_compact_transition(
-        summary,
-        resume=CLAIM,
-        extra_msgs=(
-            [
-                history_dump_note(
-                    dump_path, created_at=now, inputs=runtime.context.timestamp_policy()
-                )
-            ]
-            if dump_path is not None
-            else None
-        ),
-        summary_kwargs=summary_kwargs,
-        inputs=runtime.context.timestamp_policy(),
-    )
-    transition["compact"] = state.compact.next_segment()
-    return dict(transition)
 
 
 # meiva:note
 # The state update that replaces the working context with a summary: the messages channel cleared,
-# the `context_reset` that `init_context` serves, and the `goto` that sends the graph there. The
-# auto-compact hook adds the next compact segment.
+# the `context_reset` that `init_context` serves, and the `goto` that sends the graph there.
+# `replace_history` adds the next compact segment.
 # A TypedDict, so the claim node and the hook read each key as the type it was written with.
 class CompactTransition(TypedDict):
     messages: list[RemoveMessage]
@@ -441,6 +408,51 @@ def build_compact_transition(
         ),
         "goto": INIT_CONTEXT,
     }
+
+
+# meiva:note
+# Replace the working context with a finished summary in the middle of a turn, which then goes on:
+# the automatic compaction above and `meiva.self.compact` both end here. The history is dumped
+# before it is cleared.
+def replace_history(
+    state: AgentState,
+    ctx: MeivaContext,
+    summary: str,
+    *,
+    agent_id: int,
+    compact_kind: Literal["auto", "compact_summary"],
+) -> CompactTransition:
+    emit_compaction_monitoring(
+        state.messages,
+        summary,
+        agent_id=agent_id,
+        compact_kind=compact_kind,
+        compact=state.compact,
+    )
+    now = ctx.require_clock().now()
+    dump_path = dump_history(
+        state.messages,
+        ctx.agent_workspace(agent_id),
+        ctx.require_agent().history_dump,
+        now=now,
+    )
+    summary_extras: dict[str, object] = {
+        "meiva_msg_type": MeivaMsgType.COMPACT_SUMMARY.value,
+        "meiva_created_at": now.isoformat(),
+    }
+    transition = build_compact_transition(
+        summary,
+        resume=CLAIM,
+        extra_msgs=(
+            [history_dump_note(dump_path, created_at=now, inputs=ctx.timestamp_policy())]
+            if dump_path is not None
+            else None
+        ),
+        summary_kwargs={"additional_kwargs": summary_extras},
+        inputs=ctx.timestamp_policy(),
+    )
+    transition["compact"] = state.compact.next_segment()
+    return transition
 
 
 COMPACT_REMINDER_NOTE = (

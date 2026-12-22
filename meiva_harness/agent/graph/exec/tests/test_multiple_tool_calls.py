@@ -92,6 +92,8 @@ def _wire(
 
     _ = builder.add_node("exec", execute, input_schema=state_cls)
     _ = builder.add_node("claim", claim, input_schema=state_cls)
+    # The exec node may also route a compaction here; no test in this module compacts.
+    _ = builder.add_node("init_context", claim, input_schema=state_cls)
     _ = builder.add_edge(START, "exec")
     _ = builder.add_edge("claim", END)
     return builder.compile(checkpointer, interrupt_after=interrupt_after)
@@ -334,7 +336,7 @@ async def test_notes_and_media_follow_all_results(tmp_path: Path) -> None:
     assert "the chart" in json.dumps(media.content)
 
 
-@pytest.mark.parametrize("outcome", ["cancel", "restart", "compact", "timeout"])
+@pytest.mark.parametrize("outcome", ["cancel", "restart", "timeout"])
 async def test_lifecycle_pairs_skipped_calls_and_timeout_continues(outcome: str) -> None:
     from meiva_harness.agent.graph.exec._result import ExecLifecycleKind
     from meiva_harness.agent.graph.exec.node import ExecCancelled, ExecLifecycle, ExecTimedOut
@@ -342,7 +344,6 @@ async def test_lifecycle_pairs_skipped_calls_and_timeout_continues(outcome: str)
     outcomes = {
         "cancel": ExecCancelled(output="cancelled"),
         "restart": ExecLifecycle(output="restart", kind=ExecLifecycleKind.RESTART),
-        "compact": ExecLifecycle(output="compact", kind=ExecLifecycleKind.SYSTEM_HALT),
         "timeout": ExecTimedOut(output="timeout"),
     }
     process = ScriptedExecProcess(
@@ -358,12 +359,9 @@ async def test_lifecycle_pairs_skipped_calls_and_timeout_continues(outcome: str)
         {"configurable": {"thread_id": "7"}},
         process=process,
     )
-    if outcome == "compact":
-        assert len(result.messages) == 1
-    else:
-        first, second = result.results()
-        assert [first.tool_call_id, second.tool_call_id] == ["call-0", "call-1"]
-        assert ("second" if outcome == "timeout" else "Not executed") in second.text
+    first, second = result.results()
+    assert [first.tool_call_id, second.tool_call_id] == ["call-0", "call-1"]
+    assert ("second" if outcome == "timeout" else "Not executed") in second.text
     assert result.values["halted"] is (outcome != "timeout")
 
 

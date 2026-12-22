@@ -47,6 +47,7 @@ from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
 from meiva_harness.process import load_launch_spec
 from meiva_harness.record_wire import database_path
 from meiva_harness.storage.schema import MEIVA_HARNESS_DB
+from meiva_harness.tests.fake_model import COMPACTED_AWAY
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness import (
     MeivaHarnessSessions,
     clean_stale_run_files,
@@ -84,6 +85,8 @@ _MODEL = "claude-haiku-4-5-20251001"
 _FAST = "meiva_harness.tests.fake_model:make_model"
 _SLOW = "meiva_harness.tests.fake_model:make_slow_model"
 _SDK_MEMBERS = "meiva_harness.tests.fake_model:make_sdk_members_model"
+_SELF_COMPACTING = "meiva_harness.tests.fake_model:make_self_compacting_model"
+_AUTO_COMPACTED = "meiva_harness.tests.fake_model:make_auto_compacted_model"
 
 
 class _Wake:
@@ -282,7 +285,7 @@ def _assert_sealed_batches(
     [
         (
             True,
-            "agents,agents.spawn,files,mcps,schedules,self,self.attach,ui,understand",
+            "agents,agents.spawn,files,mcps,schedules,self,self.attach,self.compact,ui,understand",
         ),
         (False, "files,mcps,understand"),
     ],
@@ -302,6 +305,35 @@ async def test_executed_code_sees_every_sdk_member_that_works(
             result = await _wait_for(events, ToolResult)
             assert f"SDK:{present}\n" in str(result.content)
             _ = await _wait_for(events, TurnCompleted)
+    finally:
+        await session.close()
+
+
+# meiva:note
+# Two turns of a real session over its checkpoint file. The context is compacted in the first step,
+# by the Agent or by the harness. The model then reads the standing head and the summary (with the
+# note naming the history dump) and nothing of the old history: not the step that compacted, its
+# call or its result. The next turn adds only what came after.
+@pytest.mark.parametrize("model", [_SELF_COMPACTING, _AUTO_COMPACTED])
+async def test_a_compacted_agent_goes_on_from_its_summary(tmp_path: Path, model: str) -> None:
+    home = tmp_path.resolve()
+    writes = _host(home)
+    config = _config(home, llm_override=model, enable_sdk=True)
+    factory = MeivaHarnessSessions(lambda _agent: config, writes, clock=_clock())
+    compacted = "system,system_note,compact_summary,system_note"
+    turns = (
+        (_offer(writes, COMPACTED_AWAY), compacted),
+        (_offer(writes, "Go on"), f"{compacted},ai,inbound"),
+    )
+    session = await factory.open_session(AGENT, turns[0][0])
+    try:
+        async with aclosing(session.events()) as events:
+            for offer, seen in turns:
+                await _deliver(factory, session, offer)
+                turn = await _wait_for(events, TurnCompleted)
+                assert turn.text == f"{seen} summary=True old=False"
+                assert turn.committed is not None
+                assert [item.input_key for item in turn.committed.inputs] == [offer.key]
     finally:
         await session.close()
 

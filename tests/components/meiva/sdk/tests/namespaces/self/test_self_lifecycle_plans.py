@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pytest
 
+import meiva
 from meiva.sdk_surface.pure.caller.identity_plan import meiva_harness_refusal
 from meiva.self.lifecycle_plans import (
     compact_notice,
@@ -58,3 +59,8 @@ def test_a_compaction_reports_only_the_length_of_its_summary() -> None:
     assert notice.audit_payload == {"compact_kind": "summary", "length": 30}
     assert notice.request_content == "[compact requested, 30 chars]"
     assert "abc" not in notice.request_content
+
+
+def test_a_blank_summary_is_refused_before_it_replaces_the_history() -> None:
+    with pytest.raises(ValueError, match="needs a summary"):
+        meiva.self.compact(" \n")

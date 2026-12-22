@@ -16,11 +16,6 @@ from meiva_meta_harness.agent_host.invocation.external.meiva_harness_config impo
 
 from ..config import AgentConfig, require_external_directory
 
-# meiva:note
-# `meiva.self.compact(summary)` ends the turn, but no code delivers its summary to the next one:
-# the Agent would lose the turn and keep its whole history. It stays off until the Meiva Harness
-# loop has a way to apply it.
-_COMPACT_WITHOUT_DELIVERY = ("self.compact",)
 # These call the Host over its SDK socket, which a Host with `enable_sdk` off does not open.
 _NEEDS_HOST_SDK = ("agents", "schedules", "self", "ui")
 
@@ -131,7 +126,7 @@ def meiva_harness_configs(
     if executable is None:
         raise ValueError("Meiva Harness requires its configured executable")
     profiles: dict[tuple[str, str | None], AgentSlices] = {}
-    disabled_sdk = _COMPACT_WITHOUT_DELIVERY if config.enable_sdk else _NEEDS_HOST_SDK
+    disabled_sdk = () if config.enable_sdk else _NEEDS_HOST_SDK
     return {
         entry.agent: _entry_harness_config(
             entry,

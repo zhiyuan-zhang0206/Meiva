@@ -59,9 +59,10 @@ def _is_any_message(msg: BaseMessage) -> TypeGuard[AnyMessage]:
 async def _compact_outcome(
     ctx: MeivaContext, state: _state.AgentState, agent_id: int, st: BatchState
 ) -> _Outcome:
-    if st.compact_payload is None:
-        raise RuntimeError("decide compact path requires a compact payload")
-    summary_text, compact_kind = st.compact_payload
+    if st.compact_summary is None:
+        raise RuntimeError("decide compact path requires a compact summary")
+    summary_text = st.compact_summary
+    compact_kind = MeivaMsgType.COMPACT_REQUEST.value
     emit_compaction_monitoring(
         state.messages,
         summary_text,
@@ -150,7 +151,7 @@ async def decide(
     if st.interrupted and routing.interrupt_applies:
         return _interrupt_outcome(st)
 
-    if st.compact_payload is not None:
+    if st.compact_summary is not None:
         return await _compact_outcome(ctx, state, agent_id, st)
 
     return _fallthrough_outcome(st, agent_idle=state.halted)

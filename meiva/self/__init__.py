@@ -162,6 +162,8 @@ def compact(summary: str) -> NoReturn:
     the harness's own compaction.
     """
     summary = coerce_str(summary, "summary")
+    if not summary.strip():
+        raise ValueError("meiva.self.compact() needs a summary: it replaces your whole history")
     from meiva.sdk_surface import agent_identity
 
     _assert_meiva_harness_self_action("compact")
@@ -177,7 +179,7 @@ def compact(summary: str) -> NoReturn:
         source="self",
         attributes=caller_payload("self", dict(notice.audit_payload)),
     )
-    raise SystemHalt
+    raise SystemHalt(summary)
 
 
 def timeline(

@@ -35,7 +35,7 @@ from meiva.support.context.identity import ContextDescription
 from meiva_harness.agent.execution.result_kind import RESULT_KINDS, ResultKind
 
 REQUEST_VERSION = 2
-RESULT_VERSION = 1
+RESULT_VERSION = 2
 
 MAX_ENVELOPE_BYTES = 64 * 1024 * 1024
 STALE_FILE_AGE_S = 3600.0
@@ -124,6 +124,7 @@ class ResultEnvelope(_Wire):
     v: int
     kind: ResultKind
     lifecycle_type: str | None
+    compact_summary: str | None
     exc_type: str | None
     exc_msg: str | None
     full_traceback: str | None
@@ -185,6 +186,7 @@ class RequestPayload:
 class ResultPayload:
     kind: ResultKind
     lifecycle_type: str | None = None
+    compact_summary: str | None = None
     exc_type: str | None = None
     exc_msg: str | None = None
     full_traceback: str | None = None
@@ -303,6 +305,7 @@ def _result_fields(payload: ResultPayload) -> dict[str, object]:
         "v": RESULT_VERSION,
         "kind": payload.kind,
         "lifecycle_type": payload.lifecycle_type,
+        "compact_summary": payload.compact_summary,
         "exc_type": payload.exc_type,
         "exc_msg": payload.exc_msg,
         "full_traceback": payload.full_traceback,
@@ -373,6 +376,7 @@ def read_result(path: Path) -> ResultPayload:
     payload = ResultPayload(
         kind=envelope.kind,
         lifecycle_type=envelope.lifecycle_type,
+        compact_summary=envelope.compact_summary,
         exc_type=envelope.exc_type,
         exc_msg=envelope.exc_msg,
         full_traceback=envelope.full_traceback,

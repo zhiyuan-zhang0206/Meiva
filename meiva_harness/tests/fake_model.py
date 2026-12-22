@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 from collections.abc import Sequence
+from itertools import groupby
 from pathlib import Path
 from typing import Self
 
@@ -16,6 +17,10 @@ from langchain_core.outputs import ChatResult
 from pydantic import Field
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER, HIDE_FROM_USER
+from meiva_harness.agent.graph.hooks.compact import (
+    COMPACT_MIN_SUMMARY_CHARS,
+    COMPACTION_INSTRUCTION,
+)
 
 
 class ScriptedHarnessModel(FakeMessagesListChatModel):
@@ -108,22 +113,72 @@ print("SDK:" + ",".join(name for name in names if present(name)))
 """
 
 
-def make_sdk_members_model(model: str, *, agent_id: int | None = None) -> ScriptedHarnessModel:
-    _ = model, agent_id
-    call = AIMessageChunk(
+def _execute_code(code: str) -> AIMessageChunk:
+    return AIMessageChunk(
         content="",
         tool_calls=[
-            {
-                "name": "execute_code",
-                "args": {"code": _SDK_MEMBERS_CODE},
-                "id": "sdk-members",
-                "type": "tool_call",
-            }
+            {"name": "execute_code", "args": {"code": code}, "id": "call-0", "type": "tool_call"}
         ],
         response_metadata={"model_provider": "anthropic", "stop_reason": "tool_use"},
         usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
     )
-    return ScriptedHarnessModel(responses=[call, _response("Members listed")])
+
+
+def make_sdk_members_model(model: str, *, agent_id: int | None = None) -> ScriptedHarnessModel:
+    _ = model, agent_id
+    return ScriptedHarnessModel(
+        responses=[_execute_code(_SDK_MEMBERS_CODE), _response("Members listed")]
+    )
+
+
+COMPACTED_AWAY = "a detail only the old history holds"
+COMPACT_SUMMARY = "the summary the Agent wrote"
+
+
+def _kind(message: BaseMessage) -> str:
+    return str(message.additional_kwargs.get("meiva_msg_type") or message.type)
+
+
+# meiva:note
+# Works one step, in which its context is compacted, and after that answers with what its request
+# holds: the kind of each message in order, runs of one kind counted once. The reply is the only
+# thing that comes back from the harness process.
+class CompactedModel(ScriptedHarnessModel):
+    async def _agenerate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
+        **kwargs: object,
+    ) -> ChatResult:
+        if not self.requests:
+            return await super()._agenerate(messages, stop, run_manager, **kwargs)
+        text = "\n".join(message.text for message in messages)
+        if COMPACTION_INSTRUCTION in messages[-1].text:
+            answer = _response(COMPACT_SUMMARY.ljust(COMPACT_MIN_SUMMARY_CHARS, "."))
+        else:
+            kinds = ",".join(kind for kind, _run in groupby(messages, key=_kind))
+            answer = _response(
+                f"{kinds} summary={COMPACT_SUMMARY in text} old={COMPACTED_AWAY in text}"
+            )
+        self.responses, self.i = [answer], 0
+        return await super()._agenerate(messages, stop, run_manager, **kwargs)
+
+
+def make_self_compacting_model(model: str, *, agent_id: int | None = None) -> CompactedModel:
+    _ = model, agent_id
+    code = f"import meiva\nmeiva.self.compact({COMPACT_SUMMARY!r})"
+    return CompactedModel(responses=[_execute_code(code)])
+
+
+# meiva:note
+# Its first step reports more input tokens than any context window holds, so the harness compacts
+# before the next call.
+def make_auto_compacted_model(model: str, *, agent_id: int | None = None) -> CompactedModel:
+    _ = model, agent_id
+    full = {"input_tokens": 100_000_000, "output_tokens": 1, "total_tokens": 100_000_001}
+    step = _execute_code("print('worked')").model_copy(update={"usage_metadata": full})
+    return CompactedModel(responses=[step])
 
 
 OVERRIDE = f"{__name__}:make_model"

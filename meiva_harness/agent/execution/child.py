@@ -281,11 +281,13 @@ def run_code(
         payload.code_reached = True
         exec(compile(code, "<agent_code>", "exec"), fresh_globals)
     except BaseException as exc:
-        from meiva.support.lifecycle import LifecycleExit
+        from meiva.support.lifecycle import LifecycleExit, SystemHalt
 
         if isinstance(exc, LifecycleExit):
             payload.kind = "lifecycle"
             payload.lifecycle_type = type(exc).__name__
+            if isinstance(exc, SystemHalt):
+                payload.compact_summary = exc.summary
             return
 
         payload.kind = _RESULT_KIND.get(type(exc), "crashed")

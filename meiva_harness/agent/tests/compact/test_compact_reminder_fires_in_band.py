@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.clock.tests.fakes import system_clock
@@ -15,29 +15,22 @@ from base.host.boundary.json_values import is_object_list
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home, resolve_meiva_home
-from base.tests.langgraph_views import command_update
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import EMPTY
-from meiva_harness.agent.graph.claim.node import BEFORE_TURN, END, claim_node
 from meiva_harness.agent.graph.hooks.compact import (
     COMPACTION_INSTRUCTION,
-    compose_summary_message,
     generate_summary,
+    replace_history,
 )
 from meiva_harness.agent.hooks import Hook
 from meiva_harness.agent.messages import InboundTimes, inbound_message
-from meiva_harness.agent.state import AgentState, CompactState, ContextReset
+from meiva_harness.agent.state import AgentState, CompactState
 from meiva_harness.agent.tests.test_compact import (
     COMPACT_SECTIONS,
     LONG_SUMMARY,
     compact_slices,
-    compact_summary_row,
-    compact_tail,
     fake_config,
-    make_config,
     make_fake_llm,
-    make_runtime,
-    owning_inbox,
     reminder_state,
     runtime_with_llm,
 )
@@ -230,58 +223,12 @@ async def test_compact_contract_reaches_request_without_resident_self(
         assert section in request[-1].text, f"section {section!r} missing from compaction request"
 
 
-async def test_compact_summary_preserves_agent_continuity():
-    tid = _TID
-    summary = [compact_summary_row(tid, "summary after compact")]
-
-    sys_msg = SystemMessage(content="<test sys prompt>")
-    initial_msgs: list[AnyMessage] = [
-        sys_msg,
-        *(HumanMessage(content=f"history-{i}") for i in range(8)),
-    ]
-    state = AgentState(messages=initial_msgs)
-
-    cmd = await claim_node(state, make_runtime(summary), make_config(tid))
-    assert cmd.goto == "init_context"
-    update = command_update(cmd)
-    reset = update["context_reset"]
-    assert isinstance(reset, ContextReset)
-    resume = reset.resume
-    assert resume == BEFORE_TURN, (
-        f"after compact should continue conversation (resume=BEFORE_TURN), actual {resume}"
-    )
-
-
-async def test_compact_summary_replaces_whole_history_no_tail():
-    tid = _TID
-    sys_msg = SystemMessage(content="<test sys prompt>")
-    initial_msgs: list[AnyMessage] = [
-        sys_msg,
-        *(HumanMessage(content=f"history-{i}") for i in range(8)),
-    ]
-    state = AgentState(messages=initial_msgs)
-
-    summary = [compact_summary_row(tid, "the whole memory")]
-    cmd = await claim_node(
-        state,
-        make_runtime(summary, timestamps_enabled=False),
-        make_config(tid),
-    )
-
-    tail = compact_tail(cmd.update)
-    assert [m.content for m in tail] == [
-        compose_summary_message("the whole memory", inputs=TimestampPolicy.off())
-    ]
-    assert cmd.goto == "init_context"
-
-
 @pytest.mark.parametrize("reminded", [False, True])
-async def test_compact_summary_logs_compaction_completed(
+def test_an_agents_own_compaction_logs_compaction_completed(
     reminded: bool,
     loguru_records: LogRecords,
 ):
     tid = _TID
-    summary = [compact_summary_row(tid, "summary after compact")]
     state = AgentState(
         messages=[
             SystemMessage(content="<sys>"),
@@ -297,9 +244,10 @@ async def test_compact_summary_logs_compaction_completed(
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=system_clock,
     )
-    runtime = owning_inbox(ctx, summary)
 
-    await claim_node(state, runtime, make_config(tid))
+    replace_history(
+        state, ctx, "summary after compact", agent_id=tid, compact_kind="compact_summary"
+    )
 
     [monitoring] = loguru_records.extras(event="compaction_completed")
     assert monitoring | {"msg": None} == {
@@ -315,86 +263,3 @@ async def test_compact_summary_logs_compaction_completed(
         "event": "compaction_completed",
         "msg": None,
     }
-
-
-async def test_consecutive_compacts_both_processed():
-    tid = _TID
-    sys_msg = SystemMessage(content="<test sys prompt>")
-
-    summary = [compact_summary_row(tid, "first compact summary")]
-    initial_msgs: list[AnyMessage] = [
-        sys_msg,
-        *(HumanMessage(content=f"gen1-msg-{i}") for i in range(8)),
-    ]
-    state = AgentState(messages=initial_msgs)
-
-    cmd1 = await claim_node(
-        state,
-        make_runtime(summary, timestamps_enabled=False),
-        make_config(tid),
-    )
-    tail1 = compact_tail(cmd1.update)
-    assert tail1[0].content == compose_summary_message(
-        "first compact summary", inputs=TimestampPolicy.off()
-    )
-
-    compacted_state = AgentState(messages=[sys_msg, HumanMessage(content="first compact summary")])
-    summary = [compact_summary_row(tid, "second compact summary")]
-    cmd2 = await claim_node(
-        compacted_state,
-        make_runtime(summary, timestamps_enabled=False),
-        make_config(tid),
-    )
-    tail2 = compact_tail(cmd2.update)
-    assert [m.content for m in tail2] == [
-        compose_summary_message("second compact summary", inputs=TimestampPolicy.off())
-    ]
-    update = command_update(cmd2)
-    reset = update["context_reset"]
-    assert isinstance(reset, ContextReset)
-    assert reset.resume != END
-
-
-async def test_compact_with_empty_state_injects_system_message_and_summary():
-    tid = _TID
-    summary = [compact_summary_row(tid, "compact before any chat")]
-
-    state = AgentState()
-
-    cmd = await claim_node(
-        state,
-        make_runtime(summary, timestamps_enabled=False),
-        make_config(tid),
-    )
-
-    tail = compact_tail(cmd.update)
-    assert [m.content for m in tail] == [
-        compose_summary_message("compact before any chat", inputs=TimestampPolicy.off())
-    ]
-    assert cmd.goto == "init_context"
-
-
-async def test_compact_with_super_long_summary_in_claim():
-    tid = _TID
-    long_summary = "LONG_" * 10_000
-
-    sys_msg = SystemMessage(content="<test sys prompt>")
-    initial_msgs: list[AnyMessage] = [
-        sys_msg,
-        *(HumanMessage(content=f"m{i}") for i in range(6)),
-    ]
-    state = AgentState(messages=initial_msgs)
-
-    summary = [compact_summary_row(tid, long_summary)]
-    cmd = await claim_node(
-        state,
-        make_runtime(summary, timestamps_enabled=False),
-        make_config(tid),
-    )
-
-    tail = compact_tail(cmd.update)
-    assert tail[0].content == compose_summary_message(long_summary, inputs=TimestampPolicy.off())
-    assert len(tail[0].content) == len(
-        compose_summary_message(long_summary, inputs=TimestampPolicy.off())
-    )
-    assert long_summary in tail[0].content

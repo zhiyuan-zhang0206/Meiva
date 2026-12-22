@@ -19,7 +19,7 @@
 #     state-update delta (plugin fields) rides the result
 #     envelope back and is validated here.
 #   - Halt signal uses exception type rather than exit code: agent code raising
-#     `LifecycleExit` (AgentRestart / SystemHalt) → captured
+#     `LifecycleExit` (AgentRestart, or SystemHalt with the compact summary) → captured
 #     in result_holder["lifecycle"] → exec_node decides halted + writes marker
 #     based on isinstance.
 #   - The child writes stdout/stderr line-buffered onto the pipe (both
@@ -74,11 +74,12 @@ from meiva_harness.agent.graph._attach_drain import build_attach_message
 from meiva_harness.agent.graph._attach_merge import merge_attachments
 from meiva_harness.agent.graph._shared import require_meiva_harness
 from meiva_harness.agent.graph.exec._notes import merge_exec_notes
+from meiva_harness.agent.graph.hooks.compact import replace_history
 from meiva_harness.agent.graph.interrupt import interrupt_halt, subscribe_interrupt
 from meiva_harness.agent.graph.node_log import node_lifecycle
 from meiva_harness.agent.graph.tool_calls import code_from_args, normalize_tool_calls
 from meiva_harness.agent.messages import exec_output_message
-from meiva_harness.agent.nodes import CLAIM, EXEC
+from meiva_harness.agent.nodes import CLAIM, EXEC, INIT_CONTEXT
 from meiva_harness.agent.state import AttachState, validate_plugin_state_keys
 from meiva_harness.lm.catalog import require_model_catalog
 from meiva_harness.messages.kwargs import ExecStatus, read_meiva_kwargs
@@ -100,7 +101,6 @@ from ._result import (
 from ._result import (
     ExecLifecycle as ExecLifecycle,
 )
-from ._result import ExecLifecycleKind
 from ._result import (
     ExecResult as ExecResult,
 )
@@ -113,7 +113,7 @@ from ._stream import (
 from .output import ExecEnvelope, OutputLimits, overflow_dir, wrap_code_output
 from .process import ExecProcess
 
-ExecGoto = Literal["exec", "claim"]
+ExecGoto = Literal["exec", "claim", "init_context"]
 
 
 async def exec_node(
@@ -187,10 +187,11 @@ class ExecStepDelta:
     plugin: Mapping[str, object]
     halt: Mapping[str, bool]
     attach: AttachState | None
+    compact_summary: str | None = None
 
     # meiva:note
     # The update the node hands the graph: the known channels, then the plugin remainder, then
-    # the interrupt keys. `attach` is absent on a compact halt — the turn writes nothing back.
+    # the interrupt keys. `attach` is absent on a compaction, which replaces the history.
     def update(self) -> dict[str, object]:
         merged: dict[str, object] = {
             "messages": self.messages,
@@ -298,7 +299,7 @@ async def run_agent_code(
     if isinstance(result, ExecCancelled) and cancel_event.is_set():
         result = replace(result, reason=cancel_event.reason)
     if isinstance(result, ExecLifecycle) and ctx.meiva_harness_turn is not None:
-        await _remember_self_stop(ctx.meiva_harness_turn, result.kind)
+        await _remember_self_stop(ctx.meiva_harness_turn)
     if payload is not None and payload.state_update_error is not None:
         # The child reported a tampered slot (agent set meiva.state_update to a
         # non-dict) — raise the TypeError the child would have raised.
@@ -311,8 +312,8 @@ async def run_agent_code(
     return result, plugin_state_update, exec_ms, attachments, sdk_calls
 
 
-async def _remember_self_stop(turn: MeivaHarnessTurn, kind: ExecLifecycleKind) -> None:
-    if kind == ExecLifecycleKind.SYSTEM_HALT or turn.first_stop is not None:
+async def _remember_self_stop(turn: MeivaHarnessTurn) -> None:
+    if turn.first_stop is not None:
         return
     request = await turn.poll_stop("restart")
     if request is not None and turn.deliver_stop(request):
@@ -440,9 +441,8 @@ async def _exec_single_call(
     execution_identity: ExecutionIdentity,
     *,
     process: ExecProcess,
-) -> tuple[ExecStepDelta, bool]:
-    """Execute one invocation; return its state delta and whether it compacted."""
-    state_messages_update: list[AnyMessage] = []
+) -> ExecStepDelta:
+    """Execute one invocation; return its state delta."""
     clock = ctx.require_clock()
     if call["name"] != "execute_code" or "code" not in call["args"]:
         error = exec_output_message(
@@ -452,10 +452,7 @@ async def _exec_single_call(
             body_start=0,
             created_at=clock.now(),
         )
-        return (
-            ExecStepDelta(messages=[error], halted=False, plugin={}, halt={}, attach=None),
-            False,
-        )
+        return ExecStepDelta(messages=[error], halted=False, plugin={}, halt={}, attach=None)
 
     started_at = clock.now()
     (
@@ -486,57 +483,55 @@ async def _exec_single_call(
 
     # Pop the plugin's messages delta out of the state update — merged below
     # after the ToolMessage instead of riding the dict **spread (which would
-    # clobber the ToolMessage). Popped + drained unconditionally so a compact
-    # turn (REMOVE_ALL'd by claim) leaks nothing to later turns.
+    # clobber the ToolMessage). Popped unconditionally so a compaction, which
+    # replaces the history, leaks nothing to later turns.
     plugin_messages = _plugin_messages(plugin_state_update.pop("messages", None))
 
-    # Compact path (SystemHalt): write nothing back — claim REMOVE_ALLs the
-    # whole history this turn, so ToolMessage/notes would be wiped anyway.
-    compact_halt = not plan.writes_back
-    attach_state: AttachState | None = None
-    if not compact_halt:
-        msg = exec_output_message(
-            content=envelope.text,
-            tool_call_id=call["id"] or "",
-            status=status,
-            body_start=envelope.body_start,
-            started_at=started_at,
-            exec_ms=exec_ms,
-            sdk_calls=envelope_sdk_calls,
-            created_at=clock.now(),
-        )
-        state_messages_update.append(msg)
-
-        # In-memory system-note injection: plugin
-        # context notes merge into this exec's delta after the ToolMessage
-        # (ordering rationale: _notes.py).
-        state_messages_update = merge_exec_notes(state_messages_update, plugin_messages)
-    if not compact_halt:
-        # Attachments registered during this execute_code call are packed into
-        # a media HumanMessage appended right after the exec output — the model
-        # sees the attached files on its very next step of the SAME turn (user
-        # ruling 2026-08-26). The claim-node drain (_attach_drain.py) remains
-        # as the fallback for edge paths that skip this update (compact halt).
-        merged_attach = merge_attachments(state.attach, envelope_attachments)
-        attach_state = merged_attach
-        attach_msg = build_attach_message(
-            merged_attach,
-            _attach_model(ctx),
-            catalog=require_model_catalog(ctx.require_catalog()),
-            created_at=ctx.require_clock().now(),
-        )
-        if attach_msg is not None:
-            state_messages_update.append(attach_msg)
-            attach_state = AttachState()
-    return (
-        ExecStepDelta(
-            messages=state_messages_update,
+    msg = exec_output_message(
+        content=envelope.text,
+        tool_call_id=call["id"] or "",
+        status=status,
+        body_start=envelope.body_start,
+        started_at=started_at,
+        exec_ms=exec_ms,
+        sdk_calls=envelope_sdk_calls,
+        created_at=clock.now(),
+    )
+    if plan.compact_summary is not None:
+        return ExecStepDelta(
+            messages=[msg],
             halted=halted,
             plugin=plugin_state_update,
-            halt=interrupt_halt(plan.cancel_reason) if plan.cancelled else {},
-            attach=attach_state,
-        ),
-        compact_halt,
+            halt={},
+            attach=None,
+            compact_summary=plan.compact_summary,
+        )
+
+    # In-memory system-note injection: plugin
+    # context notes merge into this exec's delta after the ToolMessage
+    # (ordering rationale: _notes.py).
+    state_messages_update = merge_exec_notes([msg], plugin_messages)
+    # Attachments registered during this execute_code call are packed into
+    # a media HumanMessage appended right after the exec output — the model
+    # sees the attached files on its very next step of the SAME turn (user
+    # (_attach_drain.py) remains as the fallback for edge paths that skip this update (a
+    # as the fallback for edge paths that skip this update (a compaction).
+    attach_state = merge_attachments(state.attach, envelope_attachments)
+    attach_msg = build_attach_message(
+        attach_state,
+        _attach_model(ctx),
+        catalog=require_model_catalog(ctx.require_catalog()),
+        created_at=ctx.require_clock().now(),
+    )
+    if attach_msg is not None:
+        state_messages_update.append(attach_msg)
+        attach_state = AttachState()
+    return ExecStepDelta(
+        messages=state_messages_update,
+        halted=halted,
+        plugin=plugin_state_update,
+        halt=interrupt_halt(plan.cancel_reason) if plan.cancelled else {},
+        attach=attach_state,
     )
 
 
@@ -607,7 +602,7 @@ async def exec_node_impl(
         ),
         datetime.fromisoformat(issued_at) if isinstance(issued_at, str) else None,
     )
-    step, compacted = await _exec_single_call(
+    step = await _exec_single_call(
         state,
         runtime.context,
         agent_id,
@@ -616,15 +611,27 @@ async def exec_node_impl(
         process=process,
     )
     update = step.update()
-    if compacted:
-        update["pending_exec_notes"] = []
-        return Command[ExecGoto](update=update, goto=CLAIM)
-
     results = [message for message in step.messages if isinstance(message, ToolMessage)]
     observe = runtime.context.observe_message
     if observe is not None:
         for result in results:
             observe(result.tool_call_id, result)
+    if step.compact_summary is not None:
+        replaced = replace_history(
+            state,
+            runtime.context,
+            step.compact_summary,
+            agent_id=agent_id,
+            compact_kind="compact_summary",
+        )
+        update.update(
+            messages=replaced["messages"],
+            context_reset=replaced["context_reset"],
+            compact=state.compact.next_segment(),
+            pending_exec_notes=[],
+        )
+        return Command[ExecGoto](update=update, goto=INIT_CONTEXT)
+
     notes = merge_exec_notes(
         state.pending_exec_notes,
         [message for message in step.messages if not isinstance(message, ToolMessage)],

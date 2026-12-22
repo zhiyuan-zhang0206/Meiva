@@ -10,11 +10,14 @@
 
 import asyncio
 import threading
+from dataclasses import replace
 from typing import cast
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, RemoveMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
+from langgraph.graph.message import REMOVE_ALL_MESSAGES
+from langgraph.runtime import Runtime
 from langgraph.types import Command
 
 from base.host.env.tests.configuration import defaults, fixture_slices
@@ -23,7 +26,7 @@ from base.native_process.runtime_incarnation import StopKind
 from meiva.support.turn_resources import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva_harness.agent.execution.protocol import ResultPayload
-from meiva_harness.agent.graph.exec._result import ExecLifecycleKind
+from meiva_harness.agent.graph.exec._result import ExecCompacted, ExecLifecycleKind
 from meiva_harness.agent.graph.exec.node import (
     ExecCancelled,
     ExecCrashed,
@@ -42,7 +45,7 @@ from meiva_harness.agent.graph.exec.tests.process_inputs import (
     exec_runtime,
 )
 from meiva_harness.agent.graph.interrupt.tests.meiva_harness_stops import ScriptedStops
-from meiva_harness.agent.state import AgentState
+from meiva_harness.agent.state import AgentState, ContextReset
 
 _CONFIG: RunnableConfig = {"configurable": {"thread_id": "7"}}
 
@@ -181,18 +184,32 @@ def test_streaming_textio_concurrent_writes() -> None:
     assert all(c == "x" for c in full)
 
 
-async def test_exec_node_compaction_writes_nothing_back() -> None:
+async def test_exec_node_compaction_replaces_the_history_and_goes_on() -> None:
     process = ScriptedExecProcess(
-        [(ExecLifecycle(output="user prep work\n", kind=ExecLifecycleKind.SYSTEM_HALT), None)]
+        [(ExecCompacted(output="user prep work\n", summary="what matters"), None)]
     )
     state = AgentState(messages=[ai_with_code('meiva.self.compact("s")')], halted=False)
-    runtime = exec_runtime()
+    observed: list[str] = []
 
-    result = await exec_node(state, runtime, _CONFIG, process=process)
+    def observe(_message_id: str, message: BaseMessage) -> None:
+        observed.append(message.text)
+
+    context = replace(exec_runtime().context, observe_message=observe)
+
+    result = await exec_node(state, Runtime(context=context), _CONFIG, process=process)
 
     update = cast(dict[str, object], result.update)
-    assert update["halted"] is True
-    assert update["messages"] == []
+    assert result.goto == "init_context"
+    assert update["halted"] is False
+    [removal] = cast(list[object], update["messages"])
+    assert isinstance(removal, RemoveMessage) and removal.id == REMOVE_ALL_MESSAGES
+    reset = update["context_reset"]
+    assert isinstance(reset, ContextReset)
+    assert "what matters" in reset.tail[0].text
+    assert reset.resume == "claim"
+    # The live view still gets a result for the call, so it does not stay open.
+    [shown] = observed
+    assert "user prep work" in shown and "your context has been compacted" in shown
 
 
 async def test_exec_node_terminate_and_restart_halt_without_a_marker() -> None:

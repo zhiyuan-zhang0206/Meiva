@@ -60,7 +60,6 @@ class StreamCap:
 # reports in its result envelope, so the closed enum is the only vocabulary the parent and the
 # dispatcher share and no module here imports the exception classes.
 class ExecLifecycleKind(Enum):
-    SYSTEM_HALT = "SystemHalt"
     RESTART = "AgentRestart"
 
 
@@ -92,14 +91,30 @@ class ExecTimedOut:
 
 
 # meiva:note
-# Agent actively called `meiva.self.{restart,compact}`, raising a `LifecycleExit`
-# subclass inside the child — lifecycle takes priority over cancel/timeout. The kind is rebuilt
-# parent-side from the envelope's `lifecycle_type` name.
+# The child raised a `LifecycleExit` other than a compaction — lifecycle takes priority over
+# cancel/timeout. The kind is rebuilt parent-side from the envelope's `lifecycle_type` name.
 @dataclass(frozen=True)
 class ExecLifecycle:
     output: str
     kind: ExecLifecycleKind
     stream_cap: StreamCap | None = None
+
+
+# meiva:note
+# The agent called `meiva.self.compact(summary)`: its history is to be replaced by `summary`. Like
+# a lifecycle signal it takes priority over cancel/timeout.
+@dataclass(frozen=True)
+class ExecCompacted:
+    output: str
+    summary: str
+    stream_cap: StreamCap | None = None
+
+
+# meiva:note
+# The summary a child handed over with its compaction, as the outcome `construct_exec_result` maps.
+@dataclass(frozen=True)
+class CompactSummary:
+    text: str
 
 
 @dataclass(frozen=True)
@@ -123,7 +138,9 @@ class ExecCrashed:
     stream_cap: StreamCap | None = None
 
 
-type ExecResult = ExecDone | ExecCancelled | ExecTimedOut | ExecLifecycle | ExecCrashed
+type ExecResult = (
+    ExecDone | ExecCancelled | ExecTimedOut | ExecLifecycle | ExecCompacted | ExecCrashed
+)
 
 
 # meiva:note
@@ -147,13 +164,15 @@ def lifecycle_kind_from_name(name: str) -> ExecLifecycleKind | None:
 # whether the agent-authored code ever started.
 def construct_exec_result(
     output: str,
-    outcome: ExecLifecycleKind | BaseException | None,
+    outcome: ExecLifecycleKind | CompactSummary | BaseException | None,
     *,
     cancelled: bool,
     timed_out: bool,
     stream_cap: StreamCap | None = None,
     code_reached: bool | None = None,
 ) -> ExecResult:
+    if isinstance(outcome, CompactSummary):
+        return ExecCompacted(output=output, summary=outcome.text, stream_cap=stream_cap)
     if isinstance(outcome, ExecLifecycleKind):
         return ExecLifecycle(output=output, kind=outcome, stream_cap=stream_cap)
     if cancelled:

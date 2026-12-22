@@ -50,13 +50,16 @@ from base.host.env.agent_slices import HistoryDump, setting_default
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import workspace_dir
 from meiva.support.context import MeivaContext
-from meiva_harness.agent.graph import claim_node
-from meiva_harness.agent.graph.hooks.compact import auto_compact_for_llm, compose_summary_message
+from meiva_harness.agent.graph.hooks.compact import (
+    auto_compact_for_llm,
+    compose_summary_message,
+    replace_history,
+)
 from meiva_harness.agent.hooks import history_dump
 from meiva_harness.agent.messages import NoteTag, system_note_message
 from meiva_harness.agent.state import AgentState, ContextReset
 from meiva_harness.agent.tests.scripted_model import ScriptedChatModel
-from meiva_harness.agent.tests.test_compact import compact_summary_row, owning_inbox
+from meiva_harness.agent.tests.test_compact import owning_inbox
 from meiva_harness.lm.providers.registry import build_model_catalog
 
 _PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)
@@ -466,19 +469,18 @@ async def test_auto_compact_proceeds_when_dump_fails(meiva_test_home: Path, agen
     ]
 
 
-# ── claim path (agent-/user-triggered compact): note injection position ──
+# ── `meiva.self.compact`: note injection position ──
 
 
-async def test_claim_compact_summary_parks_dump_note_after_summary(
+def test_an_agents_own_compaction_parks_dump_note_after_summary(
     meiva_test_home: Path,
 ):
-    """Enabled → the claim-node compact path (agent-written summary) dumps the
+    """Enabled → `meiva.self.compact` (agent-written summary) dumps the
     pre-compact state.messages and parks the note after the summary in the
     fresh-context tail. The messages update is the REMOVE_ALL sentinel alone:
     no note, no AIMessage — nothing that could sit between a tool_use and its
     tool_result on the wire."""
     tid = 7
-    summary = [compact_summary_row(tid, "agent-written summary")]
     state = AgentState(
         messages=[
             SystemMessage(content="<sys>"),
@@ -487,18 +489,20 @@ async def test_claim_compact_summary_parks_dump_note_after_summary(
         halted=False,
     )
 
-    cmd = await claim_node(
+    runtime = _make_runtime(
+        home=meiva_test_home,
+        llm=_fake_llm("LLM should not be called"),
+        timestamps_enabled=False,
+    )
+    replaced = replace_history(
         state,
-        _make_runtime(
-            home=meiva_test_home,
-            inbox=summary,
-            llm=_fake_llm("LLM should not be called"),
-            timestamps_enabled=False,
-        ),
-        _config(tid),
+        runtime.context,
+        "agent-written summary",
+        agent_id=tid,
+        compact_kind="compact_summary",
     )
 
-    tail = _compact_tail(cmd.update)
+    tail = _compact_tail(replaced)
     assert tail[0].content == compose_summary_message(
         "agent-written summary", inputs=TimestampPolicy.off()
     )
@@ -513,30 +517,31 @@ async def test_claim_compact_summary_parks_dump_note_after_summary(
         assert not (isinstance(m, AIMessage) and m.tool_calls)
 
 
-async def test_claim_compact_summary_no_note_when_disabled(
+def test_an_agents_own_compaction_has_no_note_when_disabled(
     meiva_test_home: Path,
 ):
-    """Config off → claim-path compact tail is exactly today's (summary only)."""
+    """Config off → the compact tail is the summary only."""
     tid = 7
-    summary = [compact_summary_row(tid, "agent-written summary")]
     state = AgentState(
         messages=[SystemMessage(content="<sys>"), HumanMessage(content="old")],
         halted=False,
     )
 
-    cmd = await claim_node(
+    runtime = _make_runtime(
+        home=meiva_test_home,
+        llm=_fake_llm("LLM should not be called"),
+        enabled=False,
+        timestamps_enabled=False,
+    )
+    replaced = replace_history(
         state,
-        _make_runtime(
-            home=meiva_test_home,
-            inbox=summary,
-            llm=_fake_llm("LLM should not be called"),
-            enabled=False,
-            timestamps_enabled=False,
-        ),
-        _config(tid),
+        runtime.context,
+        "agent-written summary",
+        agent_id=tid,
+        compact_kind="compact_summary",
     )
 
-    tail = _compact_tail(cmd.update)
+    tail = _compact_tail(replaced)
     assert [m.content for m in tail] == [
         compose_summary_message("agent-written summary", inputs=TimestampPolicy.off())
     ]

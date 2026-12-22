@@ -37,7 +37,6 @@ from meiva_harness.agent.preparation.inbound import (
 )
 from meiva_harness.agent.preparation.inbound import system_note_tag
 from meiva_harness.lm.catalog import require_model_catalog
-from meiva_harness.messages.kwargs import MeivaMsgType
 
 from ._routing import ClaimGoto, Routing
 
@@ -52,8 +51,7 @@ class BatchState:
 
     new_msgs: list[BaseMessage] = field(default_factory=list[BaseMessage])
     next_goto: ClaimGoto = BEFORE_TURN
-    compact_payload: tuple[str, str] | None = None
-    """(summary_text, compact_kind)."""
+    compact_summary: str | None = None
     interrupted: bool = False
     restart_preserves_idle: bool = False
     restart_requested: bool = False
@@ -87,16 +85,8 @@ async def _handle_system_note(
         st.quiet_notes += 1
 
 
-async def _handle_compact_summary(
-    item: ClaimedInbound,
-    st: BatchState,
-) -> None:
-    """COMPACT_SUMMARY: agent-authored summary — used directly, no LLM run."""
-    st.compact_payload = (item.content, MeivaMsgType.COMPACT_SUMMARY.value)
-
-
 # meiva:note
-# COMPACT_REQUEST: run the compaction LLM to generate the summary. A request that cannot be satisfied ends in a failure note, not an exception (see `_record_compact_request_failure`). Dropped under an exit winner (the guard is in dispatch_batch via Routing.is_winner). An empty conversation is a normal state for a user-issued /compact (fresh agent), not a fault: consumed as a logged no-op. Past the no-op check the handler ends by overwriting the payload slot or recording a failure. A newer summary overwrites the slot; a failed request supersedes nothing, and the earlier run is still applied. The compaction call can fail (provider error, empty output, a stalled or truncated stream); an exception that is none of those is a programming error and propagates. Only what the auto path retries (an empty summary, a transient provider error) is asked again, since a stall or protocol failure repeats on the same request. When the request cannot be satisfied the batch carries on: the history stays as it is, a system note says why, and the chats claimed beside the request are still delivered. The request row is already consumed ('done'), so the requester asks again after reading the note.
+# COMPACT_REQUEST: run the compaction LLM to generate the summary. A request that cannot be satisfied ends in a failure note, not an exception (see `_record_compact_request_failure`). Dropped under an exit winner (the guard is in dispatch_batch via Routing.is_winner). An empty conversation is a normal state for a user-issued /compact (fresh agent), not a fault: consumed as a logged no-op. Past the no-op check the handler ends by overwriting the batch's summary or recording a failure. A newer summary overwrites an earlier one; a failed request supersedes nothing, and the earlier run is still applied. The compaction call can fail (provider error, empty output, a stalled or truncated stream); an exception that is none of those is a programming error and propagates. Only what the auto path retries (an empty summary, a transient provider error) is asked again, since a stall or protocol failure repeats on the same request. When the request cannot be satisfied the batch carries on: the history stays as it is, a system note says why, and the chats claimed beside the request are still delivered. The request row is already consumed ('done'), so the requester asks again after reading the note.
 async def _handle_compact_request(
     ctx: MeivaContext,
     agent_id: int,
@@ -144,7 +134,7 @@ async def _handle_compact_request(
         body=f"request summary {len(summary)} chars",
         event="compact_request",
     )
-    st.compact_payload = (summary, MeivaMsgType.COMPACT_REQUEST.value)
+    st.compact_summary = summary
 
 
 # meiva:note
@@ -243,8 +233,6 @@ async def _dispatch_item(
         await _handle_chat(ctx, item, st)
     elif kind == InboundKind.SYSTEM_NOTE:
         await _handle_system_note(ctx, item, st)
-    elif kind == InboundKind.COMPACT_SUMMARY:
-        await _handle_compact_summary(item, st)
     elif kind == InboundKind.COMPACT_REQUEST:
         await _handle_compact_request(ctx, agent_id, state, st)
     elif kind == InboundKind.INTERRUPT:
@@ -273,7 +261,6 @@ async def dispatch_batch(
 
 def _is_continuation_item(item: ClaimedInbound) -> bool:
     if item.kind in (
-        InboundKind.COMPACT_SUMMARY,
         InboundKind.COMPACT_REQUEST,
         InboundKind.INTERRUPT,
     ):
@@ -294,7 +281,7 @@ def _is_dispatched_for_polarity(
 # meiva:note
 # A human-sourced chat flips `non_human_wake`
 # to `False` for the remainder of the run. Mid-run continuation/control mechanics
-# (`COMPACT_SUMMARY`, `COMPACT_REQUEST`, `INTERRUPT`, interrupted-turn restart resume) and
+# (`COMPACT_REQUEST`, `INTERRUPT`, interrupted-turn restart resume) and
 # mid-run secondary arrivals preserve the active run's polarity; waking from idle on purely
 # non-human inbounds sets `True`.
 # meiva:link meiva_harness/agent/docs/state.md
@@ -306,7 +293,7 @@ def resolve_non_human_wake(
 ) -> bool:
     if st.restart_requested:
         return False if st.restart_preserves_idle else state.non_human_wake
-    has_compact = st.compact_payload is not None
+    has_compact = st.compact_summary is not None
     dispatched = [
         item
         for item in batch
