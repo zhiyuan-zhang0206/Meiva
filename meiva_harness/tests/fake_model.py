@@ -248,21 +248,20 @@ def make_two_step_gated_model(model: str, *, agent_id: UUID | None = None) -> Sc
     return TwoStepGatedModel(responses=[_response("First reply"), _response("Merged reply")])
 
 
-def _code_step(call_id: str, code: str) -> AIMessageChunk:
-    args = {"code": code}
+def _code_step(call_id: str, code: str, **more: str) -> AIMessageChunk:
+    """One thought and one call; `more` adds calls to the same message, each by its id."""
+    calls = {call_id: {"code": code}} | {name: {"code": text} for name, text in more.items()}
     return AIMessageChunk(
         content=[
             {"type": "thinking", "thinking": f"thinking before {call_id}", "index": 0},
-            {
-                "type": "tool_use",
-                "id": call_id,
-                "name": "execute_code",
-                "input": args,
-                "index": 1,
-            },
+            *(
+                {"type": "tool_use", "id": name, "name": "execute_code", "input": args, "index": i}
+                for i, (name, args) in enumerate(calls.items(), start=1)
+            ),
         ],
         tool_call_chunks=[
-            {"name": "execute_code", "args": json.dumps(args), "id": call_id, "index": 1}
+            {"name": "execute_code", "args": json.dumps(args), "id": name, "index": i}
+            for i, (name, args) in enumerate(calls.items(), start=1)
         ],
         response_metadata={"model_provider": "anthropic", "stop_reason": "tool_use"},
         usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
@@ -330,4 +329,25 @@ def make_killed_step_model(model: str, *, agent_id: UUID | None = None) -> Scrip
     _ = model, agent_id
     return ScriptedHarnessModel(
         responses=[_code_step("call_killed", KILLED_STEP), _response("Finished after the kill")]
+    )
+
+
+# meiva:note
+# Two calls in one message. The first one runs until the test writes the file, so the test can
+# read the timeline while it runs.
+PARALLEL_GO = "parallel-go"
+PARALLEL_STEPS = (
+    f"""import pathlib, time
+while not pathlib.Path("{PARALLEL_GO}").exists():
+    time.sleep(0.05)
+print("one done")""",
+    'print("two done")',
+)
+
+
+def make_parallel_model(model: str, *, agent_id: UUID | None = None) -> ScriptedHarnessModel:
+    _ = model, agent_id
+    one, two = PARALLEL_STEPS
+    return ScriptedHarnessModel(
+        responses=[_code_step("call_one", one, call_two=two), _response("Both are done")]
     )

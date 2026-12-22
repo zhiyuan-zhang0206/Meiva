@@ -308,7 +308,7 @@ async def test_executed_code_sees_every_sdk_member_that_works(
         async with aclosing(session.events()) as events:
             await _deliver(factory, session, offer)
             result = await _wait_for(events, TimelineItemAdded)
-            while result.item.kind != "tool_call_output":
+            while result.item.kind != "tool_call_output" or result.item.activity_pending:
                 result = await _wait_for(events, TimelineItemAdded)
             assert f"SDK:{present}\n" in result.item.payload
             _ = await _wait_for(events, TurnCompleted)

@@ -289,6 +289,38 @@ def _item_v4_to_write(
     )
 
 
+def _outputs_after_calls(steps: Sequence[TimelineItem]) -> list[TimelineItem]:
+    """Put each output right after its own call, where its live row is.
+
+    A record of calls that ran in parallel holds all of the calls first."""
+    calls = {_strip_prefix(item.item_id, _TOOL_CALL_PREFIXES) for item in steps}
+    outputs = {
+        call: item
+        for item in steps
+        if (call := _strip_prefix(item.item_id, _TOOL_OUTPUT_PREFIXES)) is not None
+        and call in calls
+    }
+    ordered: list[TimelineItem] = []
+    for item in steps:
+        if _strip_prefix(item.item_id, _TOOL_OUTPUT_PREFIXES) in outputs:
+            continue
+        ordered.append(item)
+        call = _strip_prefix(item.item_id, _TOOL_CALL_PREFIXES)
+        if call in outputs:
+            ordered.append(outputs[call])
+    return ordered
+
+
+def _with_measured_span(conn: Connection, item: TimelineItem, item_id: str) -> TimelineItem:
+    """Keep the time the live row measured for a call whose record does not say when it ended."""
+    if item.kind != "tool_call" or item.ended_at is not None:
+        return item
+    live = _STORE.get_item(conn, item_id)
+    if live is None or live.ended_at is None:
+        return item
+    return item.model_copy(update={"started_at": live.started_at, "ended_at": live.ended_at})
+
+
 def _write_work_steps_v4(
     conn: Connection, stored: ProjectedTurn, work_steps: Sequence[TimelineItem]
 ) -> None:
@@ -305,7 +337,7 @@ def _write_work_steps_v4(
         )
     )
     allowed_kinds = {k.value for k in TimelineItemKind}
-    for item in work_steps:
+    for item in _outputs_after_calls(work_steps):
         if item.kind not in allowed_kinds:
             continue
         item_id = _step_row_id(conn, stored, item.item_id, item.kind)
@@ -323,7 +355,7 @@ def _write_work_steps_v4(
         _ = _STORE.upsert_item(
             conn,
             timeline_item_write_from_item(
-                item,
+                _with_measured_span(conn, item, item_id),
                 item_id=item_id,
                 turn_id=stored.turn_key,
                 parent_item_id=parent_item_id,

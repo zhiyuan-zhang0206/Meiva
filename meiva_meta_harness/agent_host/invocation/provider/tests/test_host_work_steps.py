@@ -41,7 +41,8 @@ async def test_work_items_wait_for_input_and_keep_only_parent_activity() -> None
     )
     assert not recorded
     await work.observe(InputInContext("key", *origin), origin, admitted=True)
-    assert all(item.kind != "tool_call_output" for item in recorded.values())
+    running = next(item for item in recorded.values() if item.kind == "tool_call_output")
+    assert (running.payload, running.activity_pending) == ("", True)
     await work.observe(
         ToolResult(turn, "provider-id", True, "exit status 1"), origin, admitted=True
     )
@@ -68,10 +69,10 @@ async def test_work_items_keep_more_than_64_steps_and_stop_at_a_generation_chang
     for index in range(70):
         await work.observe(ToolUse(origin[0], str(index), "Bash", {}), origin, admitted=False)
     await work.observe(InputInContext("key", *origin), origin, admitted=True)
-    assert len(recorded) == 70
+    assert len(recorded) == 140  # Each call and its running output.
     await work.observe(TurnStarted(origin[0], TurnOrigin.INPUT, ("key",), 6), origin, admitted=True)
     await work.observe(ToolResult(origin[0], "1", False, "stale"), origin, admitted=True)
-    assert len(recorded) == 70
+    assert len(recorded) == 140
 
 
 async def test_native_tool_evidence_releases_only_its_own_call_and_result() -> None:
@@ -284,6 +285,49 @@ async def test_summary_burst_reasoning_measures_full_thinking_gap() -> None:
     assert reasoning_items[1].ended_at == (t0 + timedelta(seconds=25, milliseconds=1)).isoformat()
 
 
+async def test_parallel_calls_each_run_in_the_row_after_their_own_call() -> None:
+    order: list[str] = []
+    recorded: dict[str, TimelineItem] = {}
+    t0 = datetime(2026, 12, 23, tzinfo=UTC)
+    now = t0
+
+    async def publish(item: TimelineItem) -> None:
+        if item.item_id not in recorded:
+            order.append(item.item_id)
+        recorded[item.item_id] = item
+
+    def rows() -> list[tuple[str, str, float | None, float | None]]:
+        def since(stamp: str | None) -> float | None:
+            return None if stamp is None else (datetime.fromisoformat(stamp) - t0).total_seconds()
+
+        items = [recorded[item_id] for item_id in order]
+        return [(i.kind, i.payload, since(i.started_at), since(i.ended_at)) for i in items]
+
+    work = ProviderWorkSteps(publish, clock=lambda: now)
+    origin = ("turn", 1)
+    await work.observe(TurnStarted("turn", TurnOrigin.INPUT, ("k",), 1), origin, admitted=True)
+    for second, name in ((1, "one"), (3, "two")):
+        now = t0 + timedelta(seconds=second)
+        call = ToolUse("turn", name, "Bash", {"command": name})
+        await work.observe(call, origin, admitted=True)
+    assert rows() == [
+        ("tool_call", "one", 0, 1),
+        ("tool_call_output", "", 1, None),
+        ("tool_call", "two", 1, 3),
+        ("tool_call_output", "", 3, None),
+    ]
+    # The second call finishes first, and the first one reports twice.
+    for second, name, text in ((5, "two", "2"), (8, "one", "1"), (9, "one", "again")):
+        now = t0 + timedelta(seconds=second)
+        await work.observe(ToolResult("turn", name, False, text), origin, admitted=True)
+    assert rows() == [
+        ("tool_call", "one", 0, 1),
+        ("tool_call_output", "1", 1, 8),
+        ("tool_call", "two", 1, 3),
+        ("tool_call_output", "2", 3, 5),
+    ]
+
+
 async def _assert_second_reasoning_settles(
     work: ProviderWorkSteps,
     recorded: dict[str, TimelineItem],
@@ -307,15 +351,15 @@ async def _assert_tool_lifecycle(
     assert recorded["reasoning"].ended_at == started.isoformat()
     assert recorded["reasoning"].activity_pending is None
     assert recorded["tool_call"].started_at == started.isoformat()
-    assert recorded["tool_call"].activity_pending is True
-    assert recorded["tool_call"].ended_at is None
-    assert "tool_call_output" not in recorded
-    ended = advance(timedelta(seconds=3))
-    await work.observe(ToolResult("turn", "tool", False, "Done"), origin, admitted=True)
-    assert recorded["tool_call"].started_at == started.isoformat()
-    # The call ends when it is written; the time it ran is its output's.
+    # The call ends when it is written; the time it runs is its output's.
     assert recorded["tool_call"].ended_at == started.isoformat()
     assert recorded["tool_call"].activity_pending is None
+    assert recorded["tool_call_output"].started_at == started.isoformat()
+    assert recorded["tool_call_output"].ended_at is None
+    assert recorded["tool_call_output"].activity_pending is True
+    ended = advance(timedelta(seconds=3))
+    await work.observe(ToolResult("turn", "tool", False, "Done"), origin, admitted=True)
+    assert recorded["tool_call"].ended_at == started.isoformat()
     assert recorded["tool_call_output"].started_at == started.isoformat()
     assert recorded["tool_call_output"].ended_at == ended.isoformat()
     assert recorded["tool_call_output"].activity_pending is None

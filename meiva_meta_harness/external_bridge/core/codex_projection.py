@@ -346,7 +346,6 @@ def _project_tool_call(
     item_id: str,
     use: ToolUse,
     *,
-    phase: str,
     start_iso: str | None,
     end_iso: str | None,
 ) -> None:
@@ -365,7 +364,6 @@ def _project_tool_call(
             created_at=start_iso or end_iso,
             started_at=start_iso,
             ended_at=None,
-            activity_pending=True if phase == "started" else None,
         ),
     )
 
@@ -375,17 +373,20 @@ def _project_tool_output(
     turn: str,
     view: TurnView,
     item_id: str,
-    result: ToolResult,
+    result: ToolResult | None,
     *,
     start_iso: str | None,
     end_iso: str | None,
 ) -> None:
+    """Without a result the tool is still running."""
     out_key = f"{item_id}:output"
     call_prior = view.items.get(f"{item_id}:call")
     inherited_start = (
         start_iso or (call_prior.item.started_at if call_prior is not None else None) or end_iso
     )
-    out_payload = result.content or ("Tool failed" if result.is_error else "")
+    out_payload = ""
+    if result is not None:
+        out_payload = result.content or ("Tool failed" if result.is_error else "")
     _upsert_projection(
         reading,
         turn,
@@ -398,6 +399,7 @@ def _project_tool_output(
             created_at=end_iso or inherited_start,
             started_at=inherited_start,
             ended_at=end_iso,
+            activity_pending=True if result is None else None,
         ),
     )
 
@@ -423,10 +425,8 @@ def _project_tool_or_compaction(
     item_id = required_id(item.get("id"))
     _start(reading, turn, view)
     if use is not None:
-        _project_tool_call(
-            reading, turn, view, item_id, use, phase=phase, start_iso=start_iso, end_iso=end_iso
-        )
-    if result is not None:
+        _project_tool_call(reading, turn, view, item_id, use, start_iso=start_iso, end_iso=end_iso)
+    if result is not None or phase == "started":
         _project_tool_output(
             reading, turn, view, item_id, result, start_iso=start_iso, end_iso=end_iso
         )

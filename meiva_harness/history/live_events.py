@@ -11,7 +11,7 @@ from base.api_contracts.harness.arp.events import (
     TextDelta,
     TimelineItemAdded,
 )
-from base.api_contracts.harness.values import work_item_id
+from base.api_contracts.harness.values import TimelineItem, work_item_id
 from base.host.boundary.json_values import is_object_dict
 from meiva_harness.history.live_items import (
     BlockKind,
@@ -99,8 +99,16 @@ class MessageEvents:
                 continue
             key = call_key(message_id, call["id"])
             self._calls[call["id"]] = key, source
-            running = items[work_item_id("tool_call", key)].model_copy(
-                update={"activity_pending": True, "ended_at": None}
+            written = items[work_item_id("tool_call", key)]
+            self._send(TimelineItemAdded(self._turn_id, written))
+            # Rows are shown in the order they are first sent, so the output follows its own call.
+            running = TimelineItem(
+                item_id=work_item_id("tool_call_output", key),
+                kind="tool_call_output",
+                payload="",
+                created_at=written.ended_at,
+                started_at=written.ended_at,
+                activity_pending=True,
             )
             self._send(TimelineItemAdded(self._turn_id, running))
 

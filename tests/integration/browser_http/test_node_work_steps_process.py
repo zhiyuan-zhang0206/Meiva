@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator, Callable
 from datetime import datetime
 from functools import partial
 from importlib.resources import files
+from itertools import pairwise
 from pathlib import Path
 
 import httpx
@@ -48,15 +49,20 @@ def _outputs(items: list[dict[str, JsonValue]]) -> list[dict[str, JsonValue]]:
     return [item for item in items if item["kind"] == "tool_call_output"]
 
 
-def _streaming(items: list[dict[str, JsonValue]]) -> bool:
-    return any(item["status"] in ("streaming", "pending") for item in _calls(items))
+def _running(items: list[dict[str, JsonValue]]) -> bool:
+    """A call is written, and its output runs in the row right after it."""
+    return any(
+        (call["kind"], call["status"], output["kind"], output["status"])
+        == ("tool_call", "completed", "tool_call_output", "streaming")
+        for call, output in pairwise(items)
+    )
 
 
 async def _wait_event(lines: AsyncIterator[str]) -> str:
     async for line in lines:
         if line.startswith("event: "):
             name = line.removeprefix("event: ")
-            if name in ("item_upsert", "item_delta", "resync"):
+            if name in ("item_upsert", "item_delta", "run_state", "resync"):
                 return name
     raise AssertionError("SSE closed before a Timeline v4 event")
 
@@ -82,7 +88,7 @@ async def _live_transition(
             response = await client.get(f"{ingress}{_TIMELINE}")
             page = _page(response)
             items = _ROWS.validate_python(page["items"])
-            if _streaming(items):
+            if _running(items):
                 _assert_live_work(page, items)
                 break
         (project,) = (target / ".claude" / "projects").iterdir()
@@ -208,7 +214,7 @@ async def _agy_transition(
         if record_delayed:
             await _release_agy_evidence(client, ingress, home)
         running_page, _ = await _agy_state(
-            client, ingress, lines, lambda _p, items: _streaming(items)
+            client, ingress, lines, lambda _p, items: _running(items)
         )
         assert running_page["run_status"] == "running"
         (home / "release-agy-work-result").touch()

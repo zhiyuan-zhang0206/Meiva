@@ -97,6 +97,9 @@ class _Viewer:
     def rows(self, *kinds: str) -> list[str]:
         return [item.payload for item in self._page() if item.kind in kinds]
 
+    def spans(self, kind: str) -> list[tuple[str | None, str | None]]:
+        return [(item.started_at, item.ended_at) for item in self._page() if item.kind == kind]
+
     async def send(self, *events: ArpEvent) -> None:
         for event in events:
             await self.session._events.put(event)
@@ -177,25 +180,30 @@ async def test_text_whose_block_never_closed_is_saved_as_received(
 
 
 @pytest.mark.parametrize("end", [_fault, GapSession.push_eof])
-async def test_a_call_without_a_result_is_closed_when_its_turn_ends(
+async def test_a_run_without_a_result_is_closed_when_its_turn_ends(
     tmp_path: Path, end: Callable[[GapSession], None]
 ) -> None:
     viewer = _Viewer(tmp_path.resolve(), Harness.MEIVA)
     async with viewer.turn():
         _next_step(viewer.session)
-        await wait_for(lambda: "tool_call" in viewer.stored(), "The call was not saved")
-        assert viewer.stored()["tool_call"][0] is _STREAMING
+        await wait_for(lambda: "tool_call_output" in viewer.stored(), "The run was not saved")
+        assert viewer.stored()["tool_call_output"][0] is _STREAMING
         end(viewer.session)
         await wait_for(
-            lambda: viewer.stored()["tool_call"][0] is TimelineItemStatus.INTERRUPTED,
-            "The call was left open",
+            lambda: viewer.stored()["tool_call_output"][0] is TimelineItemStatus.INTERRUPTED,
+            "The run was left open",
         )
+        assert viewer.stored()["tool_call"][0] is _COMPLETED
 
 
 _AT = datetime(2026, 12, 23, tzinfo=UTC)
 
 
-def _project(viewer: _Viewer, turn: str, *steps: tuple[str, str], reply: str) -> None:
+def _thought(block: str, text: str) -> TimelineItem:
+    return TimelineItem(item_id=work_item_id("reasoning", block), kind="reasoning", payload=text)
+
+
+def _project(viewer: _Viewer, turn: str, *steps: TimelineItem, reply: str) -> None:
     """Write the final rows of `turn`, whose record holds `steps` and a reply in block `answer`."""
     result = ProjectedTurnResult(
         harness="meiva", session_id="42", provider_turn_id=turn, checkpoint_id=f"end-{turn}"
@@ -209,12 +217,8 @@ def _project(viewer: _Viewer, turn: str, *steps: tuple[str, str], reply: str) ->
         ended_at=at,
         origin="harness",
     )
-    work = tuple(
-        TimelineItem(item_id=work_item_id("reasoning", block), kind="reasoning", payload=text)
-        for block, text in steps
-    )
     with viewer.writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        stored = write_projected_turn(conn, projected, work_steps=work)
+        stored = write_projected_turn(conn, projected, work_steps=steps)
         _ = attach_projected_reply_publication(
             conn,
             stored,
@@ -229,7 +233,7 @@ async def test_a_step_shown_live_after_its_final_row_adds_no_second_row(tmp_path
     viewer = _Viewer(tmp_path.resolve(), Harness.MEIVA)
     async with viewer.turn():
         # A fast turn can be in the record before the host has read its events.
-        _project(viewer, "fast", ("thought", "final thought"), reply="final reply")
+        _project(viewer, "fast", _thought("thought", "final thought"), reply="final reply")
         await viewer.send(
             *_thinking(),
             TextBlockCompleted(_TURN, "thought", "reasoning"),
@@ -244,11 +248,59 @@ async def test_a_step_shown_live_after_its_final_row_adds_no_second_row(tmp_path
 async def test_a_later_turn_that_reuses_a_step_id_keeps_both_rows(tmp_path: Path) -> None:
     viewer = _Viewer(tmp_path.resolve(), Harness.MEIVA)
     async with viewer.turn():
-        _project(viewer, "one", ("thought", "first thought"), reply="first")
-        _project(viewer, "two", ("thought", "second thought"), reply="second")
+        _project(viewer, "one", _thought("thought", "first thought"), reply="first")
+        _project(viewer, "two", _thought("thought", "second thought"), reply="second")
         assert viewer.rows("reasoning", "assistant_message") == [
             "first thought",
             "first",
             "second thought",
             "second",
         ]
+
+
+def _parallel_record() -> list[TimelineItem]:
+    """Two calls in parallel, as a provider records them: no end for a call, outputs last."""
+    at = _AT.isoformat()
+    calls = [
+        TimelineItem(
+            item_id=work_item_id("tool_call", name),
+            kind="tool_call",
+            payload=name,
+            source="Bash",
+            started_at=at,
+        )
+        for name in ("one", "two")
+    ]
+    outputs = [
+        TimelineItem(
+            item_id=work_item_id("tool_call_output", name),
+            kind="tool_call_output",
+            payload=f"{name} done",
+            started_at=at,
+            ended_at=at,
+        )
+        for name in ("one", "two")
+    ]
+    return [*calls, *outputs]
+
+
+@pytest.mark.parametrize("seen_live", [True, False])
+async def test_parallel_outputs_follow_their_calls_live_and_in_the_final_rows(
+    tmp_path: Path, seen_live: bool
+) -> None:
+    viewer = _Viewer(tmp_path.resolve(), Harness.CLAUDE_CODE)
+    kinds = ("tool_call", "tool_call_output")
+    async with viewer.turn():
+        if seen_live:
+            await viewer.send(
+                *(ToolUse(_TURN, name, "Bash", {"command": name}) for name in ("one", "two"))
+            )
+            await wait_for(lambda: len(viewer.rows(*kinds)) == 4, "The calls were not saved")
+            assert viewer.rows(*kinds) == ["one", "", "two", ""]
+        measured = viewer.spans("tool_call")
+        _project(viewer, "parallel", *_parallel_record(), reply="done")
+        assert viewer.rows(*kinds) == ["one", "one done", "two", "two done"]
+        # What the record does not say does not erase what was measured.
+        if seen_live:
+            assert all(end is not None for _, end in measured)
+            assert viewer.spans("tool_call") == measured

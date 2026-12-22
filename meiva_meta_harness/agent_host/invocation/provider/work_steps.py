@@ -52,7 +52,6 @@ class ProviderWorkSteps:
     clock: Callable[[], datetime] = field(default=utc_now)
     _started_at: dict[str, str] = field(default_factory=dict, init=False)
     _ended_at: dict[str, str] = field(default_factory=dict, init=False)
-    _written_at: dict[str, str] = field(default_factory=dict, init=False)
     _items: dict[str, TimelineItem] = field(default_factory=dict, init=False)
     _ordinals: dict[str, int] = field(default_factory=dict, init=False)
     _next_ordinal: int = field(default=0, init=False)
@@ -149,15 +148,15 @@ class ProviderWorkSteps:
             if item.kind in kinds and item.activity_pending:
                 _ = await self._settle(item_id)
 
-    async def _settle(self, item_id: str, *, ended_at: str | None = None) -> bool:
+    async def _settle(self, item_id: str) -> bool:
         item = self._items.get(item_id)
         if item is None or not item.activity_pending:
             return False
         settled = item.model_copy(update={"activity_pending": None})
         self._thinking_since = now = self.clock().astimezone(UTC).isoformat()
         if item.kind != "assistant_message":
-            self._ended_at[item_id] = ended_at = ended_at or now
-            settled = settled.model_copy(update={"ended_at": ended_at})
+            self._ended_at[item_id] = now
+            settled = settled.model_copy(update={"ended_at": now})
         self._items[item_id] = settled
         if self._confirmed or item_id in self._proven:
             await self.publish(settled)
@@ -223,22 +222,22 @@ class ProviderWorkSteps:
         proven = event.record_input_key is not None and bool(event.block)
         key = (event.block if proven else None) or event.tool_use_id
         self._tool_keys[event.tool_use_id] = key
-        await self._save(DraftKind.TOOL_CALL, key, "", tool=event, pending=True, proven=proven)
-        # The call is written now. What follows, its own run included, starts here.
-        self._written_at[key] = self._thinking_since = self.clock().astimezone(UTC).isoformat()
+        await self._save(DraftKind.TOOL_CALL, key, "", tool=event, proven=proven)
+        # The call is written now. Its run starts here, and so does what the model writes next.
+        written_at = self._thinking_since
+        await self._save(DraftKind.TOOL_CALL_OUTPUT, key, "", pending=True, proven=proven)
+        self._thinking_since = written_at
 
     async def _finish_tool(self, event: ToolResult, key: str) -> None:
-        call = work_item_id(DraftKind.TOOL_CALL, key)
-        if not await self._settle(call, ended_at=self._written_at.get(key)):
-            return
         output = work_item_id(DraftKind.TOOL_CALL_OUTPUT, key)
-        self._started_at[output] = self._written_at[key]
-        proven = call in self._proven
+        running = self._items.get(output)
+        if running is None or not running.activity_pending:
+            return
         await self._save(
             DraftKind.TOOL_CALL_OUTPUT,
             key,
             f"Error\n{event.content}" if event.is_error else event.content,
-            proven=proven,
+            proven=output in self._proven,
         )
 
     async def _text(

@@ -310,3 +310,33 @@ def test_user_message_holds_until_completed_and_projects_images(tmp_path: Path) 
     assert item.started_at is None and item.ended_at is None
     assert item.images == [data_uri, data_uri]
     assert item.image_dimensions is not None and len(item.image_dimensions) == 2
+
+
+def test_a_started_tool_runs_in_the_row_after_its_own_call() -> None:
+    reading = CodexReading("thread-proj")
+
+    def frame(name: str, phase: str, **fields: object) -> None:
+        item = {"type": "commandExecution", "id": name, "command": name, "cwd": "/repo", **fields}
+        project_frame(
+            reading,
+            (f"item/{phase}", {"turnId": "t1", "item": item}),
+            thread_id="thread-proj",
+            clock=lambda: 1_700_000_010.0,
+        )
+
+    frame("one", "started", status="inProgress")
+    frame("two", "started", status="inProgress")
+    rows = _projections(list(reading.unsent))
+    assert [(row.provider_item_id, row.item.activity_pending) for row in rows] == [
+        ("one:call", None),
+        ("one:output", True),
+        ("two:call", None),
+        ("two:output", True),
+    ]
+    assert rows[1].item.payload == ""
+    assert rows[1].item.started_at == "2023-11-14T22:13:30+00:00"
+
+    frame("one", "completed", status="completed", exitCode=0, aggregatedOutput="done\n")
+    last = _projections(list(reading.unsent))[-1]
+    assert (last.provider_item_id, last.item.activity_pending) == ("one:output", None)
+    assert "done" in last.item.payload

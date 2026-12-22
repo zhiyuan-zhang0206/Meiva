@@ -20,6 +20,8 @@ from meiva_harness.tests.fake_model import (
     COMPACTED_AWAY,
     KILLED_MARK,
     KILLED_STEP,
+    PARALLEL_GO,
+    PARALLEL_STEPS,
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
@@ -294,10 +296,10 @@ async def test_a_step_that_a_kill_cut_off_is_closed_when_the_host_returns(tmp_pa
     timeline = f"{base}/timeline?limit=256"
     start = partial(start_host, home, config, browser_port=browser_port)
 
-    def call_statuses(response: httpx.Response) -> list[JsonValue]:
+    def run_statuses(response: httpx.Response) -> list[JsonValue]:
         if response.status_code != 200:
             return []
-        return [row["status"] for row in _rows(response) if row["kind"] == "tool_call"]
+        return [row["status"] for row in _rows(response) if row["kind"] == "tool_call_output"]
 
     page = _OpenPage(base)
     async with (
@@ -315,26 +317,27 @@ async def test_a_step_that_a_kill_cut_off_is_closed_when_the_host_returns(tmp_pa
             _ = await get_when(
                 client,
                 timeline,
-                lambda page: call_statuses(page) == ["streaming"] and any(home.rglob(KILLED_MARK)),
+                lambda page: run_statuses(page) == ["streaming"] and any(home.rglob(KILLED_MARK)),
             )
             assert page.runs[-1] == ("running", True)
             _kill_with_children(host.pid)
             _ = await host.wait()
         async with serve_fixture(home, "host-again.log", start):
             closed = await get_when(
-                client, timeline, lambda page: call_statuses(page) == ["interrupted"]
+                client, timeline, lambda page: run_statuses(page) == ["interrupted"]
             )
             _ = await get_when(client, timeline, page.matches)
             assert page.runs[-1] == ("idle", False)
             assert not [row for row in _rows(closed) if row["status"] == "streaming"]
-            (call,) = [row for row in _rows(closed) if row["kind"] == "tool_call"]
-            assert (call["payload"], call["ended_at"]) == (KILLED_STEP, None)
+            call, run = [row for row in _rows(closed) if str(row["kind"]).startswith("tool_call")]
+            assert (call["payload"], call["status"]) == (KILLED_STEP, "completed")
+            assert (run["payload"], run["ended_at"]) == ("", None)
             sent = await client.post(
                 f"{base}/inbox", json={"operation_key": user_key("Go on"), "content": "Go on"}
             )
             assert sent.status_code == 200, sent.text
             after = await get_when(client, timeline, partial(_projected, replies=1))
-            assert call_statuses(after) == ["interrupted", "completed"]
+            assert run_statuses(after) == ["interrupted", "completed"]
 
 
 async def test_a_missing_model_credential_is_named_at_creation_and_in_the_timeline(
@@ -384,3 +387,39 @@ async def test_a_missing_model_credential_is_named_at_creation_and_in_the_timeli
         assert (note["status"], note["source"]) == ("failed", "status:failed")
         assert f"missing model credential ANTHROPIC_API_KEY for {_MODEL}" in str(note["payload"])
         assert "fixture-model-key" not in answer.text + refused.text
+
+
+async def test_a_running_output_follows_its_own_call_and_stays_there(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    port, browser_port = lease_fixture_ports(2)
+    config = _configure_meiva(home, port, "meiva_harness.tests.fake_model:make_parallel_model")
+    base = f"http://127.0.0.1:{browser_port}/api/agents/{AGENT}"
+    timeline = f"{base}/timeline?limit=256"
+
+    def steps(response: httpx.Response) -> list[dict[str, JsonValue]]:
+        rows = _rows(response) if response.status_code == 200 else []
+        return [row for row in rows if str(row["kind"]).startswith("tool_call")]
+
+    async with (
+        serve_fixture(
+            home, "host.log", partial(start_host, home, config, browser_port=browser_port)
+        ),
+        httpx.AsyncClient(
+            trust_env=False, timeout=10, headers={"Authorization": f"Bearer {HOST_TOKEN}"}
+        ) as client,
+    ):
+        _ = await get_when(client, timeline, lambda response: response.status_code == 200)
+        sent = await client.post(
+            f"{base}/inbox", json={"operation_key": user_key("Work"), "content": "Work"}
+        )
+        assert sent.status_code == 200, sent.text
+        running = steps(await get_when(client, timeline, lambda page: len(steps(page)) == 4))
+        one, two = PARALLEL_STEPS
+        assert [row["payload"] for row in running] == [one, "", two, ""]
+        assert [row["status"] for row in running] == ["completed", "streaming"] * 2
+        assert running[1]["started_at"] == running[0]["ended_at"]
+        _ = (home / "workspace" / PARALLEL_GO).write_text("")
+        final = steps(await get_when(client, timeline, partial(_projected, replies=1)))
+    assert [row["item_id"] for row in final] == [row["item_id"] for row in running]
+    assert "one done" in str(final[1]["payload"]) and "two done" in str(final[3]["payload"])
+    assert all(row["status"] == "completed" for row in final)
