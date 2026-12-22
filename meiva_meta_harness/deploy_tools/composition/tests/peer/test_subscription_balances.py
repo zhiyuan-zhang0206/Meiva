@@ -723,7 +723,6 @@ async def test_any_local_claude_agent_can_supply_observations(tmp_path: Path) ->
             request.home,
             entry,
             {"HOME": str(tmp_path)},
-            parent_environ={"HOME": str(tmp_path)},
             user_home=tmp_path,
             meiva_home=tmp_path,
             balances=store,

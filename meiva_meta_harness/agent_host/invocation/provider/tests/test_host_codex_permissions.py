@@ -102,7 +102,7 @@ def test_codex_session_runs_on_the_default_home_and_no_credential(
         launch_facts={},
         harness=Harness.CODEX.value,
     )
-    closed = closed_cli_environment(Harness.CODEX.value, parent=hostile, recipe=recipe)
+    closed = closed_cli_environment(Harness.CODEX.value, recipe=recipe)
     session = open_host_codex_session(
         HostHarnessConfig(
             Harness.CODEX,

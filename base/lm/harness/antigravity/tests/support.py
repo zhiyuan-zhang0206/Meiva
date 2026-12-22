@@ -137,6 +137,13 @@ class Harness:
             while not any(frame.get("method") == method for frame in self.frames()):
                 await asyncio.sleep(0.005)
 
+    async def wait_for_prompts(self, count: int) -> list[dict[str, Any]]:
+        # The peer appends a frame after the session has written it, so a session event can lead it.
+        async with asyncio.timeout(20):
+            while len(self.prompts()) < count:
+                await asyncio.sleep(0.005)
+        return self.prompts()
+
     async def wait_for_marker(self, name: str) -> None:
         async with asyncio.timeout(15):
             while not (self.cwd / name).exists():

@@ -6,7 +6,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
 from functools import partial
-from types import MappingProxyType
 from typing import assert_never
 
 from croniter import croniter
@@ -127,7 +126,6 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         config: BridgeConfig,
         *,
         environ: Mapping[str, str],
-        parent_environ: Mapping[str, str] = MappingProxyType({}),
         binding: SessionBinding,
         transport_factory: ClaudeTransportFactory | None = None,
         probe: ChildProbe | None = None,
@@ -136,7 +134,6 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         super().__init__(config, binding=binding, probe=probe, clock=clock)
         self._transport_factory = transport_factory
         self._environ = dict(environ)
-        self._parent_environ = parent_environ
         self._transport: ClaudeTransportProtocol | None = None
         self._subscription_account_key: str | None = None
         self._resume_candidate: str | None = None
@@ -368,9 +365,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             raise errors[0]
 
     def _build_transport(self, resume: str | None) -> ClaudeTransportProtocol:
-        environment = closed_cli_environment(
-            self.harness, parent=self._parent_environ, recipe=self._environ
-        )
+        environment = closed_cli_environment(self.harness, recipe=self._environ)
         child_env = build_child_env(environment, cwd=self.config.cwd)
         if self._transport_factory is not None:
             cli_path = self.config.cli_path or "claude"

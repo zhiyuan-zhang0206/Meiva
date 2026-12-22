@@ -4,7 +4,6 @@ import asyncio
 import json
 import os
 import sys
-from collections import ChainMap
 from collections.abc import AsyncIterator
 from contextlib import aclosing, nullcontext
 from dataclasses import replace
@@ -180,12 +179,11 @@ async def test_turn_passes_configured_proxy_and_no_ambient_credentials(
         ),
         launch_facts={},
     )
-    matched = replace(config, environ=base, parent_environ=ChainMap(hostile, os.environ))
+    matched = replace(config, environ=base)
     result = await _run(matched, "env", "check provider environment")
     assert not result.is_error and result.session_id is not None, result
     observed = json.loads(_recorded_reply(config, result.session_id, "env"))
     assert observed["HOME"] == str(config.provider_home.parent)
-    assert observed["CLAUDE_CONFIG_DIR"] == str(config.provider_home)
     assert observed["HTTPS_PROXY"] == "https://fixture.invalid:8443"
     assert observed["MEIVA_NODE_HOME"] == str(config.workspace.parent / "host-home")
     assert observed["CLAUDE_CODE_SDK_READS_SESSION_STATE"] is None
@@ -193,12 +191,13 @@ async def test_turn_passes_configured_proxy_and_no_ambient_credentials(
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_AUTH_TOKEN",
         "CLAUDE_CODE_OAUTH_TOKEN",
+        "CLAUDE_CONFIG_DIR",
         "CODEX_HOME",
         "OPENAI_API_KEY",
         "MEIVA_CLUSTER_SECRET",
         "PYTEST_CURRENT_TEST",
     ):
-        assert observed[name] == ""
+        assert observed[name] is None
     assert not config.executable.with_name("version-probe").exists()
 
 

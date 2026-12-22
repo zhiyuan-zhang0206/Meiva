@@ -48,8 +48,6 @@ class HostProcess:
     linked_files: LinkedFilePolicy | None = None
     browser: BrowserListenerConfig | None = None
     homes: ProcessHomes = field(kw_only=True)
-    # The live host environment, used only to close the Claude SDK merge at launch.
-    parent_environ: Mapping[str, str] = field(kw_only=True, repr=False)
     config_path: Path | None = None
     system_timezone: str | tzinfo | None = None
     credentials: HostCredentials = NO_CREDENTIALS

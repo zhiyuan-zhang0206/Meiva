@@ -212,7 +212,6 @@ def test_claude_native_update_preserves_proxy_and_strips_secrets(tmp_path: Path)
     allowed_env = {
         "PATH": f"{link.parent}:/usr/bin:/bin",
         "HOME": str(user_home),
-        "CLAUDE_CONFIG_DIR": str(user_home / ".claude"),
         "HTTP_PROXY": "http://proxy.invalid:8080",
         "HTTPS_PROXY": "http://proxy.invalid:8443",
         "ALL_PROXY": "socks5://proxy.invalid:1080",
@@ -224,6 +223,7 @@ def test_claude_native_update_preserves_proxy_and_strips_secrets(tmp_path: Path)
     }
     noisy_env = {
         **allowed_env,
+        "CLAUDE_CONFIG_DIR": str(user_home / ".claude"),
         "ANTHROPIC_API_KEY": "sk-secret-should-not-leak",
         "OPENAI_API_KEY": "sk-secret-should-not-leak-2",
         "MEIVA_INTERNAL_TOKEN": "should-not-leak",

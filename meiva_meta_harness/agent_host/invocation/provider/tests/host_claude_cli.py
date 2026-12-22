@@ -758,7 +758,8 @@ def main() -> None:
         return
     session, resumed = _session()
     workspace = Path.cwd()
-    config = Path(os.environ["CLAUDE_CONFIG_DIR"])
+    # Like the real CLI: an explicit CLAUDE_CONFIG_DIR wins, otherwise `HOME/.claude`.
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path(os.environ["HOME"]) / ".claude")
     if not config.is_absolute():
         raise RuntimeError("Claude config directory must be absolute")
     slug = re.sub(r"[^A-Za-z0-9]", "-", str(workspace))

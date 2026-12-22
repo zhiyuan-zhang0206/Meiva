@@ -47,7 +47,7 @@ def _closed(
         launch_facts={} if facts is None else facts,
         harness="claude_code",
     )
-    return closed_cli_environment("claude_code", parent=source, recipe=recipe)
+    return closed_cli_environment("claude_code", recipe=recipe)
 
 
 def test_build_cli_args_preserves_native_system_prompt_and_binds_ids(tmp_path: Path) -> None:
@@ -138,11 +138,11 @@ def test_build_child_env_preserves_closed_env_and_drops_sdk_version(tmp_path: Pa
         "OPENAI_API_KEY",
         "CODEX_HOME",
         "MEIVA_CLUSTER_SECRET",
+        "CLAUDE_CONFIG_DIR",
         "SOME_UNLISTED_KNOB",
     ):
-        assert env[name] == ""
+        assert name not in env
     assert env["HOME"] == str(_USER_HOME)
-    assert env["CLAUDE_CONFIG_DIR"] == str(_USER_HOME / ".claude")
     assert env["HTTPS_PROXY"] == HOSTILE_PARENT["HTTPS_PROXY"]
     assert env["XDG_CONFIG_HOME"] == HOSTILE_PARENT["XDG_CONFIG_HOME"]
     assert env["CLAUDE_CODE_ENTRYPOINT"] == "sdk-py"

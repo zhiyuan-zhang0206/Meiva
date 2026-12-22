@@ -143,7 +143,6 @@ def test_execute_round_runs_and_emits_telemetry_on_production(
     assert seen_claude_update_env == {
         "PATH": seen_claude_update_env["PATH"],
         "HOME": str(user_home),
-        "CLAUDE_CONFIG_DIR": str(user_home / ".claude"),
         "HTTPS_PROXY": "http://proxy.invalid:8443",
     }
 

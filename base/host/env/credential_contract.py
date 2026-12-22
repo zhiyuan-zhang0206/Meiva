@@ -55,21 +55,13 @@ class CredentialSource(Protocol):
 
 
 # meiva:note
-# An external CLI's ambient-auth and config-dir policy. `blank` overrides credentials when
-# the SDK merges the parent environment under the given mapping (Claude).
-# `remove` is for CLIs whose child sees only the explicit mapping (Codex, Antigravity).
-# `home_config_dir` replaces a directory override with a path under the trusted account home.
+# An external CLI's ambient-auth and config-dir override names. Every external CLI child receives
+# an explicit environment (no parent merge), so these names are simply absent from it: Claude then
+# resolves its config from `HOME` (`~/.claude`) and the default login slot, exactly as in a
+# terminal where `CLAUDE_CONFIG_DIR` is unset.
 @dataclass(frozen=True, slots=True)
 class AgentAuthEnv:
-    blank: tuple[str, ...] = ()
-    remove: tuple[str, ...] = ()
-    closes_parent: bool = False
-    home_config_dir: tuple[str, str] | None = None
-
-    @property
-    def names(self) -> tuple[str, ...]:
-        config = () if self.home_config_dir is None else (self.home_config_dir[0],)
-        return tuple(dict.fromkeys((*self.blank, *self.remove, *config)))
+    names: tuple[str, ...]
 
 
 # meiva:note
@@ -80,19 +72,18 @@ class AgentAuthEnv:
 AGENT_AUTH_ENV: Final[Mapping[str, AgentAuthEnv]] = MappingProxyType(
     {
         "claude_code": AgentAuthEnv(
-            blank=(
+            names=(
                 "ANTHROPIC_API_KEY",
                 "ANTHROPIC_AUTH_TOKEN",
                 "CLAUDE_CODE_OAUTH_TOKEN",
                 "ANTHROPIC_CUSTOM_HEADERS",
                 "ANTHROPIC_WORKSPACE_ID",
                 "CLAUDECODE",
-            ),
-            closes_parent=True,
-            home_config_dir=("CLAUDE_CONFIG_DIR", ".claude"),
+                "CLAUDE_CONFIG_DIR",
+            )
         ),
         "codex": AgentAuthEnv(
-            remove=(
+            names=(
                 "OPENAI_API_KEY",
                 "CODEX_API_KEY",
                 "CODEX_ACCESS_TOKEN",
@@ -100,7 +91,7 @@ AGENT_AUTH_ENV: Final[Mapping[str, AgentAuthEnv]] = MappingProxyType(
             )
         ),
         "antigravity": AgentAuthEnv(
-            remove=(
+            names=(
                 "GEMINI_API_KEY",
                 "GOOGLE_API_KEY",
                 "GOOGLE_APPLICATION_CREDENTIALS",

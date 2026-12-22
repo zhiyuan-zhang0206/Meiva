@@ -310,7 +310,6 @@ def main() -> None:
             ),
             browser=browser,
             homes=homes,
-            parent_environ=os.environ,
             config_path=args.config.resolve(),
             system_timezone=system_timezone,
             credentials=credentials,

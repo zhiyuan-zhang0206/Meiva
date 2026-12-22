@@ -75,7 +75,6 @@ def harness_config(
     entry: AgentConfig,
     environ: Mapping[str, str],
     *,
-    parent_environ: Mapping[str, str],
     user_home: Path,
     meiva_home: Path,
     balances: LocalSubscriptionBalances | None = None,
@@ -104,7 +103,6 @@ def harness_config(
         input_settings=None if input_settings is None else input_settings.for_agent(entry),
         label=entry.birth_label(),
         display_to_user=entry.birth_display_to_user(),
-        parent_environ=parent_environ,
     )
 
 

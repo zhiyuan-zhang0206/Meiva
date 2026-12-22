@@ -55,7 +55,6 @@ _BASE_UPDATE_ENV_KEYS: frozenset[str] = (
     frozenset({"PATH", "HOME"}) | frozenset(TEMP_DIR_KEYS) | NETWORK_PROXY_KEYS
 )
 _CLI_HOME_ENV_KEYS: dict[str, tuple[str, ...]] = {
-    "claude": ("CLAUDE_CONFIG_DIR",),
     "codex": ("CODEX_HOME",),
     "agy": ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"),
 }

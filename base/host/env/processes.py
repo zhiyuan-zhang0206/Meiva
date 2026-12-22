@@ -4,7 +4,7 @@
 # facts. No child copies its parent's environment and no credential value ever rides a child
 # environment. `meiva/support/credentials.py` owns the strict file reader; Meiva-owned children read the
 # file in place, and external CLIs receive zero credential environment and have their own ambient
-# auth/config-dir overrides removed, blanked or pinned to the account default.
+# auth/config-dir overrides removed, so each CLI resolves its own default under the account HOME.
 #
 # The closed `ProcessKind` vocabulary and the process-lifecycle columns (`Lifecycle`) are
 # owned by `base/host/env/process_lifecycle.py`; effect helpers execute those plans in
@@ -736,39 +736,21 @@ def with_launch_facts(
     return result
 
 
-def closed_cli_environment(
-    harness: str,
-    *,
-    parent: Mapping[str, str],
-    recipe: Mapping[str, str],
-) -> dict[str, str]:
-    """Close a built EXTERNAL_CLI/EXTERNAL_PROBE recipe against the live parent environment.
+def closed_cli_environment(harness: str, *, recipe: Mapping[str, str]) -> dict[str, str]:
+    """Close a built EXTERNAL_CLI/EXTERNAL_PROBE recipe for one external CLI.
 
-    Claude's SDK spawns the CLI with `{**os.environ, **options.env}`, so every parent key outside
-    the recipe is emitted as a blank entry. Its auth variables are blank and its config directory
-    is pinned to the trusted account home so the CLI can find existing sessions. Codex and
-    Antigravity receive an explicit child environment and read presence as set, so their
-    auth/config variables are removed. In every case no host credential value can survive.
+    Every external CLI child is spawned with exactly this mapping (no parent merge), so the
+    harness's ambient-auth and config-dir override names are removed rather than blanked: an
+    absent `CLAUDE_CONFIG_DIR` makes Claude resolve `HOME/.claude` and its default login slot,
+    the same lookup as a terminal login. No forbidden name can survive the closure.
     """
     rule = _external_harness_rule(harness)
     result = dict(recipe)
-    if rule.closes_parent:
-        for name in parent:
-            if name not in result and name not in rule.blank and name not in rule.remove:
-                result[name] = ""
-    for name in rule.blank:
-        result[name] = ""
-    for name in rule.remove:
+    for name in rule.names:
         _ = result.pop(name, None)
-    leaked = sorted(name for name in FORBIDDEN_ENV_NAMES if result.get(name, "") != "")
+    leaked = sorted(set(result) & FORBIDDEN_ENV_NAMES)
     if leaked:
-        raise ValueError(
-            f"closed CLI environment for {harness} carries credential values: {leaked}"
-        )
-    if rule.home_config_dir is not None:
-        name, directory = rule.home_config_dir
-        home = _require_absolute("user_home", Path(recipe["HOME"]))
-        result[name] = str(home / directory)
+        raise ValueError(f"closed CLI environment for {harness} carries forbidden names: {leaked}")
     return result
 
 
@@ -786,7 +768,7 @@ def probe_environment(
         launch_facts={},
         harness=harness,
     )
-    return closed_cli_environment(harness, parent=environ, recipe=recipe)
+    return closed_cli_environment(harness, recipe=recipe)
 
 
 def agent_auth_env_names(harness: str) -> tuple[str, ...]:

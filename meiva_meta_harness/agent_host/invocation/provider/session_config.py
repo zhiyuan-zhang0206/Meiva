@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from types import MappingProxyType
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.arp.events import RateLimitObserved
@@ -30,10 +29,6 @@ class HostHarnessConfig:
     harness_skip_permissions: bool = False
     external_handoff: ExternalHarnessHandoff | None = None
     display_to_user: bool = True
-    # The live parent environment the provider SDK would merge under the explicit session
-    # mapping; the composition root supplies it once and the closure blanks every key outside
-    # the closed recipe (Claude). Empty means no parent merge to close.
-    parent_environ: Mapping[str, str] = field(default=MappingProxyType({}), repr=False)
     meiva_home: Path | None = None
     input_settings: PromptSettings | None = None
     label: str | None = None

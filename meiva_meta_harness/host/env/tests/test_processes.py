@@ -15,7 +15,6 @@ from base.host.env.processes import (
     FORBIDDEN_ENV_NAMES,
     NETWORK_PROXY_KEYS,
     PROCESS_RECIPES,
-    AgentAuthEnv,
     PathMode,
     ProcessHomes,
     ProcessRecipe,
@@ -362,41 +361,6 @@ def test_external_cli_base_is_the_auth_free_shared_environment(tmp_path: Path) -
     assert str(_USER_HOME / ".local" / "bin") in base["PATH"].split(":")
 
 
-def _assert_closed_common(
-    closed: dict[str, str], rule: AgentAuthEnv, hostile: dict[str, str]
-) -> None:
-    assert _SECRET_VALUE not in closed.values()
-    for name in rule.remove:
-        assert name not in closed
-    for name in rule.blank:
-        assert closed[name] == ""
-    assert closed["HOME"] == str(_USER_HOME)
-    assert closed["HTTPS_PROXY"] == hostile["HTTPS_PROXY"]
-    assert closed["XDG_CONFIG_HOME"] == hostile["XDG_CONFIG_HOME"]
-
-
-def _assert_claude_closed(
-    closed: dict[str, str], rule: AgentAuthEnv, hostile: dict[str, str]
-) -> None:
-    spawned = {**hostile, **closed}
-    assert not any(_SECRET_VALUE in value for value in spawned.values())
-    assert spawned["HOME"] == str(_USER_HOME)
-    assert spawned["CLAUDE_CONFIG_DIR"] == str(_USER_HOME / ".claude")
-    assert spawned["HTTPS_PROXY"] == hostile["HTTPS_PROXY"]
-    assert spawned["XDG_CONFIG_HOME"] == hostile["XDG_CONFIG_HOME"]
-    for name in rule.blank:
-        assert spawned[name] == ""
-    for name in ("MEIVA_CLUSTER_SECRET", "SOME_UNLISTED_KNOB"):
-        assert closed[name] == ""
-
-
-def _assert_removed_closed(closed: dict[str, str], rule: AgentAuthEnv) -> None:
-    for name in ("SOME_UNLISTED_KNOB", "MEIVA_CLUSTER_SECRET"):
-        assert name not in closed
-    for name in rule.remove:
-        assert name not in closed
-
-
 @pytest.mark.parametrize("harness", _EXTERNAL_HARNESSES)
 def test_closed_cli_environment_closes_the_hostile_parent(harness: str) -> None:
     hostile = _hostile_environment()
@@ -407,13 +371,28 @@ def test_closed_cli_environment_closes_the_hostile_parent(harness: str) -> None:
         launch_facts={},
         harness=harness,
     )
-    closed = closed_cli_environment(harness, parent=hostile, recipe=recipe)
-    rule = AGENT_AUTH_ENV[harness]
-    _assert_closed_common(closed, rule, hostile)
-    if harness == "claude_code":
-        _assert_claude_closed(closed, rule, hostile)
-    else:
-        _assert_removed_closed(closed, rule)
+    closed = closed_cli_environment(harness, recipe=recipe)
+    assert _SECRET_VALUE not in closed.values()
+    assert not (set(closed) & FORBIDDEN_ENV_NAMES)
+    for name in ("SOME_UNLISTED_KNOB", "MEIVA_CLUSTER_SECRET", *_AUTH_NAMES):
+        assert name not in closed
+    assert closed["HOME"] == str(_USER_HOME)
+    assert closed["HTTPS_PROXY"] == hostile["HTTPS_PROXY"]
+    assert closed["XDG_CONFIG_HOME"] == hostile["XDG_CONFIG_HOME"]
+
+
+def test_claude_environment_omits_config_dir_so_the_cli_uses_its_default_login() -> None:
+    # Any set CLAUDE_CONFIG_DIR, even `<HOME>/.claude`, makes Claude Code use a hashed Keychain
+    # entry instead of the default `Claude Code-credentials` a terminal login writes.
+    recipe = {"HOME": str(_USER_HOME), "CLAUDE_CONFIG_DIR": str(_USER_HOME / ".claude")}
+    closed = closed_cli_environment("claude_code", recipe=recipe)
+    assert closed == {"HOME": str(_USER_HOME)}
+
+
+def test_closed_cli_environment_refuses_another_harness_forbidden_name() -> None:
+    recipe = {"HOME": str(_USER_HOME), "OPENAI_API_KEY": _SECRET_VALUE}
+    with pytest.raises(ValueError, match="OPENAI_API_KEY"):
+        _ = closed_cli_environment("claude_code", recipe=recipe)
 
 
 @pytest.mark.parametrize("harness", _EXTERNAL_HARNESSES)
@@ -421,7 +400,6 @@ def test_probe_environment_matches_the_launch_environment(harness: str) -> None:
     hostile = _hostile_environment()
     launch = closed_cli_environment(
         harness,
-        parent=hostile,
         recipe=process_environment(
             ProcessKind.EXTERNAL_CLI,
             environ=hostile,

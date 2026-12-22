@@ -47,8 +47,8 @@ def _require_session_id(value: str) -> str:
 # meiva:note
 # The closed EXTERNAL_CLI environment for one host-turn session: the host's shared external-CLI
 # base plus the session's launch facts (the SDK tool interpreter/socket and desktop MCP sockets),
-# validated by the process owner. Claude closes its SDK merge when it starts; the other
-# adapters pass a closed environment straight to the child.
+# validated by the process owner. Every adapter passes the closed environment straight to the
+# child.
 # meiva:link docs/decisions/runtime/hosts/2026-12-18-host-config-topology.md
 def _provider_environment(config: HostHarnessConfig) -> dict[str, str]:
     facts: dict[str, str] = {}
@@ -66,11 +66,7 @@ def _provider_environment(config: HostHarnessConfig) -> dict[str, str]:
 
 
 def _closed_environment(config: HostHarnessConfig) -> dict[str, str]:
-    return closed_cli_environment(
-        config.harness.value,
-        parent={},
-        recipe=_provider_environment(config),
-    )
+    return closed_cli_environment(config.harness.value, recipe=_provider_environment(config))
 
 
 def provider_instructions(
@@ -152,7 +148,6 @@ def open_host_claude_session(
     return ClaudeSession(
         settings,
         environ=environ,
-        parent_environ=config.parent_environ,
         binding=SessionBinding(),
         clock=clock,
     )

@@ -245,7 +245,6 @@ async def _provision_harnesses(
         config,
         home,
         environ=process.environ,
-        parent_environ=process.parent_environ,
         user_home=process.user_home,
         meiva_home=process.homes.meiva_home,
         balances=balances,

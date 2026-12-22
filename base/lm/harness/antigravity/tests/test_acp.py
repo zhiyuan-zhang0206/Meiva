@@ -202,7 +202,8 @@ async def test_foreground_tool_and_usage_precede_the_detached_reply(tmp_path: Pa
         await harness.session.deliver([HarnessInput.of("first", "overlap-first")])
         await harness.wait_for(lambda e: isinstance(e, InputReceived) and e.key == "first")
         foreground_turn_id = harness.session.active_turn_id
-        assert foreground_turn_id is not None and len(harness.prompts()) == 2
+        assert foreground_turn_id is not None
+        assert len(await harness.wait_for_prompts(2)) == 2
         harness.release("release-tool")
         await harness.wait_for(lambda e: isinstance(e, ToolResult) and e.tool_use_id == "timer")
         harness.release("release-foreground")

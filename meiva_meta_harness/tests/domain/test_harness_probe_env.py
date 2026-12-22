@@ -135,13 +135,11 @@ def _assert_closed_probe_environment(
     claude_env: dict[str, str], tmp_path: Path, custom_bin: Path
 ) -> None:
     assert claude_env["HOME"] == str(tmp_path)
-    assert claude_env["CLAUDE_CONFIG_DIR"] == str(tmp_path / ".claude")
-    assert claude_env["CODEX_HOME"] == ""
+    for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"):
+        assert name not in claude_env
     assert claude_env["XDG_CONFIG_HOME"] == str(tmp_path / "xdg-config")
     assert str(custom_bin) in claude_env["PATH"].split(":")
     assert str(tmp_path / ".local" / "bin") in claude_env["PATH"].split(":")
-    assert claude_env["ANTHROPIC_API_KEY"] == ""
-    assert claude_env["OPENAI_API_KEY"] == ""
     assert "fixture-ant-secret" not in claude_env.values()
     assert "fixture-openai-secret" not in claude_env.values()
 
@@ -282,7 +280,7 @@ def test_an_ambient_subscription_token_does_not_stand_in_for_a_login(tmp_path: P
     by_harness = {row.harness: row for row in rows}
 
     assert by_harness[Harness.CLAUDE_CODE].status == "unavailable"
-    assert seen["claude"]["CLAUDE_CODE_OAUTH_TOKEN"] == ""
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in seen["claude"]
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in seen["codex"]
     assert by_harness[Harness.CODEX].status == "unavailable"
 

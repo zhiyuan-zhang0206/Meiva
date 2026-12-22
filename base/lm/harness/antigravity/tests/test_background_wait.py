@@ -126,10 +126,7 @@ async def test_superseded_result_leaves_same_turn_and_tool_running(tmp_path: Pat
         original_ack = await harness.wait_for(
             lambda e: isinstance(e, InputInContext) and e.key == "original"
         )
-        async with asyncio.timeout(5):
-            while len(harness.prompts()) < 2:
-                await asyncio.sleep(0.005)
-        [first, second] = harness.prompts()
+        [first, second] = await harness.wait_for_prompts(2)
         assert first["id"] != second["id"]
         assert second["params"]["prompt"][1]["type"] == "image"
         assert harness.session.active_turn_id == tool.turn_id == original_ack.turn_id
