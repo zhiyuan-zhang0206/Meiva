@@ -18,17 +18,17 @@ describe("StatusCards tri-state (loading / data / error)", () => {
     openStatus();
     expect(await screen.findByRole("status", { name: "Status is updating" })).toBeTruthy();
     // meiva:note
-    // The seven windowed usage cards each show a
+    // The eight windowed usage cards each show a
     // spinner; none of them keeps a placeholder bar shaped like a value.
     expect(document.querySelectorAll(".animate-pulse")).toHaveLength(0);
-    expect(document.querySelectorAll(".animate-spin").length).toBeGreaterThanOrEqual(8);
+    expect(document.querySelectorAll(".animate-spin").length).toBeGreaterThanOrEqual(9);
     expect(screen.queryByText("—")).toBeNull();
   });
 
 });
 
 describe("StatusCards window selector", () => {
-  it("renders the seven Usage cards", async () => {
+  it("renders the eight Usage cards, Active Agents first", async () => {
     wrap(<AgentSidebar {...handlers} />);
     openStatus();
     expect(await screen.findByText("Usage")).toBeTruthy();
@@ -40,6 +40,12 @@ describe("StatusCards window selector", () => {
     expect(await screen.findByText("OpenAI API")).toBeTruthy();
     expect(await screen.findByText("Anthropic API")).toBeTruthy();
     expect(await screen.findByText("Google API")).toBeTruthy();
+    const grid = screen.getByText("Tokens").parentElement!.parentElement!;
+    expect([...grid.children].map((card) => card.firstElementChild?.textContent)).toEqual([
+      "Active Agents", "Tokens", "Cache hit", "Cost (API)", "Cost (subscription)",
+      "OpenAI API", "Anthropic API", "Google API",
+    ]);
+    expect(screen.queryByText("Agents Used")).toBeNull();
     expect(screen.queryByTestId("status-live-alerts")).toBeNull();
     expect(screen.queryByTestId("status-diagnostics-card")).toBeNull();
     expect(screen.queryByText("Alerts")).toBeNull();
@@ -73,11 +79,11 @@ describe("current Host Usage popover", () => {
     fireEvent.click(retry);
     expect(await screen.findByText("Observed on mini. Provider tokens and costs are unavailable.")).toBeTruthy();
     expect(screen.queryByText(/since/i)).toBeNull();
-    const agentsUsedCard = screen.getByText("Agents Used").closest("div");
-    expect(agentsUsedCard?.textContent).toBe("Agents Used2");
-    expect(agentsUsedCard?.parentElement?.className).toContain("grid-cols-2");
-    expect(agentsUsedCard?.parentElement).toBe(screen.getByText("Tokens").closest("div")?.parentElement);
-    expect(screen.queryByText("Active Agents")).toBeNull();
+    const activeCard = screen.getByText("Active Agents").closest("div")!;
+    expect(activeCard.textContent).toBe("Active Agents2");
+    expect(activeCard.parentElement?.className).toContain("grid-cols-2");
+    expect(activeCard.parentElement?.firstElementChild).toBe(activeCard);
+    expect(screen.queryByText("Agents Used")).toBeNull();
     expect(screen.queryByText("Agents with activity")).toBeNull();
     expect(screen.queryByText("Turns started")).toBeNull();
     expect(screen.queryByText("Turns completed")).toBeNull();
@@ -93,12 +99,12 @@ describe("current Host Usage popover", () => {
     expect(select.value).toBe("24");
     expect(Array.from(select.options).map(({ text }) => text)).toEqual(["5m", "1h", "6h", "24h", "3d", "7d", "30d"]);
     fireEvent.change(select, { target: { value: "6" } });
-    await waitFor(() => expect(screen.getByText("Agents Used").closest("div")?.textContent).toBe("Agents Used5"));
+    await waitFor(() => expect(screen.getByText("Active Agents").closest("div")?.textContent).toBe("Active Agents5"));
     fireEvent.keyDown(select, { key: "Escape" });
     await waitFor(() => expect(screen.queryByText("Usage")).toBeNull());
     openStatus();
     expect(await screen.findByText("Current Agent Host usage is unavailable.")).toBeTruthy();
-    expect(screen.queryByText("Agents Used")).toBeNull();
+    expect(screen.getByText("Active Agents").closest("div")?.textContent).toBe("Active Agents—");
     expect(usage.mock.calls.map(([hours]) => hours)).toEqual([24, 24, 6, 6]);
   });
 
@@ -141,7 +147,9 @@ describe("current Host Usage popover", () => {
     expect(screen.getByText("Claude Code")).toBeTruthy();
     expect(screen.getByText("Antigravity · Claude and GPT models")).toBeTruthy();
     expect(screen.getByText(/45% remaining/)).toBeTruthy();
-    expect(screen.getByText(/Stale reading/)).toBeTruthy();
+    expect(screen.getByText("Stale reading")).toBeTruthy();
+    expect(screen.getAllByText("No reading available")).toHaveLength(2);
+    expect(within(panel).queryByText(/(?:^|· )(?:mini|air)(?: ·|$)/)).toBeNull();
     expect(screen.getByText(/Reset time unavailable/)).toBeTruthy();
     expect(screen.getByText("Unavailable hosts: office-air")).toBeTruthy();
     const select = screen.getByLabelText<HTMLSelectElement>("Status time window");
@@ -190,7 +198,7 @@ describe("current Host Usage popover", () => {
     expect(screen.queryByText(/Stale reading/)).toBeNull();
   });
 
-  it("distinguishes generated accounts by source Host and labels configured aliases", async () => {
+  it("labels configured aliases and names neither generated accounts nor reporting Hosts", async () => {
     const now = new Date(SCENARIO_NOW);
     const expiresAt = new Date(now.getTime() + 30 * 60_000).toISOString();
     const accounts = [
@@ -218,7 +226,7 @@ describe("current Host Usage popover", () => {
     expect(await panel.findAllByText("Codex")).toHaveLength(2);
     expect(panel.getByText("Codex · work-plan")).toBeTruthy();
     for (const { node, remaining } of accounts) {
-      expect(panel.getByText(node)).toBeTruthy();
+      expect(panel.queryByText(new RegExp(node))).toBeNull();
       expect(panel.getByText(`${100 - remaining}% used`).parentElement?.textContent)
         .toBe(`${100 - remaining}% used · ${remaining}% remaining`);
     }

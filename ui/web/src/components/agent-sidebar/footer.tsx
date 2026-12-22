@@ -39,7 +39,8 @@ import { SidebarIconButton } from "./icon-button";
 import { SubscriptionBalances } from "./subscription-balances";
 import { SETTINGS_TITLE } from "@/lib/shared-copy";
 
-const AGENTS_USED_LABEL = "Agents Used";
+// Title Case is the user's own wording for this card.
+const ACTIVE_AGENTS_LABEL = "Active Agents";
 
 export const STATUS_POPOVER_CLASS =
   "z-50 w-80 max-w-[calc(var(--visual-viewport-width,100vw)-1.5rem)] overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-md outline-none";
@@ -87,7 +88,14 @@ export function StatusCards({
       ? null
       : `Observed on ${liveUsage.node}. Provider tokens and costs are unavailable.`
     : errMsg;
-  const coreCards: { label: string; value: string }[] = [
+  const coreCards: { label: string; value: string; testId?: string }[] = [
+    {
+      label: ACTIVE_AGENTS_LABEL,
+      value: windowMismatch
+        ? windowedPlaceholder
+        : liveUsage?.activity?.agents.toLocaleString() ?? placeholder,
+      testId: "status-host-activity",
+    },
     {
       label: "Tokens",
       value: windowMismatch
@@ -247,13 +255,6 @@ export function StatusCards({
         <div className="grid grid-cols-2 gap-1 px-3 pb-2">
           {coreCards.map(renderUsageCard)}
           {providerCards.map(renderUsageCard)}
-          {liveUsage && !windowMismatch
-            ? renderUsageCard({
-                label: AGENTS_USED_LABEL,
-                value: liveUsage.activity?.agents.toLocaleString() ?? "—",
-                testId: "status-host-activity",
-              })
-            : null}
         </div>
         <div className="px-3 pb-2" data-testid="status-attention">
           <div className="pb-1 text-[10px] tracking-wide text-muted-foreground">

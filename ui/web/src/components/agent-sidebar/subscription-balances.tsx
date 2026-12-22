@@ -31,7 +31,7 @@ interface QuotaWindow {
   resetsAt: string | null;
 }
 
-/** One subscription balance card: a provider account (and model group) on its source Host. */
+/** One subscription balance card: a provider account (and model group). */
 interface BalanceCard {
   key: string;
   label: string;
@@ -93,7 +93,7 @@ function balanceCards(
     const stale = windows.length > 0 && (fetchFailed || row.expires_at == null ||
       Date.parse(row.expires_at) <= now.getTime() ||
       windows.some((item) => item.resets_at != null && Date.parse(item.resets_at) <= now.getTime()));
-    const details = [row.node];
+    const details: string[] = [];
     if (stale) details.push("Stale reading");
     if (windows.length === 0) details.push("No reading available");
     return { key: `${row.provider}/${row.account}/${group}`, label, detail: details.join(" · "),
@@ -169,7 +169,7 @@ function QuotaMeter({ window, now }: { window: QuotaWindow; now: Date }) {
 }
 
 // meiva:note
-// One balance card: label, source Host and state, then a pacing meter per quota window.
+// One balance card: label and reading state, then a pacing meter per quota window.
 // `stale` dims a reading whose freshness or reset deadline passed, so a stopped refresh cannot
 // pass for a fresh one; the age itself rides the tooltip.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
@@ -184,7 +184,9 @@ function BalanceCardView({ card, now }: { card: BalanceCard; now: Date }) {
         <span className="break-words text-[11px] font-medium leading-4 text-muted-foreground">
           {card.label}
         </span>
-        <span className="break-words text-[11px] leading-4 text-muted-foreground">{card.detail}</span>
+        {card.detail === "" ? null : (
+          <span className="break-words text-[11px] leading-4 text-muted-foreground">{card.detail}</span>
+        )}
       </div>
       {card.windows.map((window) => <QuotaMeter key={window.label} window={window} now={now} />)}
     </div>
