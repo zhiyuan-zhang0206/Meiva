@@ -277,11 +277,6 @@ class NodeConfig(StrictJSON):
         if harness == Harness.CODEX.value:
             return (user_home / ".codex").resolve()
         if harness == Harness.ANTIGRAVITY.value:
-            gemini = user_home / ".gemini"
-            if gemini.is_symlink():
-                resolved = gemini.resolve()
-                if resolved.name == ".gemini":
-                    return resolved.parent
             return user_home
         raise ValueError(f"Unsupported external harness: {harness}")
 

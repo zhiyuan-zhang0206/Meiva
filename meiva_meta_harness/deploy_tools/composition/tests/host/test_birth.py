@@ -381,20 +381,15 @@ def test_birth_configuration_rejects_legacy_external_session_hint(
         _ = AgentConfig.model_validate({**entry.model_dump(), field: "legacy"})
 
 
-def test_default_external_provider_home_resolves_symlinked_gemini(tmp_path: Path) -> None:
-    target_gemini = tmp_path / "providers" / "agy" / ".gemini"
+def test_antigravity_provider_home_is_user_home_even_when_gemini_is_a_symlink(
+    tmp_path: Path,
+) -> None:
+    target_gemini = tmp_path / "providers" / "antigravity" / ".gemini"
     target_gemini.mkdir(parents=True)
     user_home = tmp_path / "user-home"
     user_home.mkdir()
     (user_home / ".gemini").symlink_to(target_gemini)
-    assert (
-        HostConfig.default_external_provider_home("antigravity", user_home)
-        == (tmp_path / "providers" / "agy").resolve()
-    )
-
-    plain_home = tmp_path / "plain-home"
-    (plain_home / ".gemini").mkdir(parents=True)
-    assert HostConfig.default_external_provider_home("antigravity", plain_home) == plain_home
+    assert HostConfig.default_external_provider_home("antigravity", user_home) == user_home
 
 
 def _managed_birth_state(
