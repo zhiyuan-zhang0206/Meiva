@@ -216,6 +216,7 @@ export interface components {
             id: string;
             reasoning_effort_options: string[];
             reasoning_effort_default?: string | null;
+            missing_credential?: string | null;
         };
         CreateAgentOptionsSnapshot: {
             machines: components["schemas"]["CreateAgentMachineRow"][];

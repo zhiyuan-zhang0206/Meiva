@@ -47,7 +47,33 @@ export function selectedModel(
   model: string | null,
 ): CreateAgentModelOption | undefined {
   if (!harness || model === null) return undefined;
-  return harness.models.find((row) => row.id === model);
+  return usableModels(harness).find((row) => row.id === model);
+}
+
+export function usableModels(harness: CreateAgentHarnessOption | undefined): CreateAgentModelOption[] {
+  return (harness?.models ?? []).filter((row) => !row.missing_credential);
+}
+
+/** Models the machine cannot run, by the credential it does not have. */
+export function modelsMissingCredential(
+  harness: CreateAgentHarnessOption | undefined,
+): [string, CreateAgentModelOption[]][] {
+  const groups = new Map<string, CreateAgentModelOption[]>();
+  for (const row of harness?.models ?? []) {
+    if (row.missing_credential) {
+      groups.set(row.missing_credential, [...(groups.get(row.missing_credential) ?? []), row]);
+    }
+  }
+  return [...groups];
+}
+
+/** Why no Agent can be created here, when every model on offer lacks its credential. */
+export function noUsableModel(
+  machine: CreateAgentMachineRow | undefined,
+  harness: CreateAgentHarnessOption | undefined,
+): string | null {
+  if (!machine || !harness || harness.models.length === 0 || usableModels(harness).length > 0) return null;
+  return `Machine ${machine.node} has no credential for any of these models. Add one to that machine's credentials file, or choose another harness or machine.`;
 }
 
 function pickInitialMachine(machines: readonly CreateAgentMachineRow[]): CreateAgentMachineRow | undefined {
@@ -89,7 +115,7 @@ export function reconcileDraft(
       ? existingHarness
       : machine?.harnesses.find((row) => row.launchable);
   const existingModel = selectedModel(harness, current?.model ?? null);
-  const model = existingModel ?? harness?.models[0];
+  const model = existingModel ?? usableModels(harness).at(0);
   return {
     machine: machine?.node ?? "",
     harness: harness?.harness ?? null,
@@ -145,7 +171,7 @@ export function buildSubmission(
   }
   const model = selectedModel(harness, draft.model);
   if (!model) {
-    return { ok: false, error: "Select an available model." };
+    return { ok: false, error: noUsableModel(machine, harness) ?? "Select an available model." };
   }
   const effort =
     model.reasoning_effort_options.length > 0

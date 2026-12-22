@@ -255,6 +255,28 @@ async def test_meiva_create_options_offer_the_harness_model_catalog(tmp_path: Pa
     )
 
 
+async def test_create_options_name_the_credential_a_model_lacks(tmp_path: Path) -> None:
+    frame = tmp_path / "catalog.jsonl"
+    _ = frame.write_bytes(dump_frame(_meiva_catalog()))
+    key = tmp_path / "credentials.txt"
+    _ = key.write_text("OPENAI_API_KEY=fixture\n")
+    key.chmod(0o600)
+    catalogue = _meiva_catalogue(tmp_path, script=f"cat '{frame}'", credentials_file=Path(key.name))
+
+    async def meiva() -> CreateAgentHarnessOption:
+        options = await catalogue.inspect_all(birth_enabled=True)
+        return next(option for option in options if option.harness is Harness.MEIVA)
+
+    assert [entry.missing_credential for entry in (await meiva()).models] == ["ANTHROPIC_API_KEY"]
+    # The file is read each time, while the model list is still the cached one.
+    _ = key.write_text("ANTHROPIC_API_KEY=fixture\n")
+    assert [entry.missing_credential for entry in (await meiva()).models] == [None]
+    key.unlink()
+    unreadable = await meiva()
+    assert not unreadable.launchable
+    assert str(unreadable.reason).startswith("Credentials could not be read: credentials file")
+
+
 async def test_a_model_check_names_what_is_available_instead(tmp_path: Path) -> None:
     frame = tmp_path / "catalog.jsonl"
     _ = frame.write_bytes(dump_frame(_meiva_catalog()))
@@ -270,6 +292,13 @@ async def test_a_model_check_names_what_is_available_instead(tmp_path: Path) -> 
 
     with pytest.raises(ValueError, match=r"^Machine mini has no ANTHROPIC_API_KEY, which model"):
         _ = await catalogue.check_model(Harness.MEIVA, "claude-current", "high")
+    # A refusal offers only what this machine has the credential for, also on another harness.
+    for harness, model, answer in (
+        (Harness.MEIVA, "claude-old", "It has no credential for any model."),
+        (Harness.ANTIGRAVITY, "claude-current", "Available: gemini-3.1-pro."),
+    ):
+        with pytest.raises(ValueError, match=f"does not offer model '{model}'. {answer}$"):
+            _ = await catalogue.check_model(harness, model, None)
     _ = key.write_text("ANTHROPIC_API_KEY=fixture\n")
     for effort in ("high", None):
         checked = await catalogue.check_model(Harness.MEIVA, "claude-current", effort)

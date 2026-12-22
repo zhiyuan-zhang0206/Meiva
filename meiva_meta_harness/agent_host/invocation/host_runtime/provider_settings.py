@@ -222,6 +222,10 @@ def meiva_model_options(catalog: ModelCatalogView) -> tuple[CreateAgentModelOpti
 type CheckModel = Callable[[Harness, str, str | None], Awaitable[tuple[str, str | None]]]
 
 
+def _usable_models(option: CreateAgentHarnessOption) -> list[str]:
+    return [entry.id for entry in option.models if entry.missing_credential is None]
+
+
 class HarnessRestartCatalogue:
     def __init__(
         self,
@@ -350,7 +354,35 @@ class HarnessRestartCatalogue:
                 )
                 for harness in Harness
             )
-        return tuple(await asyncio.gather(*(self.inspect(harness) for harness in Harness)))
+        return tuple(await asyncio.gather(*(self._offered(harness) for harness in Harness)))
+
+    async def _offered(self, harness: Harness) -> CreateAgentHarnessOption:
+        """What `harness` offers here. A model this host cannot run names the credential it lacks."""
+        option = await self.inspect(harness)
+        # External CLIs own their login; only the Meiva Harness uses the host's credentials.
+        if harness is not Harness.MEIVA or not option.launchable:
+            return option
+        try:
+            # Read the file each time: a session does too, and it may have changed since the host
+            # started.
+            held = await asyncio.to_thread(
+                read_host_credentials, self.host_home, self.config.credentials_file, uid=self.uid
+            )
+        except (OSError, ValueError) as exc:
+            _log.warning("Host credentials could not be read: %s", exc)
+            return CreateAgentHarnessOption(
+                harness=harness, launchable=False, reason=f"Credentials could not be read: {exc}"
+            )
+
+        def missing(model: str) -> str | None:
+            needed = self._model_credentials.get(model)
+            return None if needed is None or held.get(needed) is not None else needed
+
+        models = tuple(
+            entry.model_copy(update={"missing_credential": missing(entry.id)})
+            for entry in option.models
+        )
+        return option.model_copy(update={"models": models})
 
     async def check_model(
         self, harness: Harness, model: str, effort: str | None
@@ -360,17 +392,24 @@ class HarnessRestartCatalogue:
         Creation, `configure` and self restart all call it. Returns the catalogue's model id; no
         effort means the model's own default. A refusal names what is available instead."""
         node = self.config.node
-        option = await self.inspect(harness)
+        option = await self._offered(harness)
         if not option.launchable:
             reason = option.reason or "Harness is not available on this host"
             raise ValueError(f"{harness.value} cannot run on machine {node}: {reason}.")
         canonical = normalize_model_id(model)
         matched = next((entry for entry in option.models if entry.id == canonical), None)
         if matched is None:
+            usable = ", ".join(_usable_models(option))
             raise ValueError(
-                f"{harness.value} on machine {node} does not offer model {model!r}. Available: "
-                f"{', '.join(entry.id for entry in option.models)}."
-                f"{await self._other_harness_hint(harness, canonical)}"
+                f"{harness.value} on machine {node} does not offer model {model!r}. "
+                + (f"Available: {usable}." if usable else "It has no credential for any model.")
+                + await self._other_harness_hint(harness, canonical)
+            )
+        if matched.missing_credential is not None:
+            raise ValueError(
+                f"Machine {node} has no {matched.missing_credential}, which model {canonical} "
+                "needs. Add it to that machine's credentials file, or choose another model or "
+                "machine."
             )
         if effort is not None and effort not in matched.reasoning_effort_options:
             efforts = ", ".join(matched.reasoning_effort_options)
@@ -378,8 +417,6 @@ class HarnessRestartCatalogue:
                 f"Model {canonical} on {harness.value} does not support reasoning effort "
                 f"{effort!r}. " + (f"Available: {efforts}." if efforts else "It takes none.")
             )
-        if harness is Harness.MEIVA:
-            await self._require_model_credential(canonical)
         return canonical, effort
 
     async def _other_harness_hint(self, refused: Harness, model: str) -> str:
@@ -387,23 +424,8 @@ class HarnessRestartCatalogue:
         offering = [
             option.harness.value
             for option in options
-            if option.harness is not refused and any(entry.id == model for entry in option.models)
+            if option.harness is not refused and model in _usable_models(option)
         ]
         if not offering:
             return ""
         return f" {model} runs on {' or '.join(offering)}: name that harness to use it."
-
-    async def _require_model_credential(self, model: str) -> None:
-        # External CLIs own their login; the Meiva Harness calls the provider with the host's key.
-        credential = self._model_credentials.get(model)
-        if credential is None:
-            return
-        # Read the file now: a session does too, and it may have changed since the host started.
-        held = await asyncio.to_thread(
-            read_host_credentials, self.host_home, self.config.credentials_file, uid=self.uid
-        )
-        if held.get(credential) is None:
-            raise ValueError(
-                f"Machine {self.config.node} has no {credential}, which model {model} needs. Add "
-                "it to that machine's credentials file, or choose another model or machine."
-            )

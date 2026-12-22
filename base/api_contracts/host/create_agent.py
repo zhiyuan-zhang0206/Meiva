@@ -30,6 +30,8 @@ class CreateAgentModelOption(_Strict):
     id: Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
     reasoning_effort_options: tuple[str, ...] = ()
     reasoning_effort_default: str | None = None
+    missing_credential: str | None = None
+    """The provider credential that this model needs and the host does not have."""
 
 
 class CreateAgentHarnessOption(_Strict):

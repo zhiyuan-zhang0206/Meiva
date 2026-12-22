@@ -9,7 +9,7 @@ import { InlineError } from "@/components/ui/inline-error";
 import { Spinner } from "@/components/ui/spinner";
 import { errMsg } from "@/lib/contracts/errors";
 import { modelLabel, reasoningEffortLabel } from "@/lib/contracts/models";
-import { validateLabelDraft, type CreateAgentResult } from "@/lib/contracts/types";
+import { validateLabelDraft, type CreateAgentHarnessOption, type CreateAgentResult } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { RETRY } from "@/lib/shared-copy";
@@ -19,6 +19,8 @@ import {
   buildSubmission,
   canSubmitDraft,
   harnessLabel,
+  modelsMissingCredential,
+  noUsableModel,
   reconcileDraft,
   selectEffort,
   selectHarness,
@@ -27,6 +29,7 @@ import {
   selectedHarness,
   selectedMachine,
   selectedModel,
+  usableModels,
   type CreateAgentDraft,
 } from "./selection";
 
@@ -68,6 +71,58 @@ function FormRow({ label, htmlFor, children }: {
   );
 }
 
+function ModelChoices({ harness, selected, onSelect }: {
+  harness: CreateAgentHarnessOption | undefined;
+  selected: string | null;
+  onSelect: (model: string) => void;
+}) {
+  const usable = usableModels(harness);
+  return (
+    <div role="group" aria-label="Model" className={cn("gap-3", FLEX, FLEX_COL)}>
+      {usable.length > 0 ? (
+        <div className={cn("flex-wrap gap-1.5", FLEX)}>
+          {usable.map((row) => {
+            const active = row.id === selected;
+            return (
+              <button
+                key={row.id}
+                type="button"
+                aria-pressed={active}
+                title={row.id}
+                className={cn(PILL_BASE_CLASS, active ? PILL_ACTIVE_CLASS : PILL_INACTIVE_CLASS)}
+                onClick={() => { onSelect(row.id); }}
+              >
+                {modelLabel(row.id)}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+      {modelsMissingCredential(harness).map(([credential, rows]) => (
+        <div key={credential} role="group" aria-label={`No ${credential}`}>
+          <p className="mb-1.5 text-xs text-muted-foreground">No {credential}</p>
+          <div className={cn("flex-wrap gap-1.5", FLEX)}>
+            {rows.map((row) => (
+              <button
+                key={row.id}
+                type="button"
+                disabled
+                title={row.id}
+                className={cn(PILL_BASE_CLASS, PILL_DISABLED_CLASS)}
+              >
+                {modelLabel(row.id)}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      {!harness || harness.models.length === 0 ? (
+        <span className="pt-1 text-xs text-muted-foreground">No models available</span>
+      ) : null}
+    </div>
+  );
+}
+
 export function NewAgentView({
   onOpenSidebar,
   sidebarCollapsed,
@@ -95,6 +150,7 @@ export function NewAgentView({
   const machineRow = options && draft ? selectedMachine(options, draft.machine) : undefined;
   const harnessRow = selectedHarness(machineRow, draft?.harness ?? null);
   const modelRow = selectedModel(harnessRow, draft?.model ?? null);
+  const unusable = noUsableModel(machineRow, harnessRow);
   const labelValidation = draft ? validateLabelDraft(draft.label) : { ok: true as const, value: "" };
   const canSubmit = options && draft ? canSubmitDraft(options, draft, submitting) : false;
 
@@ -209,32 +265,14 @@ export function NewAgentView({
                 </FormRow>
 
                 <FormRow label="Model">
-                  <div role="group" aria-label="Model" className={cn("flex-wrap gap-1.5", FLEX)}>
-                    {(harnessRow?.models ?? []).map((row) => {
-                      const active = row.id === draft.model;
-                      return (
-                        <button
-                          key={row.id}
-                          type="button"
-                          aria-pressed={active}
-                          title={row.id}
-                          className={cn(
-                            PILL_BASE_CLASS,
-                            active ? PILL_ACTIVE_CLASS : PILL_INACTIVE_CLASS,
-                          )}
-                          onClick={() => {
-                            setSubmitError(null);
-                            setRawDraft(selectModel(options, draft, row.id));
-                          }}
-                        >
-                          {modelLabel(row.id)}
-                        </button>
-                      );
-                    })}
-                    {(!harnessRow || harnessRow.models.length === 0) ? (
-                      <span className="pt-1 text-xs text-muted-foreground">No models available</span>
-                    ) : null}
-                  </div>
+                  <ModelChoices
+                    harness={harnessRow}
+                    selected={draft.model}
+                    onSelect={(model) => {
+                      setSubmitError(null);
+                      setRawDraft(selectModel(options, draft, model));
+                    }}
+                  />
                 </FormRow>
 
                 <FormRow label="Effort">
@@ -295,6 +333,8 @@ export function NewAgentView({
                     <p role="alert" className="text-xs text-destructive">
                       {submitError}
                     </p>
+                  ) : unusable ? (
+                    <p className="text-xs text-muted-foreground">{unusable}</p>
                   ) : null}
                 </div>
                 <button

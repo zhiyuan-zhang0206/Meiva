@@ -251,4 +251,75 @@ describe("NewAgentView", () => {
       });
     });
   });
+
+  describe("models whose credential the machine does not have", () => {
+    const model = (id: string, missing: string | null) => ({
+      id, reasoning_effort_options: [], reasoning_effort_default: null, missing_credential: missing,
+    });
+    const machine = (node: string, missing: { claude: string | null; gpt: string | null }) => ({
+      node,
+      local: node === "office-mini",
+      state: "responding" as const,
+      harnesses: [{
+        harness: "meiva" as const,
+        launchable: true,
+        models: [
+          model("claude-opus-5-5", missing.claude),
+          model("gpt-6.2-sol", missing.gpt),
+          model("claude-haiku-4-5", missing.claude),
+        ],
+      }],
+    });
+    const pressed = () => within(screen.getByRole("group", { name: "Model" }))
+      .getAllByRole("button").filter((row) => row.getAttribute("aria-pressed") === "true").map((row) => row.title);
+    const choose = (node: string) => {
+      fireEvent.click(within(screen.getByRole("group", { name: "Machine" })).getByRole("button", { name: node }));
+    };
+
+    beforeEach(() => {
+      transport.agentCreation.options.mockResolvedValue({
+        unavailable_hosts: [],
+        machines: [
+          machine("office-mini", { claude: "ANTHROPIC_API_KEY", gpt: null }),
+          machine("claude-box", { claude: null, gpt: "OPENAI_API_KEY" }),
+          machine("bare-box", { claude: "ANTHROPIC_API_KEY", gpt: "OPENAI_API_KEY" }),
+        ],
+      });
+    });
+
+    it("puts usable models first and lists the others, disabled, under their credential", async () => {
+      renderView();
+      const models = await screen.findByRole("group", { name: "Model" });
+      expect(within(models).getAllByRole("button").map((row) => row.title))
+        .toEqual(["gpt-6.2-sol", "claude-opus-5-5", "claude-haiku-4-5"]);
+      expect(pressed()).toEqual(["gpt-6.2-sol"]);
+      const missing = within(models).getByRole("group", { name: "No ANTHROPIC_API_KEY" });
+      const opus = within(missing).getAllByRole("button")[0];
+      expect(opus).toHaveProperty("disabled", true);
+      fireEvent.click(opus);
+      expect(pressed()).toEqual(["gpt-6.2-sol"]);
+    });
+
+    it("works the selection out again for the machine that is chosen", async () => {
+      renderView();
+      await screen.findByRole("group", { name: "Model" });
+      choose("claude-box");
+      expect(pressed()).toEqual(["claude-opus-5-5"]);
+      expect(screen.queryByRole("group", { name: "No ANTHROPIC_API_KEY" })).toBeNull();
+      expect(screen.getByRole("group", { name: "No OPENAI_API_KEY" })).toBeTruthy();
+    });
+
+    it("cannot create without any usable model and says why", async () => {
+      renderView();
+      await screen.findByRole("group", { name: "Model" });
+      choose("bare-box");
+      expect(pressed()).toEqual([]);
+      expect(screen.getByTestId("new-agent-submit")).toHaveProperty("disabled", true);
+      const reason = /Machine bare-box has no credential for any of these models/;
+      expect(screen.getByText(reason)).toBeTruthy();
+      choose("office-mini");
+      expect(screen.getByTestId("new-agent-submit")).toHaveProperty("disabled", false);
+      expect(screen.queryByText(reason)).toBeNull();
+    });
+  });
 });
