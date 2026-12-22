@@ -19,6 +19,28 @@ def record_directory_activity(conn: Connection, happened_at: datetime) -> None:
     )
 
 
+def read_last_activity(conn: Connection) -> datetime | None:
+    """The newer of the last settled turn and the newest timeline item. An Agent in an attached
+    session settles no turn here and has only the latter."""
+    settled = read_directory_activity(conn)
+    # Newest by insertion: a backwards walk of the primary key that stops at the first timestamp.
+    found = conn.execute(
+        "SELECT created_at FROM timeline_items WHERE created_at IS NOT NULL "
+        "ORDER BY seq DESC LIMIT 1"
+    )
+    moments = [] if settled is None else [settled[1]]
+    match object_of(found.fetchone):
+        case None:
+            pass
+        case (str() as timestamp,):
+            parsed = datetime.fromisoformat(timestamp)
+            # Timeline timestamps without an offset are UTC.
+            moments.append(parsed if parsed.utcoffset() is not None else parsed.replace(tzinfo=UTC))
+        case _:
+            raise ValueError("timeline item timestamp is malformed")
+    return max(moments, default=None)
+
+
 def read_directory_activity(conn: Connection) -> tuple[int, datetime] | None:
     found = conn.execute("SELECT revision, last_active_at FROM host_directory_activity")
     match object_of(found.fetchall):

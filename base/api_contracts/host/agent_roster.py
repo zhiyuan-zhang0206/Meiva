@@ -6,26 +6,76 @@
 # when unset. A row may carry more fields (an External MCP Agent's status, a host model); readers
 # ignore them, so a host on a newer build can add one without breaking an older reader.
 
+from base64 import b64decode, urlsafe_b64encode
 from collections.abc import Callable, Iterator, Sequence
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
+from uuid import UUID
 
-from pydantic import UUID7, BaseModel, ConfigDict, Field, ValidationError
+from pydantic import (
+    UUID7,
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+)
 
+from base.api_contracts.identity import birth_time, parse_agent_uuid
 from base.api_contracts.runtime_event import AgentAlias, UnavailableHosts
 
 DEFAULT_DIRECTORY_LIMIT = 100
 type DirectorySearch = Annotated[str, Field(max_length=200)]
 type DirectoryLimit = Annotated[int, Field(ge=1, le=200)]
 
+# A place in the directory order: (last activity, UUID). The directory lists the largest first.
+type DirectoryPosition = tuple[datetime, str]
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_MICROSECOND = timedelta(microseconds=1)
+
+
+def directory_position(agent: UUID, last_active_at: datetime | None) -> DirectoryPosition:
+    """An Agent with no recorded activity was last active when it was born."""
+    return (birth_time(agent) if last_active_at is None else last_active_at), str(agent)
+
+
+def encode_directory_cursor(position: DirectoryPosition) -> str:
+    moment, agent = position
+    text = f"{(moment - _EPOCH) // _MICROSECOND}:{agent}"
+    return urlsafe_b64encode(text.encode("ascii")).decode("ascii")
+
+
+def decode_directory_cursor(cursor: str) -> DirectoryPosition:
+    """The position `encode_directory_cursor` wrote; any other text is refused."""
+    try:
+        text = b64decode(cursor.encode("ascii"), altchars=b"-_", validate=True).decode("ascii")
+        microseconds, _, agent = text.partition(":")
+        position = _EPOCH + int(microseconds) * _MICROSECOND, str(parse_agent_uuid(agent))
+    except (ValueError, OverflowError) as error:
+        raise ValueError("cursor must be a next_cursor returned by list_agents") from error
+    if encode_directory_cursor(position) != cursor:
+        raise ValueError("cursor must be a next_cursor returned by list_agents")
+    return position
+
+
+def _checked_cursor(cursor: str) -> str:
+    _ = decode_directory_cursor(cursor)
+    return cursor
+
+
+type DirectoryCursor = Annotated[str, Field(max_length=200), AfterValidator(_checked_cursor)]
+
 
 class AgentDirectoryQuery(BaseModel):
-    """Read peers with optional visibility, search, and an exclusive alias cursor."""
+    """Read peers with optional visibility, search, and an exclusive page cursor."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True, hide_input_in_errors=True)
 
     display_to_user: bool | None = None
     query: DirectorySearch | None = None
-    before_alias: Annotated[int, Field(gt=0)] | None = None
+    cursor: DirectoryCursor | None = None
     limit: DirectoryLimit | None = DEFAULT_DIRECTORY_LIMIT
 
 
@@ -43,7 +93,7 @@ class AgentDirectoryPage[Total: int | None](BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     agents: tuple[AgentDirectoryRow, ...]
-    next_cursor: AgentAlias | None
+    next_cursor: str | None
     total: Total
     unavailable_hosts: UnavailableHosts
 
@@ -55,8 +105,11 @@ class RosterAgent(BaseModel):
     harness: Annotated[str, Field(min_length=1, max_length=64)]
     node: Annotated[str, Field(min_length=1, max_length=128)]
     display_to_user: bool
+    """Whether the user sees the Agent now: their own hide or unhide, else the birth value."""
     alias: AgentAlias | None
     label: str | None
+    last_active_at: Annotated[AwareDatetime, Field(strict=False)] | None
+    """The newest activity its host has recorded; null when there is none."""
 
 
 class AgentRosterEnvelope[Row](BaseModel):

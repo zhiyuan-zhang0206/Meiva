@@ -182,7 +182,7 @@ it("puts the working slot left of the attention bar and keeps it reserved when i
   expect(screen.getByTestId("attention-bar")).toBe(bar);
 });
 
-it.each([false, true])("groups authorized agents by parent and sorts each branch numerically (mobile=%s)", (mobile) => {
+it.each([false, true])("groups authorized agents by parent and sorts each branch newest first (mobile=%s)", (mobile) => {
   const roster = [
     { agent: "0190a000-0000-7000-8000-000000000001", alias: "305", label: "Studio", parent: { agent: "0190a000-0000-7000-8000-000000000002" }, active_workers_count: 1 },
     { agent: "0190a000-0000-7000-8000-000000000002", alias: "211", label: "Parent", active_workers_count: 0 },
@@ -196,7 +196,7 @@ it.each([false, true])("groups authorized agents by parent and sorts each branch
   );
   const parent = container.querySelector('li[data-live-agent-alias="228"]');
   const children = [...(parent?.querySelectorAll("[data-live-agent-alias]") ?? [])];
-  expect(children.map((element) => element.getAttribute("data-live-agent-alias"))).toEqual(["6942", "2697", "405"]);
+  expect(children.map((element) => element.getAttribute("data-live-agent-alias"))).toEqual(["2697", "6942", "405"]);
   expect(screen.getByRole("button", { name: "#305 · Studio" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "1 active descendant" }).closest("li")?.getAttribute("data-live-agent-alias")).toBe("405");
   expect(screen.queryByText("#12")).toBeNull();
@@ -205,7 +205,7 @@ it.each([false, true])("groups authorized agents by parent and sorts each branch
   fireEvent.click(screen.getByRole("button", { name: "Search agents" }));
   const results = within(screen.getByRole("dialog", { name: "Search agents" }));
   expect(results.getAllByRole("button").map((button) => button.textContent))
-    .toEqual(["#1", "#1", "#1 · Studio", "#1 · Parent", "#47"]);
+    .toEqual(["#47", "#2101", "#6101", "#211 · Parent", "#305 · Studio"]);
   fireEvent.change(results.getByRole("searchbox"), { target: { value: "Studio" } });
   expect(results.queryByRole("button", { name: "#6101" })).toBeNull();
   expect(results.getByRole("button", { name: "#305 · Studio" })).toBeTruthy();

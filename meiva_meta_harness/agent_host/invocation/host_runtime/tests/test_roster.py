@@ -281,6 +281,7 @@ async def test_roster_lists_a_hidden_codex_worker_with_its_number(tmp_path: Path
         "display_to_user": False,
         "label": None,
         "alias": 9759,
+        "last_active_at": None,
     }
 
 
@@ -335,7 +336,7 @@ async def test_user_label_overrides_the_birth_label_in_the_roster(tmp_path: Path
     routes = _hidden_codex_routes(tmp_path)
     routes = replace(routes, labels=UserLabels({AGENT: "Born"}.get))
     route_map = with_agent_refs(routes.build(None), routes.agent_by_alias)
-    shown = ShownLabels(routes.writes, {AGENT: "Born"}.get)
+    shown = ShownLabels(routes.writes, {AGENT: "Born"}.get, lambda _agent: False)
     sender = timeline_sender_lookup(shown, {AGENT: 9759}.get)
 
     async def roster_label() -> JsonValue:

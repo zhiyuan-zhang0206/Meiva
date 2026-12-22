@@ -14,16 +14,16 @@ export interface LiveNode {
   readonly children: LiveNode[];
 }
 
-export function compareLiveAliases(a: { alias?: string | null }, b: { alias?: string | null }): number {
-  if (a.alias == null) return b.alias == null ? 0 : 1;
-  if (b.alias == null) return -1;
-  return b.alias.length - a.alias.length || (a.alias === b.alias ? 0 : a.alias > b.alias ? -1 : 1);
+/** Newest Agent first: a UUIDv7 starts with its birth time. Numbers say nothing about age. */
+export function compareNewestFirst(a: { agent: AgentUuid }, b: { agent: AgentUuid }): number {
+  if (a.agent === b.agent) return 0;
+  return a.agent > b.agent ? -1 : 1;
 }
 
 export function visibleAgentTree(agents: readonly LiveConversationLink[], showHidden: boolean) {
   const byAgent = new Map(agents.map((link) => [link.agent, link]));
   const nodes = new Map<AgentUuid, LiveNode>();
-  for (const link of agents.toSorted(compareLiveAliases)) {
+  for (const link of agents.toSorted(compareNewestFirst)) {
     if (showHidden || !link.chat_view?.hidden) {
       nodes.set(link.agent, { link, children: [] });
     }

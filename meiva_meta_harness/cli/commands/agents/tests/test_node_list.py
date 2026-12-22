@@ -33,6 +33,7 @@ def _row(
                 "display_to_user": visible,
                 "alias": alias,
                 "label": label,
+                "last_active_at": None,
             }
         )
     )

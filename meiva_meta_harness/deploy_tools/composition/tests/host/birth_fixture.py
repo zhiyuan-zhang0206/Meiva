@@ -431,6 +431,7 @@ async def _start_peer_node(
                 node=name,
                 label=None,
                 display_to_user=True,
+                last_active_at=None,
             )
             for agent in sorted(active)
             if agent in roster

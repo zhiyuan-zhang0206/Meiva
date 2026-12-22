@@ -9,7 +9,7 @@ import { liveConversationLabel, type ConversationAddress, type LiveConversationL
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
-import { compareLiveAliases } from "@/lib/agents/live-tree";
+import { compareNewestFirst } from "@/lib/agents/live-tree";
 import { useSelectLiveRow } from "./live-tree";
 import { SEARCH_AGENTS } from "@/lib/shared-copy";
 
@@ -50,7 +50,7 @@ export function SearchOverlay({
   const liveResults = (liveAgents ?? []).filter((agent) =>
     (showHidden || !agent.chat_view?.hidden) &&
     (agent.agent.includes(term) || liveConversationLabel(agent).toLowerCase().includes(term))
-  ).sort(compareLiveAliases);
+  ).sort(compareNewestFirst);
   const reportNoMatch = liveResults.length === 0;
 
   return (

@@ -4,7 +4,7 @@ import base64
 import hashlib
 import ipaddress
 import json
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -12,7 +12,7 @@ import jsonschema
 import pytest
 from pydantic import TypeAdapter
 
-from base.api_contracts.host.agent_roster import AgentDirectoryQuery
+from base.api_contracts.host.agent_roster import AgentDirectoryQuery, encode_directory_cursor
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.browser_http.external_mcp import sign_webhook_payload, validate_webhook_url
@@ -418,6 +418,11 @@ async def test_mcp_ask_and_question_lifecycle_tools_unit() -> None:
         )
 
 
+_CURSOR = encode_directory_cursor(
+    (datetime(2027, 1, 1, tzinfo=UTC), "0190b000-0000-7000-8000-000000000500")
+)
+
+
 async def test_mcp_agent_listing_messaging_and_interrupt_tools_unit() -> None:
     app, _now, backend = make_unit_app()
     hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
@@ -440,7 +445,7 @@ async def test_mcp_agent_listing_messaging_and_interrupt_tools_unit() -> None:
             {
                 "display_to_user": True,
                 "query": "Lead",
-                "before_alias": 500,
+                "cursor": _CURSOR,
                 "limit": 10,
             },
             session_hdrs,
@@ -454,7 +459,7 @@ async def test_mcp_agent_listing_messaging_and_interrupt_tools_unit() -> None:
         }
         assert backend.directory_reads == [
             (
-                AgentDirectoryQuery(display_to_user=True, query="Lead", before_alias=500, limit=10),
+                AgentDirectoryQuery(display_to_user=True, query="Lead", cursor=_CURSOR, limit=10),
                 "gateway_token",
             )
         ]

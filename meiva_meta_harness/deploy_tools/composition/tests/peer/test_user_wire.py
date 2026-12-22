@@ -470,6 +470,7 @@ async def test_the_roster_lists_every_peer_and_names_an_incomplete_one(tmp_path:
             "display_to_user": True,
             "alias": 405,
             "label": None,
+            "last_active_at": None,
         }
     ]
     assert roster["unavailable_hosts"] == ["ghost"]

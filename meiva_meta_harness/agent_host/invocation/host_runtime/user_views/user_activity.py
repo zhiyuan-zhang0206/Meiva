@@ -46,7 +46,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_labe
     effective_label,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
+    on_user_roster,
     read_chat_view,
+    read_user_choice,
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules.store import read_schedules
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
@@ -87,7 +89,7 @@ class WorkerIdentity:
 
     parent: UUID
     label: str | None
-    display_to_user: bool
+    born_displayed: bool
     model: str | None
 
 
@@ -231,7 +233,7 @@ class UserActivity:
     ) -> dict[UUID, WorkerIdentity]:
         children: defaultdict[UUID, dict[UUID, WorkerIdentity]] = defaultdict(dict)
         for agent, identity in tuple(self.workers.items()):
-            if include_visible or not identity.display_to_user:
+            if include_visible or not identity.born_displayed:
                 children[identity.parent][agent] = identity
 
         found: dict[UUID, WorkerIdentity] = {}
@@ -372,13 +374,11 @@ class UserActivity:
             and worker.liveness == liveness
             and worker.active_shells_count == shells
             and worker.model == identity.model
-            and worker.display_to_user == identity.display_to_user
         ):
             return worker
         return worker.model_copy(
             update={
                 "model": identity.model,
-                "display_to_user": identity.display_to_user,
                 "active_shells_count": shells,
                 "status": status,
                 "working": working,
@@ -413,7 +413,9 @@ class UserActivity:
                 node=node,
                 model=identity.model,
                 last_active_at=None if activity is None else activity[1],
-                display_to_user=identity.display_to_user,
+                display_to_user=on_user_roster(
+                    born_displayed=identity.born_displayed, choice=read_user_choice(conn)
+                ),
                 active_shells_count=shells,
                 active_schedules_count=schedules,
                 working=working,

@@ -5,20 +5,30 @@
 # Every reader takes the label from `effective_label` on the owning host: the roster, and through
 # `shown_labels` the Agent's own ID note, `list_agents` and timeline sender names. Peers see it
 # through the roster rows and agent summaries that host serves.
+import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from sqlite3 import Connection
+from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
 from base.api_contracts.web.submissions import LabelText
 from base.host.boundary.untyped import object_of
+from meiva_meta_harness.agent_host.invocation.directory_activity import read_last_activity
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
     RosterCache,
     SenderLookup,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
+    read_user_choice,
+    shown_to_user,
+)
 from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,46 +87,90 @@ def display_name(agent: UUID, alias: int | None, label: str | None) -> str:
     return f"#{alias} · {label}" if label else f"#{alias}"
 
 
-type LabelledAgent = tuple[UUID, str | None]
+@dataclass(frozen=True, slots=True)
+class RosterFacts:
+    """What one agent.db says about its Agent's entry in the roster and the directory."""
+
+    label: str | None
+    shown: bool
+    last_active_at: datetime | None
+
+
+type ReadRosterFacts = Callable[[Sequence[UUID]], Mapping[UUID, RosterFacts]]
+
+
+def _activity(agent: UUID, conn: Connection) -> datetime | None:
+    """Activity only orders the entry, so an unreadable record must not remove the Agent."""
+    try:
+        return read_last_activity(conn)
+    except (SQLiteError, ValueError) as error:
+        _log.warning("Last activity unavailable for agent %s: %s", agent, type(error).__name__)
+        return None
+
+
+def roster_facts(
+    birth_labels: Callable[[UUID], str | None], born_displayed: Callable[[UUID], bool]
+) -> Callable[[UUID, Connection, AuthorityState], tuple[UUID, RosterFacts]]:
+    """A roster projection: one open of an agent.db answers everything the roster shows about the
+    Agent (the birth values are fixed, so a roster may cache the row until the database changes)."""
+
+    def project(agent: UUID, conn: Connection, _state: AuthorityState) -> tuple[UUID, RosterFacts]:
+        return agent, RosterFacts(
+            label=effective_label(conn, birth_labels(agent)),
+            shown=shown_to_user(
+                born_displayed=born_displayed(agent), choice=read_user_choice(conn)
+            ),
+            last_active_at=_activity(agent, conn),
+        )
+
+    return project
 
 
 def labelled_agent(
-    birth_labels: Callable[[UUID], str | None],
-) -> Callable[[UUID, Connection, AuthorityState], LabelledAgent]:
-    """A roster projection: the Agent and the label it shows (a birth label is fixed for the
-    Agent, so a roster may cache the row until the Agent's database changes)."""
+    birth: Callable[[UUID], str | None],
+) -> Callable[[UUID, Connection, AuthorityState], tuple[UUID, str | None]]:
+    """A roster projection that reads only the label, for an entry that shows nothing else."""
 
-    def project(agent: UUID, conn: Connection, _state: AuthorityState) -> LabelledAgent:
-        return agent, effective_label(conn, birth_labels(agent))
+    def project(agent: UUID, conn: Connection, _state: AuthorityState) -> tuple[UUID, str | None]:
+        return agent, effective_label(conn, birth(agent))
 
     return project
 
 
 def shown_labels(
-    writes: HostLocalWrites,
-    agents: Sequence[UUID],
-    birth: Callable[[UUID], str | None],
-    *,
-    cache: RosterCache[LabelledAgent] | None = None,
+    writes: HostLocalWrites, agents: Sequence[UUID], birth: Callable[[UUID], str | None]
 ) -> dict[UUID, str | None]:
-    """The label each Agent shows now, read from the store the roster reads. An Agent this host
-    does not hold (or cannot read) shows its birth label. With `cache`, an unchanged agent.db is
-    not reopened."""
-    shown = dict(writes.read_roster_snapshots(agents, labelled_agent(birth), cache=cache))
+    """The label each Agent shows now. An Agent this host does not hold (or cannot read) shows
+    its birth label."""
+
+    shown = dict(writes.read_roster_snapshots(agents, labelled_agent(birth)))
     return {agent: shown[agent] if agent in shown else birth(agent) for agent in agents}
 
 
 @dataclass(frozen=True, slots=True)
 class ShownLabels:
-    """`shown_labels` over one host's Agents with a shared cache: every surface that names a local
-    Agent (its ID note, `list_agents`, timeline senders, agent summaries) reads through it."""
+    """`RosterFacts` of one host's Agents behind a shared cache: every surface that names a local
+    Agent (its ID note, `list_agents`, timeline senders, agent summaries) reads through it, and
+    an unchanged agent.db is not reopened. An Agent this host does not hold (or cannot read) has
+    its birth values and no activity."""
 
     writes: HostLocalWrites
     birth: Callable[[UUID], str | None]
-    cache: RosterCache[LabelledAgent] = field(default_factory=RosterCache)
+    born_displayed: Callable[[UUID], bool]
+    cache: RosterCache[tuple[UUID, RosterFacts]] = field(default_factory=RosterCache)
+
+    def facts(self, agents: Sequence[UUID]) -> dict[UUID, RosterFacts]:
+        project = roster_facts(self.birth, self.born_displayed)
+        found = dict(self.writes.read_roster_snapshots(agents, project, cache=self.cache))
+        return {
+            agent: found[agent]
+            if agent in found
+            else RosterFacts(self.birth(agent), self.born_displayed(agent), None)
+            for agent in agents
+        }
 
     def read(self, agents: Sequence[UUID]) -> dict[UUID, str | None]:
-        return shown_labels(self.writes, agents, self.birth, cache=self.cache)
+        return {agent: facts.label for agent, facts in self.facts(agents).items()}
 
     def __call__(self, agent: UUID) -> str | None:
         return self.read((agent,))[agent]

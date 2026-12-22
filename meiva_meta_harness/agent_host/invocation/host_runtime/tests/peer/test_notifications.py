@@ -499,16 +499,26 @@ async def test_eligibility_uses_live_visibility_birth_and_active_sets(
         hidden_user,
         SetChatVisibility.model_validate({"action": "set_chat_visibility", "hidden": True}),
     )
-    _chat_view(
-        world,
-        born_hidden,
-        SetChatVisibility.model_validate({"action": "set_chat_visibility", "hidden": False}),
-    )
     with caplog.at_level(logging.WARNING):
         snapshot = await _snapshot(world)
     assert [item.tag for item in snapshot.notifications] == [unread_tag(AGENT)]
     assert not any(item.kind == "question" for item in snapshot.notifications)
     assert not any("skipped agent" in message for message in caplog.messages)
+
+    # Born hidden, then shown by the user: it notifies like any other shown Agent.
+    _chat_view(
+        world,
+        born_hidden,
+        SetChatVisibility.model_validate({"action": "set_chat_visibility", "hidden": False}),
+    )
+    shown = {item.tag for item in (await _snapshot(world)).notifications}
+    assert unread_tag(born_hidden) in shown
+    assert any(item.kind == "question" for item in (await _snapshot(world)).notifications)
+    _chat_view(
+        world,
+        born_hidden,
+        SetChatVisibility.model_validate({"action": "set_chat_visibility", "hidden": True}),
+    )
 
     _set_label(world, AGENT, "Renamed")
 

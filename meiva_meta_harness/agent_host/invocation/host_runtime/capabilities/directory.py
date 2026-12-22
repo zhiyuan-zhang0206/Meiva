@@ -1,4 +1,4 @@
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection
 from uuid import UUID
 
 from base.api_contracts.host.agent_roster import (
@@ -6,36 +6,31 @@ from base.api_contracts.host.agent_roster import (
     AgentDirectoryPage,
     AgentDirectoryQuery,
     AgentDirectoryRow,
+    DirectoryPosition,
     RosterAgent,
+    decode_directory_cursor,
+    directory_position,
+    encode_directory_cursor,
 )
 
-from ..config import AgentConfig
+from ..user_views.agent_label import ReadRosterFacts
+
+type _Entry = tuple[AgentDirectoryRow, bool, DirectoryPosition]
 
 
-def _directory_match(row: AgentDirectoryRow, query: str, before_alias: int | None) -> bool:
-    if before_alias is not None and (row.alias is None or row.alias >= before_alias):
+def _matches(entry: _Entry, query: AgentDirectoryQuery, before: DirectoryPosition | None) -> bool:
+    row, shown, position = entry
+    if query.display_to_user is not None and shown is not query.display_to_user:
         return False
-    return not query or query in (row.uuid, str(row.alias)) or query in (row.label or "").lower()
+    if before is not None and position >= before:
+        return False
+    needle = (query.query or "").strip().lower()
+    return not needle or needle in (row.uuid, str(row.alias)) or needle in (row.label or "").lower()
 
 
-def collect_agents_page(
-    *,
-    peers: tuple[RosterAgent, ...],
-    unavailable_hosts: tuple[str, ...],
-    provider_roster: Collection[UUID],
-    entries: Mapping[UUID, AgentConfig],
-    cluster_alias_for: Callable[[UUID], int | None],
-    labels: Callable[[Sequence[UUID]], Mapping[UUID, str | None]],
-    query: AgentDirectoryQuery,
-) -> AgentDirectoryPage[int]:
-    shown = labels(tuple(provider_roster))
-    roster = {
-        str(uid): (
-            AgentDirectoryRow(uuid=str(uid), alias=cluster_alias_for(uid), label=shown[uid]),
-            uid not in entries or entries[uid].display_to_user,
-        )
-        for uid in provider_roster
-    }
+def _merged(local: dict[str, _Entry], peers: tuple[RosterAgent, ...]) -> list[_Entry]:
+    """This host's entries and its peers'. An Agent two hosts claim is left out."""
+    roster = dict(local)
     conflicts: set[str] = set()
     for peer in peers:
         uid = str(peer.agent)
@@ -44,21 +39,40 @@ def collect_agents_page(
         roster[uid] = (
             AgentDirectoryRow(uuid=uid, alias=peer.alias, label=peer.label),
             peer.display_to_user,
+            directory_position(peer.agent, peer.last_active_at),
         )
-    for uid in conflicts:
-        del roster[uid]
-    needle = (query.query or "").strip().lower()
-    display_to_user = query.display_to_user
+    return [entry for uid, entry in roster.items() if uid not in conflicts]
+
+
+def collect_agents_page(
+    *,
+    peers: tuple[RosterAgent, ...],
+    unavailable_hosts: tuple[str, ...],
+    provider_roster: Collection[UUID],
+    cluster_alias_for: Callable[[UUID], int | None],
+    facts: ReadRosterFacts,
+    query: AgentDirectoryQuery,
+) -> AgentDirectoryPage[int]:
+    local: dict[str, _Entry] = {
+        str(uid): (
+            AgentDirectoryRow(uuid=str(uid), alias=cluster_alias_for(uid), label=found.label),
+            found.shown,
+            directory_position(uid, found.last_active_at),
+        )
+        for uid, found in facts(tuple(provider_roster)).items()
+    }
     limit = DEFAULT_DIRECTORY_LIMIT if query.limit is None else query.limit
-    rows = [
-        row
-        for row, visible in roster.values()
-        if (display_to_user is None or visible is display_to_user)
-        and _directory_match(row, needle, query.before_alias)
-    ]
-    rows.sort(key=lambda row: (row.alias or 0, row.uuid), reverse=True)
-    page = tuple(rows[:limit])
-    next_cursor = page[-1].alias if len(rows) > limit else None
+    before = None if query.cursor is None else decode_directory_cursor(query.cursor)
+    matches = sorted(
+        (entry for entry in _merged(local, peers) if _matches(entry, query, before)),
+        key=lambda entry: entry[2],
+        reverse=True,
+    )
+    page = matches[:limit]
+    next_cursor = encode_directory_cursor(page[-1][2]) if len(matches) > limit else None
     return AgentDirectoryPage[int](
-        agents=page, next_cursor=next_cursor, total=len(rows), unavailable_hosts=unavailable_hosts
+        agents=tuple(row for row, _, _ in page),
+        next_cursor=next_cursor,
+        total=len(matches),
+        unavailable_hosts=unavailable_hosts,
     )

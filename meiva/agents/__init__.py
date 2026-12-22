@@ -46,10 +46,10 @@ __all_for_meiva__ = [
 
 @dataclass
 class AgentDirectoryPage:
-    """One page of peers. Pass next_cursor as before_alias to continue."""
+    """One page of peers. Pass next_cursor as cursor to continue."""
 
     agents: list[AgentRow]
-    next_cursor: int | None
+    next_cursor: str | None
     unavailable_hosts: tuple[str, ...]
 
 
@@ -57,23 +57,23 @@ def list_agents(
     *,
     display_to_user: bool | None = None,
     query: str = "",
-    before_alias: int | None = None,
+    cursor: str | None = None,
     limit: int = DEFAULT_DIRECTORY_LIMIT,
 ) -> AgentDirectoryPage:
-    """Read one page of agents, highest aliases first.
+    """Read one page of agents, most recently active first.
 
-    `display_to_user=True` selects visible agents, `False` selects hidden
+    `display_to_user=True` selects agents the user sees, `False` selects hidden
     agents, and `None` includes both. Search by label substring or exact alias or UUID with
     `query` (at most 200 characters). The page holds at most
-    `limit` agents (1 through 200). Continue with `next_cursor` as `before_alias`,
-    retaining the same visibility filter and query. A cursor skips remaining agents
-    with that alias and all agents with no alias. A truncated page ending with a
-    null alias has no continuation.
+    `limit` agents (1 through 200). Continue with `next_cursor` as `cursor`,
+    retaining the same visibility filter and query; the cursor is opaque. An agent
+    that is active between two pages moves ahead of the cursor, so later pages do
+    not list it.
     """
     request = ReadAgentDirectory(
         display_to_user=coerce_typed(display_to_user, "display_to_user", bool, allow_none=True),
         query=coerce_str(query, "query"),
-        before_alias=coerce_typed(before_alias, "before_alias", int, allow_none=True),
+        cursor=coerce_typed(cursor, "cursor", str, allow_none=True),
         limit=coerce_typed(limit, "limit", int),
     )
     host = attachment_transport.require_node_host_client("meiva.agents.list_agents")

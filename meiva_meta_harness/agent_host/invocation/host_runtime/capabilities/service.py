@@ -84,6 +84,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
 from meiva_meta_harness.domain.peer_contract.trust import body_digest, canonical_json
 
 from ..config import AgentConfig
+from ..user_views.agent_label import ReadRosterFacts
 from .callers import AgentCaller, CapabilityRouting, ExternalCaller
 from .decisions import ScheduleSpec, schedule_target
 from .directory import collect_agents_page
@@ -152,7 +153,7 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         memory: MemoryAccess,
         entries: Mapping[UUID, AgentConfig],
         provider_roster: Mapping[UUID, Harness],
-        shown_labels: Callable[[Sequence[UUID]], Mapping[UUID, str | None]],
+        roster_facts: ReadRosterFacts,
         peer: PeerAccess,
         send_schedule_message: Callable[[UUID, str, str], None] | None = None,
         self_access: SelfAccess,
@@ -169,7 +170,7 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         self._memory = memory
         self._entries = entries
         self._provider_roster = provider_roster
-        self._shown_labels = shown_labels
+        self._roster_facts = roster_facts
         self._peer = peer
         self._send_schedule_message = send_schedule_message
         self._self = SelfCapability(
@@ -255,9 +256,8 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             peers=peers,
             unavailable_hosts=unavailable,
             provider_roster=self._provider_roster.keys(),
-            entries=self._entries,
             cluster_alias_for=self._routing.alias_for,
-            labels=self._shown_labels,
+            facts=self._roster_facts,
             query=query,
         )
 
@@ -348,6 +348,9 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             AgentDirectoryRow(uuid=str(peer.agent), alias=peer.alias, label=peer.label),
             peer.node,
         )
+
+    def _shown_labels(self, agents: Sequence[UUID]) -> dict[UUID, str | None]:
+        return {agent: facts.label for agent, facts in self._roster_facts(agents).items()}
 
     def _local_row(self, agent: UUID) -> AgentDirectoryRow:
         return peer_row(

@@ -39,10 +39,11 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     require_managed,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
-    LabelledAgent,
+    RosterFacts,
     birth_displays,
     labelled_agent,
     no_number,
+    roster_facts,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
     ChatViewSubmission,
@@ -211,7 +212,8 @@ class LocalRoutes(UserRouteActions):
     user_access: UserAccess = field(default_factory=UserAccess)
     attention_focus: Callable[[AttentionFocusIn], Awaitable[JSONAnswer]] | None = None
     notifications: HostNotifications | None = None
-    _roster: RosterCache[LabelledAgent] = field(default_factory=RosterCache, init=False)
+    _roster: RosterCache[tuple[UUID, RosterFacts]] = field(default_factory=RosterCache, init=False)
+    _archived: RosterCache[tuple[UUID, str | None]] = field(default_factory=RosterCache, init=False)
 
     def __post_init__(self) -> None:
         access = self.user_access
@@ -564,27 +566,34 @@ class LocalRoutes(UserRouteActions):
     async def read_roster(self) -> LocalRoster:
         def snapshot() -> LocalRoster:
             agents: list[dict[str, object]] = []
-            archived: list[str] = []
-            candidates = sorted(self.agents.keys() | self.inactive_agents)
-            for agent, label in self.writes.read_roster_snapshots(
-                candidates, labelled_agent(self.labels.birth), cache=self._roster
+            archived = [
+                str(agent)
+                for agent, _ in self.writes.read_roster_snapshots(
+                    sorted(self.inactive_agents - self.agents.keys()),
+                    labelled_agent(self.labels.birth),
+                    cache=self._archived,
+                )
+            ]
+            for agent, facts in self.writes.read_roster_snapshots(
+                sorted(self.agents),
+                roster_facts(self.labels.birth, self.birth_displays),
+                cache=self._roster,
             ):
-                harness = self.agents.get(agent)
-                if harness is None:
-                    archived.append(str(agent))
-                else:
-                    model = self.models.get(agent)
-                    agents.append(
-                        {
-                            "agent": agent,
-                            "harness": harness.value,
-                            "node": self.writes.node.local_node,
-                            "display_to_user": self.birth_displays(agent),
-                            "alias": self.alias_for(agent),
-                            "label": label,
-                            **({"host_model": model.model_dump()} if model else {}),
-                        }
-                    )
+                model = self.models.get(agent)
+                agents.append(
+                    {
+                        "agent": agent,
+                        "harness": self.agents[agent].value,
+                        "node": self.writes.node.local_node,
+                        "display_to_user": facts.shown,
+                        "alias": self.alias_for(agent),
+                        "label": facts.label,
+                        "last_active_at": None
+                        if facts.last_active_at is None
+                        else facts.last_active_at.isoformat(),
+                        **({"host_model": model.model_dump()} if model else {}),
+                    }
+                )
             return [
                 (row, agents[index]) for index, row in read_roster_rows(agents, _log.warning)
             ], archived

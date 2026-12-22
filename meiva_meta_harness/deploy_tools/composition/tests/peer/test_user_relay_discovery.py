@@ -327,6 +327,7 @@ async def test_user_relay_forward_preserves_statuses_and_only_new_not_home_refre
                         display_to_user=True,
                         label=None,
                         alias=None,
+                        last_active_at=None,
                     ),
                 ),
             )

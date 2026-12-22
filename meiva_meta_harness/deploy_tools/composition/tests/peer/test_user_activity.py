@@ -12,11 +12,13 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.live_chat import SetChatVisibility
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from meiva.support.host_sdk import AllocateShellSession, SpawnAgent
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
     record_local,
 )
+from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
     ManagedBirthService,
@@ -42,6 +44,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.sdk.host_sdk_socket i
     serve_host_sdk,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import write_label
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
+    write_chat_view,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     UserActivity,
     WorkerIdentity,
@@ -235,7 +240,7 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
         nullcontext,
     )
     await _assert_parallel_worker_snapshots(activity, parent.agent)
-    await _assert_grandchild_activity(relay, identities, work, kind, expected)
+    await _assert_grandchild_activity(relay, identities, work, kind, expected, writes)
 
 
 async def _live_rows(relay: UserRelay) -> list[dict[str, object]]:
@@ -369,13 +374,20 @@ async def test_a_live_row_starts_hidden_when_its_agent_was_born_hidden(
     assert view["hidden"] is not displayed
 
 
+def _choose_visibility(writes: HostLocalWrites, agent: UUID, *, hidden: bool) -> None:
+    command = SetChatVisibility(action="set_chat_visibility", hidden=hidden)
+    with writes.local_turn_transaction(agent, write=True) as (conn, _):
+        _ = write_chat_view(conn, command, born_displayed=False)
+
+
 async def _assert_visible_grandchild_split(
     relay: UserRelay,
     identities: dict[UUID, WorkerIdentity],
+    writes: HostLocalWrites,
     nested: int,
 ) -> None:
-    identities[_BIRTH_AGENT] = replace(identities[_BIRTH_AGENT], display_to_user=True)
-    await _assert_no_active_workers(relay)
+    # The user shows the child: it gets a row of its own and leaves its parent's hidden count.
+    _choose_visibility(writes, _BIRTH_AGENT, hidden=False)
     (parent,) = relay.local.local_agents()
     visible = replace(
         relay, local=replace(relay.local, local_agents=lambda: (parent, _BIRTH_AGENT))
@@ -397,9 +409,8 @@ async def _assert_visible_grandchild_split(
         child_row["active_descendants_count"],
         child_row["active_hidden_descendants_count"],
     ) == (1 + nested, 1 + nested, 1 + nested)
-    identities[_BIRTH_AGENT] = replace(
-        identities[_BIRTH_AGENT], parent=_SECOND_WORKER, display_to_user=False
-    )
+    _choose_visibility(writes, _BIRTH_AGENT, hidden=True)
+    identities[_BIRTH_AGENT] = replace(identities[_BIRTH_AGENT], parent=_SECOND_WORKER)
     await asyncio.wait_for(_assert_no_active_workers(visible), timeout=3)
 
 
@@ -409,6 +420,7 @@ async def _assert_grandchild_activity(
     work: dict[UUID, tuple[BackgroundItem, ...]],
     kind: BackgroundKind,
     expected: dict[str, int | str | bool | None],
+    writes: HostLocalWrites,
 ) -> None:
     identities[_SECOND_WORKER] = replace(identities[_SECOND_WORKER], parent=_BIRTH_AGENT)
     work[_SECOND_WORKER] = (BackgroundItem(kind, "Pending grandchild work"),)
@@ -430,7 +442,7 @@ async def _assert_grandchild_activity(
             "active_hidden_descendants_count": 1 + nested,
         }
     ]
-    await _assert_visible_grandchild_split(relay, identities, nested)
+    await _assert_visible_grandchild_split(relay, identities, writes, nested)
 
 
 async def _assert_parallel_worker_snapshots(activity: UserActivity, parent: UUID) -> None:

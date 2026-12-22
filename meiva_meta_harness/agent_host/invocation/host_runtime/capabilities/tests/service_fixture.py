@@ -69,6 +69,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_dire
     AmbiguousAgentAliasError,
     HostDirectorySnapshot,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
+    RosterFacts,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.status_contracts import (
     HostStatusAck,
 )
@@ -576,6 +579,7 @@ def capability_host(
                     label=None,
                     harness="antigravity",
                     display_to_user=True,
+                    last_active_at=None,
                 ),
             )
         ),
@@ -601,7 +605,7 @@ def capability_host(
             GRANDCHILD: _born(GRANDCHILD, CHILD, None),
         },
         provider_roster={ROOT: Harness.MEIVA, CHILD: Harness.CLAUDE_CODE},
-        shown_labels=dict.fromkeys,
+        roster_facts=lambda agents: {agent: RosterFacts(None, True, None) for agent in agents},
         peer=access,
         send_schedule_message=sink.from_node if with_sender else None,
         self_access=SelfAccess(

@@ -29,6 +29,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_dire
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
     ShownLabels,
+    birth_displays,
     birth_labels,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.turn_calls import (
@@ -112,7 +113,9 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     labels: ShownLabels = field(init=False)
 
     def __post_init__(self) -> None:
-        self.labels = ShownLabels(self.writes, birth_labels(self.entries))
+        self.labels = ShownLabels(
+            self.writes, birth_labels(self.entries), birth_displays(self.entries)
+        )
         peer = PeerAccess(
             writes=self.writes,
             turns=self.delivery,
@@ -160,7 +163,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             ),
             entries=self.entries,
             provider_roster=self.provider_roster,
-            shown_labels=self.labels.read,
+            roster_facts=self.labels.facts,
             peer=peer,
             send_schedule_message=self.send_schedule_message,
             self_access=self_access,

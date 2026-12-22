@@ -37,6 +37,7 @@ from base.api_contracts.host.agent_roster import (
     DEFAULT_DIRECTORY_LIMIT,
     AgentDirectoryPage,
     AgentDirectoryRow,
+    DirectoryCursor,
     DirectoryLimit,
     DirectorySearch,
 )
@@ -284,7 +285,7 @@ class ReadAgentDirectory(_Wire):
     action: Literal["read_agents"] = "read_agents"
     display_to_user: bool | None = None
     query: DirectorySearch = ""
-    before_alias: AgentAlias | None = None
+    cursor: DirectoryCursor | None = None
     limit: DirectoryLimit = DEFAULT_DIRECTORY_LIMIT
 
 

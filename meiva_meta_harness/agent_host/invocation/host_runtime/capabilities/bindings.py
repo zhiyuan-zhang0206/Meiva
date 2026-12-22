@@ -203,7 +203,8 @@ AGENT_DIRECTORY = OperationBinding(
     key="list_agents",
     family="peer",
     description=(
-        "List agents by UUID, alias, and label with optional filtering and cursor pagination. "
+        "List agents by UUID, alias, and label, most recently active first, with optional "
+        "filtering and cursor pagination. "
         "Returns {agents, next_cursor, total}."
     ),
     sdk=sdk_binding(

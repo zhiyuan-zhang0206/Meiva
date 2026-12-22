@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from typing import Protocol, Self
 from uuid import UUID
@@ -17,12 +18,15 @@ from base.api_contracts.conversation.live_chat import (
 from base.api_contracts.identity import parse_agent_uuid
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
-    HostRoute,
     HostScopeCheck,
     RosterCache,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import HostConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import no_number
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
+    on_user_roster,
+    read_user_choice,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.contracts import (
     RosterFocus,
     ScopedUserCall,
@@ -115,7 +119,9 @@ class HostLocalAPI:
     agent_rows: ReadAgentRows | None = None
     registry_parents: Mapping[UUID, UUID] = field(default_factory=dict[UUID, UUID])
     local_notifications: LocalNotificationSnapshot | None = None
-    placements: RosterCache[HostRoute] = field(default_factory=RosterCache[HostRoute], init=False)
+    placements: RosterCache[tuple[UUID, bool | None]] = field(
+        default_factory=RosterCache[tuple[UUID, bool | None]], init=False
+    )
 
     @property
     def node(self) -> str:
@@ -177,7 +183,7 @@ class HostLocalAPI:
                 )
 
         async with asyncio.timeout(SNAPSHOT_TIMEOUT_S):
-            routes = self._listed(await self._local_routes(), focus)
+            routes = await self._local_routes(focus)
             results = await asyncio.gather(*(row(route) for route in routes))
             agents = tuple(item for item in results if item is not None)
             parents = self._local_parent_links()
@@ -192,27 +198,34 @@ class HostLocalAPI:
             parents=parents | roster_parent_links({a.agent: a for a in agents}, workers),
         )
 
-    async def _local_routes(self) -> list[AgentRoute]:
-        local = self.node
-        agents = tuple(self.local_agents())
-        placements = await asyncio.to_thread(
-            lambda: list(self.writes.read_roster_placements(agents, self.placements))
-        )
-        return [AgentRoute(p.agent, local) for p in placements if p.host_node == local]
-
     # meiva:note
     # The roster's own rows: every local Agent except hidden workers, which reach the roster as
     # their parent's worker observations instead. A host carries thousands of finished hidden
     # workers; reading each one's activity row overran the roster deadline, so the local node
-    # reported itself incomplete in its own answer. The user's focus is listed even if hidden.
-    def _listed(self, routes: list[AgentRoute], focus: RosterFocus | None) -> list[AgentRoute]:
-        def listed(agent: UUID) -> bool:
+    # reported itself incomplete in its own answer. The user's choice is therefore read in the
+    # cached placement pass. The user's focus is listed even if hidden.
+    async def _local_routes(self, focus: RosterFocus | None) -> list[AgentRoute]:
+        agents = tuple(self.local_agents())
+
+        def project(agent: UUID, conn: Connection, _state: object) -> tuple[UUID, bool | None]:
+            return agent, read_user_choice(conn)
+
+        choices = await asyncio.to_thread(
+            lambda: list(self.writes.read_roster_snapshots(agents, project, cache=self.placements))
+        )
+
+        def listed(agent: UUID, *, choice: bool | None) -> bool:
             identity = self.workers.get(agent)
-            if identity is None or identity.display_to_user:
+            born = identity is None or identity.born_displayed
+            if on_user_roster(born_displayed=born, choice=choice):
                 return True
             return focus is not None and focus.matches(agent, self.alias_for(agent))
 
-        return [route for route in routes if listed(route.agent)]
+        return [
+            AgentRoute(agent, self.node)
+            for agent, choice in choices
+            if listed(agent, choice=choice)
+        ]
 
 
 def parse_scoped_user(raw: bytes) -> ScopedUserCall | JSONAnswer:

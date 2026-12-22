@@ -661,6 +661,7 @@ async def test_alias_matching_same_uuid_locally_and_on_peer_resolves_to_peer(
         display_to_user=False,
         alias=405,
         label="memory-arbiter",
+        last_active_at=None,
     )
     host = capability_host(
         tmp_path,
@@ -691,6 +692,7 @@ async def test_alias_matching_distinct_local_and_peer_uuids_stays_ambiguous(
         display_to_user=False,
         alias=405,
         label="other-worker",
+        last_active_at=None,
     )
     host = capability_host(
         tmp_path,

@@ -7,6 +7,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from threading import Lock
 from uuid import UUID
@@ -15,7 +16,11 @@ from base.agents.messages.reply_intent import normalize_last_message_text
 from base.api_contracts.conversation.open_question import PendingQuestion
 from base.api_contracts.runtime_event import AgentAlias
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
-from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
+from meiva_meta_harness.agent_host.invocation.host_local import (
+    HostLocalWrites,
+    HostScopeCheck,
+    RosterCache,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.questions import (
     read_open_questions,
 )
@@ -25,6 +30,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_labe
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
     read_chat_view,
+    read_user_choice,
 )
 from meiva_meta_harness.browser_http.notification_wire import (
     Notification,
@@ -131,6 +137,7 @@ class HostNotifications:
         default_factory=dict[UUID, tuple[int, str]], init=False
     )
     _cache_lock: Lock = field(default_factory=Lock, init=False)
+    _shown_by_user: RosterCache[UUID] = field(default_factory=RosterCache[UUID], init=False)
     _local_cache: _SnapshotCache = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -184,9 +191,12 @@ class HostNotifications:
 
     def _read_visible_agents(self) -> list[_VisibleAgent]:
         visible: list[_VisibleAgent] = []
-        for agent in sorted(set(self.local_agents())):
-            born = self.birth_displays(agent)
-            if not born:
+        agents = sorted(set(self.local_agents()))
+        born_displayed = {agent: self.birth_displays(agent) for agent in agents}
+        shown_since = self._shown_by_the_user([a for a in agents if not born_displayed[a]])
+        for agent in agents:
+            born = born_displayed[agent]
+            if not born and agent not in shown_since:
                 continue
             try:
                 with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
@@ -213,6 +223,17 @@ class HostNotifications:
                 )
             )
         return visible
+
+    def _shown_by_the_user(self, born_hidden: list[UUID]) -> set[UUID]:
+        """Those of `born_hidden` the user has since shown. A host carries thousands of hidden
+        workers, so an unchanged agent.db is not reopened."""
+
+        def project(agent: UUID, conn: Connection, _state: object) -> UUID | None:
+            return agent if read_user_choice(conn) else None
+
+        return set(
+            self.writes.read_roster_snapshots(born_hidden, project, cache=self._shown_by_user)
+        )
 
     async def _preview(self, agent: UUID, latest_seq: int) -> str | None:
         cached = self._cached_preview(agent, latest_seq)

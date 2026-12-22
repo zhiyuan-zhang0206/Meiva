@@ -270,7 +270,7 @@ async def test_codeact_shells_lifecycle_and_active_counts(short_tmp: Path) -> No
             AGENT: WorkerIdentity(
                 parent=OTHER_AGENT,
                 label="worker",
-                display_to_user=False,
+                born_displayed=False,
                 model="claude",
             )
         },

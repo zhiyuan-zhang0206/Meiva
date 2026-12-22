@@ -442,6 +442,7 @@ async def test_node_gateway_cold_boot_resume_and_replay(
                         "display_to_user": True,
                         "alias": None,
                         "label": None,
+                        "last_active_at": None,
                     }
                 ],
                 "unavailable_hosts": [],

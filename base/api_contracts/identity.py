@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence, Set
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from uuid import RFC_4122, UUID
 
@@ -15,6 +15,7 @@ __all__ = [
     "AmbiguousAliasError",
     "AmbiguousLabelError",
     "InvalidAgentIdentityError",
+    "birth_time",
     "build_agent_uuid",
     "parse_agent_uuid",
     "parse_display_id",
@@ -81,6 +82,12 @@ def parse_agent_uuid(raw: UUID | str) -> UUID:
             f"agent UUID must be RFC 9562 UUIDv7, got version={parsed.version!r}"
         )
     return parsed
+
+
+def birth_time(agent: UUID) -> datetime:
+    """When the Agent was born: the millisecond timestamp its UUIDv7 starts with."""
+    milliseconds = parse_agent_uuid(agent).int >> 80
+    return datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=milliseconds)
 
 
 def parse_display_id(raw: int | str) -> int:

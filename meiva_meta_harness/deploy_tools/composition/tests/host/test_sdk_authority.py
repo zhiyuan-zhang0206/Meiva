@@ -15,8 +15,12 @@ import pytest
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.values import AttachedRunStatus
-from base.api_contracts.host.agent_roster import AgentDirectoryQuery, RosterAgent
-from base.api_contracts.runtime_event import MAX_SAFE_INTEGER
+from base.api_contracts.host.agent_roster import (
+    AgentDirectoryQuery,
+    RosterAgent,
+    directory_position,
+    encode_directory_cursor,
+)
 from base.daemon.http_transport import RouteHandler
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -372,11 +376,17 @@ async def _assert_point_collision(
             label=None,
             harness="codex",
             display_to_user=True,
+            last_active_at=None,
         ),
     )
     collision = await _request(caller, b"alias-status:42")
     assert "ambiguous" in collision and str(AGENT) in collision and str(OTHER_AGENT) in collision
     assert await _request(caller, f"alias-status:{OTHER_AGENT}".encode()) == str(OTHER_AGENT)
+
+
+_LATEST_CURSOR = encode_directory_cursor(
+    directory_position(AGENT, datetime(2027, 1, 1, tzinfo=UTC))
+)
 
 
 async def _assert_directory_socket(caller: asyncio.subprocess.Process) -> None:
@@ -385,7 +395,7 @@ async def _assert_directory_socket(caller: asyncio.subprocess.Process) -> None:
     expected = {"uuid": str(AGENT), "alias": 42, "label": None}
     for args in (
         {},
-        {"display_to_user": True, "before_alias": MAX_SAFE_INTEGER, "query": " 42 ", "limit": 200},
+        {"display_to_user": True, "cursor": _LATEST_CURSOR, "query": " 42 ", "limit": 200},
     ):
         wire = json.dumps({"action": "read_agents", **args}).encode()
         assert object_of(json.loads, await _request(caller, b"wire:" + wire)) == {
@@ -405,8 +415,9 @@ async def _assert_directory_socket(caller: asyncio.subprocess.Process) -> None:
         "unavailable_hosts": [],
     }
     for args in (
-        {"before_alias": MAX_SAFE_INTEGER + 1},
-        {"before_alias": 0},
+        {"cursor": "500"},
+        {"cursor": 500},
+        {"before_alias": 500},
         {"query": None},
         {"query": "q" * 201},
         {"limit": None},
