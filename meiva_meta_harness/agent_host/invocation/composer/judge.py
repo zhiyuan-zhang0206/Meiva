@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from uuid import UUID
 
@@ -16,6 +16,7 @@ from base.lm.decision.provider import ProviderRegistrationError
 from base.lm.decision.providers.registry import build_decision_catalog
 from base.lm.decision_types import DecisionModelSpec, YesNo
 from base.lm.provider_keys import ProviderKeys
+from base.lm.usage.recording import CallRecorder
 from base.log import logger
 
 from ..provider.session_config import HostHarnessConfig
@@ -75,10 +76,11 @@ def judge_for(
     agent: UUID,
     transport: httpx.AsyncBaseTransport | None,
     now: datetime,
+    recorder: CallRecorder,
 ) -> Judge | None:
     model = config.settings.slices.skill_recall.skill_recall_model
     try:
-        catalog = build_decision_catalog(home=config.meiva_home)
+        catalog = replace(build_decision_catalog(home=config.meiva_home), recorder=recorder)
         keys = ProviderKeys(config.settings.credentials().delivered())
     except (OSError, ValueError, ProviderRegistrationError) as exc:
         logger.warning("[skill-recall] skip: {}", exc, event="skill_recall")

@@ -1,1 +1,4 @@
-exports = ["record.py", "record_usage.py", "schema.py"]
+exports = ["call_journal.py", "record.py", "schema.py"]
+
+[uses]
+"call_journal.py" = ["schema.py"]

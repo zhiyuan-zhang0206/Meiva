@@ -125,6 +125,7 @@ def test_operation_rows_cover_the_mounted_transports_once() -> None:
         "shell_release",
         "shell_list",
         "shell_complete_background",
+        "record_model_call",
         "self_restart",
         "self_timeline",
     ] + [operation.key for operation in USER_BINDINGS]
@@ -160,6 +161,7 @@ def test_operation_rows_bind_sdk_and_mcp_transports() -> None:
         "shell_release",
         "shell_list",
         "shell_complete_background",
+        "record_model_call",
         "self_restart",
         "self_timeline",
     }

@@ -1,10 +1,11 @@
 """A real Host process runs a real Meiva Harness child; only the chat model is scripted."""
 
 import asyncio
+import sqlite3
 import sys
 from collections import Counter
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, closing, suppress
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -14,6 +15,7 @@ import psutil
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
+from base.paths import harness_root
 from meiva_harness.tests.fake_model import (
     BEFORE_COMPACTION,
     COMPACT_SUMMARY,
@@ -23,6 +25,7 @@ from meiva_harness.tests.fake_model import (
     PARALLEL_GO,
     PARALLEL_STEPS,
 )
+from meiva_harness.tests.prefix_checking_api import Say, prefix_checking_api
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
@@ -336,6 +339,115 @@ async def test_a_step_that_a_kill_cut_off_is_closed_when_the_host_returns(tmp_pa
             assert sent.status_code == 200, sent.text
             after = await get_when(client, timeline, partial(_projected, replies=1))
             assert run_statuses(after) == ["interrupted", "completed"]
+
+
+def _agent_db(home: Path) -> Path:
+    return home / "state" / "agents" / str(AGENT) / "agent.db"
+
+
+def _ledger(home: Path) -> list[tuple[int, int]]:
+    """Input and output tokens of each booked call, in the order the calls were made."""
+    with closing(sqlite3.connect(f"file:{_agent_db(home)}?mode=ro", uri=True)) as conn:
+        return conn.execute(
+            "SELECT tokens_in, tokens_out FROM host_llm_usage_ledger ORDER BY occurred_at"
+        ).fetchall()
+
+
+# meiva:note
+# The scripted model reports one input token per call, and more than any window holds for the call
+# that brings the automatic compaction on. An Agent that compacts itself writes its own summary, so
+# only the automatic compaction makes a call for it.
+@pytest.mark.parametrize(
+    ("model", "calls"),
+    [
+        ("make_self_compacting_model", [(1, 1)] * 4),
+        ("make_auto_compacted_model", [(1, 1), (100_000_000, 1), (1, 1), (1, 1), (1, 1)]),
+    ],
+)
+async def test_every_model_call_around_a_compaction_is_booked_once(
+    tmp_path: Path, model: str, calls: list[tuple[int, int]]
+) -> None:
+    home = tmp_path.resolve()
+    port, browser_port = lease_fixture_ports(2)
+    config = _configure_meiva(home, port, f"meiva_harness.tests.fake_model:{model}")
+    base = f"http://127.0.0.1:{browser_port}/api/agents/{AGENT}"
+    timeline = f"{base}/timeline?limit=256"
+    async with (
+        serve_fixture(
+            home, "host.log", partial(start_host, home, config, browser_port=browser_port)
+        ),
+        httpx.AsyncClient(
+            trust_env=False, timeout=10, headers={"Authorization": f"Bearer {HOST_TOKEN}"}
+        ) as client,
+    ):
+        _ = await get_when(client, timeline, lambda response: response.status_code == 200)
+        for turn, prompt in enumerate((COMPACTED_AWAY, "Work", "Go on"), start=1):
+            sent = await client.post(
+                f"{base}/inbox", json={"operation_key": user_key(prompt), "content": prompt}
+            )
+            assert sent.status_code == 200, sent.text
+            _ = await get_when(client, timeline, partial(_projected, replies=turn))
+        assert _ledger(home) == calls
+
+    # A Host that heard none of these calls books them from the harness's journal when it starts.
+    with closing(sqlite3.connect(_agent_db(home))) as conn, conn:
+        _ = conn.execute("DELETE FROM host_llm_usage_ledger")
+    async with serve_fixture(
+        home, "host.log", partial(start_host, home, config, browser_port=browser_port)
+    ):
+        async with asyncio.timeout(30):
+            while len(_ledger(home)) < len(calls):
+                await asyncio.sleep(0.05)
+    assert _ledger(home) == calls
+
+
+# Runs the real command, with the DeepSeek endpoint moved to this machine.
+_LOCAL_DEEPSEEK_HARNESS = """#!{python}
+import sys
+from meiva_harness.cli import main
+from meiva_harness.lm.providers.deepseek import chat
+chat.DEEPSEEK_ANTHROPIC_API_BASE = {url!r}
+sys.exit(main())
+"""
+
+
+async def test_the_calls_understand_makes_are_booked_for_the_agent_that_asked(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    port, browser_port = lease_fixture_ports(2)
+    config = _configure_meiva(home, port, "meiva_harness.tests.fake_model:make_understanding_model")
+    with (home / "credentials").open("a", encoding="utf-8") as credentials:
+        _ = credentials.write("DEEPSEEK_API_KEY=fixture-deepseek-key\n")
+    # The SDK reads the credentials file its Host names in `host.json`.
+    _ = (home / "host.json").write_bytes(config.read_bytes())
+    one_shot = harness_root(home) / "current" / "bin" / "meiva-harness"
+    one_shot.parent.mkdir(parents=True)
+    base = f"http://127.0.0.1:{browser_port}/api/agents/{AGENT}"
+    timeline = f"{base}/timeline?limit=256"
+    with prefix_checking_api([Say("first", 30), Say("second", 30)]) as deepseek:
+        _ = one_shot.write_text(
+            _LOCAL_DEEPSEEK_HARNESS.format(python=sys.executable, url=deepseek.url),
+            encoding="utf-8",
+        )
+        one_shot.chmod(0o700)
+        async with (
+            serve_fixture(
+                home, "host.log", partial(start_host, home, config, browser_port=browser_port)
+            ),
+            httpx.AsyncClient(
+                trust_env=False, timeout=10, headers={"Authorization": f"Bearer {HOST_TOKEN}"}
+            ) as client,
+        ):
+            _ = await get_when(client, timeline, lambda response: response.status_code == 200)
+            sent = await client.post(
+                f"{base}/inbox", json={"operation_key": user_key("Ask"), "content": "Ask"}
+            )
+            assert sent.status_code == 200, sent.text
+            rows = _rows(await get_when(client, timeline, partial(_projected, replies=1)))
+    (output,) = [str(row["payload"]) for row in rows if row["kind"] == "tool_call_output"]
+    assert "first" in output and "second" in output, output
+    assert _ledger(home) == [(1, 1), (30, 1), (30, 1), (1, 1)]
 
 
 async def test_a_missing_model_credential_is_named_at_creation_and_in_the_timeline(

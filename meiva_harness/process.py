@@ -9,6 +9,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from sqlite3 import Error as SQLiteError
 from typing import BinaryIO
 
 from base.agents.messages.envelope import wrap_inbound
@@ -25,6 +26,7 @@ from base.api_contracts.harness.arp.events import (
     InputLost,
     InputReceived,
     InputRejected,
+    ModelCallFinished,
     SessionFailed,
     SessionStarted,
     StreamEnd,
@@ -37,6 +39,7 @@ from base.api_contracts.harness.arp.events import (
 from base.api_contracts.harness.arp.jsonl import (
     MAX_HARNESS_FRAME_BYTES,
     ArpCommand,
+    CallUsage,
     CompactFrame,
     InboundPeerFrame,
     InputMember,
@@ -49,6 +52,7 @@ from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spe
 from base.api_contracts.harness.values import OpenQuestion
 from base.clock import Clock
 from base.host.env.agent_slices import AgentSlices
+from base.lm.usage.recording import CallRecorder
 from base.log import logger
 from base.paths.private_dir import ensure_private_dir
 from meiva_harness.agent.runtime.stop import LocalStopAuthority
@@ -56,7 +60,7 @@ from meiva_harness.history.live_events import MessageEvents
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.hosted_model import BoundModel, bind_harness_model
 from meiva_harness.lm.providers.registry import build_model_catalog
-from meiva_harness.record_wire import database_path, read_committed_turn
+from meiva_harness.record_wire import call_journal_path, database_path, read_committed_turn
 from meiva_harness.runtime import (
     DeliveredInput,
     HarnessOutcome,
@@ -64,6 +68,7 @@ from meiva_harness.runtime import (
     build_slices,
     harness_environment,
 )
+from meiva_harness.storage.call_journal import CallJournal
 from meiva_harness.storage.schema import MEIVA_HARNESS_DB
 
 _SQLITE_TIMEOUT_S = 5.0
@@ -174,6 +179,27 @@ async def open_stdin(stream: BinaryIO) -> tuple[asyncio.StreamReader, asyncio.Ba
     return reader, transport
 
 
+# meiva:note
+# Every model call of the session ends here, from whichever thread it finished on. The event books it
+# now; the journal keeps it for a Host that was gone. Each is enough on its own, and the Host books a
+# call id once, so a failed journal write does not cost the turn its paid answer.
+class _SessionCalls:
+    def __init__(self, journal: CallJournal, output: _FrameOutput) -> None:
+        self._journal = journal
+        self._output = output
+        self.command: _Command | None = None
+
+    def record(self, call: CallUsage) -> None:
+        command = self.command
+        if command is not None and isinstance(command.first, MeivaPrompt):
+            call = call.model_copy(update={"inbox_id": command.first.inbox_id})
+        try:
+            self._journal.record(call, None if command is None else command.turn_id)
+        except (OSError, SQLiteError):
+            logger.opt(exception=True).error("Model call {} was not journaled", call.call_id)
+        self._output.send(ModelCallFinished(call))
+
+
 type ModelBinder = Callable[[HarnessLaunchSpec, AgentSlices, ModelCatalog], BoundModel]
 
 
@@ -186,6 +212,7 @@ class _Resources:
     model: BoundModel
     slices: AgentSlices
     catalog: ModelCatalog
+    calls: _SessionCalls
 
     def runtime(self, command: _Command, output: _FrameOutput) -> HarnessRuntime:
         def claim() -> list[DeliveredInput]:
@@ -226,9 +253,12 @@ def _prepare(
     clock: Clock,
     rng: random.Random,
     bind_model: ModelBinder,
+    output: _FrameOutput,
 ) -> _Resources:
     slices = build_slices(spec.settings)
-    catalog = build_model_catalog(home=spec.meiva_home)
+    journal = CallJournal(call_journal_path(spec.meiva_home, spec.agent), spec.darwin)
+    calls = _SessionCalls(journal, output)
+    catalog = build_model_catalog(home=spec.meiva_home).recording(CallRecorder(calls.record, rng))
     model = bind_model(spec, slices, catalog)
     if not spec.workspace.is_dir():
         raise ValueError(f"Meiva harness workspace is missing: {spec.workspace}")
@@ -236,7 +266,8 @@ def _prepare(
     for directory in reversed(database.parents[:4]):
         _ = ensure_private_dir(directory)
     MEIVA_HARNESS_DB.ensure(database, darwin=spec.darwin, timeout_s=_SQLITE_TIMEOUT_S)
-    return _Resources(spec, executable, clock, rng, model, slices, catalog)
+    journal.ensure()
+    return _Resources(spec, executable, clock, rng, model, slices, catalog, calls)
 
 
 async def _graph_result(runtime: HarnessRuntime) -> HarnessOutcome | Exception:
@@ -249,6 +280,7 @@ async def _graph_result(runtime: HarnessRuntime) -> HarnessOutcome | Exception:
 async def _run_command(
     connection: _Connection, resources: _Resources, command: _Command, output: _FrameOutput
 ) -> HarnessOutcome:
+    resources.calls.command = command
     if command.turn_id is not None:
         output.send(TurnStarted(command.turn_id, TurnOrigin.INPUT, (command.turn_id,), _GENERATION))
     async with asyncio.TaskGroup() as tasks:
@@ -329,7 +361,7 @@ async def run_harness(
     frames = _FrameOutput(output)
 
     def prepare() -> _Resources:
-        return _prepare(spec, executable, clock, rng, bind_model or bind_harness_model)
+        return _prepare(spec, executable, clock, rng, bind_model or bind_harness_model, frames)
 
     frames.send(
         SessionStarted(

@@ -1,5 +1,7 @@
 # meiva:note
-# Usage events and billing spans for completed LLM calls.
+# Usage accounting of completed chat model calls: each is priced, given to the catalog's
+# recorder and written to the log once.
+# meiva:link meiva_harness/lm/usage/README.md
 
 from __future__ import annotations
 
@@ -12,6 +14,7 @@ from uuid import UUID
 from langchain_core.messages import AIMessage
 from loguru import logger
 
+from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.host.boundary.json_values import is_object_dict
 from base.lm.pricing import CacheTokens, CostQuote, quote, rates_at
 from base.lm.pricing.cache_writes import cache_write_tokens, default_write_ttl
@@ -108,8 +111,7 @@ def log_usage_from_message(
         in_total, out_total, cache_read = tally_tokens([msg])
     except KeyError:
         # meiva:note
-        # Preserve main-conversation observability for a malformed provider
-        # usage payload, while withholding its incomplete billing span.
+        # A malformed provider usage payload is accounted with the counts it does carry.
         in_total = usage_metadata.get("input_tokens", 0) or 0
         out_total = usage_metadata.get("output_tokens", 0) or 0
         cache_read = (usage_metadata.get("input_token_details") or {}).get("cache_read", 0) or 0
@@ -230,7 +232,7 @@ def _log_usage(
     record_out: dict[str, object] | None = None,
 ) -> tuple[int, float]:
     # meiva:note
-    # Emit one priced or explicitly unpriced usage event and billing span.
+    # Book and log one priced or explicitly unpriced call.
     cache_fields, cache_text = _cache_usage(
         event.cache_read,
         event.in_total,
@@ -265,6 +267,9 @@ def _log_usage(
     }
     if not event.complete:
         record["complete"] = False
+    recorder = event.catalog.recorder
+    if recorder is not None:
+        recorder.record(_call_usage(event, priced, recorder.new_call_id()))
     if record_out is not None:
         record_out.update(record)
     _emit_usage_observation(event, record, cache_text, reason_pct)
@@ -335,6 +340,23 @@ def _utc_usage_time(now: datetime) -> datetime:
     if now.tzinfo is None:
         return now.replace(tzinfo=UTC)
     return now.astimezone(UTC)
+
+
+def _call_usage(event: _UsageEvent, priced: CostQuote | None, call_id: str) -> CallUsage:
+    return CallUsage(
+        call_id=call_id,
+        inbox_id=None,
+        occurred_at=_utc_usage_time(event.now),
+        model=event.model,
+        tokens_in=event.in_total,
+        tokens_out=event.out_total,
+        tokens_reasoning=event.reasoning,
+        cache_read=event.cache_read,
+        cache_write_5m=event.cache_write_5m,
+        cache_write_1h=event.cache_write_1h,
+        cache_write_30m=event.cache_write_30m,
+        cost_usd=None if priced is None else priced.cost_usd,
+    )
 
 
 # meiva:note

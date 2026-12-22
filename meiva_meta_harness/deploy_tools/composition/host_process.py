@@ -353,6 +353,7 @@ async def serve_host(
             local.make_settings,
             process.clock,
             sdk.tools if config.enable_sdk else None,
+            process.rng,
         )
         harness.prepare_meiva_harness = process.meiva_harness.prepare
         usage = await asyncio.to_thread(

@@ -1,4 +1,4 @@
-"""Target schema for the Meiva Harness record database."""
+"""Target schemas of the Meiva Harness databases: the record, and the journal of model calls."""
 
 from typing import Final
 
@@ -34,5 +34,18 @@ CREATE TABLE consumed_inputs (
     checkpoint_id TEXT NOT NULL,
     consumed_at TEXT NOT NULL
 ) STRICT;
+""",
+)
+
+CALL_JOURNAL_DB: Final[SqliteSchema] = SqliteSchema(
+    version=1,
+    ddl="""
+CREATE TABLE model_calls (
+    call_id TEXT PRIMARY KEY,
+    input_key TEXT,
+    call TEXT NOT NULL CHECK (json_valid(call))
+) STRICT;
+
+CREATE INDEX idx_model_calls_input_key ON model_calls (input_key);
 """,
 )

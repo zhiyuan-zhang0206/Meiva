@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import sys
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -18,6 +19,10 @@ from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
 from base.api_contracts.host.host_capability_wire import MemoryHit
 from base.api_contracts.memory_search import MemoryContextBlock
+from base.clock.tests.seeded_rng import seeded_rng
+from base.host.boundary.untyped import object_of
+from base.log.tests.log_records import LogRecords
+from base.log.tests.log_records import loguru_records as loguru_records
 from meiva_meta_harness.agent_host.invocation.composer.recall import InputRecall
 from meiva_meta_harness.agent_host.invocation.composer.recall_record import (
     NOTHING_OFFERED,
@@ -155,9 +160,16 @@ class _Host:
             meiva_home=self.root / "meiva-home",
             settings=prompt_settings(self.credentials if credentials else None, **pins),
         )
-        return await InputRecall(self.writes, server.transport).offer(
+        return await InputRecall(self.writes, seeded_rng(), server.transport).offer(
             turn, config, seen, now=_NOW, inputs=TimestampPolicy.off()
         )
+
+    def booked(self) -> object:
+        """Input and output tokens of each call in the Agent's ledger."""
+        with self.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            return object_of(
+                conn.execute("SELECT tokens_in, tokens_out FROM host_llm_usage_ledger").fetchall
+            )
 
 
 @pytest.fixture
@@ -274,6 +286,31 @@ async def test_an_unreachable_or_unconfigured_judge_offers_nothing(host: _Host) 
     unused = _likes("skills.")
     assert await host.offer(unused, turn, credentials=False) == NOTHING_OFFERED
     assert not unused.questions
+
+
+async def test_each_decision_call_is_booked_for_the_agent(host: _Host) -> None:
+    host.record("earlier-reply", TimelineItemKind.ASSISTANT_MESSAGE, "Working on it")
+    _ = await host.offer(_likes(_GATE), host.turn((_PEER, "About the review")))
+    assert host.booked() == [(10, 0), (10, 0)]
+
+
+async def test_a_recall_cut_off_midway_books_the_calls_it_made(
+    host: _Host, loguru_records: LogRecords
+) -> None:
+    async def never(query: str, **_: object) -> tuple[MemoryHit, ...]:
+        await asyncio.Event().wait()
+        raise AssertionError(query)
+
+    turn = host.turn((_USER, "Please review this"), search=never)
+    recall = asyncio.create_task(
+        host.offer(_likes("skills.review`"), turn, passive_memory_recall_enabled=True)
+    )
+    while not any("[skill-recall] scored" in str(record) for record in loguru_records):
+        await asyncio.sleep(0.01)
+    _ = recall.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        _ = await recall
+    assert host.booked() == [(10, 0)]
 
 
 async def test_memory_recall_is_off_by_default(host: _Host) -> None:

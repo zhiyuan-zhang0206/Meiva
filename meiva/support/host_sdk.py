@@ -32,6 +32,7 @@ from base.api_contracts.conversation.user_delivery import (
     reject_goal_when_clearing,
     validate_steps_goal,
 )
+from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.api_contracts.harness.values import AgentRunStatus
 from base.api_contracts.host.agent_roster import (
     DEFAULT_DIRECTORY_LIMIT,
@@ -280,6 +281,15 @@ class BackgroundShellCompleted(_Wire):
     delivered: bool
 
 
+class RecordModelCall(_Wire):
+    action: Literal["record_model_call"] = "record_model_call"
+    call: CallUsage
+
+
+class ModelCallRecorded(_Wire):
+    result: Literal["model_call_recorded"] = "model_call_recorded"
+
+
 class ReadAgentDirectory(_Wire):
     sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
     sdk_read_limit_bytes: ClassVar[int] = HOST_SDK_READ_LIMIT
@@ -422,6 +432,7 @@ type HostSDKRequest = (
     | ReleaseShellSession
     | ListShellSessions
     | CompleteBackgroundShell
+    | RecordModelCall
     | HostCapabilityCall
 )
 type HostSDKResult = (
@@ -441,6 +452,7 @@ type HostSDKResult = (
     | ShellSessionReleased
     | ShellSessionsListed
     | BackgroundShellCompleted
+    | ModelCallRecorded
     | HostCapabilityResult
 )
 
@@ -685,6 +697,16 @@ class HostSDKClient:
         if not isinstance(response, BackgroundShellCompleted):
             raise HostSDKError("Node host SDK returned another response")
         return response.delivered
+
+    def record_model_call(self, call: CallUsage) -> None:
+        # The Host books a call id once, so the resend after a lost reply cannot book it twice.
+        request = RecordModelCall(call=call)
+        try:
+            reply = self._request(request)
+        except _HostSDKTransportError:
+            reply = self._request(request)
+        if not isinstance(reply, ModelCallRecorded):
+            raise HostSDKError("Node host SDK returned another response")
 
     def _request(self, request: HostSDKRequest) -> HostSDKResult:
         raw = request.model_dump_json().encode() + b"\n"

@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from base.api_contracts.harness.arp.jsonl import CommittedTurn
+from base.api_contracts.harness.arp.jsonl import CallUsage, CommittedTurn
 from base.api_contracts.runtime_locators import RecordHarness
 from base.lm.harness.session.transcript.projection import LedgerStatus
 
@@ -219,6 +219,8 @@ class TurnObservation:
 class RecordScan:
     turns: tuple[TurnObservation, ...] = ()
     gaps: tuple[ProjectionGap, ...] = ()
+    calls: tuple[CallUsage, ...] = ()
+    """Model calls the record holds beside its turns; an external harness's turns carry their own."""
 
 
 def normalize_projected_timestamp(value: str | None, name: str) -> str | None:

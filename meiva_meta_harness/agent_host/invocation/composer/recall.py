@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import random
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -17,12 +18,15 @@ from base.agents.prompt.compose import note
 from base.agents.prompt.recall.query import QUERY_MESSAGES
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline_v4 import TimelineItemKind
+from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.api_contracts.harness.values import NoteTag
 from base.host.env.agent_slices import SkillRecall
+from base.lm.usage.recording import CallRecorder
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 
 from ..host_local import HarnessTurn, HostLocalWrites, inbound_content
 from ..provider.session_config import HostHarnessConfig
+from ..settlement.model_calls import book_reported_calls
 from .judge import judge_for
 from .memory_recall import recall_memory
 from .recall_record import NOTHING_OFFERED, RecallOffer
@@ -59,6 +63,7 @@ async def _nothing() -> None:
 @dataclass(frozen=True, slots=True)
 class InputRecall:
     writes: HostLocalWrites
+    rng: random.Random
     transport: httpx.AsyncBaseTransport | None = None
 
     async def offer(
@@ -77,30 +82,37 @@ class InputRecall:
         person = any(fact.kind in _FROM_A_PERSON for fact in messages)
         slices = config.settings.slices
         judge = None
+        calls: list[CallUsage] = []
         if _offers_skills(slices.skill_recall, person=person):
-            judge = await asyncio.to_thread(judge_for, config, turn.agent, self.transport, now)
+            recorder = CallRecorder(calls.append, self.rng)
+            judge = await asyncio.to_thread(
+                judge_for, config, turn.agent, self.transport, now, recorder
+            )
         memory = turn.hosted_context if slices.memory.passive_memory_recall_enabled else None
         if judge is None and memory is None:
             return NOTHING_OFFERED
         earlier, answered = await asyncio.to_thread(self._earlier, turn)
         latest = "\n\n".join(inbound_content(fact) for fact in messages)
         conversation = (*earlier, latest)
-        skills, passages = await asyncio.gather(
-            _nothing()
-            if judge is None
-            else recall_skills(
-                conversation,
-                latest,
-                config=config,
-                judge=judge,
-                seen=seen,
-                peer=not person,
-                gated=not person and (answered or bool(seen.skills)),
-            ),
-            _nothing()
-            if memory is None
-            else recall_memory(conversation, memory=memory, settings=slices.memory, seen=seen),
-        )
+        try:
+            skills, passages = await asyncio.gather(
+                _nothing()
+                if judge is None
+                else recall_skills(
+                    conversation,
+                    latest,
+                    config=config,
+                    judge=judge,
+                    seen=seen,
+                    peer=not person,
+                    gated=not person and (answered or bool(seen.skills)),
+                ),
+                _nothing()
+                if memory is None
+                else recall_memory(conversation, memory=memory, settings=slices.memory, seen=seen),
+            )
+        finally:
+            await book_reported_calls(self.writes, turn.agent, calls)
         return _rendered({NoteTag.SKILL_RECALL: skills, NoteTag.MEMORY: passages}, now, inputs)
 
     def _earlier(self, turn: HarnessTurn) -> tuple[tuple[str, ...], bool]:

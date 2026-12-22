@@ -287,6 +287,7 @@ def main() -> None:
             ),
             browser=browser,
             homes=homes,
+            rng=random.SystemRandom(),
             config_path=args.config.resolve(),
             system_timezone=system_timezone,
             credentials=credentials,

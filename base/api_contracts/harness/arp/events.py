@@ -26,6 +26,7 @@ from base.api_contracts.harness.arp.drafts import is_droppable as is_droppable
 from base.api_contracts.harness.arp.session import CompactionFailed as CompactionFailed
 from base.api_contracts.harness.arp.session import ContextCompacted as ContextCompacted
 from base.api_contracts.harness.arp.session import ContextUsage as ContextUsage
+from base.api_contracts.harness.arp.session import ModelCallFinished as ModelCallFinished
 from base.api_contracts.harness.arp.session import RateLimitObserved as RateLimitObserved
 from base.api_contracts.harness.arp.session import SessionBound as SessionBound
 from base.api_contracts.harness.arp.session import SessionClosed as SessionClosed
@@ -45,6 +46,7 @@ ArpEvent = (
     | SessionBound
     | ContextCompacted
     | ContextUsage
+    | ModelCallFinished
     | CompactionFailed
     | RateLimitObserved
     | SessionClosed

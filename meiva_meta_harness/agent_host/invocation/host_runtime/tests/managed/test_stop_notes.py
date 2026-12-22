@@ -15,6 +15,7 @@ from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
 from base.api_contracts.harness.arp.events import TurnFaulted
 from base.clock.tests.fakes import system_clock
+from base.clock.tests.seeded_rng import seeded_rng
 from base.lm.harness.cancel import CancelReport, unobserved_cancel
 from base.lm.harness.protocol import HarnessSession
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
@@ -323,7 +324,7 @@ async def _start(
         meiva_home=tmp_path,
         settings=prompt_settings(),
     )
-    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=system_clock())
+    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=system_clock(), rng=seeded_rng())
     return await external_driver(writes, system_clock(), adapter, config).recover(AGENT, scan)
 
 

@@ -1,12 +1,14 @@
 # meiva:note
-# The `llm_usage` log row of one decision call, with the field names every LLM call's row uses
-# (`meiva_harness/lm/usage/`). A decision model bills input only and generates no output.
+# Accounts for one decision call: its usage goes to the recorder, and one `llm_usage` row to the log,
+# with the field names every LLM call's row uses (`meiva_harness/lm/usage/`). A decision model bills input only and generates no output.
 from __future__ import annotations
 
 from datetime import datetime
 from uuid import UUID
 
+from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.lm.pricing import PriceBook, quote
+from base.lm.usage.recording import CallRecorder
 from base.log import logger
 from base.telemetry import ambient_agent_id
 
@@ -20,6 +22,7 @@ def log_decision_usage(
     source: str | None,
     for_agent_id: UUID | None,
     prices: PriceBook,
+    recorder: CallRecorder | None,
     now: datetime,
 ) -> None:
     priced = quote(model, input_tokens, 0, at=now, prices=prices)
@@ -53,3 +56,20 @@ def log_decision_usage(
         attribution=attribution,
         **fields,
     )
+    if recorder is not None:
+        recorder.record(
+            CallUsage(
+                call_id=recorder.new_call_id(),
+                inbox_id=None,
+                occurred_at=now,
+                model=model,
+                tokens_in=input_tokens,
+                tokens_out=0,
+                tokens_reasoning=0,
+                cache_read=None,
+                cache_write_5m=0,
+                cache_write_1h=0,
+                cache_write_30m=0,
+                cost_usd=None if priced is None else priced.cost_usd,
+            )
+        )

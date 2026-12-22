@@ -90,6 +90,7 @@ async def decide(
             source=source,
             for_agent_id=for_agent_id,
             prices=catalog.prices,
+            recorder=catalog.recorder,
             now=now(),
         )
 

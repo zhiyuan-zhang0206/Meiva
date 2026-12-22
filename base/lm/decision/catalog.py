@@ -6,11 +6,12 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from base.lm.decision_types import DecisionModelSpec
 from base.lm.pricing import PriceBook
+from base.lm.usage.recording import CallRecorder
 
 from .provider import (
     DecisionProviderContribution,
@@ -26,6 +27,8 @@ class DecisionCatalog:
     providers: Mapping[str, DecisionProviderContribution]
     """Providers keyed by their id prefix."""
     prices: PriceBook
+    recorder: CallRecorder | None = field(default=None, repr=False, compare=False)
+    """Books each finished call for the Agent that made it."""
 
     @classmethod
     def of(

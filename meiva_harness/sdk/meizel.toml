@@ -1,4 +1,4 @@
-exports = ["model.py", "targets.py", "understand", "web"]
+exports = ["booking.py", "model.py", "targets.py", "understand", "web"]
 
 [uses]
 "model.py" = ["targets.py", "understand", "web"]

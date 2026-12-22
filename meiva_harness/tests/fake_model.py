@@ -285,6 +285,26 @@ def make_working_model(model: str, *, agent_id: UUID | None = None) -> ScriptedH
     )
 
 
+def make_busy_model(model: str, *, agent_id: UUID | None = None) -> ScriptedHarnessModel:
+    """One finished call, whose tool then holds the turn open."""
+    _ = model, agent_id
+    wait = _code_step("call_wait", "import time\ntime.sleep(10)")
+    return ScriptedHarnessModel(responses=[wait, _response("Too late")])
+
+
+_ASK_ANOTHER_MODEL = """
+import meiva
+print(meiva.understand([{"prompt": "Sum up", "text": "one"}, {"prompt": "Sum up", "text": "two"}]))
+"""
+
+
+def make_understanding_model(model: str, *, agent_id: UUID | None = None) -> ScriptedHarnessModel:
+    """One turn that has `understand` read two texts."""
+    _ = model, agent_id
+    ask = _code_step("call_understand", _ASK_ANOTHER_MODEL)
+    return ScriptedHarnessModel(responses=[ask, _response("Read both")])
+
+
 _IDENTITY_PROBE = """
 from pathlib import Path
 import meiva

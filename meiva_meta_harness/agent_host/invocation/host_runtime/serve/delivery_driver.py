@@ -10,6 +10,7 @@ from base.api_contracts.agent_contract import Harness, is_built_in
 from base.api_contracts.harness.arp.events import (
     ArpEvent,
     ContextUsage,
+    ModelCallFinished,
     SessionFailed,
     StreamEndReason,
     TurnCompleted,
@@ -45,6 +46,7 @@ from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import read_delivery_batches
+from meiva_meta_harness.agent_host.invocation.settlement.model_calls import book_reported_calls
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
     StopCause,
     TurnStop,
@@ -134,6 +136,8 @@ class HostDrivers:
         if session.harness == "meiva":
             if isinstance(event, ContextUsage):
                 self.harness.initial.context_usage_store.record(agent, event)
+            if isinstance(event, ModelCallFinished):
+                await book_reported_calls(self.writes, agent, (event.call,))
             if (
                 isinstance(event, SessionFailed)
                 and event.stream_end is not None
@@ -189,6 +193,7 @@ class HostDrivers:
     async def _commit(
         self, agent: UUID, scan: RecordScan, analyses: RecordAnalysisBatch | None = None
     ) -> ObservationCommit:
+        await book_reported_calls(self.writes, agent, scan.calls)
         return await record_observations(
             self.writes,
             self.harness.clock,
@@ -396,6 +401,7 @@ def _live_origin(scan: RecordScan, terminal: Terminal | None) -> RecordScan:
             for turn in scan.turns
         ),
         scan.gaps,
+        scan.calls,
     )
 
 

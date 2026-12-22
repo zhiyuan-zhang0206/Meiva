@@ -46,10 +46,12 @@ class CommittedInput(HarnessWire):
 
 
 class CallUsage(HarnessWire):
+    """What one finished model call used. ``call_id`` is unique to the call; the Host books it once."""
+
     call_id: OpaqueId
     inbox_id: InboxId | None
     occurred_at: AwareDatetime
-    model: str | None
+    model: OpaqueId
     tokens_in: Count
     tokens_out: Count
     tokens_reasoning: Count
@@ -73,7 +75,6 @@ class CommittedTurn(HarnessWire):
     inputs: tuple[CommittedInput, ...]
     reply: str | None
     items: tuple[TimelineItem, ...]
-    usage: tuple[CallUsage, ...]
     context: ContextReading | None
 
     @property
@@ -84,9 +85,4 @@ class CommittedTurn(HarnessWire):
     def validate_membership(self) -> Self:
         if len(set(self.input_keys)) != len(self.inputs):
             raise ValueError("Committed turn repeats an input key")
-        inbox_ids = {item.inbox_id for item in self.inputs}
-        if len({call.call_id for call in self.usage}) != len(self.usage):
-            raise ValueError("Committed turn repeats a usage call")
-        if any(call.inbox_id is not None and call.inbox_id not in inbox_ids for call in self.usage):
-            raise ValueError("Committed call attributes usage to a different turn")
         return self

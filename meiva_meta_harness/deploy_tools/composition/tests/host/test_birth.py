@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.live_chat import LiveHostModel
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
+from base.clock.tests.seeded_rng import seeded_rng
 from base.host.atomic_io import write_text_atomic
 from base.host.env.processes import ProcessHomes
 from base.paths import workspaces_root
@@ -619,10 +620,10 @@ async def test_user_created_meiva_agent_runs_live_and_reopens_after_restart(
     clock = Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS)
     harness = RuntimeHarnesses(
         RuntimeStore(writes, state.config),
-        HostHarnessAdapter({}, writes, clock=clock),
+        HostHarnessAdapter({}, writes, clock=clock, rng=seeded_rng()),
         {},
         _no_external_settings,
-        lambda settings: HostHarnessAdapter(settings, writes, clock=clock),
+        lambda settings: HostHarnessAdapter(settings, writes, clock=clock, rng=seeded_rng()),
         clock,
     )
     launches = _meiva_launches(request, state)

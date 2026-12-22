@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import random
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -123,6 +124,7 @@ class HostHarnessAdapter:
         writes: HostLocalWrites,
         *,
         clock: Clock,
+        rng: random.Random,
         register_tools: Callable[[UUID, HostHarnessConfig], HostToolLaunch] | None = None,
         load_skills: SkillLoader | None = None,
         timestamps: TimestampSource | None = None,
@@ -137,7 +139,7 @@ class HostHarnessAdapter:
         self._timestamps = timestamps
         self._register_tools = register_tools
         self._input = ExternalInputComposer(writes, clock, timestamps, load_skills)
-        self._recall = InputRecall(writes, recall_transport)
+        self._recall = InputRecall(writes, rng, recall_transport)
         self._recall_records = recall_records or RecallRecords()
         self._open_codex = open_codex
         self._context_usage = context_usage or ContextUsageStore()

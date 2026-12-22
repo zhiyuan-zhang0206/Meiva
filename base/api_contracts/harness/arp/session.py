@@ -9,7 +9,7 @@ from typing import Literal
 
 from pydantic import PositiveInt, with_config
 
-from base.api_contracts.harness.results import Count, InboxId
+from base.api_contracts.harness.results import CallUsage, Count, InboxId
 from base.api_contracts.harness.version import ARP_CONFIG, Nonempty
 
 
@@ -65,6 +65,18 @@ class ContextUsage:
     turn_id: str | None = None
     generation: int = 0
     type: Literal["context_usage"] = field(default="context_usage", kw_only=True)
+
+
+# meiva:note
+# One model call has finished. The Meiva Harness sends this for every call of its session, in or
+# outside a turn: the main model, a compaction summary, skill recall. Usage reaches the Host this
+# way and in `RecordBatch.calls`, never from the messages of a turn.
+# meiva:link meiva_harness/lm/usage/README.md
+@with_config(ARP_CONFIG)
+@dataclass(frozen=True, slots=True)
+class ModelCallFinished:
+    call: CallUsage
+    type: Literal["model_call_finished"] = field(default="model_call_finished", kw_only=True)
 
 
 @with_config(ARP_CONFIG)

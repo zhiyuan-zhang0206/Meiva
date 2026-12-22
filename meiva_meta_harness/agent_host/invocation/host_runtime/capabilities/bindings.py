@@ -87,6 +87,7 @@ from meiva.support.host_sdk import (
     IdentifyCaller,
     InterruptAgent,
     ListShellSessions,
+    ModelCallRecorded,
     QuestionClosed,
     QuestionsAsked,
     ReadAgentDirectory,
@@ -95,6 +96,7 @@ from meiva.support.host_sdk import (
     ReadScheduleDetails,
     ReadScheduleDirectory,
     ReadSelfTimeline,
+    RecordModelCall,
     ReleaseShellSession,
     RenewShellSession,
     RestartQueued,
@@ -149,6 +151,7 @@ from .handlers import (
     manage_schedule_mcp,
     manage_schedule_sdk,
     read_memory_mcp,
+    record_model_call_sdk,
     release_shell_sdk,
     renew_shell_sdk,
     restart_self_sdk,
@@ -593,6 +596,20 @@ SHELL_COMPLETE_BACKGROUND = OperationBinding(
     ),
 )
 
+RECORD_MODEL_CALL = OperationBinding(
+    key="record_model_call",
+    family="self",
+    description=(
+        "Book one model call an SDK operation made for the calling agent, such as understand or "
+        "web.fetch. A repeated call id is booked once."
+    ),
+    sdk=sdk_binding(
+        RecordModelCall,
+        result=ModelCallRecorded,
+        call=record_model_call_sdk,
+    ),
+)
+
 SELF_RESTART = OperationBinding(
     key="self_restart",
     family="lifecycle",
@@ -648,6 +665,7 @@ OPERATIONS = OperationTable(
         SHELL_RELEASE,
         SHELL_LIST,
         SHELL_COMPLETE_BACKGROUND,
+        RECORD_MODEL_CALL,
         SELF_RESTART,
         SELF_TIMELINE,
         *USER_BINDINGS,

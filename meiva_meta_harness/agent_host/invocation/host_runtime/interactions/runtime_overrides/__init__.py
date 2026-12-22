@@ -1,4 +1,5 @@
 import asyncio
+import random
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
@@ -577,6 +578,7 @@ def open_runtime_harnesses(
     settings: Callable[[AgentConfig], HostHarnessConfig],
     clock: Clock,
     register_tools: Callable[[UUID, HostHarnessConfig], HostToolLaunch] | None,
+    rng: random.Random,
 ) -> RuntimeHarnesses:
     writes, meter, recall_records = runtime.writes, ContextUsageStore(), RecallRecords()
 
@@ -585,6 +587,7 @@ def open_runtime_harnesses(
             settings,
             writes,
             clock=clock,
+            rng=rng,
             register_tools=register_tools,
             timestamps=TimestampSource(clock, timestamps_enabled=False),
             context_usage=meter,

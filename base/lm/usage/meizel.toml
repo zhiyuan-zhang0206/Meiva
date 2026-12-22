@@ -1,4 +1,4 @@
-exports = ["reporting.py"]
+exports = ["recording.py", "reporting.py"]
 
 [purity]
 "." = "strict"

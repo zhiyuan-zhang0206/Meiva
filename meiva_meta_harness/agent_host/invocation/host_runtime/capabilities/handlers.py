@@ -89,6 +89,7 @@ from meiva.support.host_sdk import (
     IdentifyCaller,
     InterruptAgent,
     ListShellSessions,
+    ModelCallRecorded,
     QuestionClosed,
     QuestionsAsked,
     ReadAgentDirectory,
@@ -97,6 +98,7 @@ from meiva.support.host_sdk import (
     ReadScheduleDetails,
     ReadScheduleDirectory,
     ReadSelfTimeline,
+    RecordModelCall,
     ReleaseShellSession,
     RenewShellSession,
     RestartQueued,
@@ -553,6 +555,13 @@ async def complete_background_shell_sdk(
         return HostSDKRefusal(reason="unauthorized")
     delivered = await service.complete_background_shell(request, caller)
     return BackgroundShellCompleted(delivered=delivered)
+
+
+async def record_model_call_sdk(
+    service: HostCapabilityService, caller: AgentCaller, request: RecordModelCall
+) -> HostSDKResult | HostSDKRefusal:
+    await service.record_model_call(caller.agent, request.call)
+    return ModelCallRecorded()
 
 
 async def restart_self_sdk(

@@ -19,7 +19,7 @@ them. A chat prefix may overlap a decision prefix only of the same vendor.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from types import MappingProxyType
 
@@ -38,6 +38,7 @@ from base.lm.decision.provider import (
     require_prefix_form,
 )
 from base.lm.pricing import PriceBook
+from base.lm.usage.recording import CallRecorder
 from meiva_harness.lm.catalog.provider_contract import ProviderBinding, ProviderContribution
 from meiva_harness.lm.compat.stop import StopSpec
 
@@ -52,6 +53,13 @@ class ModelCatalog:
     prices: PriceBook
     decisions: DecisionCatalog
     """The decision models. Disjoint from ``models`` by construction."""
+    recorder: CallRecorder | None = field(default=None, repr=False, compare=False)
+    """Books each finished call for the Agent that made it."""
+
+    def recording(self, recorder: CallRecorder) -> ModelCatalog:
+        """This catalog, with every chat and decision call made through it given to `recorder`."""
+        decisions = replace(self.decisions, recorder=recorder)
+        return replace(self, decisions=decisions, recorder=recorder)
 
     @property
     def vision_prefixes(self) -> Mapping[str, bool]:

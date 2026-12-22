@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import UUID
 
 import pytest
 
+from base.api_contracts.harness.arp.jsonl import CallUsage
+from base.clock.tests.seeded_rng import seeded_rng
 from base.lm.decision.call import decide
 from base.lm.decision.tests.support import (
     KEYS,
@@ -27,6 +30,7 @@ from base.lm.decision_types import (
     YesNo,
 )
 from base.lm.provider_keys import ProviderKeys
+from base.lm.usage.recording import CallRecorder
 from base.log.tests.log_records import LogRecords
 
 _YES_NO = YesNo("Is it spam?", "it is spam", "it is not spam")
@@ -265,7 +269,11 @@ async def test_missing_or_extra_answers_are_rejected() -> None:
 async def test_each_call_writes_one_priced_usage_row_with_no_output_tokens(
     loguru_records: LogRecords,
 ) -> None:
-    catalog = catalog_with(FakeBinding(_good(), tokens=2_000_000))
+    booked: list[CallUsage] = []
+    catalog = replace(
+        catalog_with(FakeBinding(_good(), tokens=2_000_000)),
+        recorder=CallRecorder(booked.append, seeded_rng()),
+    )
 
     await decide(
         MODEL,
@@ -290,6 +298,9 @@ async def test_each_call_writes_one_priced_usage_row_with_no_output_tokens(
     assert usage_row["agent_id"] == UUID(int=7)
     assert usage_row["cost_usd"] == pytest.approx(2.0)
     assert "unpriced" not in usage_row
+    [call] = booked
+    assert (call.model, call.tokens_in, call.tokens_out) == (MODEL, 2_000_000, 0)
+    assert call.cost_usd == pytest.approx(2.0)
 
 
 async def test_usage_is_still_written_when_the_response_proves_invalid(

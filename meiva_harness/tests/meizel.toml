@@ -1,4 +1,4 @@
-exports = ["fake_model.py", "prefix_checking_api.py", "spec_fixture.py", "test_builtin_features.py", "test_forbidden_imports.py", "test_process.py", "test_protocol.py", "test_records.py", "test_sent_prefix.py", "test_stop.py"]
+exports = ["fake_model.py", "prefix_checking_api.py", "spec_fixture.py", "test_builtin_features.py", "test_call_booking.py", "test_forbidden_imports.py", "test_process.py", "test_protocol.py", "test_records.py", "test_sent_prefix.py", "test_stop.py"]
 
 [uses]
 "test_builtin_features.py" = ["fake_model.py", "spec_fixture.py"]

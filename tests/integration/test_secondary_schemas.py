@@ -6,7 +6,7 @@ from stat import S_IMODE
 import pytest
 
 from base.db.sqlite.schema import SchemaVersionError, SqliteSchema
-from meiva_harness.storage.schema import MEIVA_HARNESS_DB
+from meiva_harness.storage.schema import CALL_JOURNAL_DB, MEIVA_HARNESS_DB
 from meiva_meta_harness.storage.schemas.browser_sessions import BROWSER_SESSIONS_DB
 from meiva_meta_harness.storage.schemas.runtime_overrides import RUNTIME_OVERRIDES_DB
 from meiva_meta_harness.storage.schemas.shells import SHELLS_DB
@@ -25,6 +25,15 @@ from meiva_meta_harness.storage.schemas.shells import SHELLS_DB
                 ("table", "meiva_harness_checkpoint_blobs"),
                 ("table", "meiva_harness_checkpoint_writes"),
                 ("table", "meiva_harness_checkpoints"),
+            ],
+        ),
+        (
+            "model_calls.db",
+            CALL_JOURNAL_DB,
+            [
+                ("index", "idx_model_calls_input_key"),
+                ("index", "sqlite_autoindex_model_calls_1"),
+                ("table", "model_calls"),
             ],
         ),
         (

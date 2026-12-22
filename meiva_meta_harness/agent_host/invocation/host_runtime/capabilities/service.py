@@ -30,6 +30,7 @@ from base.api_contracts.conversation.ask import AskBatch
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.user_delivery import AgentStepsSnapshot, StepItemIn
+from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.api_contracts.host.agent_roster import (
     AgentDirectoryPage,
     AgentDirectoryQuery,
@@ -234,6 +235,9 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
 
     async def close_user_question(self, agent: UUID, question_id: int) -> None:
         await self._self.close_user_question(agent, question_id)
+
+    async def record_model_call(self, agent: UUID, call: CallUsage) -> None:
+        await self._self.record_model_call(agent, call)
 
     async def apply_steps(
         self,

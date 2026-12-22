@@ -14,10 +14,14 @@ from typing import Any, cast
 
 import pytest
 from langchain_core.exceptions import ModelRateLimitError
-from langchain_core.messages import BaseMessage
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.messages.ai import UsageMetadata
 from pydantic import SecretStr
 
 import meiva
+from base.api_contracts.harness.arp.jsonl import CallUsage
+from base.clock.tests.seeded_rng import seeded_rng
+from base.lm.usage.recording import CallRecorder
 from meiva.sdk_surface.pure.plans.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
 from meiva.web import FetchError, WebError
 from meiva_harness.sdk.targets import TargetFailure
@@ -91,6 +95,25 @@ def test_fetch_reads_the_page_over_the_wire_then_the_model_answers(web_harness: 
         "# PEP 758\nhttps://peps.python.org/pep-0758/\n\nAbstract\n--------\nexcept* without parens.",
         "what does this PEP propose?",
     ]
+
+
+def test_each_fetched_page_reports_the_call_that_read_it(web_harness: WebHarness) -> None:
+    calls: list[CallUsage] = []
+    web_harness.set_model(
+        catalog=web_harness.catalog.recording(CallRecorder(calls.append, seeded_rng()))
+    )
+    web_harness.loopback.answer(_page(content="ok"))
+    usage = UsageMetadata(input_tokens=40, output_tokens=3, total_tokens=43)
+
+    def answer(_messages: list[BaseMessage]) -> AIMessage:
+        return AIMessage(content="ANSWER", usage_metadata=usage)
+
+    _ = web_harness.script(answer)
+
+    _ = web_harness.fetch([("https://example.com/a", "x"), ("https://example.com/b", "x")])
+
+    assert [(call.tokens_in, call.tokens_out) for call in calls] == [(40, 3)] * 2
+    assert len({call.call_id for call in calls}) == 2
 
 
 def test_fetch_asks_the_configured_model(web_harness: WebHarness) -> None:

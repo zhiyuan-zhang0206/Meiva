@@ -102,7 +102,11 @@ class PrefixCheckingApi:
             {"type": "thinking_dropped", "path": path, "reason": "prefix_binding_mismatch"}
             for path in invalid
         ]
-        events = _reply_events(self.script.pop(0), body["model"], signature, dropped)
+        step = self.script.pop(0)
+        if not body.get("stream"):
+            assert isinstance(step, Say)
+            return 200, "application/json", json.dumps(_whole_reply(step, body["model"], signature))
+        events = _reply_events(step, body["model"], signature, dropped)
         return (
             200,
             "text/event-stream",
@@ -118,6 +122,20 @@ def _block_events(
         *({"type": "content_block_delta", "index": index, "delta": delta} for delta in deltas),
         {"type": "content_block_stop", "index": index},
     ]
+
+
+def _whole_reply(step: Say, model: object, signature: str) -> dict[str, object]:
+    """The answer to a request that did not ask for a stream."""
+    return {
+        "id": f"msg_{signature[:16]}",
+        "type": "message",
+        "role": "assistant",
+        "model": model,
+        "content": [{"type": "text", "text": step.text}],
+        "stop_reason": "end_turn",
+        "stop_sequence": None,
+        "usage": {"input_tokens": step.input_tokens, "output_tokens": 1},
+    }
 
 
 def _reply_events(

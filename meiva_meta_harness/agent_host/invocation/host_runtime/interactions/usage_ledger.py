@@ -2,12 +2,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.api_contracts.web.statistics import (
     AgentCost,
     AgentInspectStatistics,
@@ -17,10 +16,6 @@ from base.host.boundary.untyped import object_of
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_price_book
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
-from meiva_meta_harness.agent_host.invocation.provider.usage_record import (
-    HostUsageRow,
-    price_usage_row,
-)
 from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import iso_utc
 
 from ..host_db import parse_utc_iso
@@ -157,33 +152,6 @@ def _empty_cost() -> AgentCost:
         tokens_reasoning=0,
         cache_hit_pct=None,
     )
-
-
-def price_meiva_call(
-    call: CallUsage,
-    *,
-    inbox_id: int,
-    prices: PriceBook,
-    fallback_model: str | None,
-) -> HostUsageRow:
-    row = price_usage_row(
-        call_id=call.call_id,
-        turn_inbox_id=inbox_id,
-        occurred_at=call.occurred_at,
-        source="meiva",
-        raw_model=call.model or fallback_model,
-        calls=1,
-        tokens_in=call.tokens_in,
-        tokens_out=call.tokens_out,
-        tokens_reasoning=call.tokens_reasoning,
-        cache_read=call.cache_read,
-        cache_write_5m=call.cache_write_5m,
-        cache_write_1h=call.cache_write_1h,
-        cache_write_30m=call.cache_write_30m,
-        prices=prices,
-        has_tokens=call.tokens_in > 0 or call.tokens_out > 0,
-    )
-    return row if call.cost_usd is None else replace(row, cost_usd=call.cost_usd, priced=True)
 
 
 @dataclass(slots=True)

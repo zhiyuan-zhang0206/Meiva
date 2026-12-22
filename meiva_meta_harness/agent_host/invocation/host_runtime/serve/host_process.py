@@ -1,3 +1,4 @@
+import random
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import tzinfo
@@ -48,6 +49,7 @@ class HostProcess:
     linked_files: LinkedFilePolicy | None = None
     browser: BrowserListenerConfig | None = None
     homes: ProcessHomes = field(kw_only=True)
+    rng: random.Random = field(kw_only=True, repr=False)
     config_path: Path | None = None
     system_timezone: str | tzinfo | None = None
     credentials: HostCredentials = NO_CREDENTIALS

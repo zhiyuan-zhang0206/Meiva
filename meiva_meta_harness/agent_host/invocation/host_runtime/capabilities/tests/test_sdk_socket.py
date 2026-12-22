@@ -9,6 +9,7 @@ import os
 import sys
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
@@ -19,6 +20,7 @@ from base.api_contracts.conversation.ask import parse_ask_items
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.user_delivery import parse_set_steps
+from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.api_contracts.host.host_capability_wire import (
     CreateSchedule,
     SearchMemory,
@@ -36,8 +38,10 @@ from meiva.support.host_sdk import (
     HostSDKRefusal,
     IdentifyCaller,
     InterruptAgent,
+    ModelCallRecorded,
     ReadAgentLastMessage,
     ReadAgentStatus,
+    RecordModelCall,
     SendToAgent,
     SetSteps,
     SpawnAgent,
@@ -513,6 +517,35 @@ async def test_peer_effect_internal_lookup_errors_stay_unavailable(tmp_path: Pat
             _ = await asyncio.to_thread(client.interrupt, 405, "stop")
 
 
+_CALL = CallUsage(
+    call_id="understand-1",
+    inbox_id=None,
+    occurred_at=datetime(2026, 1, 1, tzinfo=UTC),
+    model="deepseek-flash",
+    tokens_in=30,
+    tokens_out=2,
+    tokens_reasoning=0,
+    cache_read=None,
+    cache_write_5m=0,
+    cache_write_1h=0,
+    cache_write_30m=0,
+    cost_usd=0.5,
+)
+
+
+async def test_a_call_reported_twice_is_booked_once_for_the_caller(tmp_path: Path) -> None:
+    host = capability_host(tmp_path)
+    caller = AgentCaller(ROOT, workspace=tmp_path, alias_for=ALIASES.get)
+    for _ in range(2):
+        answer = await sdk_routes.dispatch(host.service, caller, RecordModelCall(call=_CALL))
+        assert answer == ModelCallRecorded()
+    with host.writes.local_turn_transaction(ROOT, write=False) as (conn, _authority):
+        booked = conn.execute(
+            "SELECT call_id, model, tokens_in, cost_usd FROM host_llm_usage_ledger"
+        ).fetchall()
+    assert booked == [("understand-1", "deepseek-flash", 30, 0.5)]
+
+
 async def test_self_rows_answer_an_agent_and_refuse_schedule_processes(
     tmp_path: Path,
 ) -> None:
@@ -530,6 +563,7 @@ async def test_self_rows_answer_an_agent_and_refuse_schedule_processes(
         AskUser(body=ask, operation_key="ask-1"),
         CloseUserQuestion(id=1),
         SetSteps(goal="g", steps=steps.steps),
+        RecordModelCall(call=_CALL),
     ):
         assert await sdk_routes.dispatch(host.service, caller, request) == HostSDKRefusal(
             reason="unauthorized"

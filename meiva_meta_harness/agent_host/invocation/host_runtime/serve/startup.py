@@ -16,7 +16,6 @@ from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.clock import Clock
 from base.host.boundary.untyped import object_of
 from base.lm.pricing import PriceBook
-from base.lm.pricing.archive import load_price_book
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
     client_owned_home,
@@ -55,8 +54,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
-
-from ..interactions.usage_ledger import price_meiva_call
 
 _REPLAY_CHUNK_SIZE = 32
 
@@ -132,7 +129,7 @@ def _evidence_plan(
     if observation.status is not ProjectedTurnStatus.COMPLETED:
         return TurnEvidencePlan(work_steps=(), has_reply=False, reply_mode="prefix", usage_rows=())
     if profile.harness == "meiva":
-        return _meiva_evidence_plan(observation, inbox_ids, primary, prices, profile.fallback_model)
+        return _meiva_evidence_plan(observation, inbox_ids)
     return plan_turn_evidence(
         profile,
         observation,
@@ -145,11 +142,7 @@ def _evidence_plan(
 
 
 def _meiva_evidence_plan(
-    observation: TurnObservation,
-    inbox_ids: tuple[int, ...],
-    primary: int,
-    prices: PriceBook | None,
-    fallback_model: str | None,
+    observation: TurnObservation, inbox_ids: tuple[int, ...]
 ) -> TurnEvidencePlan:
     committed = observation.committed
     if committed is None:
@@ -158,18 +151,8 @@ def _meiva_evidence_plan(
         item.inbox_id is not None and item.inbox_id not in inbox_ids for item in committed.inputs
     ):
         raise ValueError("Meiva Harness committed inbox differs from the host delivery")
-    book = load_price_book() if prices is None else prices
-    usage = tuple(
-        price_meiva_call(
-            call,
-            inbox_id=call.inbox_id or primary,
-            prices=book,
-            fallback_model=fallback_model,
-        )
-        for call in committed.usage
-    )
     work = tuple(item for item in committed.items if item.kind != "user_message")
-    return TurnEvidencePlan(work, committed.reply is not None, "naive", usage, committed.reply)
+    return TurnEvidencePlan(work, committed.reply is not None, "naive", (), committed.reply)
 
 
 def _observation_gap(observation: TurnObservation, detail: str, now: datetime) -> ProjectionGap:

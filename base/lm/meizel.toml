@@ -1,7 +1,7 @@
 exports = ["attach", "decision", "decision_types.py", "harness", "pricing", "prompt_tags.py", "provider_keys.py", "system_note.py", "usage"]
 
 [uses]
-"decision" = ["decision_types.py", "pricing", "provider_keys.py"]
+"decision" = ["decision_types.py", "pricing", "provider_keys.py", "usage"]
 "decision_types.py" = ["provider_keys.py"]
 
 [purity]

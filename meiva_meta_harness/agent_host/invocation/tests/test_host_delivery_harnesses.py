@@ -24,6 +24,7 @@ from base.api_contracts.harness.arp.events import (
     TurnStarted,
 )
 from base.clock.tests.fakes import system_clock
+from base.clock.tests.seeded_rng import seeded_rng
 from base.lm.harness.delivery import HarnessInput
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
@@ -78,7 +79,7 @@ async def test_antigravity_delivery_batches_pending_rows(tmp_path: Path) -> None
         settings=prompt_settings(),
     )
     clock = system_clock()
-    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
+    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock, rng=seeded_rng())
     driver = external_driver(writes, clock, adapter, config)
     delivery = DeliveryService(
         writes,
@@ -139,7 +140,7 @@ async def test_antigravity_refused_model_halts_admission_until_the_model_changes
         settings=prompt_settings(),
     )
     clock = system_clock()
-    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
+    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock, rng=seeded_rng())
     driver = external_driver(writes, clock, adapter, config)
     delivery = DeliveryService(
         writes,

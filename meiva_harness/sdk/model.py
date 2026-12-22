@@ -1,9 +1,10 @@
 """Meiva Harness implementations of SDK model requests."""
 
 import random
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from base.api_contracts.harness.arp.jsonl import (
+    CallUsage,
     ModelCatalogView,
     ModelsRequest,
     SDKModelRequest,
@@ -12,6 +13,7 @@ from base.api_contracts.harness.arp.jsonl import (
 )
 from base.clock import Clock
 from base.lm.provider_keys import ProviderKeys
+from base.lm.usage.recording import CallRecorder
 from meiva_harness.lm.hosted_model import model_key_alias
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.sdk.targets import TargetFailure
@@ -35,7 +37,13 @@ def describe_models(request: ModelsRequest) -> ModelCatalogView:
     )
 
 
-def run_model(request: SDKModelRequest, clock: Clock, rng: random.Random) -> SDKModelResult:
+def run_model(
+    request: SDKModelRequest,
+    clock: Clock,
+    rng: random.Random,
+    *,
+    record_call: Callable[[CallUsage], None] | None = None,
+) -> SDKModelResult:
     from meiva.understand.errors import UnderstandError
     from meiva.understand.plans import Plan, TargetSpec
     from meiva.web.errors import FetchError
@@ -45,6 +53,8 @@ def run_model(request: SDKModelRequest, clock: Clock, rng: random.Random) -> SDK
     from meiva_harness.sdk.web.wiring import fetch_deps_for
 
     catalog = build_model_catalog(home=request.meiva_home)
+    if record_call is not None:
+        catalog = catalog.recording(CallRecorder(record_call, rng))
     keys = ProviderKeys(request.credentials)
     try:
         if isinstance(request, UnderstandRequest):

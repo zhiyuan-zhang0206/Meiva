@@ -13,6 +13,7 @@ from langchain_core.messages import AIMessage, BaseMessage
 
 from base.agents.messages.reply_intent import evaluate_assistant_payload_visibility
 from base.api_contracts.harness.arp.jsonl import (
+    CallUsage,
     CommittedInput,
     CommittedTurn,
     ContextReading,
@@ -23,7 +24,6 @@ from base.api_contracts.harness.arp.jsonl import (
 )
 from base.api_contracts.harness.values import TimelineItem
 from base.host.boundary.untyped import object_mapping, object_sequence
-from base.lm.pricing.archive import load_price_book
 from base.native_process.runtime_incarnation import (
     MEIVA_HARNESS_CHECKPOINT_METADATA,
     CheckpointSeal,
@@ -36,12 +36,12 @@ from meiva_harness.agent.runtime.meiva_harness.sqlite_checkpoint import (
 from meiva_harness.history.live_items import record_items
 from meiva_harness.lm.attach.context_budget import latest_input_tokens
 from meiva_harness.lm.content import message_addl_kwargs
+from meiva_harness.storage.call_journal import CALL_JOURNAL_FILENAME, journaled_calls
 from meiva_harness.storage.record import (
     HARNESS_DB_FILENAME,
     consumed_inputs_for_checkpoint,
     stop_seal_interrupted,
 )
-from meiva_harness.storage.record_usage import committed_usage
 from meiva_harness.storage.schema import MEIVA_HARNESS_DB
 
 
@@ -49,19 +49,8 @@ def database_path(meiva_home: Path, agent: UUID) -> Path:
     return harness_root(meiva_home) / "state" / "agents" / str(agent) / HARNESS_DB_FILENAME
 
 
-def _turn_messages(
-    messages: list[BaseMessage], inputs: tuple[CommittedInput, ...]
-) -> Iterator[tuple[int | None, BaseMessage]]:
-    inboxes = {item.inbox_id for item in inputs}
-    inbox: int | None = None
-    included = not inboxes
-    for message in messages:
-        boundary = message_addl_kwargs(message).get("meiva_inbound_id")
-        if type(boundary) is int:
-            inbox = boundary
-            included = boundary in inboxes
-        if included:
-            yield inbox if inboxes else None, message
+def call_journal_path(meiva_home: Path, agent: UUID) -> Path:
+    return database_path(meiva_home, agent).with_name(CALL_JOURNAL_FILENAME)
 
 
 def read_committed_turn(
@@ -85,7 +74,6 @@ def read_committed_turn(
     )
     values = object_mapping(checkpoint.checkpoint["channel_values"])
     messages = as_messages(values["messages"]) if "messages" in values else []
-    current = tuple(_turn_messages(messages, inputs))
     interrupted = stop_seal_interrupted(seal)
     selected, reply = _timeline_evidence(
         messages,
@@ -103,12 +91,6 @@ def read_committed_turn(
         inputs=inputs,
         reply=reply,
         items=selected,
-        usage=committed_usage(
-            current,
-            session_id=session_id,
-            ended_at=ended,
-            vendor=load_price_book().vendor,
-        ),
         context=None
         if used is None
         else ContextReading(used_tokens=used, window_tokens=seal.context_window),
@@ -179,7 +161,7 @@ def _record_rows(conn: Connection, keys: tuple[str, ...]) -> Iterator[tuple[str,
                 raise ValueError("Malformed consumed input row")
 
 
-def _batch(conn: Connection, request: RecordRequest) -> RecordBatch:
+def _batch(conn: Connection, request: RecordRequest, calls: tuple[CallUsage, ...]) -> RecordBatch:
     consumed = dict(_record_rows(conn, request.input_keys))
     checkpoints = sorted({*consumed.values(), *(ref.checkpoint_id for ref in request.turn_refs)})
     turns = {
@@ -194,6 +176,7 @@ def _batch(conn: Connection, request: RecordRequest) -> RecordBatch:
         agent=request.agent,
         thread_id=request.thread_id,
         turns=tuple(turns.values()),
+        calls=calls,
         consumed_without_final=tuple(
             key for key in request.input_keys if key in consumed and consumed[key] not in turns
         ),
@@ -215,6 +198,9 @@ def _verify_membership(
 
 def read_records(request: RecordRequest) -> RecordBatch:
     database = database_path(request.meiva_home, request.agent)
+    calls = journaled_calls(
+        call_journal_path(request.meiva_home, request.agent), request.input_keys
+    )
     if not database.is_file():
         return RecordBatch(
             version=3,
@@ -222,11 +208,12 @@ def read_records(request: RecordRequest) -> RecordBatch:
             agent=request.agent,
             thread_id=request.thread_id,
             turns=(),
+            calls=calls,
             consumed_without_final=(),
             missing_input_keys=request.input_keys,
             missing_turn_refs=request.turn_refs,
         )
     with MEIVA_HARNESS_DB.read(database, timeout_s=5) as conn:
-        batch = _batch(conn, request)
+        batch = _batch(conn, request, calls)
     batch.check_request(request)
     return batch

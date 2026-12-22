@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import shlex
+import signal
 import sys
 from collections.abc import AsyncIterator
 from contextlib import aclosing, contextmanager
@@ -26,6 +27,7 @@ from base.api_contracts.harness.arp.events import (
     ContextUsage,
     InputInContext,
     InputReceived,
+    ModelCallFinished,
     SessionFailed,
     SessionStarted,
     TextDelta,
@@ -76,6 +78,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.meiva_harness i
 from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import combined_input_key
+from meiva_meta_harness.agent_host.invocation.settlement.model_calls import book_model_calls
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
@@ -90,6 +93,7 @@ _SLOW = "meiva_harness.tests.fake_model:make_slow_model"
 _SDK_MEMBERS = "meiva_harness.tests.fake_model:make_sdk_members_model"
 _SELF_COMPACTING = "meiva_harness.tests.fake_model:make_self_compacting_model"
 _AUTO_COMPACTED = "meiva_harness.tests.fake_model:make_auto_compacted_model"
+_BUSY = "meiva_harness.tests.fake_model:make_busy_model"
 _PROBE = "meiva_harness.tests.fake_model:make_identity_probe_model"
 
 
@@ -409,6 +413,46 @@ async def test_targeted_interrupt_and_stale_steer_leave_next_turn_eligible(tmp_p
         await session.close()
 
 
+def _booked(writes: HostLocalWrites) -> list[tuple[str, int, int, int]]:
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        return conn.execute(
+            "SELECT call_id, turn_inbox_id, tokens_in, tokens_out FROM host_llm_usage_ledger"
+        ).fetchall()
+
+
+# meiva:note
+# The call's tool is still running when the turn is cut, so no checkpoint of a finished turn ever
+# names the call. The live event and the harness's journal both carry it, under one id.
+@pytest.mark.parametrize("killed", [False, True], ids=["interrupted", "killed"])
+async def test_a_call_of_a_turn_cut_short_is_booked_once(tmp_path: Path, killed: bool) -> None:
+    home = tmp_path.resolve()
+    writes = _host(home)
+    config = _config(home, llm_override=_BUSY)
+    sdk = _FakeSDK(home)
+    factory = MeivaHarnessSessions(lambda _agent: config, writes, clock=_clock(), sdk=sdk)
+    offer = _offer(writes, "Work until stopped")
+    session = await factory.open_session(AGENT, offer)
+    try:
+        async with aclosing(session.events()) as events:
+            await _deliver(factory, session, offer)
+            start = await _wait_for(events, TurnStarted)
+            live = (await _wait_for(events, ModelCallFinished)).call
+            if killed:
+                ((_, _, pid),) = sdk.registered
+                os.kill(pid, signal.SIGKILL)
+            else:
+                await session.interrupt(turn_id=start.turn_id)
+                assert (await _wait_for(events, TurnCompleted)).interrupted
+    finally:
+        await session.close()
+
+    reread = factory.scan_record(AGENT, (offer.key,)).calls
+    assert reread == (live,)
+    for calls in ((live,), reread):
+        book_model_calls(writes, AGENT, calls)
+    assert _booked(writes) == [(live.call_id, offer.members[0].receipt.inbox_id, 1, 1)]
+
+
 @pytest.mark.parametrize(
     ("recorded", "thread"),
     [(None, str(AGENT)), (42, "42")],
@@ -653,7 +697,6 @@ async def test_autonomous_commit_crosses_the_real_session_parser(tmp_path: Path)
         inputs=(),
         reply="Autonomous reply",
         items=(),
-        usage=(),
         context=None,
     )
     frames = (

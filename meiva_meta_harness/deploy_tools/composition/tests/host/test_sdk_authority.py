@@ -16,6 +16,7 @@ import pytest
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.ask import parse_ask_items
 from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.api_contracts.harness.values import AttachedRunStatus
 from base.api_contracts.host.agent_roster import (
     AgentDirectoryQuery,
@@ -48,6 +49,7 @@ from meiva.support.host_sdk import (
     ReadScheduleDetails,
     ReadScheduleDirectory,
     ReadSelfTimeline,
+    RecordModelCall,
     ReleaseShellSession,
     RenewShellSession,
     RestartSelf,
@@ -287,6 +289,22 @@ _AGENT_ROW_REQUESTS: tuple[HostSDKRequest, ...] = (
     RenewShellSession(session_id=0, ttl_seconds=60),
     ReleaseShellSession(session_id=0),
     ListShellSessions(),
+    RecordModelCall(
+        call=CallUsage(
+            call_id="call",
+            inbox_id=None,
+            occurred_at=datetime(2026, 1, 1, tzinfo=UTC),
+            model="deepseek-flash",
+            tokens_in=1,
+            tokens_out=1,
+            tokens_reasoning=0,
+            cache_read=None,
+            cache_write_5m=0,
+            cache_write_1h=0,
+            cache_write_30m=0,
+            cost_usd=None,
+        )
+    ),
     RestartSelf(
         message="m", config_overlay=SelfRestartOverlay(harness=Harness.CODEX, llm_model="m")
     ),

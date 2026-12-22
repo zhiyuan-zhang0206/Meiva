@@ -24,6 +24,7 @@ from base.api_contracts.harness.arp.events import (
     InputInContext,
     InputReceived,
     InputRejected,
+    ModelCallFinished,
     ReasoningDelta,
     SessionFailed,
     SessionStarted,
@@ -370,6 +371,7 @@ async def _read_real_frame(
                 TextDelta,
                 ReasoningDelta,
                 ContextUsage,
+                ModelCallFinished,
                 TimelineItemAdded,
             ),
         ):

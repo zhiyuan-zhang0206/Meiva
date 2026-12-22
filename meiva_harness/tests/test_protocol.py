@@ -16,6 +16,7 @@ from base.api_contracts.harness.arp.events import (
     AckSignal,
     ContextUsage,
     InputReceived,
+    ModelCallFinished,
     SessionFailed,
     StreamEnd,
     StreamEndReason,
@@ -24,6 +25,7 @@ from base.api_contracts.harness.arp.events import (
     Usage,
 )
 from base.api_contracts.harness.arp.jsonl import (
+    CallUsage,
     CommittedInput,
     CommittedTurn,
     MeivaPrompt,
@@ -79,8 +81,21 @@ def test_arp_events_round_trip_and_validate_strictly() -> None:
         inputs=(CommittedInput(input_key="key", input_uuid=UUID(input_uuid("key")), inbox_id=1),),
         reply=None,
         items=(),
-        usage=(),
         context=None,
+    )
+    call = CallUsage(
+        call_id="call",
+        inbox_id=1,
+        occurred_at=datetime(2026, 1, 1, tzinfo=UTC),
+        model="deepseek-flash",
+        tokens_in=10,
+        tokens_out=2,
+        tokens_reasoning=1,
+        cache_read=None,
+        cache_write_5m=0,
+        cache_write_1h=0,
+        cache_write_30m=0,
+        cost_usd=0.5,
     )
     terminal = TurnCompleted(
         "key",
@@ -101,6 +116,7 @@ def test_arp_events_round_trip_and_validate_strictly() -> None:
     for event in (
         InputReceived("key", AckSignal.STRONG, 1),
         ContextUsage(10, 100),
+        ModelCallFinished(call),
         terminal,
         TurnFaulted("key", "Provider rate limit reached"),
         SessionFailed("Missing credential", StreamEnd(StreamEndReason.CONFIGURATION_ERROR, 1)),

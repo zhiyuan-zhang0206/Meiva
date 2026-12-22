@@ -19,6 +19,7 @@ from uuid import UUID
 
 from base.api_contracts.conversation.ask import AskBatch, AskResult
 from base.api_contracts.conversation.user_delivery import AgentStepsSnapshot, StepItemIn
+from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.api_contracts.harness.values import OpenQuestion
 from base.api_contracts.host.self_capability import (
     AckInboxQuery,
@@ -44,6 +45,7 @@ from base.api_contracts.host.self_capability import (
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import write_label
+from meiva_meta_harness.agent_host.invocation.settlement.model_calls import book_model_calls
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError, OperationKey
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
 from meiva_meta_harness.domain.to_user.delivery.inline import visible_inline_content
@@ -373,6 +375,9 @@ class SelfCapability:
             raise RuntimeError("Questions are not configured on this host")
         await asyncio.to_thread(questions.close, agent, question_id, _identified_at_entry)
         self._notify(agent)
+
+    async def record_model_call(self, agent: UUID, call: CallUsage) -> None:
+        await asyncio.to_thread(book_model_calls, self._access.writes, agent, (call,))
 
     async def apply_steps(
         self,

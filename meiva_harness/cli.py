@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import random
 import sys
 from pathlib import Path
@@ -47,6 +48,7 @@ def _dispatch(command: str, raw: bytes) -> BaseModel:
 
         return read_records(RecordRequest.model_validate_json(raw))
     from base.api_contracts.harness.arp.jsonl import ModelsRequest, SDKModelRequest
+    from meiva_harness.sdk.booking import host_recorder
     from meiva_harness.sdk.model import describe_models, run_model
 
     if command == "models":
@@ -54,7 +56,9 @@ def _dispatch(command: str, raw: bytes) -> BaseModel:
     model_adapter: TypeAdapter[SDKModelRequest] = TypeAdapter(SDKModelRequest)
     model_request = model_adapter.validate_json(raw)
     clock = Clock(ClockConfig(model_request.timezone, None), timers=SYSTEM_TIMERS)
-    return run_model(model_request, clock, random.SystemRandom())
+    return run_model(
+        model_request, clock, random.SystemRandom(), record_call=host_recorder(os.environ)
+    )
 
 
 def _encode(command: str, raw: bytes, limit: int) -> bytes:

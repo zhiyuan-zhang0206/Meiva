@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import model_validator
 
-from base.api_contracts.harness.results import CommittedTurn, InputKey, TurnRef
+from base.api_contracts.harness.results import CallUsage, CommittedTurn, InputKey, TurnRef
 from base.api_contracts.harness.version import HarnessVersion, HarnessWire, Nonempty
 
 RECORD_BATCH_LIMIT = 64
@@ -38,11 +38,15 @@ class RecordRequest(HarnessWire):
 
 
 class RecordBatch(HarnessWire):
+    """The committed turns behind the requested items, and every model call made while the
+    requested inputs were worked on, whether or not their turn was committed."""
+
     version: HarnessVersion
     type: Literal["record_batch"]
     agent: UUID
     thread_id: Nonempty
     turns: tuple[CommittedTurn, ...]
+    calls: tuple[CallUsage, ...]
     consumed_without_final: tuple[InputKey, ...]
     missing_input_keys: tuple[InputKey, ...]
     missing_turn_refs: tuple[TurnRef, ...]

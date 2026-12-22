@@ -15,6 +15,7 @@ from base.api_contracts.harness.arp.commands import HarnessInput
 from base.api_contracts.harness.arp.jsonl import (
     RECORD_BATCH_LIMIT,
     AncestorFrame,
+    CallUsage,
     HostedContextFrame,
     InboundPeerFrame,
     InputMember,
@@ -112,6 +113,7 @@ class MeivaHarnessSessions:
         session_id = config.thread_id
         observations: dict[str, TurnObservation] = {}
         gaps: list[ProjectionGap] = []
+        calls: list[CallUsage] = []
         now = self._clock.now()
         for start in range(0, len(keys), RECORD_BATCH_LIMIT):
             batch_keys = tuple(keys[start : start + RECORD_BATCH_LIMIT])
@@ -132,6 +134,7 @@ class MeivaHarnessSessions:
             except (OSError, SubprocessError, ValueError) as error:
                 gaps.append(projection_gap("meiva", session_id, "records", str(error), now))
                 continue
+            calls.extend(batch.calls)
             for committed in batch.turns:
                 observation = observe_meiva_turn(committed)
                 observations[observation.turn_key] = observation
@@ -141,7 +144,7 @@ class MeivaHarnessSessions:
                     for key in batch.consumed_without_final
                 )
         turns = sorted(observations.values(), key=lambda item: item.result.checkpoint_id or "")
-        return RecordScan(tuple(turns), tuple(gaps))
+        return RecordScan(tuple(turns), tuple(gaps), tuple(calls))
 
     async def open_session(self, agent: UUID, first: HarnessTurn | None = None) -> HarnessSession:
         config = self._configs(agent)

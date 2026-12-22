@@ -12,6 +12,7 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.clock import Clock
 from base.clock.tests.fakes import system_clock
+from base.clock.tests.seeded_rng import seeded_rng
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.base_session import SessionBinding, SessionClock
 from base.lm.harness.codex import CodexConfig, JsonRpcError
@@ -281,6 +282,7 @@ def _codex_delivery(
         {AGENT: config},
         writes,
         clock=clock,
+        rng=seeded_rng(),
         recall_transport=None if decisions is None else decisions.transport,
         open_codex=open_codex,
     )
