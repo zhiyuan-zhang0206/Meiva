@@ -192,7 +192,6 @@ class CredentialSourceKind(StrEnum):
 
 
 class FactKind(StrEnum):
-    OPTIONAL_PORT = "optional_port"
     TEXT = "text"
     PATH = "path"
     PATH_LIST = "path_list"
@@ -271,7 +270,6 @@ _DEPLOY_CHILD_RECIPE = ProcessRecipe(
         LaunchFact("NEXT_TELEMETRY_DISABLED", required=False),
         LaunchFact(GATEWAY_URL_ENV, required=False),
         LaunchFact("MEIVA_TURBOPACK_ROOT", _PATH_FACT, required=False),
-        LaunchFact("NEXT_PUBLIC_GATEWAY_PORT", FactKind.OPTIONAL_PORT, required=False),
         LaunchFact("GIT_ALTERNATE_OBJECT_DIRECTORIES", _PATH_LIST_FACT, required=False),
         LaunchFact("GIT_INDEX_FILE", _PATH_FACT, required=False),
         LaunchFact("GIT_AUTHOR_NAME", required=False),
@@ -445,8 +443,6 @@ PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] =
         _process_lifecycle.ProcessKind.SHELL_COMMAND: _TOOL_RECIPE,
         _process_lifecycle.ProcessKind.CHROME: _BASE_RECIPE,
         _process_lifecycle.ProcessKind.BROWSER_COMPANION: _BASE_RECIPE,
-        _process_lifecycle.ProcessKind.SSH_TUNNEL: _BASE_RECIPE,
-        _process_lifecycle.ProcessKind.SSH_UPLOAD: _BASE_RECIPE,
         _process_lifecycle.ProcessKind.DESKTOP: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.UNCHANGED,
@@ -477,7 +473,7 @@ def _require_absolute(name: str, path: Path) -> Path:
 
 def _unmet_scalar(kind: FactKind, value: str) -> str | None:
     """What ``value`` should have been, or None when it fits the scalar ``kind``."""
-    if kind in (FactKind.INTEGER, FactKind.OPTIONAL_PORT):
+    if kind is FactKind.INTEGER:
         return None if value.isascii() and value.isdigit() else "an integer"
     if kind is FactKind.UUID:
         try:
@@ -490,8 +486,6 @@ def _unmet_scalar(kind: FactKind, value: str) -> str | None:
 def _normalized_fact(fact: LaunchFact, raw: object) -> str:
     if not isinstance(raw, str):
         raise TypeError(f"launch fact {fact.name} must be a string")
-    if fact.fact_kind is FactKind.OPTIONAL_PORT and raw == "":
-        return raw
     value = raw.strip()
     if not value:
         raise ValueError(f"launch fact {fact.name} must not be blank")

@@ -19,9 +19,6 @@ from pydantic import TypeAdapter
 
 from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
 from base.host.env.tests.port_lease import lease_ports
-from meiva_meta_harness.agent_host.invocation.host_authority.authority_store import (
-    AgentAuthorityStore,
-)
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     RouteConfig,
@@ -46,11 +43,8 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
     CLUSTER,
     OTHER_AGENT,
 )
-from meiva_meta_harness.domain.to_user.delivery.read_state import AdvanceSeen, apply_read_state
-from meiva_meta_harness.domain.to_user.delivery.sqlite_store import timeline_head_seq
 from meiva_meta_harness.fleet.config import read_fleet_bootstrap
 from meiva_meta_harness.host.host_bootstrap import meiva_token_file
-from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 HOST_TOKEN = "fixture-host-token-host-fixture-token"  # noqa: S105
 _RECEIPT = TypeAdapter(dict[str, object])
@@ -320,46 +314,6 @@ async def get_when(
                 if ready(response):
                     return response
             await asyncio.sleep(0.05)
-
-
-def seed_publications(home: Path) -> Path:
-    directory = home / "state" / "agents" / str(AGENT)
-    directory.mkdir(parents=True)
-    database = directory / "agent.db"
-    authority = AgentAuthorityStore(CLUSTER, AGENT, "mini")
-    created = datetime(2026, 9, 1, tzinfo=UTC)
-    # (id, source_key, mode, content, runtime_source_key)
-    publications: list[tuple[int, str, str, str | None, bytes | None]] = [
-        (12000, "inline", "naive", "A published answer", None),
-        (9007199254740993, "ref", "prefix", None, b"A" * 32),
-    ]
-    AGENT_DB.ensure(database, darwin=False, timeout_s=3)
-    with AGENT_DB.write(database, darwin=False, timeout_s=3) as conn:
-        authority.initialize(conn)
-        for publication_id, source_key, mode, content, _ref in publications:
-            _ = conn.execute(
-                "INSERT INTO timeline_items "
-                "(seq, rev, item_id, kind, status, show_timestamp, payload, "
-                "body_state, created_at, source_key, meta_json) "
-                "VALUES (?, ?, ?, 'assistant_message', 'completed', 1, ?, ?, ?, ?, ?)",
-                (
-                    publication_id,
-                    publication_id,
-                    f"pub:{source_key}",
-                    content if content is not None else "",
-                    "available" if content is not None else "unavailable",
-                    created.isoformat(),
-                    source_key,
-                    f'{{"reply_mode":"{mode}"}}',
-                ),
-            )
-            _ = conn.execute(
-                "INSERT INTO timeline_meta (singleton, rev) VALUES (1, ?) "
-                "ON CONFLICT(singleton) DO UPDATE SET rev = MAX(timeline_meta.rev, excluded.rev)",
-                (publication_id,),
-            )
-        apply_read_state(conn, AdvanceSeen(12000), timeline_head_seq=timeline_head_seq)
-    return database
 
 
 async def user_cli(home: Path, *args: str) -> tuple[int, str, str]:

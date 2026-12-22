@@ -74,7 +74,7 @@ def select_node_mode(
         return
     if raw(args, "node_config") is None and node_connection is None:
         parser.error(
-            f"meiva {command} needs a Node gateway connection: pass --node-config, set "
+            f"meiva {command} needs a host connection: pass --node-config, set "
             "MEIVA_NODE_CLIENT_CONFIG, or set MEIVA_NODE_HOME to a host home with its "
             "local token file"
         )
@@ -123,7 +123,7 @@ def _add_send_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
         "--source",
         default="user",
         choices=("user",),
-        help="provenance of the message; the Node gateway takes user chat only (default: user)",
+        help="provenance of the message; the host takes user chat only (default: user)",
     )
     parser.add_argument(
         "--queue",
@@ -200,7 +200,7 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     agents_p.add_argument(
         "--node-config",
         type=Path,
-        help="explicit Node gateway connection JSON",
+        help="explicit host connection JSON",
     )
     agents_p.set_defaults(node_connection=None)
     agents_sub = agents_p.add_subparsers(dest="agents_cmd", required=True)

@@ -54,7 +54,6 @@ from .contracts import (
     UserAttachmentRequest,
     UserCommandsQuery,
     UserEmpty,
-    UserHistory,
     UserLabel,
     UserLiveRosterQuery,
     UserSubmit,
@@ -118,7 +117,6 @@ class UserAccess:
     activity: Callable[[UserActivityQuery, UserAuthorize | None], Awaitable[JSONAnswer]] | None = (
         None
     )
-    history: Callable[[UserHistory], Awaitable[JSONAnswer]] | None = None
     questions: (
         Callable[
             [str, UserAgentTarget | UserAnswerQuestions, UUID, UserAuthorize],
@@ -258,15 +256,6 @@ class UserCapability:
         if activity is None:
             raise _missing("activity")
         return await activity(request, authorize)
-
-    async def history(
-        self, caller: UserCaller, request: UserHistory, authorize: UserAuthorize | None
-    ) -> JSONAnswer:
-        del caller, authorize
-        history = self._access.history
-        if history is None:
-            raise _missing("history")
-        return await history(request)
 
     async def questions(
         self,
@@ -558,14 +547,6 @@ class UserOperations:
     ) -> JSONAnswer:
         return await self._user.activity(caller, request, authorize)
 
-    async def user_history(
-        self,
-        caller: UserCaller,
-        request: UserHistory,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
-        return await self._user.history(caller, request, authorize)
-
     async def user_questions(
         self,
         caller: UserCaller,
@@ -759,7 +740,6 @@ def user_request_agent(request: BaseModel) -> UUID | None:
         (
             UserAgentTarget,
             UserSubmit,
-            UserHistory,
             UserTimelinePage,
             AgentSend,
             ChatViewSubmission,

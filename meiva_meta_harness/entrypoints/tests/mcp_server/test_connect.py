@@ -10,12 +10,11 @@ import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
-from uuid import UUID
 
 import psutil
 import pytest
 from mcp.shared.auth import OAuthToken
-from mcp.types import CallToolResult, ListToolsResult, TextContent
+from mcp.types import TextContent
 
 import meiva.mcps.browser as browser_mod
 import meiva.mcps.computer as computer_mod
@@ -26,7 +25,6 @@ from meiva.mcps.oauth import FileTokenStorage
 from meiva.mcps.policy import DaemonConfig
 from meiva.mcps.tests.line_streams import short_dir as short_dir
 from meiva.support.context.tests.agents import agent_uuid
-from meiva_meta_harness.entrypoints.mcp_server_entry import BrowserRequest
 from meiva_meta_harness.entrypoints.tests.mcp_server.daemon_support import (
     CDP_PORT,
     IDLE_PROCESS,
@@ -431,46 +429,6 @@ async def test_a_browser_server_is_dialed_directly(unit_home: Path, short_dir: P
         server.close()
         await server.wait_closed()
     assert [request["method"] for request in received] == ["list_tools"]
-
-
-async def test_headless_daemon_can_mount_injected_browser_without_local_socket(
-    unit_home: Path, short_dir: Path
-) -> None:
-    config = replace(daemon_config(short_dir), display_available=False)
-    write_servers(
-        unit_home,
-        {
-            "chrome": {
-                "command": "must-not-run",
-                "shared": "browser",
-                "requires": {"display": True},
-            },
-        },
-    )
-
-    class Browser:
-        client_agent_id: UUID | None = None
-
-        async def start(self) -> None:
-            return None
-
-        async def close(self) -> None:
-            return None
-
-        async def list_tools(self) -> ListToolsResult:
-            return ListToolsResult(tools=[])
-
-        async def call_tool(self, name: str, args: dict[str, object]) -> CallToolResult:
-            return CallToolResult(content=[TextContent(type="text", text=str(args["host"]))])
-
-    def factory(_: BrowserRequest) -> Browser:
-        return Browser()
-
-    session, stack = await daemon_mod.connect_server("chrome", config, {}, browser_factory=factory)
-    async with stack:
-        assert isinstance(session, Browser)
-        result = await session.call_tool("list_pages", {"host": "meiva://main-mini"})
-        assert result.content == [TextContent(type="text", text="meiva://main-mini")]
 
 
 async def test_a_computer_server_is_dialed_directly(unit_home: Path, short_dir: Path) -> None:

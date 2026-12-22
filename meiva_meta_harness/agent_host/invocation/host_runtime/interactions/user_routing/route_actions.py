@@ -16,7 +16,6 @@ from pydantic import BaseModel
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.open_question import OpenQuestionsFeed, QuestionsChanged
-from base.api_contracts.identity import parse_agent_uuid
 from meiva_meta_harness.agent_host.invocation.external.host_commands import HostCommands
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
@@ -37,12 +36,10 @@ from ...capabilities.user.contracts import (
     UserAgentTarget,
     UserAnswerQuestions,
     UserCommandsQuery,
-    UserHistory,
     UserSubmit,
     UserTimelinePage,
     user_json,
 )
-from ...history import read_history
 from ..file_routes import UserFiles
 from ..questions import HostQuestions, ResolvedQuestions
 from ..steps import HostSteps
@@ -110,21 +107,6 @@ class UserRouteActions:
         hours = None if query.hours is None else int(query.hours)
         activity = await asyncio.to_thread(self.usage_activity, agent, hours, authorize)
         return _json(200, activity.model_dump(mode="json"))
-
-    async def _user_history(self, query: UserHistory) -> JSONAnswer:
-        agent = parse_agent_uuid(query.agent)
-        if agent not in self.inactive_agents:
-            _ = self.require_agent(agent)
-        rows = await asyncio.to_thread(
-            read_history,
-            self.writes,
-            agent,
-            after_id=int(query.after_id),
-            limit=query.limit + 1,
-        )
-        entries = rows[: query.limit]
-        next_id = entries[-1]["publication_id"] if len(rows) > query.limit else None
-        return _json(200, {"entries": entries, "next_after_id": next_id})
 
     async def _user_questions(
         self,

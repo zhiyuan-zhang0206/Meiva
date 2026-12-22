@@ -72,8 +72,7 @@ const nextConfig: NextConfig = {
           // control Referer disclosure granularity
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           // CSP needs a unique nonce for every response, which `headers()`
-          // cannot provide. src/proxy.ts emits it after deriving the gateway origin
-          // from the same NEXT_PUBLIC_* deployment settings as the API client.
+          // cannot provide. src/proxy.ts emits it.
         ],
       },
     ];

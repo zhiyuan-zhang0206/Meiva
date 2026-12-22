@@ -98,7 +98,6 @@ def emit_computer_action(
     *,
     helper: DesktopHelper | None = None,
     app_name: str | None = None,
-    target_host: str = "local",
 ) -> None:
     if agent_id is None:
         return
@@ -120,7 +119,6 @@ def emit_computer_action(
                 "coords": audit_coords(tool, args, result),
                 "path": result.get("path") if tool == "snapshot" and result else None,
                 "task_id": args.get("task_id"),
-                "target_host": target_host,
             },
         )
     except Exception as exc:

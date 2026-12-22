@@ -251,7 +251,7 @@ def test_bridge_and_timeline_wire_round_trip() -> None:
 
 
 def test_live_chat_liveness_wire_round_trip_and_invariants() -> None:
-    caps = LiveOperations(submit=True, stop=True)
+    caps = LiveOperations(stop=True)
     legacy_roster = LiveRosterAgent(
         agent=_AGENT, harness="codex", node="mini", capabilities=caps, alias="1"
     )
@@ -325,7 +325,7 @@ def test_live_chat_liveness_wire_round_trip_and_invariants() -> None:
                     "agent": str(_AGENT),
                     "harness": "codex",
                     "node": "mini",
-                    "capabilities": {"submit": True, "stop": True},
+                    "capabilities": {"stop": True},
                     "alias": "1",
                     **bad,
                 }

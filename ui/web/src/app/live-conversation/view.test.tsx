@@ -22,7 +22,7 @@ const row: LiveChatAgent = {
   node: "mini",
   harness: "claude_code",
   alias: "42",
-  capabilities: { submit: true, stop: true, attachments: true },
+  capabilities: { stop: true, attachments: true },
 };
 
 function v4Item(overrides: Partial<TimelineItemV4> & Pick<TimelineItemV4, "item_id" | "seq" | "rev" | "kind" | "payload">): TimelineItemV4 {

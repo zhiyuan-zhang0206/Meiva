@@ -1,5 +1,3 @@
-# meiva:link docs/history/2026-12-12/manual-unread-read-state.md
-
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass

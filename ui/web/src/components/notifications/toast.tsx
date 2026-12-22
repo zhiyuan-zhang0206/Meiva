@@ -2,8 +2,7 @@
 
 // meiva:note
 // ToastHost — the ONE renderer for the store's toast slot, mounted at the
-// app root (Providers) so an error toast from ANY route (/control, /fleet,
-// /insights, …) is actually visible. Stacking context z-[100] ensures open
+// app root (Providers) so an error toast from ANY route is actually visible. Stacking context z-[100] ensures open
 // Radix Dialog / Popover overlays (z-50 portals at end of document.body) never
 // cover or dim error toasts.
 // role="alert" makes the toast reach a screen reader immediately (errors

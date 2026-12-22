@@ -13,7 +13,7 @@ import { useLiveConversation } from "./view";
 const agentA: LiveChatAgent = {
   agent: "0190a000-0000-7000-8000-000000459104",
   node: "mini", harness: "claude_code", alias: "9984",
-  capabilities: { submit: true, stop: true },
+  capabilities: { stop: true },
 };
 const agentB: LiveChatAgent = { ...agentA, agent: "0190a000-0000-7000-8000-000000450221", alias: "221" };
 

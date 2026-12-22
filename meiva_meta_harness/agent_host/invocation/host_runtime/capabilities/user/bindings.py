@@ -32,7 +32,6 @@ from .contracts import (
     UserAttachmentRequest,
     UserCommandsQuery,
     UserEmpty,
-    UserHistory,
     UserLabel,
     UserLiveRosterQuery,
     UserSubmit,
@@ -137,17 +136,6 @@ USER_ACTIVITY = OperationBinding(
         placement="routed",
         action="activity",
         local_path="/activity",
-    ),
-)
-USER_HISTORY = OperationBinding(
-    key="user_history",
-    family="user",
-    description="Read one Agent's imported publication history.",
-    user=user_binding(
-        UserHistory,
-        call=UserOperations.user_history,
-        placement="local",
-        local_path="/history",
     ),
 )
 USER_QUESTIONS = OperationBinding(
@@ -470,7 +458,6 @@ USER_BINDINGS: tuple[OperationBinding, ...] = (
     USER_TIMELINE,
     USER_SEND_MESSAGE,
     USER_ACTIVITY,
-    USER_HISTORY,
     USER_QUESTIONS,
     USER_ANSWER_QUESTIONS,
     USER_STEPS,

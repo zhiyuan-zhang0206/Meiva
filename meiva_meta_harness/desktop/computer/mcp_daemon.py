@@ -17,7 +17,7 @@ import os
 import socket
 import sys
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -35,12 +35,6 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.env.port_table import FIXED_PORTS
 from base.host.env.process_lifecycle import ProcessKind, SidecarKind
 from base.host.env.processes import ProcessHomes, process_environment
-from base.host.remote_hosts import (
-    RemoteHostConfig,
-    RemoteHostConfigError,
-    ResolvedTarget,
-    TargetResolutionError,
-)
 from base.host.system.hostport import Host
 from base.host.system.probes import permissions_helper_incapability
 from base.log import logger
@@ -48,9 +42,8 @@ from base.native_process.loaded_commit import LoadedCommit
 from base.paths import computer_mcp_socket, ensure_mcp_socket_parent
 from base.paths.home import user_home as resolve_user_home
 from base.telemetry.process_logging import init_gateway_process
-from meiva_meta_harness.desktop.remote import RemoteTransportRouter
 from meiva_meta_harness.desktop.sidecar_launch import add_launch_arguments, resolve_launch
-from meiva_meta_harness.host.permissions_helper.client import PermissionsHelperError, helper_client
+from meiva_meta_harness.host.permissions_helper.client import helper_client
 
 from . import session
 from .action_telemetry import emit_computer_action
@@ -192,7 +185,7 @@ async def bounded_cleanup(
 _WIRE_REQUEST = TypeAdapter(WireRequest)
 
 
-class ComputerMcpDaemon(session.LocalTargetMixin):
+class ComputerMcpDaemon:
     """Unix-socket server for the computer-mcp line protocol."""
 
     def __init__(
@@ -203,32 +196,15 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
         helper: DesktopHelper | None,
         clock: Clock,
         home: Path,
-        local_machine: str | None = None,
-        user_home: Path | None = None,
-        remote_helper_factory: Callable[[RemoteHostConfig, UUID | None], DesktopHelper]
-        | None = None,
         source_sha: str | None = None,
     ) -> None:
         self._source_sha = source_sha
         self._helper, self._clock, self._home, self._sock = helper, clock, home, sock
-        self._router: RemoteTransportRouter[DesktopHelper] = RemoteTransportRouter(
-            clock=clock,
-            home=home,
-            local_machine=local_machine,
-            user_home=user_home,
-            lease_s=config.computer_use_lease_s,
-            remote_helper_factory=remote_helper_factory,
-        )
-        self._targets = session.TargetSessionRegistry(config, timers=clock)
+        self._default_lease_s = config.computer_use_lease_s
+        self._state = session.DesktopState.create(config, timers=clock)
         # Active client handler tasks, so shutdown can close them instead of
         # hanging in server.wait_closed() behind a client that never disconnects.
         self._clients: set[asyncio.Task[None]] = set()
-
-    def _state_for(self, target_uri: str) -> session.TargetSessionState:
-        return self._targets.state_for(target_uri)
-
-    def close(self) -> None:
-        self._router.close()
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
@@ -269,8 +245,7 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
                 "ok": True,
                 "result": ComputerDaemonStatus(
                     local_available=self._helper is not None,
-                    holder=self._targets.state_for("local").screen.holder,
-                    holders=self._targets.holders_snapshot(),
+                    holder=self._state.screen.holder,
                 ).model_dump(mode="json"),
             }
         if method == "list_tools":
@@ -292,52 +267,44 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
             return {"id": req_id, "ok": False, "error": "agent_id must be an Agent UUID"}
         return await self._call_tool(tool, raw_obj, agent_id, req_id)
 
-    def _helper_for_target(self, target: ResolvedTarget, agent_id: UUID | None) -> DesktopHelper:
-        if target.kind != "local":
-            return self._router.ssh_helper_for(target.name, agent_id)
-        if self._helper is None:
-            raise PermissionsHelperError(NO_LOCAL_DESKTOP_ERR)
-        return self._helper
-
     async def _call_tool(
         self, tool: str, args: dict[str, object], agent_id: UUID | None, req_id: int
     ) -> Response:
-        raw_host = args.get("host")
-        try:
-            target = self._router.resolve(raw_host)
-        except (TargetResolutionError, RemoteHostConfigError) as exc:
+        if unknown := _unknown_arguments(tool, args):
+            error = f"computer tool {tool!r} got unknown argument(s): {', '.join(unknown)}"
+            return self._audit_reply(req_id, agent_id, tool, args, ("error", error, None))
+        state = self._state
+        if tool == "acquire_control":
+            verdict = await state.acquire_control(
+                agent_id,
+                args,
+                local_available=self._helper is not None,
+                default_lease_s=self._default_lease_s,
+                now_fn=self._clock.now,
+            )
+            return self._audit_reply(req_id, agent_id, tool, args, verdict)
+        if tool == "release_control":
+            outcome, error, body, resp_err = await state.release_control(
+                agent_id, args, helper=self._helper
+            )
             return self._audit_reply(
                 req_id,
                 agent_id,
                 tool,
                 args,
-                ("error", str(exc), None),
-                target_host=str(raw_host or "local"),
+                (outcome, error, body),
+                helper=self._helper,
+                resp_error=resp_err,
             )
-        tool_args = {k: v for k, v in args.items() if k != "host"}
-        state = self._targets.state_for(target.canonical_uri)
-        if tool == "acquire_control":
-            return await self._acquire_control(agent_id, tool_args, req_id, target, state)
-        if tool == "release_control":
-            return await self._release_control(agent_id, tool_args, req_id, target, state)
-        if target.kind == "local" and self._helper is None:
+        if self._helper is None:
             return self._audit_reply(
-                req_id,
-                agent_id,
-                tool,
-                tool_args,
-                ("error", NO_LOCAL_DESKTOP_ERR, None),
-                target_host=target.canonical_uri,
+                req_id, agent_id, tool, args, ("error", NO_LOCAL_DESKTOP_ERR, None)
             )
-        newly_acquired, busy_err = await state.acquire_implicit(
-            agent_id, priority_name=priority(tool_args), target_uri=target.canonical_uri
-        )
+        busy_err = await state.acquire_implicit(agent_id, priority_name=priority(args))
         if busy_err is not None:
             return {"id": req_id, "ok": False, "error": busy_err}
         async with state.action_lock:
-            return await self._execute_locked(
-                target, state, tool, tool_args, agent_id, req_id, newly_acquired=newly_acquired
-            )
+            return await self._execute_locked(self._helper, tool, args, agent_id, req_id)
 
     def _audit_reply(
         self,
@@ -347,129 +314,61 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
         args: dict[str, object],
         verdict: tuple[str, str | None, dict[str, object] | None],
         *,
-        target_host: str,
         helper: DesktopHelper | None = None,
-        app_name: str | None = None,
         resp_error: str | None = None,
     ) -> Response:
         outcome, error, body = verdict
-        emit_computer_action(
-            agent_id,
-            tool,
-            args,
-            outcome,
-            error,
-            result=body,
-            helper=helper,
-            app_name=app_name,
-            target_host=target_host,
-        )
+        emit_computer_action(agent_id, tool, args, outcome, error, result=body, helper=helper)
         if body is None:
             return {"id": req_id, "ok": False, "error": resp_error or error or f"{tool} failed"}
         return {"id": req_id, "ok": True, "result": mcp_result(body)}
 
     async def _execute_locked(
         self,
-        target: ResolvedTarget,
-        state: session.TargetSessionState,
+        helper: DesktopHelper,
         tool: str,
-        tool_args: dict[str, object],
+        args: dict[str, object],
         agent_id: UUID | None,
         req_id: int,
-        *,
-        newly_acquired: bool = False,
     ) -> Response:
-        stamp, is_ssh = snapshot_stamp(self._clock.now()), target.kind == "ssh"
-        run_sync = lambda: state.run_target_tool(  # noqa: E731
-            lambda: self._helper_for_target(target, agent_id),
+        state = self._state
+        result, error, aborted = state.run_tool(
+            helper,
             tool,
-            tool_args,
+            args,
             agent_id,
-            stamp=stamp,
+            stamp=snapshot_stamp(self._clock.now()),
             home=self._home,
-            helper_errors=(PermissionsHelperError, TargetResolutionError, RemoteHostConfigError),
-            capture_app=is_ssh,
-        )
-        result, error, aborted, app_name, helper = (
-            await asyncio.to_thread(run_sync) if is_ssh else run_sync()
         )
         if aborted:
+            session.hide_badge(helper)
             _ = await state.screen.release(None)
             state.mouse_holder = None
-        elif newly_acquired and agent_id is not None and (helper is None or (is_ssh and error)):
-            _ = await state.screen.release(agent_id)
         if error is None and result is not None:
-            state.attach_in_band_lease_reminder(
-                result, agent_id, target_uri=target.canonical_uri, now=self._clock.now()
-            )
+            state.attach_in_band_lease_reminder(result, agent_id, now=self._clock.now())
         return self._audit_reply(
             req_id,
             agent_id,
             tool,
-            tool_args,
-            ("error" if error is not None else "ok", error, result),
-            target_host=target.canonical_uri,
-            helper=None if is_ssh else helper,
-            app_name=app_name,
-        )
-
-    async def _acquire_control(
-        self,
-        agent_id: UUID | None,
-        args: dict[str, object],
-        req_id: int,
-        target: ResolvedTarget,
-        state: session.TargetSessionState,
-    ) -> Response:
-        def _remote_acq(ttl: int) -> dict[str, object]:
-            return self._router.acquire_remote_ssh(target.name, agent_id, ttl_seconds=ttl)
-
-        verdict = await session.acquire_target_control(
-            state,
-            agent_id=agent_id,
-            args=args,
-            target_kind=target.kind,
-            target_uri=target.canonical_uri,
-            local_available=self._helper is not None,
-            acquire_remote=_remote_acq if target.kind == "ssh" else None,
-            default_lease_s=self._targets.default_lease_s,
-            now_fn=self._clock.now,
-        )
-        return self._audit_reply(
-            req_id, agent_id, "acquire_control", args, verdict, target_host=target.canonical_uri
-        )
-
-    async def _release_control(
-        self,
-        agent_id: UUID | None,
-        args: dict[str, object],
-        req_id: int,
-        target: ResolvedTarget,
-        state: session.TargetSessionState,
-    ) -> Response:
-        def _remote_rel() -> tuple[bool, str | None]:
-            return self._router.release_remote_ssh(target.name, force=bool(args.get("force")))
-
-        helper = self._helper if target.kind == "local" else None
-        outcome, error, body, resp_err = await session.release_target_control(
-            state,
-            agent_id=agent_id,
-            args=args,
-            target_kind=target.kind,
-            target_uri=target.canonical_uri,
-            helper=helper,
-            release_remote=_remote_rel if target.kind == "ssh" else None,
-        )
-        return self._audit_reply(
-            req_id,
-            agent_id,
-            "release_control",
             args,
-            (outcome, error, body),
-            target_host=target.canonical_uri,
+            ("error" if error is not None else "ok", error, result),
             helper=helper,
-            resp_error=resp_err,
         )
+
+
+# meiva:note
+# Argument names the tool does not declare. Ignoring one would act on this desktop for a caller
+# that asked for something else. An unknown tool name is left to the dispatch to report.
+def _unknown_arguments(tool: str, args: dict[str, object]) -> list[str]:
+    schema = next(
+        (declared["input_schema"] for declared in TOOLS if declared["name"] == tool), None
+    )
+    if not is_object_dict(schema):
+        return []
+    properties = schema.get("properties")
+    if not is_object_dict(properties):
+        raise TypeError(f"computer tool {tool!r} declares no properties")
+    return sorted(args.keys() - properties.keys())
 
 
 async def socket_in_use(path: Path) -> bool:
@@ -527,20 +426,11 @@ async def run(
     helper: DesktopHelper | None,
     clock: Clock,
     home: Path,
-    local_machine: str | None = None,
-    user_home: Path | None = None,
     source_sha: str | None = None,
     config: ComputerUseConfig,
 ) -> None:
     daemon = ComputerMcpDaemon(
-        config,
-        sock,
-        helper=helper,
-        clock=clock,
-        home=home,
-        local_machine=local_machine,
-        user_home=user_home,
-        source_sha=source_sha,
+        config, sock, helper=helper, clock=clock, home=home, source_sha=source_sha
     )
     path = Path(daemon._sock)
     ensure_mcp_socket_parent(path)
@@ -574,7 +464,6 @@ async def run(
             await bounded_cleanup(
                 server, daemon._clients, drain_s=config.computer_use_shutdown_drain_s
             )
-            daemon.close()
             with suppress(OSError):
                 path.unlink()
             logger.info("[computer-mcp] shutting down")
@@ -640,8 +529,6 @@ def main(argv: Sequence[str] | None = None) -> None:
             helper=local_helper,
             clock=clock,
             home=process_home,
-            local_machine=_safe_machine_name(machine),
-            user_home=homes.user_home,
             source_sha=image.sha,
             config=COMPUTER_USE_CONFIG,
         )

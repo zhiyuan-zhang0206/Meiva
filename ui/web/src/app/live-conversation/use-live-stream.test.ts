@@ -11,7 +11,7 @@ const row: LiveChatAgent = {
   node: "node-a",
   harness: "claude_code",
   alias: "1",
-  capabilities: { submit: true, stop: true },
+  capabilities: { stop: true },
 };
 
 it("opens stream with after_rev, advances lastRevRef on item_upsert, and triggers onResync", async () => {

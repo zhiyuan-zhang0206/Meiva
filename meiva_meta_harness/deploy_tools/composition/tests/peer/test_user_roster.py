@@ -77,7 +77,7 @@ def _peer_roster(node: str, agents: tuple[UUID, ...]) -> httpx.Response:
             agent=agent,
             harness=Harness.MEIVA,
             node=node,
-            capabilities=LiveOperations(submit=False, stop=False),
+            capabilities=LiveOperations(stop=False),
         )
         for agent in agents
     )
@@ -332,7 +332,7 @@ def test_visible_roster_keeps_active_workers_count_strictly_equal_to_active_suba
     root_stale = UUID("0190a000-0000-7000-8000-000000002101")
     root_mixed = UUID("0190a000-0000-7000-8000-000000000305")
     child_active = UUID("0190a000-0000-7000-8000-000000009694")
-    caps = LiveOperations(submit=True, stop=True)
+    caps = LiveOperations(stop=True)
     entries = {
         root_stale: LiveUserAgent(
             agent=root_stale,

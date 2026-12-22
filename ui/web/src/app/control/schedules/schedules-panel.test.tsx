@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { fakeBrowser, type FakeBrowser } from "@/lib/browser/testing";
+import type { FakeBrowser } from "@/lib/browser/testing";
 import type { NodeSchedulesSnapshot, NodeScheduleTarget, ScheduleSummary } from "@/lib/contracts/types";
 import type { NodeSchedulesClient } from "@/lib/transport/api";
 import { ApiProvider, WallClockProvider } from "@/lib/transport/transport-context";
@@ -292,46 +292,6 @@ describe("SchedulesPanel", () => {
     }
   });
 
-  it("deep-links to ?schedule=<id> by expanding, highlighting, and scrolling that row into view", async () => {
-    const second = scheduleRow({ id: 2, name: "linked-schedule" });
-    transport.nodeSchedules.list.mockResolvedValue(snapshot([SCHEDULE, second]));
-    transport.nodeSchedules.logs.mockResolvedValue({ source: "latest", lines: ["linked-log"] });
-    transport.nodeSchedules.runs.mockResolvedValue([]);
-
-    const browser = fakeBrowser({ href: "/control?schedule=2#schedules" });
-    wrap(<SchedulesPanel />, browser);
-
-    const linkedCell = await screen.findByText("linked-schedule");
-    const row = linkedCell.closest("tr");
-    expect(row?.getAttribute("data-highlighted")).toBe("true");
-    expect(screen.getByLabelText<HTMLSelectElement>("Schedule scope").value).toBe("all");
-    await waitFor(() => expect(screen.getByText("linked-log")).toBeTruthy());
-    expect(browser.actions.scrolled.some((entry) => entry.target === row)).toBe(true);
-  });
-
-  it("ignores invalid ?schedule query parameters", async () => {
-    transport.nodeSchedules.list.mockResolvedValue(snapshot([SCHEDULE]));
-    const browser = fakeBrowser({ href: "/control?schedule=not-a-number#schedules" });
-    wrap(<SchedulesPanel />, browser);
-
-    const cell = await screen.findByText("custom-nightly");
-    expect(cell.closest("tr")?.getAttribute("data-highlighted")).toBeNull();
-    expect(transport.nodeSchedules.logs.mock.calls).toEqual([]);
-  });
-
-  it("expands and highlights the focusedScheduleId passed from the Settings modal", async () => {
-    const second = scheduleRow({ id: 2, name: "modal-linked-schedule" });
-    transport.nodeSchedules.list.mockResolvedValue(snapshot([SCHEDULE, second]));
-    transport.nodeSchedules.logs.mockResolvedValue({ source: "latest", lines: ["modal-log"] });
-    transport.nodeSchedules.runs.mockResolvedValue([]);
-
-    wrap(<SchedulesPanel focusedScheduleId={2} />);
-
-    const linkedCell = await screen.findByText("modal-linked-schedule");
-    const row = linkedCell.closest("tr");
-    expect(row?.getAttribute("data-highlighted")).toBe("true");
-    await waitFor(() => expect(screen.getByText("modal-log")).toBeTruthy());
-  });
 });
 
 describe("Schedule status", () => {

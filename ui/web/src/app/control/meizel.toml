@@ -1,10 +1,9 @@
-exports = ["anchor", "section.tsx", "settings-modal.tsx", "status", "visibility.tsx"]
+exports = ["section.tsx", "settings-modal.tsx", "visibility.tsx"]
 
 [uses]
-"page.test.tsx" = ["page.tsx", "settings-modal.tsx"]
 "schedules" = ["visibility.tsx"]
 "section.test.tsx" = ["section.tsx"]
 "section.tsx" = ["visibility.tsx"]
-"settings-modal.tsx" = ["anchor", "display", "schedules", "section.tsx", "status"]
-"status" = ["visibility.tsx"]
+"settings-modal.test.tsx" = ["settings-modal.tsx"]
+"settings-modal.tsx" = ["schedules", "section.tsx"]
 "visibility.test.tsx" = ["visibility.tsx"]

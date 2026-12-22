@@ -19,8 +19,8 @@ def payload(response: Response) -> dict[str, Any]:
 async def test_region_snapshot_preserves_global_scale_and_ocr_cache(
     desktop: Desktop,
 ) -> None:
-    desktop.daemon._scale = 1
-    desktop.daemon._ocr_cache["items"] = [
+    desktop.daemon._state.scale = 1
+    desktop.daemon._state.ocr_cache["items"] = [
         {"text": "previous whole-screen text", "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
     ]
     FakeOcr([{"text": "region text", "x": 10.0, "y": 20.0}])
@@ -36,8 +36,8 @@ async def test_region_snapshot_preserves_global_scale_and_ocr_cache(
         "scale": 2,
         "pixels": {"width": 400, "height": 200},
     }
-    assert desktop.daemon._scale == 1
-    assert desktop.daemon._ocr_cache["items"] == [
+    assert desktop.daemon._state.scale == 1
+    assert desktop.daemon._state.ocr_cache["items"] == [
         {"text": "previous whole-screen text", "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
     ]
     assert result["ocr"][0]["text"] == "region text"
@@ -56,7 +56,7 @@ async def test_window_snapshot_carries_identity_but_refuses_global_pointer(
     assert desktop.action("screencapture_window")["pid"] == 77
     response = await desktop.call("click", {"x": 1, "y": 1, "frame": result["frame"]})
     assert response["ok"] is False and "unsupported" in response["error"]
-    assert desktop.daemon._scale == 2
+    assert desktop.daemon._state.scale == 2
 
 
 async def test_inventory_keeps_nullable_metadata_and_exact_app_selector(desktop: Desktop) -> None:

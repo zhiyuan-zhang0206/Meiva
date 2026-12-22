@@ -156,7 +156,7 @@ def _raise(error: httpx.TransportError) -> _Handler:
     ("error", "said"),
     [
         (httpx.ReadTimeout("slow"), "did not answer in time (10 s)"),
-        (httpx.ConnectError("refused"), "Node gateway is unreachable"),
+        (httpx.ConnectError("refused"), "host is unreachable"),
     ],
 )
 def test_a_timeout_is_told_apart_from_an_unreachable_gateway(

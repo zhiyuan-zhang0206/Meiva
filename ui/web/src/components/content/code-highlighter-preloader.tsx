@@ -8,7 +8,7 @@
 // see python-code.tsx for the lazy-load + intent-prefetch contract).
 //
 // Mount once per page that can show code blocks (home timeline,
-// /control/schedules' script viewer) — not in the root layout, since not
+// Settings > Schedules' script viewer) — not in the root layout, since not
 // every route needs it.
 //
 // requestIdleCallback runs after paint and pending input have been

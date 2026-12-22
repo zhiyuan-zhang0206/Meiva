@@ -2,6 +2,7 @@ import asyncio
 import socket
 from collections.abc import AsyncIterator
 from hashlib import sha256
+from pathlib import Path
 from typing import cast
 
 import httpx
@@ -124,13 +125,14 @@ async def test_unreachable_upstream_is_503_and_backend_stays_available() -> None
         assert (await client.get("/healthz")).status_code == 200
 
 
-def test_listener_config_validates_the_optional_web_upstream_port() -> None:
+def test_listener_config_validates_the_optional_web_upstream_port(tmp_path: Path) -> None:
     def build(upstream: int | None) -> BrowserListenerConfig:
         return build_browser_listener(
             host="127.0.0.1",
             port=18280,
             token_digest=sha256(b"fixture").hexdigest(),
             mint_session=lambda: "s",
+            session_db_path=tmp_path / "sessions.sqlite3",
             web_upstream_port=upstream,
         )
 

@@ -13,11 +13,11 @@ import { LiveChat } from "./index";
 const ROSTER = "/api/chat/live/agents";
 const PARENT: LiveChatAgent = {
   agent: "0190a000-0000-7000-8000-000000000001", alias: "305", node: "mini",
-  harness: "claude_code", capabilities: { submit: true, stop: true },
+  harness: "claude_code", capabilities: { stop: true },
 };
 const HIDDEN: LiveChatAgent = {
   agent: "0190a000-0000-7000-8000-000000000002", alias: "11001", node: "mini",
-  harness: "claude_code", capabilities: { submit: true, stop: true },
+  harness: "claude_code", capabilities: { stop: true },
 };
 
 function harness(answer: (path: string) => { agents: LiveChatAgent[]; unavailable_hosts?: string[] }) {

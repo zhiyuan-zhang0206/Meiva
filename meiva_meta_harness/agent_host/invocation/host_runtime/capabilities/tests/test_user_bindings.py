@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from hashlib import sha256
+from pathlib import Path
 
 import httpx
 import pytest
@@ -211,7 +212,7 @@ async def test_user_binding_admits_only_an_user_principal() -> None:
     del operation, operation_row
 
 
-async def test_user_session_transport_requires_authentication() -> None:
+async def test_user_session_transport_requires_authentication(tmp_path: Path) -> None:
     calls: list[str] = []
 
     async def call_host(action: str, payload: dict[str, object]) -> Response:
@@ -225,6 +226,7 @@ async def test_user_session_transport_requires_authentication() -> None:
         monotonic=lambda: 0.0,
         wall_clock=lambda: 0.0,
         mint_session=lambda: "s" * 40,
+        session_db_path=tmp_path / "sessions.sqlite3",
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"

@@ -52,8 +52,8 @@ def compose_summary_message(summary: str, *, inputs: TimestampPolicy) -> str:
     behalf when its context is replaced. Shared by every compact path so the
     framing is identical across forced / command / spontaneous compaction.
     The header itself (with the rationale for its wording) lives in
-    `meiva_harness/agent/messages/__init__.py:COMPACT_SUMMARY_HEADER` — the read-side classifier
-    (base/api_contracts/conversation/context_breakdown.py) keys on it too."""
+    `meiva_harness/agent/messages/__init__.py:COMPACT_SUMMARY_HEADER`, where the
+    read-side classifier keys on it."""
     # meiva:note
     # Keep the classifier heading first; the optional stamp belongs to the summary body.
     return CONTEXT_SUMMARY_TAG.wrap(f"{COMPACT_SUMMARY_HEADER}\n\n{inputs.prefix()}{summary}")

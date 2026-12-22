@@ -32,7 +32,6 @@ _GIT_TIMEOUT_S = 10
 # meiva:note
 # A sealed release tree carries no `.git`; this file at its root is where its identity lives
 # instead. The stager writes it before sealing, so it is part of the sealed tree.
-# meiva:link future/infra/lifecycle/release-dir-atomic-code-swap.md
 RELEASE_RECORD = ".meiva-release.json"
 RELEASE_SCHEMA = "meiva-source-release/v1"
 _RECORD_FIELDS = frozenset({"schema", "commit", "code_version", "committed_at"})

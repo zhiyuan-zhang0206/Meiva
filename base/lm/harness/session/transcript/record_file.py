@@ -54,7 +54,6 @@ _STREAM_CHUNK_BYTES = 1024 * 1024
 
 
 def extend_jsonl_anchor(anchor: str, data: bytes) -> str:
-    # meiva:link meiva_meta_harness/agent_host/history/docs/range-read-contracts.md
     digest = bytes.fromhex(anchor)
     view = memoryview(data)
     position = 0
@@ -406,7 +405,6 @@ class ZstdRecordFile(RecordFile):
 
     @override
     def _sealed_bytes(self, low: int, end: int) -> bytes:
-        # meiva:link meiva_meta_harness/agent_host/history/docs/range-read-contracts.md
         if end > MAX_BLOCK_BYTES:
             raise RecordReadBudgetError("The archive prefix exceeds the decompression budget")
         with (

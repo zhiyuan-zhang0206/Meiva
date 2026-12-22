@@ -1,5 +1,0 @@
-exports = ["display-panel.tsx"]
-
-[uses]
-"display-panel.test.tsx" = ["display-panel.tsx"]
-"display-panel.tsx" = ["_rows.tsx"]

@@ -12,17 +12,14 @@ import type {
   AgentStepsSnapshot,
   AgentUuid,
   ChatQuote,
-  InspectorScheduleInfo,
   LiveShell,
   PendingChatMessage,
   StepItem,
 } from "@/lib/contracts/types";
 import { useNow } from "@/lib/format/now/use-now";
-import { formatScheduleFrequency, scheduleTriggerLabel } from "@/lib/format/schedule";
-import { formatRelative, formatUptime } from "@/lib/format/time";
-import { useTimeFormat } from "@/lib/format/use-time-format";
+import { formatUptime } from "@/lib/format/time";
 import { cn, formatFileSize, isRasterImageType } from "@/lib/format/utils";
-import { harnessDisplayName, harnessLabel } from "@/lib/harness/harness";
+import { harnessDisplayName } from "@/lib/harness/harness";
 import { FLEX, FLEX_1, FLEX_COL, MIN_W_0 } from "@/lib/layout/layout";
 import { useWallNow } from "@/lib/transport/transport-context";
 
@@ -240,57 +237,6 @@ export function RunningDockPanel({
           </section>
         )}
       </div>
-    </ScrollArea>
-  );
-}
-
-export function SchedulesDockPanel({
-  schedules,
-}: {
-  schedules: readonly InspectorScheduleInfo[];
-}) {
-  const now = useNow(1_000, useWallNow());
-  const { formatAbsolute } = useTimeFormat();
-  if (schedules.length === 0) return null;
-
-  return (
-    <ScrollArea viewportClassName={DOCK_BODY_MAX_HEIGHT_CLASS}>
-      <ul data-testid="dock-panel-schedules" className="divide-y divide-border/40 px-3 py-1.5">
-        {schedules.map((schedule, index) => {
-          const next = schedule.enabled ? schedule.next_launch_at : null;
-          const rightLabel = !schedule.enabled ? "Paused" : formatScheduleFrequency(schedule);
-          const harnessName = schedule.harness ? harnessLabel(schedule.harness) : null;
-          const tooltip = [
-            schedule.name,
-            scheduleTriggerLabel(schedule),
-            schedule.status,
-            harnessName,
-            schedule.machine,
-          ].filter(Boolean).join(" · ");
-          return (
-            <li
-              key={schedule.source === "harness" ? `harness:${schedule.external_id ?? index}` : `platform:${schedule.id ?? index}`}
-              title={tooltip}
-              className={cn("min-h-7 items-center gap-2 py-1 text-[13px] leading-[18px]", FLEX)}
-            >
-              <span className={cn("truncate text-foreground", FLEX_1, MIN_W_0)}>
-                {schedule.name}
-              </span>
-              <span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground">
-                {schedule.status === "error" ? "error" : rightLabel}
-                {next && (
-                  <>
-                    {" · "}
-                    <time dateTime={next} title={formatAbsolute(next)}>
-                      {formatRelative(next, now)}
-                    </time>
-                  </>
-                )}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
     </ScrollArea>
   );
 }

@@ -109,13 +109,10 @@ def _live_snapshot(host: LiveHostStatus) -> NodeStatusSnapshot:
     )
     peers: list[NodeStatusObservation] = []
     for peer in host.peers:
-        seen_at = None if peer.state == "unverified" else seen
-        observed = NodeStatusService(
-            service="agent_host_peer", state=peer.state, observed_at=seen_at
-        )
+        observed = NodeStatusService(service="agent_host_peer", state=peer.state, observed_at=seen)
         peers.append(
             NodeStatusObservation(
-                node=peer.node, state=peer.state, observed_at=seen_at, services=(observed,)
+                node=peer.node, state=peer.state, observed_at=seen, services=(observed,)
             )
         )
     return NodeStatusSnapshot(

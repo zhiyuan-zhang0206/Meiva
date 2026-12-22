@@ -163,15 +163,9 @@ class LiveShell(_Wire):
 
 
 class LiveOperations(_Wire):
-    submit: bool
     stop: bool
-    set_chat_visibility: Literal[True] | None = Field(default=None, exclude_if=_unset)
-    advance_chat_seen: Literal[True] | None = Field(default=None, exclude_if=_unset)
-    mark_chat_unread: Literal[True] | None = Field(default=None, exclude_if=_unset)
-    clear_chat_unread: Literal[True] | None = Field(default=None, exclude_if=_unset)
     attachments: Literal[True] | None = Field(default=None, exclude_if=_unset)
     workspace_files: Literal[True] | None = Field(default=None, exclude_if=_unset)
-    activity: Literal[True] | None = Field(default=None, exclude_if=_unset)
 
 
 class ActiveSchedule(_Wire):

@@ -542,17 +542,6 @@ class HostLocalWrites:
         with self.local_turn_transaction(agent, write=write) as (conn, _):
             yield conn
 
-    @contextmanager
-    def local_history_snapshot(self, agent: UUID) -> Generator[tuple[Connection, Path]]:
-        database = self._agent_database(agent)
-        with self.node.commit_gate:
-            hosting = self.read_hosting((agent,)).get(agent)
-            host_node = None if hosting is None else hosting.host_node
-            if not database.is_file() or host_node != self.node.local_node:
-                raise NotHomeError(agent, host_node)
-            with AGENT_DB.read(database, timeout_s=self.node.timeout_s) as conn:
-                yield conn, database.parent
-
     def stage_inbound(
         self, conn: Connection, request: InboundRequest, *, target: UUID
     ) -> DeliveryResult:

@@ -1,7 +1,7 @@
 // meiva:note
 // LoginForm tests — submit wiring + error surfacing. The form reads the real AuthProvider, so the
 // outcome a test wants is the host's answer: the fake transport's `login` resolves, or rejects
-// with the ApiError the real client raises (401/403 credentials, 429 rate limit), or rejects with
+// with the ApiError the real client raises (401/403 credentials), or rejects with
 // anything else (backend down). Verifies: the button stays disabled until a password is typed;
 // submit forwards the trimmed password; each failure reads as its own message
 // and a down backend never reads as "Invalid password".
@@ -90,17 +90,6 @@ describe("LoginForm", () => {
   // A 429 means the host's login rate limiter locked this IP; the credential was never
   // evaluated, so this reads as "try again later", never as a wrong password or a connection
   // failure.
-  it("shows a rate-limit message, not 'Invalid password', when the host is rate limiting", async () => {
-    transport.login.mockRejectedValue(new ApiError(429, "too many attempts", {}));
-    renderForm();
-    typePassword("secret");
-    submit();
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toMatch(/Too many failed attempts/);
-    expect(alert.textContent).not.toMatch(/Invalid password/);
-    expect(alert.textContent).not.toMatch(/Connection failed/);
-  });
-
   it("does not call login when the password is only whitespace", () => {
     renderForm();
     typePassword("   ");

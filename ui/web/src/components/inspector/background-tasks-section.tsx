@@ -15,6 +15,7 @@ import {
 import { LiveAgentTree } from "@/components/agent-sidebar/live-tree";
 import { AGENT_ACTIVITIES, RowActivity } from "@/components/agents/row-activity";
 import { Section } from "@/components/inspector/inspector-section";
+import { useShowHiddenAgents } from "@/lib/agents/show-hidden";
 import { activeLiveSubagents, visibleAgentTree, type LiveNode } from "@/lib/agents/live-tree";
 import { agentLivenessState, isAgentActive, isAgentUuid, isAgentWorking, liveConversationAddress, type AgentLivenessState, type AgentUuid, type LiveConversationLink, type LiveShell, type LiveSubagent } from "@/lib/contracts/types";
 import { useNow } from "@/lib/format/now/use-now";
@@ -43,7 +44,7 @@ export function SubagentsSection({ workers: liveWorkers, onInspectActivity }: {
 }) {
   const liveChat = useLiveChatView();
   const activeId = useStore((state) => state.activeId);
-  const showHidden = useStore((state) => state.showHiddenLiveAgents);
+  const [showHidden] = useShowHiddenAgents();
   const continuation = liveChat?.continuation;
   const roster = liveChat?.agents;
   const tree = useMemo(() => visibleAgentTree(roster ?? [], showHidden), [roster, showHidden]);
@@ -94,7 +95,6 @@ export function SubagentsSection({ workers: liveWorkers, onInspectActivity }: {
               last_active_at: worker.last_active_at,
               last_seen_at: known?.last_seen_at,
               chat_view: known?.chat_view,
-              capabilities: known?.capabilities,
               active_shells_count: worker.active_shells_count,
               active_workers_count: worker.active_workers_count,
               active_descendants_count: worker.active_descendants_count ?? known?.active_descendants_count,

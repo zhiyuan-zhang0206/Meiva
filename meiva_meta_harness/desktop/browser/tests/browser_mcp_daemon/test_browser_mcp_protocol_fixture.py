@@ -13,7 +13,7 @@ from mcp import types
 from pydantic import BaseModel
 
 from meiva_meta_harness.desktop.browser.protocol import RESPONSE, WIRE_REQUEST
-from meiva_meta_harness.desktop.browser.routing.wire_server import WireBrowser, serve_line
+from meiva_meta_harness.desktop.browser.wire_server import WireBrowser, serve_line
 
 _FIXTURE = Path(__file__).resolve().parent / "fixtures" / "browser_mcp_protocol.json"
 

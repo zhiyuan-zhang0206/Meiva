@@ -36,7 +36,7 @@ async def test_write_sends_text_and_reports_only_a_length(desktop: Desktop) -> N
         {"id": 1, "method": "clipboard_write", "text": MARKER}
     ]
     assert desktop.clipboard == MARKER
-    assert desktop.daemon._screen.holder == agent_uuid(7)
+    assert desktop.daemon._state.screen.holder == agent_uuid(7)
     assert _action(desktop).attributes["task_id"] == 42
 
 
@@ -104,7 +104,7 @@ async def test_write_accepts_exactly_the_longest_text(desktop: Desktop) -> None:
 
 async def test_read_takes_no_arguments(desktop: Desktop) -> None:
     response = await desktop.call("clipboard_read", {"text": "x"})
-    assert response["ok"] is False and "no arguments" in response["error"]
+    assert response["ok"] is False and "unknown argument(s): text" in response["error"]
     assert not any(req["method"] == "clipboard_read" for req in desktop.requests)
 
 
@@ -132,10 +132,10 @@ async def test_helper_failure_is_audited_without_the_text(desktop: Desktop) -> N
 
 
 async def test_clipboard_calls_do_not_move_the_tracked_pointer(desktop: Desktop) -> None:
-    desktop.daemon._pointer = (500, 600)
+    desktop.daemon._state.pointer = (500, 600)
     await desktop.call("clipboard_write", {"text": "x"})
     await desktop.call("clipboard_read", {})
-    assert desktop.daemon._pointer == (500, 600)
+    assert desktop.daemon._state.pointer == (500, 600)
 
 
 async def test_schemas_are_strict_and_describe_the_privacy_contract(desktop: Desktop) -> None:

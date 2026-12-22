@@ -1,10 +1,9 @@
-exports = ["browser_submission.py", "host_attachments.py", "models.py", "paths.py"]
+exports = ["browser_submission.py", "host_attachments.py"]
 
 [uses]
 "browser_submission.py" = ["host_attachments.py"]
-"host_attachments.py" = ["naming.py", "paths.py"]
-"models.py" = ["naming.py"]
-"tests" = ["models.py", "naming.py"]
+"host_attachments.py" = ["naming.py"]
+"tests" = ["naming.py"]
 
 [purity]
 "__init__.py" = "strict"

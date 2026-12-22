@@ -106,7 +106,7 @@ async def test_drag_converts_both_endpoints_and_tracks_release_point(
     desktop: Desktop, measured_scale: float | None
 ) -> None:
     daemon, requests, _ = desktop
-    daemon._scale = measured_scale
+    daemon._state.scale = measured_scale
     response = await daemon._dispatch(
         {
             "id": 2,
@@ -130,7 +130,7 @@ async def test_drag_converts_both_endpoints_and_tracks_release_point(
         "start": {"x": -100 / scale, "y": 200 / scale},
         "end": {"x": 500 / scale, "y": 600 / scale},
     }
-    assert daemon._pointer == (500, 600)
+    assert daemon._state.pointer == (500, 600)
     await daemon._dispatch(
         {
             "id": 3,
@@ -173,7 +173,7 @@ async def test_drag_renews_screen_and_records_task_session_and_coordinates(
         }
     )
     assert response["ok"] is True
-    assert daemon._screen.holder == agent_uuid(7)
+    assert daemon._state.screen.holder == agent_uuid(7)
     action = next(event for event in events if event.event_name == "computer_action")
     assert action.attributes["coords"] == "-100,200->500,600"
     assert action.attributes["task_id"] == 42
@@ -198,7 +198,7 @@ async def test_drag_rejects_nonfinite_or_nonnumeric_coordinates(
     assert response["ok"] is False
     assert key in response["error"]
     assert not any(req["method"] == "drag" for req in requests)
-    assert daemon._pointer is None
+    assert daemon._state.pointer is None
     assert events[-1].attributes["outcome"] == "error"
 
 
@@ -235,7 +235,7 @@ async def test_drag_permission_refusal_and_busy_screen_do_not_change_pointer(
     )
     assert response["ok"] is False
     assert "Accessibility grant missing" in response["error"]
-    assert daemon._pointer is None
+    assert daemon._state.pointer is None
     assert events[-1].attributes["outcome"] == "error"
     requests.clear()
     response = await daemon._dispatch(

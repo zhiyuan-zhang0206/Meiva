@@ -242,6 +242,6 @@ def _fix_hint(rel: str, scope: tuple[str, ...]) -> str:
         if rel.startswith(prefix):
             return (
                 f"Under {prefix} a sys.path guard is itself refused (structure Rule 6): "
-                "move the shared code into a governed package and import it normally."
+                "move the shared code into an application package and import it normally."
             )
     return _GUARD_HINT

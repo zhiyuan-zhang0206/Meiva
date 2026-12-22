@@ -1,4 +1,4 @@
-exports = ["api.ts", "deploy-state.ts", "host", "gateway-origin.ts", "operation-key.ts", "system-transport.ts", "tests", "transport-context.tsx", "transport.ts"]
+exports = ["api.ts", "deploy-state.ts", "host", "operation-key.ts", "system-transport.ts", "tests", "transport-context.tsx", "transport.ts"]
 
 [uses]
 "api.ts" = ["api-error.ts", "host"]
@@ -9,12 +9,11 @@ exports = ["api.ts", "deploy-state.ts", "host", "gateway-origin.ts", "operation-
 "operation-key.ts" = ["system-transport.ts", "transport.ts"]
 "system-transport.test.ts" = ["operation-key.ts", "system-transport.ts"]
 "system-transport.ts" = ["transport.ts"]
-"tests" = ["api.ts", "host", "gateway-origin.ts", "transport-context.tsx"]
+"tests" = ["api.ts", "host", "transport-context.tsx"]
 "transport-context.test.tsx" = ["api.ts", "tests", "transport-context.tsx"]
 "transport-context.tsx" = ["host", "transport.ts"]
 
 [purity]
-"gateway-origin.ts" = "strict"
 "transport.ts" = "strict"
 
 [roots]

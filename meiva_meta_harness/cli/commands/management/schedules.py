@@ -65,7 +65,7 @@ def _checked(resp: httpx.Response) -> httpx.Response:
         body = {}
     reason = body.get("error", body.get("detail"))
     suffix = f" ({reason})" if reason else ""
-    raise _RefusedError(f"Node gateway returned HTTP {resp.status_code}{suffix}")
+    raise _RefusedError(f"host returned HTTP {resp.status_code}{suffix}")
 
 
 def _trigger(entry: HostScheduleEntry) -> str:
@@ -214,19 +214,18 @@ def run_schedules(args: argparse.Namespace, gateway: NodeGateway) -> int:
             command(client)
     except ValidationError:
         print(
-            "meiva schedules: invalid schedule key, Node connection configuration or gateway "
-            "response",
+            "meiva schedules: invalid schedule key, host connection configuration or response",
             file=sys.stderr,
         )
         return 1
     except httpx.TimeoutException:
         print(
-            f"meiva schedules: Node gateway did not answer in time ({GATEWAY_TIMEOUT_S:g} s)",
+            f"meiva schedules: host did not answer in time ({GATEWAY_TIMEOUT_S:g} s)",
             file=sys.stderr,
         )
         return 1
     except httpx.RequestError:
-        print("meiva schedules: Node gateway is unreachable", file=sys.stderr)
+        print("meiva schedules: host is unreachable", file=sys.stderr)
         return 1
     except (_RefusedError, OSError, ValueError) as exc:
         print(f"meiva schedules: {exc}", file=sys.stderr)

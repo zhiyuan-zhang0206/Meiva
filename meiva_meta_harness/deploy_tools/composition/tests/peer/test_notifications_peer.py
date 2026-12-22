@@ -377,6 +377,7 @@ async def _entry_browser(host: _Host) -> AsyncGenerator[httpx.AsyncClient, None]
         monotonic=lambda: 100.0,
         wall_clock=fixed_now().timestamp,
         mint_session=lambda: "s" * 43,
+        session_db_path=host.home / "sessions.sqlite3",
         browser_origins=(_ORIGIN,),
     )
     async with httpx.AsyncClient(

@@ -11,11 +11,11 @@ from unittest.mock import AsyncMock
 import pytest
 
 from base.clock.tests.manual_timers import ManualTimers
+from meiva_meta_harness.desktop import mcp_socket_bridge
 from meiva_meta_harness.desktop.browser import mcp_wrapper as browser_wrapper
 from meiva_meta_harness.desktop.browser.mcp_wrapper import Link, ReconnectingSocketLink
-from meiva_meta_harness.desktop.browser.routing import mcp_socket_bridge
-from meiva_meta_harness.desktop.browser.routing.mcp_socket_bridge import NotDeliveredError
 from meiva_meta_harness.desktop.computer import mcp_wrapper as computer_wrapper
+from meiva_meta_harness.desktop.mcp_socket_bridge import NotDeliveredError
 
 
 # meiva:note

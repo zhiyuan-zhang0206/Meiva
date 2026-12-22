@@ -427,11 +427,7 @@ class UserActivity:
         alias = self.alias_for(identity.parent)
         return LiveAgentParent(agent=identity.parent, alias=None if alias is None else str(alias))
 
-    def _chat_view_for(
-        self, agent: UUID, conn: Connection, capabilities: LiveOperations
-    ) -> ChatViewState | None:
-        if not _reads_chat_view(capabilities):
-            return None
+    def _chat_view_for(self, agent: UUID, conn: Connection) -> ChatViewState:
         born_displayed = self.birth_displays is None or self.birth_displays(agent)
         return read_chat_view(conn, born_displayed=born_displayed)
 
@@ -466,7 +462,7 @@ class UserActivity:
             last_seen_at=(
                 None if reachable or self.last_contact is None else self.last_contact(agent)
             ),
-            chat_view=self._chat_view_for(agent, conn, capabilities),
+            chat_view=self._chat_view_for(agent, conn),
             alias=None if alias is None else str(alias),
             label=effective_label(conn, birth),
             parent=self._parent(agent),
@@ -507,15 +503,6 @@ class UserActivity:
         return LiveContextUsage(
             used_tokens=reading.used_tokens, window_tokens=reading.window_tokens
         )
-
-
-def _reads_chat_view(capabilities: LiveOperations) -> bool:
-    return bool(
-        capabilities.set_chat_visibility
-        or capabilities.advance_chat_seen
-        or capabilities.mark_chat_unread
-        or capabilities.clear_chat_unread
-    )
 
 
 def _observations(

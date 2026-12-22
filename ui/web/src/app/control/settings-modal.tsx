@@ -1,19 +1,11 @@
 "use client";
 
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import {
-  Activity,
-  CalendarClock,
-  Cpu,
-  Settings2,
-  X,
-} from "lucide-react";
+import { CalendarClock, Cpu, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { ComponentProps, ComponentType } from "react";
 
-import DisplayPanel from "./display/display-panel";
 import { SchedulesPanel } from "./schedules/schedules-panel";
-import StatusPanel from "./status/status-panel";
 import { AppSettingsEntry, useAppBridge } from "@/components/app/app-settings";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/format/utils";
@@ -21,57 +13,32 @@ import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib
 import { useStore } from "@/lib/state/store";
 import { SETTINGS_TITLE } from "@/lib/shared-copy";
 import { ControlSection } from "./section";
-import { useSettledAnchorScroll } from "./anchor/anchor-scroll";
 
 const CONTROL_SCROLL_ID = "control-scroll";
 
 export const SETTINGS_PANELS = [
-  { id: "config", icon: Settings2, group: "preferences" },
   { id: "schedules", icon: CalendarClock, group: "manage" },
-  { id: "status", icon: Activity, group: "system" },
   { id: "app", icon: Cpu, group: "system" },
 ] as const;
 
 export type SettingsPanelId = (typeof SETTINGS_PANELS)[number]["id"];
 
-const SETTINGS_GROUPS = ["preferences", "manage", "system"] as const;
-
-export function panelFor(anchor: string): SettingsPanelId {
-  const match = SETTINGS_PANELS.find((panel) => panel.id === anchor);
-  if (match) return match.id;
-  if (
-    anchor === "status-services" ||
-    anchor === "status-gateway" ||
-    anchor === "ops" ||
-    anchor.startsWith("ops-")
-  ) {
-    return "status";
-  }
-  return "config";
-}
+const SETTINGS_GROUPS = ["manage", "system"] as const;
 
 export interface SettingsPanelSlots {
-  Display: ComponentType<ComponentProps<typeof DisplayPanel>>;
   Schedules: ComponentType<ComponentProps<typeof SchedulesPanel>>;
-  Status: ComponentType<ComponentProps<typeof StatusPanel>>;
 }
 
 export interface SettingsModalProps extends SettingsPanelSlots {
   open: boolean;
-  initialAnchor: string;
-  scheduleId: number | null;
   onOpenChange: (open: boolean) => void;
 }
 
 // meiva:link ui/web/src/docs/frontend-components/control-page-load.md
 export function SettingsModal({
   open,
-  initialAnchor,
-  scheduleId,
   onOpenChange,
-  Display,
   Schedules,
-  Status,
 }: SettingsModalProps) {
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
@@ -97,7 +64,7 @@ export function SettingsModal({
               {SETTINGS_TITLE}
             </DialogPrimitive.Title>
             <DialogPrimitive.Description className="sr-only">
-              Configure Meiva preferences, schedules, extensions, and live cluster status.
+              Manage schedules and app settings.
             </DialogPrimitive.Description>
             <DialogPrimitive.Close
               aria-label="Close"
@@ -106,60 +73,34 @@ export function SettingsModal({
               <X className="size-4" aria-hidden />
             </DialogPrimitive.Close>
           </header>
-          {open && (
-            <SettingsModalBody
-              key={`${initialAnchor}:${scheduleId ?? ""}`}
-              initialAnchor={initialAnchor}
-              scheduleId={scheduleId}
-              Display={Display}
-              Schedules={Schedules}
-              Status={Status}
-            />
-          )}
+          {open && <SettingsModalBody Schedules={Schedules} />}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
   );
 }
 
-function SettingsModalBody({
-  initialAnchor,
-  scheduleId,
-  Display,
-  Schedules,
-  Status,
-}: Omit<SettingsModalProps, "open" | "onOpenChange">) {
+function SettingsModalBody({ Schedules }: SettingsPanelSlots) {
   const appBridge = useAppBridge();
-  const [anchor, setAnchor] = useState(initialAnchor.length > 0 ? initialAnchor : "config");
-  const active = panelFor(anchor);
+  const [active, setActive] = useState<SettingsPanelId>("schedules");
   const panels = SETTINGS_PANELS.filter((panel) => panel.id !== "app" || appBridge);
-  useSettledAnchorScroll(CONTROL_SCROLL_ID, anchor);
 
   const select = (id: SettingsPanelId) => {
-    setAnchor(id);
+    setActive(id);
     document.getElementById(CONTROL_SCROLL_ID)?.scrollTo({ top: 0 });
   };
 
   const sectionLabels: Record<SettingsPanelId, string> = {
-    config: "General",
     schedules: "Schedules",
-    status: "Status",
     app: "App",
   };
   const groupLabels: Record<(typeof SETTINGS_GROUPS)[number], string> = {
-    preferences: "Preferences",
     manage: "Manage",
     system: "System",
   };
   const label = (id: SettingsPanelId) => sectionLabels[id];
   const description =
-    active === "config"
-      ? "How your agents work with you, and your everyday preferences."
-      : active === "schedules"
-        ? "Manage your automations and see their current status."
-        : active === "status"
-          ? "Live node hosts and the services each one answers for."
-          : undefined;
+    active === "schedules" ? "Manage your automations and see their current status." : undefined;
 
   return (
     <div className={cn("md:flex-row", FLEX, FLEX_COL, FLEX_1, MIN_H_0, OVERFLOW_HIDDEN)}>
@@ -169,7 +110,7 @@ function SettingsModalBody({
       >
         <ScrollArea className="md:h-full" showHorizontalScrollbar>
           <div className={cn(FLEX, "w-max min-w-full gap-1 p-3 md:block md:w-auto md:space-y-4")}>
-            {SETTINGS_GROUPS.map((group) => (
+            {SETTINGS_GROUPS.filter((group) => panels.some((panel) => panel.group === group)).map((group) => (
               <div key={group} className={cn(FLEX, "gap-1 md:block md:space-y-0.5")}>
                 <p className="hidden px-3 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground md:block">
                   {groupLabels[group]}
@@ -206,11 +147,7 @@ function SettingsModalBody({
       >
         <div className={cn("mx-auto max-w-4xl px-5 py-6 md:px-8", MIN_W_0)}>
           <ControlSection key={active} id={active} label={label(active)} description={description}>
-            {active === "config" && (
-              <Display />
-            )}
-            {active === "schedules" && <Schedules focusedScheduleId={scheduleId} />}
-            {active === "status" && <Status />}
+            {active === "schedules" && <Schedules />}
             {active === "app" && appBridge && <AppSettingsEntry bridge={appBridge} />}
           </ControlSection>
         </div>
@@ -221,17 +158,11 @@ function SettingsModalBody({
 
 // meiva:link ui/web/src/docs/frontend-components/control-page-load.md
 export function SettingsModalHost() {
-  return (
-    <SettingsModalHostView
-      Display={DisplayPanel}
-      Schedules={SchedulesPanel}
-      Status={StatusPanel}
-    />
-  );
+  return <SettingsModalHostView Schedules={SchedulesPanel} />;
 }
 
 export function SettingsModalHostView(slots: SettingsPanelSlots) {
-  const settingsModal = useStore((s) => s.settingsModal);
+  const open = useStore((s) => s.settingsModalOpen);
   const closeSettingsModal = useStore((s) => s.closeSettingsModal);
   const toggleSettingsModal = useStore((s) => s.toggleSettingsModal);
 
@@ -261,9 +192,7 @@ export function SettingsModalHostView(slots: SettingsPanelSlots) {
 
   return (
     <SettingsModal
-      open={settingsModal.open}
-      initialAnchor={settingsModal.anchor}
-      scheduleId={settingsModal.scheduleId}
+      open={open}
       onOpenChange={handleOpenChange}
       {...slots}
     />

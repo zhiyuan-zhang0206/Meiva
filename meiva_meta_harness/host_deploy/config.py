@@ -181,8 +181,6 @@ class LocalDeployConfig(BaseModel):
     browser_port: Port = DEFAULT_BROWSER_PORT
     web_port: Port = DEFAULT_WEB_PORT
     root_port: Port = DEFAULT_ROOT_PORT
-    # The Agent Host browser port is the single origin: the web build is same-origin.
-    single_origin: bool = False
     keep_releases: Annotated[int, Field(ge=1, le=20)] = 2
     min_free_mb: Annotated[int, Field(ge=128)] = 2048
     uv_cache_dir: Path | None = None

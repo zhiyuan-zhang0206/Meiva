@@ -188,6 +188,7 @@ async def _cluster(tmp_path: Path) -> AsyncGenerator[_Cluster]:
             monotonic=lambda: 100.0,
             wall_clock=_NOW.timestamp,
             mint_session=lambda: "s" * 40,
+            session_db_path=tmp_path / "sessions.sqlite3",
         )
         gateway = await stack.enter_async_context(
             httpx.AsyncClient(

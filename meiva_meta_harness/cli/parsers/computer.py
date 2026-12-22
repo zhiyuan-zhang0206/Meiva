@@ -8,7 +8,6 @@ module docstring).
 from __future__ import annotations
 
 import argparse
-import asyncio
 from contextlib import suppress
 
 
@@ -16,17 +15,16 @@ def _h_computer_release(args: argparse.Namespace) -> int:
     from meiva_meta_harness.cli.commands.agents.computer import cmd_computer_release
     from meiva_meta_harness.cli.database.runtime import runtime_of
 
-    host = getattr(args, "host", None)
-    return cmd_computer_release(
-        home=runtime_of(args).home, host=host if isinstance(host, str) else None
-    )
+    return cmd_computer_release(home=runtime_of(args).home)
 
 
 def _h_computer_list(args: argparse.Namespace) -> int:
     from base.paths import chrome_mcp_socket
-    from meiva_meta_harness.cli.commands.agents.computer import cmd_computer_list
+    from meiva_meta_harness.cli.commands.agents.computer import (
+        browser_daemon_available,
+        cmd_computer_list,
+    )
     from meiva_meta_harness.cli.database.runtime import runtime_of
-    from meiva_meta_harness.desktop.browser.routing.remote_rpc import call_browser_socket
 
     runtime = runtime_of(args)
     local_machine: str | None = None
@@ -39,9 +37,8 @@ def _h_computer_list(args: argparse.Namespace) -> int:
     with suppress(OSError, RuntimeError, ValueError):
         from base.host.env.port_table import FIXED_PORTS
 
-        sock = chrome_mcp_socket(runtime.home, FIXED_PORTS["browser"])
-        local_browser_available = (
-            asyncio.run(call_browser_socket(sock, {"method": "status"}, timeout_s=1.0)) is True
+        local_browser_available = browser_daemon_available(
+            chrome_mcp_socket(runtime.home, FIXED_PORTS["browser"])
         )
 
     return cmd_computer_list(
@@ -64,7 +61,7 @@ def add_computer_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]
 
     list_p = computer_sub.add_parser(
         "list",
-        help="list available local and SSH (ssh://) computer-use targets",
+        help="list this machine's computer-use target",
     )
     list_p.add_argument(
         "--json",
@@ -77,10 +74,5 @@ def add_computer_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]
         "release",
         help="force-release the screen from its current holder "
         "(user kick; the next FIFO waiter takes over)",
-    )
-    release_p.add_argument(
-        "--host",
-        default=None,
-        help="optional target URI (e.g. meiva://main-mini or ssh://win-desktop); omit for local",
     )
     release_p.set_defaults(func=_h_computer_release)

@@ -2,28 +2,6 @@ export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        Acceptance: {
-            batch_id: string;
-            agent_id: number;
-            directory: string;
-            files: components["schemas"]["Object"][];
-            status_url: string;
-            quote?: components["schemas"]["Quote"] | null;
-        };
-        ActiveDraftBlock: {
-            turn_id: string;
-            block_id?: string | null;
-            kind: "input" | "reply" | "reasoning" | "tool_call" | "tool_result";
-            delta_seq: string;
-            text: string;
-            started_at: string;
-            ended_at: string | null;
-            done: boolean;
-            source?: string | null;
-            inbound_id?: number | null;
-            browser_send_id?: string | null;
-            is_error?: boolean | null;
-        };
         ActiveSchedule: {
             id: number | null;
             external_id: string | null;
@@ -68,7 +46,6 @@ export interface components {
             agents: components["schemas"]["LiveRosterAgent"][];
             unavailable_hosts: components["schemas"]["UnavailableHosts"];
         };
-        AgentStatus: "running" | "idling";
         AgentStepsSnapshot: {
             goal: string | null;
             steps: components["schemas"]["StepItem"][];
@@ -165,39 +142,6 @@ export interface components {
             agent: string;
             operation_key: string;
         };
-        ConfigFieldWriteResult: {
-            ok: boolean;
-            reason?: string | null;
-        };
-        ConfigWriteResult: {
-            applied: boolean;
-            results: {
-                [key: string]: components["schemas"]["ConfigFieldWriteResult"];
-            };
-            restart_required: string[];
-        };
-        ContextBreakdownResponse: {
-            total_input_tokens: number;
-            estimated: boolean;
-            exact_fraction: number;
-            max_input_tokens: number;
-            soft_compact_tokens: number;
-            hard_compact_tokens: number;
-            sections: components["schemas"]["ContextSection"][];
-            categories: components["schemas"]["ContextCategory"][];
-        };
-        ContextCategory: {
-            kind: string;
-            tokens: number;
-            estimated: boolean;
-            exact_fraction: number;
-        };
-        ContextSection: {
-            name: string;
-            tokens: number;
-            estimated: boolean;
-            children?: components["schemas"]["ContextSection"][];
-        };
         CreateAgentHarness: components["schemas"]["Harness"];
         CreateAgentHarnessOption: {
             harness: components["schemas"]["CreateAgentHarness"];
@@ -238,21 +182,6 @@ export interface components {
             reasoning_effort?: string | null;
             label: components["schemas"]["LabelText"];
         };
-        DeliveryStatus: {
-            batch_id: string;
-            state: "pending" | "accepted" | "hold";
-            reason: string | null;
-            directory: string;
-            message_text: string;
-            quote?: components["schemas"]["Quote"] | null;
-            files: components["schemas"]["Object"][];
-            inbound_id: number | null;
-            source: components["schemas"]["UnitIdentity"];
-            target: components["schemas"]["UnitIdentity"];
-            attempts: number;
-            next_attempt_at: string | null;
-        };
-        FeedbackOutcome: "accepted" | "edited" | "rejected";
         FileRoot: {
             kind: "workspace" | "home" | "machine";
             path: string;
@@ -378,18 +307,6 @@ export interface components {
             model: components["schemas"]["_DisplayText"];
             reasoning_effort: components["schemas"]["_DisplayText"] | null;
         };
-        LiveHostPeerObservation: {
-            node: string;
-            state: components["schemas"]["LiveHostState"];
-            harnesses: components["schemas"]["Harness"][];
-        };
-        LiveHostState: "responding" | "unavailable" | "unverified";
-        LiveHostStatus: {
-            node: string;
-            observed_at: string;
-            peers: components["schemas"]["LiveHostPeerObservation"][];
-            unavailable_hosts: components["schemas"]["UnavailableHosts"];
-        };
         LiveHostUsage: {
             unavailable_hosts: components["schemas"]["UnavailableHosts"];
             scope: "live_host_usage";
@@ -409,15 +326,9 @@ export interface components {
         };
         LiveNodeID: string;
         LiveOperations: {
-            submit: boolean;
             stop: boolean;
-            set_chat_visibility?: true | null;
-            advance_chat_seen?: true | null;
-            mark_chat_unread?: true | null;
-            clear_chat_unread?: true | null;
             attachments?: true | null;
             workspace_files?: true | null;
-            activity?: true | null;
         };
         LiveRosterAgent: {
             agent: string;
@@ -490,58 +401,16 @@ export interface components {
             unavailable_hosts: components["schemas"]["UnavailableHosts"];
         };
         LiveTurnID: string;
-        LiveUserAgent: {
-            agent: string;
-            harness: components["schemas"]["Harness"];
-            node: components["schemas"]["LiveNodeID"];
-            capabilities: components["schemas"]["LiveOperations"];
-            alias?: string | null;
-            label?: components["schemas"]["_DisplayText"] | null;
-            status?: ("running" | "idling") | null;
-            chat_view?: components["schemas"]["ChatViewState"] | null;
-            active_schedules?: components["schemas"]["ActiveSchedule"][] | null;
-            host_model?: components["schemas"]["LiveHostModel"] | null;
-            context_usage?: components["schemas"]["LiveContextUsage"] | null;
-            subagents?: components["schemas"]["LiveSubagent"][] | null;
-            shells?: components["schemas"]["LiveShell"][] | null;
-            active_shells_count: number;
-            active_workers_count?: number | null;
-            working?: boolean | null;
-            active?: boolean | null;
-            liveness?: components["schemas"]["AgentLivenessState"] | null;
-            active_descendants_count?: number | null;
-            active_hidden_descendants_count?: number | null;
-            parent?: components["schemas"]["LiveAgentParent"] | null;
-            kind?: ("cluster" | "external") | null;
-            last_seen_at?: string | null;
-            llm_model?: components["schemas"]["_DisplayText"] | null;
-            reasoning_effort?: components["schemas"]["_DisplayText"] | null;
-            spawned_at?: string | null;
-            has_live_schedule?: boolean | null;
-            has_live_background?: boolean | null;
-            worker?: components["schemas"]["LiveSubagent"] | null;
-            worker_observations?: components["schemas"]["WorkerObservation"][] | null;
-        };
         MarkChatUnread: {
             action: "mark_chat_unread";
         };
-        MemoryNoteResponse: {
-            path: string;
-            title: string;
-            description: string | null;
-            tags: string[];
-            timestamp: string | null;
-            meiva_agent: string | null;
-            meiva_machine: string | null;
-            body: string;
-        };
         NodeObservationState: "responding" | "unavailable" | "unverified";
         NodeServiceKind: "entry_gateway" | "local_agent_host" | "agent_host_peer";
-        NodeServiceState: "responding" | "degraded" | "unavailable" | "unverified";
+        NodeServiceState: "responding" | "unavailable" | "unverified";
         NodeStatusObservation: {
             node: string;
             state: components["schemas"]["NodeObservationState"];
-            observed_at: string | null;
+            observed_at: string;
             services: components["schemas"]["NodeStatusService"][];
             agent_count?: null;
             up_since_at?: null;
@@ -549,7 +418,7 @@ export interface components {
         NodeStatusService: {
             service: components["schemas"]["NodeServiceKind"];
             state: components["schemas"]["NodeServiceState"];
-            observed_at: string | null;
+            observed_at: string;
         };
         NodeStatusSnapshot: {
             scope: "live_node_hosts";
@@ -573,20 +442,6 @@ export interface components {
         NotificationSnapshot: {
             notifications: components["schemas"]["Notification"][];
             unavailable_hosts: components["schemas"]["UnavailableHosts"];
-        };
-        Object: {
-            ordinal: number;
-            name: string;
-            staged_id: string;
-            size: number;
-            sha256: string;
-            content_type: string;
-        };
-        OpenQuestion: {
-            id: number;
-            title: string;
-            content: string | null;
-            question: components["schemas"]["ChoiceQuestion"] | components["schemas"]["TextQuestion"];
         };
         OpenQuestionsFeed: {
             open: components["schemas"]["PendingQuestion"][];
@@ -637,39 +492,6 @@ export interface components {
             text: string;
             source_seq?: string | null;
         };
-        Receipt: {
-            agent: string;
-            operation_key: string;
-            digest: string;
-            inbox_id: components["schemas"]["InboxId"];
-            inbox_operation_id: string;
-        };
-        ReplySuggestionResponse: {
-            offer_id?: number | null;
-            suggestions: string[];
-            reason?: ("disabled" | "agent_not_idle" | "no_agent_text" | "not_useful" | "gate_failed" | "generation_failed" | "invalid_generation" | "client_disconnected") | null;
-        };
-        ResolvedConfigView: {
-            model: string;
-            registered: boolean;
-            fields: components["schemas"]["ResolvedFieldView"][];
-        };
-        ResolvedFieldView: {
-            name: string;
-            label: string;
-            env_var: string;
-            description: string;
-            field_type: string;
-            choices?: string[] | null;
-            group: string;
-            effective_value: unknown;
-            source: "explicit" | "model-default" | "shared-default";
-            explicit_value: unknown;
-            model_default: unknown;
-            shared_default: unknown;
-            per_agent: boolean;
-            restart_required: string;
-        };
         ResyncFrame: {
             type: "resync";
             head_seq: string;
@@ -677,119 +499,6 @@ export interface components {
             reason: components["schemas"]["ResyncReason"];
         };
         ResyncReason: "cursor_ahead" | "cursor_behind" | "slow_consumer" | "db_rewritten";
-        RuntimeAttachmentBody: {
-            type: "attachment";
-            text: string;
-            created_at?: string | null;
-            images?: string[] | null;
-            image_dimensions?: (components["schemas"]["ImageDimensions"] | null)[] | null;
-            image_captions?: string[] | null;
-            files?: components["schemas"]["TimelineUploadFile"][] | null;
-        };
-        RuntimeBodyState: "available" | "no_body" | "offline" | "timeout" | "budget_exhausted" | "revision_pending" | "withdrawn" | "expired";
-        RuntimeCompactBody: {
-            type: "compact";
-            text: string;
-            created_at?: string | null;
-            compact_id?: string | null;
-            compact_kind: "summary" | "request";
-        };
-        RuntimeEventKind: "input" | "prompt" | "standing_note" | "system_return" | "reply" | "reasoning" | "tool_call" | "tool_result" | "attachment" | "timing_amendment" | "compact" | "harness_switch" | "input_ack" | "turn_opened" | "turn_ended" | "context_membership" | "fault" | "history_gap";
-        RuntimeEventV2: {
-            schema_version: 2;
-            agent_id: number;
-            seq: string;
-            epoch: number;
-            context_id: string;
-            kind: components["schemas"]["RuntimeEventKind"];
-            source_key: string;
-            turn_id: string | null;
-            block_id: string | null;
-            provenance: components["schemas"]["RuntimeProvenance"];
-            started_at: string | null;
-            ended_at: string | null;
-            body_state: components["schemas"]["RuntimeBodyState"];
-            body?: (components["schemas"]["RuntimeTextBody"] | components["schemas"]["RuntimeInputBody"] | components["schemas"]["RuntimeReplyBody"] | components["schemas"]["RuntimeReasoningBody"] | components["schemas"]["RuntimeToolCallBody"] | components["schemas"]["RuntimeToolResultBody"] | components["schemas"]["RuntimeAttachmentBody"] | components["schemas"]["RuntimeCompactBody"] | components["schemas"]["RuntimeInputAckBody"] | components["schemas"]["RuntimeMembershipBody"] | components["schemas"]["RuntimeTimingBody"] | components["schemas"]["RuntimeFaultBody"] | components["schemas"]["RuntimeGapBody"]) | null;
-            source_identity?: components["schemas"]["RuntimeSourceIdentity"] | null;
-            before_pickup_id?: number | null;
-            display_key?: string | null;
-        };
-        RuntimeFaultBody: {
-            type: "fault";
-            status: "failed";
-            reason?: string | null;
-            code: "auth" | "quota" | "transport" | "rejected" | "delivery_unknown" | "execution";
-        };
-        RuntimeGapBody: {
-            type: "history_gap";
-            reason: "withdrawn" | "expired" | "unrecoverable";
-        };
-        RuntimeInputAckBody: {
-            type: "input_ack";
-            inbound_id: number;
-        };
-        RuntimeInputBody: {
-            type: "input";
-            text: string;
-            created_at?: string | null;
-            source?: string | null;
-            inbound_id?: number | null;
-            browser_send_id?: string | null;
-            quote?: components["schemas"]["Quote"] | null;
-            images?: string[] | null;
-            image_dimensions?: (components["schemas"]["ImageDimensions"] | null)[] | null;
-            files?: components["schemas"]["TimelineUploadFile"][] | null;
-        };
-        RuntimeMembershipBody: {
-            type: "context_membership";
-            first_seq: string;
-            last_seq: string;
-        };
-        RuntimeProvenance: "meiva" | "provider" | "inbound" | "host" | "inherited" | "unattributed";
-        RuntimeReasoningBody: {
-            type: "reasoning";
-            text: string;
-            created_at?: string | null;
-            reasoning_tokens?: number | null;
-        };
-        RuntimeReplyBody: {
-            type: "reply";
-            text: string;
-            created_at?: string | null;
-            user_facing: boolean;
-            publication_key?: string | null;
-            activity_pending?: boolean | null;
-        };
-        RuntimeSourceIdentity: {
-            message_id?: string | null;
-            inbound_id?: number | null;
-            block_idx?: number | null;
-        };
-        RuntimeTextBody: {
-            type: "text";
-            text: string;
-            created_at?: string | null;
-            source?: string | null;
-            show_timestamp: boolean;
-        };
-        RuntimeTimingBody: {
-            type: "timing_amendment";
-            related_source_key: string;
-            duration_ms: number;
-        };
-        RuntimeToolCallBody: {
-            type: "tool_call";
-            text: string;
-            created_at?: string | null;
-            source?: string | null;
-            activity_pending?: boolean | null;
-            sdk_calls?: components["schemas"]["SdkCall"][] | null;
-        };
-        RuntimeToolResultBody: {
-            type: "tool_result";
-            text: string;
-            created_at?: string | null;
-        };
         ScheduleDeleteReply: {
             status: "deleted";
         };
@@ -821,34 +530,6 @@ export interface components {
             action: "set_chat_visibility";
             hidden: boolean;
         };
-        ShellCaptureResponse: {
-            agent_id: number;
-            session_id: number;
-            session_name: string;
-            lines: string[];
-            created_at?: string | null;
-            uptime_seconds: number;
-            expires_at?: string | null;
-            renewals: number;
-            last_renewed_at?: string | null;
-        };
-        SkillView: {
-            name: string;
-            layer: "core" | "plugin" | "machine" | "untracked";
-            enabled: boolean;
-            modified_locally: boolean;
-            origin_path?: string | null;
-        };
-        SkillsView: {
-            skills: components["schemas"]["SkillView"][];
-        };
-        StagedFile: {
-            file_id: string;
-            name: string;
-            size: number;
-            content_type: string;
-            sha256: string;
-        };
         StatsTokens: {
             input: number;
             output: number;
@@ -877,12 +558,6 @@ export interface components {
             remaining_percent: number;
             duration_minutes?: number | null;
             resets_at?: string | null;
-        };
-        SuggestionFeedback: {
-            offer_id: number;
-            candidate_index: number;
-            outcome: components["schemas"]["FeedbackOutcome"];
-            sent_text?: string | null;
         };
         TextQuestion: {
             note_suggestion?: string | null;
@@ -942,25 +617,6 @@ export interface components {
             inbox_id?: number | null;
             meta?: components["schemas"]["TimelineItemMeta"];
         };
-        TimelinePage: {
-            head_seq: string;
-            retention_floor: string;
-            scanned_through: string;
-            active_epoch: number | null;
-            active_context_id: string | null;
-            active_turn_id: string | null;
-            active_turn_started_at: string | null;
-            older_before_seq: string | null;
-            fence: (string | null)[];
-            fence_after_seq: string | null;
-            reset_window: boolean;
-            quote_eligible: string[];
-            items: components["schemas"]["RuntimeEventV2"][];
-            active_drafts?: components["schemas"]["ActiveDraftBlock"][];
-            turn_openings?: components["schemas"]["TimelineTurnOpening"][];
-            delivery_mode: components["schemas"]["UserDeliveryMode"];
-            server_now: string;
-        };
         TimelinePageV4: {
             head_seq: string;
             head_rev: string;
@@ -973,13 +629,6 @@ export interface components {
             server_now: string;
         };
         TimelineStreamFrame: components["schemas"]["ItemUpsertFrame"] | components["schemas"]["ItemDeltaFrame"] | components["schemas"]["ResyncFrame"];
-        TimelineTurnOpening: {
-            epoch: number;
-            context_id: string;
-            turn_id: string;
-            seq: string;
-            started_at: string;
-        };
         TimelineUploadFile: {
             name: string;
             size: number;
@@ -988,31 +637,8 @@ export interface components {
             width?: number | null;
             height?: number | null;
         };
-        ToUserDocument: {
-            content: string | null;
-            version: string | null;
-            modified_at: string | null;
-            resources?: {
-                [key: string]: components["schemas"]["ToUserResource"];
-            };
-        };
-        ToUserResource: {
-            file: string;
-            name: string;
-            markdown: boolean;
-            version: string | null;
-        };
         TriggerKind: "at" | "cron" | "every";
         UnavailableHosts: string[];
-        UnitIdentity: {
-            machine: string;
-            home: string;
-        };
-        UserDeliveryMode: "naive" | "prefix";
-        WorkerObservation: {
-            parent: string;
-            worker: components["schemas"]["LiveSubagent"];
-        };
         WorkspaceDirEntry: {
             name: string;
             path: string;

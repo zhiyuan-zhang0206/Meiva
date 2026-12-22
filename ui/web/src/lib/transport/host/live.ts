@@ -85,11 +85,15 @@ export function readLiveCommands(payload: unknown): CommandItem[] {
 type Stream = (path: string, signal: AbortSignal, emit: (frame: LiveChatFrame) => void, onActivity?: () => void) => Promise<void>;
 
 export function createLiveChatClient(authorize: () => LiveSession, request: Request, stream: Stream) {
-  function requireGrant(row: LiveChatAgent, action: keyof LiveChatAgent["capabilities"]) {
+  function requireRow(row: LiveChatAgent) {
     const current = authorize().roster?.agents.find(({ agent }) => agent === row.agent);
-    if (!current || !sameGrant(current, row) || !current.capabilities[action]) {
-      throw new ApiError(403, "The live Chat action is unavailable.");
-    }
+    if (!current || !sameGrant(current, row)) throw new ApiError(403, "The live Chat action is unavailable.");
+    return current;
+  }
+
+  function requireGrant(row: LiveChatAgent, action: keyof LiveChatAgent["capabilities"]) {
+    const current = requireRow(row);
+    if (!current.capabilities[action]) throw new ApiError(403, "The live Chat action is unavailable.");
     return current;
   }
 
@@ -217,7 +221,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     },
     async answerQuestions(row: LiveChatAgent, answers: AnswerQuestions, key: string) {
       const session = authorize();
-      requireGrant(row, "submit");
+      requireRow(row);
       const operationKey = `${USER_SEND_OPERATION_PREFIX}${key}`;
       const body: QuestionSubmissionWire = { operation_key: operationKey, answers };
       const reply = await request(resource(row, AGENT_QUESTION_ANSWERS), undefined, body);
@@ -240,7 +244,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     },
     async activity(row: LiveChatAgent, hours: number | null, signal: AbortSignal): Promise<AgentInspectStatistics> {
       const session = authorize();
-      requireGrant(row, "activity");
+      requireRow(row);
       const query = new URLSearchParams();
       if (hours !== null) query.set("hours", String(hours));
       const payload = await request(resource(row, AGENT_ACTIVITY, query), signal);
@@ -264,10 +268,10 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     },
     prepareSubmit(row: LiveChatAgent) {
       const session = authorize();
-      requireGrant(row, "submit");
+      requireRow(row);
       return async (operationKey: string, content: string, quote?: HostQuoteInput, attachments: readonly string[] = [], delivery?: InboxDelivery) => {
         if (authorize() !== session) throw new ApiError(403, "The live Chat session changed.");
-        const current = requireGrant(row, "submit");
+        const current = requireRow(row);
         if (attachments.length > 0) requireGrant(row, "attachments");
         const body: InboxSubmissionWire = {
           operation_key: operationKey, content, delivery, quote,
@@ -279,7 +283,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     },
     async changeChatView(row: LiveChatAgent, change: LiveChatViewChange) {
       const session = authorize();
-      const current = requireGrant(row, change.action);
+      const current = requireRow(row);
       const reply = await request(resource(current, AGENT_VIEW), undefined, change);
       requireScope(session, row);
       return checkChatViewReceipt(reply, row);

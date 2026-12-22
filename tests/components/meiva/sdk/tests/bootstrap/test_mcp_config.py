@@ -238,24 +238,6 @@ def test_server_capability_ok_when_host_has_a_display() -> None:
     ) == (True, None)
 
 
-@pytest.mark.parametrize("shared", ["computer_use", "browser"])
-def test_desktop_mcp_mounts_on_headless_linux_when_remote_hosts_exist(
-    unit_home: Path, shared: str
-) -> None:
-    host = fake_host(platform=_LINUX)
-    spec: dict[str, object] = {
-        "command": ".venv/bin/python",
-        "shared": shared,
-        "requires": {"display": True},
-    }
-    assert cfg_mod.server_capability(spec, host=host, home=unit_home)[0] is False
-    (unit_home / "remote_hosts.toml").write_text(
-        '[hosts.win-desktop]\nos = "windows"\n', encoding="utf-8"
-    )
-    cfg_mod.assert_requirements(spec, host=host, home=unit_home)
-    assert cfg_mod.server_capability(spec, host=host, home=unit_home) == (True, None)
-
-
 def test_server_url_none_for_stdio_server() -> None:
     assert cfg_mod.server_url({"command": "npx", "args": ["-y", "x"]}) is None
     assert cfg_mod.server_url({}) is None

@@ -238,7 +238,7 @@ def _wire_shell_capabilities(
 async def _assert_activity_shell_count(activity: UserActivity, expected: int) -> None:
     row = await activity.read(
         AGENT,
-        LiveOperations(submit=True, stop=True),
+        LiveOperations(stop=True),
         lambda _state: None,
         include_schedules=False,
         include_workers=True,

@@ -44,7 +44,7 @@ export function useLiveConversation(
   const [questionFeedbacks, setQuestionFeedbacks] = useState<ReadonlyMap<string, QuestionSubmitFeedback>>(() => new Map());
 
   const scope = row ? `${row.node}:${row.agent}:${row.harness}:${row.alias ?? ""}` : undefined;
-  const canSend = row?.capabilities.submit === true;
+  const canSend = row !== undefined;
 
   const timelineKey = useMemo(() => timelineQueryKey(scope), [scope]);
   const timeline = useQuery({

@@ -22,8 +22,6 @@ export function LoginForm() {
     setLoading(true);
     const result = await login(password.trim());
     if (result === "invalid-credentials") setError("Invalid password");
-    else if (result === "rate-limited")
-      setError("Too many failed attempts — try again in a few minutes");
     else if (result === "network-error") setError("Connection failed — is the host running?");
     setLoading(false);
   };

@@ -35,7 +35,6 @@ from meiva_meta_harness.browser_http.contracts.routes import (
     AGENT_COMMANDS,
     AGENT_CREATE_OPTIONS,
     AGENT_FILES,
-    AGENT_HISTORY,
     AGENT_INBOX,
     AGENT_LABEL,
     AGENT_QUESTION_ANSWERS,
@@ -241,19 +240,6 @@ def _agent_routes(
     async def discard_attachment(agent: AgentRef, attachment: AttachmentId) -> Response:
         return await invoke("attachment", agent, {"id": str(attachment), "mode": "discard"})
 
-    @router.get(AGENT_HISTORY)
-    async def history(
-        agent: AgentRef,
-        after_id: str | None = None,
-        limit: int | None = None,
-    ) -> Response:
-        payload: dict[str, object] = {"agent": str(agent)}
-        if after_id is not None:
-            payload["after_id"] = after_id
-        if limit is not None:
-            payload["limit"] = limit
-        return await call_host("history", payload)
-
     @router.post(AGENT_CANCEL)
     async def cancel(agent: AgentRef, turn_id: LiveTurnID) -> Response:
         return await invoke("cancel", agent, {"turn_id": turn_id})
@@ -336,7 +322,7 @@ def create_browser_app(
     wall_clock: Callable[[], float],
     mint_session: Callable[[], str],
     browser_origins: tuple[str, ...] = (),
-    session_db_path: Path | None = None,
+    session_db_path: Path,
     lifespan: Callable[[FastAPI], AbstractAsyncContextManager[None]] | None = None,
     extra_routers: tuple[APIRouter, ...] = (),
     commit_sha: str | None = None,
@@ -370,7 +356,7 @@ def build_browser_fastapi_app(
     wall_clock: Callable[[], float],
     mint_session: Callable[[], str],
     browser_origins: tuple[str, ...] = (),
-    session_db_path: Path | None = None,
+    session_db_path: Path,
     lifespan: Callable[[FastAPI], AbstractAsyncContextManager[None]] | None = None,
     extra_routers: tuple[APIRouter, ...] = (),
     commit_sha: str | None = None,

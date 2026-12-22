@@ -231,7 +231,7 @@ it("shows live unread state and can unhide a parent without losing its visible c
   const parent = "0190a000-0000-7000-8000-000000000001";
   const roster = [
     {
-      agent: parent, alias: "228", capabilities: { set_chat_visibility: true, mark_chat_unread: true },
+      agent: parent, alias: "228", capabilities: { stop: false },
       chat_view: { hidden: true, unread: true, seen_seq: "0", manual_unread_revision: "1", has_open_question: false },
     },
     {
@@ -247,7 +247,7 @@ it("shows live unread state and can unhide a parent without losing its visible c
 
   expect(screen.queryByRole("button", { name: "#211" })).toBeNull();
   expect(screen.getByRole("button", { name: "#305" })).toBeTruthy();
-  act(() => useStore.getState().setShowHiddenLiveAgents(true));
+  fireEvent.click(screen.getByRole("button", { name: "Show hidden agents" }));
   const parentRow = container.querySelector('li[data-live-agent-alias="228"]');
   if (!parentRow) throw new Error("Missing hidden conversation row.");
   expect(within(parentRow as HTMLElement).getByRole("button", { name: "#305" })).toBeTruthy();
@@ -274,7 +274,7 @@ it("skips multiple hidden roster rows and restores their branches when shown", (
   expect(parentOfChild()).toBe(screen.getByRole("button", { name: "#1" }).closest("li"));
   expect(screen.queryByText("#2")).toBeNull();
   expect(screen.queryByText("#3")).toBeNull();
-  act(() => useStore.getState().setShowHiddenLiveAgents(true));
+  fireEvent.click(screen.getByRole("button", { name: "Show hidden agents" }));
   expect(parentOfChild()).toBe(screen.getByRole("button", { name: "#3" }).closest("li"));
 });
 
@@ -286,7 +286,7 @@ it("dispatches sidebar actions while still rendering the supplied roster snapsho
     agent,
     alias: "2697",
     chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: "19", has_open_question: false },
-    capabilities: { set_chat_visibility: true, mark_chat_unread: true, clear_chat_unread: true },
+    capabilities: { stop: false },
   }] as const;
 
   wrap(
@@ -326,7 +326,7 @@ it("triggers clear_chat_unread immediately when clicking an unselected manually 
     agent,
     alias: "2699",
     chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: "21", has_open_question: false },
-    capabilities: { clear_chat_unread: true },
+    capabilities: { stop: false },
   }] as const;
 
   wrap(
@@ -352,7 +352,7 @@ it("does not clear unread when clicking a row while the document is hidden", () 
     agent,
     alias: "2700",
     chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: "22", has_open_question: false },
-    capabilities: { clear_chat_unread: true, advance_chat_seen: true },
+    capabilities: { stop: false },
   }] as const;
 
   const original = Object.getOwnPropertyDescriptor(document, "visibilityState");
@@ -419,7 +419,7 @@ it("renders hosted and external roster rows, skipping a malformed row", async ()
         harness: "external_mcp",
         node: "mac-mini",
         status: "idling",
-        capabilities: { submit: true, stop: false },
+        capabilities: { stop: false },
         last_seen_at: "2026-12-15T08:00:00Z",
         chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: null, has_open_question: false },
       },
@@ -431,7 +431,7 @@ it("renders hosted and external roster rows, skipping a malformed row", async ()
         harness: "antigravity",
         node: "mac-mini",
         status: "idling",
-        capabilities: { submit: true, stop: true },
+        capabilities: { stop: true },
       },
     ] as const;
 

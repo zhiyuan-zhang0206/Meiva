@@ -160,16 +160,16 @@ export function LiveChat({ children, client, attachmentDigest }: {
     }
   }, [answered, continuing, selected]);
   const { agent, node, harness, alias, kind } = continuing ?? {};
-  const { submit, stop, attachments, workspace_files: workspaceFiles, activity } = continuing?.capabilities ?? {};
+  const { stop, attachments, workspace_files: workspaceFiles } = continuing?.capabilities ?? {};
   const grant = useMemo<LiveChatAgent | undefined>(() => {
     if (agent === undefined || node === undefined || harness === undefined ||
-        alias === undefined || submit === undefined || stop === undefined) return undefined;
+        alias === undefined || stop === undefined) return undefined;
     return {
       agent, node, harness, alias,
       ...(kind !== undefined ? { kind } : {}),
-      capabilities: { submit, stop, attachments, workspace_files: workspaceFiles, activity },
+      capabilities: { stop, attachments, workspace_files: workspaceFiles },
     };
-  }, [activity, agent, alias, attachments, harness, kind, node, stop, submit, workspaceFiles]);
+  }, [agent, alias, attachments, harness, kind, node, stop, workspaceFiles]);
   const fileScope = grant && `${grant.agent}:${grant.node}`;
   const workspace = useMemo(() => grant?.capabilities.workspace_files ? client.workspace(grant) : undefined, [client, grant]);
   const files = useLiveWorkspaceTabs(workspace ? fileScope : undefined);
@@ -188,7 +188,7 @@ export function LiveChat({ children, client, attachmentDigest }: {
   const readDocument = useMemo(() => grant?.capabilities.workspace_files
     ? (kind: LiveWorkspaceDocumentKind, signal: AbortSignal) => client.workspaceDocument(grant, kind, signal)
     : undefined, [client, grant]);
-  const readActivity = useMemo(() => grant?.capabilities.activity
+  const readActivity = useMemo(() => grant
     ? (hours: number | null, signal: AbortSignal) => client.activity(grant, hours, signal)
     : undefined, [client, grant]);
   const attachmentUploads = useMemo(() => grant?.capabilities.attachments && attachmentDigest
@@ -293,7 +293,7 @@ export function LiveChat({ children, client, attachmentDigest }: {
       label: continuing.alias === null ? liveConversationLabel(continuing) : `Agent ${liveConversationLabel(continuing)}`,
       inspector: continuing,
       onReadingTail,
-      unhide: continuing.chat_view?.hidden && continuing.capabilities.set_chat_visibility
+      unhide: continuing.chat_view?.hidden
         ? () => void updateView(continuing.agent, { action: "set_chat_visibility", hidden: false }).catch((error: unknown) => {
           useStore.getState().showToast(visibilityFailed(String(error)));
         })

@@ -336,7 +336,7 @@ def test_a_failure_carries_the_reason_the_repair_and_the_owner_doc(
     assert "docs/conventions/doc-maintenance.md" in err
 
 
-@pytest.mark.parametrize("axis", ["decisions", "postmortems"])
+@pytest.mark.parametrize("axis", ["postmortems"])
 def test_relocated_history_is_exempt_but_live_docs_still_fail(tmp_path: Path, axis: str) -> None:
     history = tmp_path / "docs" / axis / "record.md"
     history.parent.mkdir(parents=True)

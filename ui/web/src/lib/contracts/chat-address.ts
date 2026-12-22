@@ -11,8 +11,6 @@ export type AgentLivenessState = Schemas["AgentLivenessState"];
 export type LiveChatViewState = Schemas["ChatViewState"];
 export type LiveChatViewChange = Schemas["ChatViewWrite"];
 
-export type LiveChatCapabilities = Pick<Schemas["LiveOperations"],
-  "set_chat_visibility" | "advance_chat_seen" | "mark_chat_unread" | "clear_chat_unread">;
 export type LiveContextUsage = Schemas["LiveContextUsage"];
 
 export interface LiveConversationLink extends Partial<LiveInspectorMetadata> {
@@ -29,7 +27,6 @@ export interface LiveConversationLink extends Partial<LiveInspectorMetadata> {
   readonly last_active_at?: string | null;
   readonly parent?: Omit<Schemas["LiveAgentParent"], "agent"> & { readonly agent: AgentUuid };
   readonly chat_view?: LiveChatViewState | null;
-  readonly capabilities?: LiveChatCapabilities;
 }
 
 export function isExternalAgent(agent: Pick<LiveConversationLink, "kind" | "harness">): boolean {

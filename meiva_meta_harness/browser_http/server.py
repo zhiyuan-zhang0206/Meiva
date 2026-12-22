@@ -33,8 +33,8 @@ class BrowserListenerConfig:
     port: int
     token_digest: str
     mint_session: Callable[[], str]
+    session_db_path: Path
     browser_origins: tuple[str, ...] = ()
-    session_db_path: Path | None = None
     tls_cert_file: Path | None = None
     tls_key_file: Path | None = None
     extra_routers: tuple[APIRouter, ...] = ()
@@ -50,7 +50,7 @@ def build_browser_listener(
     token_digest: str,
     mint_session: Callable[[], str],
     browser_origins: tuple[str, ...] = (),
-    session_db_path: Path | None = None,
+    session_db_path: Path,
     tls_cert_file: Path | None = None,
     tls_key_file: Path | None = None,
     extra_routers: tuple[APIRouter, ...] = (),

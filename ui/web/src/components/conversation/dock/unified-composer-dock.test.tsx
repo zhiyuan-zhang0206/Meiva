@@ -7,7 +7,6 @@ import type { DockDescendant } from "@/lib/agents/live-tree";
 import type {
   AgentStepsSnapshot,
   AgentUuid,
-  InspectorScheduleInfo,
   LiveShell,
   PendingChatMessage,
   PendingQuestion,
@@ -89,25 +88,6 @@ function makeDescendant(over: Partial<DockDescendant> = {}): DockDescendant {
   };
 }
 
-function makeSchedule(id = 1): InspectorScheduleInfo {
-  return {
-    id,
-    external_id: null,
-    source: "platform",
-    name: "Nightly audit",
-    status: "scheduled",
-    trigger_kind: "cron",
-    cron_expr: "0 3 * * *",
-    interval_seconds: null,
-    run_at: null,
-    timezone: "UTC",
-    next_launch_at: new Date(WALL_NOW + 3_600_000).toISOString(),
-    enabled: true,
-    harness: "claude_code",
-    machine: "mini",
-  };
-}
-
 function makePending(over: Partial<PendingChatMessage> & { id: number }): PendingChatMessage {
   return {
     source: "user",
@@ -159,25 +139,23 @@ describe("userPending", () => {
 });
 
 describe("UnifiedComposerDock", () => {
-  it("renders nothing when all five sources are empty", () => {
+  it("renders nothing when all four sources are empty", () => {
     renderDock({
       questions: [],
       steps: { goal: null, steps: [], updated_at: null, max_visible_items: 6 },
       shells: [],
       descendants: [],
-      schedules: [],
       pendingMessages: [],
     });
     expect(screen.queryByTestId("composer-dock")).toBeNull();
   });
 
-  it("renders all 5 tabs in exact order with static monochrome icons and no spinners or emphasis colors", () => {
+  it("renders all 4 tabs in exact order with static monochrome icons and no spinners or emphasis colors", () => {
     renderDock({
       questions: [makeQuestion(1), makeQuestion(2)],
       steps: makeSteps(),
       shells: [makeShell(1), makeShell(2)],
       descendants: [makeDescendant(), makeDescendant({ key: "ext:1", agent: undefined, alias: null, label: "Ext session" })],
-      schedules: [makeSchedule(1)],
       pendingMessages: [makePending({ id: 1, content: "follow up" })],
     });
 
@@ -190,7 +168,6 @@ describe("UnifiedComposerDock", () => {
       "dock-tab-questions",
       "dock-tab-steps",
       "dock-tab-running",
-      "dock-tab-schedules",
       "dock-tab-pending",
     ]);
 
@@ -213,25 +190,19 @@ describe("UnifiedComposerDock", () => {
     expect(runningTab.textContent).toContain("2");
     expect(runningTab.textContent).toContain("·");
 
-    // Pending tab uses a non-Clock icon and sits last.
-    const pendingIcon = screen.getByTestId("dock-tab-pending").querySelector("svg");
-    const schedulesIcon = screen.getByTestId("dock-tab-schedules").querySelector("svg");
-    expect(schedulesIcon?.classList.contains("lucide-clock")).toBe(true);
-    expect(pendingIcon?.classList.contains("lucide-clock")).toBe(false);
+    // Pending sits last.
     expect(tabs.at(-1)?.dataset.testid).toBe("dock-tab-pending");
   });
 
-  it("hides Questions, Schedules, and Pending tabs when each count is zero", () => {
+  it("hides Questions and Pending tabs when each count is zero", () => {
     renderDock({
       questions: [],
       steps: makeSteps(),
       shells: [makeShell(1)],
       descendants: [],
-      schedules: [],
       pendingMessages: [makePending({ id: 1, source: "system", sender: "system", content: "ignored" })],
     });
     expect(screen.queryByTestId("dock-tab-questions")).toBeNull();
-    expect(screen.queryByTestId("dock-tab-schedules")).toBeNull();
     expect(screen.queryByTestId("dock-tab-pending")).toBeNull();
     expect(screen.getByTestId("dock-tab-steps")).toBeTruthy();
     expect(screen.getByTestId("dock-tab-running")).toBeTruthy();
@@ -348,18 +319,6 @@ describe("UnifiedComposerDock", () => {
 
     fireEvent.click(within(panel).getByRole("button", { name: /#42\s*Code reviewer/ }));
     expect(onSelectAgent).toHaveBeenCalledWith(CHILD_AGENT);
-  });
-
-  it("renders read-only Schedules without any create button", () => {
-    renderDock({ schedules: [makeSchedule(1)] });
-    fireEvent.click(screen.getByTestId("dock-tab-schedules"));
-    const panel = screen.getByTestId("dock-panel-schedules");
-    expect(within(panel).getByText("Nightly audit")).toBeTruthy();
-    expect(within(panel).getByText(/daily/)).toBeTruthy();
-    expect(within(panel).getByText(/in 1h/)).toBeTruthy();
-    expect(panel.querySelectorAll("svg")).toHaveLength(0);
-    expect(within(panel).queryByRole("button")).toBeNull();
-    expect(panel.textContent).not.toMatch(/new schedule|create/i);
   });
 
   it("renders read-only Pending messages with quotes and file chips and without Cancel button", () => {

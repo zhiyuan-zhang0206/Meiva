@@ -251,6 +251,17 @@ async def test_unknown_method_and_tool() -> None:
 # ── dispatch + execution ────────────────────────────────────────────────────
 
 
+async def test_unknown_argument_is_rejected_before_anything_happens(
+    fake_helper: FakeHelper,
+) -> None:
+    d = computer_daemon(helper=fake_helper)
+    resp = await call(d, "click", {"x": 100, "y": 200, "host": "other-machine"})
+    assert resp["ok"] is False
+    assert resp["error"] == "computer tool 'click' got unknown argument(s): host"
+    assert fake_helper.calls == []
+    assert d._state.screen.holder is None
+
+
 async def test_click_executes_and_converts_coordinates(
     fake_helper: FakeHelper,
     audit_log: AuditLog,

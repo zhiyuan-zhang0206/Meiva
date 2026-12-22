@@ -12,7 +12,8 @@ import { resetTransport } from "@/lib/transport/tests/fake-api";
 
 beforeEach(() => {
   resetTransport();
-  useStore.setState({ settingsModal: { open: false, anchor: "config", scheduleId: null } });
+  useStore.setState({ settingsModalOpen: false });
+  window.localStorage.clear();
 });
 
 // meiva:note
@@ -60,19 +61,26 @@ describe("SidebarFooter icon row", () => {
     for (const icon of icons) expect(icon.getAttribute("class")).toContain(ICON_SIZE_CLASS);
   });
 
-  it("puts only the Settings modal trigger on the right (no Fleet or Insights)", () => {
+  it("puts only the hidden-agents toggle and Settings on the right", () => {
     renderFooter(<SidebarFooter />);
     const row = screen.getByTestId("sidebar-settings").parentElement!;
     const labels = [...row.querySelectorAll("[aria-label]")].map((node) => node.getAttribute("aria-label"));
-    expect(labels).toEqual(["Settings"]);
+    expect(labels).toEqual(["Show hidden agents", "Settings"]);
     expect(screen.queryByRole("button", { name: "Fleet" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Insights" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    expect(useStore.getState().settingsModal).toEqual({
-      open: true,
-      anchor: "config",
-      scheduleId: null,
-    });
+    expect(useStore.getState().settingsModalOpen).toBe(true);
+  });
+
+  it("remembers the hidden-agents choice on this device", () => {
+    renderFooter(<SidebarFooter />);
+    const toggle = screen.getByRole("button", { name: "Show hidden agents" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    cleanup();
+    renderFooter(<SidebarFooter />);
+    expect(screen.getByRole("button", { name: "Show hidden agents" }).getAttribute("aria-pressed")).toBe("true");
   });
 });

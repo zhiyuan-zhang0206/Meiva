@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from hashlib import sha256
+from pathlib import Path
 from typing import cast
 from uuid import UUID
 
@@ -16,7 +17,7 @@ _COMMIT = "a" * 40
 _ATTACH = b'event: snapshot_invalidated\ndata: {"kind":"snapshot_invalidated","version":0}\n\n'
 
 
-async def test_api_responses_identify_the_serving_release() -> None:
+async def test_api_responses_identify_the_serving_release(tmp_path: Path) -> None:
     async def call_host(action: str, _payload: dict[str, object]) -> Response:
         if action == "roster":
             return Response(b"[]", media_type="application/json")
@@ -28,6 +29,7 @@ async def test_api_responses_identify_the_serving_release() -> None:
         monotonic=lambda: 0.0,
         wall_clock=lambda: 0.0,
         mint_session=lambda: "unused",
+        session_db_path=tmp_path / "sessions.sqlite3",
         commit_sha=_COMMIT,
     )
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
@@ -46,7 +48,7 @@ async def test_api_responses_identify_the_serving_release() -> None:
         assert "X-Meiva-Release" not in (await client.get("/healthz")).headers
 
 
-async def test_quiesce_closes_the_chat_stream_while_a_read_is_pending() -> None:
+async def test_quiesce_closes_the_chat_stream_while_a_read_is_pending(tmp_path: Path) -> None:
     updating, reading, closed = asyncio.Event(), asyncio.Event(), asyncio.Event()
     sent: list[bytes] = []
 
@@ -73,6 +75,7 @@ async def test_quiesce_closes_the_chat_stream_while_a_read_is_pending() -> None:
         monotonic=lambda: 0.0,
         wall_clock=lambda: 0.0,
         mint_session=lambda: "unused",
+        session_db_path=tmp_path / "sessions.sqlite3",
         commit_sha=_COMMIT,
         updating=updating,
         open_conversation=open_conversation,

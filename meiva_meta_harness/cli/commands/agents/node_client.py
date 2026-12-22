@@ -101,18 +101,18 @@ class _SendOptions:
 def _open_client(config: _Config) -> httpx.Client:
     url = urlsplit(config.url)
     if url.scheme not in {"https", "http"} or not url.hostname:
-        raise ValueError("the Node gateway URL must be an HTTPS or loopback HTTP origin")
+        raise ValueError("the host URL must be an HTTPS or loopback HTTP origin")
     if url.username is not None or url.path not in {"", "/"} or url.query or url.fragment:
-        raise ValueError("the Node gateway URL must be an origin without credentials")
+        raise ValueError("the host URL must be an origin without credentials")
     if url.port == 0:
-        raise ValueError("the Node gateway port must be positive")
+        raise ValueError("the host port must be positive")
     if url.scheme == "http":
         try:
             loopback = ipaddress.ip_address(url.hostname).is_loopback
         except ValueError:
             loopback = False
         if not loopback:
-            raise ValueError("a non-loopback Node gateway URL requires HTTPS")
+            raise ValueError("a non-loopback host URL requires HTTPS")
     token = _read_token(config.token_file)
     return httpx.Client(
         base_url=url.geturl(),
@@ -125,15 +125,15 @@ def _open_client(config: _Config) -> httpx.Client:
 
 def _read_token(path: Path) -> str:
     if not path.is_absolute():
-        raise ValueError("Node gateway token_file must be an absolute path")
+        raise ValueError("host token_file must be an absolute path")
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, encoding="ascii") as stream:
         mode = os.fstat(stream.fileno()).st_mode
         if not stat.S_ISREG(mode) or stat.S_IMODE(mode) != 0o600:
-            raise ValueError("Node gateway token_file must be a regular file with mode 0600")
+            raise ValueError("host token_file must be a regular file with mode 0600")
         token = stream.read(258).strip()
         if stream.read(1) or re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token) is None:
-            raise ValueError("Node gateway token_file must contain 32 to 256 URL-safe characters")
+            raise ValueError("host token_file must contain 32 to 256 URL-safe characters")
     return token
 
 
@@ -252,7 +252,7 @@ def _send(client: httpx.Client, opts: _SendOptions) -> None:
     _ = response.raise_for_status()
     receipt = SendReceipt.model_validate_json(response.content)
     if receipt.operation_key != key:
-        raise ValueError("Node gateway returned a receipt for another operation")
+        raise ValueError("host returned a receipt for another operation")
     print(response.text)
 
 
@@ -352,7 +352,7 @@ def _connection_config(
             url=f"http://127.0.0.1:{node_connection.browser_port}",
             token_file=node_connection.token_file,
         )
-    raise ValueError("Node gateway connection is required")
+    raise ValueError("a host connection is required")
 
 
 # meiva:note
@@ -373,7 +373,7 @@ def _node_http_error(response: httpx.Response) -> str:
                 message := error.get("error"), str
             ):
                 return message
-    return f"Node gateway returned HTTP {response.status_code}"
+    return f"host returned HTTP {response.status_code}"
 
 
 def run_node_command(args: argparse.Namespace) -> int:
@@ -396,7 +396,7 @@ def run_node_command(args: argparse.Namespace) -> int:
                     return answer_questions(client, options(args, AnswerOptions))
     except ValidationError as exc:
         print(
-            f"meiva agents: invalid Node connection configuration or gateway response: {exc}",
+            f"meiva agents: invalid host connection configuration or response: {exc}",
             file=sys.stderr,
         )
         return 1
@@ -405,12 +405,12 @@ def run_node_command(args: argparse.Namespace) -> int:
         return 1
     except httpx.TimeoutException:
         print(
-            f"meiva agents: Node gateway did not answer in time ({GATEWAY_TIMEOUT_S:g} s)",
+            f"meiva agents: host did not answer in time ({GATEWAY_TIMEOUT_S:g} s)",
             file=sys.stderr,
         )
         return 1
     except httpx.RequestError:
-        print("meiva agents: Node gateway is unreachable", file=sys.stderr)
+        print("meiva agents: host is unreachable", file=sys.stderr)
         return 1
     except (OSError, ValueError) as exc:
         print(f"meiva agents: {exc}", file=sys.stderr)

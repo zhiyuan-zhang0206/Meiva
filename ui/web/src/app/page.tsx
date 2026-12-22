@@ -8,6 +8,7 @@ import { Composer } from "@/components/conversation/composer";
 import { UploadButton } from "@/components/conversation/upload-button";
 import { NewAgentView } from "@/components/new-agent";
 import { HeaderBar } from "@/components/shell/header-bar";
+import { useShowHiddenAgents } from "@/lib/agents/show-hidden";
 import { FocusReporter } from "@/lib/focus/focus-reporter";
 import type { AgentUuid } from "@/lib/contracts/types";
 import { useLiveChatView } from "@/lib/transport/transport-context";
@@ -57,7 +58,7 @@ function HomePageWiring({ bfcacheId, selectedAddress }: {
   const focusComposer = useStore((state) => state.focusComposer);
   const composerFocusToken = useStore((state) => state.composerFocusToken);
   const setMobileSidebarOpen = useStore((state) => state.setMobileSidebarOpen);
-  const showHiddenLiveAgents = useStore((state) => state.showHiddenLiveAgents);
+  const [showHiddenLiveAgents] = useShowHiddenAgents();
   const creatingAgent = useStore((state) => state.creatingAgent);
   const setActiveId = useStore((state) => state.setActiveId);
   const selectAgent = useCallback((agent: AgentUuid) => {

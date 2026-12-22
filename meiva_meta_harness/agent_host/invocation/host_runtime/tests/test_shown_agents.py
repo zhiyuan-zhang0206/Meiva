@@ -138,7 +138,7 @@ async def test_an_agent_whose_parent_is_on_another_host_follows_the_same_rule(
                 agent=_PARENT,
                 harness=Harness.MEIVA,
                 node="air",
-                capabilities=LiveOperations(submit=False, stop=False),
+                capabilities=LiveOperations(stop=False),
             ),
         ),
         parents={},

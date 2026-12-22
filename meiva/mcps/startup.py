@@ -6,9 +6,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
-DAEMON_MODULES = frozenset(
-    {"meiva_meta_harness.entrypoints.mcp_server", "meiva_meta_harness.entrypoints.mcp_daemon"}
-)
+DAEMON_MODULE = "meiva_meta_harness.entrypoints.mcp_server"
 USAGE = "Usage: python -m meiva_meta_harness.entrypoints.mcp_server [socket_path]"
 
 
@@ -32,8 +30,7 @@ def refusal_to_start(socket_path: str, *, occupied: bool) -> str | None:
 # True when `cmdline` is an actual `python -m meiva_meta_harness.entrypoints.mcp_server` launch. A substring match is not enough: the session backend wraps the launch in `bash -lc '... python -m meiva_meta_harness.entrypoints.mcp_server'`, whose single argv element contains the module name but is no daemon, and killing that wrapper orphans the live daemon. The module name must be its own argv element right after `-m`, which also matches a daemon started through `exec`.
 def is_daemon_cmdline(cmdline: Sequence[str]) -> bool:
     return any(
-        part in DAEMON_MODULES and i > 0 and cmdline[i - 1] == "-m"
-        for i, part in enumerate(cmdline)
+        part == DAEMON_MODULE and i > 0 and cmdline[i - 1] == "-m" for i, part in enumerate(cmdline)
     )
 
 

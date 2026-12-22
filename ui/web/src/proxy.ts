@@ -1,21 +1,12 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
-import {
-  browserFacingRequestUrl,
-  buildContentSecurityPolicy,
-  gatewayOriginForRequest,
-} from "@/lib/auth/content-security-policy";
+import { buildContentSecurityPolicy } from "@/lib/auth/content-security-policy";
 
 export function proxy(request: NextRequest) {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const contentSecurityPolicy = buildContentSecurityPolicy({
     nonce,
-    gatewayOrigin: gatewayOriginForRequest(browserFacingRequestUrl(request), {
-      apiBase: process.env.NEXT_PUBLIC_API_BASE,
-      browserOrigins: process.env.NEXT_PUBLIC_BROWSER_ORIGINS,
-      gatewayPort: process.env.NEXT_PUBLIC_GATEWAY_PORT,
-    }),
     isDevelopment: process.env.NODE_ENV === "development",
   });
 

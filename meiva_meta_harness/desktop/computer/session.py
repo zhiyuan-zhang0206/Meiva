@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from collections.abc import Callable
-from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -32,7 +31,6 @@ from .config import (
     NO_LOCAL_DESKTOP_ERR,
     ComputerUseConfig,
     clamp_lease_ttl_seconds,
-    finalize_release_result,
 )
 from .errors import ComputerUseError
 from .execute import execute_tool, priority
@@ -246,7 +244,9 @@ def _float_field(record: dict[str, object], key: str) -> float:
 
 
 @dataclass
-class TargetSessionState:
+class DesktopState:
+    """What the daemon remembers about this machine's desktop between calls."""
+
     screen: ScreenSession
     action_lock: asyncio.Lock
     ax_session: AxSession
@@ -254,6 +254,19 @@ class TargetSessionState:
     pointer: tuple[float, float] | None = None
     scale: float | None = None
     mouse_holder: UUID | None = None
+
+    @classmethod
+    def create(cls, config: ComputerUseConfig, *, timers: Timers) -> DesktopState:
+        return cls(
+            screen=ScreenSession(
+                timers=timers,
+                lease_s=config.computer_use_lease_s,
+                queue_timeout_s=config.computer_use_queue_timeout_s,
+            ),
+            action_lock=asyncio.Lock(),
+            ax_session=AxSession(),
+            ocr_cache={},
+        )
 
     def lease_snapshot(self, agent_id: UUID, *, now: datetime) -> dict[str, object]:
         rem = self.screen.remaining_seconds(agent_id)
@@ -265,12 +278,7 @@ class TargetSessionState:
         }
 
     def attach_in_band_lease_reminder(
-        self,
-        result: dict[str, object],
-        agent_id: UUID | None,
-        *,
-        target_uri: str,
-        now: datetime,
+        self, result: dict[str, object], agent_id: UUID | None, *, now: datetime
     ) -> None:
         if agent_id is None or self.screen.holder != agent_id:
             return
@@ -284,24 +292,21 @@ class TargetSessionState:
         result["lease_expires_at"] = expires_iso
         result["lease_remaining_seconds"] = rem_int
         result["lease_reminder"] = (
-            f"Desktop lease on {target_uri} expires in {rem_int}s (<=180s). "
-            f"Call acquire_control(host={target_uri!r}, ttl_seconds=...) to renew, "
-            f"or release_control(host={target_uri!r}) when done."
+            f"Desktop lease expires in {rem_int}s (<=180s). "
+            "Call acquire_control(ttl_seconds=...) to renew, or release_control() when done."
         )
 
-    async def acquire_implicit(
-        self, agent_id: UUID | None, *, priority_name: str, target_uri: str
-    ) -> tuple[bool, str | None]:
-        if agent_id is None:
-            return False, None
-        gen_before = self.screen.generation
-        if not await self.screen.acquire(agent_id, priority=priority_name):
-            busy = (
-                f"screen busy on {target_uri}: held by agent {self.screen.holder or '?'} — "
-                "wait for release_control or the lease to expire, then retry"
-            )
-            return False, busy
-        return self.screen.generation != gen_before, None
+    async def acquire_implicit(self, agent_id: UUID | None, *, priority_name: str) -> str | None:
+        """Hold the screen for one action; the refusal when another agent keeps it."""
+        if agent_id is None or await self.screen.acquire(agent_id, priority=priority_name):
+            return None
+        return self._busy()
+
+    def _busy(self) -> str:
+        return (
+            f"screen busy: held by agent {self.screen.holder or '?'} — "
+            "wait for release_control or the lease to expire, then retry"
+        )
 
     def track_effects(self, tool: str, args: dict[str, object], result: dict[str, object]) -> None:
         ocr_scale = self.ocr_cache.get("scale")
@@ -376,203 +381,74 @@ class TargetSessionState:
             return None, f"{type(e).__name__}: {e}", False
         return result, None, False
 
-    def run_target_tool(
+    async def acquire_control(
         self,
-        get_helper: Callable[[], DesktopHelper],
-        tool: str,
-        tool_args: dict[str, object],
         agent_id: UUID | None,
+        args: dict[str, object],
         *,
-        stamp: str,
-        home: Path,
-        helper_errors: tuple[type[Exception], ...],
-        capture_app: bool,
-    ) -> tuple[dict[str, object] | None, str | None, bool, str | None, DesktopHelper | None]:
+        local_available: bool,
+        default_lease_s: float,
+        now_fn: Callable[[], datetime],
+    ) -> tuple[str, str | None, dict[str, object] | None]:
+        if agent_id is None:
+            return "error", "acquire_control requires an agent_id", None
         try:
-            helper = get_helper()
-        except helper_errors as e:
-            return None, f"{type(e).__name__}: {e}", False, None, None
-        result, error, aborted = self.run_tool(
-            helper, tool, tool_args, agent_id, stamp=stamp, home=home
-        )
-        if aborted:
-            hide_badge(helper)
-        app: str | None = None
-        if capture_app and agent_id is not None:
-            with suppress(PermissionsHelperError, OSError):
-                app = helper.frontmost_app()["app"] or None
-        return result, error, aborted, app, helper
-
-    async def release_session(
-        self,
-        agent_id: UUID | None,
-        *,
-        force: bool,
-        helper: DesktopHelper | None,
-        target_uri: str,
-    ) -> tuple[UUID | None, dict[str, object], str, str | None]:
-        released = await self.screen.release(None if force else agent_id)
-        outcome, error = (
-            ("ok", None) if released is not None else ("error", "not the screen holder")
-        )
-        if force and released is not None:
-            logger.info(f"[computer-mcp] user forced release of agent {released} on {target_uri}")
-        mouse: dict[str, object] = {}
-        if (
-            helper is not None
-            and self.mouse_holder is not None
-            and (released is not None or self.mouse_holder == agent_id)
+            ttl_seconds = parse_lease_ttl_seconds(
+                args.get("ttl_seconds"), default_s=default_lease_s
+            )
+        except ComputerUseError as exc:
+            return "error", str(exc), None
+        if not local_available:
+            return "error", NO_LOCAL_DESKTOP_ERR, None
+        if not await self.screen.acquire(
+            agent_id, priority=priority(args), ttl_s=float(ttl_seconds)
         ):
-            mouse = self.release_held_mouse(helper, "release_control")
-            if "mouse_release_error" in mouse:
-                outcome, error = "error", f"mouse not released: {mouse['mouse_release_error']}"
-        return released, mouse, outcome, error
-
-
-class TargetSessionRegistry:
-    def __init__(self, config: ComputerUseConfig, *, timers: Timers) -> None:
-        self._config = config
-        self._timers = timers
-        self._states: dict[str, TargetSessionState] = {"local": self._create()}
-
-    def _create(self) -> TargetSessionState:
-        return TargetSessionState(
-            screen=ScreenSession(
-                timers=self._timers,
-                lease_s=self._config.computer_use_lease_s,
-                queue_timeout_s=self._config.computer_use_queue_timeout_s,
-            ),
-            action_lock=asyncio.Lock(),
-            ax_session=AxSession(),
-            ocr_cache={},
-        )
-
-    def state_for(self, target_uri: str) -> TargetSessionState:
-        state = self._states.get(target_uri)
-        if state is None:
-            state = self._create()
-            self._states[target_uri] = state
-        return state
-
-    @property
-    def default_lease_s(self) -> float:
-        return self._config.computer_use_lease_s
-
-    def holders_snapshot(self) -> dict[str, UUID | None]:
-        return {uri: st.screen.holder for uri, st in self._states.items()}
-
-
-async def acquire_target_control(
-    state: TargetSessionState,
-    *,
-    agent_id: UUID | None,
-    args: dict[str, object],
-    target_kind: str,
-    target_uri: str,
-    local_available: bool,
-    acquire_remote: Callable[[int], dict[str, object]] | None,
-    default_lease_s: float,
-    now_fn: Callable[[], datetime],
-) -> tuple[str, str | None, dict[str, object] | None]:
-    if agent_id is None:
-        return "error", "acquire_control requires an agent_id", None
-    try:
-        ttl_seconds = parse_lease_ttl_seconds(args.get("ttl_seconds"), default_s=default_lease_s)
-    except ComputerUseError as exc:
-        return "error", str(exc), None
-    if target_kind == "local" and not local_available:
-        return "error", NO_LOCAL_DESKTOP_ERR, None
-    was_holder = state.screen.holder == agent_id
-    if not await state.screen.acquire(agent_id, priority=priority(args), ttl_s=float(ttl_seconds)):
-        busy = (
-            f"screen busy on {target_uri}: held by agent {state.screen.holder or '?'} — "
-            "wait for release_control or the lease to expire, then retry"
-        )
-        return "error", busy, None
-    async with state.action_lock:
-        if target_kind == "ssh" and acquire_remote is not None:
-            try:
-                _ = await asyncio.to_thread(acquire_remote, ttl_seconds)
-            except UserAbortError as exc:
-                _ = await state.screen.release(None)
-                state.mouse_holder = None
-                return "error", f"{type(exc).__name__}: {exc}", None
-            except Exception as exc:
-                if not was_holder:
-                    _ = await state.screen.release(agent_id)
-                return "error", f"{type(exc).__name__}: {exc}", None
+            return "error", self._busy(), None
         body: dict[str, object] = {
             "acquired": True,
             "holder": str(agent_id),
-            "host": target_uri,
-            **state.lease_snapshot(agent_id, now=now_fn()),
+            **self.lease_snapshot(agent_id, now=now_fn()),
         }
         return "ok", None, body
 
-
-async def release_target_control(
-    state: TargetSessionState,
-    *,
-    agent_id: UUID | None,
-    args: dict[str, object],
-    target_kind: str,
-    target_uri: str,
-    helper: DesktopHelper | None,
-    release_remote: Callable[[], tuple[bool, str | None]] | None,
-) -> tuple[str, str | None, dict[str, object] | None, str | None]:
-    async with state.action_lock:
-        force = bool(args.get("force"))
-        local = await state.release_session(
-            agent_id, force=force, helper=helper, target_uri=target_uri
-        )
-        released = local[0]
-        remote: tuple[bool, str | None] = (False, None)
-        if released is not None and target_kind == "local" and helper is not None:
-            hide_badge(helper)
-        elif (
-            target_kind == "ssh" and release_remote is not None and (released is not None or force)
-        ):
-            remote = await asyncio.to_thread(release_remote)
-        return finalize_release_result(
-            local,
-            force=force,
-            remote=remote,
-            holder=state.screen.holder,
-            target_uri=target_uri,
-        )
-
-
-class LocalTargetMixin:
-    _targets: TargetSessionRegistry
-
-    @property
-    def _screen(self) -> ScreenSession:
-        return self._targets.state_for("local").screen
-
-    @property
-    def _ocr_cache(self) -> OcrCache:
-        return self._targets.state_for("local").ocr_cache
-
-    @property
-    def _pointer(self) -> tuple[float, float] | None:
-        return self._targets.state_for("local").pointer
-
-    @_pointer.setter
-    def _pointer(self, value: tuple[float, float] | None) -> None:
-        self._targets.state_for("local").pointer = value
-
-    @property
-    def _scale(self) -> float | None:
-        return self._targets.state_for("local").scale
-
-    @_scale.setter
-    def _scale(self, value: float | None) -> None:
-        self._targets.state_for("local").scale = value
-
-    @property
-    def _mouse_holder(self) -> UUID | None:
-        return self._targets.state_for("local").mouse_holder
-
-    @_mouse_holder.setter
-    def _mouse_holder(self, value: UUID | None) -> None:
-        self._targets.state_for("local").mouse_holder = value
+    async def release_control(
+        self,
+        agent_id: UUID | None,
+        args: dict[str, object],
+        *,
+        helper: DesktopHelper | None,
+    ) -> tuple[str, str | None, dict[str, object] | None, str | None]:
+        """`(outcome, audit error, body, reply error)`; a `force` argument releases any holder."""
+        async with self.action_lock:
+            force = bool(args.get("force"))
+            released = await self.screen.release(None if force else agent_id)
+            outcome, error = (
+                ("ok", None) if released is not None else ("error", "not the screen holder")
+            )
+            if force and released is not None:
+                logger.info(f"[computer-mcp] user forced release of agent {released}")
+            mouse: dict[str, object] = {}
+            if (
+                helper is not None
+                and self.mouse_holder is not None
+                and (released is not None or self.mouse_holder == agent_id)
+            ):
+                mouse = self.release_held_mouse(helper, "release_control")
+                if "mouse_release_error" in mouse:
+                    outcome, error = "error", f"mouse not released: {mouse['mouse_release_error']}"
+            if released is None:
+                note = (
+                    " (the mouse button you held was released)"
+                    if mouse.get("mouse_released")
+                    else ""
+                )
+                return outcome, error, None, "not the screen holder" + note
+            if helper is not None:
+                hide_badge(helper)
+            holder = self.screen.holder
+            body: dict[str, object] = {
+                "released": str(released),
+                "holder": None if holder is None else str(holder),
+                **mouse,
+            }
+            return outcome, error, body, None

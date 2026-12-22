@@ -94,13 +94,14 @@ export const handlers = {
 export function resetSidebarTestState(): void {
   resetTransport();
   vi.clearAllMocks();
+  window.localStorage.clear();
   navigation.moves.length = 0;
   state.activeId = null;
   state.isLoading = false;
   state.mobileSidebarOpen = false;
   state.searchQuery = "";
   state.media = WIDE_MEDIA;
-  useStore.setState({ activeId: null, creatingAgent: false, mobileSidebarOpen: false, searchQuery: "", showHiddenLiveAgents: false });
+  useStore.setState({ activeId: null, creatingAgent: false, mobileSidebarOpen: false, searchQuery: "" });
 }
 
 // meiva:note

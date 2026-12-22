@@ -21,6 +21,7 @@ from base.api_contracts.machine_identity import MachineFacts, MachineNameMissing
 from base.clock import Clock, Timers
 from base.clock.system_zone import system_clock
 from base.daemon.shutdown import shutdown_event
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.env.port_table import FIXED_PORTS
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
@@ -49,19 +50,6 @@ from meiva_meta_harness.desktop.browser.page_lifecycle import (
     renew_page_tool_dump,
     text_of,
 )
-from meiva_meta_harness.desktop.browser.routing.cdp_screenshot import capture_owned_viewport
-from meiva_meta_harness.desktop.browser.routing.mcp_socket_bridge import CONNECT_TIMEOUT_S
-from meiva_meta_harness.desktop.browser.routing.remote_pages import (
-    PAGE_LIST_TOOLS,
-    PAGE_SCOPED_TOOLS,
-    authorize_page,
-    bound_page_id_required,
-    public_page_schema,
-    reconnected,
-    scope_page_list,
-)
-from meiva_meta_harness.desktop.browser.routing.staging import BrowserStaging
-from meiva_meta_harness.desktop.browser.routing.wire_server import serve_line
 from meiva_meta_harness.desktop.browser.tab_groups.auto_pin import stop_pinning_new_tab_groups
 from meiva_meta_harness.desktop.browser.tab_groups.grouping import (
     AgentTabGroups,
@@ -75,6 +63,8 @@ from meiva_meta_harness.desktop.browser.tab_groups.page_store import (
     page_ledger_path,
     selection_path,
 )
+from meiva_meta_harness.desktop.browser.wire_server import serve_line
+from meiva_meta_harness.desktop.mcp_socket_bridge import CONNECT_TIMEOUT_S
 from meiva_meta_harness.desktop.sidecar_launch import (
     SidecarLaunch,
     add_launch_arguments,
@@ -112,6 +102,25 @@ def _page_id(value: object) -> int | None:
     if isinstance(value, float) and value.is_integer():
         return int(value)
     return None
+
+
+def bound_page_id_required(tool: types.Tool) -> bool:
+    required: object = tool.input_schema.get("required")
+    return (
+        tool.name not in {"select_page", "close_page"}
+        and is_object_list(required)
+        and "pageId" in required
+    )
+
+
+# meiva:note
+# The daemon binds `pageId` to the agent's page, so callers may omit it.
+def public_page_schema(tool: types.Tool) -> types.Tool:
+    required: object = tool.input_schema.get("required")
+    if not bound_page_id_required(tool) or not is_object_list(required):
+        return tool
+    schema = {**tool.input_schema, "required": [field for field in required if field != "pageId"]}
+    return tool.model_copy(update={"input_schema": schema})
 
 
 # meiva:note
@@ -160,8 +169,6 @@ class ChromeMcpDaemon:
         # Set by the guard when the upstream session is judged unusable; run() watches
         # it to terminate this unusable daemon.
         self.dead = guard.dead
-        self.staging: BrowserStaging | None = None
-        self.capture_port: int | None = None
 
     # Forward to upstream under UpstreamGuard; release tab group on close_page.
     async def _call(self, name: str, args: dict[str, object]) -> types.CallToolResult:
@@ -192,10 +199,25 @@ class ChromeMcpDaemon:
         return self._tools
 
     # meiva:note
+    # Refuse an argument the tool's published schema does not name, before anything reaches
+    # Chrome. An unknown tool name is left to the upstream to report.
+    async def _require_published_arguments(self, name: str, args: dict[str, object]) -> None:
+        published = {str(tool["name"]): tool["inputSchema"] for tool in await self.list_tools()}
+        if name not in published:
+            return
+        schema = published[name]
+        properties = schema.get("properties", {}) if is_object_dict(schema) else None
+        if not is_object_dict(properties):
+            raise TypeError(f"browser tool {name!r} publishes no argument properties")
+        if unknown := sorted(args.keys() - properties.keys()):
+            raise ValueError(f"browser tool {name!r} got unknown argument(s): {', '.join(unknown)}")
+
+    # meiva:note
     # Forward one call under the serial lock, pinned to `current_page`.
     async def call_tool(
         self, name: str, args: dict[str, object], current_page: int | None
     ) -> tuple[types.CallToolResult, int | None]:
+        await self._require_published_arguments(name, args)
         if name == RENEW_PAGE_TOOL:
             return _renew_requires_agent_result(), current_page
         async with self._lock:
@@ -204,14 +226,13 @@ class ChromeMcpDaemon:
     # meiva:note
     # Forward one call pinned to the agent's page (per-agent affinity).
     async def call_tool_for_agent(
-        self, name: str, args: dict[str, object], agent_id: UUID, *, remote: bool = False
+        self, name: str, args: dict[str, object], agent_id: UUID
     ) -> types.CallToolResult:
+        await self._require_published_arguments(name, args)
         if name == RENEW_PAGE_TOOL:
             return await renew_agent_page(self, agent_id, args)
         async with self._lock:
             page = await page_lifecycle.restored_page(self, agent_id)
-            if remote:
-                return await self._remote_affinity_call(name, args, page, agent_id)
             return await self._remember_call(name, args, page, agent_id)
 
     async def _remember_call(
@@ -222,46 +243,6 @@ class ChromeMcpDaemon:
         if updated != page:
             await page_lifecycle.remember_selection(self, agent_id, updated, result)
         return result
-
-    async def _remote_affinity_call(
-        self, name: str, args: dict[str, object], page: int | None, agent_id: UUID
-    ) -> types.CallToolResult:
-        def owns(page_id: int) -> bool:
-            record = self.pages.record_for_page(page_id)
-            return record is not None and record.owner == agent_id
-
-        authorize_page(name, args, owns)
-        if page is not None and not owns(page):
-            page = None
-        if isinstance(context := args.get("isolatedContext"), str):
-            args = {**args, "isolatedContext": f"meiva-agent-{agent_id}:{context}"}
-        if (
-            name in PAGE_SCOPED_TOOLS
-            and (selected := _page_id(args.get("pageId")) or page) is not None
-        ):
-            result = await self._call_owned_page(name, args, selected)
-        else:
-            result = await self._remember_call(name, args, page, agent_id)
-        if reconnected(result):
-            self.pages.page_targets.clear()
-            self.pages.affinity.clear()
-            raise ValueError("Remote Chrome reconnected. Open an owned page before calling tools.")
-        if name in PAGE_LIST_TOOLS:
-            return scope_page_list(result, owns, self.pages.get_agent_page(agent_id))
-        return result
-
-    async def _call_owned_page(
-        self,
-        name: str,
-        args: dict[str, object],
-        page: int,
-    ) -> types.CallToolResult:
-        if name == "take_screenshot":
-            target = self.pages.page_targets.get(page)
-            if target is None or self.capture_port is None:
-                raise ValueError("Open an owned Chrome page before taking a screenshot")
-            return await capture_owned_viewport(self.capture_port, target, args)
-        return await self._call(name, {**args, "pageId": page})
 
     # meiva:note
     # Re-pin to this connection's page, dropping affinity if the page vanished.
@@ -509,13 +490,6 @@ async def _serve_daemon_loop(
                 return
             guard = UpstreamGuard(session, clock.timers)
             daemon = ChromeMcpDaemon(session, pages, tab_groups, guard)
-            daemon.capture_port = browser_cdp_port
-            daemon.staging = BrowserStaging(
-                sock.with_suffix(".staging"),
-                lambda tool, args, agent_id: daemon.call_tool_for_agent(
-                    tool, args, agent_id, remote=True
-                ),
-            )
             daemon_ref[0] = daemon
             await _serve_generation(daemon, stop, cdp_port=browser_cdp_port, timers=clock)
             report_daemon_exit(guard.reason or DeathReason.STOPPED)

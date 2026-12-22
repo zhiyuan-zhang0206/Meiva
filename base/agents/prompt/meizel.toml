@@ -11,6 +11,7 @@ exports = ["capabilities.py", "compose.py", "handoff.py", "memory_chunking.py", 
 "skill_selection.py" = "strict"
 
 [uses]
+"tests" = ["question_render.py"]
 "capabilities.py" = ["recall", "sdk_scope.py", "skill_selection.py"]
 "compose.py" = ["note.py"]
 "handoff.py" = ["note.py", "question_render.py"]

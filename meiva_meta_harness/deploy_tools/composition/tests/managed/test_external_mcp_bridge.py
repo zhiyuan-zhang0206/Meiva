@@ -817,6 +817,7 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         port=18080,
         token_digest=_TOKEN_DIGEST,
         mint_session=lambda: "unused",
+        session_db_path=tmp_path / "sessions.sqlite3",
         web_upstream_port=18081,
     )
     app = build_browser_listener_app(browser, {}, mcp_router=router, clock=system_clock())

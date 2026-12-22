@@ -24,7 +24,6 @@ AUTH_LOGOUT = f"{API}/auth/logout"
 
 AGENTS = f"{API}/agents"
 AGENT_CREATE_OPTIONS = f"{AGENTS}/create-options"
-AGENT_HISTORY = f"{AGENTS}/{{agent}}/history"
 AGENT_TIMELINE = f"{AGENTS}/{{agent}}/timeline"
 AGENT_ACTIVITY = f"{AGENTS}/{{agent}}/activity"
 AGENT_STREAM = f"{AGENTS}/{{agent}}/stream"
@@ -82,7 +81,6 @@ BROWSER_API_ROUTES: tuple[tuple[str, str], ...] = (
     ("GET", AGENTS),
     ("POST", AGENTS),
     ("GET", AGENT_CREATE_OPTIONS),
-    ("GET", AGENT_HISTORY),
     ("GET", AGENT_TIMELINE),
     ("GET", AGENT_ACTIVITY),
     ("GET", AGENT_STREAM),

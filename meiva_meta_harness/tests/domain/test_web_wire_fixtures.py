@@ -80,7 +80,7 @@ def _chat_examples(attachment: AttachmentInfo) -> dict[str, Example]:
         agent=_AGENT,
         harness="codex",
         node="node-a",
-        capabilities=LiveOperations(submit=True, stop=True, attachments=True, activity=True),
+        capabilities=LiveOperations(stop=True, attachments=True),
         alias="1",
     )
     item = TimelineItemV4(

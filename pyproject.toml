@@ -122,8 +122,6 @@ check-typed-exception = true
 "tests/*" = ["S101", "PLR2004", "SLF001", "ARG001", "ARG002", "ANN", "FBT", "RUF001", "RUF002", "RUF003"]
 "**/tests/*" = ["S101", "PLR2004", "SLF001", "ARG001", "ARG002", "ANN", "FBT", "RUF001", "RUF002", "RUF003"]
 # This demo's deliverable is its terminal report; a log sink would bury it.
-# Windows UIAutomation COM control protocol methods follow Microsoft's PascalCase ABI.
-"meiva_meta_harness/desktop/win_helper/win32_uia.py" = ["N802"]
 # schedules/* are version-controlled deployment templates (runnable scripts
 # referenced by the ops docs), not runtime source: exempt them from source-level
 # rules (typing, ambiguous unicode, security heuristics) so they stay readable.
@@ -489,6 +487,9 @@ reportUnusedCallResult = "warning"
 root = "base/agents/messages/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "base/agents/prompt/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "base/host/env/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -633,9 +634,6 @@ root = "meiva_meta_harness/derived/memory_indexer/tests"
 root = "meiva_meta_harness/derived/memory_search/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/desktop/browser/routing/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/desktop/browser/tab_groups/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -651,13 +649,7 @@ root = "meiva_meta_harness/desktop/computer/tests"
 root = "meiva_meta_harness/desktop/permissions_helper/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/desktop/remote/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/desktop/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/desktop/win_helper/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/domain/inbox/attention/tests"
@@ -670,9 +662,6 @@ root = "meiva_meta_harness/domain/model/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/domain/peer_contract/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/domain/questions/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/domain/timeline/tests"

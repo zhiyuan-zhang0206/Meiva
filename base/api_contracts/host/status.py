@@ -20,7 +20,6 @@ from pydantic import (
     model_validator,
 )
 
-from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import UnavailableHosts
 from base.api_contracts.web.statistics import StatsTokens
 
@@ -32,7 +31,6 @@ class LiveHostPeerObservation(BaseModel):
 
     node: str
     state: LiveHostState
-    harnesses: tuple[Harness, ...] = ()
 
 
 class LiveHostStatus(BaseModel):
@@ -197,7 +195,7 @@ class LiveSubscriptionBalances(BaseModel):
 
 
 type NodeObservationState = LiveHostState
-type NodeServiceState = Literal["responding", "degraded", "unavailable", "unverified"]
+type NodeServiceState = LiveHostState
 type NodeServiceKind = Literal["entry_gateway", "local_agent_host", "agent_host_peer"]
 
 
@@ -206,7 +204,7 @@ class NodeStatusService(BaseModel):
 
     service: NodeServiceKind
     state: NodeServiceState
-    observed_at: AwareDatetime | None
+    observed_at: AwareDatetime
 
 
 class NodeStatusObservation(BaseModel):
@@ -214,7 +212,7 @@ class NodeStatusObservation(BaseModel):
 
     node: str
     state: NodeObservationState
-    observed_at: AwareDatetime | None
+    observed_at: AwareDatetime
     services: tuple[NodeStatusService, ...]
     agent_count: None = None
     up_since_at: None = None
@@ -250,14 +248,3 @@ class ComputerDaemonStatus(_ComputerWire):
 
     local_available: bool
     holder: Annotated[UUID, Field(strict=False)] | None
-    holders: dict[str, Annotated[UUID, Field(strict=False)] | None]
-
-
-class RemoteBridgeHealth(_ComputerWire):
-    """The Windows remote desktop helper's `/healthz` body."""
-
-    ok: bool
-    session: dict[str, object]
-    session_aborted: bool
-    overlay_visible: bool
-    lease_holder: str | None

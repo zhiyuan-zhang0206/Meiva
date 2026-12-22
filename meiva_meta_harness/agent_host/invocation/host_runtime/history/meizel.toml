@@ -1,4 +1,1 @@
 exports = ["__init__.py", "resume.py"]
-
-[uses]
-"__init__.py" = ["publications.py"]

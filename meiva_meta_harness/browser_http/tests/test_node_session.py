@@ -27,16 +27,14 @@ def _headers(origin: str, *, bearer: str | None = None) -> dict[str, str]:
     return result
 
 
-def _gateway(
-    clock: list[float], db_path: Path | None = None, wall: list[float] | None = None
-) -> FastAPI:
+def _gateway(clock: list[float], db_path: Path, wall: list[float] | None = None) -> FastAPI:
     sessions = NodeSessions(
         sha256(_BEARER.encode()).hexdigest(),
         (_FIRST, _SECOND, _HTTPS),
         lambda: clock[0],
         lambda: new_session_id(SystemRandom()),
         session_db_path=db_path,
-        wall_clock=None if wall is None else lambda: wall[0],
+        wall_clock=lambda: (clock if wall is None else wall)[0],
     )
     app = FastAPI()
     app.include_router(sessions.router())
@@ -51,8 +49,10 @@ def _gateway(
     return app
 
 
-async def test_node_browser_session_is_bound_to_port_and_revoked_on_logout() -> None:
-    transport = httpx.ASGITransport(app=_gateway([0]))
+async def test_node_browser_session_is_bound_to_port_and_revoked_on_logout(
+    tmp_path: Path,
+) -> None:
+    transport = httpx.ASGITransport(app=_gateway([0], tmp_path / "sessions.sqlite3"))
     async with httpx.AsyncClient(transport=transport, base_url=_FIRST) as browser:
         denied = await browser.post(f"{_AUTH}/login", headers=_headers(_FIRST, bearer="wrong"))
         assert denied.status_code == 401 and "set-cookie" not in denied.headers
@@ -81,9 +81,11 @@ async def test_node_browser_session_is_bound_to_port_and_revoked_on_logout() -> 
         assert (await browser.get("/api/protected", headers=_headers(_SECOND))).status_code == 200
 
 
-async def test_https_session_expires_and_bearer_cannot_be_substituted_by_a_cookie() -> None:
+async def test_https_session_expires_and_bearer_cannot_be_substituted_by_a_cookie(
+    tmp_path: Path,
+) -> None:
     clock = [0.0]
-    transport = httpx.ASGITransport(app=_gateway(clock))
+    transport = httpx.ASGITransport(app=_gateway(clock, tmp_path / "sessions.sqlite3"))
     async with httpx.AsyncClient(transport=transport, base_url=_HTTPS) as browser:
         logged = await browser.post(f"{_AUTH}/login", headers=_headers(_HTTPS, bearer=_BEARER))
         assert "__Secure-meiva-node-session-" in logged.headers["set-cookie"]
@@ -101,8 +103,10 @@ async def test_https_session_expires_and_bearer_cannot_be_substituted_by_a_cooki
 
 
 @pytest.mark.parametrize("origin", ("https://other.test", _SECOND, None))
-async def test_cookie_writes_and_exchange_require_the_browser_origin(origin: str | None) -> None:
-    transport = httpx.ASGITransport(app=_gateway([0]))
+async def test_cookie_writes_and_exchange_require_the_browser_origin(
+    origin: str | None, tmp_path: Path
+) -> None:
+    transport = httpx.ASGITransport(app=_gateway([0], tmp_path / "sessions.sqlite3"))
     async with httpx.AsyncClient(transport=transport, base_url=_FIRST) as browser:
         headers = {"X-Meiva-Browser-Origin": _FIRST}
         if origin is not None:
@@ -175,9 +179,11 @@ async def test_clock_rollback_does_not_extend_an_active_process_session(tmp_path
         }
 
 
-async def test_cross_origin_notification_poll_is_refused_without_a_cors_wildcard() -> None:
+async def test_cross_origin_notification_poll_is_refused_without_a_cors_wildcard(
+    tmp_path: Path,
+) -> None:
     clock = [0.0]
-    transport = httpx.ASGITransport(app=_gateway(clock))
+    transport = httpx.ASGITransport(app=_gateway(clock, tmp_path / "sessions.sqlite3"))
     async with httpx.AsyncClient(transport=transport, base_url=_FIRST) as browser:
         login = await browser.post(f"{_AUTH}/login", headers=_headers(_FIRST, bearer=_BEARER))
         first_cookie = login.headers["set-cookie"].split(";", 1)[0]

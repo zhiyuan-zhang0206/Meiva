@@ -38,14 +38,4 @@ class ScopedUserCall(_LocalRequest):
 
 def live_operations() -> LiveOperations:
     """A cluster member may do everything a user can do; the cluster token is the gate."""
-    return LiveOperations(
-        submit=True,
-        stop=True,
-        set_chat_visibility=True,
-        advance_chat_seen=True,
-        mark_chat_unread=True,
-        clear_chat_unread=True,
-        workspace_files=True,
-        attachments=True,
-        activity=True,
-    )
+    return LiveOperations(stop=True, workspace_files=True, attachments=True)

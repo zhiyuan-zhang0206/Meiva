@@ -4,7 +4,7 @@
 "test_node_external_bridge_process.py" = ["node_fixture.py"]
 "test_node_chat_view_process.py" = ["node_fixture.py", "node_user_fixture.py"]
 "test_node_gateway_process.py" = ["node_fixture.py"]
-"test_node_history_process.py" = ["node_fixture.py"]
+"test_node_archived_roster.py" = ["node_fixture.py"]
 "test_node_meiva_harness_process.py" = ["node_fixture.py"]
 "test_node_user_relay_process.py" = ["node_fixture.py", "node_user_fixture.py"]
 "test_node_user_schedules_process.py" = ["node_fixture.py", "node_user_fixture.py"]

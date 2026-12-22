@@ -63,9 +63,9 @@ class HostStatusService:
             else await self.peer.observations(nodes)
         )
         peers = tuple(
-            LiveHostPeerObservation(node=node, state="unavailable")
-            if (reply := snapshot.replies.get(node)) is None
-            else LiveHostPeerObservation(node=node, state="responding", harnesses=reply.harnesses)
+            LiveHostPeerObservation(
+                node=node, state="responding" if node in snapshot.replies else "unavailable"
+            )
             for node in sorted(nodes)
         )
         result = LiveHostStatus(

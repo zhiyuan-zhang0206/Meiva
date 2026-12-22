@@ -35,11 +35,6 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
-# Exception: .env.development is force-tracked. No sensitive info inside (just
-# the dev API base URL); going through a .env.development.example template would
-# mean a fresh clone's first EventSource hits a same-origin 404 / buffer. Track
-# it directly to avoid the onboarding trap.
-!.env.development
 
 # vercel
 .vercel

@@ -14,7 +14,7 @@ const row: LiveChatAgent = {
   node: "mini",
   harness: "claude_code",
   alias: "42",
-  capabilities: { submit: false, stop: false, advance_chat_seen: true, clear_chat_unread: true },
+  capabilities: { stop: false },
   chat_view: { hidden: false, unread: true, seen_seq: "9", manual_unread_revision: "4", has_open_question: false },
 };
 
@@ -114,12 +114,7 @@ it("clears unread on external agents via unified chat_view and when switching co
     alias: "9001",
     chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: null, has_open_question: false },
     capabilities: {
-      submit: true,
       stop: false,
-      set_chat_visibility: true,
-      advance_chat_seen: true,
-      mark_chat_unread: true,
-      clear_chat_unread: true,
     },
   };
   const externalB: LiveChatAgent = {

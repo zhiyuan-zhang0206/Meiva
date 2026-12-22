@@ -42,7 +42,7 @@ from base.host.env.agent_env import (
 )
 from base.host.net.resilience import retry_asleep
 from base.paths import computer_mcp_socket, meiva_home
-from meiva_meta_harness.desktop.browser.routing.mcp_socket_bridge import (
+from meiva_meta_harness.desktop.mcp_socket_bridge import (
     CONNECT_TIMEOUT_S,
     ReconnectingLink,
     SocketLink,

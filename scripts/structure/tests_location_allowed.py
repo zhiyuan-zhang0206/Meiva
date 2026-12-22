@@ -303,9 +303,9 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "integration",
         "real-process proof of node browser_http, agent_host, and cli user commands across services and cli",
     ),
-    "tests/integration/browser_http/test_node_history_process.py": (
+    "tests/integration/browser_http/test_node_archived_roster.py": (
         "integration",
-        "real-process proof of user history reads across agent_host and browser_http",
+        "real-process proof of the archived-agent roster across agent_host and browser_http",
     ),
     "tests/integration/browser_http/test_node_meiva_harness_process.py": (
         "integration",

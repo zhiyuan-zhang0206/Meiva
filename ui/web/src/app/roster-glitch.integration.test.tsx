@@ -20,11 +20,11 @@ import { cleanupHomePageTest, wrap } from "./page-test-mock";
 // answer, must leave the sidebar, the open conversation and its in-flight upload standing.
 const REMOTE: LiveChatAgent = {
   agent: "0190a000-0000-7000-8000-000000009984", alias: "9984", node: "office-mini",
-  harness: "claude_code", capabilities: { submit: true, stop: true, attachments: true },
+  harness: "claude_code", capabilities: { stop: true, attachments: true },
 };
 const LOCAL: LiveChatAgent = {
   agent: "0190a000-0000-7000-8000-000000000405", alias: "405", node: "main-mini",
-  harness: "claude_code", capabilities: { submit: true, stop: true, attachments: true },
+  harness: "claude_code", capabilities: { stop: true, attachments: true },
 };
 const CHUNK = 24 * 1024;
 

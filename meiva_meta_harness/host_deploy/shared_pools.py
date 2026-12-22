@@ -173,7 +173,6 @@ def web_env(
     host_home: Path | None = None,
     meiva_home: Path | None = None,
     gateway_port: int,
-    single_origin: bool = False,
     turbopack_root: Path | None = None,
 ) -> dict[str, str]:
     """Build the pnpm child environment including the web build launch facts."""
@@ -183,9 +182,6 @@ def web_env(
         "NEXT_TELEMETRY_DISABLED": "1",
         GATEWAY_URL_ENV: f"http://127.0.0.1:{gateway_port}",
     }
-    if single_origin:
-        # An empty gateway port makes every page call its own origin, whatever host reaches it.
-        facts["NEXT_PUBLIC_GATEWAY_PORT"] = ""
     if turbopack_root is not None:
         facts["MEIVA_TURBOPACK_ROOT"] = str(turbopack_root.resolve())
     return _build_environment(
@@ -303,11 +299,10 @@ def ensure_web_build(
     user_home: Path,
     meiva_home: Path | None = None,
     gateway_port: int = 8280,
-    single_origin: bool = False,
 ) -> bool:
     """Provide `<release>/ui/web/.next`, from the pool when the web inputs are unchanged."""
     web = release_dir / "ui" / "web"
-    key = tree_digest(web)[:16] + ("-so" if single_origin else "")
+    key = tree_digest(web)[:16]
     pooled = _pool(host_home, "web-builds") / key / ".next"
     hit = (pooled / "BUILD_ID").is_file() and not force_rebuild
     if hit:
@@ -322,7 +317,6 @@ def ensure_web_build(
             host_home=host_home,
             meiva_home=meiva_home,
             gateway_port=gateway_port,
-            single_origin=single_origin,
             # The pooled node_modules symlink must stay within Turbopack's root.
             turbopack_root=host_home,
         )

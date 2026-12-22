@@ -59,7 +59,6 @@ def test_the_closed_kind_set_has_no_fork_and_one_recipe_each() -> None:
     assert ProcessKind.TOOL in _all_plans_kinds()
     assert ProcessKind.CHROME in _all_plans_kinds()
     assert ProcessKind.BROWSER_COMPANION in _all_plans_kinds()
-    assert ProcessKind.SSH_TUNNEL in _all_plans_kinds()
     assert ProcessKind.HELPER_CHILD in _all_plans_kinds()
     assert ProcessKind.MCP_CHILD in _all_plans_kinds()
     assert ProcessKind.SCHEDULE_JOB in _all_plans_kinds()

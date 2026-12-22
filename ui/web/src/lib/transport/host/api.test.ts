@@ -74,13 +74,13 @@ describe("Node Status adapter", () => {
     await expect(api.nodeStatus.usage(24)).rejects.toMatchObject({ status: 502 });
   });
 
-  it("accepts the owner's minimal status defaults and degraded service states", async () => {
+  it("accepts the owner's minimal status defaults and unavailable service states", async () => {
     const minimal = {
       unavailable_hosts: [],
       observed_at: observedAt,
       nodes: [{
         node: "node-a", state: "responding", observed_at: observedAt,
-        services: [{ service: "entry_gateway", state: "degraded", observed_at: observedAt }],
+        services: [{ service: "entry_gateway", state: "unavailable", observed_at: observedAt }],
       }],
     };
     const { api } = setup(() => Promise.resolve(Response.json(minimal)));
@@ -89,7 +89,7 @@ describe("Node Status adapter", () => {
       scope: "live_node_hosts", unavailable_hosts: [],
       full_cluster_status: "unavailable",
       nodes: [{ node: "node-a", agent_count: null, up_since_at: null,
-        services: [{ service: "entry_gateway", state: "degraded", observed_at: observedAt }] }],
+        services: [{ service: "entry_gateway", state: "unavailable", observed_at: observedAt }] }],
     });
   });
 

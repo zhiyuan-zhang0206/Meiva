@@ -4,7 +4,6 @@ from dataclasses import dataclass, field
 from hashlib import sha256
 from ipaddress import ip_address
 from pathlib import Path
-from threading import Lock
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -54,46 +53,12 @@ class _BrowserOrigin:
 def _unauthenticated() -> HTTPException:
     return HTTPException(
         401,
-        "Node gateway authentication required",
+        "Host authentication required",
         headers={**_NO_CACHE, "WWW-Authenticate": "Bearer"},
     )
 
 
 type _SessionKey = tuple[str, str]
-
-
-@dataclass(slots=True)
-class _MemorySessionStore:
-    now: Callable[[], float]
-    _sessions: dict[_SessionKey, tuple[float, float]] = field(default_factory=dict)
-    _lock: Lock = field(default_factory=Lock)
-
-    def touch(self, key: _SessionKey, _bearer_digest: str) -> bool:
-        with self._lock:
-            now = self.now()
-            expires, idle_expires = self._sessions.get(key, (now, now))
-            if min(expires, idle_expires) <= now:
-                _ = self._sessions.pop(key, None)
-                return False
-            self._sessions[key] = expires, min(expires, now + _IDLE_TTL)
-            return True
-
-    def revoke(self, key: _SessionKey) -> None:
-        with self._lock:
-            _ = self._sessions.pop(key, None)
-
-    def issue(self, key: _SessionKey, previous: _SessionKey | None, _bearer_digest: str) -> bool:
-        with self._lock:
-            now = self.now()
-            self._sessions = {
-                key: expiry
-                for key, expiry in self._sessions.items()
-                if min(expiry) > now and key != previous
-            }
-            if len(self._sessions) >= _MAX_SESSIONS:
-                return False
-            self._sessions[key] = now + _TTL, now + _IDLE_TTL
-            return True
 
 
 class _SessionStore:
@@ -182,19 +147,14 @@ class NodeSessions:
     browser_origins: Iterable[str]
     now: Callable[[], float]
     mint: Callable[[], str]
-    session_db_path: Path | None = None
-    wall_clock: Callable[[], float] | None = None
+    session_db_path: Path
+    wall_clock: Callable[[], float]
     _origins: dict[str, _BrowserOrigin] = field(init=False)
-    _sessions: _MemorySessionStore | _SessionStore = field(init=False)
+    _sessions: _SessionStore = field(init=False)
 
     def __post_init__(self) -> None:
         self._origins = {value: _BrowserOrigin.parse(value) for value in self.browser_origins}
-        if self.session_db_path is None:
-            self._sessions = _MemorySessionStore(self.now)
-        elif self.wall_clock is None:
-            raise ValueError("Persistent browser sessions require a wall clock")
-        else:
-            self._sessions = _SessionStore(self.session_db_path, self.now, self.wall_clock)
+        self._sessions = _SessionStore(self.session_db_path, self.now, self.wall_clock)
 
     def _browser(self, request: Request) -> _BrowserOrigin:
         selected = request.headers.getlist(_BROWSER_ORIGIN)

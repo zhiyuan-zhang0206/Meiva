@@ -14,7 +14,6 @@ import { CurrentInspector } from "./inspector-panel";
 afterEach(() => {
   cleanup();
   useStore.getState().setActiveId(null);
-  useStore.getState().setShowHiddenLiveAgents(false);
   vi.useRealTimers();
 });
 
@@ -24,7 +23,7 @@ it.each([
 ])("renders configuration from a $harness roster row", ({ harness, status, title, kind, stop }) => {
   const row = {
     agent: "0190a000-0000-7000-8000-000000000010", alias: null, node: "mini",
-    harness, status, kind, capabilities: { submit: true, stop },
+    harness, status, kind, capabilities: { stop },
   };
   const { agents: [metadata] } = readLiveRosterResult({ agents: [row], unavailable_hosts: [] });
   render(<WallClockProvider wallNow={() => 0}><CurrentInspector metadata={metadata} /></WallClockProvider>);

@@ -177,7 +177,6 @@ def _default_stage_web_pools(
         user_home=config.user_home,
         meiva_home=config.meiva_home,
         gateway_port=deploy.browser_port,
-        single_origin=deploy.single_origin,
         run=build_runner,
     )
 

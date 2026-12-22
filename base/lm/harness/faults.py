@@ -138,7 +138,6 @@ def _known_status(turn: HarnessTurn) -> str:
 _BLOCKED_REQUEST_PHRASES = ("request not allowed", "blocked before reaching")
 
 
-# meiva:link meiva_harness/agent/graph/docs/harness-foreground.md
 def _request_blocked_before_api(turn: HarnessTurn | TurnCompleted) -> bool:
     if turn.api_error_status != 403:
         return False
@@ -147,6 +146,5 @@ def _request_blocked_before_api(turn: HarnessTurn | TurnCompleted) -> bool:
     )
 
 
-# meiva:link meiva_harness/agent/graph/docs/harness-foreground.md
 def fault_is_request_blocked(outcome: HarnessTurn | None) -> bool:
     return outcome is not None and outcome.is_error and _request_blocked_before_api(outcome)

@@ -44,7 +44,9 @@ class FakeUpstream:
 
     async def list_tools(self) -> Any:
         tool = types.Tool(
-            name="take_snapshot", description="", input_schema={"required": ["pageId"]}
+            name="take_snapshot",
+            description="",
+            input_schema={"properties": {"pageId": {"type": "number"}}, "required": ["pageId"]},
         )
         return type("R", (), {"tools": [tool]})()
 
@@ -171,6 +173,18 @@ async def test_two_connections_do_not_clobber() -> None:
     assert up.calls[-1] == ("take_snapshot", {"pageId": 1}, 1)
 
 
+async def test_unknown_argument_is_rejected_before_anything_reaches_chrome() -> None:
+    d, up = browser_daemon_with_fake_upstream()
+    _, page = await d.call_tool("new_page", {"url": "a"}, None)
+    up.calls.clear()
+
+    with pytest.raises(ValueError, match=r"'take_snapshot' got unknown argument.*host"):
+        await d.call_tool("take_snapshot", {"host": "other-machine"}, page)
+    with pytest.raises(ValueError, match=r"'take_snapshot' got unknown argument.*host"):
+        await d.call_tool_for_agent("take_snapshot", {"host": "other-machine"}, agent_uuid(7))
+    assert up.calls == []
+
+
 async def test_navigate_cold_start_from_no_page() -> None:
     d, up = browser_daemon_with_fake_upstream()
     res, page = await d.call_tool("navigate_page", {"url": "x"}, None)
@@ -274,12 +288,9 @@ class DeadUpstream:
     async def list_tools(self) -> Any:
         raise anyio.ClosedResourceError
 
-    async def call_tool(self, name: str, args: dict[str, Any]) -> Any:
-        raise anyio.ClosedResourceError
-
 
 async def test_call_tool_flags_dead_and_raises_on_upstream_death() -> None:
-    d = new_daemon(DeadUpstream())
+    d = new_daemon(DiesOnCallUpstream())
     with pytest.raises(RuntimeError, match="upstream session is down"):
         await d.call_tool("new_page", {}, None)
     assert d.dead.is_set()
@@ -292,21 +303,33 @@ async def test_list_tools_flags_dead_on_upstream_death() -> None:
     assert d.dead.is_set()
 
 
-class ClosedConnectionUpstream:
+class ListingUpstream:
     async def list_tools(self) -> Any:
-        raise MCPError(code=CONNECTION_CLOSED, message="Connection closed")
+        return type("R", (), {"tools": []})()
 
+
+class DiesOnCallUpstream(ListingUpstream):
+    async def call_tool(self, name: str, args: dict[str, Any]) -> Any:
+        raise anyio.ClosedResourceError
+
+
+class ClosesOnCallUpstream(ListingUpstream):
     async def call_tool(self, name: str, args: dict[str, Any]) -> Any:
         raise MCPError(code=CONNECTION_CLOSED, message="Connection closed")
 
 
-class OtherMCPErrorUpstream:
+class ClosedConnectionUpstream:
+    async def list_tools(self) -> Any:
+        raise MCPError(code=CONNECTION_CLOSED, message="Connection closed")
+
+
+class OtherMCPErrorUpstream(ListingUpstream):
     async def call_tool(self, name: str, args: dict[str, Any]) -> Any:
         raise MCPError(code=-32602, message="Invalid params")
 
 
 async def test_call_tool_flags_dead_on_closed_connection() -> None:
-    d = new_daemon(ClosedConnectionUpstream())
+    d = new_daemon(ClosesOnCallUpstream())
     with pytest.raises(RuntimeError, match="upstream session is down"):
         await d.call_tool("navigate_page", {"url": "https://x.com"}, None)
     assert d.dead.is_set()

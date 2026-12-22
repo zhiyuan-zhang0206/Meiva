@@ -389,8 +389,8 @@ repos:
       # argparse tree / scripts/*.sh case arms / the tree on disk. Runs the
       # whole doc set regardless of which files changed (pass_filenames: false):
       # a link goes stale from a move anywhere, not just an edit to the doc
-      # citing it. docs/decisions/ is exempt entirely; future/ only skips
-      # flag checks (a `(planned)` marker opts a specific link out) — see
+      # citing it. docs/postmortems/ is exempt; docs/decisions/ and future/
+      # skip flag checks only (a `(planned)` marker opts a future/ link out) — see
       # scripts/content_lint/check_doc_references.py's own docstring for the full rationale
       # (including why future/ is no longer a blanket skip).
       - id: check-doc-references

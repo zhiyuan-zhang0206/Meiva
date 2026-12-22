@@ -166,9 +166,7 @@ def test_legitimate_non_domain_exclusions_and_binaries_pass(
     ("rel", "expected"),
     [
         ("docs/decisions/runtime/history.md", 0),
-        ("docs/history/2026-12-12/note.md", 0),
         ("docs/postmortems/incident.md", 0),
-        ("docs/future/plan.md", 0),
         ("future/infra/plan.md", 0),
         ("migrations/2026/12/05/05/20261205T051025_init.sql", 0),
         ("docs/decisions-extra/history.md", 1),

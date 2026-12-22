@@ -80,7 +80,7 @@ def test_meiva_builtins_sibling_import_points_at_a_package_not_a_guard(scan_tmp:
         _script("from helper import VALUE"),
     )
     assert len(errs) == 1
-    assert "governed package" in errs[0]
+    assert "application package" in errs[0]
     assert "sys.path.insert" not in errs[0]
 
 

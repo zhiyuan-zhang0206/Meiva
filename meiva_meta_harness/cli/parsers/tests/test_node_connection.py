@@ -178,7 +178,7 @@ def test_schedules_without_a_node_connection_is_a_usage_error(
     assert node_connection(argv, {"MEIVA_NODE_HOME": str(tmp_path)}, user_home=tmp_path) is None
     with pytest.raises(SystemExit, match="2"):
         _ = parse_args(argv)
-    assert "meiva schedules needs a Node gateway connection" in capsys.readouterr().err
+    assert "meiva schedules needs a host connection" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("verb", ["create", "update", "verify", "restart", "enable", "cancel"])

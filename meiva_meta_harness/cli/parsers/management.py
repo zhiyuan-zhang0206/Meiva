@@ -1,4 +1,4 @@
-"""`meiva schedules` — the Node gateway's schedule verbs.
+"""`meiva schedules` — the host's schedule verbs.
 
 Every verb but `ls` takes the `host:scope:scope_agent:id` key that `ls` prints. The handler
 lazy-imports its implementation so parser building never loads Settings (see ``meiva_meta_harness.cli.main`` module
@@ -20,13 +20,11 @@ def _h_schedules(args: argparse.Namespace) -> int:
 def add_schedules_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     schedules_p = sub.add_parser(
         "schedules",
-        help="read and control host schedules through the Node gateway "
+        help="read and control host schedules "
         "(ls / get / start / stop / run-now / delete / runs / logs)",
         allow_abbrev=False,
     )
-    schedules_p.add_argument(
-        "--node-config", type=Path, help="explicit Node gateway connection JSON"
-    )
+    schedules_p.add_argument("--node-config", type=Path, help="explicit host connection JSON")
     schedules_p.set_defaults(node_connection=None)
     schedules_sub = schedules_p.add_subparsers(dest="schedules_cmd", required=True)
 

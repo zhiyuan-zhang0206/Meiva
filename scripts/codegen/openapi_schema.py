@@ -5,19 +5,13 @@ from pydantic import TypeAdapter
 from pydantic.json_schema import JsonSchemaMode
 
 from base.agents.to_user.models import (
-    ToUserDocument,
     WorkspaceDirListing,
     WorkspaceDocumentResponse,
     WorkspaceFileResponse,
 )
-from base.api_contracts.agent_contract import AgentStatus, Harness
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_liveness import AgentLivenessState
 from base.api_contracts.conversation.ask import AnswerQuestions, QuestionResult
-from base.api_contracts.conversation.context_breakdown import (
-    ContextBreakdownResponse,
-    ContextCategory,
-    ContextSection,
-)
 from base.api_contracts.conversation.live_chat import (
     ActiveSchedule,
     AgentRoster,
@@ -28,8 +22,6 @@ from base.api_contracts.conversation.live_chat import (
     LiveRosterAgent,
     LiveShell,
     LiveSubagent,
-    LiveUserAgent,
-    WorkerObservation,
 )
 from base.api_contracts.conversation.open_question import (
     OpenQuestionsFeed,
@@ -47,7 +39,7 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelineStreamFrame,
 )
 from base.api_contracts.conversation.user_delivery import AgentStepsSnapshot
-from base.api_contracts.harness.values import AttachmentInfo, OpenQuestion, QuestionAnswer
+from base.api_contracts.harness.values import AttachmentInfo, QuestionAnswer
 from base.api_contracts.host.create_agent import (
     CreateAgentHarnessOption,
     CreateAgentMachineRow,
@@ -58,8 +50,6 @@ from base.api_contracts.host.create_agent import (
 )
 from base.api_contracts.host.status import (
     HostTurnActivity,
-    LiveHostPeerObservation,
-    LiveHostStatus,
     LiveHostUsage,
     LiveSubscriptionBalances,
     NodeStatusObservation,
@@ -71,7 +61,6 @@ from base.api_contracts.host.status import (
 from base.api_contracts.runtime_event import (
     ImageDimensions,
     Quote,
-    RuntimeEventV2,
     SdkCall,
     TimelineUploadFile,
 )
@@ -87,22 +76,12 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.con
 )
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
 from meiva_meta_harness.browser_http.contracts.commands import CommandItem, CommandsResponse
-from meiva_meta_harness.browser_http.contracts.config import (
-    ConfigFieldWriteResult,
-    ConfigWriteResult,
-    ResolvedConfigView,
-    ResolvedFieldView,
-)
-from meiva_meta_harness.browser_http.contracts.feedback import SuggestionFeedback
-from meiva_meta_harness.browser_http.contracts.inventory import SkillsView, SkillView
-from meiva_meta_harness.browser_http.contracts.memory import MemoryNoteResponse
 from meiva_meta_harness.browser_http.contracts.receipts import (
     AttachedSendReceipt,
     CancelTurnReceipt,
     ChatViewReceipt,
     CompactQueuedReceipt,
     QuestionAnswerReceipt,
-    Receipt,
     SendReceipt,
 )
 from meiva_meta_harness.browser_http.contracts.schedules import (
@@ -115,9 +94,6 @@ from meiva_meta_harness.browser_http.contracts.schedules import (
     ScheduleRunView,
 )
 from meiva_meta_harness.browser_http.contracts.session import AuthAck, AuthCheck, BrowserError
-from meiva_meta_harness.browser_http.contracts.shell import ShellCaptureResponse
-from meiva_meta_harness.browser_http.contracts.suggestions import ReplySuggestionResponse
-from meiva_meta_harness.browser_http.contracts.timeline import TimelinePage
 from meiva_meta_harness.browser_http.notification_wire import Notification, NotificationSnapshot
 from meiva_meta_harness.domain.to_user.host_workspace import WorkspaceFileChunk
 from meiva_meta_harness.domain.upload_delivery.browser_submission import InboxSubmission
@@ -126,21 +102,13 @@ from meiva_meta_harness.domain.upload_delivery.host_attachments import (
     AttachmentStaged,
     AttachmentWindow,
 )
-from meiva_meta_harness.domain.upload_delivery.models import (
-    Acceptance,
-    DeliveryStatus,
-    Object,
-    StagedFile,
-)
 
 _RESPONSE_MODELS: tuple[type[object] | TypeAliasType, ...] = (
-    Acceptance,
     ActiveSchedule,
     AgentCost,
     AgentInspectStatistics,
     AgentLivenessState,
     AgentRoster,
-    AgentStatus,
     AgentStepsSnapshot,
     AnswerQuestions,
     AttachmentDiscarded,
@@ -157,17 +125,11 @@ _RESPONSE_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     ChatViewState,
     CommandItem,
     CommandsResponse,
-    ConfigFieldWriteResult,
-    ConfigWriteResult,
-    ContextBreakdownResponse,
-    ContextCategory,
-    ContextSection,
     CreateAgentHarnessOption,
     CreateAgentMachineRow,
     CreateAgentModelOption,
     CreateAgentOptionsSnapshot,
     CreateAgentResult,
-    DeliveryStatus,
     Harness,
     HostScheduleEntry,
     HostSchedulesSnapshot,
@@ -184,50 +146,31 @@ _RESPONSE_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     TimelinePageV4,
     TimelineStreamFrame,
     LiveHostModel,
-    LiveHostPeerObservation,
-    LiveHostStatus,
     LiveHostUsage,
     LiveOperations,
     LiveRosterAgent,
     LiveShell,
     LiveSubagent,
-    LiveUserAgent,
     LiveSubscriptionBalances,
-    MemoryNoteResponse,
     NodeStatusObservation,
     NodeStatusService,
     NodeStatusSnapshot,
     Notification,
     NotificationSnapshot,
-    Object,
-    OpenQuestion,
     OpenQuestionsFeed,
     PendingQuestion,
     QuestionAnswerReceipt,
     QuestionResult,
     QuestionsChanged,
-    Receipt,
-    ReplySuggestionResponse,
-    ResolvedConfigView,
-    ResolvedFieldView,
-    RuntimeEventV2,
     ScheduleDeleteReply,
     ScheduleLogsView,
     ScheduleRunView,
     SdkCall,
     SendReceipt,
-    ShellCaptureResponse,
-    SkillView,
-    SkillsView,
-    StagedFile,
     StatsTokens,
     SubscriptionBalance,
     SubscriptionWindow,
-    SuggestionFeedback,
-    TimelinePage,
     TimelineUploadFile,
-    ToUserDocument,
-    WorkerObservation,
     WorkspaceDirListing,
     WorkspaceDocumentResponse,
     WorkspaceFileChunk,

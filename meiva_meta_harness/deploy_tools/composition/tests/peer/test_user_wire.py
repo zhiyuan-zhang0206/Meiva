@@ -249,7 +249,7 @@ def test_host_model_is_optional_and_preserves_explicit_default_effort() -> None:
         "agent": str(AGENT),
         "harness": "codex",
         "node": "mini",
-        "capabilities": {"submit": True, "stop": True},
+        "capabilities": {"stop": True},
     }
     current = LiveUserAgent.model_validate_json(canonical_json(row))
     assert "host_model" not in current.model_dump(mode="json")
@@ -346,6 +346,7 @@ async def _relay_http(
             monotonic=lambda: 100.0,
             wall_clock=_NOW.timestamp,
             mint_session=lambda: "s" * 40,
+            session_db_path=tmp_path / "sessions.sqlite3",
         )
         yield await stack.enter_async_context(
             httpx.AsyncClient(
@@ -699,6 +700,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
             monotonic=lambda: 100.0,
             wall_clock=_NOW.timestamp,
             mint_session=lambda: "s" * 40,
+            session_db_path=tmp_path / "sessions.sqlite3",
         )
         http = await stack.enter_async_context(
             httpx.AsyncClient(
@@ -738,17 +740,6 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
         )
         assert "local-only" in direct_fallback_names
         assert "compact" in direct_fallback_names
-
-
-async def test_live_roster_marks_cluster_activity_capability(tmp_path: Path) -> None:
-    async with _relay_http(tmp_path) as http:
-        r_roster = await http.get("/api/chat/live/agents")
-        assert r_roster.status_code == 200
-        roster_payload = _JSON_OBJ.validate_json(r_roster.content)
-        rows = TypeAdapter(list[dict[str, object]]).validate_python(roster_payload["agents"])
-        assert len(rows) == 1
-        agent = LiveUserAgent.model_validate_json(canonical_json(rows[0]))
-        assert agent.capabilities.activity is True
 
 
 async def test_live_roster_carries_the_agent_context_meter(tmp_path: Path) -> None:
@@ -819,7 +810,7 @@ async def test_client_owned_activity_capabilities(
         _JSON_OBJ.validate_json(body)["agents"], strict=False
     )
     assert (row.agent, row.harness) == (_RELAY_AGENT, Harness.ANTIGRAVITY)
-    assert row.capabilities.submit and not row.capabilities.stop
+    assert not row.capabilities.stop
     assert row.capabilities.attachments is expected_attachments
     assert row.capabilities.workspace_files is expected_workspace_files
 

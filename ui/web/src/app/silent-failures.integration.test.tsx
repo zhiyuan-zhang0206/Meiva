@@ -18,7 +18,7 @@ import { LiveChat } from "./live-conversation";
 // a failed send keeps the draft.
 const AGENT: LiveChatAgent = {
   agent: "0190a000-0000-7000-8000-000000000405", alias: "405", node: "main-mini",
-  harness: "claude_code", capabilities: { submit: true, stop: true },
+  harness: "claude_code", capabilities: { stop: true },
 };
 const REMOVED_BANNERS = /Could not confirm|Dismiss send error|stop request|Agent steps are unavailable|The conversation is unavailable/;
 
@@ -37,6 +37,18 @@ async function open(timeline: () => Response) {
       }), { headers: { "content-type": "text/event-stream" } }));
     }
     if (path.includes("/timeline?")) return Promise.resolve(timeline());
+    if (path.includes("/activity?")) {
+      const hours = Number(new URL(path, "http://fake.local").searchParams.get("hours"));
+      return Promise.resolve(Response.json({
+        agent_id: 405, window_hours: hours, applied_window_hours: hours,
+        cost: {
+          cost_usd: 0, cost_usd_api: 0, cost_usd_subscription: 0,
+          unpriced_calls: 0, unpriced_calls_api: 0, unpriced_calls_subscription: 0,
+          llm_calls: 0, incomplete_usage_reports: 0, tokens_in: 0, tokens_out: 0,
+          tokens_cached: 0, tokens_reasoning: 0, cache_hit_pct: null,
+        },
+      }));
+    }
     if (path.endsWith("/questions")) return Promise.resolve(Response.json({ open: [] }));
     return Promise.resolve(Response.json({ detail: "The agent's host is temporarily unreachable." }, { status: 503 }));
   };

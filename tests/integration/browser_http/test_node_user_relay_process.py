@@ -36,17 +36,7 @@ _VALUES: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _ROWS: TypeAdapter[list[dict[str, JsonValue]]] = TypeAdapter(list[dict[str, JsonValue]])
 _LOST_KEY = user_key("user-relay-lost-ack")
 _LIVE_AGENTS = "/api/chat/live/agents"
-_LIVE_OPERATIONS = (
-    "submit",
-    "stop",
-    "set_chat_visibility",
-    "advance_chat_seen",
-    "mark_chat_unread",
-    "clear_chat_unread",
-    "workspace_files",
-    "attachments",
-    "activity",
-)
+_LIVE_OPERATIONS = ("stop", "workspace_files", "attachments")
 _LIVE_TARGET = _AGENT_ROUTE
 
 

@@ -607,7 +607,7 @@ class McpAuthService:
                     code_challenge=code_challenge,
                     code_challenge_method=code_challenge_method,
                     resource=resource,
-                    error_message="Invalid gateway token",
+                    error_message="Invalid token",
                 )
                 return HTMLResponse(page, status_code=401, headers=_consent_headers(redirect_uri))
             if agent_uuid.strip() or client.agent_uuid is not None:

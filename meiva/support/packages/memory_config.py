@@ -35,7 +35,7 @@ class MemoryConfig(BaseModel):
         title="Enable memory indexing",
         default=True,
         strict=True,
-        description="Run the gateway memory indexer, even when memory index injection is disabled.",
+        description="Run the host memory indexer, even when memory index injection is disabled.",
         json_schema_extra={
             "scope": "host",
             "writable": True,

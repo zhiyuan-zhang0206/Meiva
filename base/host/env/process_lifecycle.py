@@ -76,8 +76,6 @@ class ProcessKind(StrEnum):
     MCP_CHILD = "mcp_child"
     CHROME = "chrome"
     BROWSER_COMPANION = "browser_companion"
-    SSH_TUNNEL = "ssh_tunnel"
-    SSH_UPLOAD = "ssh_upload"
     TOOL = "tool"
     SHELL_COMMAND = "shell_command"
     DESKTOP = "desktop"
@@ -455,21 +453,6 @@ def _normalized_table() -> dict[tuple[ProcessKind, str | None], Lifecycle]:
         (ProcessKind.BROWSER_COMPANION, None): _lifecycle(
             Group.UNIT_GROUP,
             _stop(_SIGTERM, STOP_BROWSER_COMPANION_GRACE_S, StopTarget.PID),
-        ),
-        (ProcessKind.SSH_TUNNEL, None): _lifecycle(
-            Group.UNIT_GROUP,
-            replace(_stop(_SIGTERM, STOP_SHORT_GRACE_S, StopTarget.PID), kill_wait_s=2.0),
-        ),
-        (ProcessKind.SSH_UPLOAD, None): _lifecycle(
-            Group.UNIT_GROUP,
-            StopSpec(
-                request=StopRequest.STDIN_EOF,
-                request_grace_s=STOP_SHORT_GRACE_S,
-                signal=_SIGKILL,
-                grace_s=NO_STOP_REQUEST_GRACE_S,
-                kill_wait_s=STOP_SHORT_GRACE_S,
-                target=StopTarget.PID,
-            ),
         ),
         (ProcessKind.TOOL, None): _lifecycle(
             Group.INHERIT,

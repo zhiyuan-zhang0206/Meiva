@@ -105,7 +105,6 @@ from .capabilities.user.contracts import (
 )
 from .capabilities.user.table import USER_SCOPED_PATH, UserBinding
 from .config import HostConfig
-from .history import HistoryUnavailableError
 from .interactions.bridge_daemon.events import read_projected_status
 from .interactions.mcp_ops.attached_status import ActiveBridgeBinding
 from .interactions.questions import HostQuestions
@@ -152,7 +151,6 @@ _ERROR_RESPONSES: tuple[tuple[type[Exception], int, BrowserError], ...] = (
         BrowserError(error="the current session is owned by the attached client"),
     ),
     (NotCurrentHostError, 503, BrowserError(error="local host is unavailable")),
-    (HistoryUnavailableError, 503, BrowserError(error="agent history is unavailable")),
     (
         AttachmentConflictError,
         409,
@@ -219,7 +217,6 @@ class LocalRoutes(UserRouteActions):
         access.timeline = self._user_timeline
         access.send_message = self._user_send_message
         access.activity = self._user_activity
-        access.history = self._user_history
         access.questions = self._user_questions
         access.steps = self._user_steps
         access.commands = self._user_slash_commands

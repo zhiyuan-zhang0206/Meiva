@@ -32,11 +32,7 @@ async def test_cdp_call_raises_on_protocol_error() -> None:
 
 
 async def test_cdp_call_skips_events_until_its_answer() -> None:
-    seen: list[dict[str, object]] = []
     ws: Any = FakeWS([{"method": "Target.targetCreated"}, {"id": 1, "result": {"targetId": "t"}}])
-    created = await sess.cdp_call(
-        ws, itertools.count(1), "Target.createTarget", {}, sess.CREATED, observe=seen.append
-    )
+    created = await sess.cdp_call(ws, itertools.count(1), "Target.createTarget", {}, sess.CREATED)
     assert created == {"targetId": "t"}
-    assert seen == [{"method": "Target.targetCreated"}]
     assert ws.sent == [{"id": 1, "method": "Target.createTarget", "params": {}}]

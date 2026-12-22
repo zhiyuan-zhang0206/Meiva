@@ -1,5 +1,3 @@
-# meiva:link docs/history/2026-12-13/native-sqlite-checkpoint-import.md
-
 from __future__ import annotations
 
 import json

@@ -1,6 +1,7 @@
 """API methods outside the browser inventory cannot reach the host."""
 
 from hashlib import sha256
+from pathlib import Path
 
 import httpx
 import pytest
@@ -22,7 +23,7 @@ _PARAMS = {
 }
 
 
-def _app(calls: list[str] | None = None):
+def _app(session_db: Path, calls: list[str] | None = None):
     async def call_host(action: str, _payload: dict[str, object]) -> Response:
         if calls is not None:
             calls.append(action)
@@ -34,6 +35,7 @@ def _app(calls: list[str] | None = None):
         monotonic=lambda: 0.0,
         wall_clock=lambda: 0.0,
         mint_session=lambda: "unused",
+        session_db_path=session_db,
     )
 
 
@@ -49,11 +51,11 @@ _ALLOWED_METHODS_BY_TEMPLATE: dict[str, frozenset[str]] = {
 
 @pytest.mark.parametrize(("method", "template"), BROWSER_API_ROUTES)
 async def test_a_method_outside_the_inventory_never_reaches_the_host(
-    method: str, template: str
+    method: str, template: str, tmp_path: Path
 ) -> None:
     del method
     calls: list[str] = []
-    app = _app(calls)
+    app = _app(tmp_path / "sessions.sqlite3", calls)
     path = _path(template)
     allowed = _ALLOWED_METHODS_BY_TEMPLATE[template]
     async with httpx.AsyncClient(

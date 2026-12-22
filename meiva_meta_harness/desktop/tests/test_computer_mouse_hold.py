@@ -82,17 +82,17 @@ async def test_mouse_down_converts_the_position_and_passes_options(desktop: Desk
         "button": "middle",
         "modifiers": ["ctrl"],
     }
-    assert desktop.daemon._pointer == (40, -20)
-    assert desktop.daemon._screen.holder == agent_uuid(7)
+    assert desktop.daemon._state.pointer == (40, -20)
+    assert desktop.daemon._state.screen.holder == agent_uuid(7)
     action = next(e for e in desktop.events if e.event_name == "computer_action")
     assert action.attributes["coords"] == "40,-20,middle" and action.attributes["task_id"] == 9
 
 
 async def test_mouse_down_without_a_position_presses_at_the_pointer(desktop: Desktop) -> None:
-    desktop.daemon._pointer = (500, 600)
+    desktop.daemon._state.pointer = (500, 600)
     assert (await desktop.call("mouse_down", {}))["ok"] is True
     assert desktop.action("mouse_down") == {"id": 1, "method": "mouse_down", "button": "left"}
-    assert desktop.daemon._pointer == (500, 600)
+    assert desktop.daemon._state.pointer == (500, 600)
     action = next(e for e in desktop.events if e.event_name == "computer_action")
     assert action.attributes["coords"] == "pointer,left"
 
@@ -102,7 +102,7 @@ async def test_mouse_down_and_up_convert_region_frame_coordinates(desktop: Deskt
     assert (desktop.action("mouse_down")["x"], desktop.action("mouse_down")["y"]) == (-80, 40)
     await desktop.call("mouse_up", {"x": 60, "y": 30, "frame": REGION})
     assert (desktop.action("mouse_up")["x"], desktop.action("mouse_up")["y"]) == (-70, 45)
-    assert desktop.daemon._pointer is None
+    assert desktop.daemon._state.pointer is None
 
 
 @pytest.mark.parametrize(
@@ -129,7 +129,7 @@ async def test_invalid_mouse_inputs_stop_before_the_helper(
     response = await desktop.call(tool, args)
     assert response["ok"] is False
     assert not any(method.startswith("mouse_") for method in _methods(desktop))
-    assert desktop.daemon._mouse_holder is None
+    assert desktop.daemon._state.mouse_holder is None
     assert desktop.events[-1].attributes["outcome"] == "error"
 
 
@@ -139,7 +139,7 @@ async def test_old_helper_cannot_silently_ignore_the_hold(desktop: Desktop, tool
     response = await desktop.call(tool, {"x": 1, "y": 2})
     assert response["ok"] is False and "mouse_hold_v1" in response["error"]
     assert not any(method.startswith("mouse_") for method in _methods(desktop))
-    assert desktop.daemon._mouse_holder is None
+    assert desktop.daemon._state.mouse_holder is None
 
 
 async def test_helper_refusals_reach_the_model_and_the_audit(desktop: Desktop) -> None:
@@ -160,9 +160,9 @@ async def test_helper_refusals_reach_the_model_and_the_audit(desktop: Desktop) -
 
 async def test_the_daemon_remembers_who_holds_a_button(desktop: Desktop) -> None:
     await desktop.call("mouse_down", {"x": 2, "y": 2})
-    assert desktop.daemon._mouse_holder == agent_uuid(7)
+    assert desktop.daemon._state.mouse_holder == agent_uuid(7)
     await desktop.call("mouse_up", {})
-    assert desktop.daemon._mouse_holder is None
+    assert desktop.daemon._state.mouse_holder is None
 
 
 async def test_an_auto_release_notice_reaches_the_model_and_clears_the_holder(
@@ -180,7 +180,7 @@ async def test_an_auto_release_notice_reaches_the_model_and_clears_the_holder(
     desktop.notices = [notice]
     result = _result(await desktop.call("move", {"x": 10, "y": 10}))
     assert result["auto_released"] == [notice]
-    assert desktop.daemon._mouse_holder is None
+    assert desktop.daemon._state.mouse_holder is None
     assert "auto_released" not in _result(await desktop.call("move", {"x": 10, "y": 10}))
 
 
@@ -189,7 +189,7 @@ async def test_release_control_lets_go_of_a_held_button(desktop: Desktop) -> Non
     result = _result(await desktop.call("release_control", {}))
     assert result["released"] == str(agent_uuid(7)) and result["mouse_released"] == ["left"]
     assert _sent(desktop, "mouse_release_all") == [{"id": 1, "method": "mouse_release_all"}]
-    assert desktop.held is None and desktop.daemon._mouse_holder is None
+    assert desktop.held is None and desktop.daemon._state.mouse_holder is None
     await desktop.call("move", {"x": 1, "y": 1})
     desktop.requests.clear()
     result = _result(await desktop.call("release_control", {}))
@@ -206,7 +206,7 @@ async def test_a_failed_release_is_loud_and_retried(
     assert (
         result["released"] == str(agent_uuid(7)) and "helper stuck" in result["mouse_release_error"]
     )
-    assert desktop.daemon._mouse_holder == agent_uuid(7), (
+    assert desktop.daemon._state.mouse_holder == agent_uuid(7), (
         "the holder stays recorded so the next call retries"
     )
     assert any(
@@ -219,18 +219,18 @@ async def test_a_failed_release_is_loud_and_retried(
     )
     desktop.refusals.clear()
     await desktop.call("release_control", {"force": True})
-    assert desktop.held is None and desktop.daemon._mouse_holder is None
+    assert desktop.held is None and desktop.daemon._state.mouse_holder is None
 
 
 async def test_a_refused_release_control_still_releases_the_holders_button(
     desktop: Desktop,
 ) -> None:
     await desktop.call("mouse_down", {"x": 2, "y": 2})
-    await desktop.daemon._screen.release(None)
+    await desktop.daemon._state.screen.release(None)
     response = await desktop.call("release_control", {})
     assert response["ok"] is False and "not the screen holder" in response["error"]
     assert "mouse button you held was released" in response["error"]
-    assert desktop.held is None and desktop.daemon._mouse_holder is None
+    assert desktop.held is None and desktop.daemon._state.mouse_holder is None
 
 
 async def test_release_control_of_another_agent_does_not_touch_the_button(
@@ -252,7 +252,7 @@ async def test_release_control_of_another_agent_does_not_touch_the_button(
 
 async def test_a_new_screen_holder_never_inherits_a_pressed_button(desktop: Desktop) -> None:
     await desktop.call("mouse_down", {"x": 2, "y": 2})
-    desktop.daemon._screen._lease_until = 0.0
+    desktop.daemon._state.screen._lease_until = 0.0
     response = await desktop.daemon._dispatch(
         {
             "id": 6,
@@ -265,7 +265,7 @@ async def test_a_new_screen_holder_never_inherits_a_pressed_button(desktop: Desk
     assert response["ok"] is True
     methods = _methods(desktop)
     assert methods.index("mouse_release_all") < methods.index("move")
-    assert desktop.held is None and desktop.daemon._mouse_holder is None
+    assert desktop.held is None and desktop.daemon._state.mouse_holder is None
     desktop.requests.clear()
     await desktop.call("mouse_down", {"x": 1, "y": 1})
     await desktop.call("move", {"x": 3, "y": 3})

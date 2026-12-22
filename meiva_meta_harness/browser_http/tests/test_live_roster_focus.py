@@ -1,4 +1,5 @@
 from hashlib import sha256
+from pathlib import Path
 
 import httpx
 import pytest
@@ -10,7 +11,7 @@ _BEARER = "node-fixture-browser-bearer-live-roster"
 _UUID = "0190a000-0000-7000-8000-00000000f00d"
 
 
-async def _roster(query: str) -> tuple[int, list[tuple[str, dict[str, object]]]]:
+async def _roster(query: str, session_db: Path) -> tuple[int, list[tuple[str, dict[str, object]]]]:
     calls: list[tuple[str, dict[str, object]]] = []
 
     async def call_host(action: str, payload: dict[str, object]) -> Response:
@@ -23,6 +24,7 @@ async def _roster(query: str) -> tuple[int, list[tuple[str, dict[str, object]]]]
         monotonic=lambda: 0.0,
         wall_clock=lambda: 0.0,
         mint_session=lambda: "unused",
+        session_db_path=session_db,
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
@@ -41,12 +43,15 @@ async def _roster(query: str) -> tuple[int, list[tuple[str, dict[str, object]]]]
     [("", {}), ("?focus=11614", {"focus": "11614"}), (f"?focus={_UUID}", {"focus": _UUID})],
 )
 async def test_the_live_roster_forwards_only_a_well_formed_focus(
-    query: str, payload: dict[str, object]
+    query: str, payload: dict[str, object], tmp_path: Path
 ) -> None:
-    assert await _roster(query) == (200, [("user-live-agents", payload)])
+    assert await _roster(query, tmp_path / "sessions.sqlite3") == (
+        200,
+        [("user-live-agents", payload)],
+    )
 
 
 @pytest.mark.parametrize("query", ["?focus=0", "?focus=x", "?focus=01234"])
-async def test_a_malformed_focus_never_reaches_the_host(query: str) -> None:
-    status, calls = await _roster(query)
+async def test_a_malformed_focus_never_reaches_the_host(query: str, tmp_path: Path) -> None:
+    status, calls = await _roster(query, tmp_path / "sessions.sqlite3")
     assert status == 422 and calls == []

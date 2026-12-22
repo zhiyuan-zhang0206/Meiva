@@ -1,5 +1,6 @@
 import logging
 from hashlib import sha256
+from pathlib import Path
 
 import httpx
 import pytest
@@ -12,7 +13,7 @@ _ORIGIN = "http://127.0.0.1:8280"
 _BEARER = "fixture-browser-bearer"
 
 
-async def test_browser_session_replies_and_http_errors_use_owned_envelopes() -> None:
+async def test_browser_session_replies_and_http_errors_use_owned_envelopes(tmp_path: Path) -> None:
     app = build_browser_fastapi_app(
         local_route_caller({}),
         gateway_token_digest=sha256(_BEARER.encode()).hexdigest(),
@@ -20,6 +21,7 @@ async def test_browser_session_replies_and_http_errors_use_owned_envelopes() -> 
         monotonic=lambda: 10,
         wall_clock=lambda: 10,
         mint_session=lambda: "s" * 43,
+        session_db_path=tmp_path / "sessions.sqlite3",
     )
     headers = {"X-Meiva-Browser-Origin": _ORIGIN, "Origin": _ORIGIN}
     async with httpx.AsyncClient(

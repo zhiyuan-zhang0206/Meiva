@@ -1,11 +1,11 @@
-exports = ["browser.py", "browser_port.py", "clients.py", "computer.py", "config.py", "guards.py", "oauth.py", "plan.py", "policy.py", "startup.py", "tests", "wire.py"]
+exports = ["browser.py", "clients.py", "computer.py", "config.py", "guards.py", "oauth.py", "plan.py", "policy.py", "startup.py", "tests", "wire.py"]
 
 [uses]
 "__init__.py" = ["clients.py", "_tools.py", "browser.py", "computer.py", "config.py"]
 "clients.py" = ["_remote.py", "config.py"]
 "_remote.py" = ["config.py"]
 "_tools.py" = ["config.py"]
-"browser.py" = ["browser_port.py", "config.py"]
+"browser.py" = ["config.py"]
 "computer.py" = ["config.py"]
 "guards.py" = ["startup.py"]
 "tests" = ["__init__.py", "_remote.py", "_tools.py", "browser.py", "clients.py", "computer.py", "config.py", "oauth.py"]

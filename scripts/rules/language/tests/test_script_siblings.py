@@ -126,7 +126,7 @@ def test_the_repair_names_a_package_under_a_scope_that_refuses_guards() -> None:
         scope=("meiva_builtins/",),
     )
     assert len(found) == 1
-    assert "governed package" in found[0]
+    assert "application package" in found[0]
     assert "sys.path.insert" not in found[0]
 
 

@@ -50,7 +50,7 @@ def _row(agent: UUID, parent: UUID | None = None, *, working: bool = False) -> L
         agent=agent,
         harness=Harness.CLAUDE_CODE,
         node="mini",
-        capabilities=LiveOperations(submit=True, stop=True),
+        capabilities=LiveOperations(stop=True),
         alias=None if agent not in _NUMBERS else str(_NUMBERS[agent]),
         status="running" if working else "idling",
         working=working,

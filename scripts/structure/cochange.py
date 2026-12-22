@@ -27,8 +27,7 @@ decision with no single owner. Declared cross-process contract boundaries
 (`_CONTRACT_BOUNDARIES`, e.g. `gateway/schemas/` <-> `ui/web/`, carried by
 codegen) are excluded from pairing, and so is any file the branch tip no
 longer has (paths follow renames to their current name; a deleted file names
-no owner to fix); see "Calibration snapshot" in
-`future/infra/engineering/locality.md` (read there, not edited here).
+no owner to fix).
 """
 
 from __future__ import annotations
@@ -76,9 +75,6 @@ _GENERATED_EXCLUDE = (
     "pnpm-lock.yaml",
     "*/pnpm-lock.yaml",
 )
-# Declared cross-process contract boundaries: a pair of path prefixes whose
-# co-change is carried by codegen, not a leaked decision. See the module
-# docstring and future/infra/engineering/locality.md's "Calibration snapshot".
 # Declared cross-process contracts: both sides change together by design, so a
 # co-change there is a protocol change, not a leaked decision.
 _CONTRACT_BOUNDARIES: tuple[tuple[str, str], ...] = (

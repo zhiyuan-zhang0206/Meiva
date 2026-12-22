@@ -1,6 +1,6 @@
 "use client";
 
-import { useStore } from "@/lib/state/store";
+import { useShowHiddenAgents } from "@/lib/agents/show-hidden";
 import { Search, X } from "lucide-react";
 import { useEffect } from "react";
 
@@ -30,7 +30,7 @@ export function SearchOverlay({
   liveAgents?: readonly LiveConversationLink[];
   onSelectLive?: (id: ConversationAddress) => void;
 }) {
-  const showHidden = useStore((s) => s.showHiddenLiveAgents);
+  const [showHidden] = useShowHiddenAgents();
   const selectLiveRow = useSelectLiveRow();
   const query = searchQuery.trim().slice(0, MAX_QUERY_LENGTH);
 

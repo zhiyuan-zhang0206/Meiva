@@ -485,7 +485,7 @@ async def test_harness_schedule_preserves_description_until_scheduled_at_and_fal
     )
     row = await activity.read(
         _ROOT_228,
-        LiveOperations(submit=True, stop=True),
+        LiveOperations(stop=True),
         lambda _state: None,
         include_schedules=True,
         include_workers=True,
@@ -505,7 +505,7 @@ async def test_harness_schedule_preserves_description_until_scheduled_at_and_fal
 def test_inspector_subagents_only_includes_active_descendants() -> None:
     from base.api_contracts.conversation.live_chat import WorkerObservation
 
-    caps = LiveOperations(submit=True, stop=True)
+    caps = LiveOperations(stop=True)
     entries = {
         _ROOT_228: LiveUserAgent(
             agent=_ROOT_228,

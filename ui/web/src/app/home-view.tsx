@@ -22,9 +22,8 @@ import { useBrowser } from "@/lib/browser/browser-provider";
 import { collectActiveDescendants } from "@/lib/agents/live-tree";
 import { withoutTimelineDuplicates } from "@/lib/agents/use-pending-messages";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
-import { isAgentUuid, type AgentUuid, type ConversationAddress, type InspectorScheduleInfo, type LiveConversationLink, type QuestionDisplay } from "@/lib/contracts/types";
+import { isAgentUuid, type AgentUuid, type ConversationAddress, type LiveConversationLink, type QuestionDisplay } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
-import { HARNESSES } from "@/lib/harness/harness";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import type { useBreakpoint } from "@/lib/layout/breakpoint";
 import { useStagedUploads } from "@/lib/state/staged-uploads";
@@ -91,7 +90,6 @@ const NO_ITEMS: NonNullable<LiveContinuationView["items"]> = [];
 const NO_PENDING: NonNullable<LiveContinuationView["pendingMessages"]> = [];
 const NO_QUESTIONS: readonly QuestionDisplay[] = [];
 const NO_LIVE_AGENTS: readonly LiveConversationLink[] = [];
-const NO_SCHEDULES: readonly InspectorScheduleInfo[] = [];
 
 export function HomePageView(props: HomePageProps) {
   const {
@@ -333,17 +331,6 @@ function HomeContent({
   const timelineWorking = resumed?.hasActiveWork === true;
   const composerMode: "disabled" | "idle" | "busy" = resumed?.canStop ? "busy" : resumed?.canSend ? "idle" : "disabled";
 
-  const dockSchedules = useMemo<readonly InspectorScheduleInfo[]>(() => {
-    const metadata = resumed?.inspector;
-    if (!metadata?.active_schedules?.length) return NO_SCHEDULES;
-    const harness = HARNESSES.find((value) => value === metadata.harness);
-    return metadata.active_schedules.map((schedule) => ({
-      ...schedule,
-      enabled: true,
-      harness,
-      machine: metadata.node,
-    }));
-  }, [resumed?.inspector]);
   const activeDescendants = useMemo(() => {
     if (!resumed) return [];
     return collectActiveDescendants(
@@ -461,7 +448,6 @@ function HomeContent({
                   working={timelineWorking}
                   shells={resumed.inspector?.shells}
                   descendants={activeDescendants}
-                  schedules={dockSchedules}
                   pendingMessages={visiblePendingMessages}
                   pendingReady={resumed.available}
                   host={resumed}

@@ -235,7 +235,7 @@ def _hook_selects(hook_id: str, path: str) -> bool:
         ("types-codegen-fresh", "meiva_meta_harness/operations/status.py", False),
         ("types-codegen-fresh", "meiva_meta_harness/browser_http/contracts/schedules.py", True),
         ("types-codegen-fresh", "meiva_meta_harness/browser_http/agents/tests/test_x.py", False),
-        ("types-codegen-fresh", "meiva_meta_harness/browser_http/contracts/config.py", True),
+        ("types-codegen-fresh", "meiva_meta_harness/browser_http/contracts/receipts.py", True),
         ("types-codegen-fresh", "base/api_contracts/tests/test_contracts.py", False),
         (
             "types-codegen-fresh",

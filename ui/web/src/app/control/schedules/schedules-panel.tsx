@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock } from "lucide-react";
-import { useState, useSyncExternalStore } from "react";
+import { useState } from "react";
 
 import { InlineError } from "@/components/ui/inline-error";
 import { Spinner } from "@/components/ui/spinner";
@@ -13,7 +13,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { useBrowser } from "@/lib/browser/browser-provider";
 import type { NodeSchedulesSnapshot, ScheduleSummary } from "@/lib/contracts/types";
 import { errMsg } from "@/lib/contracts/errors";
 import { cn } from "@/lib/format/utils";
@@ -34,20 +33,7 @@ function scheduleFilter(value: string): ScheduleFilter | null {
   return null;
 }
 
-function readScheduleQueryId(search: string): number | null {
-  const raw = new URLSearchParams(search).get("schedule");
-  if (raw === null || !/^\d+$/.test(raw)) return null;
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
-}
-
-const subscribeNoop = () => () => undefined;
-
-export function SchedulesPanel({
-  focusedScheduleId = null,
-}: {
-  focusedScheduleId?: number | null;
-}) {
+export function SchedulesPanel() {
   const client = useApi();
   const queryClient = useQueryClient();
   const showToast = useStore((s) => s.showToast);
@@ -89,28 +75,7 @@ export function SchedulesPanel({
     onError: onErr("Run now"),
   });
 
-  const { navigation } = useBrowser();
-  const urlDeepLinkId = useSyncExternalStore(
-    subscribeNoop,
-    () => {
-      const where = navigation.location();
-      return where === null ? null : readScheduleQueryId(where.search);
-    },
-    () => null,
-  );
-  const deepLinkId = focusedScheduleId ?? urlDeepLinkId;
-  const [userExpanded, setUserExpanded] = useState<{
-    forTarget: number | null;
-    key: string | null;
-  } | null>(null);
-  const isRowExpanded = (schedule: ScheduleSummary) => {
-    const key = schedule.schedule_key;
-    if (userExpanded !== null && userExpanded.forTarget === deepLinkId) {
-      return userExpanded.key === key;
-    }
-    return deepLinkId !== null && schedule.id === deepLinkId;
-  };
-  const highlightedId = deepLinkId;
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [filter, setFilter] = useState<ScheduleFilter>("all");
 
   if (isLoading) {
@@ -202,24 +167,18 @@ export function SchedulesPanel({
             <TableBody>
               {shown.map((s) => {
                 const rowKey = s.schedule_key;
-                const expanded = isRowExpanded(s);
+                const expanded = expandedKey === rowKey;
                 return (
                   <ScheduleRow
                     key={rowKey}
                     schedule={s}
-                    highlighted={highlightedId === s.id}
                     pending={[startMutation, stopMutation, runNowMutation, deleteMutation].some(
                       (mutation) =>
                         mutation.isPending &&
                         mutation.variables.schedule_key === rowKey,
                     )}
                     expanded={expanded}
-                    onExpand={() =>
-                      setUserExpanded({
-                        forTarget: deepLinkId,
-                        key: expanded ? null : rowKey,
-                      })
-                    }
+                    onExpand={() => setExpandedKey(expanded ? null : rowKey)}
                     onToggle={() =>
                       (s.enabled ? stopMutation : startMutation).mutate(s)
                     }

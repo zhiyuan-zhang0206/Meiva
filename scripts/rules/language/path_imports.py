@@ -27,7 +27,7 @@ class Scopes:
 
 
 _FIX = (
-    "move the shared code into a governed package (or the plugin's own "
+    "move the shared code into an application package (or the plugin's own "
     "package) and import it normally; keep the script a thin entry point"
 )
 

@@ -12,7 +12,7 @@ from . import ocr as ocr_mod
 from .ax_ids import AxSession
 from .errors import ComputerUseError
 from .input import (
-    HOST_PARAM_SCHEMA,
+    COORDINATION_PROPERTIES,
     ClickInput,
     ClipboardWriteInput,
     DragInput,
@@ -334,8 +334,7 @@ def _application_tool(
 
 
 def _clipboard_read_tool(helper: DesktopHelper, args: dict[str, object]) -> dict[str, object]:
-    if args.keys() - {"task_id", "priority", "host"}:
-        raise ComputerUseError("clipboard_read takes no arguments")
+    del args  # the tool declares no action arguments
     return dict(helper.clipboard_read())
 
 
@@ -444,16 +443,15 @@ TOOLS: list[dict[str, object]] = [
     {
         "name": "acquire_control",
         "description": (
-            "Explicitly acquire or renew the screen-ownership lease on local or a remote host "
+            "Explicitly acquire or renew the screen-ownership lease "
             "with ttl_seconds (default 600s, range 30..3600s). Calling acquire_control while you "
-            "already hold the screen refreshes both local and remote leases from now with the new "
+            "already hold the screen refreshes the lease from now with the new "
             "ttl_seconds. Regular tools still implicitly acquire the default 600s lease when idle; "
             "use acquire_control to pre-reserve a longer window or renew when <=180s remain."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
-                "host": HOST_PARAM_SCHEMA,
                 "ttl_seconds": {
                     "type": "integer",
                     "minimum": 30,
@@ -478,7 +476,10 @@ TOOLS: list[dict[str, object]] = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "host": HOST_PARAM_SCHEMA,
+                "force": {
+                    "type": "boolean",
+                    "description": "Release the screen whoever holds it (`meiva computer release`).",
+                },
                 "task_id": {"type": "integer"},
                 "priority": {"type": "string", "enum": ["normal", "high"], "default": "normal"},
             },
@@ -504,7 +505,6 @@ TOOLS: list[dict[str, object]] = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "host": HOST_PARAM_SCHEMA,
                 "region": {
                     "type": "object",
                     "properties": {
@@ -547,7 +547,6 @@ TOOLS: list[dict[str, object]] = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "host": HOST_PARAM_SCHEMA,
                 "text": {"type": "string"},
                 "match": {"type": "string", "enum": ["contains", "exact"], "default": "contains"},
                 "snapshot_fresh": {"type": "boolean", "default": True},
@@ -624,7 +623,6 @@ TOOLS: list[dict[str, object]] = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "host": HOST_PARAM_SCHEMA,
                 "text": {"type": "string"},
                 "match": {"type": "string", "enum": ["contains", "exact"], "default": "contains"},
                 "index": {"type": "integer", "default": 0},
@@ -640,7 +638,6 @@ TOOLS: list[dict[str, object]] = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "host": HOST_PARAM_SCHEMA,
                 "text": {"type": "string"},
                 "task_id": {"type": "integer"},
                 "priority": {"type": "string", "enum": ["normal", "high"], "default": "normal"},
@@ -687,7 +684,6 @@ TOOLS: list[dict[str, object]] = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "host": HOST_PARAM_SCHEMA,
                 "task_id": {"type": "integer"},
                 "priority": {"type": "string", "enum": ["normal", "high"], "default": "normal"},
             },
@@ -708,12 +704,12 @@ TOOLS: list[dict[str, object]] = [
     {
         "name": "cursor_position",
         "description": "Read the actual pointer position in physical screen pixels using the current scale.",
-        "input_schema": {"type": "object", "properties": {"host": HOST_PARAM_SCHEMA}},
+        "input_schema": {"type": "object", "properties": {**COORDINATION_PROPERTIES}},
     },
     {
         "name": "list_apps",
         "description": "List running application PID, display name and bundle ID; nullable metadata stays null.",
-        "input_schema": {"type": "object", "properties": {"host": HOST_PARAM_SCHEMA}},
+        "input_schema": {"type": "object", "properties": {**COORDINATION_PROPERTIES}},
     },
     {
         "name": "list_windows",
@@ -721,7 +717,7 @@ TOOLS: list[dict[str, object]] = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "host": HOST_PARAM_SCHEMA,
+                **COORDINATION_PROPERTIES,
                 "app": {"type": "string", "minLength": 1},
             },
         },
@@ -732,7 +728,7 @@ TOOLS: list[dict[str, object]] = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "host": HOST_PARAM_SCHEMA,
+                **COORDINATION_PROPERTIES,
                 "target": AppTarget.schema(),
             },
             "required": ["target"],
@@ -746,7 +742,6 @@ TOOLS: list[dict[str, object]] = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "host": HOST_PARAM_SCHEMA,
                 "owner": {"type": "string"},
                 "task_id": {"type": "integer"},
                 "priority": {"type": "string", "enum": ["normal", "high"], "default": "normal"},
@@ -759,7 +754,6 @@ TOOLS: list[dict[str, object]] = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "host": HOST_PARAM_SCHEMA,
                 "task_id": {"type": "integer"},
                 "priority": {"type": "string", "enum": ["normal", "high"], "default": "normal"},
             },
@@ -771,7 +765,6 @@ TOOLS: list[dict[str, object]] = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "host": HOST_PARAM_SCHEMA,
                 "task_id": {"type": "integer"},
                 "priority": {"type": "string", "enum": ["normal", "high"], "default": "normal"},
             },

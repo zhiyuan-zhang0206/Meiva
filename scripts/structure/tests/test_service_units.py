@@ -6,7 +6,7 @@ from scripts.structure import placement, service_units
 
 
 def test_modules_resolve_to_their_service_or_application() -> None:
-    assert placement.unit_of("meiva_meta_harness.desktop.browser.routing.boot") == (
+    assert placement.unit_of("meiva_meta_harness.desktop.browser.tab_groups.grouping") == (
         "meiva_meta_harness.desktop.browser"
     )
     assert placement.unit_of("meiva_meta_harness.external_bridge.cli") == (

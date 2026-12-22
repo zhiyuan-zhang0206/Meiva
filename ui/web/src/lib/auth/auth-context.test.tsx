@@ -181,22 +181,6 @@ describe("login / logout", () => {
     expect(outcome).toBe("invalid-credentials");
   });
 
-  it("a 429 rejection (login rate-limited) returns 'rate-limited'", async () => {
-    checkAuth.mockResolvedValue({ authenticated: false });
-    login.mockRejectedValue(
-      new ApiError(429, "HTTP 429: too many failed login attempts"),
-    );
-    const { result } = renderHook(() => useAuth(), { wrapper });
-    await waitFor(() => expect(result.current.status).toBe("unauthenticated"));
-
-    let outcome!: string;
-    await act(async () => {
-      outcome = await result.current.login("wrong");
-    });
-    expect(outcome).toBe("rate-limited");
-    expect(result.current.status).toBe("unauthenticated");
-  });
-
   it("a network-level failure (fetch reject, no HTTP response) returns 'network-error'", async () => {
     checkAuth.mockResolvedValue({ authenticated: false });
     login.mockRejectedValue(new TypeError("Failed to fetch"));

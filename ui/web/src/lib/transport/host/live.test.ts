@@ -12,7 +12,7 @@ const readLiveRoster = (value: unknown) => readLiveRosterResult(value).agents;
 
 const live: LiveChatAgent = {
   agent: "0190a000-0000-7000-8000-00000045a121", alias: "42",
-  node: "node-x", harness: "claude_code", capabilities: { submit: true, stop: true },
+  node: "node-x", harness: "claude_code", capabilities: { stop: true },
 };
 const samplePage: TimelinePageV4 = {
   head_seq: "37", head_rev: "37", next_before_seq: null, next_after_seq: null,
@@ -250,7 +250,7 @@ describe("live Chat transport", () => {
   });
 
   it("uses the same authenticated origin and requires the exact send and cancel receipts", async () => {
-    const typed = { ...live, capabilities: { submit: true, stop: true } };
+    const typed = { ...live, capabilities: { stop: true } };
     const base = `/api/agents/${live.agent}`;
     const { client, fetch } = await connected((path) => {
       if (path === rosterPath) return Promise.resolve(Response.json({ agents: [typed], unavailable_hosts: [] }));
@@ -279,7 +279,7 @@ describe("live Chat transport", () => {
   });
 
   it("submits a quote and an attachment with a single operation key", async () => {
-    const row = { ...live, capabilities: { submit: true, stop: false, attachments: true } } as const;
+    const row = { ...live, capabilities: { stop: false, attachments: true } } as const;
     let inboxReads = 0;
     const { client, fetch } = await connected((path) => Promise.resolve(Response.json(
       path === rosterPath ? { agents: [row], unavailable_hosts: [] } : {
@@ -523,12 +523,7 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
     last_seen_at: "2026-12-15T08:00:00Z",
     chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: null, has_open_question: false },
     capabilities: {
-      submit: true,
       stop: false,
-      set_chat_visibility: true,
-      advance_chat_seen: true,
-      mark_chat_unread: true,
-      clear_chat_unread: true,
     },
   };
   const base = `/api/agents/${external.agent}`;
@@ -659,55 +654,6 @@ it("fetches unscoped host commands and scoped per-agent commands", async () => {
 
   expect(await client.agentCommands(row, signalled)).toEqual(catalog);
   expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${base}/commands`);
-});
-
-it("gates live activity reads on capabilities.activity", async () => {
-  const withoutActivity: LiveChatAgent = {
-    ...live,
-    kind: "external",
-    harness: "external_mcp",
-    capabilities: { submit: true, stop: false },
-  };
-  const withActivity: LiveChatAgent = {
-    ...live,
-    agent: "0190a000-0000-7484-873b-dc20576b7fed",
-    alias: "43",
-    capabilities: { submit: true, stop: false, activity: true },
-  };
-  const stats = {
-    agent_id: 43,
-    window_hours: 24,
-    applied_window_hours: 24,
-    cost: {
-      cost_usd: 0.25,
-      cost_usd_api: 0.25,
-      cost_usd_subscription: 0,
-      unpriced_calls: 0,
-      unpriced_calls_api: 0,
-      unpriced_calls_subscription: 0,
-      llm_calls: 3,
-      incomplete_usage_reports: 0,
-      tokens_in: 1200,
-      tokens_out: 300,
-      tokens_cached: 600,
-      tokens_reasoning: 0,
-      cache_hit_pct: 50,
-    },
-  };
-  const { client, fetch } = await connected((path) => {
-    if (path === rosterPath) return Promise.resolve(Response.json({ agents: [withoutActivity, withActivity], unavailable_hosts: [] }));
-    if (path === `/api/agents/${withActivity.agent}/activity?hours=24`) {
-      return Promise.resolve(Response.json(stats));
-    }
-    return Promise.resolve(new Response(null, { status: 404 }));
-  });
-
-  const [extRow, clusterRow] = (await client.roster(signalled)).agents;
-  await expect(client.activity(extRow, 24, signalled)).rejects.toMatchObject({ status: 403 });
-  expect(fetch.mock.calls.filter(([path]) => path.includes("/activity"))).toHaveLength(0);
-
-  await expect(client.activity(clusterRow, 24, signalled)).resolves.toEqual(stats);
-  expect(fetch.mock.calls.filter(([path]) => path.includes("/activity"))).toHaveLength(1);
 });
 
 it("validates Timeline v4 seq/rev cursors with the generated schema", () => {

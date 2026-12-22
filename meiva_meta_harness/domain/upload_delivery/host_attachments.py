@@ -20,11 +20,11 @@ from base.api_contracts.harness.values import (
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.domain.to_user.host_workspace import passive_content_type
 from meiva_meta_harness.domain.upload_delivery.naming import clean_filename
-from meiva_meta_harness.domain.upload_delivery.paths import (
-    MAX_AGENT_UPLOAD_BYTES,
-    MAX_AGENT_UPLOAD_FILES,
-)
 
+# The quota on one agent's stored attachments. Constants, not settings, so no host can tune the
+# limit away.
+MAX_AGENT_UPLOAD_BYTES = 500 * 1024 * 1024
+MAX_AGENT_UPLOAD_FILES = 1000
 CHUNK_BYTES = 24 << 10
 READ_BYTES = 3 << 20
 

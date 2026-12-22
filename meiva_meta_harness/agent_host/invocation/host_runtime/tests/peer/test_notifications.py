@@ -297,6 +297,7 @@ def _browser_app(world: _World, *, notifications: bool = True):
         monotonic=lambda: 100.0,
         wall_clock=fixed_now().timestamp,
         mint_session=lambda: "s" * 43,
+        session_db_path=world.root / "sessions.sqlite3",
         browser_origins=(_ORIGIN,),
     )
 

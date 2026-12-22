@@ -16,18 +16,14 @@ from meiva_meta_harness.desktop.browser.mcp_upstream import UPSTREAM_DOWN_MSG
 from meiva_meta_harness.desktop.browser.page_lifecycle import PageDaemon, handle_release_agent_page
 from meiva_meta_harness.desktop.browser.protocol import WIRE_REQUEST, Response, WireRequest
 
-from .remote_pages import REMOTE_TOOLS
-from .staging import BrowserStaging
-
 
 class WireBrowser(PageDaemon, Protocol):
     dead: asyncio.Event
-    staging: BrowserStaging | None
 
     async def list_tools(self) -> list[dict[str, object]]: ...
 
     async def call_tool_for_agent(
-        self, name: str, args: dict[str, object], agent_id: UUID, *, remote: bool = False
+        self, name: str, args: dict[str, object], agent_id: UUID
     ) -> CallToolResult: ...
 
 
@@ -46,13 +42,6 @@ async def _call_tool_response(
     agent_id = parse_agent_uuid(raw_agent) if isinstance(raw_agent, str) else None
     if raw_agent is not None and agent_id is None:
         raise ValueError("agent_id must be an Agent UUID")
-    remote = req.get("method") == "call_remote_tool"
-    if remote:
-        inputs = req.get("inputs", {})
-        if agent_id is None or not is_object_dict(inputs) or daemon.staging is None:
-            raise ValueError("Remote Chrome requires an agent identity and valid staging data")
-        result = await daemon.staging.run(tool, args, inputs, agent_id)
-        return {"id": req_id, "ok": True, "result": result}, conn_page
     if agent_id is not None:
         result = await daemon.call_tool_for_agent(tool, args, agent_id)
     else:
@@ -72,12 +61,9 @@ async def _respond(
     conn_page: int | None,
 ) -> tuple[Response, int | None]:
     try:
-        if method in {"list_tools", "list_remote_tools"}:
-            tools = await daemon.list_tools()
-            if method == "list_remote_tools":
-                tools = [tool for tool in tools if tool.get("name") in REMOTE_TOOLS]
-            return {"id": req_id, "ok": True, "result": tools}, conn_page
-        if method in {"call_tool", "call_remote_tool"}:
+        if method == "list_tools":
+            return {"id": req_id, "ok": True, "result": await daemon.list_tools()}, conn_page
+        if method == "call_tool":
             return await _call_tool_response(daemon, req, req_id, conn_page)
         if method == "release_agent_page":
             return await handle_release_agent_page(daemon, req, req_id), conn_page

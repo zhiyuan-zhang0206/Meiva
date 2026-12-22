@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from base.host.boundary.json_values import is_object_dict
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
@@ -174,9 +176,8 @@ async def test_renew_page_rejects_bad_arguments() -> None:
     res = await d.call_tool_for_agent("renew_page", {"ttl": 90_000}, agent_uuid(7))
     assert res.is_error
     assert "at most 86400" in text_of(res)
-    res = await d.call_tool_for_agent("renew_page", {"bogus": 1}, agent_uuid(7))
-    assert res.is_error
-    assert "unexpected argument" in text_of(res)
+    with pytest.raises(ValueError, match=r"unknown argument.*bogus"):
+        await d.call_tool_for_agent("renew_page", {"bogus": 1}, agent_uuid(7))
 
 
 async def test_renew_page_needs_current_page() -> None:

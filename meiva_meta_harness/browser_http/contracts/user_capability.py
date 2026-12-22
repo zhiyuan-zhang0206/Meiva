@@ -37,7 +37,6 @@ type HostLocalAction = Literal[
     "roster",
     "create-agent-options",
     "create-agent",
-    "history",
     "commands",
     "notifications",
     "user-live-agents",

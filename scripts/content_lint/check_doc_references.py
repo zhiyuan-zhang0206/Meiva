@@ -26,12 +26,10 @@ Runs the full doc tree on every commit and in CI (any PR touching a tracked
 stale from a move anywhere else). ~0.1s over ~430 docs, so `--all-files` on
 every job is free.
 
-Three doc trees get exemptions, not a blanket skip:
+Three doc trees get exemptions:
 
-- `docs/decisions/` is skipped entirely (flags and links both). A decision
-  record legitimately names the flag it removed or the file it deleted (see
-  `docs/decisions/runtime/hosts/2026-07-20-path-only-cluster-identity.md`) and history is
-  never rewritten to satisfy a linter.
+- `docs/decisions/` skips CLI-flag checks only. A decision record legitimately
+  names the flag it removed; its relative links resolve like any other doc's.
 - `docs/postmortems/` is skipped entirely, for the same reason: an incident
   narrative is frozen, and the code path, flag, or file it names is the one
   that existed when the failure escaped — often one that was deleted as part
@@ -566,20 +564,18 @@ def main(
     problems: list[str] = []
     for doc in doc_list:
         rel = doc.relative_to(repo)
-        # docs/decisions/ and docs/postmortems/ — point-in-time records and never
-        # rewritten, so citing the flag or file that existed THEN is the record
-        # working as intended (2026-07-22-telegram-out-of-core.md names the files
-        # it deleted; a postmortem names the code path as it stood during the
-        # incident). Fully exempt: neither axis describes what IS true now, and a
-        # CLI rename must not force history to be re-written to satisfy the linter.
-        if rel.parts[:2] in (("docs", "decisions"), ("docs", "postmortems")):
+        # docs/postmortems/ — point-in-time records and never rewritten, so citing
+        # the flag or file that existed THEN is the record working as intended.
+        if rel.parts[:2] == ("docs", "postmortems"):
             continue
+        # docs/decisions/ — a record may name a flag it removed; its links must resolve.
+        decision = rel.parts[:2] == ("docs", "decisions")
         # future/ — plans. A flag it proposes may not exist yet (skip_flags),
         # but a link it names must resolve UNLESS marked `(planned)`
         # (allow_planned) — see the module docstring.
         future = rel.parts[0] == "future"
         for lineno, message in check_doc(
-            doc, cmds, skip_flags=future, allow_planned=future, nodes=nodes, repo=repo
+            doc, cmds, skip_flags=future or decision, allow_planned=future, nodes=nodes, repo=repo
         ):
             problems.append(f"{rel}:{lineno}: {message}")
 
@@ -591,8 +587,7 @@ def main(
             f"\n{len(unique)} dangling reference(s) across {len(doc_list)} docs. A doc that names "
             f"a flag, a file or a node that no longer exists sends its reader to a dead end — and "
             f"a reader who copies an executable instruction runs the dead invocation. Point each "
-            f"reference at what exists now or drop it; a frozen record belongs under "
-            f"docs/decisions/ or docs/postmortems/, which this check exempts on purpose. "
+            f"reference at what exists now or drop it. "
             f"See docs/conventions/doc-maintenance.md.",
             file=sys.stderr,
         )

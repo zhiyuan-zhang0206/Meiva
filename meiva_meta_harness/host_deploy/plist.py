@@ -38,7 +38,7 @@ def host_plist_label(node_name: str) -> str:
 SIDECAR_MODULES: Final[dict[str, str]] = {
     "browser": "meiva_meta_harness.desktop.browser.daemon",
     "computer-mcp": "meiva_meta_harness.desktop.computer.mcp_daemon",
-    "mcp-daemon": "meiva_meta_harness.entrypoints.mcp_daemon",
+    "mcp-daemon": "meiva_meta_harness.entrypoints.mcp_server",
     "memory-indexer": "meiva_meta_harness.derived.memory_indexer.daemon",
     "memory-search": "meiva_meta_harness.derived.memory_search.daemon",
     "pty-sessions": "meiva_meta_harness.pty_sessions.daemon",

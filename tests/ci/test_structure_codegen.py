@@ -582,7 +582,7 @@ def test_every_codegen_input_family_selects_freshness() -> None:
         "scripts/codegen/openapi_schema.py",
         "meiva_meta_harness/browser_http/contracts/schedules.py",
         "base/api_contracts/agent_contract.py",
-        "meiva_meta_harness/browser_http/contracts/config.py",
+        "meiva_meta_harness/browser_http/contracts/receipts.py",
         "meiva_harness/history/timeline.py",
         "meiva_meta_harness/browser_http/contracts/schedules.py",
         "base/api_contracts/harness/timeline_item.py",

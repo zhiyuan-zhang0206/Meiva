@@ -51,7 +51,6 @@ from base.host.boundary.untyped import object_of
 from base.host.env.port_table import FIXED_PORTS
 from base.host.env.process_lifecycle import ProcessKind, SidecarKind
 from base.host.env.processes import FORBIDDEN_ENV_NAMES, ProcessHomes, process_environment
-from base.host.remote_hosts import has_remote_hosts
 from base.host.system.hostport import Host
 from base.host.system.probes import display_available
 from base.log.sinks import add_sink
@@ -62,8 +61,7 @@ from base.paths import (
 )
 from base.paths.home import user_home
 from base.paths.private_dir import ensure_private_dir
-from meiva.mcps.browser import BrowserLineSession, connect_browser_direct, connect_routed_browser
-from meiva.mcps.browser_port import BrowserFactory, BrowserSession
+from meiva.mcps.browser import BrowserLineSession, connect_browser_direct
 from meiva.mcps.computer import ComputerLineSession, connect_computer_direct
 from meiva.mcps.config import (
     MCP_CONNECT_TIMEOUT_SECONDS,
@@ -88,7 +86,7 @@ from meiva.mcps.wire import (
     tools_response,
 )
 
-type DirectSession = ClientSession | BrowserLineSession | BrowserSession | ComputerLineSession
+type DirectSession = ClientSession | BrowserLineSession | ComputerLineSession
 type ManagedSession = DirectSession | SerialSession
 
 # ─── server subprocess sharing ─────────────────────────────────────────────
@@ -159,7 +157,6 @@ class Scope:
     shared: Buckets
     oauth_locks: dict[str, asyncio.Lock]
     config: DaemonConfig
-    browser_factory: BrowserFactory | None = None
 
     def buckets_for(self, shared: object) -> Buckets:
         """Which buckets a server's sessions live in, from its `shared` declaration."""
@@ -171,7 +168,6 @@ class DaemonWide:
     """The state every connection of one daemon shares; `run_daemon` builds it once."""
 
     config: DaemonConfig
-    browser_factory: BrowserFactory | None = None
     shared: Buckets = field(default_factory=Buckets)
     oauth_locks: dict[str, asyncio.Lock] = field(default_factory=dict[str, asyncio.Lock])
 
@@ -235,20 +231,10 @@ async def connect_server(
     server: str,
     config: DaemonConfig,
     oauth_locks: dict[str, asyncio.Lock],
-    *,
-    browser_factory: BrowserFactory | None = None,
 ) -> tuple[DirectSession, AsyncExitStack]:
     spec = load_mcp_config(home=config.home)[server]
-    shared = spec.get("shared")
-    remote_desktop_available = shared in ("browser", "computer_use") and (
-        has_remote_hosts(home=config.home)
-        or computer_mcp_socket(config.home).exists()
-        or (shared == "browser" and browser_factory is not None)
-    )
     unmet = unmet_requirement(
-        validate_requirements(spec),
-        display_available=config.display_available,
-        remote_desktop_available=remote_desktop_available,
+        validate_requirements(spec), display_available=config.display_available
     )
     if unmet is not None:
         raise MCPError(unmet)
@@ -258,10 +244,6 @@ async def connect_server(
     if isinstance(plan, StdioConnect):
         return await connect_stdio(server, plan, config)
     if plan.service == "browser":
-        if browser_factory is not None:
-            return await connect_routed_browser(
-                config.home, config.browser_cdp_port, browser_factory
-            )
         return await connect_browser_direct(config.home, config.browser_cdp_port)
     return await connect_computer_direct(str(computer_mcp_socket(config.home)))
 
@@ -488,9 +470,7 @@ async def get_session(server: str, scope: Scope) -> ManagedSession:
             cached_locked: ManagedSession = buckets.sessions[server]
             return cached_locked
 
-        raw_session, stack = await connect_server(
-            server, scope.config, scope.oauth_locks, browser_factory=scope.browser_factory
-        )
+        raw_session, stack = await connect_server(server, scope.config, scope.oauth_locks)
         session: ManagedSession = (
             SerialSession(raw_session, lock) if shared is True else raw_session
         )
@@ -517,7 +497,6 @@ async def handle_connection(
         shared=daemon.shared,
         oauth_locks=daemon.oauth_locks,
         config=daemon.config,
-        browser_factory=daemon.browser_factory,
     )
     try:
         await handle_client(reader, writer, scope)
@@ -534,9 +513,7 @@ def _prepare_socket(socket_path: str, config: DaemonConfig) -> None:
         Path(socket_path).unlink()
 
 
-async def run_daemon(
-    socket_path: str, config: DaemonConfig, *, browser_factory: BrowserFactory | None = None
-) -> None:
+async def run_daemon(socket_path: str, config: DaemonConfig) -> None:
     """Start the shared MCP daemon, listening on one Unix socket.
 
     A single per-machine process serves every agent. Sessions are isolated per
@@ -547,7 +524,7 @@ async def run_daemon(
     # `socket_path` here is a dead file, safe to clear.
     _prepare_socket(socket_path, config)
 
-    daemon = DaemonWide(config=config, browser_factory=browser_factory)
+    daemon = DaemonWide(config=config)
 
     connections: set[asyncio.Task[None]] = set()
 
@@ -608,7 +585,7 @@ def daemon_config_from_process() -> DaemonConfig:
 
 # meiva:note
 # Entry point: python -m meiva_meta_harness.entrypoints.mcp_server [socket_path]. No argument binds the shared per-machine socket (normal operation: the Host's `mcp-daemon` sidecar); one argument binds that path (tests, migration); two or more fail fast. It refuses to start over a LIVE socket, since unlinking and rebinding turns the serving daemon into a ghost while another instance still holds the path: `_guards.socket_is_live` dials the socket and sends a ping, so a live occupant makes a stray launch exit instead of stealing the socket.
-def main(*, browser_factory: BrowserFactory | None = None) -> None:
+def main() -> None:
     config = daemon_config_from_process()
     socket_path = socket_for_args(sys.argv[1:], str(mcp_daemon_shared_socket(config.home)))
     if socket_path is None:
@@ -622,7 +599,7 @@ def main(*, browser_factory: BrowserFactory | None = None) -> None:
     if refusal is not None:
         logger.error(refusal)
         sys.exit(1)
-    asyncio.run(run_daemon(socket_path, config, browser_factory=browser_factory))
+    asyncio.run(run_daemon(socket_path, config))
 
 
 if __name__ == "__main__":

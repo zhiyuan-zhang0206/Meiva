@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, ChevronUp, CircleHelp, Clock, ListChecks, MessageSquareMore, SquareTerminal } from "lucide-react";
+import { Bot, ChevronUp, CircleHelp, ListChecks, MessageSquareMore, SquareTerminal } from "lucide-react";
 import { useId, useMemo, useRef, useState } from "react";
 
 import {
@@ -13,7 +13,6 @@ import type { DockDescendant } from "@/lib/agents/live-tree";
 import type {
   AgentStepsSnapshot,
   AgentUuid,
-  InspectorScheduleInfo,
   LiveShell,
   PendingChatMessage,
   QuestionDisplay,
@@ -26,18 +25,16 @@ import type { QuestionSubmitFeedback } from "@/lib/transport/transport-context";
 import {
   PendingDockPanel,
   RunningDockPanel,
-  SchedulesDockPanel,
   StepsDockPanel,
   userPending,
   type AttachmentReader,
 } from "./dock-panels";
 
-type DockTabId = "questions" | "steps" | "running" | "schedules" | "pending";
+type DockTabId = "questions" | "steps" | "running" | "pending";
 
 const EMPTY_STEPS: AgentStepsSnapshot = { goal: null, steps: [], updated_at: null, max_visible_items: 6 };
 const NO_SHELLS: readonly LiveShell[] = [];
 const NO_DESCENDANTS: readonly DockDescendant[] = [];
-const NO_SCHEDULES: readonly InspectorScheduleInfo[] = [];
 const NO_PENDING: readonly PendingChatMessage[] = [];
 const NO_QUESTIONS: readonly never[] = [];
 const NO_ANSWER = () => Promise.resolve({ kind: "settled" as const });
@@ -73,7 +70,6 @@ export interface UnifiedComposerDockProps<T extends QuestionDisplay = QuestionDi
   readonly working?: boolean;
   readonly shells?: readonly LiveShell[];
   readonly descendants?: readonly DockDescendant[];
-  readonly schedules?: readonly InspectorScheduleInfo[];
   readonly pendingMessages?: readonly PendingChatMessage[];
   /** False until the conversation has loaded; its queued messages are not new arrivals. */
   readonly pendingReady?: boolean;
@@ -96,7 +92,6 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
   working = false,
   shells = NO_SHELLS,
   descendants = NO_DESCENDANTS,
-  schedules = NO_SCHEDULES,
   pendingMessages = NO_PENDING,
   pendingReady = true,
   host,
@@ -116,14 +111,12 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
   );
   const hasStepsTab = stepCount > 0;
   const hasRunningTab = shells.length > 0 || descendants.length > 0;
-  const hasSchedulesTab = schedules.length > 0;
   const hasPendingTab = queuedPending.length > 0;
 
   const visibleTabs: DockTabId[] = [];
   if (hasQuestionsTab) visibleTabs.push("questions");
   if (hasStepsTab) visibleTabs.push("steps");
   if (hasRunningTab) visibleTabs.push("running");
-  if (hasSchedulesTab) visibleTabs.push("schedules");
   if (hasPendingTab) visibleTabs.push("pending");
 
   const [selectedTab, setSelectedTab] = useState<DockTabId | null>(() => {
@@ -281,9 +274,6 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
           {expanded && activeTab === "running" && (
             <RunningDockPanel shells={shells} descendants={descendants} onSelectAgent={onSelectAgent} />
           )}
-          {expanded && activeTab === "schedules" && (
-            <SchedulesDockPanel schedules={schedules} />
-          )}
           {expanded && activeTab === "pending" && (
             <PendingDockPanel items={queuedPending} host={host} />
           )}
@@ -363,20 +353,6 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
                       <span className="tabular-nums">{descendants.length}</span>
                     </span>
                   )}
-                </button>
-              )}
-              {hasSchedulesTab && (
-                <button
-                  type="button"
-                  role="tab"
-                  data-testid="dock-tab-schedules"
-                  aria-selected={isSelected("schedules")}
-                  onClick={() => handleSelectTab("schedules")}
-                  className={tabClass(isSelected("schedules"))}
-                >
-                  <Clock aria-hidden className="size-3.5 shrink-0" />
-                  <span>Schedules</span>
-                  <span className="tabular-nums">{schedules.length}</span>
                 </button>
               )}
               {hasPendingTab && (

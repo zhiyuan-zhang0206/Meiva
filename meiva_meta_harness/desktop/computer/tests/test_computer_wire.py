@@ -9,7 +9,6 @@ from pydantic import ValidationError
 from base.api_contracts.host.status import (
     ComputerDaemonStatus,
     ComputerTargetRow,
-    RemoteBridgeHealth,
 )
 from meiva.support.context.tests.agents import agent_uuid
 
@@ -29,12 +28,6 @@ def test_daemon_status_fixture_is_valid() -> None:
     statuses = [ComputerDaemonStatus.model_validate(case) for case in _CASES["daemon_status"]]
     assert [status.local_available for status in statuses] == [True, False]
     assert statuses[0].holder == agent_uuid(101)
-
-
-def test_remote_health_fixture_is_valid() -> None:
-    health = [RemoteBridgeHealth.model_validate(case) for case in _CASES["remote_health"]]
-    assert [item.session_aborted for item in health] == [False, True]
-    assert health[0].lease_holder == f"meiva-agent-{agent_uuid(7)}"
 
 
 def test_computer_target_row_rejects_unknown_fields() -> None:

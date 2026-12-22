@@ -501,7 +501,7 @@ async def _user_send(home: Path, agent: str, content: str) -> tuple[int, str, st
 async def _assert_unknown_alias_refused(home: Path) -> None:
     # The host resolves agent numbers; one it does not list is the gateway's 404, nothing sent.
     code, out, error = await _user_send(home, "999", "unknown alias")
-    assert (code, out, error) == (1, "", "meiva agents: Node gateway returned HTTP 404\n")
+    assert (code, out, error) == (1, "", "meiva agents: host returned HTTP 404\n")
 
 
 async def test_user_cli_alias_uuid_replay_and_gateway_failure(
@@ -518,7 +518,7 @@ async def test_user_cli_alias_uuid_replay_and_gateway_failure(
     }
     _ = user_file.write_text(json.dumps(user), encoding="utf-8")
     code, out, error = await user_cli(home, "ls")
-    assert (code, out, error) == (1, "", "meiva agents: Node gateway is unreachable\n")
+    assert (code, out, error) == (1, "", "meiva agents: host is unreachable\n")
     host = partial(start_host, home, config, browser_port=gateway_port)
     async with httpx.AsyncClient(
         base_url=gateway_url,
@@ -543,13 +543,13 @@ async def test_user_cli_alias_uuid_replay_and_gateway_failure(
             assert _RECEIPT.validate_json(out) == {**receipt, "inserted": False}
 
             code, out, error = await _user_send(home, "42", "changed")
-            assert (code, out, error) == (1, "", "meiva agents: Node gateway returned HTTP 409\n")
+            assert (code, out, error) == (1, "", "meiva agents: host returned HTTP 409\n")
 
             first = await _completed(web, receipt["inbox_id"], "reply 1: first CLI message")
             await _assert_cli_timeline(home, first)
 
     code, out, error = await user_cli(home, "ls")
-    assert (code, out, error) == (1, "", "meiva agents: Node gateway is unreachable\n")
+    assert (code, out, error) == (1, "", "meiva agents: host is unreachable\n")
 
 
 async def test_node_gateway_works_with_peer_interface_absent(

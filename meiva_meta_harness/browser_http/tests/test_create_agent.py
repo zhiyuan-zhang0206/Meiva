@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from hashlib import sha256
+from pathlib import Path
 from uuid import UUID
 
 import httpx
@@ -17,7 +18,7 @@ _BEARER = "create-agent-fixture-bearer-token-123456"
 _AGENT = UUID("0190a000-0000-7000-8000-000000000777")
 
 
-async def test_browser_create_agent_routes_validate_and_require_auth() -> None:
+async def test_browser_create_agent_routes_validate_and_require_auth(tmp_path: Path) -> None:
     calls: list[tuple[str, dict[str, object]]] = []
 
     async def call_host(action: str, payload: dict[str, object]) -> Response:
@@ -43,6 +44,7 @@ async def test_browser_create_agent_routes_validate_and_require_auth() -> None:
         monotonic=lambda: 0.0,
         wall_clock=lambda: 0.0,
         mint_session=lambda: "s" * 40,
+        session_db_path=tmp_path / "sessions.sqlite3",
     )
     headers = {"Authorization": f"Bearer {_BEARER}"}
     async with httpx.AsyncClient(

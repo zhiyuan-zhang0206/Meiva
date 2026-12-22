@@ -168,12 +168,6 @@ class UserWorkspaceDocument(UserAgentTarget):
     kind: WorkspaceDocumentKind
 
 
-class UserHistory(StrictJSON):
-    agent: UUID
-    after_id: Seq = "0"
-    limit: Annotated[int, Field(ge=1, le=64)] = 32
-
-
 class AgentSend(StrictJSON):
     agent: UUID
     operation_key: str

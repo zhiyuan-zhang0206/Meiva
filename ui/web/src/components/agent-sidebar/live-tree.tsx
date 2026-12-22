@@ -64,8 +64,8 @@ export function useSelectLiveRow() {
     onSelect(liveConversationAddress(link), link.agent);
     if (typeof document === "undefined" || document.visibilityState !== "visible") return;
     const view = link.chat_view;
-    if (view?.manual_unread_revision && link.capabilities?.clear_chat_unread) {
-      beginReading?.(link.capabilities.advance_chat_seen ? link.agent : null);
+    if (view?.manual_unread_revision) {
+      beginReading?.(link.agent);
       if (updateView) {
         void updateView(link.agent, {
           action: "clear_chat_unread",
@@ -74,7 +74,7 @@ export function useSelectLiveRow() {
           showToast("Could not clear the unread mark");
         });
       }
-    } else if (view?.unread && !view.manual_unread_revision && link.capabilities?.advance_chat_seen) {
+    } else if (view?.unread) {
       beginReading?.(link.agent);
     } else {
       beginReading?.(null);
@@ -106,10 +106,8 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
   const { hoverOpen, onMouseEnter, onMouseLeave, dismissHover } = useAgentRowHover(link.agent, editing);
   const view = link.chat_view;
   const working = isAgentWorking(link);
-  const mayHide = Boolean(view && link.capabilities?.set_chat_visibility);
-  const mayMark = Boolean(view && link.capabilities?.mark_chat_unread);
   const mayRename = Boolean(setLabel);
-  const hasMenu = mayRename || (Boolean(updateView) && (mayHide || mayMark));
+  const hasMenu = mayRename || (Boolean(updateView) && Boolean(view));
   const attention = attentionStatus(view);
 
   useEffect(() => {
@@ -298,12 +296,12 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
                 <Pencil /> {"Rename"}
               </ContextMenuItem>
             )}
-            {updateView && mayMark && (
+            {updateView && view && (
               <ContextMenuItem onSelect={() => void change({ action: "mark_chat_unread" })}>
                 <Mail /> {"Mark as unread"}
               </ContextMenuItem>
             )}
-            {updateView && view && mayHide && (
+            {updateView && view && (
               <ContextMenuItem onSelect={() => void change({ action: "set_chat_visibility", hidden: !view.hidden })}>
                 {view.hidden ? <Eye /> : <EyeOff />} {view.hidden ? "Unhide" : "Hide"}
               </ContextMenuItem>

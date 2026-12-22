@@ -8,7 +8,6 @@ exports = ["agent_host", "browser_http", "cli", "deploy_tools", "derived", "desk
 "deploy_tools/composition" = ["fleet"]
 "desktop" = ["host"]
 "domain" = ["storage"]
-"entrypoints" = ["desktop"]
 "fleet" = ["agent_host", "browser_http", "domain", "host"]
 "host_deploy" = ["host"]
 "host_root" = ["fleet", "host", "host_deploy"]

@@ -1,9 +1,8 @@
-exports = ["agent_env.py", "agent_slices.py", "async_lifecycle.py", "credential_contract.py", "harness", "harness_binaries.py", "health_ports.py", "lifecycle.py", "port_table.py", "process_lifecycle.py", "processes.py", "tests"]
+exports = ["agent_env.py", "agent_slices.py", "credential_contract.py", "harness", "harness_binaries.py", "health_ports.py", "lifecycle.py", "port_table.py", "process_lifecycle.py", "processes.py", "tests"]
 
 [uses]
 "harness" = ["lifecycle.py", "process_lifecycle.py"]
 "agent_slices.py" = ["agent_env.py"]
-"async_lifecycle.py" = ["process_lifecycle.py"]
 "harness_binaries.py" = ["agent_env.py", "harness_paths.py"]
 "harness_paths.py" = ["agent_env.py"]
 "health_ports.py" = ["port_table.py"]

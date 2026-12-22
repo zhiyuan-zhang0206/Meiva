@@ -2,13 +2,11 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Play, Trash2 } from "lucide-react";
-import { useEffect, useRef } from "react";
 
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
 import { TableCell, TableRow } from "@/components/ui/table";
-import { useBrowser } from "@/lib/browser/browser-provider";
 import type { NodeScheduleTarget, ScheduleSummary } from "@/lib/contracts/types";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { formatRelative } from "@/lib/format/time";
@@ -43,7 +41,6 @@ function scheduleScopeLabel(schedule: ScheduleSummary): string {
 
 export function ScheduleRow({
   schedule,
-  highlighted = false,
   expanded,
   onExpand,
   onToggle,
@@ -52,7 +49,6 @@ export function ScheduleRow({
   pending,
 }: {
   schedule: ScheduleSummary;
-  highlighted?: boolean;
   expanded: boolean;
   onExpand: () => void;
   onToggle: () => void;
@@ -61,24 +57,12 @@ export function ScheduleRow({
   pending: boolean;
 }) {
   const now = useWallDate();
-  const { view } = useBrowser();
-  const rowRef = useRef<HTMLTableRowElement>(null);
   const presentation = schedulePresentation(schedule);
   const scopeLabel = scheduleScopeLabel(schedule);
 
-  useEffect(() => {
-    if (highlighted && rowRef.current !== null) {
-      view.scrollIntoView(rowRef.current, "center");
-    }
-  }, [highlighted, view]);
-
   return (
     <>
-      <TableRow
-        ref={rowRef}
-        data-highlighted={highlighted ? "true" : undefined}
-        className={highlighted ? "bg-accent/50" : undefined}
-      >
+      <TableRow>
         <TableCell className="pr-0">
           <button
             type="button"

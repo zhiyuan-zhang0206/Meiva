@@ -22,7 +22,6 @@ Position = Annotated[int, Field(strict=True, ge=0, le=MAX_SEQ)]
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 RecordHarness = Literal["claude_code", "codex", "antigravity"]
 
-# meiva:link meiva_meta_harness/agent_host/history/docs/range-read-contracts.md
 MAX_BODY_BATCH = 128
 RecordBodyWireVersion = Annotated[Literal[1], BeforeValidator(require_integer_version)]
 

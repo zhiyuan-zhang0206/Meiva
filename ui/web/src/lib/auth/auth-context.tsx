@@ -51,7 +51,7 @@ type AuthStatus = "loading" | "authenticated" | "unauthenticated";
 // or any non-2xx that isn't a credentials rejection — 5xx included). LoginForm
 // picks its message off this instead of a bare boolean so a down backend
 // can't masquerade as a bad password.
-type LoginResult = "ok" | "invalid-credentials" | "rate-limited" | "network-error";
+type LoginResult = "ok" | "invalid-credentials" | "network-error";
 
 interface AuthState {
   status: AuthStatus;
@@ -142,16 +142,10 @@ export function AuthProvider({ children, onSessionEnd }: { children: ReactNode; 
       } catch (e) {
         // A well-formed 401/403 means the host is up and evaluated the
         // credentials — that's the only case that's actually "wrong
-        // password". A 429 means the host is up but this IP is locked out
-        // of login attempts (rate limiter) — the credential was not even
-        // evaluated, so it is a wait-and-retry situation, not a credentials
-        // one. Everything else (fetch reject, timeout, 5xx, ...) means the
+        // password". Everything else (fetch reject, timeout, 5xx, ...) means the
         // request never got a real answer, which is a reachability problem.
         if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
           return "invalid-credentials";
-        }
-        if (e instanceof ApiError && e.status === 429) {
-          return "rate-limited";
         }
         return "network-error";
       }

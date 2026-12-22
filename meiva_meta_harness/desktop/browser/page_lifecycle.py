@@ -537,9 +537,6 @@ async def _target_of_page(daemon: PageDaemon, agent_id: UUID, page_id: int) -> s
 async def renew_agent_page(
     daemon: PageDaemon, agent_id: UUID, args: dict[str, object]
 ) -> types.CallToolResult:
-    unknown = set(args) - {"ttl"}
-    if unknown:
-        return _tool_error(f"renew_page got unexpected argument(s): {sorted(unknown)}")
     raw = args.get("ttl")
     if raw is None:
         ttl = daemon.pages.default_ttl_seconds

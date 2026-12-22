@@ -33,7 +33,7 @@ export function useLiveReadState(
     const revision = row.chat_view.manual_unread_revision;
     const active = attempt.current ??= { scope, entryRevision: revision, entered: false, cursor: "0" };
     if (!viewing || reading !== scope) return;
-    if (!active.entered && row.capabilities.clear_chat_unread && revision !== null &&
+    if (!active.entered && revision !== null &&
         active.entryRevision === revision &&
         !isManualClearAttempted?.(row.agent, revision)) {
       void update(row.agent, { action: "clear_chat_unread", observed_revision: revision }).catch(() => {
@@ -41,7 +41,7 @@ export function useLiveReadState(
       });
     }
     active.entered = true;
-    if (row.capabilities.advance_chat_seen && observedTailSeq !== null &&
+    if (observedTailSeq !== null &&
         BigInt(observedTailSeq) > BigInt(row.chat_view.seen_seq) &&
         BigInt(observedTailSeq) > BigInt(active.cursor)) {
       active.cursor = observedTailSeq;

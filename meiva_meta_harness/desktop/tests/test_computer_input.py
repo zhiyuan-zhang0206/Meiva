@@ -42,7 +42,7 @@ class Desktop:
             clock=system_clock(),
             home=meiva_home(),
         )
-        self.daemon._scale = 2
+        self.daemon._state.scale = 2
 
     def respond(self, req: dict[str, Any]) -> dict[str, Any]:
         self.requests.append(req)
@@ -260,7 +260,7 @@ async def test_click_wire_coordinates_options_audit_and_session(
         "modifiers": ["shift", "cmd"],
         "duration_ms": 25,
     }
-    assert desktop.daemon._screen.holder == agent_uuid(7)
+    assert desktop.daemon._state.screen.holder == agent_uuid(7)
     action = next(event for event in desktop.events if event.event_name == "computer_action")
     assert action.attributes["coords"] == "-20,40" and action.attributes["task_id"] == 42
 
@@ -320,11 +320,11 @@ REGION = {
 async def test_region_frame_converts_both_axes_without_global_state(
     desktop: Desktop, tool: str, args: dict[str, Any], expected: dict[str, Any]
 ) -> None:
-    desktop.daemon._pointer = (500, 600)
+    desktop.daemon._state.pointer = (500, 600)
     assert (await desktop.call(tool, {**args, "frame": REGION}))["ok"] is True
     request = desktop.action(tool)
     assert all(request[key] == value for key, value in expected.items())
-    assert desktop.daemon._scale == 2 and desktop.daemon._pointer == (500, 600)
+    assert desktop.daemon._state.scale == 2 and desktop.daemon._state.pointer == (500, 600)
 
 
 @pytest.mark.parametrize(
@@ -380,7 +380,7 @@ async def test_accessibility_denial_keeps_pointer_and_audits_failure(desktop: De
     desktop.denied = "Accessibility grant missing (ax_trusted=false)"
     response = await desktop.call("move", {"x": 10, "y": 20})
     assert response["ok"] is False and "Accessibility grant missing" in response["error"]
-    assert desktop.daemon._pointer is None
+    assert desktop.daemon._state.pointer is None
     action = next(event for event in desktop.events if event.event_name == "computer_action")
     assert action.attributes["outcome"] == "error"
 

@@ -168,18 +168,6 @@ def skills_dir(home: Path) -> Path:
 
 
 # meiva:note
-# Staging root for the uploads a gateway received (`<home>/uploads`): internal state, one directory
-# per agent below it, never a user-visible folder. The delivered copy an agent reads lives in its
-# own registered workspace, not here.
-def uploads_path(home: Path) -> Path:
-    return home / "uploads"
-
-
-def uploads_dir(*, home: Path) -> Path:
-    return ensure_private_dir(uploads_path(_root(home)))
-
-
-# meiva:note
 # Directory holding every agent's workspace (`<home>/workspaces`). Pure: `workspaces_root` ensures
 # it under a home it creates. An Agent's own directory is the workspace path the Host registered.
 # meiva:note
@@ -261,10 +249,6 @@ def computer_mcp_socket(home: Path) -> Path:
     direct dial connect here; the computer-mcp daemon listens on it. One
     service per machine (the desktop is one shared screen), so no port key."""
     return _mcp_socket_path(home, "computer-mcp.sock", "computer")
-
-
-def remote_hosts_path(home: Path) -> Path:
-    return home / "remote_hosts.toml"
 
 
 def mcp_daemon_shared_socket(home: Path) -> str:

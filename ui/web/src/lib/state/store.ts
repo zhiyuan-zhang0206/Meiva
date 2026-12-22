@@ -36,9 +36,6 @@ interface UISlice {
   composerFocusToken: number;
   focusComposer: () => void;
 
-  showHiddenLiveAgents: boolean;
-  setShowHiddenLiveAgents: (show: boolean) => void;
-
   /** Mobile sidebar drawer toggle */
   mobileSidebarOpen: boolean;
   setMobileSidebarOpen: (open: boolean) => void;
@@ -57,8 +54,8 @@ interface UISlice {
   searchQuery: string;
   setSearchQuery: (q: string) => void;
 
-  settingsModal: SettingsModalState;
-  openSettingsModal: (target?: { anchor?: string; scheduleId?: number | null }) => void;
+  settingsModalOpen: boolean;
+  openSettingsModal: () => void;
   closeSettingsModal: () => void;
   toggleSettingsModal: () => void;
 
@@ -79,11 +76,6 @@ interface UISlice {
 
 export type InspectorActivitySection = "schedules" | "shells" | "subagents";
 
-export interface SettingsModalState {
-  open: boolean;
-  anchor: string;
-  scheduleId: number | null;
-}
 
 export type Store = UISlice;
 
@@ -99,9 +91,6 @@ export const useStore = create<Store>()((set) => ({
 
   composerFocusToken: 0,
   focusComposer: () => set((s) => ({ composerFocusToken: s.composerFocusToken + 1 })),
-
-  showHiddenLiveAgents: false,
-  setShowHiddenLiveAgents: (show) => set({ showHiddenLiveAgents: show }),
 
   mobileSidebarOpen: false,
   setMobileSidebarOpen: (open) => set({ mobileSidebarOpen: open }),
@@ -126,32 +115,14 @@ export const useStore = create<Store>()((set) => ({
   searchQuery: "",
   setSearchQuery: (q) => set({ searchQuery: q }),
 
-  settingsModal: { open: false, anchor: "config", scheduleId: null },
-  openSettingsModal: (target) =>
-    set({
-      settingsModal: {
-        open: true,
-        anchor: target?.anchor && target.anchor.length > 0 ? target.anchor : "config",
-        scheduleId: target?.scheduleId ?? null,
-      },
-      mobileSidebarOpen: false,
-    }),
-  closeSettingsModal: () =>
-    set((s) => ({
-      settingsModal: {
-        open: false,
-        anchor: s.settingsModal.anchor,
-        scheduleId: null,
-      },
-    })),
+  settingsModalOpen: false,
+  openSettingsModal: () => set({ settingsModalOpen: true, mobileSidebarOpen: false }),
+  closeSettingsModal: () => set({ settingsModalOpen: false }),
   toggleSettingsModal: () =>
     set((s) =>
-      s.settingsModal.open
-        ? { settingsModal: { open: false, anchor: s.settingsModal.anchor, scheduleId: null } }
-        : {
-            settingsModal: { open: true, anchor: "config", scheduleId: null },
-            mobileSidebarOpen: false,
-          },
+      s.settingsModalOpen
+        ? { settingsModalOpen: false }
+        : { settingsModalOpen: true, mobileSidebarOpen: false },
     ),
 
   questionPanelCollapsed: {},

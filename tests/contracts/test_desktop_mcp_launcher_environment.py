@@ -10,8 +10,6 @@ _SITES = (
     ("meiva_meta_harness/desktop/browser/daemon.py", "spawn_logged", "env"),
     ("meiva_meta_harness/desktop/browser/mcp_companion.py", "spawn", "env"),
     ("meiva_meta_harness/desktop/browser/mcp_upstream.py", "StdioServerParameters", "env"),
-    ("meiva_meta_harness/desktop/browser/routing/ssh_upload.py", "open_stdio_child", "env"),
-    ("meiva_meta_harness/desktop/remote/ssh_tunnel.py", "spawn", "env"),
     ("meiva_meta_harness/entrypoints/mcp_server.py", "StdioServerParameters", "env"),
     (
         "meiva_meta_harness/agent_host/invocation/provider/desktop_mcps.py",

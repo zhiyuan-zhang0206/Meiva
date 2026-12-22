@@ -22,8 +22,7 @@ frozen historical / immutable migration paths.
 ## Exemptions
 
 - Frozen historical paths (never rewritten, never extended): ``docs/decisions/``,
-  ``docs/history/``, ``docs/postmortems/``, ``docs/future/``, ``future/``,
-  and ``migrations/``.
+  ``docs/postmortems/``, ``future/`` and ``migrations/``.
 - Non-domain ``owner`` terms are out of scope by pattern design: DOM/React
   (``ownerDocument``, ``useFoldOwner``, ``paintedByOwner``), POSIX permissions
   (``owner-only``, ``owner_uid``), schedule/session/PG concepts
@@ -122,9 +121,7 @@ _WIRE_UI_PATTERN = re.compile(
 
 _FROZEN_PATH_PREFIXES = (
     "docs/decisions/",
-    "docs/history/",
     "docs/postmortems/",
-    "docs/future/",
     "future/",
     "migrations/",
 )

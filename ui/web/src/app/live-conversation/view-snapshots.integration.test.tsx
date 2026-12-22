@@ -20,7 +20,6 @@ function makeAgent(
   chatView: NonNullable<LiveChatAgent["chat_view"]>,
   capabilities: {
     readonly workspaceFiles?: true;
-    readonly activity?: true;
     readonly kind?: LiveChatAgent["kind"];
     readonly status?: LiveChatAgent["status"];
   } = {},
@@ -33,14 +32,8 @@ function makeAgent(
     ...(capabilities.kind !== undefined ? { kind: capabilities.kind } : {}),
     ...(capabilities.status !== undefined ? { status: capabilities.status } : {}),
     capabilities: {
-      submit: true,
       stop: false,
       ...(capabilities.workspaceFiles ? { workspace_files: true } : {}),
-      ...(capabilities.activity ? { activity: true } : {}),
-      set_chat_visibility: true,
-      advance_chat_seen: true,
-      mark_chat_unread: true,
-      clear_chat_unread: true,
     },
     chat_view: chatView,
   };
@@ -101,7 +94,6 @@ function setupLiveHarness(
   initialView: NonNullable<LiveChatAgent["chat_view"]>,
   capabilities: {
     readonly workspaceFiles?: true;
-    readonly activity?: true;
     readonly kind?: LiveChatAgent["kind"];
     readonly status?: LiveChatAgent["status"];
   } = {},
@@ -156,7 +148,6 @@ function setupLiveHarness(
         <div data-testid="can-unhide">{String(Boolean(continuation?.unhide))}</div>
         <div data-testid="has-continuation">{String(Boolean(continuation))}</div>
         <div data-testid="can-read-document">{String(Boolean(continuation?.readDocument))}</div>
-        <div data-testid="can-read-activity">{String(Boolean(continuation?.readActivity))}</div>
         <button
           type="button"
           onClick={() => {
@@ -652,7 +643,7 @@ it("clears unread at 0ms when picking an unselected agent from SearchOverlay", a
   expect(viewCalls[0].body).toEqual({ action: "clear_chat_unread", observed_revision: "4" });
 });
 
-it("keeps continuation available and omits readDocument/readActivity unless capabilities are granted", async () => {
+it("keeps continuation available and omits readDocument unless the workspace grants it", async () => {
   useStore.getState().setActiveId(AGENT_ID);
   const initial = { hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null, has_open_question: false };
   const withoutCaps = setupLiveHarness(initial);
@@ -665,10 +656,9 @@ it("keeps continuation available and omits readDocument/readActivity unless capa
 
   await waitFor(() => expect(screen.getByTestId("has-continuation").textContent).toBe("true"));
   expect(screen.getByTestId("can-read-document").textContent).toBe("false");
-  expect(screen.getByTestId("can-read-activity").textContent).toBe("false");
   view.unmount();
 
-  const withCaps = setupLiveHarness(initial, { workspaceFiles: true, activity: true });
+  const withCaps = setupLiveHarness(initial, { workspaceFiles: true });
   renderWithProviders(
     <LiveChat client={withCaps.client}>
       <withCaps.Surface />
@@ -678,7 +668,6 @@ it("keeps continuation available and omits readDocument/readActivity unless capa
 
   await waitFor(() => expect(screen.getByTestId("has-continuation").textContent).toBe("true"));
   expect(screen.getByTestId("can-read-document").textContent).toBe("true");
-  expect(screen.getByTestId("can-read-activity").textContent).toBe("true");
 });
 
 it("uses the roster run status for external and managed agents", async () => {

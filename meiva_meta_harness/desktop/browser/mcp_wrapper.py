@@ -3,7 +3,7 @@
 Speaks the standard MCP protocol to one agent (over stdio) and forwards every
 call over a Unix socket to the per-machine `meiva_meta_harness.desktop.browser.mcp_daemon`, which
 owns the single `chrome-devtools-mcp` upstream attached to the shared headed
-Chrome. The catalog adds a host argument to the upstream tool schemas. This process is thin and per-agent;
+Chrome. This process is thin and per-agent;
 the heavy upstream + the page-affinity / cold-start logic live in the daemon, so
 one Chrome client is shared instead of one per agent.
 
@@ -24,39 +24,27 @@ import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from uuid import UUID
 
 from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
-from base.api_contracts.identity import parse_agent_uuid
-from base.clock import SYSTEM_TIMERS
+from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_env import (
-    AGENT_ID_ENV,
     CHROME_MCP_SOCKET_ENV,
     MEIVA_HOME_ENV,
     host_sdk_socket_from,
 )
 from base.host.env.port_table import FIXED_PORTS
-from base.host.env.process_lifecycle import ProcessKind
-from base.host.env.processes import ProcessHomes, process_environment
 from base.host.net.resilience import retry_asleep
-from base.host.system.hostport import Host
 from base.paths import chrome_mcp_socket, chrome_mcp_socket_candidates, meiva_home
-from base.paths.home import user_home
-from meiva.support.host_sdk import host_sdk_client
-from meiva_meta_harness.desktop.browser.routing.mcp_socket_bridge import (
+from meiva_meta_harness.desktop.mcp_socket_bridge import (
     CONNECT_TIMEOUT_S,
     ReconnectingLink,
     SocketLink,
     dial_unix_socket,
     is_transport_error,
 )
-
-from .routing.boot import browser_routes
-from .routing.session import BrowserRoutes, RoutedBrowserSession
-from .routing.ssh_browser import SshBrowser
 
 # meiva:note
 # The daemon explicitly rejected the request before forwarding it upstream.
@@ -117,35 +105,24 @@ class ReconnectingSocketLink(ReconnectingLink):
         )
 
 
-async def _serve(
-    *,
-    socket_path: Path,
-    timeout_reader: Callable[[], float],
-    routes: BrowserRoutes,
-    agent_id: UUID | None,
-) -> None:
+async def _serve(*, socket_path: Path, timeout_reader: Callable[[], float]) -> None:
     link = ReconnectingSocketLink(socket_path=socket_path, timeout_reader=timeout_reader)
-
-    async def local_request(payload: dict[str, object]) -> object:
-        _ = payload.pop("agent_id", None)
-        return await link.request(payload)
-
-    session = RoutedBrowserSession(
-        routes, local_request=local_request, ssh_browser_factory=SshBrowser
-    )
-    session.client_agent_id = agent_id
-    host = host_sdk_client(os.environ)
-    if host is not None:
-        session.client_workspace = lambda: host.identity().workspace
-    await session.start()
 
     async def _list_tools(
         _ctx: object, _params: types.PaginatedRequestParams | None
     ) -> types.ListToolsResult:
-        return await session.list_tools()
+        tools = await link.request({"method": "list_tools"})
+        if not is_object_list(tools):
+            raise TypeError(
+                "the chrome daemon answered list_tools with something other than a list"
+            )
+        return types.ListToolsResult(tools=[types.Tool.model_validate(t) for t in tools])
 
     async def _call_tool(_ctx: object, params: types.CallToolRequestParams) -> types.CallToolResult:
-        return await session.call_tool(params.name, params.arguments or {})
+        result = await link.request(
+            {"method": "call_tool", "tool": params.name, "args": params.arguments or {}}
+        )
+        return types.CallToolResult.model_validate(result)
 
     server: Server[object] = Server("chrome", on_list_tools=_list_tools, on_call_tool=_call_tool)
     try:
@@ -153,7 +130,6 @@ async def _serve(
             await server.run(server_read, server_write, server.create_initialization_options())
     finally:
         link.close()
-        await session.close()
 
 
 @dataclass(frozen=True)
@@ -199,53 +175,15 @@ def direct_socket_path(
     return chrome_mcp_socket(home, FIXED_PORTS["browser"])
 
 
-def _local_only_routes(socket_path: Path, *, home: Path, timeout_s: float) -> BrowserRoutes:
-    return BrowserRoutes(
-        home=home,
-        local_available=socket_path.exists,
-        timers=SYSTEM_TIMERS,
-        connect_timeout_s=timeout_s,
-    )
-
-
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
-    raw_id = os.environ.get(AGENT_ID_ENV)
-    agent_id = parse_agent_uuid(raw_id) if raw_id else None
     direct_sock = direct_socket_path(args)
-    if direct_sock is not None:
-        home = (
-            Path(args.home).expanduser().resolve()
-            if args.home is not None
-            else (
-                direct_sock.parent.parent
-                if direct_sock.parent.name == "run"
-                else direct_sock.parent
-            )
-        )
-        asyncio.run(
-            _serve(
-                socket_path=direct_sock,
-                timeout_reader=lambda: CONNECT_TIMEOUT_S,
-                routes=_local_only_routes(direct_sock, home=home, timeout_s=CONNECT_TIMEOUT_S),
-                agent_id=agent_id,
-            )
-        )
-        return
-    home = meiva_home()
-    env = process_environment(
-        ProcessKind.MCP_WRAPPER,
-        environ=os.environ,
-        homes=ProcessHomes.from_environment(os.environ, user_home=user_home()),
+    sock = (
+        direct_sock
+        if direct_sock is not None
+        else chrome_mcp_socket(meiva_home(), FIXED_PORTS["browser"])
     )
-    asyncio.run(
-        _serve(
-            socket_path=chrome_mcp_socket(home, FIXED_PORTS["browser"]),
-            timeout_reader=lambda: CONNECT_TIMEOUT_S,
-            routes=browser_routes(home=home, timers=SYSTEM_TIMERS, host=Host.system(environ=env)),
-            agent_id=agent_id,
-        )
-    )
+    asyncio.run(_serve(socket_path=sock, timeout_reader=lambda: CONNECT_TIMEOUT_S))
 
 
 if __name__ == "__main__":

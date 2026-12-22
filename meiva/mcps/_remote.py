@@ -92,7 +92,7 @@ class RemoteMCPClient:
             raise MCPConnectError(
                 f"the MCP daemon is not running: nothing listens on {self._socket_path}. On macOS"
                 " the Host runs it as its mcp-daemon sidecar (deploy.sidecars in host.json);"
-                " elsewhere start `python -m meiva_meta_harness.entrypoints.mcp_daemon`"
+                " elsewhere start `python -m meiva_meta_harness.entrypoints.mcp_server`"
             ) from exc
         self._sock = sock
         return sock
