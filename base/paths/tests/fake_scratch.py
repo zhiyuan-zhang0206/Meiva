@@ -32,3 +32,9 @@ class FakeScratch:
             yield directory
         finally:
             shutil.rmtree(directory, ignore_errors=True)
+
+    def mint(self, *, prefix: str) -> Path:
+        directory = self.root / f"{prefix}{len(self._minted) + 1}"
+        directory.mkdir(parents=True)
+        self._minted.append(directory)
+        return directory

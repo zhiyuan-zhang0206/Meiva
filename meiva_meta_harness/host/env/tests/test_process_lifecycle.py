@@ -101,6 +101,14 @@ def test_spawn_plan_only_starts_a_session_for_own_session_kinds() -> None:
         assert plan.start_new_session is is_own, (kind, variant)
 
 
+def test_only_a_shell_command_leads_a_group_in_its_launchers_session() -> None:
+    assert [kind for kind, _variant, plan in _all_plans() if plan.own_group] == [
+        ProcessKind.SHELL_COMMAND
+    ]
+    plan = stop_plan(ProcessKind.SHELL_COMMAND)
+    assert (plan.target, plan.grace_s) == (StopTarget.GROUP, 3.0)
+
+
 def test_own_session_kinds_and_host_turn_children() -> None:
     own = {(kind, variant) for kind, variant, plan in _all_plans() if plan.start_new_session}
     assert (ProcessKind.EXEC_CHILD, None) in own

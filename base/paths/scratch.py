@@ -37,6 +37,10 @@ class ScratchSpace(Protocol):
         self, *, prefix: str = "", parent: Path | None = None
     ) -> AbstractContextManager[Path]: ...
 
+    # meiva:note
+    # A fresh directory that outlives the call: whoever the caller hands it to removes it.
+    def mint(self, *, prefix: str) -> Path: ...
+
 
 # meiva:note
 # The process's own temporary space, as the host's `tempfile` reports it.
@@ -55,6 +59,9 @@ class TempFileScratch:
     def make(self, *, prefix: str = "", parent: Path | None = None) -> Generator[Path]:
         with tempfile.TemporaryDirectory(prefix=prefix, dir=parent) as name:
             yield Path(name)
+
+    def mint(self, *, prefix: str) -> Path:
+        return Path(tempfile.mkdtemp(prefix=prefix))
 
 
 # meiva:note

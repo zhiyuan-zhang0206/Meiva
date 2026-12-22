@@ -4,14 +4,16 @@ import asyncio
 import json
 import os
 import sys
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from itertools import count
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
+import psutil
 import pytest
 from pydantic import TypeAdapter
 
@@ -391,6 +393,101 @@ async def test_run_background_delivers_completion_inbox_and_wakes(short_tmp: Pat
         assert AGENT in waker.woken
 
 
+@asynccontextmanager
+async def _shell_host(
+    home: Path, workspace: Path
+) -> AsyncGenerator[tuple[HostSDKServer, HostLocalWrites, HostShells, PtySessionBackend]]:
+    workspace.mkdir()
+    clock = _Clock(datetime.now(UTC))
+    writes = _host(home, _WakeRecorder())
+    shells = _make_shells(writes, home, clock)
+    async with _pty_service(home) as backend, AsyncExitStack() as stack:
+        sdk = HostSDKServer(
+            host_sdk_socket_path(home, stack), Path(sys.executable), os.getpid(), writes, None
+        )
+        _wire_shell_capabilities(sdk, writes, home, clock, shells)
+        _ = await stack.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
+        yield sdk, writes, shells, backend
+
+
+@dataclass(frozen=True)
+class _Moved:
+    session_id: int
+    output_path: str
+    pid: int
+    stdout: str
+    stderr: str
+    elapsed_s: float
+    message: str
+
+
+_MOVED = TypeAdapter(_Moved)
+
+
+async def _until(condition: Callable[[], bool], *, seconds: float = 15.0) -> bool:
+    for _ in range(int(seconds / 0.1)):
+        if condition():
+            return True
+        await asyncio.sleep(0.1)
+    return condition()
+
+
+# meiva:note
+# The caller is a real process that exits before the command does. The command prints its own pid
+# before and after the move, so equal pids in the log mean the process was moved, not restarted.
+@pytest.mark.asyncio
+async def test_run_moves_a_slow_command_to_the_background_and_reports_its_end(
+    short_tmp: Path,
+) -> None:
+    home = short_tmp.resolve()
+    workspace = home / "workspace"
+    async with _shell_host(home, workspace) as (sdk, writes, shells, _backend):
+        moved = _MOVED.validate_python(await _run_codeact(sdk, workspace, "run-moves"))
+        pid = moved.pid
+        command_pid = moved.stdout.removeprefix("early ").strip()
+        assert (moved.session_id, moved.stderr) == (0, "warned\n")
+        assert "background shell 0" in moved.message
+        assert moved.elapsed_s >= 1.0
+        assert psutil.pid_exists(pid)
+        rows = shells.active_rows(AGENT)
+        assert [(row.session_id, row.is_background) for row in rows] == [(0, True)]
+        assert _read_system_inbox(writes) == []
+
+        (workspace / "go").touch()
+        assert await _until(lambda: bool(_read_system_inbox(writes)))
+        log = Path(moved.output_path).read_text().splitlines()
+        assert sorted(log[:2]) == [f"early {command_pid}", "warned"]
+        assert log[2:] == [f"late {command_pid}", "[exit 7]"]
+        assert ["exit code 7" in text for _, _, text in _read_system_inbox(writes)] == [True]
+        assert shells.active_rows(AGENT) == ()
+        assert await _until(lambda: not _group_alive(pid))
+
+
+@pytest.mark.asyncio
+async def test_killing_a_moved_command_stops_its_whole_process_group(short_tmp: Path) -> None:
+    home = short_tmp.resolve()
+    workspace = home / "workspace"
+    async with _shell_host(home, workspace) as (sdk, _writes, shells, backend):
+        moved = _MOVED.validate_python(await _run_codeact(sdk, workspace, "run-moves-tree"))
+        pid = moved.pid
+        child = int(moved.stdout)
+        assert os.getpgid(child) == pid
+
+        assert await _run_codeact(sdk, workspace, "kill-first") == {"listed": {}}
+        assert await _until(lambda: not _group_alive(pid))
+        assert not psutil.pid_exists(child)
+        assert shells.active_rows(AGENT) == ()
+        assert backend.list_sessions() == []
+
+
+def _group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
 def test_background_notify_policies_and_sweep_fallback(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     workspace = (home / "workspace").resolve()
@@ -609,6 +706,22 @@ def _run_child_cli(action: str) -> None:
             notify="always",
         )
         _emit({"sid": sid, "log": log})
+        return
+    if action in ("run-moves", "run-moves-tree"):
+        cmd = (
+            "echo early $$; echo warned >&2; until [ -e go ]; do sleep 0.1; done; "
+            "echo late $$; exit 7"
+            if action == "run-moves"
+            else "sleep 300 & echo $!; wait"
+        )
+        try:
+            _ = meiva.shell.run(cmd, wait=1)
+        except meiva.shell.MovedToBackground as moved:
+            _emit({**vars(moved), "message": str(moved)})
+        return
+    if action == "kill-first":
+        meiva.shell.sessions.kill(0)
+        _emit({"listed": meiva.shell.sessions.list()})
         return
     raise ValueError(f"unknown child action {action!r}")
 

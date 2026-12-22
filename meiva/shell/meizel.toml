@@ -1,17 +1,21 @@
 exports = ["background.py", "session_env.py", "sessions.py"]
 
 [uses]
-"__init__.py" = ["background.py", "session_plan.py", "sessions.py"]
+"__init__.py" = ["background.py", "command_plan.py", "foreground.py", "session_plan.py", "sessions.py"]
 "background.py" = ["background_plan.py", "log_ring.py", "session_env.py", "session_plan.py"]
+"command_plan.py" = ["session_plan.py"]
+"foreground.py" = ["background.py", "command_plan.py", "sessions.py"]
 "sessions.py" = ["session_env.py", "session_plan.py"]
-"tests" = ["background.py", "background_plan.py", "log_ring.py", "session_env.py", "session_plan.py", "sessions.py"]
+"tests" = ["background.py", "background_plan.py", "command_plan.py", "follow.py", "foreground.py", "log_ring.py", "session_env.py", "session_plan.py", "sessions.py"]
 
 [purity]
 "background_plan.py" = "strict"
+"command_plan.py" = "strict"
 "log_ring.py" = "strict"
 "session_env.py" = "strict"
 "session_plan.py" = "strict"
 
 [roots]
 "sessions.py" = { kinds = ["pid"], why = "session_host pins the current interpreter for SDK commands launched in a managed shell" }
-"__init__.py" = { kinds = ["home"], why = "run() reads Path.home() as the documented pre-bootstrap cwd fallback when no agent identity is bound" }
+"__init__.py" = { kinds = ["clock", "home"], why = "run() reads Path.home() as the documented pre-bootstrap cwd fallback when no agent identity is bound, and hands the process timers to the command it waits for" }
+"follow.py" = { kinds = ["argv"], why = "the program a background session runs to take over a command: its arguments name that command" }

@@ -87,6 +87,7 @@ class ProcessKind(StrEnum):
     SSH_TUNNEL = "ssh_tunnel"
     SSH_UPLOAD = "ssh_upload"
     TOOL = "tool"
+    SHELL_COMMAND = "shell_command"
     DESKTOP = "desktop"
 
 
@@ -112,6 +113,7 @@ class RestartOwner(StrEnum):
 
 class Group(StrEnum):
     OWN_SESSION = "own_session"
+    OWN_GROUP = "own_group"
     INHERIT = "inherit"
     UNIT_GROUP = "unit_group"
     SDK_OWNED = "sdk_owned"
@@ -314,11 +316,12 @@ def _validate_lifecycle_rules(lifecycle: Lifecycle) -> None:
 
 @dataclass(frozen=True, slots=True)
 class SpawnPlan:
-    """The spawn columns of one kind: session ownership is derived only from the table."""
+    """The spawn columns of one kind: session and group ownership come only from the table."""
 
     kind: ProcessKind
     lifecycle: Lifecycle
     start_new_session: bool
+    own_group: bool
 
     @property
     def group(self) -> Group:
@@ -649,6 +652,13 @@ def _normalized_table() -> dict[tuple[ProcessKind, str | None], Lifecycle]:
             _stop(_SIGTERM, STOP_TOOL_GRACE_S, StopTarget.OBSERVED_TREE),
             HostDeath.PARENT_GROUP,
         ),
+        (ProcessKind.SHELL_COMMAND, None): _lifecycle(
+            RestartOwner.NOBODY,
+            Group.OWN_GROUP,
+            _stop(_SIGTERM, STOP_TOOL_GRACE_S, StopTarget.GROUP),
+            HostDeath.SELF_STOP,
+            _Options(stdio=StdioTarget.LOG_FILE),
+        ),
         (ProcessKind.DESKTOP, None): _lifecycle(
             RestartOwner.EXTERNAL,
             Group.EXTERNAL,
@@ -749,13 +759,18 @@ def spawn_plan(
     harness: str | None = None,
     sidecar: SidecarKind | None = None,
 ) -> SpawnPlan:
-    """The spawn plan for one process kind; only OWN_SESSION asks the OS for a new session."""
+    """The spawn plan for one process kind.
+
+    Only OWN_SESSION asks the OS for a new session, and only OWN_GROUP for a new group in the
+    launcher's session.
+    """
     resolved = _kind_of(kind)
     lifecycle = lifecycle_for(resolved, harness=harness, sidecar=sidecar)
     return SpawnPlan(
         kind=resolved,
         lifecycle=lifecycle,
         start_new_session=lifecycle.group is Group.OWN_SESSION,
+        own_group=lifecycle.group is Group.OWN_GROUP,
     )
 
 

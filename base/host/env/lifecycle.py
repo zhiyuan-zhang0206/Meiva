@@ -195,19 +195,22 @@ def spawn(
     *,
     harness: str | None = None,
     env: Mapping[str, str],
+    cwd: str | None = None,
     stdin: int | None = None,
     stdout: int | IO[bytes] | None = None,
-    stderr: int | None = None,
+    stderr: int | IO[bytes] | None = None,
 ) -> subprocess.Popen[bytes]:
     """Start a byte-stream child for an adapter that owns its protocol."""
     plan = spawn_plan(kind, harness=harness)
     return subprocess.Popen(  # noqa: S603
         argv,
         env=env,
+        cwd=cwd,
         stdin=stdin,
         stdout=stdout,
         stderr=stderr,
         start_new_session=plan.start_new_session,
+        process_group=0 if plan.own_group else None,
     )
 
 

@@ -55,6 +55,34 @@ def test_run_timeout_stops_the_background_child() -> None:
             child.wait(timeout=2)
 
 
+def test_run_returns_a_command_that_ends_within_the_wait() -> None:
+    result = meiva.shell.run("sleep 0.2; echo done; exit 4", wait=20)
+    assert type(result) is tuple
+    assert result == ("done\n", "", 4)
+
+
+# meiva:note
+# This process has no agent host, so there is nowhere to move the command to.
+def test_run_stops_a_slow_command_it_cannot_move() -> None:
+    with pytest.raises(subprocess.TimeoutExpired) as caught:
+        meiva.shell.run("sleep 300 & echo $!; wait", wait=0.5)
+    child = int(caught.value.output)
+    with suppress(psutil.NoSuchProcess):
+        psutil.Process(child).wait(timeout=5)
+    assert not psutil.pid_exists(child)
+
+
+def test_run_timeout_is_a_hard_limit_and_excludes_wait() -> None:
+    with pytest.raises(ValueError, match="not both"):
+        meiva.shell.run("true", timeout=1.0, wait=1.0)
+
+
+@pytest.mark.parametrize("wait", [0, -1, float("inf"), float("nan")])
+def test_run_rejects_a_wait_that_never_or_already_ended(wait: float) -> None:
+    with pytest.raises(ValueError, match="wait must be"):
+        meiva.shell.run("true", wait=wait)
+
+
 def test_run_projects_the_bound_environment(tmp_path: Path) -> None:
     bound = process_context.require_bound_context()
     process_context.bind_context(

@@ -114,6 +114,7 @@ _FACT_TEMPLATES: dict[ProcessKind, dict[str, str]] = {
     ProcessKind.HELPER_CHILD: {},
     ProcessKind.MCP_CHILD: {},
     ProcessKind.TOOL: {},
+    ProcessKind.SHELL_COMMAND: {},
     ProcessKind.CHROME: {},
     ProcessKind.BROWSER_COMPANION: {},
     ProcessKind.SSH_TUNNEL: {},

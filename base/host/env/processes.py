@@ -306,6 +306,15 @@ _BASE_RECIPE = ProcessRecipe(
     meiva_home_env=MEIVA_HOME_ENV,
 )
 
+_TOOL_RECIPE = ProcessRecipe(
+    os_keys=_BASE | frozenset({"VIRTUAL_ENV"}),
+    path_mode=PathMode.UNCHANGED,
+    launch_facts=_TOOL_FACTS,
+    host_home_env=HOST_HOME_ENV,
+    meiva_home_env=MEIVA_HOME_ENV,
+    credential_source=CredentialSourceKind.HOST_FILE,
+)
+
 PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] = MappingProxyType(
     {
         _process_lifecycle.ProcessKind.HOST: ProcessRecipe(
@@ -446,14 +455,8 @@ PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] =
             host_home_env=HOST_HOME_ENV,
             meiva_home_env=MEIVA_HOME_ENV,
         ),
-        _process_lifecycle.ProcessKind.TOOL: ProcessRecipe(
-            os_keys=_BASE | frozenset({"VIRTUAL_ENV"}),
-            path_mode=PathMode.UNCHANGED,
-            launch_facts=_TOOL_FACTS,
-            host_home_env=HOST_HOME_ENV,
-            meiva_home_env=MEIVA_HOME_ENV,
-            credential_source=CredentialSourceKind.HOST_FILE,
-        ),
+        _process_lifecycle.ProcessKind.TOOL: _TOOL_RECIPE,
+        _process_lifecycle.ProcessKind.SHELL_COMMAND: _TOOL_RECIPE,
         _process_lifecycle.ProcessKind.CHROME: _BASE_RECIPE,
         _process_lifecycle.ProcessKind.BROWSER_COMPANION: _BASE_RECIPE,
         _process_lifecycle.ProcessKind.SSH_TUNNEL: _BASE_RECIPE,
