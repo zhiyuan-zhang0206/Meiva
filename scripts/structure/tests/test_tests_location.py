@@ -12,7 +12,6 @@ import sys
 import pytest
 
 from scripts.structure import (
-    locality,
     placement,
     tests_location_allowed,
     tests_location_suggest,
@@ -435,19 +434,6 @@ def test_suggest_a_by_design_test_is_told_it_stays(repo: pathlib.Path) -> None:
     _track(repo, "tests/e2e/test_flow.py")
     message = tests_location_suggest.suggest("tests/e2e/test_flow.py", repo)
     assert "stays at the top level by design" in message
-
-
-# ------------------------------------------------------------------ no baseline to add debt to
-
-
-def test_no_frozen_section_exists_any_more() -> None:
-    """A top-level test is registered or refused: the structure gate keeps no `tests_location`
-    section, and no shipped baseline shard carries one."""
-    assert "tests_location" not in locality.SECTIONS
-    assert "tests_location" not in locality.EXTERNAL_SECTIONS
-    assert not hasattr(tl, "read_baseline")
-    for shard in (_ROOT / "scripts/structure/baseline").glob("*.json"):
-        assert "tests_location" not in shard.read_text(encoding="utf-8"), shard.name
 
 
 @pytest.mark.parametrize(

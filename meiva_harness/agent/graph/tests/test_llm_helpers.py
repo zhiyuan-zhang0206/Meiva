@@ -138,7 +138,7 @@ def test_get_meiva_overview_advertises_a_surface_namespace(
 
 
 # meiva:note
-# Cancel-detection boundary (mutmut_44: `if cancel_task in done:` inverted to `not in done`).
+# Cancel-detection boundary (`if cancel_task in done:` inverted to `not in done`).
 # The race tests do not assert the exact contents of the done set, so the inverted test still
 # passed; the cases below tell the two path invariants apart, "cancel first in done" from "stream
 # first in done", with a real queued cancel command and the events a subscriber receives.
@@ -177,7 +177,7 @@ async def test_stream_normal_completion_ends_the_turn(
     """stream completes first (cancel_event never set) → takes stream-normal branch: the
     reply is committed and the turn ends (end_turn, no tool_calls → halted=True, goto=claim).
 
-    Locks mutmut_44 `if cancel_task in done:` inversion: after inversion the stream-normal
+    Locks the `if cancel_task in done:` inversion: after inversion the stream-normal
     branch is mistakenly taken as cancel-branch and commits nothing.
     """
 
@@ -289,7 +289,7 @@ async def test_empty_completed_response_ends_normally(
 def test_validate_stop_reason_unexpected_carries_stop_reason_and_output_tokens() -> None:
     """`LLMStreamUnexpectedStopReasonError` raise must carry stop_reason and
     output_tokens attributes (programmatic dispatch does not rely on regex parsing the message).
-    mutmut: `stop_reason=stop_reason` → `stop_reason=None` /
+    Guards `stop_reason=stop_reason` → `stop_reason=None` /
     `output_tokens=output_tokens` → `output_tokens=None`.
 
     Existing `test_validate_raises_on_pause_turn` only matches the message and does not read

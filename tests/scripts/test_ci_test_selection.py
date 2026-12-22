@@ -658,13 +658,6 @@ def test_coverage_gate_stays_on_the_full_fanout() -> None:
     )
 
 
-def test_advisory_jobs_stay_off_the_pull_request_path() -> None:
-    jobs = _workflow_jobs()
-    assert jobs["dependency-audit"]["if"] == "github.event_name != 'pull_request'"
-    assert "github.event_name != 'pull_request'" in jobs["test-cache-report"]["if"]
-    assert "test-selection-shadow-report" not in jobs
-
-
 def test_the_retired_shadow_job_name_is_gone() -> None:
     """backend-selected-shadow became backend-selected when the job gained its
     enforce role; a leftover reference would dangle."""

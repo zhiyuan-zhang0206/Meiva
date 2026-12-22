@@ -8,8 +8,6 @@ guard live in test_test_selector_owner_rules.py.
 
 from __future__ import annotations
 
-import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -33,7 +31,6 @@ class _SelectorOutput(BaseModel):
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 ROLES = roles_at(_REPO_ROOT)
-_ESTIMATE_CHILD = Path(__file__).with_name("child_estimate_seconds.py")
 
 
 def test_a_batch_without_its_member_list_keeps_the_full_suite(tmp_path: Path) -> None:
@@ -149,19 +146,6 @@ def _selector_repo(tmp_path: Path) -> Path:
     }
     for relative_path, content in files.items():
         _write(tmp_path, relative_path, content)
-    _write(
-        tmp_path,
-        ".test_durations",
-        json.dumps(
-            {
-                "tests/e2e/test_browser.py::test_browser": 100.0,
-                "tests/unit/test_changed.py::test_changed": 2.0,
-                "tests/unit/test_imports.py::test_imports": 3.0,
-                "tests/unit/test_other.py::test_other": 5.0,
-                "meiva_meta_harness/cli/tests/test_owner.py::test_owner": 1.0,
-            }
-        ),
-    )
     return tmp_path
 
 
@@ -195,8 +179,6 @@ def test_selects_mapped_sources_and_changed_tests_in_sorted_order(tmp_path: Path
         "tests/unit/test_imports.py",
     )
     assert result.count == 3
-    assert result.est_seconds == 6.0
-    assert result.full_est_seconds == 11.0
 
 
 def test_tree_scan_tests_join_every_selected_subset(tmp_path: Path) -> None:
@@ -205,18 +187,6 @@ def test_tree_scan_tests_join_every_selected_subset(tmp_path: Path) -> None:
     repo_root = _selector_repo(tmp_path)
     _write(repo_root, "tests/unit/test_lint_demo.py", "def test_demo(): pass\n")
     _write(repo_root, "tests/unit/test_filler.py", "def test_filler(): pass\n")
-    _write(
-        repo_root,
-        ".test_durations",
-        json.dumps(
-            {
-                "tests/unit/test_changed.py::test_changed": 2.0,
-                "tests/unit/test_imports.py::test_imports": 3.0,
-                "tests/unit/test_other.py::test_other": 5.0,
-                "tests/unit/test_filler.py::test_filler": 60.0,
-            }
-        ),
-    )
 
     result = test_selector.select_tests(["meiva_meta_harness/cli/commands.py"], repo_root=repo_root)
 
@@ -239,17 +209,6 @@ def test_a_registry_test_joins_every_selected_subset(tmp_path: Path) -> None:
         "import pytest\n\npytestmark = pytest.mark.registry\n\n\ndef test_callers(): pass\n",
     )
     _write(repo_root, "tests/unit/test_filler.py", "def test_filler(): pass\n")
-    _write(
-        repo_root,
-        ".test_durations",
-        json.dumps(
-            {
-                "tests/unit/test_imports.py::test_imports": 3.0,
-                "tests/unit/test_other.py::test_other": 5.0,
-                "tests/unit/test_filler.py::test_filler": 60.0,
-            }
-        ),
-    )
 
     result = test_selector.select_tests(["meiva_meta_harness/cli/commands.py"], repo_root=repo_root)
 
@@ -298,67 +257,22 @@ def test_docs_only_skips_but_schedule_docs_stay_conservative(tmp_path: Path) -> 
 
 
 @pytest.mark.parametrize(
-    ("timings", "estimate", "full_estimate"),
+    ("tests", "collectable", "shards"),
     [
-        pytest.param(
-            {
-                "tests/unit/test_changed.py::test_changed": 0.5,
-                "tests/unit/test_imports.py::test_imports": 9.0,
-                "tests/unit/test_other.py::test_other": 0.5,
-                "meiva_meta_harness/cli/tests/test_owner.py::test_owner": 0.5,
-            },
-            9.5,
-            10.5,
-            id="above-80-percent-of-the-full-estimate",
-        ),
-        pytest.param(
-            {
-                "tests/unit/test_changed.py::test_changed": 5000.0,
-                "tests/unit/test_imports.py::test_imports": 1000.0,
-                "tests/unit/test_other.py::test_other": 1000.0,
-                "meiva_meta_harness/cli/tests/test_owner.py::test_owner": 7000.0,
-            },
-            8000.0,
-            14000.0,
-            id="over-half-of-a-suite-larger-than-the-subset-job",
-        ),
-    ],
-)
-def test_a_large_subset_is_still_selected_because_the_queue_is_the_backstop(
-    tmp_path: Path, timings: dict[str, float], estimate: float, full_estimate: float
-) -> None:
-    repo_root = _selector_repo(tmp_path)
-    _write(repo_root, ".test_durations", json.dumps(timings))
-
-    result = test_selector.select_tests(["meiva_meta_harness/cli/commands.py"], repo_root=repo_root)
-
-    assert (result.decision, result.reason) == ("SELECTED", "owner-tests")
-    assert result.tests == (
-        "meiva_meta_harness/cli/tests/test_owner.py",
-        "tests/unit/test_imports.py",
-    )
-    assert (result.est_seconds, result.full_est_seconds) == (estimate, full_estimate)
-
-
-@pytest.mark.parametrize(
-    ("tests", "estimate", "full_estimate", "collectable", "shards"),
-    [
-        pytest.param(40, 10.0, 1000.0, 100, 1, id="small-subset-is-one-shard"),
-        pytest.param(40, 125.0, 1000.0, 100, 1, id="exactly-one-full-shard-is-one-shard"),
-        pytest.param(40, 126.0, 1000.0, 100, 2, id="just-over-one-full-shard-is-two"),
-        pytest.param(40, 500.0, 1000.0, 100, 4, id="half-the-suite-is-half-the-fanout"),
-        pytest.param(100, 1000.0, 1000.0, 100, 8, id="the-whole-suite-is-the-whole-fanout"),
-        pytest.param(40, 1500.0, 1000.0, 100, 8, id="never-wider-than-the-fanout"),
-        pytest.param(50, 0.0, 0.0, 100, 4, id="no-timings-count-files"),
-        pytest.param(3, 900.0, 1000.0, 100, 3, id="never-more-shards-than-files"),
-        pytest.param(0, 0.0, 0.0, 100, 1, id="nothing-selected-is-one-shard"),
+        pytest.param(10, 1000, 1, id="small-subset-is-one-shard"),
+        pytest.param(125, 1000, 1, id="exactly-one-full-shard-is-one-shard"),
+        pytest.param(126, 1000, 2, id="just-over-one-full-shard-is-two"),
+        pytest.param(500, 1000, 4, id="half-the-suite-is-half-the-fanout"),
+        pytest.param(1000, 1000, 8, id="the-whole-suite-is-the-whole-fanout"),
+        pytest.param(3, 3, 3, id="never-more-shards-than-files"),
+        pytest.param(0, 100, 1, id="nothing-selected-is-one-shard"),
     ],
 )
 def test_a_subset_runs_on_its_share_of_the_full_fanout(
-    tests: int, estimate: float, full_estimate: float, collectable: int, shards: int
+    tests: int, collectable: int, shards: int
 ) -> None:
     assert shard_counts.FULL_FANOUT_SHARDS == 8
-    assert shard_counts.subset_shard_count(tests, estimate, full_estimate, collectable) == shards
+    assert shard_counts.subset_shard_count(tests, collectable) == shards
 
 
 def test_only_a_selected_subset_has_shards(tmp_path: Path) -> None:
@@ -375,66 +289,6 @@ def test_only_a_selected_subset_has_shards(tmp_path: Path) -> None:
     assert selected.as_json()["shards"] == selected.shards
     assert (full.decision, full.shards) == ("FULL", 0)
     assert (skipped.decision, skipped.shards) == ("SKIP", 0)
-
-
-def test_uses_average_duration_for_a_new_test_without_a_timing_entry(tmp_path: Path) -> None:
-    """A missing timing must cost the known average instead of being free."""
-    repo_root = _selector_repo(tmp_path)
-    _write(repo_root, "tests/unit/test_new.py", "def test_new(): pass\n")
-
-    result = test_selector.select_tests(["tests/unit/test_new.py"], repo_root=repo_root)
-
-    assert result.decision == "SELECTED"
-    assert result.tests == ("tests/unit/test_new.py",)
-    assert abs(result.est_seconds - 11 / 4) < 1e-9
-    assert abs(result.full_est_seconds - 55 / 4) < 1e-9
-
-
-def test_measured_fast_files_keep_their_cost_instead_of_the_unknown_average(tmp_path: Path) -> None:
-    repo_root = _selector_repo(tmp_path)
-    _write(repo_root, "tests/unit/test_fast.py", "def test_fast(): pass\n")
-    _write(repo_root, "tests/unit/test_zero.py", "def test_zero(): pass\n")
-    timings = TypeAdapter(dict[str, float]).validate_json(
-        (repo_root / ".test_durations").read_text()
-    )
-    timings.update(
-        {
-            "tests/unit/test_fast.py::test_fast": 0.019,
-            "tests/unit/test_zero.py::test_zero": 0.0,
-        }
-    )
-    _write(repo_root, ".test_durations", json.dumps(timings))
-
-    result = test_selector.select_tests(
-        ["tests/unit/test_fast.py", "tests/unit/test_zero.py"], repo_root=repo_root
-    )
-
-    assert result.decision == "SELECTED"
-    assert result.est_seconds == 0.019
-    assert result.full_est_seconds == 11.019
-
-
-def test_uses_the_average_timing_entry_for_an_unmeasured_test_file(tmp_path: Path) -> None:
-    """A multi-test known file must not inflate the cost of one new file."""
-    repo_root = _selector_repo(tmp_path)
-    _write(repo_root, "tests/unit/test_new.py", "def test_new(): pass\n")
-    _write(
-        repo_root,
-        ".test_durations",
-        json.dumps(
-            {
-                "tests/unit/test_changed.py::test_changed": 2.0,
-                "tests/unit/test_imports.py::test_fast": 1.0,
-                "tests/unit/test_imports.py::test_slow": 2.0,
-                "tests/unit/test_other.py::test_other": 5.0,
-            }
-        ),
-    )
-
-    result = test_selector.select_tests(["tests/unit/test_new.py"], repo_root=repo_root)
-
-    assert result.est_seconds == 2.5
-    assert result.full_est_seconds == 15.0
 
 
 def test_json_cli_output_is_machine_readable_and_deterministic(
@@ -479,25 +333,6 @@ def test_selector_mode_is_audit_metadata_from_the_workflow_env() -> None:
     """The recorded mode follows ci.yml's switch; the default matches it."""
     assert test_selector.selection_mode({}) == "enforce"
     assert test_selector.selection_mode({"TEST_SELECTION_MODE": "shadow"}) == "shadow"
-
-
-def test_duration_estimates_are_identical_across_python_hash_seeds() -> None:
-    """Hash-randomized set iteration must not change the audit JSON."""
-    outputs: list[str] = []
-    for seed in ("1", "2", "3"):
-        environment = os.environ | {"PYTHONHASHSEED": seed}
-        completed = subprocess.run(  # noqa: S603 -- fixed interpreter and in-repo helper
-            [sys.executable, str(_ESTIMATE_CHILD)],
-            cwd=_REPO_ROOT,
-            capture_output=True,
-            check=True,
-            env=environment,
-            text=True,
-        )
-        out = completed.stdout or ""
-        outputs.append(out)
-
-    assert len(set(outputs)) == 1
 
 
 # meiva:note
@@ -685,18 +520,6 @@ def test_a_production_module_named_test_is_not_a_test(tmp_path: Path) -> None:
 
     assert result.tests == ("scripts/tests/test_script.py",)
     assert result.decision == "SELECTED"
-
-
-def test_a_package_test_without_a_timing_entry_costs_the_average(tmp_path: Path) -> None:
-    """A moved test has no `.test_durations` id until the nightly refresh: it costs the
-    average of the known tests, never nothing and never an error."""
-    repo_root = _package_tests_repo(tmp_path)
-
-    result = test_selector.select_tests(["scripts/tests/test_script.py"], repo_root=repo_root)
-
-    assert result.decision == "SELECTED"
-    assert result.tests == ("scripts/tests/test_script.py",)
-    assert abs(result.est_seconds - 11 / 4) < 1e-9
 
 
 @pytest.mark.parametrize(

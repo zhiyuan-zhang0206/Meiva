@@ -4,5 +4,5 @@ exports = ["__init__.py", "calls.py", "frozen.py"]
 "." = "strict"
 
 [uses]
-"__init__.py" = ["moves.py", "protection.py", "protection_report.py", "reach.py", "references.py", "report.py"]
+"__init__.py" = ["moves.py", "protection.py", "protection_report.py", "references.py", "report.py"]
 "report.py" = ["frozen.py", "references.py"]

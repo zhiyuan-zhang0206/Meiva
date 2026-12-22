@@ -21,13 +21,6 @@ _STATE_FIX = (
     "component that uses it. A write-only facade (logger, meter, tracer) may stay "
     "global — list its file under [ambient-state.sink-facades] in meizel.policy.toml with a reason"
 )
-_BACKGROUND_FIX = (
-    "background work must be durable or re-derivable from durable state and run as its own "
-    "service loop; use a per-iteration `async with asyncio.TaskGroup()` for bounded "
-    "parallelism; explicit tasks require retained Task registries, completion/error collection "
-    "and finite teardown; threads require explicit admission, retained handles, stop, bounded join "
-    "and completion/error collection (see Python conventions)"
-)
 # meiva:note
 # The document that states the rule; the message of this owner points here.
 _DOC = "scripts/rules/docs/ambient-state.md"
@@ -61,10 +54,6 @@ _IMPORT_WHY = (
     "the effect belongs to importing the module, so import order and the host decide what the "
     "process does and no caller can import it without that happening — whoever adds one owns "
     "moving it to the caller or the composition root"
-)
-_BACKGROUND_WHY = (
-    "nothing retains that work, so its failure is never observed and a restart loses it without a "
-    "trace — whoever starts it owns its registry, its errors and its shutdown"
 )
 _BUNDLE_WHY = (
     "a root's bundle named outside its root fixes the object graph in more than one place, so the "
@@ -122,8 +111,6 @@ _RULES: dict[str, _Rule] = {
         _IMPORT_WHY,
         "a platform constant computed at import — inject a `Platform` instead of recomputing the fact per module",
     ),
-    scan.TASK: _Rule(_BACKGROUND_WHY, f"a free-floating task — {_BACKGROUND_FIX}"),
-    scan.THREAD: _Rule(_BACKGROUND_WHY, f"a free-floating thread — {_BACKGROUND_FIX}"),
 }
 
 
@@ -148,15 +135,6 @@ def in_scope(rel: str, config: Config) -> bool:
     )
 
 
-_BACKGROUND_WORK = frozenset({scan.TASK, scan.THREAD})
-
-
-# meiva:note
-# State inside a sink facade is let through; background work started there is not.
-def _is_facade_state(rel: str, hit: scan.Hit, allow: AmbientAllowlist) -> bool:
-    return rel in allow.sink_facades and hit.rule not in _BACKGROUND_WORK
-
-
 def _site_key(rel: str, hit: scan.Hit) -> str:
     return f"{rel}::{hit.rule}:{hit.name}"
 
@@ -176,7 +154,7 @@ def measure(tree: ast.Module, rel: str, index: Tree, config: Config) -> Sites:
     sites: Sites = {}
     for hit in _hits(tree, rel, index, config):
         key = _site_key(rel, hit)
-        if key not in config.allow.allowed and not _is_facade_state(rel, hit, config.allow):
+        if key not in config.allow.allowed and rel not in config.allow.sink_facades:
             sites.setdefault(key, []).append(hit.line)
     return sites
 
@@ -206,9 +184,7 @@ def allowlist_errors(
         for key in sorted(listed)
         if key not in present
     ]
-    if rel in config.allow.sink_facades and not any(
-        _is_facade_state(rel, hit, config.allow) for hit in hits
-    ):
+    if rel in config.allow.sink_facades and not hits:
         errors.append(
             (
                 1,
@@ -260,18 +236,16 @@ def site_message(target: str) -> str | None:
 
 
 # meiva:note
-# Add one module's measured sites to `sites` and mark it scanned; return its stale-list
+# Add one module's measured sites to `sites`; return its stale-list
 #     errors. The one call the gate makes per governed file.
 def collect(
     tree: ast.Module,
     rel: str,
     index: Tree,
     sites: dict[str, Sites],
-    scanned: set[str],
     config: Config,
 ) -> list[str]:
     sites[SECTION].update(measure(tree, rel, index, config))
-    scanned.add(rel)
     return [
         f"{rel}:{line}: {message}" for line, message in allowlist_errors(tree, rel, index, config)
     ]

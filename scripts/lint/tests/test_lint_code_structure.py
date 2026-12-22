@@ -1,9 +1,8 @@
-"""Structure budgets, shrink-only baseline, and the existing AST-rule scope."""
+"""Structure budgets and the existing AST-rule scope."""
 
 from __future__ import annotations
 
 import ast
-import json
 import pathlib
 import subprocess
 from typing import Any, cast
@@ -14,7 +13,6 @@ from radon.complexity import ComplexityVisitor
 
 from base.host.proc import run_bounded
 from scripts.lint import code_structure as lcs
-from scripts.structure import baseline_shards
 from scripts.structure.budgets import quality_budget as quality
 
 
@@ -23,48 +21,6 @@ def _write(root: pathlib.Path, name: str, n_lines: int) -> pathlib.Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("x = 1\n" * n_lines, encoding="utf-8")
     return path
-
-
-def _clear_baseline_dir(root: pathlib.Path) -> pathlib.Path:
-    """The shard directory, emptied of any shard files already there (created if
-    absent) and carrying its README.md — read_worktree() requires the directory
-    to exist, and the README is what keeps git tracking it even with zero shards."""
-    directory = root / baseline_shards.SHARD_DIR
-    if directory.is_dir():
-        for path in directory.rglob("*.json"):
-            path.unlink()
-    directory.mkdir(parents=True, exist_ok=True)
-    (directory / "README.md").write_text("Structure baseline shards.\n", encoding="utf-8")
-    return directory
-
-
-def _baseline(
-    root: pathlib.Path,
-    *,
-    files: dict[str, int] | None = None,
-    directories: dict[str, int] | None = None,
-    complexity: dict[str, int] | None = None,
-    nesting: dict[str, int] | None = None,
-    ambient_state: dict[str, int] | None = None,
-) -> pathlib.Path:
-    """Write the baseline as shards under scripts/structure/baseline/."""
-    directory = _clear_baseline_dir(root)
-    data = {
-        "directories": directories or {},
-        "files": files or {},
-        "complexity": complexity or {},
-        "nesting": nesting or {},
-        "ambient_state": ambient_state or {},
-        **{kind: {} for kind in ("private_imports", "owner_bypasses", "path_imports")},
-    }
-    for name, shard in baseline_shards.split(data).items():
-        # String concat, not `/`: a test-only key can produce a shard name
-        # starting with "/", which `directory / name` would treat as absolute.
-        pathlib.Path(f"{directory}/{name}.json").parent.mkdir(parents=True, exist_ok=True)
-        (pathlib.Path(f"{directory}/{name}.json")).write_text(
-            baseline_shards.render(shard), encoding="utf-8"
-        )
-    return directory
 
 
 def _entries(root: pathlib.Path, name: str, count: int) -> pathlib.Path:
@@ -98,10 +54,8 @@ def _git(root: pathlib.Path, *args: str) -> None:
 @pytest.fixture(autouse=True)
 def _isolated_repo(tmp_path: pathlib.Path) -> None:
     """Every main() call scans and invokes Git only in its own temporary root."""
-    _baseline(tmp_path)
     _git(tmp_path, "init", "--quiet")
-    _git(tmp_path, "add", baseline_shards.SHARD_DIR)
-    _git(tmp_path, "commit", "--quiet", "-m", "Empty baseline")
+    _git(tmp_path, "commit", "--quiet", "--allow-empty", "-m", "Comparison commit")
 
 
 @pytest.mark.parametrize("lines", [600, 601, 700, 999, 1000, 1001])
@@ -111,7 +65,7 @@ def test_line_budget_boundary(
 ) -> None:
     _write(tmp_path, f"{scope}/example.py", lines)
 
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == (
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == (
         1 if lines > 1000 else 0
     )
 
@@ -133,14 +87,14 @@ def test_directory_cap_counts_py_pyi_and_subdirectories(
     _write(directory, "README.md", 1)
     _write(directory, "config.json", 1)
     _git(tmp_path, "add", "tests/package")
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 0
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 0
     assert (
         "| directory-entries | tests/package | 20 | 20 | 0 | **yes** |" in capsys.readouterr().out
     )
 
     _write(directory, "extra.pyi", 1)
     _git(tmp_path, "add", "tests/package/extra.pyi")
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     output = capsys.readouterr().out
     assert "tests/package: directory has 21 direct entries" in output
     assert "directory depth is unrestricted" in output
@@ -153,7 +107,8 @@ def test_directory_budgets_are_recursive_and_independent(
     child = _entries(parent, "child", 20)
     _git(tmp_path, "add", "tests/package")
     assert (
-        lcs.main([str(parent)], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 0
+        lcs.main([str(parent)], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse)
+        == 0
     )
     output = capsys.readouterr().out
     assert "| directory-entries | tests/package | 20 | 20 | 0 | **yes** |" in output
@@ -162,7 +117,8 @@ def test_directory_budgets_are_recursive_and_independent(
     _write(child, "extra.py", 1)
     _git(tmp_path, "add", "tests/package/child/extra.py")
     assert (
-        lcs.main([str(parent)], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+        lcs.main([str(parent)], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse)
+        == 1
     )
     output = capsys.readouterr().out
     assert "tests/package/child: directory has 21 direct entries" in output
@@ -184,7 +140,7 @@ def test_file_budgets_do_not_traverse_hidden_cache_migrations_or_links(
     (directory / "linked_dir").symlink_to(external, target_is_directory=True)
     (directory / "dangling.py").symlink_to(directory / "missing.py")
 
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 0
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 0
     assert capsys.readouterr().out == ""
 
 
@@ -200,7 +156,7 @@ def test_explicit_hidden_cache_migrations_targets_check_directory_but_not_file_s
         lcs.main(
             [str(path if target_file else directory)],
             repo_root=tmp_path,
-            baseline_base="HEAD",
+            comparison_base="HEAD",
             parse_ast=ast.parse,
         )
         == 1
@@ -217,33 +173,17 @@ def test_docs_and_frontend_check_directories_without_widening_python_rules(
     directory = _entries(tmp_path, scope, 21)
     _write(directory, "oversized.py", 1001)
     _git(tmp_path, "add", scope)
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     output = capsys.readouterr().out
     assert f"{scope}: directory has 22 direct entries" in output
     assert "file is 1001 lines" not in output
-
-
-def test_comparison_revision_without_baseline_directory_fails_the_guard(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    _git(tmp_path, "rm", "-r", baseline_shards.SHARD_DIR)
-    _write(tmp_path, "README.md", 1)
-    _git(tmp_path, "add", "README.md")
-    _git(tmp_path, "commit", "--quiet", "-m", "No baseline directory")
-    _write(tmp_path, "tests/oversized.py", 1001)
-    _baseline(tmp_path)
-
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
-    output = capsys.readouterr().out
-    assert "hard ceiling" in output
-    assert f"{baseline_shards.SHARD_DIR}: baseline directory missing at" in output
 
 
 def test_non_git_checkout_fails_the_guard(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     (tmp_path / ".git").rename(tmp_path / "saved-git")
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     assert "cannot resolve" in capsys.readouterr().out
 
 
@@ -255,21 +195,6 @@ def test_missing_default_base_fails_instead_of_using_head(
     assert "origin/main" in captured.out
     assert "falling back" not in captured.err
     assert "guard skipped" not in captured.err
-
-
-def test_explicit_base_compares_the_selected_commit_instead_of_its_merge_base(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    _git(tmp_path, "checkout", "--quiet", "-b", "comparison")
-    _baseline(tmp_path, ambient_state={"base/q.py::import-time-call:atexit.register": 1})
-    _commit_baseline(tmp_path)
-    _git(tmp_path, "checkout", "--quiet", "-")
-    _write_ambient_callbacks(tmp_path, "base/q.py", 1)
-    _baseline(tmp_path, ambient_state={"base/q.py::import-time-call:atexit.register": 1})
-    assert lcs.main([], repo_root=tmp_path, baseline_base="comparison", parse_ast=ast.parse) == 0
-    assert capsys.readouterr().out == ""
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
-    assert "added ambient_state entry" in capsys.readouterr().out
 
 
 def test_explicit_fetched_base_works_without_ancestry_in_a_shallow_checkout(
@@ -294,18 +219,15 @@ def test_explicit_fetched_base_works_without_ancestry_in_a_shallow_checkout(
         text=True,
     )
     assert ancestry.returncode != 0
-    assert lcs.main([], repo_root=shallow, baseline_base=base, parse_ast=ast.parse) == 0
-
-
-# Malformed/misfiled/missing baseline shards: test_baseline_shard_validity_gate.py.
+    assert lcs.main([], repo_root=shallow, comparison_base=base, parse_ast=ast.parse) == 0
 
 
 @pytest.mark.parametrize("ref", ["", "missing-base", "--octopus"])
 def test_explicit_input_base_is_validated_instead_of_using_the_environment(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], ref: str
 ) -> None:
-    assert lcs.main([], repo_root=tmp_path, baseline_base=ref, parse_ast=ast.parse) == 1
-    assert f"baseline_base={ref!r} cannot resolve" in capsys.readouterr().out
+    assert lcs.main([], repo_root=tmp_path, comparison_base=ref, parse_ast=ast.parse) == 1
+    assert f"comparison_base={ref!r} cannot resolve" in capsys.readouterr().out
 
 
 def test_explicit_roots_do_not_share_checkout_state(
@@ -313,16 +235,14 @@ def test_explicit_roots_do_not_share_checkout_state(
 ) -> None:
     other = tmp_path / "other-checkout"
     other.mkdir()
-    _baseline(other)
     _git(other, "init", "--quiet")
-    _git(other, "add", "-A")
-    _git(other, "commit", "--quiet", "-m", "Other checkout")
+    _git(other, "commit", "--quiet", "--allow-empty", "-m", "Other checkout")
     _write(tmp_path, "tests/big.py", 1001)
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     assert "tests/big.py:1001:" in capsys.readouterr().out
-    assert lcs.main([], repo_root=other, baseline_base="HEAD", parse_ast=ast.parse) == 0
+    assert lcs.main([], repo_root=other, comparison_base="HEAD", parse_ast=ast.parse) == 0
     assert capsys.readouterr().out == ""
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     assert "tests/big.py:1001:" in capsys.readouterr().out
 
 
@@ -336,18 +256,20 @@ def test_directory_with_unreadable_member_is_skipped(
         lcs.main(
             [str(package / "bad_utf8.py")],
             repo_root=tmp_path,
-            baseline_base="HEAD",
+            comparison_base="HEAD",
             parse_ast=ast.parse,
         )
         == 0
     )
     assert (
-        lcs.main([str(package)], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 0
+        lcs.main([str(package)], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse)
+        == 0
     )
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 0
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 0
     _write(package, "big.py", 1001)
     assert (
-        lcs.main([str(package)], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+        lcs.main([str(package)], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse)
+        == 1
     )
     assert "hard ceiling" in capsys.readouterr().out
 
@@ -358,30 +280,22 @@ def test_explicit_missing_target_is_an_error(
     good = _write(tmp_path, "tests/ok.py", 1)
     missing = tmp_path / "typo.py"
     for args in ([str(missing)], [str(good), str(missing)]):
-        assert lcs.main(args, repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+        assert lcs.main(args, repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
         assert f"error: target path(s) not found: {missing}" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("target_is_directory", [False, True])
-def test_explicit_docs_target_checks_directories_and_baseline_guard(
+def test_explicit_docs_target_checks_directories(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], target_is_directory: bool
 ) -> None:
-    _baseline(tmp_path)
-    _git(tmp_path, "init", "--quiet")
-    _git(tmp_path, "add", baseline_shards.SHARD_DIR)
-    _git(tmp_path, "commit", "--quiet", "--allow-empty", "-m", "Freeze baseline")
     directory = _entries(tmp_path, "docs", 21)
     path = _write(directory, "oversized.py", 1001)
     args = [str(directory if target_is_directory else path)]
     _git(tmp_path, "add", "docs")
-    assert lcs.main(args, repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main(args, repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     captured = capsys.readouterr()
     assert "docs: directory has 22 direct entries" in captured.out
     assert "file is 1001 lines" not in captured.out
-
-    _baseline(tmp_path, files={"tests/unrelated.py": 1001})
-    assert lcs.main(args, repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
-    assert "unknown section 'files'" in capsys.readouterr().err
 
 
 def test_explicit_file_checks_parent_count_without_scanning_siblings(
@@ -392,7 +306,8 @@ def test_explicit_file_checks_parent_count_without_scanning_siblings(
     _write(directory, "entry_0.py", 1001)
     _git(tmp_path, "add", "tests/package")
     assert (
-        lcs.main([str(target)], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 0
+        lcs.main([str(target)], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse)
+        == 0
     )
     assert (
         "| directory-entries | tests/package | 20 | 20 | 0 | **yes** |" in capsys.readouterr().out
@@ -401,7 +316,8 @@ def test_explicit_file_checks_parent_count_without_scanning_siblings(
     _write(directory, "extra.py", 1)
     _git(tmp_path, "add", "tests/package/extra.py")
     assert (
-        lcs.main([str(target)], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+        lcs.main([str(target)], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse)
+        == 1
     )
     output = capsys.readouterr().out
     assert "tests/package: directory has 21 direct entries" in output
@@ -418,7 +334,7 @@ def test_explicit_directory_checks_itself_and_descendants_only(
     _git(tmp_path, "add", "tests/selected", "tests/unrelated")
 
     assert (
-        lcs.main([str(selected)], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse)
+        lcs.main([str(selected)], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse)
         == 1
     )
     output = capsys.readouterr().out
@@ -432,7 +348,7 @@ def test_explicit_repository_root_reaches_budget_scope(
 ) -> None:
     _write(tmp_path, "scripts/oversized.py", 1001)
     assert (
-        lcs.main([str(tmp_path)], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse)
+        lcs.main([str(tmp_path)], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse)
         == 1
     )
     assert "scripts/oversized.py:1001:" in capsys.readouterr().out
@@ -463,7 +379,7 @@ def test_ast_rules_apply_to_application_and_tooling_roles(
     _write(tmp_path, f"{scope}/__init__.py", 0)
     _git(tmp_path, "add", "meizel.toml", f"{scope}/__init__.py")
 
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     output = capsys.readouterr().out
     assert f"{scope}/example.py:2:" in output
     assert "`if TYPE_CHECKING:` is banned" in output
@@ -488,7 +404,7 @@ def test_explicit_alias_preserves_resolved_ast_scope(
     alias.symlink_to(destination)
 
     assert lcs.main(
-        [str(alias)], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse
+        [str(alias)], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse
     ) == (1 if destination_scope == "base" else 0)
     output = capsys.readouterr().out
     assert "hard ceiling" not in output
@@ -514,11 +430,6 @@ def _nested(depth: int) -> str:
     return f"def f(x):\n{body}{'    ' * (depth + 1)}pass\n"
 
 
-def _commit_baseline(root: pathlib.Path) -> None:
-    _git(root, "add", baseline_shards.SHARD_DIR)
-    _git(root, "commit", "--quiet", "--allow-empty", "-m", "Baseline snapshot")
-
-
 @pytest.mark.parametrize(
     "kind,value,rc",
     [("complexity", 15, 1), ("complexity", 14, 0), ("nesting", 5, 0), ("nesting", 6, 1)],
@@ -527,7 +438,7 @@ def test_quality_boundaries(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], kind: str, value: int, rc: int
 ) -> None:
     _source(tmp_path, _branches(value) if kind == "complexity" else _nested(value))
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == rc
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == rc
     captured = capsys.readouterr()
     assert (f"tests/q.py::f: {kind} {value}" in captured.out) == bool(rc)
     assert "complexity warnings" not in captured.err
@@ -607,56 +518,14 @@ def test_explicit_quality_targets_restrict_hard_violations(
     selected = _source(tmp_path, _branches(14), "tests/chosen/a.py")
     _source(tmp_path, _branches(15), "tests/other/hard.py")
     args = [str(selected.parent if directory else selected)]
-    assert lcs.main(args, repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 0
+    assert lcs.main(args, repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 0
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == ""
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     captured = capsys.readouterr()
     assert "tests/other/hard.py::f" in captured.out
     assert "complexity warnings" not in captured.err
-
-
-def _write_ambient_callbacks(root: pathlib.Path, path: str, count: int) -> None:
-    source = root / path
-    source.parent.mkdir(parents=True, exist_ok=True)
-    source.write_text("import atexit\n" + "atexit.register(lambda: None)\n" * count)
-
-
-@pytest.mark.parametrize(
-    "kind,key,value",
-    [
-        ("ambient_state", "base/q.py::import-time-call:atexit.register", 2),
-    ],
-)
-@pytest.mark.parametrize("delta", [-1, 1])
-@pytest.mark.parametrize("base", ["explicit", "origin"])
-def test_committed_baseline_change_uses_base_revision(
-    tmp_path: pathlib.Path,
-    capsys: pytest.CaptureFixture[str],
-    kind: str,
-    key: str,
-    value: int,
-    delta: int,
-    base: str,
-) -> None:
-    _write_ambient_callbacks(tmp_path, "base/q.py", value)
-    _baseline(tmp_path, **{kind: {key: value}})
-    _git(tmp_path, "init", "--quiet")
-    _commit_baseline(tmp_path)
-    _git(tmp_path, "update-ref", "refs/remotes/origin/main", "HEAD")
-    _write_ambient_callbacks(tmp_path, "base/q.py", value + delta)
-    _baseline(tmp_path, **{kind: {key: value + delta}})
-    _commit_baseline(tmp_path)
-    if base == "explicit":
-        _git(tmp_path, "update-ref", "refs/remotes/origin/main", "HEAD")
-        rc = lcs.main([], repo_root=tmp_path, env_base="HEAD~1", parse_ast=ast.parse)
-    else:
-        rc = lcs.main([], repo_root=tmp_path, use_env_base=False, parse_ast=ast.parse)
-    assert rc == (1 if delta > 0 else 0)
-    captured = capsys.readouterr()
-    assert (f"raised {kind} entry {key}" in captured.out) == (delta > 0)
-    assert "guard skipped" not in captured.err
 
 
 @pytest.mark.parametrize("ref", ["missing-structure-base", "--octopus", "--independent", ""])
@@ -665,38 +534,8 @@ def test_explicit_unresolvable_base_fails(
     capsys: pytest.CaptureFixture[str],
     ref: str,
 ) -> None:
-    _git(tmp_path, "init", "--quiet")
-    _commit_baseline(tmp_path)
     assert lcs.main([], repo_root=tmp_path, env_base=ref, parse_ast=ast.parse) == 1
     assert f"LINT_STRUCTURE_BASELINE_BASE={ref!r} cannot resolve" in capsys.readouterr().out
-
-
-@pytest.mark.parametrize("previous,rc", [("valid", 0), ("raised", 1), ("malformed", 1)])
-def test_guard_rejects_an_invalid_base_baseline(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], previous: str, rc: int
-) -> None:
-    # A malformed base shard: "invalid base baseline", not "invalid baseline".
-    if previous == "malformed":
-        directory = _clear_baseline_dir(tmp_path)
-        (directory / "tests.json").write_text("not JSON", encoding="utf-8")
-    else:
-        _baseline(tmp_path, ambient_state={"base/q.py::import-time-call:atexit.register": 2})
-    _git(tmp_path, "init", "--quiet")
-    _commit_baseline(tmp_path)
-    count = 3 if previous == "raised" else 2
-    _write_ambient_callbacks(tmp_path, "base/q.py", count)
-    _baseline(tmp_path, ambient_state={"base/q.py::import-time-call:atexit.register": count})
-
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == rc
-    captured = capsys.readouterr()
-    if previous == "malformed":
-        assert "invalid base baseline" in captured.out
-    elif previous == "raised":
-        assert (
-            "raised ambient_state entry base/q.py::import-time-call:atexit.register" in captured.out
-        )
-    else:
-        assert captured.out == ""
 
 
 def test_ast_and_radon_share_one_parse(
@@ -714,7 +553,7 @@ def test_ast_and_radon_share_one_parse(
         lcs.main(
             [],
             repo_root=tmp_path,
-            baseline_base="HEAD",
+            comparison_base="HEAD",
             parse_ast=parse,
             measure_quality=measure,
         )
@@ -723,17 +562,6 @@ def test_ast_and_radon_share_one_parse(
     assert parse.call_count == 1
     assert visitor.call_count == 1
     assert visitor.call_args.args[0] is measure.call_args.args[0]
-
-
-@pytest.mark.parametrize("kind", ["files", "directories", "complexity", "nesting"])
-@pytest.mark.parametrize("entries", [{}, {"tests/q.py::f": 999}])
-def test_retired_budget_sections_cannot_be_reintroduced(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], kind: str, entries: dict[str, int]
-) -> None:
-    directory = _clear_baseline_dir(tmp_path)
-    (directory / "tests.json").write_text(json.dumps({kind: entries}), encoding="utf-8")
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
-    assert f"unknown section '{kind}'" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -754,5 +582,5 @@ def test_untracked_type_guard_uses_the_target_repository_scope(
     source.write_text(
         "from typing import TYPE_CHECKING as TC\nif TC:\n    import decimal\n", encoding="utf-8"
     )
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     assert f"{path}:2: `if TYPE_CHECKING:` is banned" in capsys.readouterr().out

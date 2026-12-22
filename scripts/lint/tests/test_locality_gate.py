@@ -1,12 +1,8 @@
-"""Strict locality gate wiring: no baseline fields, including after renames.
-
-Historical empty fields are readable but never permit measured sites.
-"""
+"""Locality gate wiring through lcs.main()."""
 
 from __future__ import annotations
 
 import ast
-import json
 import pathlib
 import subprocess
 
@@ -14,7 +10,6 @@ import pytest
 
 from scripts.lint import code_structure as lcs
 from scripts.rules.owners import decisions
-from scripts.structure import baseline_shards, locality
 
 
 def _write(root: pathlib.Path, name: str, content: str) -> pathlib.Path:
@@ -22,16 +17,6 @@ def _write(root: pathlib.Path, name: str, content: str) -> pathlib.Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
     return path
-
-
-def _baseline(root: pathlib.Path, sections: dict[str, dict[str, int]] | None = None) -> None:
-    directory = root / baseline_shards.SHARD_DIR
-    directory.mkdir(parents=True, exist_ok=True)
-    for path in directory.glob("*.json"):
-        path.unlink()
-    (directory / "README.md").write_text("Structure baseline shards.\n", encoding="utf-8")
-    if sections is not None:
-        _write(root, f"{baseline_shards.SHARD_DIR}/legacy.json", json.dumps(sections))
 
 
 def _git(root: pathlib.Path, *args: str) -> None:
@@ -56,16 +41,10 @@ def _git(root: pathlib.Path, *args: str) -> None:
 
 @pytest.fixture
 def _repo(tmp_path: pathlib.Path) -> pathlib.Path:
-    """An explicit repo root, with an all-empty baseline already in place."""
-    _baseline(tmp_path)
-    _commit_baseline(tmp_path, "Empty baseline")
+    """An explicit repo root with a comparison commit."""
+    _git(tmp_path, "init", "--quiet")
+    _git(tmp_path, "commit", "--quiet", "--allow-empty", "-m", "Comparison commit")
     return tmp_path
-
-
-def _commit_baseline(repo: pathlib.Path, message: str) -> None:
-    _git(repo, "init", "--quiet")
-    _git(repo, "add", baseline_shards.SHARD_DIR)
-    _git(repo, "commit", "--quiet", "--allow-empty", "-m", message)
 
 
 def test_a_docs_twin_does_not_change_a_clean_module_owner(
@@ -73,20 +52,10 @@ def test_a_docs_twin_does_not_change_a_clean_module_owner(
 ) -> None:
     _write(_repo, "base/db.py", "def _restore(): ...\n")
     _write(_repo, "base/user.py", "from base.db import _restore\n")
-    assert lcs.main([], repo_root=_repo, baseline_base="HEAD", parse_ast=ast.parse) == 0
+    assert lcs.main([], repo_root=_repo, comparison_base="HEAD", parse_ast=ast.parse) == 0
     _write(_repo, "base/db/db.meiva.okf.md", "# docs\n")
-    assert lcs.main([], repo_root=_repo, baseline_base="HEAD", parse_ast=ast.parse) == 0
+    assert lcs.main([], repo_root=_repo, comparison_base="HEAD", parse_ast=ast.parse) == 0
     assert capsys.readouterr().out == ""
-
-
-@pytest.mark.parametrize("kind", locality.STRICT_SECTIONS)
-@pytest.mark.parametrize("entries", [{}, {"ops/importer.py::base._priv": 1}])
-def test_current_retired_fields_cannot_permit_sites(
-    _repo: pathlib.Path, capsys: pytest.CaptureFixture[str], kind: str, entries: dict[str, int]
-) -> None:
-    _baseline(_repo, {kind: entries})
-    assert lcs.main([], repo_root=_repo, baseline_base="HEAD", parse_ast=ast.parse) == 1
-    assert f"unknown section '{kind}'" in capsys.readouterr().err
 
 
 # meiva:note

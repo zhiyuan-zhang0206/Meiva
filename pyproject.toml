@@ -29,7 +29,6 @@ dev = [
     # stays out of the format scope for now — see [tool.ruff.format].exclude.
     "ruff>=0.16.7,<0.17",
     "pytest-cov>=7.0",
-    "mutmut>=3.5.0",
     "pytest-split",
     "beautifulsoup4>=4.12.3",  # HTML parsing for scripts/model_registry/update_model_pricing.py
     "lxml>=6.0",  # the "lxml" tree builder that update_model_pricing.py asks BeautifulSoup for by name
@@ -161,11 +160,6 @@ check-typed-exception = true
 "meiva_builtins/features/*/skills/**/reference/*.py" = ["T20", "B904", "F841", "RUF059", "PLW1510", "S110", "S112", "S603", "C401", "PLR0915", "N806"]
 "meiva_builtins/features/*/skills/**/scripts/*.py" = ["T20", "S603", "S108", "FBT", "PLW1510", "PTH", "ANN"]
 "scripts/**" = ["ANN", "T20"]
-# The merge gate drives `gh api` through an argv list with no shell anywhere. Its only
-# variable is an API path the gate builds itself from a pull-request number, a commit sha
-# or the `{owner}/{repo}` placeholder gh resolves, so S603 (untrusted subprocess input)
-# has nothing to flag.
-"scripts/ci/pull_requests/gate/merge_gate.py" = ["S603"]
 # These are the helper-spawned child programs: each one performs a single fixed
 # OS action (list a folder, send one AppleEvent, query tccd) and reports the
 # outcome verbatim. S603 records the fixed argv built here; BLE001 is the point
@@ -179,7 +173,6 @@ check-typed-exception = true
 # `gh pr view <n> --json title,body` argv. The number is the only variable in it, it is
 # an integer parsed out of the batch's own pull request body, and no shell is involved,
 # so S603 (untrusted subprocess input) has nothing to flag.
-"scripts/lint/policy_removal.py" = ["S603"]
 # The typed S110 findings in scripts/tests were outside the retired lint's
 # production scan; preserve that boundary.
 "meiva_harness/agent/graph/claim/tests/test_core.py" = ["S110"]
@@ -1054,22 +1047,3 @@ reportExplicitAny = "error"
 [[tool.pyright.executionEnvironments]]
 root = "tests/components/meiva/sdk/tests"
 extraPaths = [".agents/skills/meiva-self-development/reference"]
-
-[tool.mutmut]
-# Mutation testing exploratory config (mutmut).
-# Modify paths_to_mutate / tests_dir
-# to switch target. mutmut runs pytest in mutants/ dir; also_copy lists all source pkgs
-# in this repo so conftest imports don't ModuleNotFoundError.
-paths_to_mutate = ["meiva_harness/agent/runtime/"]
-tests_dir = ["meiva_harness/tests"]
-also_copy = [
-    # meizel:roles BEGIN names application
-    "meiva_meta_harness",
-    "meiva_harness",
-    "meiva",
-    "meiva_builtins",
-    "base",
-    # meizel:roles END
-    "scripts",
-    "schedules",
-]

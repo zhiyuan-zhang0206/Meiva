@@ -53,8 +53,7 @@ def test_an_unanchored_read_blocks_only_a_change_that_includes_a_data_file(
     "path",
     [
         "scripts/structure/skip_sites.json",
-        "scripts/lint/baseline/host_platform_marks.json",
-        "scripts/structure/baseline/base/config.json",
+        "scripts/lint/baseline/vocabulary.json",
         "meiva_meta_harness/cli/tests/path_scopes.toml",
         "meiva_meta_harness/cli/ambient_roots.toml",
         "base/meizel.toml",

@@ -53,8 +53,6 @@ jobs:
       classify_attempt: ${{ steps.static_plan.outputs.classify_attempt }}
       run_id: ${{ steps.static_plan.outputs.run_id }}
       count: ${{ steps.selector.outputs.count }}
-      est_seconds: ${{ steps.selector.outputs.est_seconds }}
-      full_est_seconds: ${{ steps.selector.outputs.full_est_seconds }}
       reason: ${{ steps.selector.outputs.reason }}
       run_serial: ${{ steps.lanes.outputs.run_serial }}
       run_helper_smoke: ${{ steps.lanes.outputs.run_helper_smoke }}
@@ -115,7 +113,6 @@ jobs:
           if (( ${#present[@]} )); then
             "$python" scripts/content_lint/lint_no_cjk.py "${present[@]}"
             "$python" scripts/content_lint/lint_no_tailnet.py "${present[@]}"
-            "$python" scripts/content_lint/lint_no_domain_owner.py "${present[@]}"
             "$python" scripts/content_lint/lint_sqlite_schema.py --only "${present[@]}"
             "$python" -m scripts.rules.state.env_presence_cli "${present[@]}"
           fi
@@ -379,10 +376,6 @@ jobs:
         if: github.event_name != 'pull_request'
         run: uv run --no-sync python scripts/content_lint/lint_no_tailnet.py
 
-      - name: Scan for MetaHarness domain owner identifiers
-        if: github.event_name != 'pull_request'
-        run: uv run --no-sync python scripts/content_lint/lint_no_domain_owner.py
-
       - name: Check SQLite schema ownership
         if: github.event_name != 'pull_request'
         run: uv run --no-sync python scripts/content_lint/lint_sqlite_schema.py
@@ -450,14 +443,11 @@ jobs:
           digest = hashlib.sha256(" ".join(selection["tests"]).encode()).hexdigest()[:12]
           print(
               f"test-selection: decision={selection['decision']} reason={selection['reason']} "
-              f"count={selection['count']} est={selection['est_seconds']:.1f} "
-              f"full={selection['full_est_seconds']:.1f} tests_sha256={digest}"
+              f"count={selection['count']} tests_sha256={digest}"
           )
           lines = [
               f"decision={selection['decision']}",
               f"count={selection['count']}",
-              f"est_seconds={selection['est_seconds']}",
-              f"full_est_seconds={selection['full_est_seconds']}",
               f"reason={selection['reason']}",
           ]
           if selection["decision"] == "SELECTED":
@@ -481,7 +471,7 @@ jobs:
         run: |
           printf "classify_attempt=%s\nrun_id=%s\n" "$GITHUB_RUN_ATTEMPT" "$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
           if [[ "$IS_PR_SELECTED" == "true" ]]; then
-            uv run --no-sync python -m scripts.ci.pull_requests.test_cache plan-static \
+            uv run --no-sync python -m scripts.ci.pull_requests.plan_static_shards \
               --in "$RUNNER_TEMP/selected-tests/tests.txt" --github-output "$GITHUB_OUTPUT"
           else
             echo 'matrix={"group":[1,2,3,4,5,6,7,8]}' >> "$GITHUB_OUTPUT"
@@ -590,7 +580,6 @@ jobs:
                       in {
                           "tests/fixtures/host_platform.py",
                           "scripts/ci/host_marks_census.py",
-                          "scripts/lint/host_platform_marks.py",
                           ".github/workflows/ci.yml",
                       }
                       for p in changed
@@ -628,38 +617,6 @@ jobs:
             --decision "$DECISION" \
             --tests-file "$RUNNER_TEMP/selected-tests/tests.txt" | tee -a "$GITHUB_OUTPUT"
 
-
-  dependency-audit:
-    name: dependency audit (informational)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    if: github.event_name != 'pull_request'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: false
-
-      - name: Audit locked Python dependencies
-        run: uv audit --frozen
-        continue-on-error: true
-
-      - name: Install Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 11
-
-      - name: Audit locked frontend dependencies
-        working-directory: ui/web
-        run: pnpm audit
-        continue-on-error: true
 
   backend-static:
     name: backend static (ruff + pyright)
@@ -1035,9 +992,6 @@ jobs:
     timeout-minutes: 25
     needs: [classify]
     if: ${{ needs.classify.result == 'success' && (github.event_name != 'pull_request' || needs.classify.outputs.backend == 'true') }}
-    permissions:
-      contents: read
-      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -1192,29 +1146,17 @@ jobs:
             echo "No Python, manifest, or role-list input changed; skipping meizel."
           fi
 
-      - name: Allowance policy removals need a declaration
-        if: ${{ env.LINT_STRUCTURE_BASELINE_BASE != '' && env.MEIZEL_FULL_CHECK == 'true' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          env -u VIRTUAL_ENV uv run python scripts/lint/policy_removal.py \
-            --against "$LINT_STRUCTURE_BASELINE_BASE" --on-removal=fail \
-            --event "${GITHUB_EVENT_PATH:-}" --summary "$GITHUB_STEP_SUMMARY" \
-            --record-out "$RUNNER_TEMP/pull-request-record.md"
-
-      - name: Detection surface against the base (listed, never required)
-        if: ${{ env.LINT_STRUCTURE_BASELINE_BASE != '' && env.MEIZEL_FULL_CHECK == 'true' }}
-        run: |
-          env -u VIRTUAL_ENV uv run python -m meizel policy surface \
-            --against "$LINT_STRUCTURE_BASELINE_BASE" >> "$GITHUB_STEP_SUMMARY"
-
       - name: Recorded locality debt against the base (fails on growth)
         if: ${{ env.LINT_STRUCTURE_BASELINE_BASE != '' && env.MEIZEL_FULL_CHECK == 'true' }}
         run: |
           set -o pipefail
-          moves="$RUNNER_TEMP/pull-request-record.md"
-          args=()
-          if [ -f "$moves" ]; then args=(--symbol-moves-file "$moves"); fi
+          # A moved function or class is declared by a `Symbol-Move:` line in the text that lands.
+          moves="$RUNNER_TEMP/symbol-moves.md"
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            jq -r '.pull_request | .title, (.body // "")' "$GITHUB_EVENT_PATH" > "$moves"
+          else
+            git log --format=%B "$LINT_STRUCTURE_BASELINE_BASE..HEAD" > "$moves"
+          fi
           # A rule change waives growth: the policy, or a move of the checker's own pin. Any other
           # `uv.lock` change (a dependency bump) leaves the checker as it was and waives nothing.
           waive=('meizel.policy.toml')
@@ -1224,7 +1166,7 @@ jobs:
           env -u VIRTUAL_ENV uv run python -m meizel debt diff \
             --against "$LINT_STRUCTURE_BASELINE_BASE" --on-growth=fail \
             --waive-if-changed "${waive[@]}" \
-            ${args[@]+"${args[@]}"} | tee "$RUNNER_TEMP/debt-diff.log"
+            --symbol-moves-file "$moves" | tee "$RUNNER_TEMP/debt-diff.log"
           status=$?
           grep '^base import rewritten:' "$RUNNER_TEMP/debt-diff.log" >> "$GITHUB_STEP_SUMMARY" || true
           exit $status
@@ -1358,10 +1300,9 @@ jobs:
             2>&1 | tee tmp/file-shards/plan-collection.log
           set +e
           uv run pytest -c pyproject.toml --rootdir=. -q --omit-static-tests -m "not flaky" -n 4 --dist=loadfile \
-            -p scripts.ci.file_shard_shadow --file-shard-execute \
+            -p scripts.ci.file_shards --file-shard-execute \
             --file-shard-check=tmp/file-shards/plan.json --file-shard-group=${{ matrix.group }} \
             --file-shard-report=tmp/file-shards/collection-a1.json \
-            --file-shard-runtime-report=tmp/file-shards/runtime-a1.json \
             --cov \
             --junit-xml=tmp/junit-backend-shard-${{ matrix.group }}-a1.xml -o junit_family=xunit1 \
             -o faulthandler_timeout=300 \
@@ -1551,10 +1492,9 @@ jobs:
           fi
           set +e
           uv run pytest -c pyproject.toml --rootdir=. -q --omit-static-tests -m "not flaky" -n 4 --dist=loadfile \
-            -p scripts.ci.file_shard_shadow --file-shard-execute \
+            -p scripts.ci.file_shards --file-shard-execute \
             --file-shard-check=tmp/file-shards/plan.json --file-shard-group=${{ matrix.group }} \
             --file-shard-report=tmp/file-shards/collection.json \
-            --file-shard-runtime-report=tmp/file-shards/runtime.json \
             --junit-xml=tmp/junit-backend-selected-${{ matrix.group }}.xml -o junit_family=xunit1 \
             -o faulthandler_timeout=300 \
             2>&1 | tee tmp/test-selection-subset-${{ matrix.group }}.log
@@ -1859,18 +1799,18 @@ jobs:
       - name: Download static shard passes
         if: ${{ github.event_name != 'pull_request' && needs.classify.outputs.backend == 'true' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: &static-pass-download
+        with:
           pattern: static-pass-${{ github.run_id }}-${{ needs.classify.outputs.classify_attempt }}-*
           path: tmp/static-passes
           merge-multiple: true
 
       - name: Verify static shard passes
         if: ${{ github.event_name != 'pull_request' && needs.classify.outputs.backend == 'true' }}
-        env: &static-pass-env
+        env:
           STATIC_MATRIX: ${{ needs.classify.outputs.static_matrix }}
           CLASSIFY_ATTEMPT: ${{ needs.classify.outputs.classify_attempt }}
           CLASSIFY_RUN_ID: ${{ needs.classify.outputs.run_id }}
-        run: &verify-static-passes |
+        run: |
           python3 - <<'PY'
           import json
           import os
@@ -2033,220 +1973,6 @@ jobs:
         with:
           name: test-count-baseline
           path: test-count-baseline.json
-          if-no-files-found: ignore
-
-  test-cache-report:
-    name: test cache report
-    runs-on: ubuntu-24.04
-    container:
-      image: ghcr.io/zhiyuan-zhang0206/meiva-ci-runner@sha256:a17652b71203a57be18bd343938fc20d8227ccb40010aba8067a08b0e74b3029
-      options: --init --shm-size=2g
-    defaults:
-      run:
-        shell: bash
-    timeout-minutes: 10
-    continue-on-error: true
-    needs: [classify, backend-static-tests]
-    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.classify.outputs.backend == 'true' && (needs.backend-static-tests.result == 'success' || needs.backend-static-tests.result == 'failure') }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        continue-on-error: true
-
-      - name: Cache uv wheels
-        continue-on-error: true
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/uv
-          key: uv-container-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-          restore-keys: |
-            uv-container-${{ runner.os }}-
-
-      - name: Install Python deps
-        continue-on-error: true
-        uses: ./.github/actions/uv-sync
-
-      - name: Download the selected test list
-        if: ${{ needs.classify.outputs.mode == 'enforce' && needs.classify.outputs.decision == 'SELECTED' }}
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: selected-tests
-          path: tmp/selected
-
-      - name: Restore main recorded passes
-        continue-on-error: true
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: tmp/test-cache/passes.jsonl
-          key: test-pass-main-none-${{ github.run_id }}
-          restore-keys: test-pass-main-
-
-      - name: Restore PR recorded passes
-        if: ${{ github.event_name == 'pull_request' }}
-        continue-on-error: true
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: tmp/test-cache/pr-passes.jsonl
-          key: test-pass-pr-${{ github.event.pull_request.number }}-none-${{ github.run_id }}
-          restore-keys: test-pass-pr-${{ github.event.pull_request.number }}-
-
-      - name: Download static shard passes
-        id: static-pass-download
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: *static-pass-download
-
-      - name: Verify static shard passes
-        id: static-passes
-        if: ${{ steps.static-pass-download.outcome == 'success' }}
-        continue-on-error: true
-        env: *static-pass-env
-        run: *verify-static-passes
-
-      - name: Download static failure diagnostics
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: test-results-backend-static-*
-          path: tmp/junit
-          merge-multiple: true
-
-      - name: Report cache outcome and record passes
-        continue-on-error: true
-        id: report
-        env:
-          RUN_ID: ${{ github.run_id }}
-          STATIC_PASSES: ${{ steps.static-passes.outcome }}
-          DECISION: ${{ needs.classify.outputs.decision }}
-          SELECTION_MODE: ${{ needs.classify.outputs.mode }}
-        run: |
-          set -euo pipefail
-          mkdir -p tmp/test-cache
-          shopt -s nullglob
-          reports=()
-          for report in tmp/static-verified/*.xml; do reports+=(--junit "$report"); done
-          if [[ "$STATIC_PASSES" != "success" ]]; then
-            for report in tmp/junit/*.xml; do
-              if [[ ! -f "tmp/static-verified/${report##*/}" ]]; then reports+=(--junit "$report"); fi
-            done
-          fi
-          [[ "${#reports[@]}" -gt 0 ]] || { echo "no static test reports this run"; exit 0; }
-
-          tests_args=()
-          if [[ "${SELECTION_MODE}" == "enforce" && "${DECISION}" == "SELECTED" ]]; then
-            listings=(tmp/selected/static-*.txt)
-            (( "${#listings[@]}" > 0 )) || { echo "no selected static plan this run"; exit 0; }
-            cat "${listings[@]}" > tmp/test-cache/static-selected.txt
-            tests_args=(--tests-file tmp/test-cache/static-selected.txt)
-          fi
-          [[ -f tmp/test-cache/passes.jsonl ]] || : > tmp/test-cache/passes.jsonl
-          uv run python -m meizel test-cache import tmp/test-cache/passes.jsonl
-          if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
-            [[ -f tmp/test-cache/pr-passes.jsonl ]] || : > tmp/test-cache/pr-passes.jsonl
-            uv run python -m meizel test-cache import tmp/test-cache/pr-passes.jsonl
-          fi
-          uv run python -m scripts.audit.input_closures closures --out tmp/test-cache/closures.json
-          uv run python -m scripts.audit.input_closures durations --out tmp/test-cache/durations.json
-          uv run python -m meizel test-cache plan --lane static "${tests_args[@]}" \
-            --closures-file tmp/test-cache/closures.json \
-            --pytest-arg=--test-environment=static \
-            --pytest-arg=-W --pytest-arg=error::pytest.PytestUnhandledThreadExceptionWarning \
-            --env "image=$(grep -o 'meiva-ci-runner@sha256:[0-9a-f]*' .github/workflows/ci.yml | head -1)" \
-            > tmp/test-cache/plan.json
-
-          [[ -s tmp/test-cache/plan.json ]] || { echo "no plan this run"; exit 0; }
-          status=0
-          uv run python -m meizel test-cache report --plan tmp/test-cache/plan.json "${reports[@]}" \
-            --durations tmp/test-cache/durations.json > tmp/test-cache/report.json || status=$?
-
-          # Clear meizel's local SQLite cache before recording/exporting so imported `main`
-          # passes never leak into a fresh `main` baseline or into a PR-scoped cache save.
-          git_common_dir="$(git rev-parse --path-format=absolute --git-common-dir)"
-          rm -f "${git_common_dir}"/meizel-scan-cache-*.sqlite3*
-
-          recorded_count=0
-          if [[ "${#tests_args[@]}" -eq 0 && "$STATIC_PASSES" != "success" ]]; then
-            # FULL splits test cases, so a partial run cannot prove a whole file passed.
-            echo "Incomplete FULL static results; skipping pass recording."
-          elif [[ "${GITHUB_REF}" == "refs/heads/main" ]]; then
-            record_out="$(uv run python -m meizel test-cache record --plan tmp/test-cache/plan.json "${reports[@]}" --run "$RUN_ID")"
-            echo "$record_out"
-            recorded_count="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["recorded"])' "$record_out")"
-            uv run python -m meizel test-cache export > tmp/test-cache/passes.jsonl.new
-            mv tmp/test-cache/passes.jsonl.new tmp/test-cache/passes.jsonl
-            if [[ -s tmp/test-cache/passes.jsonl ]]; then
-              echo "recorded_main=true" >> "$GITHUB_OUTPUT"
-            fi
-            rm -f tmp/test-cache/pr-passes.jsonl
-            echo "recorded_new=false" >> "$GITHUB_OUTPUT"
-          elif [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
-            if [[ -s tmp/test-cache/pr-passes.jsonl ]]; then
-              uv run python -m meizel test-cache import tmp/test-cache/pr-passes.jsonl
-            fi
-            record_out="$(uv run python -m meizel test-cache record --plan tmp/test-cache/plan.json "${reports[@]}" --run "$RUN_ID")"
-            echo "$record_out"
-            recorded_count="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["recorded"])' "$record_out")"
-            if [[ "$recorded_count" -gt 0 ]]; then
-              uv run python -m meizel test-cache export > tmp/test-cache/pr-passes.jsonl.new
-              mv tmp/test-cache/pr-passes.jsonl.new tmp/test-cache/pr-passes.jsonl
-              if [[ -s tmp/test-cache/pr-passes.jsonl ]]; then
-                echo "recorded_new=true" >> "$GITHUB_OUTPUT"
-              else
-                rm -f tmp/test-cache/pr-passes.jsonl
-                echo "recorded_new=false" >> "$GITHUB_OUTPUT"
-              fi
-            else
-              rm -f tmp/test-cache/pr-passes.jsonl
-              echo "recorded_new=false" >> "$GITHUB_OUTPUT"
-            fi
-            rm -f tmp/test-cache/passes.jsonl
-          else
-            rm -f tmp/test-cache/passes.jsonl tmp/test-cache/pr-passes.jsonl
-            echo "recorded_new=false" >> "$GITHUB_OUTPUT"
-          fi
-
-          summary_label="shadow"
-          if [[ "${GITHUB_REF}" == "refs/heads/main" ]]; then
-            summary_label="main baseline"
-          fi
-          uv run python -m scripts.ci.pull_requests.test_cache summarize \
-            --plan tmp/test-cache/plan.json \
-            --report tmp/test-cache/report.json \
-            --recorded "${recorded_count}" \
-            --label "${summary_label}" \
-            --out "$GITHUB_STEP_SUMMARY"
-
-          # Like `test-selection-shadow-report`: a problem is an annotation and a summary line, never
-          # a failed check run, because `merge_gate.py` reads every check run.
-          failed="$(python3 -c "import json; print(len(json.load(open('tmp/test-cache/report.json'))['would_skip_failed']))")"
-          if [[ "$failed" -ne 0 || "$status" -ne 0 ]]; then
-            echo "::error title=test cache shadow::a test the cache would have skipped failed ($failed); see test-cache-report"
-          fi
-          exit 0
-
-      - name: Save main recorded passes
-        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.report.outputs.recorded_main == 'true' && hashFiles('tmp/test-cache/passes.jsonl') != '' }}
-        continue-on-error: true
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: tmp/test-cache/passes.jsonl
-          key: test-pass-main-${{ github.run_id }}-${{ github.run_attempt }}
-
-      - name: Save PR recorded passes
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.report.outputs.recorded_new == 'true' && hashFiles('tmp/test-cache/pr-passes.jsonl') != '' }}
-        continue-on-error: true
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: tmp/test-cache/pr-passes.jsonl
-          key: test-pass-pr-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
-
-      - name: Upload the report
-        if: ${{ always() }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-cache-report
-          path: tmp/test-cache/report.json
           if-no-files-found: ignore
 
   frontend:

@@ -71,7 +71,6 @@ def test_root_environment_regions_do_not_admit_independent_projects() -> None:
         ("testpaths", ("tests", "application", "tooling", "templates")),
         ("names", ("application", "frontend")),
         ("names", ("application", "tooling", "tests")),
-        ("names", ("application",)),
     ]
     declared = {
         "application": ("core",),

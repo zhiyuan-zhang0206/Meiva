@@ -16,33 +16,13 @@ import pytest
 
 from scripts.lint import code_structure as lcs
 from scripts.rules.language import path_imports
-from scripts.rules.state import ambient_state
-from scripts.structure import baseline_shards
-
-_SECTIONS = (ambient_state.SECTION,)
 
 
 @pytest.fixture(autouse=True)
 def _isolated_repo(tmp_path: pathlib.Path) -> None:
-    """Each main() call scans only its own temporary root, with an empty baseline."""
-    _write_baseline(tmp_path, {section: {} for section in _SECTIONS})
+    """Each main() call scans only its own temporary root."""
     _git(tmp_path, "init", "--quiet")
-    _git(tmp_path, "add", baseline_shards.SHARD_DIR)
-    _git(tmp_path, "commit", "--quiet", "-m", "Empty baseline")
-
-
-def _write_baseline(root: pathlib.Path, data: dict[str, dict[str, int]]) -> None:
-    directory = root / baseline_shards.SHARD_DIR
-    if directory.is_dir():
-        for path in directory.rglob("*.json"):
-            path.unlink()
-    directory.mkdir(parents=True, exist_ok=True)
-    (directory / "README.md").write_text("Structure baseline shards.\n", encoding="utf-8")
-    for name, shard in baseline_shards.split(data).items():
-        pathlib.Path(f"{directory}/{name}.json").parent.mkdir(parents=True, exist_ok=True)
-        pathlib.Path(f"{directory}/{name}.json").write_text(
-            baseline_shards.render(shard), encoding="utf-8"
-        )
+    _git(tmp_path, "commit", "--quiet", "--allow-empty", "-m", "Comparison commit")
 
 
 def _module(path: pathlib.Path, body: str = "x = 1\n") -> None:
@@ -86,7 +66,7 @@ def test_tests_layer_takes_a_slot_in_its_parent(
     _fill(package, 20)
     _module(package / "tests/test_pkg.py")
     _git(tmp_path, "add", "base/pkg")
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     assert "base/pkg: directory has 21 direct entries" in capsys.readouterr().out
 
 
@@ -98,7 +78,7 @@ def test_tests_package_with_init_takes_a_slot(
     _fill(package, 20)
     _module(package / "tests/__init__.py")
     _git(tmp_path, "add", "base/pkg")
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     assert "base/pkg: directory has 21 direct entries" in capsys.readouterr().out
 
 
@@ -109,7 +89,7 @@ def test_tests_layer_has_the_same_entry_cap(
     """Test directories obey the same limit at the root and inside packages."""
     _fill(tmp_path / location, 21)
     _git(tmp_path, "add", location)
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     assert f"{location}: directory has 21 direct entries" in capsys.readouterr().out
 
 
@@ -118,7 +98,7 @@ def test_directory_below_a_tests_layer_is_still_capped(
 ) -> None:
     _fill(tmp_path / "base/pkg/tests/area", 21)
     _git(tmp_path, "add", "base/pkg/tests")
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     assert "base/pkg/tests/area: directory has 21 direct entries" in capsys.readouterr().out
 
 
@@ -128,7 +108,7 @@ def test_tests_package_with_init_keeps_its_own_cap(
     _module(tmp_path / "base/pkg/tests/__init__.py")
     _fill(tmp_path / "base/pkg/tests", 21)
     _git(tmp_path, "add", "base/pkg/tests")
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     assert "base/pkg/tests: directory has 22 direct entries" in capsys.readouterr().out
 
 
@@ -136,7 +116,7 @@ def test_test_files_keep_the_line_ceiling(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _module(tmp_path / "base/pkg/tests/test_big.py", "x = 1\n" * 1001)
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     assert "base/pkg/tests/test_big.py:1001: file is 1001 lines" in capsys.readouterr().out
 
 
@@ -169,7 +149,7 @@ def test_ast_rules_do_not_govern_a_package_tests_directory(
     _module(tmp_path / f"{pkg}/__init__.py", "")
     _git(tmp_path, "add", "meizel.toml", f"{pkg}/__init__.py")
     _module(tmp_path / location, _BREAKS_EVERY_AST_RULE)
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 0
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 0
     assert capsys.readouterr().out == ""
 
 
@@ -183,7 +163,7 @@ def test_the_same_source_outside_tests_is_governed(
     _module(tmp_path / f"{pkg}/__init__.py", "")
     _git(tmp_path, "add", "meizel.toml", f"{pkg}/__init__.py")
     _module(tmp_path / location, _BREAKS_EVERY_AST_RULE)
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     out = capsys.readouterr().out
     assert "`if TYPE_CHECKING:` is banned" in out
 
@@ -220,11 +200,11 @@ def test_test_module_move_still_enforces_file_and_function_budgets(
     (tmp_path / new).parent.mkdir(parents=True)
     _git(tmp_path, "mv", old, new)
 
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     output = capsys.readouterr().out
     assert f"{new}:1017:" in output
     assert f"{new}::f: complexity 16" in output
 
     (tmp_path / new).write_text("def f(x):\n    return x\n", encoding="utf-8")
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 0
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 0
     assert capsys.readouterr().out == ""

@@ -1,7 +1,6 @@
 exports = ["leak_guard_suite.py"]
 
 [external]
-"test_watch_pr.py" = "executes the watcher template the workflow embeds"
 
 [uses]
 "test_read_only_cli_imports.py" = ["child_read_only_cli.py"]

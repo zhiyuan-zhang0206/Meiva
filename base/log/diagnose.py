@@ -24,7 +24,7 @@
 #
 # The remaining way in is a `logger.add` called directly, which no runtime hook sees before the record
 # is already formatted. That one is refused in source instead:
-# `scripts/lint/diagnostics/logger_add_diagnose.py` allows the call only inside `base/log/`.
+# `base/log/tests/test_lint_sink_placement.py` allows only the one in `base.log.sinks.add_sink`.
 #
 # loguru exposes no accessor for the registry or for a handler's flag, so both are read through its
 # private attributes and validated there; a guard that cannot see what it is guarding raises instead

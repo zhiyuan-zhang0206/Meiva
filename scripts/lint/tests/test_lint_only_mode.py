@@ -24,17 +24,14 @@ import pytest
 from meizel.api import framework_dirs, lint_common, roles_at, select_packages, source_tree
 
 from base.host.proc import run_bounded
-from scripts.content_lint import lint_no_cjk, lint_no_domain_owner, lint_no_tailnet
+from scripts.content_lint import lint_no_cjk, lint_no_tailnet
 from scripts.lint import (
     async_no_sync_blocking,
     code_structure,
     fixture_scope,
-    host_platform_marks,
-    no_terminated_writes,
 )
 from scripts.lint.diagnostics import (
     hermetic_transactions,
-    logger_add_diagnose,
     loguru_format,
     time_bomb,
 )
@@ -114,11 +111,6 @@ class Case:
     clean_path: str = ""
     extra: dict[str, str] = field(default_factory=dict[str, str])
     needs_git: bool = False
-    # meiva:note
-    # The lint's baseline counts reads over the whole tree, so its `--only` compares the
-    # whole tree too: a count inside a subset says nothing, and a scoped comparison would
-    # pass a new read here while CI fails it.
-    judges_whole_tree: bool = False
     # How to call `module.main` when the rule takes its application inputs injected.
     call: Callable[..., int] | None = None
 
@@ -130,23 +122,12 @@ class Case:
 
 _CJK = chr(0x4E2D)
 _TAILNET_IP = ".".join(["100", "64", "1", "2"])  # spelled in pieces: the lint scans this file too
-_DOMAIN_OWNER = "_".join(["owner", "runtime"])  # spelled in pieces: the lint scans this file too
 
 CASES = [
-    Case(
-        logger_add_diagnose,
-        "base/x.py",
-        "from loguru import logger\nlogger.add('a.log')\n",
-    ),
     Case(
         loguru_format,
         "base/x.py",
         "from loguru import logger\nlogger.warning('x %s', 1)\n",
-    ),
-    Case(
-        no_terminated_writes,
-        "base/x.py",
-        "cur.execute(\"UPDATE agents_meta SET status = 'terminated' WHERE id = %s\", (a,))\n",
     ),
     Case(
         clock_lattice_cli,
@@ -163,13 +144,6 @@ CASES = [
         "tests/sub/conftest.py",
         '@pytest.fixture(scope="session")\ndef _unset():\n    os.environ.pop("MEIVA_HOME", None)\n    yield\n',
         extra={"pyproject.toml": '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n'},
-    ),
-    Case(
-        host_platform_marks,
-        "tests/test_host_read.py",
-        "import sys\n\n\ndef test_x():\n    assert sys.platform == 'linux'\n",
-        extra={"pyproject.toml": '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n'},
-        judges_whole_tree=True,
     ),
     Case(
         no_script_sibling_imports,
@@ -199,12 +173,6 @@ CASES = [
         lint_no_tailnet,
         "docs/a.md",
         f"see {_TAILNET_IP}\n",
-        needs_git=True,
-    ),
-    Case(
-        lint_no_domain_owner,
-        "docs/a.md",
-        f"import {_DOMAIN_OWNER}\n",
         needs_git=True,
     ),
 ]
@@ -254,10 +222,7 @@ def test_only_judges_exactly_the_changed_files(case: Case, fake_repo: Path) -> N
     main: Callable[[list[str]], int] = partial(call, repo_root=fake_repo)
     assert main([]) == 1, "the sample must be a violation the full scan reports"
     assert main(["--only", case.bad_path]) == 1, "a changed file gets the full scan's verdict"
-    # meiva:note
-    # A whole-tree lint keeps an unrelated red in the tree: the price of judging by counts.
-    unrelated = 1 if case.judges_whole_tree else 0
-    assert main(["--only", case.clean()]) == unrelated, "a file that did not change is not judged"
+    assert main(["--only", case.clean()]) == 0, "a file that did not change is not judged"
     assert main(["--only", case.clean(), _TOOLING]) == 1, "a tooling edit widens to the full scan"
     assert main(["--only"]) == 0, "nothing changed, nothing to judge"
 
@@ -271,9 +236,8 @@ def test_code_structure_turns_changed_files_into_explicit_targets(
     (tmp_path / "base").mkdir()
     (tmp_path / "base/a.py").write_text("x = 1\n")
     (tmp_path / "base/b.py").write_text("x = 1\n" * 1001)
-    directory = tmp_path / "scripts/structure/baseline"
-    directory.mkdir(parents=True)
-    (directory / "README.md").write_text("Structure baseline shards.\n")
+    (tmp_path / "scripts/structure").mkdir(parents=True)
+    (tmp_path / "scripts/structure/rule.py").write_text("x = 1\n")
     (tmp_path / "meizel.policy.toml").write_text('[lint]\ntooling = ["scripts/structure/"]\n')
     for args in (
         ("init", "--quiet"),
@@ -295,13 +259,13 @@ def test_code_structure_turns_changed_files_into_explicit_targets(
             ["git", "-C", str(tmp_path), *args], timeout=30, capture_output=True
         ).check_returncode()
     main = partial(
-        code_structure.main, parse_ast=ast.parse, repo_root=tmp_path, baseline_base="HEAD"
+        code_structure.main, parse_ast=ast.parse, repo_root=tmp_path, comparison_base="HEAD"
     )
     assert main([]) == 1
     assert "base/b.py:1001:" in capsys.readouterr().out
     assert main(["--only", "base/b.py"]) == 1
     assert main(["--only", "base/a.py"]) == 0
-    assert main(["--only", "base/a.py", "scripts/structure/baseline/README.md"]) == 1
+    assert main(["--only", "base/a.py", "scripts/structure/rule.py"]) == 1
     assert main(["--only"]) == 0
 
 

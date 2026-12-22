@@ -132,96 +132,6 @@ def test_declarative_wiring_and_main_blocks_are_not_import_time_calls(
 
 
 @pytest.mark.parametrize(
-    "call",
-    [
-        "asyncio.create_task(work())",
-        "asyncio.ensure_future(work())",
-        "create_task(work())",
-        "loop.create_task(work())",
-        "asyncio.get_running_loop().create_task(work())",
-        "asyncio.get_event_loop().create_task(work())",
-        "self._loop.create_task(work())",
-        "event_loop.create_task(work())",
-    ],
-)
-def test_a_task_started_on_asyncio_or_a_loop_is_reported_by_function(
-    tmp_path: pathlib.Path, call: str
-) -> None:
-    source = f"""
-        import asyncio
-        from asyncio import create_task
-
-        async def work(): ...
-
-        class Service:
-            async def start(self, loop, event_loop):
-                {call}
-    """
-    assert _sites(tmp_path, source) == {"asyncio-task:Service.start": 1}
-
-
-def test_a_loop_alias_is_followed(tmp_path: pathlib.Path) -> None:
-    source = """
-        import asyncio
-
-        def kick(work):
-            runner = asyncio.get_running_loop()
-            runner.create_task(work())
-    """
-    assert _sites(tmp_path, source) == {"asyncio-task:kick": 1}
-
-
-def test_tasks_are_counted_per_site_under_the_enclosing_function(tmp_path: pathlib.Path) -> None:
-    source = """
-        import asyncio
-
-        async def fan_out(jobs):
-            asyncio.create_task(jobs[0]())
-            asyncio.create_task(jobs[1]())
-
-            def inner():
-                asyncio.ensure_future(jobs[2]())
-    """
-    assert _sites(tmp_path, source) == {
-        "asyncio-task:fan_out": 2,
-        "asyncio-task:fan_out.inner": 1,
-    }
-
-
-@pytest.mark.parametrize(
-    "call",
-    ["tg.create_task(work())", "self._group.create_task(work())", "registry.create_task(spec)"],
-)
-def test_a_create_task_on_a_taskgroup_or_another_receiver_is_not_reported(
-    tmp_path: pathlib.Path, call: str
-) -> None:
-    source = f"""
-        import asyncio
-
-        async def run(self, registry, spec, work):
-            async with asyncio.TaskGroup() as tg:
-                {call}
-    """
-    assert _sites(tmp_path, source) == {}
-
-
-@pytest.mark.parametrize(
-    "call", ["threading.Thread(target=run).start()", "Thread(target=run, daemon=True)"]
-)
-def test_a_thread_is_reported_by_function(tmp_path: pathlib.Path, call: str) -> None:
-    source = f"""
-        import threading
-        from threading import Thread
-
-        def run(): ...
-
-        def launch():
-            {call}
-    """
-    assert _sites(tmp_path, source) == {"thread:launch": 1}
-
-
-@pytest.mark.parametrize(
     ("rel", "governed"),
     [
         ("base/mod.py", True),
@@ -253,33 +163,21 @@ def test_an_out_of_scope_module_measures_nothing(tmp_path: pathlib.Path) -> None
     }
 
 
-def test_a_sink_facade_file_lets_its_state_through_but_not_its_threads(
-    tmp_path: pathlib.Path,
-) -> None:
-    source = """
-        import threading
+def _stale(root: pathlib.Path, rel: str, source: str, config: Config = CONFIG) -> list[str]:
+    path = _write(root, rel, source)
+    errors = ambient_state.allowlist_errors(ast.parse(path.read_text()), rel, _tree(root), config)
+    return [message for _, message in errors]
 
-        _BUFFER = []
 
-        def start():
-            threading.Thread(target=start).start()
-    """
-    assert _sites(tmp_path, source, rel="base/log/sink.py") == {
-        "ambient-container:_BUFFER": 1,
-        "thread:start": 1,
-    }
+def test_a_sink_facade_file_lets_its_state_through(tmp_path: pathlib.Path) -> None:
+    source = "_BUFFER: list[str] = []\n"
+    assert _sites(tmp_path, source, rel="base/log/sink.py") == {"ambient-container:_BUFFER": 1}
 
     facade = replace(
         CONFIG,
         allow=replace(ALLOWLISTS, sink_facades={"base/log/sink.py": "the log sink's buffer"}),
     )
-    assert _sites(tmp_path, source, rel="base/log/sink.py", config=facade) == {"thread:start": 1}
-
-
-def _stale(root: pathlib.Path, rel: str, source: str, config: Config = CONFIG) -> list[str]:
-    path = _write(root, rel, source)
-    errors = ambient_state.allowlist_errors(ast.parse(path.read_text()), rel, _tree(root), config)
-    return [message for _, message in errors]
+    assert _sites(tmp_path, source, rel="base/log/sink.py", config=facade) == {}
 
 
 def test_a_list_entry_whose_site_is_gone_is_stale(tmp_path: pathlib.Path) -> None:
@@ -351,7 +249,6 @@ def test_the_closed_lists_carry_a_reason_for_every_entry() -> None:
     ("target", "known"),
     [
         ("ambient-container:_REGISTRY", True),
-        ("asyncio-task:Service.start", True),
         ("contextvar:_V", True),
         ("made-up-rule:x", False),
         ("ambient-container:", False),
@@ -374,7 +271,6 @@ def test_a_baseline_key_must_name_a_known_rule_and_a_name(target: str, known: bo
         ("foreign-rebind:_x", "cannot see who changes it"),
         ("class-level-container:Registry", "instances and tests leak into each other"),
         ("import-time-call:atexit.register", "import order and the host decide"),
-        ("asyncio-task:Service.start", "its failure is never observed"),
     ],
 )
 def test_a_site_message_carries_the_reason_the_owner_and_the_rule_document(

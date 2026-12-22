@@ -44,8 +44,7 @@
 #   A symbol also matches inside inline code in markdown (`` `name` ``); an ordinary
 #   lowercase word (`run`, `scan`) only in markdown that names its module or sits beside
 #   it. A file whose name is unique in the repository matches by that bare name.
-# - `STRUCTURE`: the structure baseline shards, `pyproject.toml`, hooks, workflows and
-#   the lint registries under `scripts/{structure,lint,content_lint}`.
+# - `STRUCTURE`: `pyproject.toml`, hooks, workflows and the lint registries under `scripts/{structure,lint,content_lint}`.
 # - `FROZEN HISTORY`: `docs/decisions/`, `docs/postmortems/` and `CHANGELOG.md`.
 #   Historical references, never rewritten.
 #
@@ -59,7 +58,7 @@
 # matched by its bare name only inside markdown inline code, never in code comments;
 # members of a class are not tracked, name the class. Treat the output as the starting
 # edit set, then verify with the changed code's own tests. Untracked files that are not
-# ignored are scanned; `.test_durations` is not (it is regenerated). Exit status is 0
+# ignored are scanned. Exit status is 0
 # whenever the target resolves; 2 when it does not.
 # The reference finding itself lives in `analysis/references.py`; grouping and rendering are in
 # `analysis/report.py`.
@@ -83,7 +82,6 @@ from meizel.api import (  # noqa: E402
 
 from base.host.boundary.options import options  # noqa: E402
 from scripts.audit.analysis import (  # noqa: E402
-    GENERATED_FILES,
     Repo,
     Report,
     as_json,
@@ -111,7 +109,7 @@ def load_repo(root: Path) -> Repo:
     texts: dict[str, str] = {}
     for name in tracked_files(root, include_untracked=True):
         path = root / name
-        if name in GENERATED_FILES or path.is_symlink():
+        if path.is_symlink():
             continue
         text = lint_common.read_utf8_text(tree, path)
         if text is not None:

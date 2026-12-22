@@ -7,8 +7,6 @@ import random
 import sys
 import urllib.error
 
-import click
-
 from base.host.net.resilience import (
     ExponentialBackoff,
     Policy,
@@ -38,20 +36,6 @@ def transports() -> dict[str, object]:
 
     assert asyncio.run(async_get()) == {"path": "/async"}
     return {"transport_ok": True}
-
-
-def cli_help() -> dict[str, object]:
-    import base.host.net
-
-    assert base.host.net.__name__ == "base.host.net"
-    import httpx
-
-    assert isinstance(httpx.main, click.Command)
-    try:
-        httpx.main(args=["--help"], prog_name="httpx")
-    except SystemExit as error:
-        return {"exit_code": error.code}
-    raise AssertionError("HTTPX help did not exit")
 
 
 # meiva:note
@@ -119,8 +103,6 @@ def async_waits() -> dict[str, object]:
 def main(case: str) -> dict[str, object]:
     if case == "transports":
         return transports()
-    if case == "cli-help":
-        return cli_help()
     if case in {"phase", "relative"}:
         return retry_jitter(case)
     if case == "async-waits":

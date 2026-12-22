@@ -6,7 +6,7 @@ import subprocess
 import sys
 from typing import Literal
 
-Case = Literal["transports", "cli-help", "phase", "relative", "async-waits", "identity"]
+Case = Literal["transports", "phase", "relative", "async-waits", "identity"]
 
 
 # meiva:note

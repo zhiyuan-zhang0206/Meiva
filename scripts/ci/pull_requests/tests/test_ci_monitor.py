@@ -650,9 +650,6 @@ def diag_jobs_payload(job: dict[str, object]) -> str:
     return json.dumps({"total_count": 1, "jobs": [job]})
 
 
-# --- --ci-usage: per-agent CI minute rollup ---
-
-
 # --- GitHub-limbo runs: `queued` with zero jobs, aged past
 # `_LIMBO_AGE_SECONDS`; no GitHub API can clean them up (cancel -> 409, rerun -> 403, DELETE -> 403).
 # They held all-green rollups PENDING until a --wait budget silently ran out. ---

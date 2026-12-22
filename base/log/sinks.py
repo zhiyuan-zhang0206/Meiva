@@ -232,9 +232,9 @@ def add_sink(
     """`logger.add(sink, ...)` with `diagnose` forced off.
 
     Every loguru sink in this codebase is registered through this helper; its
-    one `logger.add` passes a literal `diagnose=False`, which
-    `scripts/lint/diagnostics/logger_add_diagnose.py` (a pre-commit hook) requires of
-    every non-test `logger.add(...)` call. loguru's own default is
+    one `logger.add` passes a literal `diagnose=False`, and
+    `base/log/tests/test_lint_sink_placement.py` refuses any other production
+    `logger.add`. loguru's own default is
     `diagnose=True`: on a formatted exception it renders every
     local variable's value from every frame of the traceback into the sink's
     output — not just the traceback text. A release-executor failure captured a

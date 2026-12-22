@@ -28,11 +28,6 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
-# meiva:note
-# A tracked file that is regenerated rather than authored: it says nothing about where a name is
-# used, so the reference scan leaves it out.
-GENERATED_FILES = frozenset({".test_durations"})
-
 _CLIP = 110
 _DOC_SUFFIXES = (".md", ".mdx", ".rst")
 _DYNAMIC_CALLS = frozenset(

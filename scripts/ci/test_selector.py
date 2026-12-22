@@ -31,8 +31,6 @@ from meizel.api import (  # noqa: E402
 from base.host.boundary.options import options  # noqa: E402
 from meiva_meta_harness.operations.toolchain.git.repo_change import is_doc_path  # noqa: E402
 from scripts.ci.shard_counts import (  # noqa: E402
-    estimate_seconds,
-    load_durations,
     subset_shard_count,
 )
 from scripts.ci.test_impact import (  # noqa: E402
@@ -145,7 +143,7 @@ class PathClass(StrEnum):
 # the classes that name their own readers: a change to one runs its recognized readers only.
 # meiva:link docs/conventions/engineering/test-selection.md
 _DECLARATION_NAMES = frozenset({*_MANIFEST_FILES, "path_scopes.toml", "ambient_roots.toml"})
-_BASELINE_PREFIXES = ("scripts/lint/baseline/", "scripts/structure/baseline/")
+_BASELINE_PREFIXES = ("scripts/lint/baseline/",)
 _BASELINE_FILES = frozenset({"scripts/structure/skip_sites.json"})
 _MODELED_CLASSES = frozenset(
     {PathClass.TREE_SCAN_ONLY, PathClass.FRONTEND, PathClass.MANIFEST, PathClass.DOCUMENTATION}
@@ -159,8 +157,6 @@ class SelectionResult:
     decision: str
     reason: str
     tests: tuple[str, ...] = ()
-    est_seconds: float = 0.0
-    full_est_seconds: float = 0.0
     blind_changed: tuple[str, ...] = ()
     forced_roots: tuple[str, ...] = ()
     map_source_count: int = 0
@@ -180,8 +176,6 @@ class SelectionResult:
             "mode": mode,
             "tests": list(self.tests),
             "count": self.count,
-            "est_seconds": self.est_seconds,
-            "full_est_seconds": self.full_est_seconds,
             "blind_changed": list(self.blind_changed),
             "forced_roots": list(self.forced_roots),
             "map_source_count": self.map_source_count,
@@ -486,8 +480,8 @@ def _batch_full_reason(members: tuple[int, ...] | None, changed: tuple[str, ...]
 
 # meiva:note
 # Only an impact that cannot be computed returns FULL: a queue-shaped batch branch or a non-PR
-# event, a global, unmapped or deleted-without-base path. A large impact is still SELECTED; the
-# estimates only report and size, and the post-merge full runs are what catch a missed test.
+# event, a global, unmapped or deleted-without-base path. A large impact is still SELECTED, and the
+# nightly full runs are what catch a missed test.
 # meiva:link docs/conventions/engineering/test-selection.md
 def select_tests(
     changed_files: list[str],
@@ -503,11 +497,9 @@ def select_tests(
     repo_root = repo_root.resolve()
     changed = tuple(sorted({path.strip() for path in changed_files if path.strip()}))
     checkout = load_checkout(repo_root)
-    durations = load_durations(repo_root / ".test_durations")
-    full_estimate = estimate_seconds(checkout.collectable, durations)
 
     if event != "pull_request":
-        return SelectionResult("FULL", "non-pr-event", full_est_seconds=full_estimate)
+        return SelectionResult("FULL", "non-pr-event")
     # meiva:note
     # A batch changes what the union of its members changes, and `changed.txt` is already that union,
     # so the ordinary rules can measure it; a batch whose member list cannot be read keeps everything.
@@ -516,11 +508,11 @@ def select_tests(
     if on_queue:
         unanswered = _batch_full_reason(members, changed)
         if unanswered is not None:
-            return SelectionResult("FULL", unanswered, full_est_seconds=full_estimate)
+            return SelectionResult("FULL", unanswered)
     if all(
         _is_documentation_path(path, checkout.hosts) for path in changed
     ) and not documentation_runtime_tests(list(changed), repo_root=repo_root, base_ref=base_ref):
-        return SelectionResult("SKIP", "docs-only", full_est_seconds=full_estimate)
+        return SelectionResult("SKIP", "docs-only")
 
     local = _local_config_paths(changed, checkout, base_ref)
     classes = _classify_changed(changed, checkout, local)
@@ -530,14 +522,13 @@ def select_tests(
             return SelectionResult(
                 "FULL",
                 "cross-domain-batch",
-                full_est_seconds=full_estimate,
                 diagnostics=(domains,),
             )
-    forced = _forced_full(classes, full_estimate)
+    forced = _forced_full(classes)
     if forced is not None:
         return forced
 
-    candidates = _runtime_candidates(classes, checkout, base_ref, full_estimate, local)
+    candidates = _runtime_candidates(classes, checkout, base_ref, local)
     if isinstance(candidates, SelectionResult):
         return candidates
     candidate_tests, source_count, diagnostics = candidates
@@ -549,16 +540,13 @@ def select_tests(
         else checkout.collectable
     )
     tests = tuple(sorted((candidate_tests | tree_scan_tests(repo_root)) & allowed))
-    estimate = estimate_seconds(tests, durations, reference_paths=set(checkout.collectable))
     return SelectionResult(
         "SELECTED",
         "owner-tests",
         tests=tests,
-        est_seconds=estimate,
-        full_est_seconds=full_estimate,
         map_source_count=source_count,
         diagnostics=diagnostics,
-        shards=subset_shard_count(len(tests), estimate, full_estimate, len(checkout.collectable)),
+        shards=subset_shard_count(len(tests), len(checkout.collectable)),
     )
 
 
@@ -593,7 +581,6 @@ def _runtime_candidates(
     classes: dict[str, PathClass],
     checkout: Checkout,
     base_ref: str | None,
-    full_estimate: float,
     local: frozenset[str],
 ) -> tuple[set[str], int, tuple[str, ...]] | SelectionResult:
     impact = build_impact(checkout.repo_root, checkout.collectable)
@@ -614,7 +601,7 @@ def _runtime_candidates(
             )
             tainted.update(unbounded_tests(old_impact, data_changed=data_changed))
             old_classes = _classify_changed(tuple(classes), base, local)
-            old_forced = _forced_full(old_classes, full_estimate)
+            old_forced = _forced_full(old_classes)
             if old_forced is not None:
                 return old_forced
             selected = _owner_tests(classes, checkout, impact) | _owner_tests(
@@ -628,7 +615,6 @@ def _runtime_candidates(
         return SelectionResult(
             "FULL",
             "incomplete-impact",
-            full_est_seconds=full_estimate,
             map_source_count=len(reverse_map),
             diagnostics=tuple(
                 sorted(
@@ -664,21 +650,18 @@ def is_data_change(path: str, kind: PathClass) -> bool:
     return not modeled
 
 
-def _forced_full(classes: dict[str, PathClass], full_estimate: float) -> SelectionResult | None:
+def _forced_full(classes: dict[str, PathClass]) -> SelectionResult | None:
     """FULL for a global path or, as the runtime safety net, an unowned path."""
     global_paths = tuple(path for path, kind in classes.items() if kind is PathClass.GLOBAL)
     if global_paths:
         return SelectionResult(
             "FULL",
             f"global-path:{global_paths[0]}",
-            full_est_seconds=full_estimate,
             forced_roots=global_paths,
         )
     unmapped = tuple(path for path, kind in classes.items() if kind is PathClass.UNMAPPED)
     if unmapped:
-        return SelectionResult(
-            "FULL", "unmapped", full_est_seconds=full_estimate, blind_changed=unmapped
-        )
+        return SelectionResult("FULL", "unmapped", blind_changed=unmapped)
     return None
 
 
@@ -746,9 +729,7 @@ def main(argv: list[str]) -> int:
     else:
         print(f"selector mode={mode} decision={result.decision} reason={result.reason}")
         print(f"changed files={args.changed_files}")
-        print(
-            f"tests={result.count} estimate={result.est_seconds:.3f}s full={result.full_est_seconds:.3f}s"
-        )
+        print(f"tests={result.count}")
         print(
             f"map sources={result.map_source_count} blind={','.join(result.blind_changed) or '-'}"
         )

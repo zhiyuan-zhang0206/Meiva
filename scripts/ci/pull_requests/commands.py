@@ -25,15 +25,12 @@ import json
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
-from pathlib import Path
 
 from base.clock import Clock
 from base.host.boundary.options import options
 from base.host.system.hostport import Host
 from meiva_meta_harness.host.net.ports import UrlOpener
 from scripts.ci.pull_requests import monitor
-from scripts.ci.pull_requests.accounting import DEFAULT_LEDGER, load_ledger, report_rows
 from scripts.ci.pull_requests.status import DEFAULT_REPO, POLL_INTERVAL
 
 
@@ -48,9 +45,6 @@ class Options:
     wait: bool
     every: int
     timeout: int
-    ci_usage: bool
-    ci_usage_agent: int | None
-    ci_usage_days: int
     diagnose: bool
     rerun_failed_jobs: bool
     dry_run: bool
@@ -64,45 +58,6 @@ def _validate_common_args(args: Options, parser: argparse.ArgumentParser) -> Non
         parser.error("--timeout must be >= 0")
     if args.json and args.wait:
         parser.error("--json and --wait are mutually exclusive")
-
-
-def _ci_usage_command(
-    args: Options,
-    parser: argparse.ArgumentParser,
-    *,
-    ledger_path: Path,
-    now: datetime,
-) -> int | None:
-    """Dispatch --ci-usage when set; None when not set.
-    Reads the repo ledger (scripts/ci/ci_usage/ledger.jsonl, produced by scripts/ci/pull_requests/accounting.py
-    --append-ledger) and prints per-agent rollups — the read side of the CI cost attribution
-    pipeline.
-    """
-    if not args.ci_usage:
-        return None
-    if args.wait or args.rerun_failed_jobs or args.diagnose:
-        parser.error("--ci-usage is exclusive with --wait/--rerun-failed-jobs/--diagnose")
-    if args.pr is not None:
-        parser.error("--ci-usage takes no PR number")
-    rows = report_rows(
-        load_ledger(ledger_path),
-        days=args.ci_usage_days,
-        agent=args.ci_usage_agent,
-        now=now,
-    )
-    if args.json:
-        print(json.dumps(rows, indent=2))
-        return 0
-    if not rows:
-        print("No attributed CI runs in the ledger window.")
-        return 0
-    for row in rows:
-        agent = row["agent_id"] if row["agent_id"] is not None else "unattributed"
-        print(
-            f"  #{agent}: {row['runs']} runs, {row['linux_minutes']} linux + "
-            f"{row['macos_minutes']} macos minutes, est ${row['est_usd']}"
-        )
-    return 0
 
 
 def _diagnose_command(args: Options, parser: argparse.ArgumentParser, *, host: Host) -> int | None:
@@ -131,7 +86,6 @@ def main(
     open_url: UrlOpener,
     env: Mapping[str, str] | None = None,
     workflows: bool,
-    ledger_path: Path = DEFAULT_LEDGER,
 ) -> int:
     if env is None:
         env = os.environ
@@ -161,25 +115,6 @@ def main(
         help="with --wait: stop after N seconds still pending (0 = forever)",
     )
     p.add_argument(
-        "--ci-usage",
-        action="store_true",
-        help="per-agent CI minute rollup from the repo ledger "
-        "(scripts/ci/ci_usage/ledger.jsonl); with --days N (default 7) and "
-        "optional --ci-usage-agent ID. --json for machine-readable output.",
-    )
-    p.add_argument(
-        "--ci-usage-agent",
-        type=int,
-        default=None,
-        help="with --ci-usage: restrict the rollup to one agent id",
-    )
-    p.add_argument(
-        "--ci-usage-days",
-        type=int,
-        default=7,
-        help="with --ci-usage: rollup window in days (default 7)",
-    )
-    p.add_argument(
         "--diagnose",
         action="store_true",
         help="diagnose why the PR's CI failed: reads the check rollup + job log "
@@ -205,10 +140,6 @@ def main(
     )
     args = options(p.parse_args(argv), Options)
     _validate_common_args(args, p)
-
-    ci_usage_rc = _ci_usage_command(args, p, ledger_path=ledger_path, now=clock.now())
-    if ci_usage_rc is not None:
-        return ci_usage_rc
 
     diagnose_rc = _diagnose_command(args, p, host=host)
     if diagnose_rc is not None:

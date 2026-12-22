@@ -25,9 +25,7 @@ from scripts.audit.analysis.protection import (
     mapping,
 )
 from scripts.audit.analysis.protection_report import error_detail, outcome, report_text
-from scripts.audit.analysis.reach import Census, Site, census, report_lines
 from scripts.audit.analysis.references import (
-    GENERATED_FILES,
     Door,
     Hit,
     Repo,
@@ -49,19 +47,15 @@ from scripts.audit.analysis.report import (
 )
 
 __all__ = [
-    "GENERATED_FILES",
-    "Census",
     "Door",
     "Hit",
     "Repo",
     "Report",
-    "Site",
     "Target",
     "app_provided_checks",
     "as_json",
     "audit_target",
     "build_matcher",
-    "census",
     "drift_report",
     "encode_branch",
     "error_detail",
@@ -80,7 +74,6 @@ __all__ = [
     "referenced_names",
     "relative_target",
     "render",
-    "report_lines",
     "report_text",
     "resolve",
     "scan",

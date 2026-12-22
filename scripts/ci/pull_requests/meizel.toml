@@ -1,17 +1,15 @@
-exports = ["accounting.py", "classify_paths.py", "commands.py", "status.py"]
+exports = ["classify_paths.py", "commands.py", "status.py"]
 
 [uses]
-"commands.py" = ["accounting.py", "diagnose.py", "monitor.py", "owner_operations.py", "status.py"]
+"commands.py" = ["diagnose.py", "monitor.py", "owner_operations.py", "status.py"]
 "diagnose.py" = ["job_rerun.py"]
 "monitor.py" = ["status.py"]
 "owner_operations.py" = ["job_rerun.py"]
-"tests" = ["accounting.py", "commands.py", "diagnose.py", "gate", "gate/merge_gate.py", "gate/merge_ready.py", "job_rerun.py", "monitor.py", "pyright_scope.py", "status.py", "test_cache.py"]
-"watch_pr.py" = ["status.py"]
+"tests" = ["commands.py", "diagnose.py", "job_rerun.py", "monitor.py", "plan_static_shards.py", "pyright_scope.py", "status.py"]
 
 [roots]
-"accounting.py" = { kinds = ["clock", "environ", "platform", "argv"], why = "CLI entrypoint resolves the current UTC timestamp for --report rollups; builds the host of this process with Host.system(), handing it the process environment; the __main__ guard reads argv[1:] once and hands it to main" }
 "classify_paths.py" = { kinds = ["argv"], why = "PR path lists come from argv, and pytest lane ownership is resolved against the checkout" }
 "commands.py" = { kinds = ["environ"], why = "CLI entrypoint hands the process environment to the owner-operations dispatch; it is not deployment configuration" }
 "plan_file_shards.py" = { kinds = ["argv"], why = "CI script entry: its __main__ block raises SystemExit with main(sys.argv[1:])" }
+"plan_static_shards.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
 "pyright_scope.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
-"watch_pr.py" = { kinds = ["clock", "environ", "platform"], why = "watcher template builds its process clock over SYSTEM_TIMERS (it reads instants and elapsed time, never the cluster zone); builds the host of this process with Host.system(), handing it the process environment" }

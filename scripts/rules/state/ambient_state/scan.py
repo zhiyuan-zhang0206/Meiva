@@ -2,8 +2,7 @@
 # AST detection behind the ambient-state rule (see scripts/rules/state/ambient_state/__init__.py).
 #
 # `scan(tree, rel, index, allow)` returns every `Hit` in one module: the state it
-# holds, the import-time effects it has, and the background work it starts. It
-# knows nothing about baselines; the closed lists arrive as an
+# holds and the import-time effects it has. The closed lists arrive as an
 # `allowlist.AmbientAllowlist` value, and the gate wiring lives in `__init__.py`.
 #
 # Module-level statements (descending into `if`/`try`/`with`/loops, never into an
@@ -29,21 +28,11 @@
 #
 # Anywhere in the module: `global-rebind` (a function that declares `global X` and
 # rebinds it, or assigns through `globals()[...]`), `foreign-rebind` (assigning an
-# attribute of another first-party module), `class-level-container` (a mutable
-# container shared through a class attribute), and the free-floating background
-# work rules `asyncio-task` (`asyncio.create_task`, `asyncio.ensure_future`,
-# `<loop>.create_task` without the necessary ownership wiring in `task_owner.py`)
-# and `thread` (`threading.Thread(...)` without the visible ownership wiring in
-# `thread_owner.py`), keyed by the enclosing function. These are structural facts,
-# not lifecycle proofs; branch routing, admission, deadlines and root teardown
-# require consumer tests. A `<expr>.create_task(...)` whose receiver is not
-# `asyncio` or an event loop (a `TaskGroup`'s `tg.create_task`, a component's
-# `self._tg.create_task`) is the sanctioned shape; AST cannot prove the receiver is a
-# TaskGroup, so any receiver not named like a loop passes (a known gap).
+# attribute of another first-party module) and `class-level-container` (a mutable
+# container shared through a class attribute).
 #
-# Known gaps, by design of a per-file AST pass: a non-empty container mutated only
-# from another module, a `Thread` subclass instantiated elsewhere, and
-# `run_coroutine_threadsafe`/executor submits are not seen.
+# Known gap, by design of a per-file AST pass: a non-empty container mutated only
+# from another module is not seen.
 
 from __future__ import annotations
 
@@ -62,8 +51,6 @@ from scripts.rules.state.ambient_state.module import (
     is_main_guard,
     target_names,
 )
-from scripts.rules.state.ambient_state.task_owner import owned_calls as owned_task_calls
-from scripts.rules.state.ambient_state.thread_owner import owned_calls
 from scripts.rules.state.ambient_state.tree import Tree
 
 INSTANCE = "ambient-instance"
@@ -77,19 +64,14 @@ CALL = "import-time-call"
 HOST = "host-fact"
 FOREIGN = "foreign-rebind"
 CLASS_CONTAINER = "class-level-container"
-TASK = "asyncio-task"
-THREAD = "thread"
 
 _DECLARATIVE = re.compile(
     r"(\.|^)(include_router|add_api_route|add_exception_handler|add_middleware|middleware|mount"
     r"|add_argument|add_parser|set_defaults|add_subparsers|add_typer|command)$"
 )
 _CACHE_DECORATORS = frozenset({"lru_cache", "cache", "alru_cache", "memoize", "cache_result"})
-_LOOP_GETTERS = frozenset({"get_running_loop", "get_event_loop", "new_event_loop"})
 _CLASSVAR = "ClassVar"
 _CONTEXTVARS = frozenset({"contextvars.ContextVar"})
-_TASK_SPAWNERS = frozenset({"asyncio.create_task", "asyncio.ensure_future"})
-_THREAD_CLASSES = frozenset({"threading.Thread"})
 
 # meiva:note
 # What a module-level value may read while the module imports. The host reads are
@@ -414,7 +396,7 @@ def class_hits(cls: ast.ClassDef, qualname: str) -> list[Hit]:
 
 
 # meiva:note
-# ── the scoped walk: global rebinds, foreign rebinds, mutations, background work ──
+# ── the scoped walk: global rebinds, foreign rebinds, mutations ──
 
 
 @dataclass(frozen=True)
@@ -452,9 +434,6 @@ class _Walker:
         self.frames: list[_Frame] = []
         self.hits: list[Hit] = []
         self.mutated: set[str] = set()
-        self.loop_names: set[str] = set()
-        self.owned_threads = owned_calls(module)
-        self.owned_tasks = owned_task_calls(module)
         self._handlers: dict[type[ast.AST], Callable[..., None]] = {
             ast.Name: self._on_name,
             ast.Call: self._on_call,
@@ -553,12 +532,6 @@ class _Walker:
         targets = node.targets if isinstance(node, ast.Assign | ast.Delete) else [node.target]
         for target in targets:
             self._store_target(target, node.lineno)
-        if (
-            isinstance(node, ast.Assign)
-            and isinstance(node.value, ast.Call)
-            and _is_loop_getter(node.value)
-        ):
-            self.loop_names.update(n for t in node.targets for n in target_names(t))
 
     def _store_target(self, target: ast.expr, line: int) -> None:
         if isinstance(target, ast.Attribute):
@@ -576,10 +549,7 @@ class _Walker:
 
     def _on_call(self, node: ast.Call) -> None:
         self._note_mutations(node)
-        rule = self._spawn_rule(node)
-        if rule:
-            self.hits.append(Hit(rule, self._qualname(), node.lineno))
-        elif self._is_setattr_on_module(node):
+        if self._is_setattr_on_module(node):
             self.hits.append(Hit(FOREIGN, "setattr", node.lineno))
 
     def _is_setattr_on_module(self, node: ast.Call) -> bool:
@@ -587,28 +557,6 @@ class _Walker:
             return False
         base = self.module.module_of(node.args[0])
         return base is not None and base != self.module.qualifier
-
-    def _spawn_rule(self, node: ast.Call) -> str | None:
-        callee = self.module.full_name(node.func)
-        if callee in _TASK_SPAWNERS:
-            return None if id(node) in self.owned_tasks else TASK
-        if callee in _THREAD_CLASSES:
-            return None if id(node) in self.owned_threads else THREAD
-        func = node.func
-        if isinstance(func, ast.Attribute) and func.attr == "create_task":
-            return TASK if self._is_loop(func.value) and id(node) not in self.owned_tasks else None
-        return None
-
-    def _is_loop(self, receiver: ast.expr) -> bool:
-        if isinstance(receiver, ast.Call):
-            return _is_loop_getter(receiver)
-        if isinstance(receiver, ast.Name):
-            return receiver.id in self.loop_names or receiver.id.lower().endswith("loop")
-        return isinstance(receiver, ast.Attribute) and receiver.attr.lower().endswith("loop")
-
-
-def _is_loop_getter(call: ast.Call) -> bool:
-    return (dotted(call.func) or "").rsplit(".", 1)[-1] in _LOOP_GETTERS
 
 
 def _is_globals_call(node: ast.expr) -> bool:

@@ -35,10 +35,7 @@ sqlite-connect-owners = "names"
 "tests/components/meiva/sdk/test_sdk_telemetry.py" = "wraps builtins.__import__ so one import raises"
 "meiva_harness/lm/factory.py" = "imports the module named by MEIVA_LLM_OVERRIDE"
 "meiva_meta_harness/cli/commands/harness.py" = "runs the Python file or stdin the user names, inside a harness attachment: the user-authored program is run content, not a dependency of this repository"
-"scripts/rules/state/ambient_state/tests/test_task_owner.py" = "executes sample source the lint rule is exercised on"
-"scripts/rules/state/ambient_state/tests/test_thread_owner.py" = "executes sample source the lint rule is exercised on"
 "scripts/audit/module_moves.py" = "imports the old and new module names the user passes on the command line"
-"scripts/ci/tests/test_watch_pr.py" = "executes the watcher template the workflow embeds"
 "tests/ci/test_structure_codegen.py" = "executes the selector script embedded in the CI workflow"
 
 [dynamic-attrs]
@@ -62,7 +59,6 @@ sqlite-connect-owners = "names"
 "scripts/audit/module_moves.py" = "checks that every name a module-move map references exists on the moved module; the names are the data being audited"
 
 [loads]
-"scripts/ci/pull_requests/gate/merge_ready.py" = ["scripts/ci/pull_requests/gate"]
 "tests/integration/mmh_mh/test_minimal_dispatch.py" = ["meiva_builtins/skills"]
 "meiva_builtins/skills/tests/skill_script.py" = ["meiva_builtins/skills"]
 "meiva_builtins/tests/test_watcher_wake_delivery.py" = ["meiva_builtins/skills"]
@@ -244,6 +240,8 @@ skill-script-patterns = [
 # Exact sites let through, `path::rule:name`: a memoized pure function or a namespace built once.
 # A site that stops being reported fails as stale.
 [ambient-state.sites]
+"meiva/__init__.py::import-time-call:meiva.ensure_sdk_surface_installed" = "importing the package installs the SDK surface agent code calls, so there is no later caller to do it"
+"meiva/support/packages/skills/index.py::ambient-container:_CACHE" = "the discovered skill index, rebuilt when a source's signature changes"
 "meiva/files.py::ambient-instance:cwd" = "a namespace of functions built once and never rebound or filled afterwards"
 "meiva/memory.py::hidden-cache:_documented_pool" = "wraps one home's pool path in a documented constant"
 "base/toolchain/editable_install.py::hidden-cache:_read_editable_install" = "caches the parsed allowlist violation state of an editable install to avoid repeating disk file-stats on every execute_code"

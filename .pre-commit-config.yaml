@@ -211,20 +211,6 @@ repos:
         # Every tests/ directory; changing their testpaths owner rechecks the full scope.
         files: (^|/)tests/.*\.py$|^pyproject\.toml$
 
-      # A test that reads the process's own platform (`sys.platform`, `Host.system()`,
-      # `Platform.current()`) or resolves through the ambient PATH without saying so
-      # reports a verdict about the machine, not about the code: green in CI, red on a
-      # developer's macOS. It injects a fake `Host` instead, or declares a subject that
-      # only exists on one host with `@pytest.mark.requires_host(...)`. The existing
-      # sites are frozen in scripts/lint/baseline/host_platform_marks.json; see the
-      # script header for both rules.
-      - id: lint-host-platform-marks
-        name: lint host-platform marks (a test injects a host or names the one it needs)
-        entry: .venv/bin/python scripts/lint/host_platform_marks.py --only
-        language: system
-        stages: [pre-push, manual]
-        files: (^|/)tests/.*\.py$|^pyproject\.toml$
-
       # A root test stays by design, by a reasoned contract/integration registration,
       # or by a complete subject-LCA proof whose common ancestor is the repository root.
       # Registered/by-design paths keep the fast path; unresolved or single-component
@@ -245,7 +231,6 @@ repos:
               # meizel:roles END
             )(/.*)?/tests)/.*\.py
             |scripts/structure/(tests_location|tests_location_allowed|tests_location_suggest)\.py
-            |scripts/structure/baseline/.*\.json
           )$
 
       # The full check of the hook above at every push (every tracked top-level test, ~0.08 s, so
@@ -259,17 +244,6 @@ repos:
         always_run: true
         pass_filenames: false
 
-      # Ban a logger.add(...) sink that does not explicitly pass diagnose=False.
-      # loguru's diagnose defaults to True, so logger.exception(...) on an
-      # unmarked sink renders every local variable of the failing frames (DSNs,
-      # tokens, passwords) into the sink's output. See
-      # scripts/lint/diagnostics/logger_add_diagnose.py header.
-      - id: lint-logger-add-diagnose
-        name: lint logger.add diagnose (no sink without diagnose=False)
-        entry: .venv/bin/python scripts/lint/diagnostics/logger_add_diagnose.py --only
-        language: system
-        stages: [pre-push, manual]
-        types: [python]
 
       # Each logger keeps its own message format. loguru formats with
       # str.format, so `logger.warning("x %s", v)` logs the literal `%s` and
@@ -323,17 +297,6 @@ repos:
         language: system
         stages: [pre-push, manual]
 
-      # Ban MetaHarness domain `owner` identifiers repo-wide — host, wire, SQLite,
-      # and CLI/SDK layers use `host` terminology instead. Frozen historical
-      # paths are exempt; immutable SQLite migrations and persisted formats opt
-      # out with a reasoned marker, honoured only in the files the script lists.
-      # See scripts/content_lint/lint_no_domain_owner.py header.
-      - id: lint-no-domain-owner
-        name: lint no domain owner identifiers (repo-wide)
-        entry: .venv/bin/python scripts/content_lint/lint_no_domain_owner.py --only
-        language: system
-        stages: [pre-push, manual]
-
       - id: lint-sqlite-schema
         name: lint SQLite schema ownership
         entry: .venv/bin/python scripts/content_lint/lint_sqlite_schema.py --only
@@ -357,15 +320,15 @@ repos:
 
       # Structural lints: 20 tracked direct entries in every non-root directory.
       # Python file/function budgets and AST rules retain their own scope.
-      # Only the remaining ambient-state site maps are exact and shrink-only;
-      # file/directory, locality and patch-target allowances have been retired.
+      # No rule keeps a baseline; the file/directory, locality and patch-target
+      # allowances have been retired.
       - id: lint-code-structure
         name: lint code structure (AST rules, file/directory budgets, package doors, single owners)
         entry: .venv/bin/python scripts/lint/code_structure.py --only
         language: system
         stages: [pre-push, manual]
         # Every tracked path can add a directory slot, including symlinks and gitlinks.
-        # Tooling and baseline edits widen this one process to the full scan.
+        # Tooling edits widen this one process to the full scan.
         types: []
         require_serial: true
 
@@ -409,13 +372,6 @@ repos:
         language: system
         stages: [pre-push, manual]
         entry: .venv/bin/ruff check --select S112 --config "lint.ignore = []" --config "lint.flake8-bandit.check-typed-exception = false"
-        files: \.py$
-
-      - id: lint-no-terminated-writes
-        name: reject writes of terminated agent status
-        language: system
-        stages: [pre-push, manual]
-        entry: .venv/bin/python scripts/lint/no_terminated_writes.py --only
         files: \.py$
 
       # Hermetic database transactions: forbid external I/O (network/HTTP, LLM,

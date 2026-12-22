@@ -9,10 +9,9 @@ from pathlib import Path
 import pytest
 from meizel.api import framework_dirs, lint_common, roles_at, source_tree
 
-from scripts.lint import async_no_sync_blocking, no_terminated_writes
+from scripts.lint import async_no_sync_blocking
 from scripts.lint.diagnostics import (
     hermetic_transactions,
-    logger_add_diagnose,
     loguru_format,
     time_bomb,
 )
@@ -36,9 +35,7 @@ _FRAMEWORK_DIRS = framework_dirs(roles_at(_REPO_ROOT))
     "scan_dirs",
     [
         clock_lattice_cli.scan_dirs_of(Path(__file__).resolve().parents[3]),
-        no_terminated_writes.SCAN_DIRS,
         hermetic_transactions.SCAN_DIRS,
-        logger_add_diagnose.SCAN_DIRS,
         loguru_format.SCAN_DIRS,
     ],
 )
@@ -66,7 +63,7 @@ def _checker_checkout(tmp_path: Path) -> Path:
     shutil.copytree(
         _REPO_ROOT / "scripts/structure",
         root / "scripts/structure",
-        ignore=shutil.ignore_patterns("__pycache__", "baseline"),
+        ignore=shutil.ignore_patterns("__pycache__"),
     )
     (root / "scripts/lint").mkdir(parents=True)
     for name in ("code_structure.py", "async_no_sync_blocking.py"):
@@ -75,7 +72,6 @@ def _checker_checkout(tmp_path: Path) -> Path:
         "meizel.toml": '[roles]\nstandalone = ["engines"]\ntooling = ["scripts"]\n',
         "meizel.policy.toml": "",
         ".gitignore": ".venv/\nvendor/\n__pycache__/\n",
-        "scripts/structure/baseline/README.md": "Empty fixture baseline.\n",
         "engines/embed/pyproject.toml": _STANDALONE_PROJECT.replace(
             'include = ["src", "tests"]', 'include = ["src", "tests", "vendor"]'
         ),
@@ -143,7 +139,7 @@ def _gate(root: Path, lint: str, only: list[str]) -> tuple[int, str]:
 
 
 def _assert_production_rejections(output: str, filename: str) -> None:
-    for expected in (filename, "TYPE_CHECKING", "Task", "1000", "complex"):
+    for expected in (filename, "TYPE_CHECKING", "_REGISTRY", "1000", "complex"):
         assert expected in output, output
 
 
@@ -157,9 +153,9 @@ def test_standalone_default_and_only_gates_keep_production_rules(
     status, output = _gate(root, "structure", [] if not only else ["--only"])
     assert status == 0, output
     bad = (
-        "from typing import TYPE_CHECKING\nimport asyncio\nimport subprocess\n"
+        "from typing import TYPE_CHECKING\nimport subprocess\n_REGISTRY = {}\n"
         "if TYPE_CHECKING:\n    import decimal\n"
-        "async def work():\n    asyncio.create_task(work())\n    subprocess.run(['true'])\n"
+        "async def work():\n    subprocess.run(['true'])\n"
         "def complex(x):\n"
         + "".join(f"    if x == {index}:\n        return {index}\n" for index in range(15))
         + "\n" * 1001

@@ -232,8 +232,8 @@ class TestUnknownSource:
 
     def test_unknown_source_error_lists_valid_options(self) -> None:
         """error message must list legal source forms so the caller sees correct format at a glance.
-        mutmut exposed that the help text (must be 'system' / 'agent:N' / ...) could be
-        typo'd / case-changed without this test catching it (PR follow-up)."""
+        The help text (must be 'system' / 'agent:N' / ...) must not be typo'd or
+        case-changed unnoticed."""
         with pytest.raises(ValueError) as exc_info:
             wrap_inbound("x", "bad", inputs=_ENVELOPE_INPUTS)
         msg = str(exc_info.value)

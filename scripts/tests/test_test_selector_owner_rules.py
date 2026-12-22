@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import subprocess
 from pathlib import Path
 
@@ -297,29 +296,6 @@ def test_a_manifest_change_does_not_launder_a_data_file_change(tmp_path: Path) -
 
     assert "tests/unit/test_b.py" not in manifest_only.tests
     assert "tests/unit/test_b.py" in with_data.tests
-
-
-def test_timings_only_report_the_estimates_and_never_change_the_subset(tmp_path: Path) -> None:
-    repo_root = _repo(tmp_path)
-    untimed = _select(repo_root, "base/lm/engine.py")
-    _write(
-        repo_root,
-        ".test_durations",
-        json.dumps(
-            {"base/lm/tests/test_lm.py::test_lm": 5.0, "tests/unit/test_b.py::test_b": 95.0}
-        ),
-    )
-
-    timed = _select(repo_root, "base/lm/engine.py")
-
-    assert (untimed.decision, untimed.reason) == ("SELECTED", "owner-tests")
-    assert (untimed.est_seconds, untimed.full_est_seconds) == (0.0, 0.0)
-    assert (timed.decision, timed.reason, timed.tests) == (
-        "SELECTED",
-        "owner-tests",
-        untimed.tests,
-    )
-    assert 0.0 < timed.est_seconds < timed.full_est_seconds
 
 
 def test_an_unowned_path_is_the_full_suite_safety_net(tmp_path: Path) -> None:

@@ -18,7 +18,6 @@ from meizel.api import tracked_children
 
 from base.host.proc import run_bounded
 from scripts.lint import code_structure as lcs
-from scripts.structure import baseline_shards
 
 
 def _git(root: pathlib.Path, *args: str) -> None:
@@ -30,18 +29,12 @@ def _git(root: pathlib.Path, *args: str) -> None:
 
 @pytest.fixture(autouse=True)
 def _isolated_repo(tmp_path: pathlib.Path) -> None:
-    """Every main() call scans only its own temporary root, with an empty baseline:
-    the shard directory must exist (read_worktree() fails fast otherwise), so it
-    gets its README.md and no shard files — a legitimate empty baseline."""
-    directory = tmp_path / baseline_shards.SHARD_DIR
-    directory.mkdir(parents=True)
-    (directory / "README.md").write_text("Structure baseline shards.\n", encoding="utf-8")
+    """Every main() call scans only its own temporary root."""
     for args in (
         ("init", "--quiet"),
         ("config", "user.name", "Structure gate test"),
         ("config", "user.email", "structure-test@example.invalid"),
-        ("add", baseline_shards.SHARD_DIR),
-        ("-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Empty baseline"),
+        ("-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "Base"),
     ):
         _git(tmp_path, *args)
 
@@ -74,14 +67,14 @@ def test_subdirectories_ci_never_checks_out_do_not_count(
     (package / "empty").mkdir()
     (package / "hidden_only").mkdir()
     (package / "hidden_only" / ".DS_Store").write_bytes(b"")
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 0
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 0
     assert (
         "| directory-entries | tests/package | 20 | 20 | 0 | **yes** |" in capsys.readouterr().out
     )
 
     _module(package / "real_pkg" / "module.py")
     _track(package / "real_pkg")
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     assert "tests/package: directory has 21 direct entries" in capsys.readouterr().out
 
 
@@ -96,7 +89,7 @@ def test_docs_layer_without_init_counts(
     (package / "docs").mkdir()
     (package / "docs" / "package.meiva.okf.md").write_text("# doc\n", encoding="utf-8")
     _track(package)
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     assert "tests/package: directory has 21 direct entries" in capsys.readouterr().out
 
 
@@ -111,7 +104,7 @@ def test_docs_package_with_init_counts(
         _module(package / f"entry_{index}.py")
     _module(package / "docs" / "__init__.py")
     _track(package)
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     assert "tests/package: directory has 21 direct entries" in capsys.readouterr().out
 
 
@@ -141,7 +134,7 @@ def test_every_tracked_directory_has_the_same_cap(
         (folder / f"entry_{index}.md").write_text("Documentation.\n", encoding="utf-8")
     _track(folder)
 
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == int(
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == int(
         count > 20
     )
     output = capsys.readouterr().out
@@ -162,7 +155,10 @@ def test_changed_files_of_every_suffix_check_their_directory(
 
     assert (
         lcs.main(
-            ["--only", str(changed)], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse
+            ["--only", str(changed)],
+            repo_root=tmp_path,
+            comparison_base="HEAD",
+            parse_ast=ast.parse,
         )
         == 1
     )
@@ -182,7 +178,7 @@ def test_tracked_hidden_members_and_docs_tests_migrations_take_parent_slots(
         member.write_text("{}\n", encoding="utf-8")
     _track(folder)
 
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     assert "base/package: directory has 21 direct entries" in capsys.readouterr().out
 
 
@@ -192,7 +188,7 @@ def test_root_can_exceed_the_cap_but_its_child_cannot(
     for index in range(21):
         (tmp_path / f"root_{index}.md").write_text("Root.\n", encoding="utf-8")
     _track(*(tmp_path.glob("root_*.md")))
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 0
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 0
     assert capsys.readouterr().out == ""
     folder = tmp_path / "docs"
     folder.mkdir()
@@ -200,7 +196,7 @@ def test_root_can_exceed_the_cap_but_its_child_cannot(
         (folder / f"entry_{index}.md").write_text("Child.\n", encoding="utf-8")
     _track(*(tmp_path.glob("root_*.md")), folder)
 
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     output = capsys.readouterr().out
     assert "docs: directory has 21 direct entries" in output
     assert "root_" not in output
@@ -219,7 +215,7 @@ def test_untracked_local_artifacts_do_not_add_slots(
         for index in range(30):
             (folder / name / f"local_{index}.bin").write_bytes(b"\x00")
 
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 0
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 0
     assert "| directory-entries | docs | 20 | 20 | 0 | **yes** |" in capsys.readouterr().out
 
 
@@ -239,7 +235,10 @@ def test_git_filename_quoting_does_not_change_the_count(
 
     assert (
         lcs.main(
-            ["--only", str(changed)], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse
+            ["--only", str(changed)],
+            repo_root=tmp_path,
+            comparison_base="HEAD",
+            parse_ast=ast.parse,
         )
         == 1
     )
@@ -267,7 +266,7 @@ def test_a_tracked_symlink_takes_one_slot_without_traversal(
 
     assert (
         lcs.main(
-            ["--only", str(link)], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse
+            ["--only", str(link)], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse
         )
         == 0
     )
@@ -276,7 +275,7 @@ def test_a_tracked_symlink_takes_one_slot_without_traversal(
     _track(folder / "extra.md")
     assert (
         lcs.main(
-            ["--only", str(link)], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse
+            ["--only", str(link)], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse
         )
         == 1
     )
@@ -317,11 +316,11 @@ def test_a_gitlink_takes_one_slot_without_scanning_local_contents(
     )
     assert result.returncode == 0, result.stderr
 
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 0
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 0
     assert "| directory-entries | docs | 20 | 20 | 0 | **yes** |" in capsys.readouterr().out
     (folder / "extra.md").write_text("Extra.\n", encoding="utf-8")
     _track(folder / "extra.md")
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     assert "docs: directory has 21 direct entries" in capsys.readouterr().out
 
 
@@ -469,14 +468,17 @@ def test_explicit_deep_target_checks_all_ancestors_without_an_unrelated_sibling(
 
     assert (
         lcs.main(
-            ["--only", str(changed)], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse
+            ["--only", str(changed)],
+            repo_root=tmp_path,
+            comparison_base="HEAD",
+            parse_ast=ast.parse,
         )
         == 1
     )
     output = capsys.readouterr().out
     assert "docs: directory has 21 direct entries" in output
     assert "ui: directory" not in output
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     assert "ui: directory has 21 direct entries" in capsys.readouterr().out
 
 
@@ -507,7 +509,7 @@ def test_the_file_band_names_only_a_changed_file(
     (tmp_path / "base" / "near.py").write_text("x = 1\n" * lines, encoding="utf-8")
     if touched:
         _git(tmp_path, "add", "base/near.py")
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == code
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == code
     assert ("| python-lines | base/near.py |" in capsys.readouterr().out) is warns
 
 
@@ -524,6 +526,6 @@ def test_the_file_band_names_a_file_the_change_has_not_committed(
     _git(tmp_path, "commit", "--quiet", "-m", "below the band")
     (tmp_path / "base" / "edit.py").write_text("x = 1\n" * 995, encoding="utf-8")
 
-    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 0
+    assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 0
 
     assert "| python-lines | base/edit.py | 995 | 1000 | 5 | **yes** |" in (capsys.readouterr().out)

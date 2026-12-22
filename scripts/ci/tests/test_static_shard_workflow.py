@@ -1,4 +1,4 @@
-"""Contract tests keeping `ci.yml` and `cache-warm.yml` test-cache keys and guards aligned."""
+"""Contracts for the static test shards' matrix and pass receipts in `ci.yml`."""
 
 from __future__ import annotations
 
@@ -15,9 +15,6 @@ import yaml
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _CI_WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "ci.yml"
-_WARM_WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "cache-warm.yml"
-_MAIN_CACHE_PREFIX = "test-pass-main-"
-_PR_CACHE_PREFIX = "test-pass-pr-${{ github.event.pull_request.number }}-"
 
 
 def _mapping(value: object, label: str) -> dict[str, object]:
@@ -52,154 +49,6 @@ def _step(job: dict[str, object], name: str) -> dict[str, object]:
     return matches[0]
 
 
-def _pytest_arg_flags(script: str) -> list[str]:
-    return re.findall(r"--pytest-arg=\S+", script)
-
-
-def _env_image_flags(script: str) -> list[str]:
-    return re.findall(r'--env\s+"image=[^"]+"', script)
-
-
-def test_dual_prefix_restore_contract() -> None:
-    ci_jobs = _jobs(_load_workflow(_CI_WORKFLOW), "ci.yml")
-    warm_jobs = _jobs(_load_workflow(_WARM_WORKFLOW), "cache-warm.yml")
-
-    plan_main_restore = _mapping(
-        _step(ci_jobs["test-cache-report"], "Restore main recorded passes").get("with"),
-        "ci plan main restore",
-    )
-    assert plan_main_restore["path"] == "tmp/test-cache/passes.jsonl"
-    assert plan_main_restore["key"] == f"{_MAIN_CACHE_PREFIX}none-${{{{ github.run_id }}}}"
-    assert plan_main_restore["restore-keys"] == _MAIN_CACHE_PREFIX
-
-    plan_pr_restore = _mapping(
-        _step(ci_jobs["test-cache-report"], "Restore PR recorded passes").get("with"),
-        "ci plan pr restore",
-    )
-    assert plan_pr_restore["path"] == "tmp/test-cache/pr-passes.jsonl"
-    assert plan_pr_restore["key"] == f"{_PR_CACHE_PREFIX}none-${{{{ github.run_id }}}}"
-    assert plan_pr_restore["restore-keys"] == _PR_CACHE_PREFIX
-
-    warm_restore_with = _mapping(
-        _step(warm_jobs["test-cache-plan"], "Restore the recorded passes").get("with"),
-        "warm restore with",
-    )
-    assert warm_restore_with["path"] == "tmp/test-cache/passes.jsonl"
-    assert warm_restore_with["key"] == f"{_MAIN_CACHE_PREFIX}none-${{{{ github.run_id }}}}"
-    assert warm_restore_with["restore-keys"] == _MAIN_CACHE_PREFIX
-
-
-def test_report_clears_local_cache_and_isolates_saves() -> None:
-    ci_jobs = _jobs(_load_workflow(_CI_WORKFLOW), "ci.yml")
-    report_run = _string(
-        _step(ci_jobs["test-cache-report"], "Report cache outcome and record passes").get("run"),
-        "ci report run",
-    )
-    assert 'rm -f "${git_common_dir}"/meizel-scan-cache-*.sqlite3*' in report_run
-    main_branch = report_run.split('elif [[ "${GITHUB_REF}" == "refs/heads/main" ]]; then', 1)[1]
-    main_branch = main_branch.split('elif [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then', 1)[
-        0
-    ]
-    assert "test-cache import" not in main_branch
-    pr_branch = report_run.split('elif [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then', 1)[1]
-    pr_branch = pr_branch.split("else\n", 1)[0]
-    assert "test-cache import tmp/test-cache/passes.jsonl" not in pr_branch
-    assert "test-cache import tmp/test-cache/pr-passes.jsonl" in pr_branch
-
-
-def test_save_step_guards_and_keys() -> None:
-    ci_jobs = _jobs(_load_workflow(_CI_WORKFLOW), "ci.yml")
-    warm_jobs = _jobs(_load_workflow(_WARM_WORKFLOW), "cache-warm.yml")
-
-    save_main = _step(ci_jobs["test-cache-report"], "Save main recorded passes")
-    save_main_if = _string(save_main.get("if"), "save main if")
-    assert "github.ref == 'refs/heads/main'" in save_main_if
-    assert "steps.report.outputs.recorded_main == 'true'" in save_main_if
-    save_main_with = _mapping(save_main.get("with"), "save main with")
-    assert save_main_with["path"] == "tmp/test-cache/passes.jsonl"
-    assert save_main_with["key"] == (
-        f"{_MAIN_CACHE_PREFIX}${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}"
-    )
-
-    save_pr = _step(ci_jobs["test-cache-report"], "Save PR recorded passes")
-    save_pr_if = _string(save_pr.get("if"), "save pr if")
-    assert "github.event_name == 'pull_request'" in save_pr_if
-    assert "steps.report.outputs.recorded_new == 'true'" in save_pr_if
-    save_pr_with = _mapping(save_pr.get("with"), "save pr with")
-    assert save_pr_with["path"] == "tmp/test-cache/pr-passes.jsonl"
-    assert save_pr_with["key"] == (
-        f"{_PR_CACHE_PREFIX}${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}"
-    )
-    assert _MAIN_CACHE_PREFIX not in _string(save_pr_with.get("key"), "save pr key")
-
-    warm_save_with = _mapping(
-        _step(warm_jobs["test-cache-save"], "Save the seeded passes").get("with"),
-        "warm save with",
-    )
-    assert warm_save_with["path"] == "tmp/test-cache/passes.jsonl"
-    assert warm_save_with["key"] == (
-        f"{_MAIN_CACHE_PREFIX}${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}"
-    )
-    assert warm_jobs["test-cache-plan"]["if"] == "github.ref == 'refs/heads/main'"
-
-
-def test_warm_and_ci_jobs_share_container_image_and_pytest_args() -> None:
-    ci_jobs = _jobs(_load_workflow(_CI_WORKFLOW), "ci.yml")
-    warm_jobs = _jobs(_load_workflow(_WARM_WORKFLOW), "cache-warm.yml")
-
-    ci_report_image = _string(
-        _mapping(ci_jobs["test-cache-report"].get("container"), "ci report container").get("image"),
-        "ci report image",
-    )
-    ci_static_image = _string(
-        _mapping(ci_jobs["backend-static-tests"].get("container"), "ci static container").get(
-            "image"
-        ),
-        "ci static image",
-    )
-    warm_plan_image = _string(
-        _mapping(warm_jobs["test-cache-plan"].get("container"), "warm plan container").get("image"),
-        "warm plan image",
-    )
-    warm_seed_image = _string(
-        _mapping(warm_jobs["test-cache-seed"].get("container"), "warm seed container").get("image"),
-        "warm seed image",
-    )
-    assert ci_report_image == ci_static_image == warm_plan_image == warm_seed_image
-    assert ci_report_image.startswith("ghcr.io/zhiyuan-zhang0206/meiva-ci-runner@sha256:")
-
-    ci_report_run = _string(
-        _step(ci_jobs["test-cache-report"], "Report cache outcome and record passes").get("run"),
-        "ci report run",
-    )
-    warm_plan_run = _string(
-        _step(warm_jobs["test-cache-plan"], "Plan missing static-lane tests").get("run"),
-        "warm plan run",
-    )
-    ci_report_args = _pytest_arg_flags(ci_report_run)
-    warm_args = _pytest_arg_flags(warm_plan_run)
-    assert ci_report_args
-    assert ci_report_args == warm_args
-
-    for script in (ci_report_run, warm_plan_run):
-        env_img = _env_image_flags(script)
-        assert len(env_img) == 1
-        assert "meiva-ci-runner@sha256:[0-9a-f]*" in env_img[0]
-
-
-def test_cache_report_runs_after_static_tests_and_outside_backend_gate() -> None:
-    ci_jobs = _jobs(_load_workflow(_CI_WORKFLOW), "ci.yml")
-    assert ci_jobs["backend-static-tests"]["needs"] == ["classify"]
-    assert ci_jobs["test-cache-report"]["needs"] == ["classify", "backend-static-tests"]
-
-    report_job = ci_jobs["test-cache-report"]
-    assert "test-cache-report" not in cast("list[str]", ci_jobs["backend"]["needs"])
-    assert report_job.get("continue-on-error") is True
-    report_if = _string(report_job.get("if"), "report if")
-    assert "needs.backend-static-tests.result == 'success'" in report_if
-    assert "needs.backend-static-tests.result == 'failure'" in report_if
-
-
 def test_selected_static_matrix_is_published_before_the_artifact() -> None:
     jobs = _jobs(_load_workflow(_CI_WORKFLOW), "ci.yml")
     classify = jobs["classify"]
@@ -212,7 +61,7 @@ def test_selected_static_matrix_is_published_before_the_artifact() -> None:
         == "${{ steps.static_plan.outputs.matrix }}"
     )
     assert "continue-on-error" not in plan
-    assert "test_cache plan-static" in _string(plan["run"], "planner run")
+    assert "scripts.ci.pull_requests.plan_static_shards" in _string(plan["run"], "planner run")
     assert _mapping(upload["with"], "upload inputs")["path"] == "${{ runner.temp }}/selected-tests/"
     gate = _step(jobs["backend-static-tests"], "Validate static test results")
     gate_inputs = _mapping(gate["with"], "gate inputs")
@@ -258,36 +107,6 @@ def test_static_runner_accepts_only_the_explicit_empty_plan(
     )
     assert result.returncode == expected_status, result.stdout + result.stderr
     assert (tmp_path / "tmp" / "junit-backend-static-1.xml").exists() == (expected_status == 0)
-
-
-def test_warm_workflow_concurrency_and_dep_gate_contract() -> None:
-    warm = _load_workflow(_WARM_WORKFLOW)
-    concurrency = _mapping(warm.get("concurrency"), "cache-warm concurrency")
-    assert concurrency["cancel-in-progress"] is True
-
-    warm_jobs = _jobs(warm, "cache-warm.yml")
-    decide_run = _string(
-        _step(
-            warm_jobs["decide"],
-            "Check whether dependency cache inputs changed since last green run",
-        ).get("run"),
-        "decide run",
-    )
-    for dep_path in (
-        "uv.lock",
-        ".python-version",
-        ".pre-commit-config.yaml",
-        "ui/web/pnpm-lock.yaml",
-        ".github/actions/*",
-        ".github/workflows/cache-warm.yml",
-    ):
-        assert dep_path in decide_run
-
-    for job_name in ("python", "node", "native"):
-        assert warm_jobs[job_name]["needs"] == ["decide"]
-        assert "needs.decide.outputs.warm_deps == 'true'" in _string(
-            warm_jobs[job_name].get("if"), f"{job_name} if"
-        )
 
 
 def _shard_report(
@@ -507,61 +326,3 @@ def test_partial_retry_takes_latest_receipt_for_each_shard(
         assert normalized.read_text() == latest
     else:
         assert not normalized.exists()
-
-
-@pytest.mark.parametrize("complete", [False, True])
-def test_full_cache_recording_requires_all_static_reports(tmp_path: Path, complete: bool) -> None:
-    jobs = _jobs(_load_workflow(_CI_WORKFLOW), "ci.yml")
-    job = jobs["test-cache-report"]
-    verify = _string(_step(job, "Verify static shard passes")["run"], "report pass gate")
-    assert verify == _step(jobs["backend"], "Verify static shard passes")["run"]
-    for group in range(1, 9 if complete else 2):
-        _shard_report(tmp_path, group, "full")
-    checked = _run_workflow_script(
-        tmp_path,
-        verify,
-        **_pass_environment(_matrix(["full"] * 8)),
-    )
-    assert (checked.returncode == 0) == complete, checked.stdout + checked.stderr
-
-    outputs = tmp_path / "outputs"
-    git_dir = tmp_path / "fake-git"
-    git_dir.mkdir()
-    restore = tmp_path / "tmp/test-cache/passes.jsonl"
-    restore.parent.mkdir(parents=True)
-    restore.write_text("restored pass\n")
-    fake_tools = """
-    uv() {
-      case "$*" in
-        *"test-cache plan"*) echo '{}' ;;
-        *"test-cache report"*) echo '{"would_skip_failed":[]}' ;;
-        *"test-cache record"*) echo '{"recorded":1}'; touch recorded ;;
-        *"test-cache export"*) echo 'fresh pass' ;;
-      esac
-    }
-    git() { printf '%s\n' "$FAKE_GIT_DIR"; }
-    """
-    report = _string(_step(job, "Report cache outcome and record passes")["run"], "report shell")
-    workflow = tmp_path / ".github/workflows/ci.yml"
-    workflow.parent.mkdir(parents=True)
-    workflow.write_text("image: meiva-ci-runner@sha256:deadbeef\n")
-    ran = _run_workflow_script(
-        tmp_path,
-        fake_tools + report,
-        GITHUB_REF="refs/heads/main",
-        GITHUB_EVENT_NAME="schedule",
-        DECISION="FULL",
-        SELECTION_MODE="enforce",
-        RUN_ID="1",
-        GITHUB_OUTPUT=str(outputs),
-        GITHUB_STEP_SUMMARY=str(tmp_path / "summary"),
-        FAKE_GIT_DIR=str(git_dir),
-        STATIC_PASSES="success" if complete else "failure",
-    )
-    assert ran.returncode == 0, ran.stdout + ran.stderr
-    assert (tmp_path / "tmp/test-cache/report.json").is_file()
-    assert (tmp_path / "recorded").exists() == complete
-    assert restore.read_text() == ("fresh pass\n" if complete else "restored pass\n")
-    assert outputs.exists() == complete
-    if complete:
-        assert "recorded_main=true" in outputs.read_text()

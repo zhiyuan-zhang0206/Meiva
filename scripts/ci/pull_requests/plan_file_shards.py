@@ -66,7 +66,7 @@ def main(argv: list[str]) -> int:
                     "-o",
                     "faulthandler_timeout=300",
                     "-p",
-                    "scripts.ci.file_shard_shadow",
+                    "scripts.ci.file_shards",
                     f"--file-shard-count={args.count}",
                     f"--file-shard-plan={args.plan}",
                     # A selected subset may collect fewer eligible files than shards.

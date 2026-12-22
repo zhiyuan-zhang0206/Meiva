@@ -38,7 +38,6 @@ def write(root: pathlib.Path, rel: str, text: str) -> pathlib.Path:
 
 def make_repo(root: pathlib.Path, extra: dict[str, str] | None = None) -> pathlib.Path:
     write(root, "pyproject.toml", PYPROJECT)
-    write(root, "scripts/structure/baseline/README.md", "Structure baseline shards.\n")
     for rel, text in {**SOURCES, **(extra or {})}.items():
         write(root, rel, text)
     return root

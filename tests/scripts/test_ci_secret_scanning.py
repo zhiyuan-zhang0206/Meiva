@@ -79,20 +79,6 @@ def _assert_nightly_scan_covers_full_history() -> None:
     _assert_no_raw_finding_fields(nightly_run)
 
 
-def _assert_dependency_audit_job_runs_both_audits(workflow: dict[object, Any]) -> None:
-    dependency_audit = workflow["jobs"]["dependency-audit"]
-    assert dependency_audit.get("continue-on-error") is not True
-    audit_steps = dependency_audit["steps"]
-    assert "astral-sh/setup-uv" in audit_steps[1]["uses"]
-    assert "version" not in (audit_steps[1].get("with") or {})
-    assert audit_steps[2]["run"] == "uv audit --frozen"
-    assert audit_steps[2]["continue-on-error"] is True
-    assert "pnpm/action-setup" in audit_steps[4]["uses"]
-    assert audit_steps[5]["working-directory"] == "ui/web"
-    assert audit_steps[5]["run"] == "pnpm audit"
-    assert audit_steps[5]["continue-on-error"] is True
-
-
 def _assert_pre_commit_uses_the_gitleaks_policy() -> None:
     pre_commit = _load_yaml(_PRE_COMMIT)
     hooks = [hook for repo in pre_commit["repos"] for hook in repo["hooks"]]
@@ -138,11 +124,10 @@ def _assert_gitleaks_policy_allowlists() -> None:
     }
 
 
-def test_ci_secret_and_dependency_audits_are_wired_to_one_policy() -> None:
+def test_ci_secret_scans_are_wired_to_one_policy() -> None:
     workflow = _load_yaml(_WORKFLOW)
     _assert_secret_scan_job_runs_gitleaks(workflow)
     _assert_nightly_scan_covers_full_history()
-    _assert_dependency_audit_job_runs_both_audits(workflow)
     _assert_pre_commit_uses_the_gitleaks_policy()
     _assert_gitleaks_policy_allowlists()
 

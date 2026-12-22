@@ -1,7 +1,7 @@
 # meiva:note
 # The closed lists of the ambient-state rule (scripts/rules/state/ambient_state/__init__.py).
 #
-# Everything the rule lets through without a baseline entry is listed in `meizel.policy.toml`, in
+# Everything the rule lets through is listed in `meizel.policy.toml`, in
 # the `[ambient-state]` tables, and every entry that names a file or a site says why. This module
 # only reads them; it holds no entry itself. The lists are closed: a new entry is a deliberate edit
 # of the policy with a one-line reason, never an inline comment at the site, and `python -m meizel
@@ -43,8 +43,7 @@ _RULE = "ambient-state"
 # meiva:note
 # The `[ambient-state]` tables as one value: every list is closed, and every entry that names a
 # file or a site says why. One field per list, and three facts the names alone do not carry:
-# a sink facade's exemption covers module-level state only (a thread or task the facade starts is
-# still reported), `allowed` is where a memoized pure function goes (an `lru_cache` over a
+# `allowed` is where a memoized pure function goes (an `lru_cache` over a
 # derivation that depends on nothing mutable is a cache of a constant, not state), and every entry
 # that names a file or a site goes stale — the gate fails when the file is gone or no longer holds
 # the thing.
