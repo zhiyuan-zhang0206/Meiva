@@ -14,7 +14,7 @@ from base.api_contracts.harness.values import (
     parse_numbered_answer,
     validate_answer,
 )
-from base.host.boundary.untyped import object_of, object_sequence
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -24,6 +24,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.peer_contract.trust import body_digest, canonical_json
+from meiva_meta_harness.domain.to_user.questions import read_open_questions
 
 _MAX_OPEN = 32
 
@@ -39,24 +40,6 @@ class ResolvedQuestions:
 
 _IDS = TypeAdapter(list[int])
 _INBOX_ID = TypeAdapter(int)
-
-
-def read_open_questions(conn: Connection) -> list[PendingQuestion]:
-    """The pending questions of one Agent, newest last, read inside the caller's connection."""
-    rows = object_sequence(
-        conn.execute(
-            "SELECT item FROM host_questions WHERE resolution IS NULL ORDER BY id"
-        ).fetchall()
-    )
-    return [PendingQuestion.model_validate_json(_text_column(row)) for row in rows]
-
-
-def _text_column(row: object) -> str:
-    match row:
-        case (str() as value,):
-            return value
-        case _:
-            raise ValueError("Invalid persisted Host question")
 
 
 def _receipt(conn: Connection, action: str, key: OperationKey, digest: str) -> str | None:

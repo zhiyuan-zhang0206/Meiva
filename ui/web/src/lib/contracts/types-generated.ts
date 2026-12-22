@@ -139,6 +139,7 @@ export interface components {
             unread: boolean;
             seen_seq: string;
             manual_unread_revision: string | null;
+            has_open_question: boolean;
         };
         ChatViewWrite: components["schemas"]["SetChatVisibility"] | components["schemas"]["AdvanceChatSeen"] | components["schemas"]["MarkChatUnread"] | components["schemas"]["ClearChatUnread"];
         ChoiceQuestion: {

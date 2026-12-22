@@ -1,0 +1,34 @@
+"""The open questions of one Agent, read from its `host_questions`."""
+
+from sqlite3 import Connection
+
+from base.api_contracts.conversation.open_question import PendingQuestion
+from base.host.boundary.untyped import object_of, object_sequence
+
+
+def read_open_questions(conn: Connection) -> list[PendingQuestion]:
+    """The pending questions of one Agent, newest last, read inside the caller's connection."""
+    rows = object_sequence(
+        conn.execute(
+            "SELECT item FROM host_questions WHERE resolution IS NULL ORDER BY id"
+        ).fetchall()
+    )
+    return [PendingQuestion.model_validate_json(_text_column(row)) for row in rows]
+
+
+def has_open_question(conn: Connection) -> bool:
+    """Whether a question of this Agent still waits for the user."""
+    row = object_of(
+        conn.execute(
+            "SELECT EXISTS(SELECT 1 FROM host_questions WHERE resolution IS NULL)"
+        ).fetchone
+    )
+    return row == (1,)
+
+
+def _text_column(row: object) -> str:
+    match row:
+        case (str() as value,):
+            return value
+        case _:
+            raise ValueError("Invalid persisted Host question")

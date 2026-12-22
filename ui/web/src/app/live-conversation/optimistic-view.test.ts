@@ -35,7 +35,7 @@ const base: LiveChatViewState = {
   hidden: false,
   unread: true,
   seen_seq: "5",
-  manual_unread_revision: "4",
+  manual_unread_revision: "4", has_open_question: false,
 };
 
 describe("optimistic-view", () => {
@@ -53,13 +53,13 @@ describe("optimistic-view", () => {
     state = settlePendingChatView(
       state,
       1,
-      { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: null },
+      { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: null, has_open_question: false },
       1,
     );
     state = settlePendingChatView(
       state,
       2,
-      { hidden: false, unread: false, seen_seq: "11", manual_unread_revision: null },
+      { hidden: false, unread: false, seen_seq: "11", manual_unread_revision: null, has_open_question: false },
       2,
     );
 
@@ -68,20 +68,20 @@ describe("optimistic-view", () => {
       hidden: true,
       unread: true,
       seen_seq: "5",
-      manual_unread_revision: "4",
+      manual_unread_revision: "4", has_open_question: false,
     };
     const projected = projectOne(AGENT_A, partialServer, state, null, 0);
     expect(projected).toEqual({
       hidden: true,
       unread: false,
       seen_seq: "11",
-      manual_unread_revision: null,
+      manual_unread_revision: null, has_open_question: false,
     });
 
     // Once manual_unread_revision clears, only seenSeqAtLeast remains until seen_seq >= 11.
     const afterManualConverged = pruneSettledRoster(
       state,
-      [{ agent: AGENT_A, chat_view: { hidden: true, unread: true, seen_seq: "5", manual_unread_revision: null } }],
+      [{ agent: AGENT_A, chat_view: { hidden: true, unread: true, seen_seq: "5", manual_unread_revision: null, has_open_question: false } }],
       2,
     );
     expect(afterManualConverged.settled.get(AGENT_A)?.clearedManualRevision).toBeUndefined();
@@ -91,7 +91,7 @@ describe("optimistic-view", () => {
     expect(
       pruneSettledRoster(
         afterManualConverged,
-        [{ agent: AGENT_A, chat_view: { hidden: true, unread: false, seen_seq: "11", manual_unread_revision: null } }],
+        [{ agent: AGENT_A, chat_view: { hidden: true, unread: false, seen_seq: "11", manual_unread_revision: null, has_open_question: false } }],
         2,
       ).settled.size,
     ).toBe(0);
@@ -111,13 +111,13 @@ describe("optimistic-view", () => {
     state = settlePendingChatView(
       state,
       1,
-      { hidden: true, unread: false, seen_seq: "5", manual_unread_revision: null },
+      { hidden: true, unread: false, seen_seq: "5", manual_unread_revision: null, has_open_question: false },
       1,
     );
     state = settlePendingChatView(
       state,
       2,
-      { hidden: true, unread: true, seen_seq: "5", manual_unread_revision: "7" },
+      { hidden: true, unread: true, seen_seq: "5", manual_unread_revision: "7", has_open_question: false },
       2,
     );
 
@@ -126,13 +126,13 @@ describe("optimistic-view", () => {
       hidden: false,
       unread: false,
       seen_seq: "6",
-      manual_unread_revision: null,
+      manual_unread_revision: null, has_open_question: false,
     };
     expect(projectOne(AGENT_A, stalePoll, state, null, 0)).toEqual({
       hidden: true,
       unread: true,
       seen_seq: "6",
-      manual_unread_revision: "7",
+      manual_unread_revision: "7", has_open_question: false,
     });
 
     // Post-settle poll (startedAtSeq = 2) returning a genuinely newer server state converges.
@@ -140,7 +140,7 @@ describe("optimistic-view", () => {
       hidden: false,
       unread: false,
       seen_seq: "6",
-      manual_unread_revision: null,
+      manual_unread_revision: null, has_open_question: false,
     };
     expect(pruneSettledRoster(state, [{ agent: AGENT_A, chat_view: newerPoll }], 2).settled.size).toBe(0);
   });
@@ -186,13 +186,13 @@ describe("optimistic-view", () => {
       hidden: false,
       unread: true,
       seen_seq: "5",
-      manual_unread_revision: null,
+      manual_unread_revision: null, has_open_question: false,
     };
     const manualUnread: LiveChatViewState = {
       hidden: false,
       unread: true,
       seen_seq: "5",
-      manual_unread_revision: "2",
+      manual_unread_revision: "2", has_open_question: false,
     };
 
     const reading = setReadingAgent(EMPTY_OPTIMISTIC_CHAT_VIEW, AGENT_A);
@@ -240,17 +240,17 @@ describe("optimistic-view", () => {
     state = settlePendingChatView(
       state,
       1,
-      { hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null },
+      { hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null, has_open_question: false },
       1,
     );
     expect(projectOne(AGENT_A, { ...base, hidden: true }, state, null, 0)).toEqual({
       hidden: true,
       unread: false,
       seen_seq: "5",
-      manual_unread_revision: null,
+      manual_unread_revision: null, has_open_question: false,
     });
     // Newer manual mark rev 5 supersedes cleared rev 4.
-    const newerManual = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "5" };
+    const newerManual = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "5", has_open_question: false };
     expect(projectOne(AGENT_A, newerManual, state, null, 1)).toEqual(newerManual);
   });
 });

@@ -223,6 +223,8 @@ class ChatViewState(BaseModel):
     unread: bool
     seen_seq: Seq
     manual_unread_revision: ConfirmedSeq | None
+    # Reading does not end it, so it stays apart from `unread`; only an answer or a close does.
+    has_open_question: bool
 
 
 ChatViewAction = Literal[

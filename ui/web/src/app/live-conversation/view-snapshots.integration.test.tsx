@@ -220,7 +220,7 @@ afterEach(() => {
 });
 
 it("applies mark_chat_unread optimistically at 0ms and rolls back on failure", async () => {
-  const initial = { hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null };
+  const initial = { hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null, has_open_question: false };
   const harness = setupLiveHarness(initial);
   const errors: unknown[] = [];
   renderWithProviders(
@@ -237,7 +237,7 @@ it("applies mark_chat_unread optimistically at 0ms and rolls back on failure", a
   expect(view.getAttribute("data-unread")).toBe("true");
   await waitFor(() => expect(harness.viewCalls).toHaveLength(1));
 
-  const confirmed = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "1" };
+  const confirmed = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "1", has_open_question: false };
   harness.setServerView(confirmed);
   await act(async () => {
     harness.viewCalls[0].reply.resolve({
@@ -273,7 +273,7 @@ it("applies mark_chat_unread optimistically at 0ms and rolls back on failure", a
 
 it("applies clear_chat_unread and advance_chat_seen optimistically and rolls back on failure without looping", async () => {
   useStore.getState().setActiveId(AGENT_ID);
-  const initial = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "4" };
+  const initial = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "4", has_open_question: false };
   const harness = setupLiveHarness(initial);
   renderWithProviders(
     <LiveChat client={harness.client}>
@@ -297,7 +297,7 @@ it("applies clear_chat_unread and advance_chat_seen optimistically and rolls bac
   expect(view.getAttribute("data-manual-rev")).toBe("null");
   expect(view.getAttribute("data-seen-seq")).toBe("11");
 
-  const confirmed = { hidden: false, unread: false, seen_seq: "11", manual_unread_revision: null };
+  const confirmed = { hidden: false, unread: false, seen_seq: "11", manual_unread_revision: null, has_open_question: false };
   harness.setServerView(confirmed);
   await act(async () => {
     for (const call of harness.viewCalls) {
@@ -316,7 +316,7 @@ it("applies clear_chat_unread and advance_chat_seen optimistically and rolls bac
 
 it("reading a tail of only hidden work and notices advances seen to the tail and clears unread", async () => {
   useStore.getState().setActiveId(AGENT_ID);
-  const initial = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: null };
+  const initial = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: null, has_open_question: false };
   const harness = setupLiveHarness(initial, {}, hiddenTailPage);
   renderWithProviders(
     <LiveChat client={harness.client}>
@@ -336,7 +336,7 @@ it("reading a tail of only hidden work and notices advances seen to the tail and
 
 it("applies hide and unhide optimistically at 0ms and rolls back on failure", async () => {
   useStore.getState().setActiveId(AGENT_ID);
-  const initial = { hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null };
+  const initial = { hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null, has_open_question: false };
   const harness = setupLiveHarness(initial);
   renderWithProviders(
     <LiveChat client={harness.client}>
@@ -380,7 +380,7 @@ it("applies hide and unhide optimistically at 0ms and rolls back on failure", as
 
 it("rolls back optimistic read state on failure without triggering a useLiveReadState retry loop", async () => {
   useStore.getState().setActiveId(AGENT_ID);
-  const initial = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "4" };
+  const initial = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "4", has_open_question: false };
   const harness = setupLiveHarness(initial);
   renderWithProviders(
     <LiveChat client={harness.client}>
@@ -415,8 +415,8 @@ it("rolls back optimistic read state on failure without triggering a useLiveRead
 });
 
 it("prevents stale in-flight roster polls from flickering optimistic mark_chat_unread back and converges on post-settle polls", async () => {
-  const baseline = { hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null };
-  const confirmed = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "1" };
+  const baseline = { hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null, has_open_question: false };
+  const confirmed = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "1", has_open_question: false };
   const harness = setupLiveHarness(baseline);
   const { queryClient } = renderWithProviders(
     <LiveChat client={harness.client}>
@@ -445,7 +445,7 @@ it("prevents stale in-flight roster polls from flickering optimistic mark_chat_u
   expect(view.getAttribute("data-unread")).toBe("true");
 
   // 2. POST settles with confirmed; trigger post-settle poll returning genuinely new server state.
-  const newerServer = { hidden: false, unread: false, seen_seq: "20", manual_unread_revision: null };
+  const newerServer = { hidden: false, unread: false, seen_seq: "20", manual_unread_revision: null, has_open_question: false };
   harness.setServerView(newerServer);
   await act(async () => {
     harness.viewCalls[0].reply.resolve({
@@ -470,12 +470,12 @@ it("prevents stale in-flight roster polls from flickering optimistic mark_chat_u
 
 it("clears unread at 0ms when clicking unselected agents, deduplicates clear_chat_unread, and does not flash back on switch", async () => {
   const manualAgent: LiveChatAgent = {
-    ...makeAgent({ hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "4" }),
+    ...makeAgent({ hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "4", has_open_question: false }),
     agent: AGENT_ID,
     alias: "42",
   };
   const autoAgent: LiveChatAgent = {
-    ...makeAgent({ hidden: false, unread: true, seen_seq: "5", manual_unread_revision: null }),
+    ...makeAgent({ hidden: false, unread: true, seen_seq: "5", manual_unread_revision: null, has_open_question: false }),
     agent: SECOND_AGENT_ID,
     alias: "43",
   };
@@ -545,7 +545,7 @@ it("clears unread at 0ms when clicking unselected agents, deduplicates clear_cha
 
 it("keeps settled clear_chat_unread and advance_chat_seen active when an unrelated field updates in a stale poll", async () => {
   useStore.getState().setActiveId(AGENT_ID);
-  const initial = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "4" };
+  const initial = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "4", has_open_question: false };
   const harness = setupLiveHarness(initial);
   const { queryClient } = renderWithProviders(
     <LiveChat client={harness.client}>
@@ -562,11 +562,11 @@ it("keeps settled clear_chat_unread and advance_chat_seen active when an unrelat
   await act(async () => {
     harness.viewCalls[0].reply.resolve({
       agent: AGENT_ID,
-      chat_view: { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: null },
+      chat_view: { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: null, has_open_question: false },
     });
     harness.viewCalls[1].reply.resolve({
       agent: AGENT_ID,
-      chat_view: { hidden: false, unread: false, seen_seq: "11", manual_unread_revision: null },
+      chat_view: { hidden: false, unread: false, seen_seq: "11", manual_unread_revision: null, has_open_question: false },
     });
     await Promise.resolve();
   });
@@ -575,7 +575,7 @@ it("keeps settled clear_chat_unread and advance_chat_seen active when an unrelat
   await waitFor(() => expect(harness.rosterQueue.length).toBeGreaterThanOrEqual(1));
   await act(async () => {
     harness.rosterQueue[harness.rosterQueue.length - 1].resolve([
-      makeAgent({ hidden: true, unread: true, seen_seq: "5", manual_unread_revision: "4" }),
+      makeAgent({ hidden: true, unread: true, seen_seq: "5", manual_unread_revision: "4", has_open_question: false }),
     ]);
     await Promise.resolve();
   });
@@ -592,7 +592,7 @@ it("keeps settled clear_chat_unread and advance_chat_seen active when an unrelat
   await waitFor(() => expect(harness.rosterQueue.length).toBeGreaterThan(nextIdx));
   await act(async () => {
     harness.rosterQueue[nextIdx].resolve([
-      makeAgent({ hidden: true, unread: false, seen_seq: "11", manual_unread_revision: null }),
+      makeAgent({ hidden: true, unread: false, seen_seq: "11", manual_unread_revision: null, has_open_question: false }),
     ]);
     await Promise.resolve();
   });
@@ -602,7 +602,7 @@ it("keeps settled clear_chat_unread and advance_chat_seen active when an unrelat
 
 it("clears unread at 0ms when picking an unselected agent from SearchOverlay", async () => {
   const manualAgent: LiveChatAgent = {
-    ...makeAgent({ hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "4" }),
+    ...makeAgent({ hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "4", has_open_question: false }),
     agent: AGENT_ID,
     alias: "42",
   };
@@ -654,7 +654,7 @@ it("clears unread at 0ms when picking an unselected agent from SearchOverlay", a
 
 it("keeps continuation available and omits readDocument/readActivity unless capabilities are granted", async () => {
   useStore.getState().setActiveId(AGENT_ID);
-  const initial = { hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null };
+  const initial = { hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null, has_open_question: false };
   const withoutCaps = setupLiveHarness(initial);
   const view = renderWithProviders(
     <LiveChat client={withoutCaps.client}>
@@ -683,7 +683,7 @@ it("keeps continuation available and omits readDocument/readActivity unless capa
 
 it("uses the roster run status for external and managed agents", async () => {
   useStore.getState().setActiveId(AGENT_ID);
-  const initial = { hidden: false, unread: false, seen_seq: "11", manual_unread_revision: null };
+  const initial = { hidden: false, unread: false, seen_seq: "11", manual_unread_revision: null, has_open_question: false };
   const extHarness = setupLiveHarness(initial, { kind: "external", status: "running" });
   const extView = renderWithProviders(
     <LiveChat client={extHarness.client}>
@@ -715,7 +715,7 @@ it("commits agent rename optimistically at 0ms, resists stale roster polls, and 
   const labelCalls: { body: Record<string, unknown>; reply: Deferred<unknown> }[] = [];
   const scope = { roster: null };
   const rowFor = (): LiveChatAgent => ({
-    ...makeAgent({ hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null }),
+    ...makeAgent({ hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null, has_open_question: false }),
     label: serverLabel,
   });
 

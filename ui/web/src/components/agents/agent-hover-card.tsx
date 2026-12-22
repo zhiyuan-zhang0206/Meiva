@@ -26,7 +26,7 @@ import { cn } from "@/lib/format/utils";
 import { harnessDisplayName } from "@/lib/harness/harness";
 import { useCoarsePointer } from "@/lib/input/use-coarse-pointer";
 import { FLEX, MIN_W_0 } from "@/lib/layout/layout";
-import { STATUS_MANUAL_UNREAD, STATUS_UNREAD } from "@/lib/shared-copy";
+import { attentionStatus } from "@/lib/shared-copy";
 
 const AGENT_HOVER_OPEN_DELAY_MS = 400;
 const AGENT_HOVER_WARMUP_MS = 300;
@@ -231,6 +231,7 @@ export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConv
   const now = useWallDate();
   const activeTime = agent.last_active_at ? formatRelative(agent.last_active_at, now) : null;
   const liveness = agentLivenessState(agent);
+  const attention = attentionStatus(agent.chat_view);
   const livenessText = liveness && (liveness === "unavailable" && agent.last_seen_at
     ? `Last contact ${formatRelative(agent.last_seen_at, now)}`
     : LIVE_LIVENESS_LABELS[liveness]);
@@ -258,14 +259,10 @@ export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConv
         )}
         <AgentModelDetails model={agent.llm_model} effort={agent.reasoning_effort} />
         {details}
-        {agent.chat_view?.unread && (
+        {attention !== null && (
           <p className={cn("items-center gap-1.5 text-[10.5px]", FLEX)}>
             <UnreadMark />
-            <span>
-              {agent.chat_view.manual_unread_revision !== null
-                ? STATUS_MANUAL_UNREAD
-                : STATUS_UNREAD}
-            </span>
+            <span>{attention}</span>
           </p>
         )}
       </div>

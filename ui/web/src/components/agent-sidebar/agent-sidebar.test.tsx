@@ -162,7 +162,7 @@ it("puts the working slot left of the attention bar and keeps it reserved when i
       {...handlers}
       liveAgents={[{
         agent, alias: "407", label: "Unread", status,
-        chat_view: { hidden: false, unread: true, seen_seq: "1", manual_unread_revision: null },
+        chat_view: { hidden: false, unread: true, seen_seq: "1", manual_unread_revision: null, has_open_question: false },
       }]}
     />
   );
@@ -180,6 +180,19 @@ it("puts the working slot left of the attention bar and keeps it reserved when i
   expect(slot.childElementCount).toBe(0);
   expect(slot.className).toBe(workingSlotClass);
   expect(screen.getByTestId("attention-bar")).toBe(bar);
+});
+
+it("keeps the attention bar on a read row while a question is open", () => {
+  wrap(
+    <AgentSidebar
+      {...handlers}
+      liveAgents={[{
+        agent: "0190a000-0000-7000-8000-000000000408", alias: "308", label: "Asking",
+        chat_view: { hidden: false, unread: false, seen_seq: "1", manual_unread_revision: null, has_open_question: true },
+      }]}
+    />,
+  );
+  expect(screen.getByTestId("attention-bar").getAttribute("aria-label")).toBe("Waiting for your answer");
 });
 
 it.each([false, true])("groups authorized agents by parent and sorts each branch newest first (mobile=%s)", (mobile) => {
@@ -219,7 +232,7 @@ it("shows live unread state and can unhide a parent without losing its visible c
   const roster = [
     {
       agent: parent, alias: "228", capabilities: { set_chat_visibility: true, mark_chat_unread: true },
-      chat_view: { hidden: true, unread: true, seen_seq: "0", manual_unread_revision: "1" },
+      chat_view: { hidden: true, unread: true, seen_seq: "0", manual_unread_revision: "1", has_open_question: false },
     },
     {
       agent: "0190a000-0000-7000-8000-000000000002", alias: "305", parent: { agent: parent },
@@ -249,7 +262,7 @@ it("skips multiple hidden roster rows and restores their branches when shown", (
   const first = "0190a000-0000-7000-8000-000000000102";
   const second = "0190a000-0000-7000-8000-000000000103";
   const child = "0190a000-0000-7000-8000-000000000104";
-  const hidden = { hidden: true, unread: false, seen_seq: "0", manual_unread_revision: null };
+  const hidden = { hidden: true, unread: false, seen_seq: "0", manual_unread_revision: null, has_open_question: false };
   wrap(<AgentSidebar {...handlers} liveAgents={[
     { agent: root, alias: "1" },
     { agent: first, alias: "2", parent: { agent: root }, chat_view: hidden },
@@ -272,7 +285,7 @@ it("dispatches sidebar actions while still rendering the supplied roster snapsho
   const roster = [{
     agent,
     alias: "2697",
-    chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: "19" },
+    chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: "19", has_open_question: false },
     capabilities: { set_chat_visibility: true, mark_chat_unread: true, clear_chat_unread: true },
   }] as const;
 
@@ -312,7 +325,7 @@ it("triggers clear_chat_unread immediately when clicking an unselected manually 
   const roster = [{
     agent,
     alias: "2699",
-    chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: "21" },
+    chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: "21", has_open_question: false },
     capabilities: { clear_chat_unread: true },
   }] as const;
 
@@ -338,7 +351,7 @@ it("does not clear unread when clicking a row while the document is hidden", () 
   const roster = [{
     agent,
     alias: "2700",
-    chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: "22" },
+    chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: "22", has_open_question: false },
     capabilities: { clear_chat_unread: true, advance_chat_seen: true },
   }] as const;
 
@@ -408,7 +421,7 @@ it("renders hosted and external roster rows, skipping a malformed row", async ()
         status: "idling",
         capabilities: { submit: true, stop: false },
         last_seen_at: "2026-12-15T08:00:00Z",
-        chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: null },
+        chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: null, has_open_question: false },
       },
       {
         agent: clusterUuid,

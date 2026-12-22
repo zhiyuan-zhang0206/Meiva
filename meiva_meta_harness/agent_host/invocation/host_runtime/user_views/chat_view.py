@@ -23,6 +23,7 @@ from meiva_meta_harness.domain.to_user.delivery.sqlite_store import (
     latest_publication_seq,
     timeline_head_seq,
 )
+from meiva_meta_harness.domain.to_user.questions import has_open_question
 
 
 class ChatViewSubmission(StrictJSON):
@@ -63,6 +64,7 @@ def read_chat_view(conn: Connection, *, born_displayed: bool) -> ChatViewState:
         unread=revision is not None or latest_publication_seq(conn) > attention.seen_seq,
         seen_seq=str(attention.seen_seq),
         manual_unread_revision=None if revision is None else str(revision),
+        has_open_question=has_open_question(conn),
     )
 
 

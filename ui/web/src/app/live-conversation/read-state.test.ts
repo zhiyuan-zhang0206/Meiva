@@ -15,7 +15,7 @@ const row: LiveChatAgent = {
   harness: "claude_code",
   alias: "42",
   capabilities: { submit: false, stop: false, advance_chat_seen: true, clear_chat_unread: true },
-  chat_view: { hidden: false, unread: true, seen_seq: "9", manual_unread_revision: "4" },
+  chat_view: { hidden: false, unread: true, seen_seq: "9", manual_unread_revision: "4", has_open_question: false },
 };
 
 interface ViewingCase {
@@ -76,7 +76,7 @@ it("writes visible replies at the tail and clears only the marker observed on en
 
   act(() => result.current(false));
   rerender({
-    agent: { ...row, chat_view: { hidden: false, unread: true, seen_seq: "11", manual_unread_revision: "5" } },
+    agent: { ...row, chat_view: { hidden: false, unread: true, seen_seq: "11", manual_unread_revision: "5", has_open_question: false } },
     latest: "12",
   });
   expect(write).toHaveBeenCalledTimes(2);
@@ -95,7 +95,7 @@ it("preserves a marker set in the open conversation before its tail is visible",
   );
   rerender({
     ...row,
-    chat_view: { hidden: false, unread: true, seen_seq: "9", manual_unread_revision: "5" },
+    chat_view: { hidden: false, unread: true, seen_seq: "9", manual_unread_revision: "5", has_open_question: false },
   });
   expect(write).not.toHaveBeenCalled();
 
@@ -112,7 +112,7 @@ it("clears unread on external agents via unified chat_view and when switching co
     kind: "external",
     status: "idling",
     alias: "9001",
-    chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: null },
+    chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: null, has_open_question: false },
     capabilities: {
       submit: true,
       stop: false,
@@ -126,7 +126,7 @@ it("clears unread on external agents via unified chat_view and when switching co
     ...externalA,
     agent: "0190a000-0000-7000-8000-000000009017",
     alias: "17",
-    chat_view: { hidden: false, unread: true, seen_seq: "2", manual_unread_revision: null },
+    chat_view: { hidden: false, unread: true, seen_seq: "2", manual_unread_revision: null, has_open_question: false },
   };
   const write = vi.fn().mockResolvedValue(undefined);
   const viewing = viewingSource(true, true);

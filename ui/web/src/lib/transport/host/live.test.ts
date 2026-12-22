@@ -521,7 +521,7 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
     harness: "external_mcp",
     status: "idling",
     last_seen_at: "2026-12-15T08:00:00Z",
-    chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: null },
+    chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: null, has_open_question: false },
     capabilities: {
       submit: true,
       stop: false,
@@ -538,7 +538,7 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
     if (path === `${base}/view`) {
       return Promise.resolve(Response.json({
         agent: external.agent,
-        chat_view: { hidden: false, unread: false, seen_seq: "12", manual_unread_revision: null },
+        chat_view: { hidden: false, unread: false, seen_seq: "12", manual_unread_revision: null, has_open_question: false },
       }));
     }
     return Promise.resolve(new Response(null, { status: 404 }));
@@ -553,7 +553,7 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
     hidden: false,
     unread: false,
     seen_seq: "12",
-    manual_unread_revision: null,
+    manual_unread_revision: null, has_open_question: false,
   });
   expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${base}/view`);
   expect(fetch.mock.calls.at(-1)?.[1].body).toBe(JSON.stringify({

@@ -1,4 +1,4 @@
-exports = ["delivery", "host_links.py", "host_workspace.py", "steps"]
+exports = ["delivery", "host_links.py", "host_workspace.py", "questions.py", "steps"]
 
 [uses]
 "__init__.py" = ["validators.py"]

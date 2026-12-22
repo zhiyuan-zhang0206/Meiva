@@ -155,7 +155,11 @@ def _receipt_examples(attachment: AttachmentInfo) -> dict[str, Example]:
     view = ChatViewReceipt(
         agent=_AGENT,
         chat_view=ChatViewState(
-            hidden=False, unread=False, seen_seq="0", manual_unread_revision=None
+            hidden=False,
+            unread=False,
+            seen_seq="0",
+            manual_unread_revision=None,
+            has_open_question=False,
         ),
     )
     return {

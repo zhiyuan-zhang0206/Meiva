@@ -26,7 +26,7 @@ import { cn } from "@/lib/format/utils";
 import { FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
 import { useStore } from "@/lib/state/store";
 import { useLiveChatView } from "@/lib/transport/transport-context";
-import { STATUS_MANUAL_UNREAD, STATUS_UNREAD, STATUS_WORKING, visibilityFailed } from "@/lib/shared-copy";
+import { attentionStatus, STATUS_WORKING, visibilityFailed } from "@/lib/shared-copy";
 
 export { validateLabelDraft };
 
@@ -110,8 +110,7 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
   const mayMark = Boolean(view && link.capabilities?.mark_chat_unread);
   const mayRename = Boolean(setLabel);
   const hasMenu = mayRename || (Boolean(updateView) && (mayHide || mayMark));
-  const hasUnread = view?.unread ?? false;
-  const unreadLabel = view?.manual_unread_revision ? STATUS_MANUAL_UNREAD : STATUS_UNREAD;
+  const attention = attentionStatus(view);
 
   useEffect(() => {
     if (!editing) {
@@ -270,11 +269,11 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
                     />
                   )}
                   <AgentRowWorkingSlot working={working} />
-                  {hasUnread && (
+                  {attention !== null && (
                     <span
                       role="img"
-                      aria-label={unreadLabel}
-                      title={unreadLabel}
+                      aria-label={attention}
+                      title={attention}
                       data-testid="attention-bar"
                       className={cn(ATTENTION_BAR_CLASS, "bg-meiva-sunset-orange")}
                     />

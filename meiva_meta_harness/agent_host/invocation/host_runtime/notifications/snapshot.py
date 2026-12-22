@@ -21,9 +21,6 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     HostScopeCheck,
     RosterCache,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.questions import (
-    read_open_questions,
-)
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
     display_name,
     effective_label,
@@ -43,6 +40,7 @@ from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
 from meiva_meta_harness.domain.to_user.delivery.preview import unread_preview
 from meiva_meta_harness.domain.to_user.delivery.read_state import read_state
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import latest_publication_seq
+from meiva_meta_harness.domain.to_user.questions import read_open_questions
 
 _log = logging.getLogger(__name__)
 

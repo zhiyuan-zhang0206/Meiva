@@ -17,6 +17,7 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.ask import AnswerQuestions, AskBatch
 from base.api_contracts.conversation.live_chat import (
     AdvanceChatSeen,
+    ClearChatUnread,
     MarkChatUnread,
     SetChatVisibility,
 )
@@ -55,6 +56,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_labe
     write_label,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
+    read_chat_view,
     write_chat_view,
 )
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
@@ -237,6 +239,13 @@ def _chat_view(world: _World, agent: UUID, command: object) -> None:
 def _set_label(world: _World, agent: UUID, text: str) -> None:
     with world.writes.local_turn_transaction(agent, write=True) as (conn, _):
         _ = write_label(conn, text)  # pyright: ignore[reportArgumentType]
+
+
+def _attention(world: _World, agent: UUID) -> tuple[bool, bool]:
+    """The roster's `(unread, has_open_question)` for one Agent."""
+    with world.writes.local_turn_transaction(agent, write=False) as (conn, _):
+        view = read_chat_view(conn, born_displayed=True)
+    return view.unread, view.has_open_question
 
 
 def _latest_publication_seq(world: _World, agent: UUID) -> int:
@@ -464,6 +473,43 @@ async def test_questions_open_replay_withdraw_answer_and_close(tmp_path: Path) -
     )
     assert resolved is not None
     assert await _snapshot(world) == NotificationSnapshot(unavailable_hosts=(), notifications=())
+
+
+def test_an_open_question_outlasts_reading_until_answered_or_closed(tmp_path: Path) -> None:
+    world = _World(tmp_path, {AGENT: _AgentSpec(label="Builder", alias=7)})
+    questions = HostQuestions(world.writes, fixed_now)
+    asked = questions.ask(
+        AGENT,
+        AskBatch.model_validate(
+            {
+                "questions": [
+                    {"title": title, "question": {"type": "text"}}
+                    for title in ("Deploy now?", "Label release")
+                ]
+            }
+        ),
+        OperationKey("ask-1"),
+        lambda _conn: None,
+    )
+    first, second = asked.ids
+    assert _attention(world, AGENT) == (False, True)
+
+    # Reading ends a manual mark, not the question.
+    _chat_view(world, AGENT, MarkChatUnread(action="mark_chat_unread"))
+    _chat_view(world, AGENT, ClearChatUnread(action="clear_chat_unread", observed_revision="1"))
+    assert _attention(world, AGENT) == (False, True)
+
+    questions.close(AGENT, first, lambda _conn: None)
+    assert _attention(world, AGENT) == (False, True)
+
+    _ = questions.answer(
+        AGENT,
+        AnswerQuestions.model_validate({"expected_ids": [second], "results": [{"id": second}]}),
+        OperationKey("answer-1"),
+        _USER,
+        lambda _state: None,
+    )
+    assert _attention(world, AGENT) == (False, False)
 
 
 async def test_eligibility_uses_live_visibility_birth_and_active_sets(
