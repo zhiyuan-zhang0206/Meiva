@@ -239,7 +239,7 @@ def _summary_awaits_reply(messages: list[AnyMessage]) -> bool:
 def auto_compact_will_fire(state: AgentState, agent: AgentSlices, *, catalog: ModelCatalog) -> bool:
     if _summary_awaits_reply(state.messages):
         return False
-    budget = resolve_context_budget(agent.brain.llm_model, agent.overrides, catalog=catalog)
+    budget = resolve_context_budget(agent.brain.llm_model, catalog=catalog)
     if _context_occupancy(state.messages) <= budget.hard_compact_tokens:
         return False
     return bool(conversation_messages(state.messages))
@@ -313,7 +313,7 @@ async def auto_compact_for_llm(
     occupancy = _context_occupancy(state.messages)
     agent = runtime.context.require_agent()
     catalog = require_model_catalog(runtime.context.require_catalog())
-    budget = resolve_context_budget(agent.brain.llm_model, agent.overrides, catalog=catalog)
+    budget = resolve_context_budget(agent.brain.llm_model, catalog=catalog)
     if occupancy <= budget.hard_compact_tokens:
         return None
     content_msgs = conversation_messages(state.messages)
@@ -511,9 +511,7 @@ def _reminder_content(
 # meiva:link meiva_harness/agent/graph/docs/context-window/preparation.md
 def reminder_due(state: AgentState, agent: AgentSlices, *, catalog: ModelCatalog) -> bool:
     occupancy = _context_occupancy(state.messages)
-    soft = resolve_context_budget(
-        agent.brain.llm_model, agent.overrides, catalog=catalog
-    ).soft_compact_tokens
+    soft = resolve_context_budget(agent.brain.llm_model, catalog=catalog).soft_compact_tokens
     if occupancy <= soft or not conversation_messages(state.messages):
         return False
     compact = state.compact

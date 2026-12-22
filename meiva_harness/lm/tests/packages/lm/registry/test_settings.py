@@ -12,7 +12,6 @@ from base.api_contracts.harness.model.model_catalog import (
     resolve_setting,
     tuning_field_names,
 )
-from base.host.env.agent_slices import per_agent_field_names
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.tests.packages.default_fields import default_field
 from meiva_harness.lm.tests.packages.model_catalog import AddModels
@@ -24,7 +23,7 @@ def test_shared_floor_applies_when_nothing_set(*, model_catalog: ModelCatalog) -
             "auto_compact_fraction",
             model="claude-sonnet-5",
             models=model_catalog.models,
-            explicit=default_field("auto_compact_fraction"),
+            explicit=None,
         )
         == 0.4
     )
@@ -33,7 +32,7 @@ def test_shared_floor_applies_when_nothing_set(*, model_catalog: ModelCatalog) -
             "compact_reminder_fraction",
             model="claude-sonnet-5",
             models=model_catalog.models,
-            explicit=default_field("compact_reminder_fraction"),
+            explicit=None,
         )
         == 0.3
     )
@@ -63,7 +62,7 @@ def test_deepseek_carries_per_model_compact_thresholds(*, model_catalog: ModelCa
             "auto_compact_fraction",
             model="deepseek-flash",
             models=model_catalog.models,
-            explicit=default_field("auto_compact_fraction"),
+            explicit=None,
         )
         == 0.512
     )
@@ -72,7 +71,7 @@ def test_deepseek_carries_per_model_compact_thresholds(*, model_catalog: ModelCa
             "compact_reminder_fraction",
             model="deepseek-flash",
             models=model_catalog.models,
-            explicit=default_field("compact_reminder_fraction"),
+            explicit=None,
         )
         == 0.374
     )
@@ -84,7 +83,7 @@ def test_unregistered_model_falls_back_to_shared_floor(*, model_catalog: ModelCa
             "auto_compact_fraction",
             model="no-such-model",
             models=model_catalog.models,
-            explicit=default_field("auto_compact_fraction"),
+            explicit=None,
         )
         == 0.4
     )
@@ -109,7 +108,7 @@ def test_per_model_default_wins_over_shared_floor(
             "auto_compact_fraction",
             model="deepseek-flash",
             models=model_catalog.models,
-            explicit=default_field("auto_compact_fraction"),
+            explicit=None,
         )
         == 0.9
     )
@@ -127,7 +126,7 @@ def test_per_model_default_wins_over_shared_floor(
             "compact_reminder_fraction",
             model="deepseek-flash",
             models=model_catalog.models,
-            explicit=default_field("compact_reminder_fraction"),
+            explicit=None,
         )
         == 0.3
     )
@@ -262,7 +261,7 @@ def test_explain_setting_names_the_winning_layer(
 
 def test_explain_setting_agrees_with_resolve_setting(*, model_catalog: ModelCatalog) -> None:
     for setting in tuning_field_names():
-        explicit = 0.33 if setting == "compact_reminder_fraction" else default_field(setting)
+        explicit = 0.33 if setting == "compact_reminder_fraction" else None
         runtime = resolve_setting(
             setting, model="claude-opus-5", models=model_catalog.models, explicit=explicit
         )
@@ -277,13 +276,6 @@ def test_explain_setting_rejects_a_non_tuning_field(*, model_catalog: ModelCatal
         explain_setting(
             "labeler_model", model="deepseek-flash", explicit=None, models=model_catalog.models
         )
-
-
-def test_compact_fractions_are_per_agent_overridable() -> None:
-    per_agent = per_agent_field_names()
-    assert "auto_compact_fraction" in per_agent
-    assert "compact_reminder_fraction" in per_agent
-    assert "reasoning_effort" in per_agent
 
 
 def test_resolve_setting_degrades_when_owning_domain_not_in_profile(
@@ -305,12 +297,12 @@ def test_resolve_setting_degrades_when_owning_domain_not_in_profile(
 def test_resolve_setting_still_reads_explicit_value_in_full_profile(
     *, model_catalog: ModelCatalog
 ) -> None:
-    explicit = default_field("auto_compact_fraction")
+    explicit = None
     value = resolve_setting(
         "auto_compact_fraction",
         model="deepseek-flash",
         models=model_catalog.models,
-        explicit=default_field("auto_compact_fraction"),
+        explicit=None,
     )
     expected = explain_setting(
         "auto_compact_fraction",

@@ -26,8 +26,17 @@ def _validate_with(overrides: dict[str, ModelSpec]) -> None:
     reg.validate_models({**catalog.models, **overrides}, prices=catalog.prices)
 
 
-def test_tuning_field_names_are_agent_setting_fields() -> None:
+# The compaction thresholds are set per model only; no agent setting overrides them.
+_MODEL_ONLY = frozenset(
+    {"auto_compact_fraction", "auto_compact_ceiling_tokens", "compact_reminder_fraction"}
+)
+
+
+def test_other_tuning_field_names_are_agent_setting_fields() -> None:
     for f in dataclass_fields(ModelTuning):
+        if f.name in _MODEL_ONLY:
+            assert f.name not in AGENT_SETTING_DEFAULTS
+            continue
         assert f.name in AGENT_SETTING_DEFAULTS, (
             f"ModelTuning.{f.name} has no matching agent setting — rename it in "
             f"base/api_contracts/harness/model/model_catalog.py to track the setting field"
@@ -87,6 +96,8 @@ def test_deepseek_stall_wave_ttft_default_is_150(*, model_catalog: ModelCatalog)
 
 def test_model_tuned_settings_default_to_none() -> None:
     for f in dataclass_fields(ModelTuning):
+        if f.name in _MODEL_ONLY:
+            continue
         assert AGENT_SETTING_DEFAULTS[f.name][1] is None, (
             f"agent setting {f.name!r} must leave its default to DEFAULT_TUNING"
         )
@@ -162,7 +173,7 @@ def test_deepseek_flash_registry_facts(*, model_catalog: ModelCatalog) -> None:
             "auto_compact_fraction",
             model="deepseek-flash",
             models=model_catalog.models,
-            explicit=default_field("auto_compact_fraction"),
+            explicit=None,
         )
         == 0.512
     )
@@ -171,7 +182,7 @@ def test_deepseek_flash_registry_facts(*, model_catalog: ModelCatalog) -> None:
             "compact_reminder_fraction",
             model="deepseek-flash",
             models=model_catalog.models,
-            explicit=default_field("compact_reminder_fraction"),
+            explicit=None,
         )
         == 0.374
     )

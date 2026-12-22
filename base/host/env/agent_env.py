@@ -98,9 +98,6 @@ class ModelOverrides:
     llm_stream_inter_chunk_timeout_seconds: float | None
     reasoning_effort: str | None
     claude_thinking_budget_tokens: int | None
-    auto_compact_fraction: float | None
-    auto_compact_ceiling_tokens: int | None
-    compact_reminder_fraction: float | None
 
     @classmethod
     def from_pins(cls, pins: Mapping[str, object] | None) -> ModelOverrides:

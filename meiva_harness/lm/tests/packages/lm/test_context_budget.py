@@ -3,20 +3,19 @@ from __future__ import annotations
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-from base.host.env.tests.configuration import model_overrides
 from meiva_harness.lm.attach.context_budget import (
     UnknownModelWindowError,
     latest_input_tokens,
     resolve_context_budget,
 )
 from meiva_harness.lm.catalog import ModelCatalog
+from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
 
 
 def test_budget_is_thirty_forty_percent_of_a_1m_window(*, model_catalog: ModelCatalog) -> None:
     budget = resolve_context_budget(
         "claude-sonnet-5",
         catalog=model_catalog,
-        overrides=model_overrides(),
     )
     assert budget.max_context_tokens == 1_000_000
     assert budget.hard_compact_tokens == 400_000
@@ -28,7 +27,6 @@ def test_deepseek_budget_is_374k_soft_512k_hard(*, model_catalog: ModelCatalog) 
     budget = resolve_context_budget(
         "deepseek-flash",
         catalog=model_catalog,
-        overrides=model_overrides(),
     )
     assert budget.max_context_tokens == 1_000_000
     assert budget.soft_compact_tokens == 374_000
@@ -39,7 +37,6 @@ def test_budget_scales_to_a_smaller_window(*, model_catalog: ModelCatalog) -> No
     budget = resolve_context_budget(
         "claude-haiku-4-5-20251001",
         catalog=model_catalog,
-        overrides=model_overrides(),
     )
     assert budget.max_context_tokens == 200_000
     assert budget.hard_compact_tokens == 80_000
@@ -56,7 +53,6 @@ def test_every_non_deepseek_spawnable_model_runs_the_flat_thirty_forty_rule(
             budget = resolve_context_budget(
                 model,
                 catalog=model_catalog,
-                overrides=model_overrides(),
             )
             window = budget.max_context_tokens
             assert budget.soft_compact_tokens == round(0.3 * window), model
@@ -66,8 +62,7 @@ def test_every_non_deepseek_spawnable_model_runs_the_flat_thirty_forty_rule(
 def test_fractions_are_configurable(*, model_catalog: ModelCatalog) -> None:
     budget = resolve_context_budget(
         "deepseek-flash",
-        catalog=model_catalog,
-        overrides=model_overrides(auto_compact_fraction=0.5, compact_reminder_fraction=0.25),
+        catalog=with_compact_tuning(model_catalog, hard=0.5, soft=0.25),
     )
     assert budget.hard_compact_tokens == 500_000
     assert budget.soft_compact_tokens == 250_000
@@ -77,12 +72,7 @@ def test_ceiling_caps_the_hard_threshold(*, model_catalog: ModelCatalog) -> None
     # meiva:link meiva_harness/lm/tests/packages/lm/docs/contracts.md
     budget = resolve_context_budget(
         "deepseek-flash",
-        catalog=model_catalog,
-        overrides=model_overrides(
-            auto_compact_fraction=0.8,
-            compact_reminder_fraction=0.6,
-            auto_compact_ceiling_tokens=150_000,
-        ),
+        catalog=with_compact_tuning(model_catalog, hard=0.8, soft=0.6, ceiling=150_000),
     )
     assert budget.hard_compact_tokens == 150_000
     assert budget.soft_compact_tokens == 112_500
@@ -91,19 +81,11 @@ def test_ceiling_caps_the_hard_threshold(*, model_catalog: ModelCatalog) -> None
 def test_ceiling_above_the_fraction_is_inert(*, model_catalog: ModelCatalog) -> None:
     capped = resolve_context_budget(
         "deepseek-flash",
-        catalog=model_catalog,
-        overrides=model_overrides(
-            auto_compact_fraction=0.8,
-            compact_reminder_fraction=0.6,
-            auto_compact_ceiling_tokens=900_000,
-        ),
+        catalog=with_compact_tuning(model_catalog, hard=0.8, soft=0.6, ceiling=900_000),
     )
     uncapped = resolve_context_budget(
         "deepseek-flash",
-        catalog=model_catalog,
-        overrides=model_overrides(
-            auto_compact_fraction=0.8, compact_reminder_fraction=0.6, auto_compact_ceiling_tokens=0
-        ),
+        catalog=with_compact_tuning(model_catalog, hard=0.8, soft=0.6, ceiling=0),
     )
     assert capped == uncapped
     assert uncapped.hard_compact_tokens == 800_000
@@ -116,7 +98,6 @@ def test_soft_stays_below_hard_for_every_spawnable_model(*, model_catalog: Model
             budget = resolve_context_budget(
                 model,
                 catalog=model_catalog,
-                overrides=model_overrides(),
             )
             assert 0 < budget.soft_compact_tokens < budget.hard_compact_tokens, model
             assert budget.hard_compact_tokens <= budget.max_context_tokens, model
@@ -127,7 +108,6 @@ def test_unknown_model_raises(*, model_catalog: ModelCatalog) -> None:
         resolve_context_budget(
             "no-such-model",
             catalog=model_catalog,
-            overrides=model_overrides(),
         )
 
 
@@ -141,7 +121,6 @@ def test_every_supported_model_resolves(*, model_catalog: ModelCatalog) -> None:
             resolve_context_budget(
                 model,
                 catalog=model_catalog,
-                overrides=model_overrides(),
             )
 
 

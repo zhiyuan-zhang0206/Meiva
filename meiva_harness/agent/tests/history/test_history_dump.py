@@ -61,6 +61,7 @@ from meiva_harness.agent.state import AgentState, ContextReset
 from meiva_harness.agent.tests.scripted_model import ScriptedChatModel
 from meiva_harness.agent.tests.test_compact import owning_inbox
 from meiva_harness.lm.providers.registry import build_model_catalog
+from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
 
 _PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -197,8 +198,6 @@ def _runtime_with_llm(
                 {
                     "history_dump_enabled": enabled,
                     "history_dump_keep": 5,
-                    "auto_compact_fraction": 1e-6,
-                    "compact_reminder_fraction": 1e-6,
                 },
                 default_reader=(
                     defaults()
@@ -206,7 +205,7 @@ def _runtime_with_llm(
                     else defaults(general__message_timestamps=timestamps_enabled)
                 ),
             ),
-            catalog=build_model_catalog(home=home),
+            catalog=with_compact_tuning(build_model_catalog(home=home), hard=1e-6, soft=1e-6),
             clock_factory=system_clock,
         )
     )

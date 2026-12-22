@@ -50,8 +50,10 @@ from meiva_harness.agent.graph.interrupt.tests.meiva_harness_host import as_meiv
 from meiva_harness.agent.graph.llm.tests.llm_support import ScriptedModel
 from meiva_harness.agent.graph.tests.node_output import messages_of
 from meiva_harness.agent.state import AgentState, CapabilitiesState, ContextReset
+from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.builtin_skills import builtin_identifiers
+from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
 
 _PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -78,6 +80,7 @@ def _runtime(
     agent_id: int | None = None,
     pins: Mapping[str, object] | None = None,
     llm: BaseChatModel | None = None,
+    catalog: ModelCatalog | None = None,
 ) -> Runtime[MeivaContext]:
     """Without a Meiva Harness host the node takes the container path."""
     ctx = MeivaContext(
@@ -91,7 +94,7 @@ def _runtime(
         llm=llm if llm is not None else AsyncMock(),
         agent=fixture_slices(pins, default_reader=defaults(agent__history_dump_enabled=False)),
         extensions=extensions,
-        catalog=build_model_catalog(home=meiva_home()),
+        catalog=catalog or build_model_catalog(home=meiva_home()),
         clock_factory=system_clock,
     )
     if not hosted:
@@ -460,11 +463,8 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
     _install_skill("alpha", "Alpha desc")
     tid = _TID
     registry = _registry("memory")
-    pins = {
-        "skills_to_inject_into_system_prompt": ["*"],
-        "auto_compact_fraction": 1e-6,
-        "compact_reminder_fraction": 1e-6,
-    }
+    pins = {"skills_to_inject_into_system_prompt": ["*"]}
+    catalog = with_compact_tuning(build_model_catalog(home=meiva_home()), hard=1e-6, soft=1e-6)
 
     established = await init_context_node(
         AgentState(),
@@ -473,6 +473,7 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
             registry,
             resources=hosted_resources,
             pins=pins,
+            catalog=catalog,
         ),
         _config(tid),
     )
@@ -499,6 +500,7 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
             registry,
             resources=hosted_resources,
             pins=pins,
+            catalog=catalog,
             llm=fake_llm,
         ),
         _config(tid),
@@ -518,6 +520,7 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
             registry,
             resources=hosted_resources,
             pins=pins,
+            catalog=catalog,
             llm=fake_llm,
         ),
         _config(tid),
@@ -541,6 +544,7 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
             registry,
             resources=hosted_resources,
             pins=pins,
+            catalog=catalog,
         ),
         _config(tid),
     )

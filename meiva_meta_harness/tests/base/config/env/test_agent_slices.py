@@ -123,8 +123,8 @@ def test_read_serves_a_setting_no_slice_names_from_the_pin_else_the_default() ->
 
 
 def test_overrides_from_pins_reads_only_the_pins() -> None:
-    overrides = ModelOverrides.from_pins({"auto_compact_fraction": 0.7, "unrelated": 1})
-    assert overrides.auto_compact_fraction == 0.7
+    overrides = ModelOverrides.from_pins({"claude_thinking_budget_tokens": 7, "unrelated": 1})
+    assert overrides.claude_thinking_budget_tokens == 7
     assert overrides.reasoning_effort is None
     assert ModelOverrides.from_pins(None) == ModelOverrides.from_pins({})
 

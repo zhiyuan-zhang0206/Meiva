@@ -15,8 +15,6 @@ from base.host.env.agent_env import ModelOverrides as ModelOverrides
 from base.host.env.agent_env import PromptCacheTtl as PromptCacheTtl
 from base.host.env.agent_env import built_from_values
 
-Cadence = Literal["once_per_compaction", "every_time"]
-
 # meiva:note
 # The owning defaults for the agent settings this module resolves. A value that has another owner
 # stays there: model tuning defaults live in `base.api_contracts.harness.model.model_catalog.DEFAULT_TUNING` (the `None` entries
@@ -25,12 +23,9 @@ Cadence = Literal["once_per_compaction", "every_time"]
 type SettingValue = bool | int | float | str | list[str] | None
 
 AGENT_SETTING_DEFAULTS: Mapping[str, tuple[str, SettingValue]] = {
-    "auto_compact_ceiling_tokens": ("agent", None),
-    "auto_compact_fraction": ("agent", None),
     "claude_cache_ttl": ("lm", "1h"),
     "claude_thinking_budget_tokens": ("lm", None),
     "commands_enabled": ("agent", True),
-    "compact_reminder_fraction": ("agent", None),
     "context_file_max_chars": ("agent", 30000),
     "exec_node_timeout_seconds": ("sandbox", 1200.0),
     "exec_output_accumulation_max_chars": ("sandbox", 1_000_000),
@@ -96,11 +91,7 @@ AGENT_SETTING_DEFAULTS: Mapping[str, tuple[str, SettingValue]] = {
     "skills_to_expand_at_start": ("agent", []),
     "skills_to_inject_into_system_prompt": ("agent", ["*", "meiva-workflow.*"]),
     "system_prompt_extra": ("agent", []),
-    "timeline_default_limit": ("display", 50),
-    "to_user_limit_reminder_cadence": ("agent", "once_per_compaction"),
     "to_user_soft_limit_words": ("agent", 1500),
-    "understanding_chunk_ratio": ("agent", 0.5),
-    "understanding_enabled": ("agent", False),
     "workspace_in_system_prompt": ("agent", True),
     "max_chain_depth": ("to_user", 16),
     "max_document_bytes": ("to_user", 1_048_576),
@@ -145,7 +136,6 @@ class Prompt:
     fast_acknowledgement: bool
     sdk_disable: tuple[str, ...]
     to_user_soft_limit_words: int
-    to_user_limit_reminder_cadence: Cadence
 
 
 @dataclass(frozen=True)
@@ -273,7 +263,6 @@ class AgentSlices:
         self,
         domain: str,
         field: Literal[
-            "understanding_chunk_ratio",
             "exec_node_timeout_seconds",
             "exec_timeout_seconds",
             "llm_retry_max_total_seconds",
@@ -297,7 +286,6 @@ class AgentSlices:
             "memory_inherit_max_block_chars",
             "memory_inherit_max_total_chars",
             "memory_per_agent_index_max_lines",
-            "timeline_default_limit",
             "to_user_soft_limit_words",
         ],
     ) -> int: ...
@@ -307,7 +295,6 @@ class AgentSlices:
         self,
         domain: str,
         field: Literal[
-            "understanding_enabled",
             "message_timestamps",
             "workspace_in_system_prompt",
             "prompt_sdk_overview_enabled",

@@ -5,11 +5,10 @@ The hard threshold is ``min(fraction * window, ceiling)``. All three factors are
 per-model: the window is the model's registry fact (``ModelSpec.context_window``),
 and the fraction and ceiling resolve through the per-model config layering
 (``resolve_setting``: code shared default 0.4 / 0.3 / no-ceiling < the model's
-registry tuning default < an explicit ``MEIVA_AUTO_COMPACT_FRACTION`` /
-``MEIVA_COMPACT_REMINDER_FRACTION`` / ``MEIVA_AUTO_COMPACT_CEILING_TOKENS`` env value
-< the per-agent overlay). No per-model threshold table for users to maintain:
-a model added to the registry gets correct thresholds for free, and one env value
-still pins the whole cluster when the user says so.
+registry tuning). ``ModelSpec.tuning`` is the one place to change a threshold: no
+environment variable or per-agent value reaches it. No per-model threshold table
+for users to maintain: a model added to the registry gets correct thresholds for
+free.
 
 The roster runs one flat rule — force-compact at 40% of the model's own window,
 remind at 30% — so no registry entry carries a compact fraction or ceiling of its
@@ -27,8 +26,7 @@ and advertised windows grew roughly 8x (128K -> 1M) while measured effective
 context did not move with them, so one fraction means a different absolute
 budget on a 200K model than on a 1M one, and every vendor window inflation
 loosens it again. The ceiling is the escape hatch for pinning an absolute
-trigger — per model in the registry, or cluster-wide via
-``MEIVA_AUTO_COMPACT_CEILING_TOKENS``. When it binds it scales the soft threshold
+trigger, per model in the registry. When it binds it scales the soft threshold
 by the same factor it scales the hard one, so the reminder keeps its
 proportional lead instead of collapsing onto the forced ceiling. Ceiling 0 = no
 cap, which is what the whole roster runs today.
@@ -55,7 +53,6 @@ from dataclasses import dataclass
 from langchain_core.messages import AIMessage, BaseMessage
 
 from base.api_contracts.harness.model.model_catalog import resolve_setting
-from base.host.env.agent_slices import ModelOverrides
 from meiva_harness.lm.catalog import ModelCatalog
 
 
@@ -79,9 +76,7 @@ class ContextBudget:
     hard_compact_tokens: int  # force-compact ceiling
 
 
-def resolve_context_budget(
-    model: str, overrides: ModelOverrides, *, catalog: ModelCatalog
-) -> ContextBudget:
+def resolve_context_budget(model: str, *, catalog: ModelCatalog) -> ContextBudget:
     """The context budget for ``model``: its window, plus the hard threshold
     ``min(auto_compact_fraction * window, auto_compact_ceiling_tokens)`` and the
     soft threshold scaled by the same factor the ceiling applied.
@@ -89,10 +84,6 @@ def resolve_context_budget(
     The providers are ensured loaded first, so the lookup below sees the
     registry a model build would see even when this call is the process's first
     registry use.
-
-    ``overrides`` is the agent's explicit values (its slices' ``overrides``): a threshold
-    the agent set wins over the model's default. Without it the thresholds are the
-    cluster's, which suits only a reader not serving one agent.
 
     Raises:
         UnknownModelWindowError: ``model`` has no registry ``context_window``.
@@ -111,19 +102,19 @@ def resolve_context_budget(
         "compact_reminder_fraction",
         model=model,
         models=catalog.models,
-        explicit=overrides.compact_reminder_fraction,
+        explicit=None,
     )
     hard_fraction: float = resolve_setting(
         "auto_compact_fraction",
         model=model,
         models=catalog.models,
-        explicit=overrides.auto_compact_fraction,
+        explicit=None,
     )
     ceiling: int = resolve_setting(
         "auto_compact_ceiling_tokens",
         model=model,
         models=catalog.models,
-        explicit=overrides.auto_compact_ceiling_tokens,
+        explicit=None,
     )
     hard_tokens = round(hard_fraction * window)
     soft_tokens = round(soft_fraction * window)

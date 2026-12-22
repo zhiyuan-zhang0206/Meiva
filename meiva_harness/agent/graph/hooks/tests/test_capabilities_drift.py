@@ -38,8 +38,10 @@ from meiva_harness.agent.graph.hooks.framework import framework_hooks
 from meiva_harness.agent.graph.interrupt.tests.meiva_harness_host import as_meiva_harness_host
 from meiva_harness.agent.state import AgentState, CapabilitiesState
 from meiva_harness.input_composer.prompt.live import skill_view
+from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.builtin_skills import builtin_identifiers
+from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
 
 ENVIRON = dict(os.environ)
 # The code tree's built-in skills sit in every live catalog; the assertions below name only the
@@ -61,11 +63,12 @@ def _runtime(
     *,
     hosted: bool,
     pins: Mapping[str, object] | None = None,
+    catalog: ModelCatalog | None = None,
 ) -> Runtime[MeivaContext]:
     ctx = MeivaContext(
         meiva_home=meiva_home(),
         agent=_slices(pins),
-        catalog=build_model_catalog(home=meiva_home()),
+        catalog=catalog or build_model_catalog(home=meiva_home()),
         clock_factory=system_clock,
         environ=ENVIRON,
     )
@@ -288,7 +291,7 @@ async def test_hook_defers_when_a_compaction_will_replace_the_window(skills_dir:
             state,
             _runtime(
                 hosted=True,
-                pins={"auto_compact_ceiling_tokens": 1},
+                catalog=with_compact_tuning(build_model_catalog(home=meiva_home()), ceiling=1),
             ),
             _CONFIG,
         )

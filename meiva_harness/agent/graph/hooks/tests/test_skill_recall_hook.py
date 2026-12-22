@@ -54,7 +54,7 @@ from meiva_harness.input_composer.recall.skill_recall import (
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.builtin_skills import builtin_identifiers
-from meiva_harness.lm.tests.packages.model_catalog import inert_keys
+from meiva_harness.lm.tests.packages.model_catalog import inert_keys, with_compact_tuning
 from meiva_harness.messages.kwargs import read_meiva_kwargs
 
 _PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)
@@ -269,7 +269,8 @@ async def test_an_exec_tail_without_a_new_inbound_does_not_fire(three_skills: Pa
 async def test_defers_when_auto_compact_will_fire(three_skills: Path) -> None:
     scorer = _Scorer({"beta": 0.9})
 
-    assert await _run(_state(_tail("user")), scorer, auto_compact_fraction=1e-6) is None
+    runtime = _runtime(with_compact_tuning(_catalog(scorer), hard=1e-6))
+    assert await SkillRecallHook()(_state(_tail("user")), runtime, _CONFIG) is None
     assert scorer.calls == []
 
 

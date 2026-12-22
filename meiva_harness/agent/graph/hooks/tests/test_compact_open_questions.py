@@ -18,14 +18,15 @@ from meiva.support.context.extensions import EMPTY
 from meiva_harness.agent.graph.hooks.compact import compact_reminder_update
 from meiva_harness.agent.state import AgentState
 from meiva_harness.lm.providers.registry import build_model_catalog
+from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
 
 _MODEL = "deepseek-flash"
 _NOW = datetime(2026, 10, 1, tzinfo=UTC)
 _TINY = 1e-6
 
 
-def _agent(**pins: float) -> AgentSlices:
-    return AgentSlices.resolve({"llm_model": _MODEL, **pins}, default_reader=defaults())
+def _agent() -> AgentSlices:
+    return AgentSlices.resolve({"llm_model": _MODEL}, default_reader=defaults())
 
 
 def _state() -> AgentState:
@@ -39,8 +40,8 @@ def _state() -> AgentState:
 def _reminder(questions: list[OpenQuestion]) -> str:
     update = compact_reminder_update(
         _state(),
-        _agent(compact_reminder_fraction=_TINY),
-        catalog=build_model_catalog(home=meiva_home()),
+        _agent(),
+        catalog=with_compact_tuning(build_model_catalog(home=meiva_home()), soft=_TINY),
         extensions=EMPTY,
         open_questions=questions,
         now=_NOW,

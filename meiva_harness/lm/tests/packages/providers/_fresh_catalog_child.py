@@ -4,7 +4,6 @@ import sys
 from dataclasses import replace
 
 from base.api_contracts.harness.model.model_catalog import resolve_available_model
-from base.host.env.agent_slices import ModelOverrides
 from base.paths import meiva_home
 from meiva_harness.lm.attach.context_budget import resolve_context_budget
 from meiva_harness.lm.providers import registry
@@ -35,7 +34,7 @@ def withdrawal() -> None:
 def budget(model: str) -> None:
     assert not hasattr(registry, "_STATE")
     catalog = registry.build_model_catalog(home=meiva_home())
-    result = resolve_context_budget(model, catalog=catalog, overrides=ModelOverrides.from_pins({}))
+    result = resolve_context_budget(model, catalog=catalog)
     emit(result.max_context_tokens)
 
 

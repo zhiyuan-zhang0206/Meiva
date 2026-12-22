@@ -19,15 +19,13 @@ from meiva_harness.agent.state import AgentState
 from meiva_harness.features.self_evolution import agent_runtime
 from meiva_harness.features.self_evolution.agent_runtime import TO_DO_BETTER_FILENAME
 from meiva_harness.lm.providers.registry import build_model_catalog
+from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
 
 
 def _slices(*, workspace_in_system_prompt: bool = True) -> AgentSlices:
     return AgentSlices.resolve(
         {
             "llm_model": "deepseek-flash",
-            "compact_reminder_fraction": 0.000001,
-            "auto_compact_fraction": 0.4,
-            "auto_compact_ceiling_tokens": 0,
         },
         default_reader=defaults(agent__workspace_in_system_prompt=workspace_in_system_prompt),
     )
@@ -38,7 +36,9 @@ def _runtime(slices: AgentSlices) -> Runtime[MeivaContext]:
         context=MeivaContext(
             identity=fixture_identity(1),
             agent=slices,
-            catalog=build_model_catalog(home=meiva_home()),
+            catalog=with_compact_tuning(
+                build_model_catalog(home=meiva_home()), hard=0.4, soft=1e-6
+            ),
             extensions=ExtensionRegistry((("meiva_self_evolution", agent_runtime.contribute()),)),
             clock_factory=system_clock,
             meiva_home=resolve_meiva_home(),

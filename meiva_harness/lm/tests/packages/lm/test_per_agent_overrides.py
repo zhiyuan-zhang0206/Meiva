@@ -10,7 +10,6 @@ from base.api_contracts.harness.model.model_catalog import resolve_setting
 from base.host.env.agent_slices import AgentSlices, ModelOverrides
 from base.host.env.tests.configuration import defaults, model_overrides
 from base.lm.provider_keys import ProviderKeys
-from meiva_harness.lm.attach.context_budget import resolve_context_budget
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.factory import build_chat_model
 from meiva_harness.lm.tests.packages.default_fields import default_field
@@ -23,9 +22,6 @@ _PINS: dict[str, Any] = {
     "llm_stream_inter_chunk_timeout_seconds": 33.5,
     "reasoning_effort": "low",
     "claude_thinking_budget_tokens": 4321,
-    "auto_compact_fraction": 0.81,
-    "auto_compact_ceiling_tokens": 123_456,
-    "compact_reminder_fraction": 0.77,
 }
 
 
@@ -143,59 +139,6 @@ def test_a_setting_outside_the_overrides_ignores_them(*, model_catalog: ModelCat
         model=_MODEL,
         models=model_catalog.models,
         explicit=default_field("llm_retry_max_attempts"),
-    )
-
-
-def test_the_context_budget_follows_the_agents_thresholds(*, model_catalog: ModelCatalog) -> None:
-    plain = resolve_context_budget(
-        _MODEL,
-        catalog=model_catalog,
-        overrides=model_overrides(),
-    )
-    pinned = resolve_context_budget(
-        _MODEL,
-        AgentSlices.resolve(
-            {"auto_compact_fraction": 0.9, "compact_reminder_fraction": 0.5},
-            default_reader=defaults(),
-        ).overrides,
-        catalog=model_catalog,
-    )
-    window = plain.max_context_tokens
-    assert pinned.hard_compact_tokens == round(0.9 * window)
-    assert pinned.soft_compact_tokens == round(0.5 * window)
-    assert pinned.hard_compact_tokens != plain.hard_compact_tokens
-
-
-def test_the_context_budget_follows_the_agents_ceiling(*, model_catalog: ModelCatalog) -> None:
-    plain = resolve_context_budget(
-        _MODEL,
-        catalog=model_catalog,
-        overrides=model_overrides(),
-    )
-    ceiling = plain.hard_compact_tokens // 2
-    capped = resolve_context_budget(
-        _MODEL,
-        AgentSlices.resolve(
-            {"auto_compact_ceiling_tokens": ceiling},
-            default_reader=defaults(),
-        ).overrides,
-        catalog=model_catalog,
-    )
-    assert capped.hard_compact_tokens == ceiling
-    assert capped.soft_compact_tokens < plain.soft_compact_tokens
-
-
-def test_without_overrides_the_context_budget_is_unchanged(*, model_catalog: ModelCatalog) -> None:
-    assert resolve_context_budget(
-        _MODEL,
-        AgentSlices.resolve(
-            default_reader=defaults(),
-        ).overrides,
-        catalog=model_catalog,
-    ) == resolve_context_budget(
-        _MODEL,
-        catalog=model_catalog,
-        overrides=model_overrides(),
     )
 
 

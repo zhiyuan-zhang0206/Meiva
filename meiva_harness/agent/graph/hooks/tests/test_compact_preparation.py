@@ -27,6 +27,7 @@ from meiva_harness.agent.messages import InboundTimes, inbound_message
 from meiva_harness.agent.state import AgentState, CompactState
 from meiva_harness.lm.catalog import require_model_catalog
 from meiva_harness.lm.providers.registry import build_model_catalog
+from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
 
 _PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -37,15 +38,12 @@ def _runtime(
     return Runtime(
         context=MeivaContext(
             agent=AgentSlices.resolve(
-                {
-                    "llm_model": "deepseek-flash",
-                    "compact_reminder_fraction": 0.000001,
-                    "auto_compact_fraction": 0.4,
-                    "auto_compact_ceiling_tokens": hard_ceiling,
-                },
+                {"llm_model": "deepseek-flash"},
                 default_reader=defaults(),
             ),
-            catalog=build_model_catalog(home=meiva_home()),
+            catalog=with_compact_tuning(
+                build_model_catalog(home=meiva_home()), hard=0.4, soft=1e-6, ceiling=hard_ceiling
+            ),
             extensions=extensions,
             clock_factory=system_clock,
         )

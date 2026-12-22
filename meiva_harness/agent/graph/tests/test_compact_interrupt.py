@@ -40,7 +40,9 @@ from meiva_harness.agent.graph.interrupt.tests.meiva_harness_host import as_meiv
 from meiva_harness.agent.graph.interrupt.tests.meiva_harness_stops import ScriptedStops
 from meiva_harness.agent.graph.llm.node import llm_node
 from meiva_harness.agent.state import AgentState, CompactState, checkpoint_msgpack_allowlist
+from meiva_harness.lm.catalog import require_model_catalog
 from meiva_harness.lm.providers.registry import build_model_catalog
+from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
 
 
 # meiva:note
@@ -95,10 +97,10 @@ def _runtime(
         llm=cast(BaseChatModel, model),
         rng=seeded_rng(),
         agent=fixture_slices(
-            {"auto_compact_fraction": 1e-6, "compact_reminder_fraction": 1e-6},
+            None,
             default_reader=defaults(),
         ),
-        catalog=build_model_catalog(home=meiva_home()),
+        catalog=with_compact_tuning(build_model_catalog(home=meiva_home()), hard=1e-6, soft=1e-6),
         clock_factory=system_clock,
         commands=CommandCatalog.system(
             skills=list, home=meiva_home(), read_field=lambda _domain, _field: True
@@ -206,7 +208,7 @@ async def test_compaction_returns_through_claim_then_generates_before_compacting
     # meiva:note
     # A real checkpoint round trip and a cancel must preserve the exemption.
     state = state.model_copy(update={"messages": _round_tripped(state.messages)})
-    catalog = build_model_catalog(home=meiva_home())
+    catalog = require_model_catalog(runtime.context.require_catalog())
     assert not auto_compact_will_fire(state, runtime.context.require_agent(), catalog=catalog)
     # meiva:note
     # The stop lands as the watcher leaves it: the turn halted, and the stop's passive note waiting

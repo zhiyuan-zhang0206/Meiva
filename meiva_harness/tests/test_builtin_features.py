@@ -36,7 +36,6 @@ from meiva_harness.lm.hosted_model import BoundModel
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.process import run_harness
 from meiva_harness.record_wire import database_path
-from meiva_harness.runtime import build_slices
 from meiva_harness.storage.schema import MEIVA_HARNESS_DB
 from meiva_harness.tests.fake_model import ScriptedHarnessModel
 from meiva_harness.tests.spec_fixture import MODEL, THREAD, make_launch_spec
@@ -95,7 +94,6 @@ def _reads_then_replies(path: Path, *, input_tokens: int) -> ScriptedHarnessMode
 def _above_the_reminder_threshold(spec: HarnessLaunchSpec) -> int:
     budget = resolve_context_budget(
         MODEL,
-        build_slices(spec.settings).overrides,
         catalog=build_model_catalog(home=spec.meiva_home),
     )
     tokens = budget.soft_compact_tokens + 1_000

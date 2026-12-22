@@ -43,6 +43,7 @@ from meiva_harness.agent.graph.hooks.compact import auto_compact_for_llm, genera
 from meiva_harness.agent.state import AgentState, CompactState, ContextReset
 from meiva_harness.agent.tests.scripted_model import ScriptedChatModel
 from meiva_harness.lm.providers.registry import build_model_catalog
+from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
 
 
 def _compact_tail(update: Mapping[str, object]) -> list[AnyMessage]:
@@ -95,10 +96,10 @@ def _runtime_with_llm(llm: BaseChatModel) -> Runtime[MeivaContext]:
         user_home=Path.home(),
         llm=llm,
         agent=fixture_slices(
-            {"auto_compact_fraction": 1e-6, "compact_reminder_fraction": 1e-6},
+            None,
             default_reader=defaults(),
         ),
-        catalog=build_model_catalog(home=meiva_home()),
+        catalog=with_compact_tuning(build_model_catalog(home=meiva_home()), hard=1e-6, soft=1e-6),
         clock_factory=system_clock,
     )
     return Runtime(context=ctx)

@@ -12,7 +12,9 @@ from base.paths import meiva_home
 from meiva.support.context.extensions import EMPTY
 from meiva_harness.agent.graph.hooks.compact import auto_compact_will_fire, compact_reminder_update
 from meiva_harness.agent.state import AgentState, CompactState
+from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.providers.registry import build_model_catalog
+from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
 
 _MODEL = "deepseek-flash"
 _TINY_FRACTION = 1e-6
@@ -27,14 +29,19 @@ def _state() -> AgentState:
     return AgentState(messages=messages)
 
 
-def _agent(**pins: float) -> AgentSlices:
-    return AgentSlices.resolve(
-        {"llm_model": _MODEL, **pins},
-        default_reader=defaults(),
+def _agent() -> AgentSlices:
+    return AgentSlices.resolve({"llm_model": _MODEL}, default_reader=defaults())
+
+
+def _catalog(
+    *, hard: float | None = None, soft: float | None = None, ceiling: int | None = None
+) -> ModelCatalog:
+    return with_compact_tuning(
+        build_model_catalog(home=meiva_home()), hard=hard, soft=soft, ceiling=ceiling
     )
 
 
-def test_an_unpinned_agent_is_below_its_models_thresholds() -> None:
+def test_a_short_conversation_is_below_its_models_thresholds() -> None:
     assert not auto_compact_will_fire(
         _state(), _agent(), catalog=build_model_catalog(home=meiva_home())
     )
@@ -52,31 +59,24 @@ def test_an_unpinned_agent_is_below_its_models_thresholds() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    "pin", [{"auto_compact_fraction": _TINY_FRACTION}, {"auto_compact_ceiling_tokens": 1}]
-)
-def test_an_agent_threshold_that_sits_below_the_conversation_forces_compaction(
-    pin: dict[str, float],
+@pytest.mark.parametrize("catalog", [_catalog(hard=_TINY_FRACTION), _catalog(ceiling=1)])
+def test_a_model_threshold_that_sits_below_the_conversation_forces_compaction(
+    catalog: ModelCatalog,
 ) -> None:
-    assert auto_compact_will_fire(
-        _state(), _agent(**pin), catalog=build_model_catalog(home=meiva_home())
-    )
+    assert auto_compact_will_fire(_state(), _agent(), catalog=catalog)
 
 
 def test_a_raised_force_threshold_is_what_keeps_a_long_conversation_going() -> None:
     state = _state()
-    tiny = _agent(auto_compact_fraction=_TINY_FRACTION)
-    assert auto_compact_will_fire(state, tiny, catalog=build_model_catalog(home=meiva_home()))
-    assert not auto_compact_will_fire(
-        state, _agent(auto_compact_fraction=0.9), catalog=build_model_catalog(home=meiva_home())
-    )
+    assert auto_compact_will_fire(state, _agent(), catalog=_catalog(hard=_TINY_FRACTION))
+    assert not auto_compact_will_fire(state, _agent(), catalog=_catalog(hard=0.9))
 
 
-def test_an_agent_reminder_threshold_below_the_conversation_injects_the_reminder() -> None:
+def test_a_model_reminder_threshold_below_the_conversation_injects_the_reminder() -> None:
     update = compact_reminder_update(
         _state(),
-        _agent(compact_reminder_fraction=_TINY_FRACTION),
-        catalog=build_model_catalog(home=meiva_home()),
+        _agent(),
+        catalog=_catalog(soft=_TINY_FRACTION),
         extensions=EMPTY,
         open_questions=[],
         now=_NOW,

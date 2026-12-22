@@ -21,9 +21,6 @@ EXEC_TEST_SETTINGS: dict[str, object] = {
     "llm_stream_inter_chunk_timeout_seconds": None,
     "reasoning_effort": None,
     "claude_thinking_budget_tokens": None,
-    "auto_compact_fraction": None,
-    "auto_compact_ceiling_tokens": None,
-    "compact_reminder_fraction": None,
 }
 
 

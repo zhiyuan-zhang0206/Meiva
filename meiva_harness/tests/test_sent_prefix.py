@@ -39,7 +39,6 @@ from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.hosted_model import BoundModel, bind_harness_model
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.process import run_harness
-from meiva_harness.runtime import build_slices
 from meiva_harness.tests.prefix_checking_api import (
     PrefixCheckingApi,
     RunCode,
@@ -135,7 +134,6 @@ def _attach(path: Path, size: tuple[int, int]) -> RunCode:
 def _soft_compact_tokens(spec: HarnessLaunchSpec) -> int:
     budget = resolve_context_budget(
         _MODEL,
-        build_slices(spec.settings).overrides,
         catalog=build_model_catalog(home=spec.meiva_home),
     )
     return budget.soft_compact_tokens + 1

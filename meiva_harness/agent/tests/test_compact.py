@@ -1,6 +1,6 @@
 from collections import deque
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -38,7 +38,9 @@ from meiva_harness.agent.graph.interrupt.tests.meiva_harness_host import as_meiv
 from meiva_harness.agent.hooks import Hook
 from meiva_harness.agent.state import AgentState, CompactState, ContextReset
 from meiva_harness.agent.tests.scripted_model import ScriptedChatModel
+from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.providers.registry import build_model_catalog
+from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
 
 
 def pinned_slices(
@@ -68,22 +70,27 @@ def compact_tail(update: Mapping[str, object] | None) -> list[AnyMessage]:
     return reset.tail
 
 
-def compact_slices(
+@dataclass(frozen=True)
+class CompactSetup:
+    slices: AgentSlices
+    catalog: ModelCatalog
+
+
+def compact_setup(
     *,
     timestamps_enabled: bool | None = None,
     auto_compact_tokens: int = 800_000,
     compact_reminder_tokens: int = 600_000,
-) -> AgentSlices:
-    model = pinned_slices().brain.llm_model
-    window = build_model_catalog(home=meiva_home()).models[model].context_window
+) -> CompactSetup:
+    slices = pinned_slices(timestamps_enabled=timestamps_enabled)
+    catalog = build_model_catalog(home=meiva_home())
+    window = catalog.models[slices.brain.llm_model].context_window
     assert window is not None
-    return pinned_slices(
-        {
-            "auto_compact_fraction": auto_compact_tokens / window,
-            "compact_reminder_fraction": compact_reminder_tokens / window,
-            "auto_compact_ceiling_tokens": 0,
-        },
-        timestamps_enabled=timestamps_enabled,
+    return CompactSetup(
+        slices,
+        with_compact_tuning(
+            catalog, hard=auto_compact_tokens / window, soft=compact_reminder_tokens / window
+        ),
     )
 
 
@@ -105,15 +112,15 @@ def _fake_llm_seq(*summaries: str) -> ScriptedChatModel:
 def runtime_with_llm(
     llm: BaseChatModel,
     *,
-    slices: AgentSlices,
+    setup: CompactSetup,
 ) -> Runtime[MeivaContext]:
     ctx = MeivaContext(
         identity=fixture_identity(1),
         meiva_home=resolve_meiva_home(),
         user_home=Path.home(),
         llm=llm,
-        agent=slices,
-        catalog=build_model_catalog(home=meiva_home()),
+        agent=setup.slices,
+        catalog=setup.catalog,
         clock_factory=system_clock,
     )
     return Runtime(context=ctx)
@@ -134,7 +141,7 @@ def _over_threshold_state() -> AgentState:
 
 
 async def test_auto_compact_triggers_on_real_input_tokens_not_chars():
-    slices = compact_slices(auto_compact_tokens=200_000)
+    setup = compact_setup(auto_compact_tokens=200_000)
     state = AgentState(
         messages=[
             SystemMessage(content="<sys>"),
@@ -153,14 +160,14 @@ async def test_auto_compact_triggers_on_real_input_tokens_not_chars():
     )
     result = await auto_compact_for_llm(
         state,
-        runtime_with_llm(make_fake_llm(LONG_SUMMARY), slices=slices),
+        runtime_with_llm(make_fake_llm(LONG_SUMMARY), setup=setup),
         fake_config(),
     )
     assert result is not None
 
 
 async def test_auto_compact_skips_when_input_tokens_below_ceiling_despite_chars():
-    slices = compact_slices(auto_compact_tokens=200_000)
+    setup = compact_setup(auto_compact_tokens=200_000)
     state = AgentState(
         messages=[
             SystemMessage(content="<sys>"),
@@ -174,14 +181,14 @@ async def test_auto_compact_skips_when_input_tokens_below_ceiling_despite_chars(
     )
     result = await auto_compact_for_llm(
         state,
-        runtime_with_llm(make_fake_llm(), slices=slices),
+        runtime_with_llm(make_fake_llm(), setup=setup),
         fake_config(),
     )
     assert result is None
 
 
 async def test_auto_compact_falls_back_to_chars_before_first_call():
-    slices = compact_slices(auto_compact_tokens=100)
+    setup = compact_setup(auto_compact_tokens=100)
     state = AgentState(
         messages=[
             SystemMessage(content="<sys>"),
@@ -191,18 +198,18 @@ async def test_auto_compact_falls_back_to_chars_before_first_call():
     )
     result = await auto_compact_for_llm(
         state,
-        runtime_with_llm(make_fake_llm(LONG_SUMMARY), slices=slices),
+        runtime_with_llm(make_fake_llm(LONG_SUMMARY), setup=setup),
         fake_config(),
     )
     assert result is not None
 
 
 async def test_auto_compact_hook_returns_none_when_under_threshold():
-    slices = compact_slices(auto_compact_tokens=1_000_000)
+    setup = compact_setup(auto_compact_tokens=1_000_000)
     state = AgentState(messages=[HumanMessage(content="hi" * 100)], halted=False)
     result = await auto_compact_for_llm(
         state,
-        runtime_with_llm(make_fake_llm(), slices=slices),
+        runtime_with_llm(make_fake_llm(), setup=setup),
         fake_config(),
     )
     assert result is None
@@ -211,12 +218,12 @@ async def test_auto_compact_hook_returns_none_when_under_threshold():
 async def test_auto_compact_hook_clears_history_and_parks_summary(
     loguru_records: LogRecords,
 ):
-    slices = compact_slices(auto_compact_tokens=1, timestamps_enabled=False)
+    setup = compact_setup(auto_compact_tokens=1, timestamps_enabled=False)
     state = _over_threshold_state()
 
     fake_llm = make_fake_llm(LONG_SUMMARY)
     result = await auto_compact_for_llm(
-        state, runtime_with_llm(fake_llm, slices=slices), fake_config()
+        state, runtime_with_llm(fake_llm, setup=setup), fake_config()
     )
 
     assert result is not None
@@ -249,42 +256,42 @@ async def test_auto_compact_hook_clears_history_and_parks_summary(
 
 
 async def test_auto_compact_hook_skips_when_no_conversation():
-    slices = compact_slices(auto_compact_tokens=1)
+    setup = compact_setup(auto_compact_tokens=1)
     state = AgentState(messages=[SystemMessage(content="x" * 100)], halted=False)
 
     llm = make_fake_llm()
-    result = await auto_compact_for_llm(state, runtime_with_llm(llm, slices=slices), fake_config())
+    result = await auto_compact_for_llm(state, runtime_with_llm(llm, setup=setup), fake_config())
     assert result is None
     assert llm.requests == []
 
 
 async def test_auto_compact_hook_raises_when_summary_empty_every_attempt():
-    slices = compact_slices(auto_compact_tokens=1)
+    setup = compact_setup(auto_compact_tokens=1)
     llm = make_fake_llm(summary_text="")
     state = _over_threshold_state()
 
     with pytest.raises(CompactionFailedError, match="no usable summary across"):
-        await auto_compact_for_llm(state, runtime_with_llm(llm, slices=slices), fake_config())
+        await auto_compact_for_llm(state, runtime_with_llm(llm, setup=setup), fake_config())
     assert len(llm.requests) == COMPACT_MAX_ATTEMPTS
 
 
 async def test_auto_compact_hook_raises_when_summary_short_every_attempt():
-    slices = compact_slices(auto_compact_tokens=1)
+    setup = compact_setup(auto_compact_tokens=1)
     llm = make_fake_llm("too short")
     state = _over_threshold_state()
 
     with pytest.raises(CompactionFailedError, match="no usable summary across"):
-        await auto_compact_for_llm(state, runtime_with_llm(llm, slices=slices), fake_config())
+        await auto_compact_for_llm(state, runtime_with_llm(llm, setup=setup), fake_config())
 
     assert len(llm.requests) == COMPACT_MAX_ATTEMPTS
 
 
 async def test_auto_compact_hook_retries_short_then_accepts_long():
-    slices = compact_slices(auto_compact_tokens=1, timestamps_enabled=False)
+    setup = compact_setup(auto_compact_tokens=1, timestamps_enabled=False)
     llm = _fake_llm_seq("too short", LONG_SUMMARY)
     state = _over_threshold_state()
 
-    result = await auto_compact_for_llm(state, runtime_with_llm(llm, slices=slices), fake_config())
+    result = await auto_compact_for_llm(state, runtime_with_llm(llm, setup=setup), fake_config())
 
     assert result is not None
     assert len(llm.requests) == 2
@@ -306,7 +313,7 @@ async def test_compact_reminder_passthrough_none(
 ):
     state_cls, wrap_fn = meiva_compact_loaded
 
-    slices = compact_slices(auto_compact_tokens=1_000_000)
+    setup = compact_setup(auto_compact_tokens=1_000_000)
     state = state_cls(
         messages=[HumanMessage(content="hi")],
         halted=False,
@@ -314,7 +321,7 @@ async def test_compact_reminder_passthrough_none(
     )
     result = await wrap_fn(
         state,
-        runtime_with_llm(make_fake_llm(), slices=slices),
+        runtime_with_llm(make_fake_llm(), setup=setup),
         fake_config(),
     )
     assert result is None
@@ -333,13 +340,13 @@ async def test_compact_reminder_zero_to_one(
     state_cls, _ = meiva_compact_loaded
     wrap_fn = auto_compact_for_llm
 
-    slices = compact_slices(auto_compact_tokens=1)
+    setup = compact_setup(auto_compact_tokens=1)
     state = state_cls(
         messages=_over_threshold_messages(), halted=False, compact=CompactState(version=0)
     )
     result = await wrap_fn(
         state,
-        runtime_with_llm(make_fake_llm(LONG_SUMMARY), slices=slices),
+        runtime_with_llm(make_fake_llm(LONG_SUMMARY), setup=setup),
         fake_config(),
     )
     assert result is not None
@@ -355,13 +362,13 @@ async def test_compact_reminder_increments_from_existing(
     state_cls, _ = meiva_compact_loaded
     wrap_fn = auto_compact_for_llm
 
-    slices = compact_slices(auto_compact_tokens=1)
+    setup = compact_setup(auto_compact_tokens=1)
     state = state_cls(
         messages=_over_threshold_messages(), halted=False, compact=CompactState(version=5)
     )
     result = await wrap_fn(
         state,
-        runtime_with_llm(make_fake_llm(LONG_SUMMARY), slices=slices),
+        runtime_with_llm(make_fake_llm(LONG_SUMMARY), setup=setup),
         fake_config(),
     )
     assert result is not None
