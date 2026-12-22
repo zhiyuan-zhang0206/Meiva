@@ -16,7 +16,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases
     FleetAliasStore,
 )
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
-from meiva_meta_harness.fleet.aliases import FleetAliasSync
+from meiva_meta_harness.fleet.aliases import SYNC_INTERVAL_S, FleetAliasSync
 
 
 def _agent(index: int) -> UUID:
@@ -166,9 +166,26 @@ async def test_a_round_copies_missed_aliases_and_names_the_waiting_agents(
     fleet.deaf.clear()
     fleet.unnamed["air"].append(_agent(2))
 
-    await fleet.hosts["air"].sync()
+    _ = await fleet.hosts["air"].sync()
 
     assert fleet.tables() == [({_agent(1): 1, _agent(2): 2}, {})] * 2
+
+
+async def test_a_host_that_starts_a_moment_later_is_asked_again_soon(tmp_path: Path) -> None:
+    fleet = _Fleet(tmp_path, "air", "mini")
+    fleet.hosts["mini"].store.record({_agent(1): 1})
+    fleet.down.add("mini")
+    air = fleet.hosts["air"]
+
+    waits = [await air.sync() for _ in range(8)]
+    assert waits == [1, 2, 4, 8, 16, 32, SYNC_INTERVAL_S, SYNC_INTERVAL_S]
+
+    fleet.down.clear()
+    assert await air.sync() == SYNC_INTERVAL_S
+    assert air.store.alias(_agent(1)) == 1
+
+    fleet.down.add("mini")
+    assert await air.sync() == 1
 
 
 async def test_a_host_alone_needs_no_one(tmp_path: Path) -> None:

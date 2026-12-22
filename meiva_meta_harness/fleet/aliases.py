@@ -75,7 +75,7 @@ class FleetAliasSync:
         self._refused: str | None = None
         # Two hosts that claim at once can both fail; each retries after its own delay.
         self._retry_s = 1.0 + 2.0 * sorted({store.node, *peers}).index(store.node)
-        self._next_s = SYNC_INTERVAL_S
+        self._missing_s = self._retry_s
         self._loop = asyncio.get_running_loop()
 
     def wake(self) -> None:
@@ -152,28 +152,36 @@ class FleetAliasSync:
             log_level=logging.DEBUG,
         )
 
-    async def sync(self) -> None:
-        """Copy what peers have settled, then name the Agents here that wait for an alias."""
-        self._next_s = SYNC_INTERVAL_S
+    async def sync(self) -> float:
+        """Copy what peers have settled, then name the Agents here that wait for an alias.
+
+        Returns the seconds until the next round is due."""
         read = await self._ask(ReadAliases())
         self._report_lost(frozenset(read.unavailable_hosts))
         for reply in read.replies.values():
             await asyncio.to_thread(self.store.record, reply.settled)
-        if not read.unavailable_hosts:
-            await self._name_waiting()
+        if read.unavailable_hosts:
+            # Hosts that restart together miss each other by seconds, a sleeping laptop is away for
+            # hours: ask again soon, then ever less often.
+            due_s = self._missing_s
+            self._missing_s = min(2 * due_s, SYNC_INTERVAL_S)
+            return due_s
+        self._missing_s = self._retry_s
+        return await self._name_waiting()
 
-    async def _name_waiting(self) -> None:
+    async def _name_waiting(self) -> float:
         try:
             for agent in await self._unnamed():
                 _ = await self.claim_alias(agent)
         except _ContendedError:
-            self._next_s = self._retry_s
+            return self._retry_s
         except FleetAliasError as error:
             if str(error) != self._refused:
                 _log.warning("Agents wait for an alias: %s", error)
                 self._refused = str(error)
         else:
             self._refused = None
+        return SYNC_INTERVAL_S
 
     def _report_lost(self, lost: frozenset[str]) -> None:
         # A sleeping laptop is normal: say when a peer goes and when it returns, not each time.
@@ -186,17 +194,18 @@ class FleetAliasSync:
     async def run(self, stop: asyncio.Event) -> None:
         while not stop.is_set():
             self._wake.clear()
+            due_s = SYNC_INTERVAL_S
             try:
-                await self.sync()
+                due_s = await self.sync()
             except (OSError, RuntimeError, SQLiteError, ValueError):
                 _log.exception("Fleet alias sync failed")
-            await self._next_round(stop)
+            await self._next_round(stop, due_s)
 
-    async def _next_round(self, stop: asyncio.Event) -> None:
-        """Wait out the interval, unless the Host stops or an Agent needs an alias first."""
+    async def _next_round(self, stop: asyncio.Event, due_s: float) -> None:
+        """Wait `due_s`, unless the Host stops or an Agent needs an alias first."""
         async with asyncio.TaskGroup() as group:
             waits = {group.create_task(stop.wait()), group.create_task(self._wake.wait())}
-            _ = await asyncio.wait(waits, timeout=self._next_s, return_when=asyncio.FIRST_COMPLETED)
+            _ = await asyncio.wait(waits, timeout=due_s, return_when=asyncio.FIRST_COMPLETED)
             for wait in waits:
                 _ = wait.cancel()
 
