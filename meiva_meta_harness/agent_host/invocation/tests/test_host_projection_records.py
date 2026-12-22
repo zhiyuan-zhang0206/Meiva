@@ -6,6 +6,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
+import pytest
+
 from base.lm.harness.antigravity.transcript.input_store import (
     BoundInput,
     input_row_digest,
@@ -729,6 +731,38 @@ def test_agy_steered_inputs_open_turn_and_non_background_message(tmp_path: Path)
     )
     ignored = scan_external_record(source, _AGY_SESSION, (), now=_NOW)
     assert ignored.turns == ()
+
+
+@pytest.mark.parametrize("opener_bound", [True, False], ids=["forgotten-key", "typed-in-cli"])
+def test_agy_input_after_an_unanswered_foreign_input_opens_its_own_turn(
+    tmp_path: Path, opener_bound: bool
+) -> None:
+    # An input the CLI never answered, which is not one of this host's inputs (bound to a key the
+    # host no longer knows, or typed into the CLI), leaves an open turn. Our next input opens its
+    # own turn instead of steering into that one.
+    home, workspace = tmp_path, tmp_path / "work"
+    workspace.mkdir()
+    path = transcript_paths(_AGY_SESSION, home=home)[0]
+    path.parent.mkdir(parents=True)
+    conn = _database()
+    inbox_id, key = _fact(conn, "agy-after-foreign", "now")
+    rows = [
+        _agy_input_row("forgotten", "unanswered", step=0),
+        _agy_input_row(key, "now", step=1),
+        _agy_planner_row("MEIVA_DISPLAY_TO_USER\nreply", step=2),
+    ]
+    offsets = _write_agy(path, rows)
+    foreign = [(rows[0], offsets[0], "forgotten")] if opener_bound else []
+    _bind_agy(path, [*foreign, (rows[1], offsets[1], key)])
+    source = ExternalRecordSource("antigravity", home, workspace)
+    scan = scan_external_record(source, _AGY_SESSION, (key,), now=_NOW)
+    assert not scan.gaps
+    (turn,) = scan.turns
+    assert turn.input_keys == (key,)
+    assert turn.result.provider_turn_id == f"agy:{offsets[1]}"
+    _ = follow_external_record(conn, source, _AGY_SESSION, now=_NOW)
+    stored = read_projected_turn_for_inbox(conn, inbox_id)
+    assert stored is not None and stored.status is ProjectedTurnStatus.COMPLETED
 
 
 def test_agy_open_turn_waits_for_writer_then_interrupts(tmp_path: Path) -> None:

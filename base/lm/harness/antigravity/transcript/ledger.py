@@ -49,6 +49,14 @@ class AgyLedgerTurn:
     failure_detail: str | None
 
 
+# meiva:note
+# What opened a turn: one of our inputs ("input"), a human row that is not one of our inputs
+# ("foreign": typed into the CLI, or bound to a key this host no longer knows), or the CLI itself
+# ("cli"). Only an "input" turn takes a steer, so a turn's inputs pair one to one with its start
+# and steered offsets.
+type _Opener = Literal["input", "foreign", "cli"]
+
+
 class _State:
     __slots__ = (
         "end",
@@ -69,7 +77,7 @@ class _State:
     started: object
     ended: object
 
-    def __init__(self, name: str, origin: Literal["input", "cli"], start: int, end: int) -> None:
+    def __init__(self, name: str, origin: _Opener, start: int, end: int) -> None:
         self.name, self.origin, self.start, self.end = name, origin, start, end
         self.planners: list[int] = []
         self.steered: list[int] = []
@@ -99,7 +107,7 @@ def _terminal(state: _State) -> Literal["completed", "failed"] | None:
 
 
 def _open_state(
-    row: LedgerRow, origin: Literal["input", "cli"], states: dict[str, _State], order: list[str]
+    row: LedgerRow, origin: _Opener, states: dict[str, _State], order: list[str]
 ) -> _State:
     name = f"agy:{row.offset}"
     state = _State(name, origin, row.offset, row.offset)
@@ -166,12 +174,16 @@ def _human_row(
 ) -> _State:
     entries, states, order = sink
     key = wires.get(human.wire_id) if isinstance(human.wire_id, str) else None
-    steers = key is not None and current is not None
-    if steers and current is not None and current.origin == "input" and _terminal(current) is None:
+    if (
+        key is not None
+        and current is not None
+        and current.origin == "input"
+        and _terminal(current) is None
+    ):
         current.steered.append(row.offset)
         _add_entries(entries, row, (human,), current, steered=human)
         return current
-    state = _open_state(row, "input", states, order)
+    state = _open_state(row, "foreign" if key is None else "input", states, order)
     _add_entries(entries, row, (human,), state)
     return state
 
