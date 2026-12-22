@@ -8,13 +8,15 @@ from sqlite3 import Connection
 from uuid import UUID
 
 from base.api_contracts.conversation.live_chat import ConversationStreamUnavailableError
-from base.api_contracts.conversation.timeline_v4 import RunStateFrame
+from base.api_contracts.conversation.timeline_v4 import QuestionsStepsFrame, RunStateFrame
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.domain.inbox.host_write import (
     NotCurrentHostError,
     PrincipalNotAuthorizedError,
 )
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
+from meiva_meta_harness.domain.to_user.questions import open_question_ids
+from meiva_meta_harness.domain.to_user.steps.host_store import read_agent_steps
 
 from .agent_directory import AmbiguousAgentAliasError, DirectoryUnavailableError
 from .live_chat import ConversationReplay, ConversationStreams
@@ -76,7 +78,14 @@ class LocalConversation:
                 agent, write=False, authorize=local_host_scope(self.host)
             ) as (conn, _):
                 return ConversationReplay(
-                    _STORE.read_changes_since(conn, cursor), self.read_run(agent, conn)
+                    _STORE.read_changes_since(conn, cursor),
+                    (
+                        self.read_run(agent, conn),
+                        QuestionsStepsFrame(
+                            open_question_ids=open_question_ids(conn),
+                            steps_updated_at=read_agent_steps(conn).updated_at,
+                        ),
+                    ),
                 )
 
         try:

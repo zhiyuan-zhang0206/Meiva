@@ -7,7 +7,7 @@ import { Composer } from "@/components/conversation/composer";
 import { UnifiedComposerDock } from "@/components/conversation/dock/unified-composer-dock";
 import { TimelineView } from "@/components/timeline";
 import { withoutTimelineDuplicates } from "@/lib/agents/use-pending-messages";
-import type { PendingQuestion } from "@/lib/contracts/types";
+import type { AgentStepsSnapshot, PendingQuestion } from "@/lib/contracts/types";
 import { useStore } from "@/lib/state/store";
 import { createLiveChatClient, type LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent, TimelineItemV4, TimelinePageV4 } from "@/lib/transport/host/live-wire";
@@ -82,12 +82,15 @@ function Harness({
   );
 }
 
-function renderHarness(client: ReturnType<typeof createLiveChatClient>) {
+function renderHarness(
+  client: ReturnType<typeof createLiveChatClient>,
+  onReady?: (conv: ReturnType<typeof useLiveConversation>) => void,
+) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return renderWithBrowser(
     <WallClockProvider wallNow={() => Date.parse("2026-12-21T00:00:05Z")}>
       <QueryClientProvider client={qc}>
-        <Harness client={client} />
+        <Harness client={client} onReady={onReady} />
       </QueryClientProvider>
     </WallClockProvider>,
   );
@@ -165,6 +168,65 @@ describe("useLiveConversation v4 single-track flow", () => {
       emitFrame?.({ type: "resync", head_seq: "4", head_rev: "10", reason: "cursor_behind" });
     });
     await waitFor(() => expect(screen.getByText("Reloaded snapshot")).toBeTruthy());
+  });
+
+  it("reads the questions and the steps again when the stream names others than it holds", async () => {
+    const scope = { roster: { agents: [row], unavailableHosts: [] } };
+    const question = (id: number): PendingQuestion => ({
+      id, title: `Question ${id}`, content: null, created_at: "2026-12-21T00:00:00Z", question: { type: "text" },
+    });
+    let open = [question(1)];
+    let steps: AgentStepsSnapshot = { goal: null, steps: [], updated_at: null, max_visible_items: 6 };
+    const reads = { questions: 0, steps: 0 };
+    let emitFrame: ((frame: LiveChatFrame) => void) | undefined;
+    let conv: ReturnType<typeof useLiveConversation> | undefined;
+    const client = createLiveChatClient(
+      () => scope,
+      (path) => {
+        if (path.includes("/questions")) {
+          reads.questions += 1;
+          return Promise.resolve({ open });
+        }
+        if (path.includes("/steps")) {
+          reads.steps += 1;
+          return Promise.resolve(steps);
+        }
+        return Promise.resolve(v4Page([], { head_seq: "0", head_rev: "0" }));
+      },
+      (_path, signal, emit) => {
+        emitFrame = emit;
+        return new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      },
+    );
+    renderHarness(client, (next) => { conv = next; });
+    const names = (ids: number[], at: string | null) =>
+      act(() => emitFrame?.({ type: "questions_steps", open_question_ids: ids, steps_updated_at: at }));
+    await waitFor(() => {
+      expect(emitFrame).toBeDefined();
+      expect(conv?.pendingQuestions.map((q) => q.id)).toEqual([1]);
+      expect(conv?.steps).toBeDefined();
+    });
+
+    // What the page holds already is not read again.
+    names([1], null);
+    expect(reads).toEqual({ questions: 1, steps: 1 });
+
+    open = [question(1), question(2)];
+    names([1, 2], null);
+    await waitFor(() => expect(conv?.pendingQuestions.map((q) => q.id)).toEqual([1, 2]));
+    open = [];
+    names([], null);
+    await waitFor(() => expect(conv?.pendingQuestions).toEqual([]));
+    expect(reads).toEqual({ questions: 3, steps: 1 });
+
+    const at = "2026-12-21T00:00:04Z";
+    steps = {
+      goal: "Ship", updated_at: at, max_visible_items: 6,
+      steps: [{ title: "Look", status: "in_progress", status_changed_at: at }],
+    };
+    names([], at);
+    await waitFor(() => expect(conv?.steps?.steps.map((step) => step.title)).toEqual(["Look"]));
+    expect(reads).toEqual({ questions: 3, steps: 2 });
   });
 
   it("loads older pages with before_seq and renders Two-Layer system_note icons and peer sender badge", async () => {

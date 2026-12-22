@@ -107,7 +107,6 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     memory_cluster_token: str | None = field(default=None, repr=False)
     send_schedule_message: Callable[[UUID, str, str], None] | None = None
     notify: Callable[[UUID], None] | None = None
-    steps_notify: Callable[[UUID], None] | None = None
     lifecycle: LifecycleAccess = field(default_factory=LifecycleAccess)
     user: UserAccess = field(default_factory=UserAccess)
     read_liveness: ReadLiveness | None = None
@@ -138,7 +137,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             writes=self.writes,
             inbox=self._mailbox(),
             questions=HostQuestions(self.writes, self.clock),
-            steps=HostSteps(self.writes, self.clock, self.steps_notify),
+            steps=HostSteps(self.writes, self.clock),
             record_free_check=require_record_free,
             bridge_inbox=ClientInbox(self.writes, self._sender, require_bridge),
             require_claimed=None
@@ -281,7 +280,6 @@ def build_external_mcp_router(
     memory_semantic: SemanticMemory | None = None,
     memory_cluster_token: str | None = None,
     send_schedule_message: Callable[[UUID, str, str], None] | None = None,
-    steps_notify: Callable[[UUID], None] | None = None,
     hub: EventHub | None = None,
     bridge_identity: BridgeIdentityStore | None = None,
     bridge_prices: PriceBook | None = None,
@@ -326,7 +324,6 @@ def build_external_mcp_router(
         read_liveness=read_liveness,
         bridge_identity=bridge_identity,
         send_schedule_message=send_schedule_message,
-        steps_notify=steps_notify,
         lifecycle=LifecycleAccess() if lifecycle is None else lifecycle,
         user=UserAccess() if user is None else user,
     )

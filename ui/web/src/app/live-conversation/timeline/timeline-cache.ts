@@ -104,7 +104,7 @@ export function prependOlder(cached: CachedTimeline, beforeSeq: string, page: Ti
 
 export function applyLiveFrame(
   cached: CachedTimeline,
-  frame: Exclude<LiveChatFrame, { type: "resync" }>,
+  frame: Exclude<LiveChatFrame, { type: "resync" | "questions_steps" }>,
 ): CachedTimeline {
   if (frame.type === "item_delta") {
     return { ...cached, itemsById: applyItemDelta(cached.itemsById, frame) };

@@ -16,7 +16,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Annotated, Final, Literal, Self
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 from base.api_contracts.conversation.inbox_delivery import StrictInboxDelivery
 from base.api_contracts.conversation.quote import HostChatQuote
@@ -317,7 +317,7 @@ class ItemDeltaFrame(_Wire):
         return self
 
 
-type ResyncReason = Literal["cursor_ahead", "cursor_behind", "slow_consumer", "db_rewritten"]
+type ResyncReason = Literal["cursor_ahead", "cursor_behind", "slow_consumer"]
 
 
 class ResyncFrame(_Wire):
@@ -345,7 +345,18 @@ class RunStateFrame(_Wire):
         return self
 
 
+class QuestionsStepsFrame(_Wire):
+    """Which questions are open and when the steps last changed. Sent like `RunStateFrame`.
+
+    It names the contents and leaves them out: open questions can be larger than one frame may
+    be. A page that holds something else reads them again."""
+
+    type: Literal["questions_steps"] = "questions_steps"
+    open_question_ids: list[Annotated[int, Field(ge=1, le=MAX_SEQ)]]
+    steps_updated_at: AwareDatetime | None
+
+
 type TimelineStreamFrame = Annotated[
-    ItemUpsertFrame | ItemDeltaFrame | ResyncFrame | RunStateFrame,
+    ItemUpsertFrame | ItemDeltaFrame | ResyncFrame | RunStateFrame | QuestionsStepsFrame,
     Field(discriminator="type"),
 ]

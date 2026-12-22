@@ -12,6 +12,7 @@ import type { LiveChatClient, LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 import { questionBatchIntent, useWallNow, type QuestionSubmitFeedback } from "@/lib/transport/transport-context";
 
+import { questionsQueryKey, refreshStaleQuestionsSteps, stepsQueryKey } from "./questions-steps";
 import { orderedTimelineItems } from "./timeline/timeline";
 import {
   applyLiveFrame,
@@ -93,9 +94,13 @@ export function useLiveConversation(
 
   const handleFrame = useCallback((frame: LiveChatFrame) => {
     if (frame.type === "resync") return;
-    queryClient.setQueryData<CachedTimeline>(timelineKey, (current) => current && applyLiveFrame(current, frame));
+    if (frame.type === "questions_steps") {
+      refreshStaleQuestionsSteps(queryClient, scope, frame);
+    } else {
+      queryClient.setQueryData<CachedTimeline>(timelineKey, (current) => current && applyLiveFrame(current, frame));
+    }
     if (frame.type !== "item_delta") refreshRoster();
-  }, [queryClient, refreshRoster, timelineKey]);
+  }, [queryClient, refreshRoster, scope, timelineKey]);
 
   useLiveStream(
     cached ? row : undefined,
@@ -105,8 +110,8 @@ export function useLiveConversation(
     resyncSnapshot,
   );
 
-  const questionsKey = useMemo(() => ["live-questions", scope] as const, [scope]);
-  const stepsKey = useMemo(() => ["live-steps", scope] as const, [scope]);
+  const questionsKey = useMemo(() => questionsQueryKey(scope), [scope]);
+  const stepsKey = useMemo(() => stepsQueryKey(scope), [scope]);
   const questions = useQuery({
     queryKey: questionsKey,
     enabled: row !== undefined,

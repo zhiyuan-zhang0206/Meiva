@@ -481,6 +481,11 @@ export interface components {
             code: "questions_changed";
             open: components["schemas"]["PendingQuestion"][];
         };
+        QuestionsStepsFrame: {
+            type: "questions_steps";
+            open_question_ids: number[];
+            steps_updated_at: string | null;
+        };
         Quote: {
             source_agent_id: number;
             source_item_id: string;
@@ -498,7 +503,7 @@ export interface components {
             head_rev: string;
             reason: components["schemas"]["ResyncReason"];
         };
-        ResyncReason: "cursor_ahead" | "cursor_behind" | "slow_consumer" | "db_rewritten";
+        ResyncReason: "cursor_ahead" | "cursor_behind" | "slow_consumer";
         RunStateFrame: {
             type: "run_state";
             active_turn_id?: string | null;
@@ -632,7 +637,7 @@ export interface components {
             run_status: "running" | "idle" | "unavailable";
             server_now: string;
         };
-        TimelineStreamFrame: components["schemas"]["ItemUpsertFrame"] | components["schemas"]["ItemDeltaFrame"] | components["schemas"]["ResyncFrame"] | components["schemas"]["RunStateFrame"];
+        TimelineStreamFrame: components["schemas"]["ItemUpsertFrame"] | components["schemas"]["ItemDeltaFrame"] | components["schemas"]["ResyncFrame"] | components["schemas"]["RunStateFrame"] | components["schemas"]["QuestionsStepsFrame"];
         TimelineUploadFile: {
             name: string;
             size: number;

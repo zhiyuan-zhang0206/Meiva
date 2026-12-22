@@ -2,8 +2,12 @@
 
 from sqlite3 import Connection
 
+from pydantic import TypeAdapter
+
 from base.api_contracts.conversation.open_question import PendingQuestion
 from base.host.boundary.untyped import object_of, object_sequence
+
+_ID_ROWS = TypeAdapter(list[tuple[int]])
 
 
 def read_open_questions(conn: Connection) -> list[PendingQuestion]:
@@ -14,6 +18,16 @@ def read_open_questions(conn: Connection) -> list[PendingQuestion]:
         ).fetchall()
     )
     return [PendingQuestion.model_validate_json(_text_column(row)) for row in rows]
+
+
+def open_question_ids(conn: Connection) -> list[int]:
+    """The ids of `read_open_questions`, without their contents."""
+    rows = object_sequence(
+        conn.execute(
+            "SELECT id FROM host_questions WHERE resolution IS NULL ORDER BY id"
+        ).fetchall()
+    )
+    return [identifier for (identifier,) in _ID_ROWS.validate_python(rows)]
 
 
 def has_open_question(conn: Connection) -> bool:

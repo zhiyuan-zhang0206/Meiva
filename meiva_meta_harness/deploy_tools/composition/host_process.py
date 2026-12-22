@@ -263,15 +263,6 @@ def _initial_workspaces(
     }
 
 
-def _steps_publisher(watch: ConversationStreams) -> Callable[[UUID], None]:
-    loop = asyncio.get_running_loop()
-
-    def publish(agent: UUID) -> None:
-        _ = loop.call_soon_threadsafe(watch.invalidate, agent)
-
-    return publish
-
-
 def _changes_publisher(watch: ConversationStreams) -> Callable[[UUID], None]:
     loop = asyncio.get_running_loop()
 
@@ -623,7 +614,6 @@ async def _run_live_services(
             attached_status=clients.status,
             read_liveness=liveness_link,
             send_schedule_message=HostScheduleSink(delivery, asyncio.get_running_loop()).from_node,
-            steps_notify=_steps_publisher(watch),
             lifecycle=lifecycle,
             workspaces=workers.workspaces,
         )
@@ -658,7 +648,7 @@ async def _run_live_services(
             workspaces=workers.workspaces,
             linked_files=process.linked_files,
             questions=HostQuestions(writes, process.clock.now),
-            steps=HostSteps(writes, process.clock.now, _steps_publisher(watch)),
+            steps=HostSteps(writes, process.clock.now),
             models=harness.models,
             usage_activity=usage.query_activity,
             on_user_send=usage.observe_user_send,

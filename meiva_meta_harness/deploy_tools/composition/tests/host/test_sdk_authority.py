@@ -93,9 +93,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.sdk.host_sdk_socket i
     host_sdk_socket_path,
     serve_host_sdk,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat import (
-    ConversationStreams,
-)
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     capability_bridge,
@@ -230,7 +227,6 @@ def _sdk_test_bridge(
     numbers: AgentNumbers,
     *,
     send_schedule_message: Callable[[UUID, str, str], None] | None = None,
-    steps_notify: Callable[[UUID], None] | None = None,
     delivery: AgentMessageDelivery | None = None,
     births: ManagedBirthService | None = None,
 ) -> HostExternalMcpBridge:
@@ -259,7 +255,6 @@ def _sdk_test_bridge(
         birth_service=births,
         agent_calls=agent_calls,
         send_schedule_message=send_schedule_message,
-        steps_notify=steps_notify,
         projection=projection,
     )
 
@@ -638,14 +633,14 @@ async def test_a_schedule_process_send_without_a_sink_is_unavailable(
         ) == {"result": "refused", "reason": "unavailable"}
 
 
-async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_handoff(
+async def test_live_sdk_set_steps_persists_reports_the_change_and_enforces_handoff(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
     writes = _host(home)
     now = datetime(2026, 12, 15, 11, 0, tzinfo=UTC)
     turns = RecordedTurns()
-    watch = ConversationStreams()
+    changed: list[UUID] = []
     configs = HostHarnessConfig(
         Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
     )
@@ -653,29 +648,17 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_handoff(
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
-        bridge = _sdk_test_bridge(
-            home,
-            writes,
-            turns,
-            fixture_numbers(home / "state", (AGENT, 42)),
-            steps_notify=watch.invalidate,
-        )
-        bridge.notify = watch.invalidate
+        bridge = _sdk_test_bridge(home, writes, turns, fixture_numbers(home / "state", (AGENT, 42)))
+        bridge.notify = changed.append
         sdk.register_external_bridge(bridge)
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_tool_process(path))
         enabled = sdk.tools(AGENT, configs)
         assert enabled.may_set_steps
 
-        async def authorize() -> None:
-            return
-
-        frames = await lifetime.enter_async_context(watch.subscribe(AGENT, authorize))
-        assert await anext(frames) == b": keepalive\n\n"
         with enabled.register(caller.pid):
             assert await _request(caller, b"set_steps") == "1"
-            async with asyncio.timeout(1):
-                assert b"event: resync" in await anext(frames)
+            assert changed == [AGENT]
             snap = steps.read(AGENT)
             assert snap.goal == "Ship phase 1"
             assert len(snap.steps) == 1

@@ -16,6 +16,7 @@ from base.api_contracts.conversation.timeline_v4 import (
     STREAMABLE_TIMELINE_KINDS,
     ItemDeltaFrame,
     ItemUpsertFrame,
+    QuestionsStepsFrame,
     ResyncFrame,
     ResyncReason,
     RunStateFrame,
@@ -25,13 +26,16 @@ from base.api_contracts.conversation.timeline_v4 import (
 )
 from meiva_meta_harness.domain.timeline.v4_store import TimelineChangesResult
 
+# Each says how something is now, so only the latest of its type counts.
+type StateFrame = RunStateFrame | QuestionsStepsFrame
+
 
 @dataclass(frozen=True, slots=True)
 class ConversationReplay:
-    """What the Agent's database holds after a revision, and whether the Agent runs."""
+    """What the Agent's database holds after a revision, and the Agent's current state."""
 
     changes: TimelineChangesResult
-    run: RunStateFrame
+    state: tuple[StateFrame, ...]
 
 
 type ReadReplay = Callable[[int], Awaitable[ConversationReplay]]
@@ -54,8 +58,8 @@ def _encode_resync(frame: ResyncFrame) -> bytes:
     return f"event: resync\ndata: {frame.model_dump_json()}\n\n".encode()
 
 
-def _encode_run(frame: RunStateFrame) -> bytes:
-    return f"event: run_state\ndata: {frame.model_dump_json()}\n\n".encode()
+def _encode_state(frame: StateFrame) -> bytes:
+    return f"event: {frame.type}\ndata: {frame.model_dump_json()}\n\n".encode()
 
 
 def _split_utf8_chunks(text: str, max_bytes: int) -> list[str]:
@@ -127,7 +131,7 @@ class _Subscriber:
     # Every row change up to `cursor` was sent, and of the later ones those in `sent`.
     cursor: int | None = None
     sent: set[int] = field(default_factory=set)
-    run: RunStateFrame | None = None
+    state: tuple[StateFrame, ...] = ()
     behind: bool = False
     closed: bool = False
 
@@ -292,16 +296,9 @@ class ConversationStreams:
                     subscriber.enqueue(queued)
 
     def changed(self, agent: UUID) -> None:
-        """Send every subscriber the row changes it has not received, and the run state."""
+        """Send every subscriber the row changes and the state it has not received."""
         for subscriber in self._subscribers.get(agent, ()):
             subscriber.behind = True
-            subscriber.wake.set()
-
-    def invalidate(self, agent: UUID, *, head_seq: str = "0", head_rev: str = "0") -> None:
-        self._update_head(agent, head_seq, head_rev)
-        for subscriber in self._subscribers.get(agent, ()):
-            subscriber.last_head_seq, subscriber.last_head_rev = self._heads[agent]
-            subscriber.resync_reason = "db_rewritten"
             subscriber.wake.set()
 
     @asynccontextmanager
@@ -377,9 +374,8 @@ class ConversationStreams:
         frames.extend(_encode_upsert(buf) for buf in buffers if buf.item.item_id not in replayed)
         subscriber.cursor = changes.head_rev
         subscriber.sent.clear()
-        if replay.run != subscriber.run:
-            subscriber.run = replay.run
-            frames.append(_encode_run(replay.run))
+        frames.extend(_encode_state(it) for it in replay.state if it not in subscriber.state)
+        subscriber.state = replay.state
         return frames
 
     def _dirty_frames(self, agent: UUID, subscriber: _Subscriber) -> list[bytes]:

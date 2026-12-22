@@ -49,7 +49,7 @@ _RUNNING = RunStateFrame(run_status="running", active_turn_id="turn-1")
 def _replay(
     head_rev: int, *items: TimelineItemV4, run: RunStateFrame = _IDLE
 ) -> ConversationReplay:
-    return ConversationReplay(TimelineChangesResult(head_rev, head_rev, items, None), run)
+    return ConversationReplay(TimelineChangesResult(head_rev, head_rev, items, None), (run,))
 
 
 async def test_upsert_and_coalesced_deltas_and_terminal_finalize() -> None:
@@ -139,7 +139,7 @@ async def test_reconnect_replay_and_resync() -> None:
         assert b"id: 5\nevent: item_upsert\n" in raw
 
     async def replay_behind(_after_rev: int) -> ConversationReplay:
-        return ConversationReplay(TimelineChangesResult(300, 500, (), "cursor_behind"), _IDLE)
+        return ConversationReplay(TimelineChangesResult(300, 500, (), "cursor_behind"), (_IDLE,))
 
     async with streams.subscribe(
         _AGENT, authorize, after_rev=1, read_replay=replay_behind
