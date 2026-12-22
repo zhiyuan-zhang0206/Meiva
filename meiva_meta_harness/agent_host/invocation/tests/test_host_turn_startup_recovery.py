@@ -418,7 +418,9 @@ async def test_startup_records_gaps_for_inputs_no_canonical_turn_accounts_for(
     _seed_canonical(writes, canonical, (steered,))
 
     await _recover(writes, config)
-    assert sorted(_gap_details(writes)) == [
+    details = _gap_details(writes)
+    assert all(text.startswith("Part of the claude_code record could not be") for text in details)
+    assert sorted(text.partition("Reason: ")[2] for text in details) == [
         "An inbox input cannot belong to two projected turns",
         "Closed record contradicts its canonical turn projection",
     ]

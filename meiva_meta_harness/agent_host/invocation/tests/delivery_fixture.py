@@ -206,7 +206,7 @@ class GapDriver:
         del agent, session, terminal, submitted
         self.projected = True
         if writer_alive:
-            raise ValueError("Provider record changed during projection")
+            raise ValueError("unreadable record")
         return RecordDrain(frozenset(), ambiguous=True)
 
     async def close_session(self, agent: UUID, session: HarnessSession, *, reason: str) -> None:

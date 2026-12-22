@@ -536,6 +536,12 @@ def record_projection_gap(conn: Connection, gap: ProjectionGap) -> None:
     observed = normalize_projected_timestamp(gap.observed_at, "observed_at")
     if observed is None:
         raise ValueError("A projection gap needs its observation timestamp")
+    detail = gap.detail
+    if gap.unfinished_input is None:
+        detail = (
+            f"Part of the {gap.harness} record could not be used, so a reply may be missing here. "
+            f"The record itself was not changed. Reason: {detail}"
+        )
     _ = _STORE.upsert_item(
         conn,
         projection_gap_item_write(
@@ -543,7 +549,7 @@ def record_projection_gap(conn: Connection, gap: ProjectionGap) -> None:
             harness=gap.harness,
             session_id=gap.session_id,
             source_ref=gap.source_ref,
-            detail=gap.detail,
+            detail=detail,
             observed_at=observed,
         ),
     )

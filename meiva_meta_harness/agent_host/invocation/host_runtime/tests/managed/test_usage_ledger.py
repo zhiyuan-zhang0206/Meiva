@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import closing, suppress
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
@@ -815,36 +815,51 @@ async def test_external_turns_share_batch_analysis(
 
 
 @pytest.mark.parametrize("change", ["transcript", "journal"])
-async def test_projection_drops_changed_analysis_from_scan(tmp_path: Path, change: str) -> None:
+async def test_a_record_that_grows_during_projection_is_no_fault(
+    tmp_path: Path, change: str
+) -> None:
     writes = _build_node(tmp_path / "host")
-    key = _inbox_key(writes, "hello")
+    first, second = _inbox_key(writes, "hello"), _inbox_key(writes, "hello again")
     provider_home = tmp_path / "agy"
     path = transcript_paths(_SESSION, home=provider_home)[0]
-    _write_agy_replay(path, (key,))
-    profile = RecordProfile("antigravity", provider_home)
+    _write_agy_replay(path, (first, second))
+    whole, inputs = path.read_bytes(), inputs_path(path).read_bytes()
+    cut = len(whole) // 2
+    assert whole[:cut].endswith(b"\n")
+    _ = path.write_bytes(whole[:cut])
     source = ExternalRecordSource("antigravity", provider_home)
-    analyses = RecordAnalysisBatch(load_record_analysis)
-    scan = scan_external_record(source, _SESSION, (key,), now=_NOW, analyses=analyses)
-    assert len(scan.turns) == 1 and not scan.gaps
 
-    if change == "journal":
-        inputs_path(path).unlink()
-    else:
-        with path.open("ab") as stream:
-            _ = stream.write(b"\n")
-    result = await record_observations(
-        writes,
-        clock_at(_NOW),
-        lambda _agent, _: profile,
-        None,
-        _AGENT,
-        scan.turns,
-        (),
-        analyses=analyses,
-    )
-    assert not result.turns
-    (gap,) = result.gaps
-    assert gap.detail == "ValueError: Provider record changed during projection"
+    async def read(during: Callable[[], None]) -> ObservationCommit:
+        analyses = RecordAnalysisBatch(load_record_analysis)
+        scan = scan_external_record(
+            source, _SESSION, (first, second), now=_NOW, writer_alive=True, analyses=analyses
+        )
+        during()
+        return await record_observations(
+            writes,
+            clock_at(_NOW),
+            lambda _agent, _: RecordProfile("antigravity", provider_home),
+            None,
+            _AGENT,
+            scan.turns,
+            scan.gaps,
+            analyses=analyses,
+        )
+
+    def grow() -> None:
+        if change == "journal":
+            inputs_path(path).touch()
+        else:
+            _ = path.write_bytes(whole)
+
+    during = await read(grow)
+    assert not during.gaps and [turn.observation.input_keys for turn in during.turns] == [(first,)]
+    # The next read finds what was added, once.
+    _ = path.write_bytes(whole)
+    _ = inputs_path(path).write_bytes(inputs)
+    after = await read(lambda: None)
+    assert not after.gaps and [turn.observation.input_keys for turn in after.turns] == [(second,)]
+    assert not (await read(lambda: None)).turns
 
 
 async def test_unreadable_turn_evidence_records_a_gap_and_a_later_read_commits(

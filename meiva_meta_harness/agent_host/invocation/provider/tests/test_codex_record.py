@@ -9,6 +9,8 @@ import pytest
 
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
 from meiva_meta_harness.agent_host.invocation.provider.codex_record import (
+    CodexHostRecordError,
+    open_rollout,
     read_codex_turn_reply,
     scan_codex_record,
 )
@@ -175,3 +177,29 @@ def test_codex_conflicting_native_receipt_is_an_observable_gap(tmp_path: Path, f
     _, scan = scan_codex_record(tmp_path, _SESSION, (_KEY,), now=_NOW, writer_alive=True)
     assert scan.turns == ()
     assert scan.gaps
+
+
+def test_a_rollout_may_grow_but_not_shrink_while_it_is_read(tmp_path: Path) -> None:
+    path = tmp_path / "rollout.jsonl"
+    _ = path.write_bytes(b"{}\n{}\n")
+    with open_rollout(path) as (stream, opened), path.open("ab") as writer:
+        _ = writer.write(b"{}\n")
+        writer.flush()
+        assert len(stream.read(opened.st_size)) == opened.st_size
+    with (
+        pytest.raises(CodexHostRecordError, match="changed while reading"),
+        open_rollout(path),
+    ):
+        _ = path.write_bytes(b"{}\n")
+
+
+@pytest.mark.parametrize(("tail", "faulty"), [(b'{"type": "event_', False), (b"broken\n", True)])
+def test_a_half_written_last_row_waits_and_a_broken_row_is_a_gap(
+    tmp_path: Path, tail: bytes, *, faulty: bool
+) -> None:
+    _write(tmp_path, _SESSION, _messages())
+    [path] = tmp_path.rglob("*.jsonl")
+    with path.open("ab") as writer:
+        _ = writer.write(tail)
+    _, scan = scan_codex_record(tmp_path, _SESSION, (_KEY,), now=_NOW, writer_alive=True)
+    assert (len(scan.turns), len(scan.gaps)) == ((0, 1) if faulty else (1, 0))

@@ -86,7 +86,9 @@ def open_rollout(path: Path) -> Generator[tuple[BinaryIO, os.stat_result]]:
         if not S_ISREG(opened.st_mode):
             raise CodexHostRecordError("Codex rollout is not a regular file")
         yield raw, opened
-        if file_signature(opened) != file_signature(os.fstat(fd)):
+        after = os.fstat(fd)
+        # Codex only appends, so what was read stays valid while the file grows.
+        if after.st_size <= opened.st_size and file_signature(opened) != file_signature(after):
             raise CodexHostRecordError("Codex rollout changed while reading")
 
 
@@ -162,6 +164,8 @@ def _read_codex_rows(
             data = stream.read(opened.st_size)
             if len(data) != opened.st_size:
                 raise CodexHostRecordError("Codex rollout was truncated")
+            # The next read takes a last row that Codex is still writing.
+            data = data[: data.rfind(b"\n") + 1]
     else:
         archive = canonical_rollout_path(compressed_file(home, session_id))
         if archive is None:
