@@ -721,9 +721,9 @@ def test_read_wrap_oversized_agents_md_truncates_and_archives(
     model_catalog: ModelCatalog,
     setting_values: SettingValues,
 ):
-    """A context file over exec_output_max_chars is injected truncated
+    """A context file over context_file_max_chars is injected truncated
     (head + tail) with the full text archived to the workspace .exec_output/
-    ring — same logic as exec output overflow; the archive path rides in the
+    directory — same logic as exec output overflow; the archive path rides in the
     note so the agent can read / grep the complete content."""
     from base.paths import workspace_dir
 
@@ -735,7 +735,7 @@ def test_read_wrap_oversized_agents_md_truncates_and_archives(
     (repo / "foo.py").write_text("# code")
 
     install.uninstall()
-    install_code_surface(model_catalog, authority_with(setting_values, exec_output_max_chars=500))
+    install_code_surface(model_catalog, authority_with(setting_values, context_file_max_chars=500))
     pin_agent(123)
     overflow = workspace_dir(123, home=meiva_home()) / ".exec_output"
 

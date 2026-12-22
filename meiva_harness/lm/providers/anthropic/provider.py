@@ -89,8 +89,8 @@ def _effective_thinking(ctx: BuildContext, spec: ModelSpec) -> Mapping[str, obje
 
 # meiva:note
 # Declare caching and opt into the provider's Fast service when selected.
-def _model_kwargs(spec: ModelSpec) -> dict[str, object]:
-    model_kwargs: dict[str, object] = {"cache_control": {"type": "ephemeral"}}
+def _model_kwargs(ctx: BuildContext, spec: ModelSpec) -> dict[str, object]:
+    model_kwargs: dict[str, object] = {"cache_control": {"type": "ephemeral", "ttl": ctx.cache_ttl}}
     if spec.fast_of is not None:
         model_kwargs["speed"] = InferenceSpeed.FAST.value
     return model_kwargs
@@ -240,7 +240,7 @@ def build(ctx: BuildContext) -> BaseChatModel:
     # thinking_tokens in usage_metadata.output_token_details (the base
     # _create_usage_metadata drops them). Same __init__ signature.
     # cache_control enables Anthropic prompt caching — the system prompt and
-    # eligible message blocks get cached server-side for 5 minutes (default TTL),
+    # eligible message blocks get cached server-side for `ctx.cache_ttl`,
     # reducing input token cost and latency on repeated turns.
     return PrefixRecoveringChatAnthropic(
         model_name=spec.fast_of or ctx.model,
@@ -249,7 +249,7 @@ def build(ctx: BuildContext) -> BaseChatModel:
         max_tokens_to_sample=spec.max_output_tokens,
         timeout=ctx.timeout,
         stop=None,
-        model_kwargs=_model_kwargs(spec),
+        model_kwargs=_model_kwargs(ctx, spec),
         betas=["fast-mode-2026-02-01"] if spec.fast_of is not None else None,
         thinking=wire_thinking,
         effort=wire_effort,

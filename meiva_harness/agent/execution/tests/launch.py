@@ -14,7 +14,7 @@ from meiva_harness.agent.execution.protocol import ExecLaunch
 EXEC_TEST_SETTINGS: dict[str, object] = {
     "llm_model": "test-model",
     "sdk_disable": [],
-    "exec_output_max_chars": 30_000,
+    "context_file_max_chars": 30_000,
     "message_timestamps": True,
     "llm_stream_ttft_timeout_seconds": None,
     "llm_stream_total_timeout_seconds": None,

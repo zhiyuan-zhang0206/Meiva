@@ -35,7 +35,8 @@ class CropLimits:
     exec_output_crop_archive_max_bytes: int
 
 
-_CROP_NAME = re.compile(r"\bcrop_[0-9a-f]{32}\.txt\b")
+# Both archive kinds: soft crops (`crop_<digest>`) and hard overflows (`exec_<timestamp>`).
+ARCHIVE_NAME = re.compile(r"\b(?:crop_[0-9a-f]{32}|exec_\d{8}_\d{6}_\d{6})\.txt\b")
 
 
 def format_crop_preview(
@@ -80,10 +81,10 @@ def format_crop_preview(
 # The same content has the same filename; the archive directory is per agent, so agents never share
 # a file. Matching the basename also keeps references safe when a context note quotes a relative
 # workspace path.
-def _references(messages: Sequence[BaseMessage]) -> set[str]:
+def archive_references(messages: Sequence[BaseMessage]) -> set[str]:
     referenced: set[str] = set()
     for message in messages:
-        referenced.update(_CROP_NAME.findall(message.text))
+        referenced.update(ARCHIVE_NAME.findall(message.text))
         content = message_content(message)
         if isinstance(content, list):
             for block in content_blocks(content):
@@ -92,21 +93,21 @@ def _references(messages: Sequence[BaseMessage]) -> set[str]:
                     "reasoning",
                     "tool_use",
                 }:
-                    referenced.update(_CROP_NAME.findall(str(block)))
+                    referenced.update(ARCHIVE_NAME.findall(str(block)))
         if isinstance(message, AIMessage):
             # execute_code arguments are model-visible context too, even when
             # the accompanying assistant text is empty.
-            referenced.update(_CROP_NAME.findall(str(message.tool_calls)))
-            referenced.update(_CROP_NAME.findall(str(message.invalid_tool_calls)))
+            referenced.update(ARCHIVE_NAME.findall(str(message.tool_calls)))
+            referenced.update(ARCHIVE_NAME.findall(str(message.invalid_tool_calls)))
             metadata = message_addl_kwargs(message)
-            referenced.update(_CROP_NAME.findall(str(metadata.get("reasoning_content", ""))))
+            referenced.update(ARCHIVE_NAME.findall(str(metadata.get("reasoning_content", ""))))
     return referenced
 
 
 # meiva:note
 # The archive file name of one output: the first 128 bits of its SHA-256, so the same output
 # archived twice is one file.
-def _archive_name(encoded: bytes) -> str:
+def _digest_name(encoded: bytes) -> str:
     return f"crop_{hashlib.sha256(encoded).hexdigest()[:32]}.txt"
 
 
@@ -124,7 +125,7 @@ def _make_room(
         metadata = path.lstat()
         if (
             path.name != incoming
-            and _CROP_NAME.fullmatch(path.name)
+            and ARCHIVE_NAME.fullmatch(path.name)
             and stat.S_ISREG(metadata.st_mode)
         ):
             existing.append((path, metadata.st_size, metadata.st_mtime))
@@ -151,7 +152,7 @@ def crop_output(
 ) -> str | None:
     """Archive before returning a preview; capacity/storage failures keep the body."""
     encoded = output.encode("utf-8")
-    path = directory / _archive_name(encoded)
+    path = directory / _digest_name(encoded)
     preview = format_crop_preview(
         output,
         path,
@@ -168,7 +169,7 @@ def crop_output(
             directory,
             len(encoded),
             config.exec_output_crop_archive_max_bytes,
-            _references(referenced_messages) | set(_CROP_NAME.findall(output)),
+            archive_references(referenced_messages) | set(ARCHIVE_NAME.findall(output)),
             incoming=path.name,
         ):
             logger.info("Soft output crop skipped: referenced archives or output fill byte budget")

@@ -7,9 +7,10 @@ budget — this is a self-contained formatting layer with one public entry,
 `wrap_code_output`, called by the exec node's result dispatch.
 
 Long multiline output can first use a configurable line preview backed by a
-full archive protected while the current context references it (`_crop`).
-The existing hard inline cap uses a separate 20-file ring under `.exec_output/`
-in the agent's workspace. Neither archive lives in the OS temporary directory.
+full archive (`_crop`). The hard inline cap writes its own archives under
+`.exec_output/` in the agent's workspace and keeps the latest 20. An archive of
+either kind stays while the current context references it, and neither lives in
+the OS temporary directory.
 
 The hard inline limit is the SECOND of two hard caps. The first (`_stream.StreamingTextIO`)
 bounds accumulation while the code is still running; when it fired, its
@@ -34,7 +35,7 @@ from base.agents.messages.inbound import InterruptReason
 from base.log import logger
 from base.paths import workspace_path
 
-from ._crop import CropLimits, crop_output
+from ._crop import ARCHIVE_NAME, CropLimits, archive_references, crop_output
 from ._result import StreamCap
 
 # Overflow output is written into the agent's workspace so the agent can read /
@@ -43,8 +44,9 @@ from ._result import StreamCap
 # Sibling of `.shell_logs/` (background-run logs): both live in the workspace,
 # the default base of the agent's file and shell tools.
 _OVERFLOW_DIRNAME = ".exec_output"
-# Ring: keep the most recent N overflow files per workspace, prune older ones
-# so the dir doesn't grow unbounded across a long-lived agent.
+# Keep the most recent N overflow files per workspace, plus older ones the
+# current context still names; prune the rest so the dir doesn't grow unbounded
+# across a long-lived agent.
 OVERFLOW_KEEP = 20
 
 
@@ -145,6 +147,10 @@ def _fit_body(
             now=now,
             stream_cap=stream_cap,
         )
+        _prune_overflow(
+            limits.archive_dir,
+            archive_references(referenced_messages) | set(ARCHIVE_NAME.findall(output)),
+        )
     return output if output.endswith("\n") else output + "\n"
 
 
@@ -170,8 +176,8 @@ def _fit_body(
 # the overflow archive to stop claiming it holds the full text.
 #
 # `referenced_messages` is the Meiva Harness node's current context, passed explicitly because the
-# parent does not install that state into the child SDK's slot. Soft-crop archives mentioned
-# there cannot be evicted to make space.
+# parent does not install that state into the child SDK's slot. Archives mentioned there are
+# never evicted.
 #
 # Format (double \n after the model-facing header; display readers use recorded offsets):
 #
@@ -264,8 +270,8 @@ def truncate_both_ends(
 def _write_overflow_file(
     output: str, *, archive_dir: Path, now: datetime, stream_cap: StreamCap | None = None
 ) -> Path:
-    """Write `output` to a timestamped file under the workspace overflow dir,
-    prune old ones, and return its path.
+    """Write `output` to a timestamped file under the workspace overflow dir
+    and return its path.
 
     A `stream_cap` means the text was already truncated at accumulation time,
     so the file gets a header saying it is not the full output — the agent
@@ -285,7 +291,14 @@ def _write_overflow_file(
             f"full output]\n\n"
         ) + output
     path.write_text(output, encoding="utf-8")
+    return path
+
+
+# meiva:note
+# Only the exec node prunes: it alone sees the context. An exec child that archives an oversized
+# context file leaves the eviction to the next overflow here.
+def _prune_overflow(archive_dir: Path, referenced: set[str]) -> None:
     existing = sorted(archive_dir.glob("exec_*.txt"), key=lambda p: p.stat().st_mtime)
     for old in existing[:-OVERFLOW_KEEP]:
-        old.unlink(missing_ok=True)
-    return path
+        if old.name not in referenced:
+            old.unlink(missing_ok=True)

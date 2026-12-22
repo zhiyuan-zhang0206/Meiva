@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
+from typing import Literal
 
 __all__ = [
     "AGENT_ID_ENV",
@@ -22,6 +23,7 @@ __all__ = [
     "MEIVA_PYTHON_ENV",
     "MEIVA_PYTHON_EXECUTABLE_ENV",
     "ModelOverrides",
+    "PromptCacheTtl",
     "built_from_values",
     "host_schedule_sdk_socket_from",
     "host_sdk_socket_from",
@@ -83,6 +85,10 @@ def built_from_values[S](slice_type: type[S], values: Mapping[str, object]) -> S
     for name, value in values.items():
         object.__setattr__(built, name, value)
     return built
+
+
+# How long Anthropic keeps a prompt-cache entry after its last use.
+PromptCacheTtl = Literal["5m", "1h"]
 
 
 @dataclass(frozen=True)

@@ -277,9 +277,9 @@ async def test_exec_node_protects_archives_referenced_by_its_current_state(
     """A real child exec cannot evict the previous output still in Meiva Harness context."""
     # Bodies exceed the 300-line soft-crop trigger; the new body stays under
     # exec_output_max_chars so a reference-protected skip leaves it fully
-    # inline (6 x "old payload " = 72 chars + newline -> 340 lines, 24,820 chars).
-    old_body = ("old payload " * 6 + "\n") * 340
-    new_body = ("new payload " * 6 + "\n") * 340
+    # inline (340 lines of 12 chars, 4,080 chars).
+    old_body = "old payload\n" * 340
+    new_body = "new payload\n" * 340
     runtime = _make_runtime(
         hosted_resources,
         config_defaults={"sandbox__exec_output_crop_archive_max_bytes": len(old_body)},
@@ -288,7 +288,7 @@ async def test_exec_node_protects_archives_referenced_by_its_current_state(
 
     first = await exec_node(
         AgentState(
-            messages=[_ai_with_code("print(('old payload ' * 6 + '\\n') * 340, end='')")],
+            messages=[_ai_with_code("print('old payload\\n' * 340, end='')")],
             halted=False,
         ),
         runtime,
@@ -301,7 +301,7 @@ async def test_exec_node_protects_archives_referenced_by_its_current_state(
     state = AgentState(
         messages=[
             prior_output,
-            _ai_with_code("print(('new payload ' * 6 + '\\n') * 340, end='')"),
+            _ai_with_code("print('new payload\\n' * 340, end='')"),
         ],
         halted=False,
     )

@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from langchain_core.language_models.chat_models import BaseChatModel
 
 from base.api_contracts.harness.model.model_catalog import ModelSpec
-from base.host.env.agent_env import ModelOverrides
+from base.host.env.agent_env import ModelOverrides, PromptCacheTtl
 from base.lm.decision_types import DecisionBinding, DecisionBuildContext, DecisionModelSpec
 from base.lm.pricing.catalog import (
     PricePeriod as PricePeriod,
@@ -89,6 +89,8 @@ class BuildContext:
     base_url: str | None = None
     # The agent's explicit tuning values; a builder resolves its per-agent settings through them.
     overrides: ModelOverrides | None = None
+    # A one-shot call never re-reads its prefix, so only a conversation asks for "1h".
+    cache_ttl: PromptCacheTtl = "5m"
 
 
 def _empty_file_size_limits() -> dict[str, int]:

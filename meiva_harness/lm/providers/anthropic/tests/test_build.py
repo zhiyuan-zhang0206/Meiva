@@ -9,6 +9,7 @@ from PIL import Image
 
 from base.api_contracts.harness.model.model_catalog import ModelSpec
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.env.agent_env import PromptCacheTtl
 from meiva_harness.lm.compat.anthropic_thinking import ThinkingTokensChatAnthropic
 from meiva_harness.lm.provider_api import BuildContext, ProviderKeys, ThinkingConfig
 from meiva_harness.lm.providers.anthropic.provider import PROVIDER, build
@@ -23,6 +24,7 @@ def _context(
     spec: ModelSpec | None = None,
     disable_streaming: bool = False,
     keys: ProviderKeys | None = None,
+    cache_ttl: PromptCacheTtl = "5m",
 ) -> BuildContext:
     return BuildContext(
         model=model,
@@ -35,6 +37,7 @@ def _context(
         keys=keys
         if keys is not None
         else ProviderKeys({"ANTHROPIC_API_KEY": "test-not-a-real-key"}),
+        cache_ttl=cache_ttl,
     )
 
 
@@ -48,7 +51,7 @@ def test_an_adaptive_model_asks_for_summarized_thinking_and_caches() -> None:
     llm = _built(_context("claude-sonnet-5"))
 
     assert llm.thinking == {"type": "adaptive", "display": "summarized"}
-    assert llm.model_kwargs == {"cache_control": {"type": "ephemeral"}}
+    assert llm.model_kwargs == {"cache_control": {"type": "ephemeral", "ttl": "5m"}}
     assert llm.effort is None
     assert llm.betas is None
 
@@ -79,7 +82,19 @@ def test_a_fast_service_declares_its_beta_and_speed() -> None:
     llm = _built(_context("claude-opus-5-fast", spec=spec))
 
     assert llm.betas == ["fast-mode-2026-02-01"]
-    assert llm.model_kwargs == {"cache_control": {"type": "ephemeral"}, "speed": "fast"}
+    assert llm.model_kwargs == {
+        "cache_control": {"type": "ephemeral", "ttl": "5m"},
+        "speed": "fast",
+    }
+
+
+@pytest.mark.parametrize("ttl", ["5m", "1h"])
+def test_the_request_body_carries_the_cache_lifetime(ttl: PromptCacheTtl) -> None:
+    llm = _built(_context("claude-opus-5-5", cache_ttl=ttl))
+
+    payload = llm._get_request_payload([HumanMessage("hello")])
+
+    assert payload["cache_control"] == {"type": "ephemeral", "ttl": ttl}
 
 
 def test_streaming_can_be_disabled() -> None:

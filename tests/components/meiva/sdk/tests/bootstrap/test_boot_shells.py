@@ -140,9 +140,9 @@ def test_default_fields_are_the_code_defaults_whatever_the_home_env_says(unit_ho
     from base.host.env.agent_slices import CHILD_SETTING_NAMES
 
     (unit_home / ".env").write_text(
-        "MEIVA_EXEC_OUTPUT_MAX_CHARS=7\nMEIVA_MESSAGE_TIMESTAMPS=false\n", encoding="utf-8"
+        "MEIVA_CONTEXT_FILE_MAX_CHARS=7\nMEIVA_MESSAGE_TIMESTAMPS=false\n", encoding="utf-8"
     )
     fields = boot.default_fields()
     assert set(fields.values) == set(CHILD_SETTING_NAMES)
-    assert fields.service_field_value("exec_output_max_chars") != 7
+    assert fields.service_field_value("context_file_max_chars") != 7
     assert fields.service_field_value("message_timestamps") is True

@@ -2,7 +2,7 @@
 
 On a file read, project instructions are added to the exec turn's messages.
 A direct read marks the file as seen. Compaction resets deduplication, and
-oversized files are bounded to the exec output budget.
+oversized files are bounded to `context_file_max_chars`.
 """
 
 from __future__ import annotations
@@ -97,7 +97,7 @@ def _process_context_file(
     # Deliver the context file as a system note in THIS exec's messages
     # delta (in-memory — no side-channel file). Oversized content is
     # truncated head+tail with the full text archived to the workspace
-    # .exec_output/ ring, same logic as the exec node's output overflow
+    # .exec_output/, same logic as the exec node's output overflow
     # (files only for archiving / oversized
     # content); the archive path rides in the injected note.
     note_body = content
@@ -161,7 +161,7 @@ def _read_project_context(path: Path) -> None:
     # synchronously mutates the meiva.state working copy); no extra cache needed.
     from meiva.sdk_surface import settings as sdk_settings
 
-    raw_max: object = sdk_settings.agent_setting("exec_output_max_chars")
+    raw_max: object = sdk_settings.agent_setting("context_file_max_chars")
     max_chars = raw_max if isinstance(raw_max, int) and not isinstance(raw_max, bool) else 0
     for ctx_file in candidates:
         _process_context_file(ctx_file, path, injected=injected, hashes=hashes, max_chars=max_chars)

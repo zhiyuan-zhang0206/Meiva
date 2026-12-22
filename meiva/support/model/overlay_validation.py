@@ -81,8 +81,10 @@ _LIST_FIELDS = frozenset(
         "system_prompt_extra",
     }
 )
-_CADENCE_FIELDS = frozenset({"to_user_limit_reminder_cadence"})
-_CADENCE_CHOICES = ("once_per_compaction", "every_time")
+_CHOICE_FIELDS: dict[str, tuple[str, ...]] = {
+    "claude_cache_ttl": ("5m", "1h"),
+    "to_user_limit_reminder_cadence": ("once_per_compaction", "every_time"),
+}
 
 
 def resolve_overlay_targets(overlay: Mapping[str, object]) -> tuple[str, ...]:
@@ -129,9 +131,10 @@ _OPTIONAL_FIELDS = _OPTIONAL_INT_FIELDS | _OPTIONAL_FLOAT_FIELDS | _OPTIONAL_STR
 
 
 def _field_type_error(field: str, value: object) -> str | None:
-    if field in _CADENCE_FIELDS:
-        if value not in _CADENCE_CHOICES:
-            return f"must be 'once_per_compaction' or 'every_time', got {value!r}"
+    if field in _CHOICE_FIELDS:
+        choices = _CHOICE_FIELDS[field]
+        if value not in choices:
+            return f"must be {' or '.join(map(repr, choices))}, got {value!r}"
         return None
     spec = _FIELD_TYPES.get(field)
     if spec is None:

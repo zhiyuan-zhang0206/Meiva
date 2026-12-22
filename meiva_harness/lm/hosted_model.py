@@ -72,6 +72,7 @@ def bind_harness_model(
         llm, _ = build_chat_model_bound(
             spec.model,
             overrides=slices.overrides,
+            cache_ttl=slices.llm_policy.claude_cache_ttl,
             meter=False,
             catalog=catalog,
             keys=keys,

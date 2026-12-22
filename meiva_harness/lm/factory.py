@@ -106,7 +106,7 @@ from base.api_contracts.harness.model.model_catalog import (
 from base.api_contracts.harness.model.reasoning_effort import (
     validate_effort as validate_effort,
 )  # re-exported (tests import it via factory)
-from base.host.env.agent_slices import ModelOverrides
+from base.host.env.agent_slices import ModelOverrides, PromptCacheTtl
 from base.lm.provider_keys import ProviderKeys
 from meiva_harness.lm import provider_api
 from meiva_harness.lm.catalog import ModelCatalog
@@ -488,12 +488,17 @@ def build_chat_model_bound(
     media_thinking_level: str | None = None,
     base_url: str | None = None,
     overrides: ModelOverrides,
+    cache_ttl: PromptCacheTtl = "5m",
     meter: bool = True,
     catalog: ModelCatalog,
     keys: ProviderKeys,
     llm_override: str,
 ) -> tuple[BaseChatModel, provider_api.ProviderBinding | None]:
-    """Internal companion: return the client and binding selected by this build."""
+    """Internal companion: return the client and binding selected by this build.
+
+    `cache_ttl` is the Anthropic prompt-cache lifetime. The turn model passes the agent's
+    `claude_cache_ttl`; every other caller sends its prefix once and keeps the cheaper "5m".
+    """
     # Process tests can inject a fake chat model via MEIVA_LLM_OVERRIDE;
     # if set, warn loudly — a dev accidentally leaving it in .env would route
     # all agents through a fake LLM, and production observability must be fail-loud.
@@ -557,6 +562,7 @@ def build_chat_model_bound(
                     media_thinking_level=media_thinking_level,
                     base_url=base_url,
                     overrides=overrides,
+                    cache_ttl=cache_ttl,
                     thinking_budget_tokens=resolve_setting(
                         "claude_thinking_budget_tokens",
                         model=model,

@@ -13,6 +13,7 @@ from sqlite3 import Error as SQLiteError
 
 import psutil
 import pytest
+from langchain_anthropic import ChatAnthropic
 
 from base.api_contracts.harness.arp.commands import HarnessInput, SteerCommand
 from base.api_contracts.harness.arp.events import (
@@ -669,6 +670,27 @@ def test_model_binding_carries_every_catalog_alias_from_the_credentials_file(
     assert bound.provider_keys.get("LOCAL_DECISION_API_KEY") == "decision-secret"
     assert bound.provider_keys.get("BRAVE_API_KEY") == ""
     assert set(bound.provider_keys.secrets) <= set(catalog.key_envs)
+
+
+@pytest.mark.parametrize(
+    ("settings", "ttl"),
+    [({}, "1h"), ({"claude_cache_ttl": "5m"}, "5m")],
+    ids=["default", "pinned"],
+)
+def test_the_turn_model_caches_for_the_agents_lifetime_setting(
+    tmp_path: Path, settings: dict[str, object], ttl: str
+) -> None:
+    spec = _real_spec(
+        tmp_path.resolve() / "ttl",
+        llm_override="",
+        credentials={"ANTHROPIC_API_KEY": "model-secret"},
+        settings=settings,
+    )
+    bound = bind_harness_model(
+        spec, build_slices(spec.settings), build_model_catalog(home=spec.meiva_home)
+    )
+    assert isinstance(bound.llm, ChatAnthropic)
+    assert bound.llm.model_kwargs["cache_control"] == {"type": "ephemeral", "ttl": ttl}
 
 
 async def test_real_process_records_consumed_inputs_for_a_steered_mid_turn_checkpoint(

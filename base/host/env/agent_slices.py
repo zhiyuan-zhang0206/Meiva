@@ -12,6 +12,7 @@ from typing import Literal, overload
 
 from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_env import ModelOverrides as ModelOverrides
+from base.host.env.agent_env import PromptCacheTtl as PromptCacheTtl
 from base.host.env.agent_env import built_from_values
 
 Cadence = Literal["once_per_compaction", "every_time"]
@@ -27,9 +28,11 @@ AGENT_SETTING_DEFAULTS: Mapping[str, tuple[str, SettingValue]] = {
     "auto_compact_ceiling_tokens": ("agent", None),
     "auto_compact_fraction": ("agent", None),
     "checkpoint_interval": ("agent", 4),
+    "claude_cache_ttl": ("lm", "1h"),
     "claude_thinking_budget_tokens": ("lm", None),
     "commands_enabled": ("agent", True),
     "compact_reminder_fraction": ("agent", None),
+    "context_file_max_chars": ("agent", 30000),
     "exec_node_timeout_seconds": ("sandbox", 1200.0),
     "exec_output_accumulation_max_chars": ("sandbox", 1_000_000),
     "exec_output_crop_after_bytes": ("sandbox", 65536),
@@ -38,7 +41,7 @@ AGENT_SETTING_DEFAULTS: Mapping[str, tuple[str, SettingValue]] = {
     "exec_output_crop_archive_max_bytes": ("sandbox", 16_777_216),
     "exec_output_crop_head_lines": ("sandbox", 25),
     "exec_output_crop_tail_lines": ("sandbox", 25),
-    "exec_output_max_chars": ("sandbox", 30000),
+    "exec_output_max_chars": ("sandbox", 8000),
     "exec_timeout_seconds": ("sandbox", 300.0),
     "fast_acknowledgement": ("agent", False),
     "history_dump_enabled": ("agent", True),
@@ -180,6 +183,7 @@ class HistoryDump:
 @dataclass(frozen=True)
 class LlmCallPolicy:
     llm_fatal_provider_error_types: str
+    claude_cache_ttl: PromptCacheTtl
 
 
 @dataclass(frozen=True)
@@ -368,7 +372,7 @@ class AgentSlices:
 # configuration of its own. `llm_model` is the agent's brain, delivered the same way.
 CHILD_SETTING_NAMES: tuple[str, ...] = (
     "sdk_disable",
-    "exec_output_max_chars",
+    "context_file_max_chars",
     "message_timestamps",
     *(field.name for field in fields(ModelOverrides)),
 )

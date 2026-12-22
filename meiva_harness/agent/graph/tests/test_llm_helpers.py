@@ -484,7 +484,7 @@ def fatal(error_type: str | None, configured: str) -> bool:
     from meiva_harness.agent.llm.errors import is_fatal_provider_error_type
 
     body = {"error": {"type": error_type, "message": "m"}}
-    policy = LlmCallPolicy(configured)
+    policy = LlmCallPolicy(llm_fatal_provider_error_types=configured, claude_cache_ttl="1h")
     return is_fatal_provider_error_type(FakeOpenAIError(body), policy)
 
 

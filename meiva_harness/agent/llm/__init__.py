@@ -37,9 +37,10 @@ def execute_code(code: str) -> str:
     Each call runs in an ephemeral interpreter. Variables do not persist between calls.
 
     Merged stdout/stderr comes back as the tool result. A hard wall-clock
-    timeout raises TimeoutError if the snippet runs too long; long output
-    keeps its head and tail (the middle is elided) and the full text is
-    written to a file under `.exec_output/` in your workspace.
+    timeout raises TimeoutError if the snippet runs too long; output over
+    about 8,000 characters keeps its head and tail (the middle is elided) and
+    the full text is written to a file under `.exec_output/` in your workspace.
+    Print long files in ranges, and read or grep that file for the rest.
 
     The `meiva` module is NOT auto-imported — include ``import meiva`` to use the SDK.
 

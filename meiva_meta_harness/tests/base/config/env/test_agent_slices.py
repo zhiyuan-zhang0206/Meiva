@@ -177,7 +177,7 @@ def test_child_settings_deliver_the_pin_else_the_default_for_every_setting_the_c
     assert set(delivered) == {"llm_model", *CHILD_SETTING_NAMES}
     assert delivered["llm_model"] == "pinned-model"
     assert delivered["sdk_disable"] == ["web"]
-    assert delivered["exec_output_max_chars"] == _default("exec_output_max_chars")
+    assert delivered["context_file_max_chars"] == _default("context_file_max_chars")
 
 
 def test_launched_fields_refuse_a_setting_the_launch_did_not_deliver() -> None:

@@ -10,13 +10,16 @@ Timestamp is supplied by the composition caller; tests pass fixed rendered text.
 
 from __future__ import annotations
 
+import os
 from dataclasses import replace
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
+from langchain_core.messages import BaseMessage, ToolMessage
 
 from base.agents.messages.inbound import InterruptReason
+from base.host.env.agent_slices import setting_default
 from base.log.tests.log_records import LogRecords
 from meiva_harness.agent.graph.exec.node import dispatch_exec_result
 from meiva_harness.agent.graph.exec.output import OutputLimits, format_elapsed, wrap_code_output
@@ -215,6 +218,55 @@ def test_wrap_code_output_overflow_files_pruned_to_keep_limit(
         )
     files = list(limits.archive_dir.glob("exec_*.txt"))
     assert len(files) == 20, "only keep the most recent 20 overflow archives"
+
+
+def test_an_overflow_archive_the_context_names_outlives_the_ring(
+    limits: OutputLimits, output_now: datetime
+):
+    """The inline text only points at the archive, so evicting one the agent can still
+    read about would lose the middle of that output for good."""
+    limits = replace(limits, max_chars=100)
+    body = "first" + "Z" * 2000
+    first = wrap_code_output(body, limits=limits, now=output_now, elapsed_seconds=1.0).text
+    (archive,) = limits.archive_dir.glob("exec_*.txt")
+    os.utime(archive, (1, 1))
+
+    def overflow(second: int, context: list[BaseMessage]) -> None:
+        wrap_code_output(
+            "Z" * 2000,
+            limits=limits,
+            now=output_now + timedelta(seconds=second),
+            elapsed_seconds=1.0,
+            referenced_messages=context,
+        )
+
+    for second in range(1, 25):
+        overflow(second, [ToolMessage(content=first, tool_call_id="tc-1")])
+    assert archive.read_text(encoding="utf-8") == body
+    assert len(list(limits.archive_dir.glob("exec_*.txt"))) == 21
+
+    overflow(25, [])
+    assert not archive.exists(), "compaction dropped the reference, so the ring applies again"
+
+
+def test_the_default_budget_caps_an_output_near_2000_tokens_and_keeps_it_whole_on_disk(
+    limits: OutputLimits, output_now: datetime
+):
+    budget = 8_000
+    assert setting_default("exec_output_max_chars") == budget
+    limits = replace(limits, max_chars=budget)
+    at_budget = "y" * 7_999 + "\n"
+    whole = wrap_code_output(at_budget, limits=limits, now=output_now, elapsed_seconds=1.0)
+    assert whole.text[whole.body_start :] == at_budget
+    assert not limits.archive_dir.exists()
+
+    over = "HEAD" + "m" * 9_000 + "TAIL\n"
+    capped = wrap_code_output(over, limits=limits, now=output_now, elapsed_seconds=1.0).text
+    (archive,) = limits.archive_dir.glob("exec_*.txt")
+    assert "HEAD" in capped and capped.endswith("TAIL\n")
+    assert str(archive) in capped
+    assert archive.read_text(encoding="utf-8") == over
+    assert len(capped) < budget + 1_000, "the banner and marker are the only overhead"
 
 
 def test_wrap_code_output_no_truncation_when_under_limit(
