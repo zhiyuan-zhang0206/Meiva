@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from meiva_harness.agent.graph.interrupt._plan import (
+from meiva_harness.agent.runtime.control import (
     ExitVerdict,
     FailureAction,
     exit_verdict,

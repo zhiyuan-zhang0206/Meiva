@@ -13,7 +13,7 @@ from base.host.boundary.untyped import object_mapping, object_of
 from base.log.tests.log_records import LogRecords
 from meiva.support.turn_progress import TurnProgress
 from meiva_harness.agent.graph import node_log
-from meiva_harness.agent.graph.node_log import StallConfig, node_lifecycle
+from meiva_harness.agent.graph.node_log import node_lifecycle
 
 
 def _enter(messages: list[BaseMessage], *, node: str = "llm", agent_id: int = 1):
@@ -22,7 +22,6 @@ def _enter(messages: list[BaseMessage], *, node: str = "llm", agent_id: int = 1)
         messages=messages,
         agent_id=agent_id,
         turn_progress=TurnProgress(),
-        stall=StallConfig(0.0),
     )
 
 

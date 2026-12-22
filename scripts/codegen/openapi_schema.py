@@ -47,7 +47,7 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelineStreamFrame,
 )
 from base.api_contracts.conversation.user_delivery import AgentStepsSnapshot
-from base.api_contracts.harness.values import AttachmentInfo, QuestionAnswer
+from base.api_contracts.harness.values import AttachmentInfo, OpenQuestion, QuestionAnswer
 from base.api_contracts.host.create_agent import (
     CreateAgentHarnessOption,
     CreateAgentMachineRow,
@@ -85,7 +85,6 @@ from base.api_contracts.web.submissions import (
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of
 from base.host.resource.reading import ResourceSample
-from meiva_harness.agent.observation.snapshot import OpenQuestion
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.contracts import (
     LabelResult,
 )

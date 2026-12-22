@@ -1,6 +1,1 @@
 exports = ["accessibility.py", "screen_capture.py"]
-
-
-[uses]
-"accessibility.py" = ["_status_file.py"]
-"screen_capture.py" = ["_status_file.py"]

@@ -9,7 +9,6 @@ exports = ["atomic_io.py", "boundary", "converge", "env", "exit_codes.py", "net"
 "exit_codes.py" = "strict"
 
 [uses]
-"converge" = ["boundary"]
 "env" = ["boundary", "proc.py"]
 "net" = ["boundary"]
 "private_storage.py" = ["atomic_io.py"]

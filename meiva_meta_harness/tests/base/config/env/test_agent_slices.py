@@ -41,7 +41,6 @@ def _slice_values(slices: AgentSlices) -> dict[str, object]:
         "llm_policy": slices.llm_policy,
         "overrides": slices.overrides,
         "sandbox": slices.sandbox,
-        "kernel": slices.kernel,
     }
     assert set(groups) == {group.name for group in fields(slices)} - _NOT_SLICES
     return {name: value for group in groups.values() for name, value in asdict(group).items()}

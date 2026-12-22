@@ -39,7 +39,6 @@ _BOOL_FIELDS = frozenset(
 )
 _INT_FIELDS = frozenset(
     {
-        "checkpoint_interval",
         "history_dump_keep",
         "memory_inherit_depth",
         "memory_recall_inject_max",

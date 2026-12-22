@@ -280,7 +280,6 @@ usage-ledger-writer-owners = ["meiva_harness/lm/usage/__init__.py"]
 # type-checking (meizel.language.type_checking): files allowed an `if TYPE_CHECKING:` block.
 [type-checking.files]
 "meiva_harness/agent/graph/__init__.py" = "PEP 562 lazy re-export: the node set is a heavy import on paths (the exec child) that never use the names; TYPE_CHECKING restores the real signatures for static checkers without putting them back on the import path."
-"meiva_harness/agent/process_boot.py" = "Exec-child start path: `meiva_harness/agent/tests/execution/test_lazy_child_imports.py` probes that importing this module leaves the LM stack unloaded, while `boot_agent_scope` answers the caller's `AgentRuntime.llm` — the chat-model class is annotation-only here, and the model itself is built by `meiva_harness.lm.factory` at that call site."
 "meiva_harness/lm/providers/alibaba/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
 "meiva_harness/lm/providers/anthropic/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
 "meiva_harness/lm/providers/deepseek/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."

@@ -14,7 +14,7 @@ from meiva.support.context import MeivaContext, agent_id_from_config
 from meiva.support.context.extensions import GraphHook
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.graph._shared import require_meiva_harness
-from meiva_harness.agent.graph.node_log import StallConfig, node_lifecycle
+from meiva_harness.agent.graph.node_log import node_lifecycle
 from meiva_harness.agent.hooks import HookName, make_hook_runner
 from meiva_harness.agent.nodes import NodeName
 
@@ -40,9 +40,6 @@ def hook_node(
             messages=state.messages,
             agent_id=agent_id_from_config(config),
             turn_progress=runtime.context.turn_progress,
-            stall=StallConfig(
-                runtime.context.require_agent().read("agent", "node_stall_dump_seconds")
-            ),
             meiva_harness_turn=runtime.context.meiva_harness_turn,
             context_version=state.compact.version,
         ):

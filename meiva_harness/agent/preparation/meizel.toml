@@ -1,4 +1,4 @@
-exports = ["desktop_permissions", "inbound.py", "prompt", "question_context.py", "recall"]
+exports = ["inbound.py", "prompt", "question_context.py", "recall"]
 
 [purity]
 "." = { mode = "off", why = "shared preparation composes pure input and hook reductions with explicit SDK, upload, and persistence ports" }

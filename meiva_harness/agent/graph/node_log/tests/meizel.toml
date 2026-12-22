@@ -1,2 +1,0 @@
-[uses]
-"test_stall.py" = ["stall_child.py"]

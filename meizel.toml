@@ -5,7 +5,7 @@
 "meiva_harness" = ["base", "meiva", "meiva_builtins"]
 "meiva_meta_harness" = ["base", "meiva"]
 "schedules" = ["base", "meiva", "meiva_harness", "meiva_meta_harness"]
-"scripts" = ["base", "meiva", "meiva_harness", "meiva_meta_harness"]
+"scripts" = ["base", "meiva", "meiva_meta_harness"]
 "tests" = ["base", "meiva", "meiva_builtins", "meiva_harness", "meiva_meta_harness", "scripts", "ui"]
 
 [roles]

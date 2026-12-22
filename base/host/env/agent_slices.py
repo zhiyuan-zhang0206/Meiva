@@ -27,7 +27,6 @@ type SettingValue = bool | int | float | str | list[str] | None
 AGENT_SETTING_DEFAULTS: Mapping[str, tuple[str, SettingValue]] = {
     "auto_compact_ceiling_tokens": ("agent", None),
     "auto_compact_fraction": ("agent", None),
-    "checkpoint_interval": ("agent", 4),
     "claude_cache_ttl": ("lm", "1h"),
     "claude_thinking_budget_tokens": ("lm", None),
     "commands_enabled": ("agent", True),
@@ -66,7 +65,6 @@ AGENT_SETTING_DEFAULTS: Mapping[str, tuple[str, SettingValue]] = {
     "memory_recall_inject_max": ("agent", 6),
     "memory_recall_inject_threshold": ("agent", 0.7),
     "message_timestamps": ("general", True),
-    "node_stall_dump_seconds": ("agent", 0.0),
     "passive_memory_recall_enabled": ("agent", True),
     "prompt_action_caution_enabled": ("agent", None),
     "prompt_codeact_enabled": ("agent", True),
@@ -191,11 +189,6 @@ class Sandbox:
     exec_timeout_seconds: float
 
 
-@dataclass(frozen=True)
-class AgentKernel:
-    checkpoint_interval: int
-
-
 def _value(
     pins: Mapping[str, object], name: str, default_reader: Callable[[str, str], object]
 ) -> object:
@@ -239,7 +232,6 @@ class AgentSlices:
     llm_policy: LlmCallPolicy
     overrides: ModelOverrides
     sandbox: Sandbox
-    kernel: AgentKernel
 
     pins: Mapping[str, object]
     _default_reader: Callable[[str, str], object] = field(repr=False, compare=False)
@@ -266,7 +258,6 @@ class AgentSlices:
             llm_policy=_slice(LlmCallPolicy, fields(LlmCallPolicy), pins, default_reader),
             overrides=_slice(ModelOverrides, fields(ModelOverrides), pins, default_reader),
             sandbox=_slice(Sandbox, fields(Sandbox), pins, default_reader),
-            kernel=_slice(AgentKernel, fields(AgentKernel), pins, default_reader),
             pins=MappingProxyType(dict(pins)),
             _default_reader=default_reader,
         )
@@ -283,7 +274,6 @@ class AgentSlices:
         domain: str,
         field: Literal[
             "understanding_chunk_ratio",
-            "node_stall_dump_seconds",
             "exec_node_timeout_seconds",
             "exec_timeout_seconds",
             "llm_retry_max_total_seconds",
@@ -409,7 +399,6 @@ def per_agent_field_names() -> frozenset[str]:
             LlmCallPolicy,
             ModelOverrides,
             Sandbox,
-            AgentKernel,
         )
         for field_ in fields(slice_type)
     )

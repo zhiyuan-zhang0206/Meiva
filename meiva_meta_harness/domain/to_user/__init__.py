@@ -15,7 +15,7 @@ from base.agents.to_user.models import (
     WorkspaceFileResponse,
 )
 from base.agents.to_user.resources import read_resource, resolve_file
-from meiva.support.to_user.document import ensure_document, read_document
+from meiva.support.to_user.document import read_document
 from meiva_meta_harness.domain.to_user.validators import (
     CACHE_CONTROL,
     FileValidators,
@@ -39,7 +39,6 @@ __all__ = [
     "WorkspaceDirListing",
     "WorkspaceFileRequest",
     "WorkspaceFileResponse",
-    "ensure_document",
     "file_validators",
     "not_modified",
     "range_applies",

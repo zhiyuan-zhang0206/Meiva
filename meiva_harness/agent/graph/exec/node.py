@@ -75,7 +75,7 @@ from meiva_harness.agent.graph._attach_merge import merge_attachments
 from meiva_harness.agent.graph._shared import require_meiva_harness
 from meiva_harness.agent.graph.exec._notes import merge_exec_notes
 from meiva_harness.agent.graph.interrupt import interrupt_halt, subscribe_interrupt
-from meiva_harness.agent.graph.node_log import StallConfig, node_lifecycle
+from meiva_harness.agent.graph.node_log import node_lifecycle
 from meiva_harness.agent.graph.tool_calls import code_from_args, normalize_tool_calls
 from meiva_harness.agent.messages import exec_output_message
 from meiva_harness.agent.nodes import CLAIM, EXEC
@@ -130,7 +130,6 @@ async def exec_node(
         messages=state.messages,
         agent_id=agent_id_from_config(config),
         turn_progress=runtime.context.turn_progress,
-        stall=StallConfig(runtime.context.require_agent().read("agent", "node_stall_dump_seconds")),
         meiva_harness_turn=runtime.context.meiva_harness_turn,
         context_version=state.compact.version,
     ):

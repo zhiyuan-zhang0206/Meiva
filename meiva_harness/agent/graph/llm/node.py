@@ -33,7 +33,7 @@ from meiva_harness.agent.graph._shared import require_meiva_harness
 from meiva_harness.agent.graph.hooks.compact import auto_compact_for_llm
 from meiva_harness.agent.graph.llm_stream.chunk import assemble_final_message
 from meiva_harness.agent.graph.llm_stream.chunk import validate_stop_reason as validate_stop_reason
-from meiva_harness.agent.graph.node_log import StallConfig, node_lifecycle
+from meiva_harness.agent.graph.node_log import node_lifecycle
 from meiva_harness.agent.graph.tool_calls import code_from_args
 from meiva_harness.agent.llm.errors import (
     FatalLLMStreamError,
@@ -229,7 +229,6 @@ async def llm_attempt(
         messages=state.messages,
         agent_id=agent_id,
         turn_progress=runtime.context.turn_progress,
-        stall=StallConfig(runtime.context.require_agent().read("agent", "node_stall_dump_seconds")),
         meiva_harness_turn=runtime.context.meiva_harness_turn,
         context_version=state.compact.version,
     ):

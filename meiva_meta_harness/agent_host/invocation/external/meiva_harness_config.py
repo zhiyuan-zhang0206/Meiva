@@ -14,7 +14,6 @@ from base.api_contracts.harness.launch import HarnessLaunchSpec
 from base.host.env.agent_env import ModelOverrides
 from base.host.env.agent_slices import (
     SETTING_DOMAINS,
-    AgentKernel,
     AgentSlices,
     HistoryDump,
     LlmCallPolicy,
@@ -83,7 +82,6 @@ _SLICE_TYPES = (
     LlmCallPolicy,
     ModelOverrides,
     Sandbox,
-    AgentKernel,
 )
 
 

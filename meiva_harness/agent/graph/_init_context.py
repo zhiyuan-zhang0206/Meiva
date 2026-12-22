@@ -25,7 +25,7 @@ from meiva_harness.lm.catalog import require_model_catalog
 
 from ._shared import require_meiva_harness
 from .hooks.cwd import ValidateCwdAfterInitHook
-from .node_log import StallConfig, node_lifecycle
+from .node_log import node_lifecycle
 
 
 async def _open_questions_note(
@@ -64,7 +64,6 @@ async def init_context_node(
         messages=state.messages,
         agent_id=agent_id_from_config(config),
         turn_progress=runtime.context.turn_progress,
-        stall=StallConfig(runtime.context.require_agent().read("agent", "node_stall_dump_seconds")),
         meiva_harness_turn=runtime.context.meiva_harness_turn,
         context_version=state.compact.version,
     ):

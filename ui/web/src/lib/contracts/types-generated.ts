@@ -638,7 +638,6 @@ export interface components {
             id: number;
             title: string;
             content: string | null;
-            created_at: string;
             question: components["schemas"]["ChoiceQuestion"] | components["schemas"]["TextQuestion"];
         };
         OpenQuestionsFeed: {

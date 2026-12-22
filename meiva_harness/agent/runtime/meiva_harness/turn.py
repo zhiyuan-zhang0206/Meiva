@@ -12,7 +12,6 @@ from base.native_process.runtime_incarnation import (
 )
 from meiva.support.context import MeivaContext
 from meiva.support.turn_resources import HostedTurnResources, MeivaHarnessTurn
-from meiva_harness.agent.checkpoint import CHECKPOINT_INTERVAL_KEY
 from meiva_harness.agent.runtime.meiva_harness.seal import (
     MEIVA_HARNESS_SETTLEMENT_MARKER,
     MEIVA_HARNESS_TIMELINE_TURN,
@@ -57,10 +56,7 @@ async def bind_meiva_harness_turn(
 def meiva_harness_checkpoint_config(
     config: RunnableConfig, *, stall_settlement: bool = False
 ) -> RunnableConfig:
-    forced: dict[str, object] = {
-        **config.get("configurable", {}),
-        CHECKPOINT_INTERVAL_KEY: 1,
-    }
+    forced: dict[str, object] = dict(config.get("configurable", {}))
     if stall_settlement:
         forced[MEIVA_HARNESS_SETTLEMENT_MARKER] = True
     return with_final_checkpoint_writes({**config, "configurable": forced})

@@ -48,12 +48,6 @@ def read_document(
     )
 
 
-def ensure_document(workspace: Path) -> None:
-    path = workspace / DOCUMENT_FILENAME
-    if not path.exists():
-        path.touch()
-
-
 def read_workspace_document(
     workspace: Path, kind: WorkspaceDocumentKind, *, max_bytes: int
 ) -> tuple[str | None, datetime | None]:

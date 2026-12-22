@@ -19,7 +19,6 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command
 
 from base.agents.messages.inbound import ClaimedInbound
-from base.agents.messages.lifecycle_text import interrupt_note
 from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.host.boundary.json_values import is_object_list
@@ -66,7 +65,7 @@ def _interrupt_note(row_id: int, tid: int) -> ClaimedInbound:
     return ClaimedInbound(
         id=row_id,
         agent_id=tid,
-        content=interrupt_note("user", with_message=False),
+        content="Your running turn was interrupted by user.",
         kind="system_note",
         source="user",
         payload={"note_tag": "lifecycle_interrupt", "passive": True},

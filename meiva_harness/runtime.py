@@ -119,7 +119,6 @@ class _GraphHooks:
             agent_id,
             ["meiva", "meiva-harness"],
             {"agent_id": agent_id, "host_local": True},
-            ctx.require_agent().kernel.checkpoint_interval,
             incarnation=ctx.original_incarnation,
         )
 

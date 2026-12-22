@@ -8,7 +8,6 @@ from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage
 from langgraph.runtime import Runtime
 
 from base.agents.messages.inbound import ClaimedInbound
-from base.agents.messages.lifecycle_text import interrupt_note
 from base.api_contracts.agent_contract import Harness
 from base.host.boundary.json_values import is_object_list
 from base.tests.langgraph_views import command_update
@@ -36,9 +35,10 @@ def _row(row_id: int, content: str, kind: str, source: str, **payload: object) -
 
 def _stop_note(row_id: int, source: str, *, with_message: bool) -> ClaimedInbound:
     extra: dict[str, object] = {} if with_message else {"passive": True}
+    head = f"Your running turn was interrupted by {source}."
     return _row(
         row_id,
-        interrupt_note(source, with_message=with_message),
+        f"{head} Their message follows." if with_message else head,
         "system_note",
         source,
         note_tag="lifecycle_interrupt",

@@ -52,7 +52,6 @@ from meiva_harness.agent import state as _state
 from meiva_harness.agent.graph._attach_drain import build_attach_drain
 from meiva_harness.agent.graph._shared import require_meiva_harness
 from meiva_harness.agent.graph.node_log import (
-    StallConfig,
     flush_node_exit_aggregate,
     node_lifecycle,
 )
@@ -219,7 +218,6 @@ async def claim_node(
         messages=state.messages,
         agent_id=agent_id,
         turn_progress=runtime.context.turn_progress,
-        stall=StallConfig(runtime.context.require_agent().read("agent", "node_stall_dump_seconds")),
         meiva_harness_turn=runtime.context.meiva_harness_turn,
         context_version=state.compact.version,
     ):

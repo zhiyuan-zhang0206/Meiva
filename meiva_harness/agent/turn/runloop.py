@@ -5,7 +5,6 @@ from __future__ import annotations
 from langchain_core.runnables import RunnableConfig
 
 from base.native_process.runtime_incarnation import RuntimeIncarnation
-from meiva_harness.agent.checkpoint import CHECKPOINT_INTERVAL_KEY
 from meiva_harness.agent.runtime.meiva_harness.checkpoint_messages import (
     bind_checkpoint_incarnation,
 )
@@ -23,14 +22,13 @@ def graph_config(
     agent_id: int,
     tags: list[str],
     metadata: dict[str, object],
-    checkpoint_interval: int,
     *,
     incarnation: RuntimeIncarnation | None = None,
 ) -> RunnableConfig:
-    """LangGraph invoke config: thread_id + the turn's checkpoint interval + infinite recursion
-    limit + the trace fields (run_name / metadata / tags) for backend filtering."""
+    """LangGraph invoke config: thread_id + infinite recursion limit + the trace fields (run_name /
+    metadata / tags) for backend filtering."""
     config: RunnableConfig = {
-        "configurable": {"thread_id": str(agent_id), CHECKPOINT_INTERVAL_KEY: checkpoint_interval},
+        "configurable": {"thread_id": str(agent_id)},
         "recursion_limit": _RECURSION_LIMIT_INF,
         "run_name": f"meiva-agent-{agent_id}",
         "metadata": metadata,

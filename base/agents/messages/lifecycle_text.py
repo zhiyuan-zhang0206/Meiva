@@ -58,14 +58,6 @@ def restart_accepted_text(source: str, message: str | None = None) -> str:
 
 
 # meiva:note
-# The note an interrupt writes ahead of its message: who interrupted the turn, and whether a message
-# from them follows. It states the fact only; what the agent does next is its own decision.
-def interrupt_note(source: str, *, with_message: bool) -> str:
-    head = f"Your running turn was interrupted by {by_who(source)}."
-    return f"{head} Their message follows." if with_message else head
-
-
-# meiva:note
 # The note that continues a turn a restart ended before it finished. It states only what
 # the writer knows: who asked, why (when explained), and that the turn was unfinished. What
 # the restart did to the code run and the shell sessions depends on where it landed, so both
@@ -82,22 +74,3 @@ def restart_resume_note(source: str, message: str | None = None) -> str:
             f"{message}\n{tail}"
         )
     return f"Restart was accepted from {by_who(source)} while your turn was unfinished. {tail}"
-
-
-# meiva:note
-# The one text of a harness switch, whoever asked and wherever it is read: the harness left, the
-# harness now running, who asked, how to read earlier history on the timeline, and the handoff.
-def harness_switch_note(
-    source: str,
-    message: str | None,
-    *,
-    agent_id: int,
-    from_harness: str,
-    to_harness: str,
-) -> str:
-    head = (
-        f"[Harness switched from '{from_harness}' to '{to_harness}' by {by_who(source)}]\n"
-        "Your previous harness's conversation is available on the timeline. "
-        f"To read its recent history, run `meiva agents timeline {agent_id} --limit 50`."
-    )
-    return f"{head}\n\n{message}" if message else head

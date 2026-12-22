@@ -5,11 +5,11 @@ import pytest
 from base.agents.messages.inbound import InterruptReason
 from meiva.support.turn_resources import HostedTurnResources
 from meiva_harness.agent.graph.interrupt import InterruptEvent, subscribe_interrupt
-from meiva_harness.agent.graph.interrupt._watch import watch_for_interrupt
 from meiva_harness.agent.graph.interrupt.tests.meiva_harness_stops import (
     ParkedStops,
     ScriptedStops,
 )
+from meiva_harness.agent.runtime.control import watch_for_interrupt
 
 _ARRIVAL_TIMEOUT_S = 5.0
 _POLL_S = 0.02

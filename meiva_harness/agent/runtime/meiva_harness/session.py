@@ -13,7 +13,7 @@ from base.native_process.runtime_incarnation import (
     StopRequest,
 )
 from meiva.support.context import MeivaContext
-from meiva_harness.agent.checkpoint import AgentGraph, flush_checkpoint
+from meiva_harness.agent.checkpoint import AgentGraph
 from meiva_harness.agent.runtime.meiva_harness_contract import (
     MeivaHarnessCompletion,
     MeivaHarnessObservation,
@@ -178,7 +178,6 @@ class MeivaRuntimeSession:
         if callable(result):
             completion = await result(planned_stop=planned_stop)
         else:
-            await self._flush()
             restart = bool(result["restart_requested"])
             completion = MeivaHarnessCompletion(
                 lifecycle_requested=bool(result["exit_requested"]) or restart,
@@ -187,11 +186,6 @@ class MeivaRuntimeSession:
             )
         submission.completion = completion
         return completion
-
-    async def _flush(self) -> None:
-        await flush_checkpoint(
-            self._checkpoints.saver, self._agent_id, incarnation=self._ctx.original_incarnation
-        )
 
     def interrupt(self, request: StopRequest) -> bool:
         turn = self._ctx.meiva_harness_turn

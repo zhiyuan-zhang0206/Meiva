@@ -1,4 +1,4 @@
 exports = ["__init__.py", "tests"]
 
 [uses]
-"tests" = ["__init__.py", "_plan.py", "_watch.py"]
+"tests" = ["__init__.py"]
