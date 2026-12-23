@@ -20,10 +20,6 @@ const nextConfig: NextConfig = {
     : {}),
 
   // -- Security hardening --
-  // The app uses no `next/image`. The optimizer would otherwise serve `/_next/image` to anyone,
-  // fetching local paths, the `/api` rewrite included, from inside this server.
-  images: { unoptimized: true },
-
   // Strip X-Powered-By header, don't expose the stack
   poweredByHeader: false,
 

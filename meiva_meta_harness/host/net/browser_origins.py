@@ -3,15 +3,9 @@
 from __future__ import annotations
 
 import ipaddress
-from collections.abc import Callable, Iterable
 from urllib.parse import urlsplit
 
-__all__ = [
-    "browser_origin_of",
-    "local_browser_origins",
-    "local_request_origin",
-    "parse_node_browser_origin",
-]
+__all__ = ["browser_origin_of", "local_browser_origins", "parse_node_browser_origin"]
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
@@ -40,60 +34,8 @@ def browser_origin_of(url: str) -> str | None:
 
 # meiva:note
 # The origins a browser on this machine shows for a plain HTTP listener on `port`.
-def local_browser_origins(port: int) -> tuple[str, ...]:
-    return tuple(_origin("http", host, port) for host in ("127.0.0.1", "localhost", "::1"))
-
-
-# meiva:note
-# The headers that say where a request was addressed or who forwarded it, keyed in lower case.
-# None when one of them is given twice.
-def _addressing_headers(headers: Iterable[tuple[str, str]]) -> dict[str, str] | None:
-    said: dict[str, str] = {}
-    for name, value in headers:
-        key = name.lower()
-        if key not in ("host", "forwarded", "x-real-ip") and not key.startswith("x-forwarded-"):
-            continue
-        if key in said:
-            return None
-        said[key] = value
-    return said
-
-
-# meiva:note
-# Whether every forwarding header still present describes a sender and a listener on this
-# computer. A header this function does not know makes the answer no.
-def _forwarding_is_local(forwarding: dict[str, str], ports: set[str]) -> bool:
-    accepted: dict[str, Callable[[str], bool]] = {
-        "x-forwarded-proto": lambda value: value == "http",
-        "x-forwarded-port": lambda value: value in ports,
-        "x-forwarded-for": _is_loopback,
-        "x-real-ip": _is_loopback,
-    }
-    return all(name in accepted and accepted[name](value) for name, value in forwarding.items())
-
-
-# meiva:note
-# Whether a request was sent to an address of this computer, decided from the request alone: the
-# peer address says nothing, because a front proxy or a tunnel on this computer connects from
-# loopback too. `origins` are the listener's configured browser origins; the plain HTTP ones are
-# loopback by construction and name the ports that are ours. The answer is the origin the browser
-# addressed, or None for anything else, including what cannot be read for certain: a TLS
-# connection, a header given twice or with a list, an empty value, another address or port, or a
-# forwarding header this function does not know.
-def local_request_origin(
-    scheme: str, headers: Iterable[tuple[str, str]], origins: Iterable[str]
-) -> str | None:
-    addresses = {urlsplit(o).netloc: o for o in origins if o.startswith("http://")}
-    said = _addressing_headers(headers)
-    if scheme != "http" or said is None:
-        return None
-    host = said.pop("host", None)
-    # The web server's rewrite replaces `Host` with this listener's and names the original here.
-    addressed = said.pop("x-forwarded-host", host)
-    ports = {str(urlsplit(o).port or _DEFAULT_PORTS["http"]) for o in addresses.values()}
-    if host not in addresses or addressed not in addresses:
-        return None
-    return addresses[addressed] if _forwarding_is_local(said, ports) else None
+def local_browser_origins(port: int) -> tuple[str, str]:
+    return _origin("http", "127.0.0.1", port), _origin("http", "localhost", port)
 
 
 # meiva:note

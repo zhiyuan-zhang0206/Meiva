@@ -603,7 +603,7 @@ async def _run_live_services(
             timers=process.clock.timers,
             register_process=sdk.register_schedule_process,
         )
-        mcp_bridge, mcp_router, local_mcp_router = build_external_mcp_router(
+        mcp_bridge, mcp_router = build_external_mcp_router(
             local_node=config.node,
             darwin=process.darwin,
             gateway_token_digest=process.local_token_digest,
@@ -771,7 +771,6 @@ async def _run_live_services(
             browser_cfg,
             extra_routes,
             mcp_router=mcp_router,
-            local_mcp_router=local_mcp_router,
             clock=process.clock,
             open_conversation=(conversation or local_conversation).open,
             open_file=files.open,

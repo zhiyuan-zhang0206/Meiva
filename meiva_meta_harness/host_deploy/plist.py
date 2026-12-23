@@ -373,8 +373,6 @@ def _host_launch(context: UnitSpecContext) -> UnitLaunch:
         "--browser-session-db",
         str(deploy.host.browser_session_db.resolve()),
     ]
-    if deploy.public_port is not None:
-        args += ["--public-port", str(deploy.public_port)]
     for origin in deploy.host.browser_origins:
         args += ["--browser-origin", origin]
     if deploy.host.browser_tls_cert_file is not None:

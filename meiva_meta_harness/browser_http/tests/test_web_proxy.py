@@ -25,7 +25,7 @@ def _upstream() -> FastAPI:
     async def echo(path: str, request: Request) -> Response:
         response = Response(
             f"{request.method} /{path}?{request.url.query}|{(await request.body()).decode()}"
-            f"|cookie={request.headers.get('cookie')}|host={request.headers.get('host')}",
+            f"|cookie={request.headers.get('cookie')}",
             status_code=201 if path == "created" else 200,
             headers={"Content-Security-Policy": "default-src 'self'"},
         )
@@ -47,7 +47,7 @@ def _front(upstream_port: int) -> FastAPI:
     async def healthz() -> dict[str, bool]:
         return {"ok": True}
 
-    install_web_proxy(app, upstream_port, public=False)
+    install_web_proxy(app, upstream_port)
     return app
 
 
@@ -94,8 +94,7 @@ async def test_frontend_requests_stream_through_with_headers_and_cookies() -> No
         async with await _client(_front(port)) as client:
             got = await client.get("/login?next=%2F", headers={"Cookie": "s=1"})
             assert got.status_code == 200
-            # The web server names this `Host` when it rewrites back to the listener.
-            assert got.text == "GET /login?next=%2F||cookie=s=1|host=front"
+            assert got.text == "GET /login?next=%2F||cookie=s=1"
             assert got.headers["content-security-policy"] == "default-src 'self'"
             assert len(got.headers.get_list("set-cookie")) == 2
             # The frontend serves pages and assets only: a write method never reaches it.
@@ -103,11 +102,6 @@ async def test_frontend_requests_stream_through_with_headers_and_cookies() -> No
                 assert (await client.request(method, "/created")).status_code == 405
             head = await client.head("/")
             assert head.status_code == 200 and head.content == b""
-
-
-async def test_a_request_without_one_host_never_reaches_the_web_server() -> None:
-    async with await _client(_front(_free_port())) as client:
-        assert (await client.get("/", headers=[("Host", "a"), ("Host", "b")])).status_code == 400
 
 
 async def test_local_routes_win_and_unknown_backend_paths_are_not_proxied() -> None:

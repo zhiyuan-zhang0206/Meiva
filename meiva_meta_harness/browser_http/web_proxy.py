@@ -4,16 +4,10 @@ When `web_upstream_port` is configured, the Agent Host browser port becomes the 
 origin. Backend namespaces stay local (an unknown path inside them is a plain 404, never
 proxied); every other path is streamed to the web server on loopback. An unreachable
 upstream yields a clean 503 and never touches the local backend routes.
-
-The web server rewrites `/api` back to the local entry, which asks for no login. A public entry
-therefore proxies no path that any reading could turn into a backend one, and marks what it does
-proxy so that the local entry refuses it should the web server send it back.
 """
 
-import re
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from urllib.parse import unquote
 
 import httpx
 from fastapi import FastAPI, Request, Response
@@ -40,22 +34,10 @@ _HOP_BY_HOP = frozenset(
     }
 )
 _CONNECT_TIMEOUT_S = 2.0
-# An `X-Forwarded-*` name that `local_request_origin` does not know, so it is never local.
-_PUBLIC_ENTRY_MARK = ("x-forwarded-meiva-entry", "public")
-_BACKEND_NAMES = frozenset(prefix.removeprefix("/") for prefix in LOCAL_PREFIXES)
 
 
 def is_local_path(path: str) -> bool:
     return any(path == prefix or path.startswith(prefix + "/") for prefix in LOCAL_PREFIXES)
-
-
-# meiva:note
-# Deliberately wider than any one server's path rules: decode until nothing changes, then refuse a
-# backend name in any segment, however the segments are separated or cased.
-def _may_reach_backend(path: str) -> bool:
-    while (decoded := unquote(path)) != path:
-        path = decoded
-    return any(part.strip().lower() in _BACKEND_NAMES for part in re.split(r"[/\\?#;]", path))
 
 
 def _unavailable() -> Response:
@@ -64,7 +46,7 @@ def _unavailable() -> Response:
     )
 
 
-def install_web_proxy(app: FastAPI, upstream_port: int, *, public: bool) -> None:
+def install_web_proxy(app: FastAPI, upstream_port: int) -> None:
     """Register the catch-all proxy; call after every local route is included."""
     # One pooled client for every request: a page load fans out into dozens of asset fetches.
     client = httpx.AsyncClient(
@@ -92,17 +74,11 @@ def install_web_proxy(app: FastAPI, upstream_port: int, *, public: bool) -> None
 
     @app.api_route(WEB_PROXY, methods=list(WEB_PROXY_METHODS), include_in_schema=False)
     async def web_proxy(path: str, request: Request) -> Response:
-        if (_may_reach_backend if public else is_local_path)(f"/{path}"):
+        if is_local_path(f"/{path}"):
             return PlainTextResponse("Not Found", status_code=404)
-        # The web server names this `Host` to the backend when it rewrites `/api` back here, and
-        # that decides whether the request needs a login. Never let the client library supply one.
-        if len(request.headers.getlist("host")) != 1:
-            return PlainTextResponse("Bad Request", status_code=400)
         headers = [
             (name, value) for name, value in request.headers.items() if name not in _HOP_BY_HOP
         ]
-        if public:
-            headers.append(_PUBLIC_ENTRY_MARK)
         target = request.url.path
         if request.url.query:
             target = f"{target}?{request.url.query}"

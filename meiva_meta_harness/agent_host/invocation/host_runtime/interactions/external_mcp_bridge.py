@@ -288,8 +288,7 @@ def build_external_mcp_router(
     user: UserAccess | None = None,
     workspaces: Mapping[UUID, Path] | None = None,
     claim_alias: Callable[[UUID], Awaitable[int]] | None = None,
-) -> tuple[HostExternalMcpBridge, APIRouter, APIRouter]:
-    """The bridge, the router other computers may reach, and the one only this computer may."""
+) -> tuple[HostExternalMcpBridge, APIRouter]:
     hub = hub or EventHub(
         clock=clock, allow_fake_ip_webhooks=allow_fake_ip_webhooks, mint_secret=mint_secret
     )
@@ -342,7 +341,6 @@ def build_external_mcp_router(
         allow_fake_ip_webhooks=allow_fake_ip_webhooks,
     )
     router = create_external_mcp_router(auth, mcp_service, hub)
-    local_router = APIRouter()
     if bridge_identity is not None:
         authenticate, authorize = bridge_credentials(bridge_identity)
         service = HostBridgeProtocol(
@@ -358,7 +356,7 @@ def build_external_mcp_router(
             notify=bridge._notify_snapshot,
             on_model_observed=on_bridge_model,
         )
-        local_router.include_router(
+        router.include_router(
             bridge_routes(
                 bridge_identity,
                 claim=session_claims(
@@ -376,4 +374,4 @@ def build_external_mcp_router(
                 notify=bridge._notify_snapshot,
             )
         )
-    return bridge, router, local_router
+    return bridge, router

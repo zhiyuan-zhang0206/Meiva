@@ -1,8 +1,7 @@
 # Bridge daemon HTTP protocol
 
 The machine's [Bridge](../../external_bridge/README.md) connects outbound to
-its Host with the machine's local MCP token. These routes are on the Host's
-[local entry only](../../../docs/conventions/data/reachability-and-credentials.md#a-browser-on-this-computer-needs-no-login). `GET /bridge/v1/bindings` lists the
+its Host with the machine's local MCP token. `GET /bridge/v1/bindings` lists the
 sessions that have claimed an Agent. Every other request names one of them by
 `agent_uuid`, `binding_id`, `provider` and `native_session_id`, and the Host
 checks that binding under the same commit gate as revocation.
