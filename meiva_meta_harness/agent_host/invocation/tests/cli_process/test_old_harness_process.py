@@ -45,7 +45,7 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
-_AGY_CLI = Path(__file__).parents[1] / "provider" / "tests" / "host_agy_cli.py"
+_AGY_CLI = Path(__file__).parents[2] / "provider" / "tests" / "host_agy_cli.py"
 
 # Answers the opening requests of `claude` and `codex` and then only reads.
 _IDLE_CLI = """

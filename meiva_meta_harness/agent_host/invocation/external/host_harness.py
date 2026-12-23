@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import UUID
 
 from base.agents.messages.timestamp_policy import TimestampSource
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_contract import Harness, harness_adapter_facts
 from base.clock import Clock
 from base.lm.harness import (
     ArpEvent,
@@ -61,6 +61,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     record_input_keys,
 )
 
+from .cli_files import FileIdentity, running_binary
 from .host_commands import SkillLoader
 from .host_input import ExternalInputComposer, led_input
 from .host_projection import (
@@ -86,6 +87,8 @@ class _OpenSession:
     identity: str
     given: SessionContext
     registration: ProcessSDKRegistration
+    # The files whose replacement breaks this process.
+    cli_files: tuple[FileIdentity, ...]
     record: WindowRecord = field(default_factory=WindowRecord)
 
     def compaction_boundary(self) -> int | None:
@@ -146,6 +149,9 @@ class HostHarnessAdapter:
             tools = await asyncio.to_thread(self._register_tools, agent, config)
             config = replace(config, tools=tools)
         registration = ProcessSDKRegistration()
+        breaks = not harness_adapter_facts(config.harness).survives_cli_replacement
+        # Read before the start: an update during the start then counts as one after it.
+        launcher = await asyncio.to_thread(FileIdentity.of, config.executable) if breaks else None
 
         async def own_agy_process(pid: int) -> None:
             registration.follow(config.tools, pid)
@@ -158,6 +164,7 @@ class HostHarnessAdapter:
             identity = opened_identity(session, expected)
             if config.harness is not Harness.ANTIGRAVITY:
                 registration.follow(config.tools, session.cli_pid)
+            binary = await asyncio.to_thread(running_binary, session.cli_pid) if breaks else None
             await asyncio.to_thread(self._bind_session, agent, config, identity, binding, resume)
         except BaseException as error:
             try:
@@ -176,6 +183,7 @@ class HostHarnessAdapter:
                 ContextWindow(resumed=resume is not None, refresh_at=_REFRESH_AT[config.harness])
             ),
             registration,
+            tuple(file for file in (launcher, binary) if file is not None),
         )
         return session
 
@@ -304,6 +312,11 @@ class HostHarnessAdapter:
 
     def cli_pid(self, session: HarnessSession) -> int | None:
         return self._contexts[session].session.cli_pid
+
+    async def broken_by_update(self, session: HarnessSession) -> bool:
+        """Whether an update replaced the CLI under a process that cannot work without it."""
+        files = self._contexts[session].cli_files
+        return bool(files) and await asyncio.to_thread(lambda: any(f.replaced for f in files))
 
     async def prepare_input(
         self, agent: UUID, session: HarnessSession, turn: HarnessTurn

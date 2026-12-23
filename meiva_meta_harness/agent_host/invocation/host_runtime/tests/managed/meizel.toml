@@ -5,6 +5,7 @@ exports = ["session_fixture.py", "stop_fixture.py", "test_cross_host_inbox_wake.
 "test_cancel.py" = ["session_fixture.py"]
 "stop_fixture.py" = ["session_fixture.py"]
 "test_host_stop.py" = ["session_fixture.py", "stop_fixture.py"]
+"test_replaced_cli.py" = ["session_fixture.py"]
 "test_stop_notes.py" = ["session_fixture.py", "stop_fixture.py"]
 "test_uncertain_inputs.py" = ["session_fixture.py", "stop_fixture.py"]
 "test_unfinished_close.py" = ["session_fixture.py"]

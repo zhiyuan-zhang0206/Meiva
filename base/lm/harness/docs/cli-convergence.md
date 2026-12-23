@@ -21,8 +21,9 @@ automatic maintenance never downgrades a host:
    required Claude CLI flags (`CLAUDE_REQUIRED_FLAGS`), and pure version ordering
    helpers (`is_upgrade_or_equal`, `version_key`).
 2. **Local convergence engine:** `meiva_meta_harness/host/env/harness/convergence.py`
-   coordinates non-disruptive updates under a file lock
-   (`$MEIVA_HOME/run/harness-cli-update.lock`). When `claude`, `codex`, or `agy`
+   runs one update at a time under a file lock
+   (`$MEIVA_HOME/run/harness-cli-update.lock`). It does not look at running sessions; see
+   [Updates under a running session](#updates-under-a-running-session). When `claude`, `codex`, or `agy`
    is already installed, it runs `<resolved_bin> update` in an allowlisted
    environment preserving `PATH`, `HOME`, the CLI's own config/home variable
    (`CODEX_HOME` or XDG directories; Claude has none and resolves `HOME/.claude`),
@@ -55,3 +56,36 @@ automatic maintenance never downgrades a host:
 4. **Claude login keepalive:** `claude-auth-keepalive` (`schedules/jobs/harness/claude-auth-keepalive-schedule.py`)
    runs one minimal `claude -p` per machine every six hours so the CLI refreshes its own login; it never calls the
    OAuth refresh endpoint or touches credentials (see `schedules/README.md`).
+
+## Updates under a running session
+
+An update can replace the files of a CLI that a session still runs, whether the daily schedule or
+the user started it.
+
+- **Claude** installs each version as its own file and moves a symlink. A running process keeps its file.
+- **Antigravity** replaces its one binary. A running process keeps working: on 1.6.3 it ran foreground
+  and background commands after the replacement and never started the file on disk.
+- **Codex** breaks. A running `codex app-server` starts the `codex-code-mode-host` it finds on disk, and an
+  old server cannot talk to a new one. Every command tool then fails with `failed to read code-mode
+  host hello` (seen from 0.166.0 to 0.180.0).
+
+`HarnessAdapterFacts.survives_cli_replacement` states this per harness. For a harness that does not
+survive it, the Host notes two files when it opens a session: the launcher that the configured path
+resolves to, and the binary it starts (npm's `codex.js` starts the native binary in its own place, or
+as a child on a Node without `process.execve`). The identity of a file is its real path, device, inode, modification time and size. Before
+an idle session gets its next input or a compaction, the Host reads both files again. When one
+changed or is gone, it closes the session, resumes it on the new CLI and then delivers.
+
+Background work does not hold that session open. Its command tools are already broken, and work such
+as a dev server may never end. The work stops with the session, and a System Note tells the Agent
+what stopped. Without a new input the session and its background work stay as they are.
+
+Limits:
+
+- The Codex turn that runs during an update is not reopened: its command tools fail until it ends.
+  The schedule does not wait for running turns. Turns can be long and overlap, so it could wait
+  forever, and it cannot hold back an update by the user.
+- A turn that Codex starts by itself, for example when background work ends, gets no check, because
+  the Host delivers nothing to start it. The next delivered input does.
+- While an installer is between two files, the CLI may not start. The usual start retries cover a few
+  seconds; after them the input waits for a newer message, as with any CLI that does not start.

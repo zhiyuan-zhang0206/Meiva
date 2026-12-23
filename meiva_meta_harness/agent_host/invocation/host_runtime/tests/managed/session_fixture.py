@@ -104,6 +104,10 @@ class FixtureSessionDriver:
         del agent, session
         return HarnessInput.of(batch.key, "reason")
 
+    async def broken_by_update(self, session: HarnessSession) -> bool:
+        del session
+        return False
+
     def withdraw_input(self, session: HarnessSession, key: str) -> None:
         del session, key
 
@@ -205,6 +209,10 @@ class ScriptedDriver:
         self, agent: UUID, session: HarnessSession, batch: HarnessTurn
     ) -> HarnessInput:
         return HarnessInput.of(batch.key, batch.inbound.content)
+
+    async def broken_by_update(self, session: HarnessSession) -> bool:
+        del session
+        return False
 
     def withdraw_input(self, session: HarnessSession, key: str) -> None:
         del session, key

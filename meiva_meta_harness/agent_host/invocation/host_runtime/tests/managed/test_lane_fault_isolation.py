@@ -127,6 +127,10 @@ class _Driver:
         del agent, session
         return HarnessInput.of(batch.key, batch.inbound.content)
 
+    async def broken_by_update(self, session: HarnessSession) -> bool:
+        del session
+        return False
+
     def withdraw_input(self, session: HarnessSession, key: str) -> None:
         del session, key
 

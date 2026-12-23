@@ -127,6 +127,12 @@ class HarnessAdapterKind(StrEnum):
 class HarnessAdapterFacts:
     kind: HarnessAdapterKind
     launchable: bool
+    # meiva:note
+    # Whether a running process keeps working after its CLI files are replaced on disk. A `codex
+    # app-server` does not: it starts the `codex-code-mode-host` it finds on disk, and an old server
+    # cannot talk to a new one, so every command tool fails.
+    # meiva:link base/lm/harness/docs/cli-convergence.md
+    survives_cli_replacement: bool = True
 
 
 HARNESS_ADAPTER_FACTS: dict[Harness, HarnessAdapterFacts] = {
@@ -141,6 +147,7 @@ HARNESS_ADAPTER_FACTS: dict[Harness, HarnessAdapterFacts] = {
     Harness.CODEX: HarnessAdapterFacts(
         kind=HarnessAdapterKind.EXTERNAL_CLI,
         launchable=True,
+        survives_cli_replacement=False,
     ),
     Harness.ANTIGRAVITY: HarnessAdapterFacts(
         kind=HarnessAdapterKind.EXTERNAL_CLI,
