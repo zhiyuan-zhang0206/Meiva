@@ -21,8 +21,6 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.env.harness_binaries import resolve_user_home
 from base.lm.harness.antigravity.app_state import (
-    AgyConversationPort,
-    AgyConversationState,
     AgySubagentInfo,
     AntigravityMedia,
     non_empty_str,
@@ -588,12 +586,11 @@ def extract_subagents_from_summaries(
 
 
 @dataclass(slots=True)
-class HttpAgyConversationPort(AgyConversationPort):
+class HttpAgyConversationPort:
     server: AntigravityServer | None = None
     http_client: httpx.AsyncClient | None = None
     timeout_s: float = LIVE_SUBMIT_TIMEOUT_SECONDS
     home_dir: Path | None = None
-    app_data_dir: Path | None = None
     discover_server: Callable[[float], AntigravityServer] | None = None
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     _cached_server: AntigravityServer | None = field(default=None, init=False)
@@ -632,27 +629,6 @@ class HttpAgyConversationPort(AgyConversationPort):
                 self._cached_server = None
             return await operation(await self._resolve_server())
 
-    async def get_conversation(self, session_id: str) -> AgyConversationState:
-        trajectory = await self._call(
-            partial(
-                read_trajectory,
-                conversation_id=session_id,
-                timeout=self.timeout_s,
-                client=self.http_client,
-            )
-        )
-        return AgyConversationState(
-            session_id=session_id, running=trajectory.is_live(), step_count=trajectory.num_steps
-        )
-
-    async def list_subagents(self, session_id: str) -> tuple[AgySubagentInfo, ...]:
-        summaries = await self._call(
-            partial(read_trajectory_summaries, timeout=self.timeout_s, client=self.http_client)
-        )
-        return await asyncio.to_thread(
-            extract_subagents_from_summaries, summaries, session_id, app_data_dir=self.app_data_dir
-        )
-
     async def send_user_message(
         self,
         session_id: str,
@@ -679,7 +655,3 @@ class HttpAgyConversationPort(AgyConversationPort):
                 client=self.http_client,
             ),
         )
-
-    async def interrupt_conversation(self, session_id: str) -> bool | None:
-        del session_id
-        return None

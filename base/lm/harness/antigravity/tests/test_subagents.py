@@ -243,12 +243,12 @@ async def test_watcher_retries_a_parent_notice_when_its_attribution_arrives_late
         turns = [reply.turn_id]
         turn, transport = session._prompt_turn, session._transport
         assert turn is not None and transport is not None
-        session._track_schedule(
+        session._background.observe_tool(
             ToolUse(
                 turns[0], "timer", "schedule", {"DurationSeconds": 120, "TimerCondition": "any"}
             )
         )
-        session._track_schedule(
+        session._background.observe_tool(
             ToolResult(
                 turns[0],
                 "timer",

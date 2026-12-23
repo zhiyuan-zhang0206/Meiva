@@ -17,8 +17,7 @@ and a real resource.
   process without an agent host connection), and `session_host` builds the machine facts
   a session takes from the bound launch environment and this checkout.
 - `meiva/shell/session_plan.py` (strict) — what a session may be called and live for
-  (`validate_name`, `validate_ttl`) and how session ids map onto the names the backend
-  lists (`match_session`, `session_table`).
+  (`validate_name`, `validate_ttl`).
 - `meiva/shell/session_env.py` (strict) — the environment a new session starts with:
   `SessionHost` contains the checkout and the recipe's launch facts;
   `session_environment` drops `VIRTUAL_ENV` for a session outside the checkout,

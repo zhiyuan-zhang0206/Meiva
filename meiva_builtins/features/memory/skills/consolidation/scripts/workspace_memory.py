@@ -147,14 +147,6 @@ def filter_candidates(
     return result, skipped
 
 
-def _similarity(left: dict[str, str], right: dict[str, str]) -> float:
-    a, b = set(left.get("tokens", "").split()), set(right.get("tokens", "").split())
-    lexical = len(a & b) / len(a | b) if a | b else 0.0
-    ah = {h for h in left.get("headings", "").splitlines() if len(h.split()) >= 2}
-    bh = set(right.get("headings", "").splitlines())
-    return max(lexical, 0.8 if ah & bh else 0.0)
-
-
 @dataclass(frozen=True)
 class _Parsed:
     tokens: frozenset[str]

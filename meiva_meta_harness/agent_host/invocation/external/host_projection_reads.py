@@ -11,7 +11,6 @@ from uuid import UUID
 
 from base.api_contracts.conversation.timeline_v4 import TimelineBodyState
 from base.clock import utc_now
-from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
 )
@@ -59,32 +58,6 @@ class ProjectionReader:
                 return evaluate_assistant_visibility(item).display_text
 
         return await asyncio.to_thread(snapshot)
-
-    async def read_linked_reply(self, agent: UUID, inbox_id: int) -> str | None:
-        def read() -> str | None:
-            with self.writes.local_turn_transaction(agent, write=False) as (
-                conn,
-                _,
-            ):
-                row = object_of(
-                    conn.execute(
-                        "SELECT t.reply_item_id "
-                        "FROM host_projected_turn_inputs AS i "
-                        "JOIN host_projected_turns AS t ON t.turn_key = i.turn_key "
-                        "WHERE i.inbox_id = ?",
-                        (inbox_id,),
-                    ).fetchone
-                )
-                match row:
-                    case (str() as item_id,):
-                        item = _STORE.get_item(conn, item_id)
-                        if item is None or item.body_state is TimelineBodyState.UNAVAILABLE:
-                            return None
-                        return evaluate_assistant_visibility(item).display_text
-                    case _:
-                        return None
-
-        return await asyncio.to_thread(read)
 
 
 def projection_sources(

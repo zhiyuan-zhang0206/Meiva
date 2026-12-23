@@ -75,10 +75,6 @@ class SessionBackend(abc.ABC):
         probe timeout, misreporting a healthy host offline."""
         return {name: self.session_started_at(name) for name in names}
 
-    def session_log_path(self, name: str) -> Path | None:  # noqa: ARG002 — no log file for this backend
-        """Return the transcript path when the backend keeps a transcript."""
-        return None
-
     def send(self, name: str, text: str) -> None:
         """Type text; the caller submits the line separately."""
         raise NotImplementedError(f"{type(self).__name__} does not support send")

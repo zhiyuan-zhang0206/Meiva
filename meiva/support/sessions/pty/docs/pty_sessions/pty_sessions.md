@@ -39,7 +39,7 @@ Client side, in this package:
 - `closure.py` — the one closure, see below.
 - `process_groups.py` — bounded known-group signaling, see
   [session kill](../session-kill.md).
-- `screen.py` — the pyte wrapper: incremental UTF-8 decode, raw ring buffer,
+- `screen.py` — the pyte wrapper: incremental UTF-8 decode,
   screen-parity capture rendering.
 
 Service side, in `meiva_meta_harness/pty_sessions/`: `service.py` (the session table, the

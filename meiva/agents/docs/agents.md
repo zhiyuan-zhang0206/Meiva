@@ -41,7 +41,6 @@ runtime. When using `interrupt` across an uncertain response, retain the same
 ### Data Types
 - `AgentDirectoryPage`: agents (`list[AgentRow]`), next_cursor (exclusive alias cursor or None), and unavailable_hosts (sorted Host IDs absent from this snapshot). A cursor skips all rows with that alias and all rows with a null alias
 - `AgentRow` exposes the peer UUID, alias, and label.
-  Relative-age display: [Agent and open-task relative ages](relative-age.md).
   Summary liveness status uses `"working"`, `"active"`, `"idle"`, or `"unavailable"`
   (invariants: `working => active`, `active => NOT idle`; `"unavailable"` is never
   collapsed to `"idle"`). `"idling"` and `"online"` are retired from summary liveness;

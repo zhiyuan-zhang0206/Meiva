@@ -258,12 +258,10 @@ def test_started_ats_answers_every_name_from_the_service_epochs(unit_home: Path)
 
 
 @pytest.mark.usefixtures("pty_service")
-def test_session_log_path_is_the_transcript_the_service_writes(unit_home: Path) -> None:
+def test_the_service_writes_a_transcript_per_session(unit_home: Path) -> None:
     """The service writes a byte transcript per session at $MEIVA_HOME/logs/<name>.out.log."""
     _new(_NAME, unit_home, home=unit_home)
-    transcript = _backend(unit_home).session_log_path(_NAME)
-    assert transcript == unit_home / "logs" / f"{_NAME}.out.log"
-    assert transcript is not None
+    transcript = unit_home / "logs" / f"{_NAME}.out.log"
     type_line(_NAME, "echo transcript-line")
     output_until(_NAME, "transcript-line")
     assert wait_for(lambda: "transcript-line" in transcript.read_text(errors="replace"))

@@ -13,7 +13,6 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline_v4 import TimelineItemV4
 from base.api_contracts.harness.arp.commands import SteerCommand
-from base.api_contracts.harness.values import TimelineItem
 from base.clock import Clock
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.protocol import HarnessSession
@@ -123,18 +122,6 @@ class DeliveryService(SessionEvents):
     def running_inputs(self, agent: UUID) -> tuple[int, ...]:
         active = self._active(agent)
         return () if active is None else tuple(active.members)
-
-    def running_work(self, agent: UUID) -> dict[int, tuple[TimelineItem, ...]]:
-        active = self._active(agent)
-        if active is None or not active.work:
-            return {}
-        return dict.fromkeys(active.members, tuple(active.work.values()))
-
-    def running_timing(self, agent: UUID) -> dict[int, tuple[str, str | None]]:
-        active = self._active(agent)
-        if active is None:
-            return {}
-        return dict.fromkeys(active.members, (active.started.astimezone(UTC).isoformat(), None))
 
     async def _settle_previous_host(self, agent: UUID, state: AgentLane) -> None:
         """The first step of a lane, under the Agent's lock. A failure leaves the lane unsettled:

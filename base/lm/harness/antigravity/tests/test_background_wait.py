@@ -54,12 +54,12 @@ async def test_conditional_timer_uses_a_real_parent_notice_as_its_wakeup(tmp_pat
         assert turn is not None
         rows = session.transcript().rows
         session._observe_parent_activity(turn, rows)
-        session._track_schedule(
+        session._background.observe_tool(
             ToolUse(
                 turns[0], "timer", "schedule", {"DurationSeconds": 120, "TimerCondition": "any"}
             )
         )
-        session._track_schedule(
+        session._background.observe_tool(
             ToolResult(
                 turns[0],
                 "timer",

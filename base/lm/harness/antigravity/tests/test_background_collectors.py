@@ -550,18 +550,18 @@ async def test_foreground_interrupt_keeps_background_command_and_subagent_alive(
         fg_tool = await harness.wait_for(
             lambda e: isinstance(e, ToolUse) and e.tool_use_id == "tool-1"
         )
-        session._track_schedule(
+        session._background.observe_tool(
             ToolUse(fg_tool.turn_id, "bg-cmd", "run_command", {"CommandLine": "long_job.sh"})
         )
-        session._track_schedule(
+        session._background.observe_tool(
             ToolResult(
                 fg_tool.turn_id, "bg-cmd", is_error=False, content=_bg_cmd_result("conv-acp/task-7")
             )
         )
-        session._track_schedule(
+        session._background.observe_tool(
             ToolUse(fg_tool.turn_id, "bg-sub", "invoke_subagent", {"Role": "Researcher"})
         )
-        session._track_schedule(
+        session._background.observe_tool(
             ToolResult(fg_tool.turn_id, "bg-sub", is_error=False, content=_spawn_result(CHILD_A))
         )
 

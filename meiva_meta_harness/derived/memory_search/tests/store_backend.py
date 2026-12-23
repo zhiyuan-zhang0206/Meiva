@@ -62,8 +62,3 @@ class StoreBackend:
         self, query_vector: np.ndarray, k: int, *, chunks_per_path: int = 1
     ) -> list[ChunkHit]:
         return self.store.search_topk(query_vector, k, chunks_per_path=chunks_per_path)
-
-    async def search_topk_async(
-        self, query_vector: np.ndarray, k: int, *, timeout: float, chunks_per_path: int = 1
-    ) -> list[ChunkHit]:
-        return self.store.search_topk(query_vector, k, chunks_per_path=chunks_per_path)

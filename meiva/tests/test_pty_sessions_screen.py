@@ -50,14 +50,6 @@ def test_incremental_utf8_split_across_reads() -> None:
     assert "\ufffd" not in out
 
 
-def test_raw_ring_buffer_caps_and_roundtrips() -> None:
-    s = PtyScreen(cols=20, rows=5, raw_cap=100)
-    _feed(s, "a" * 60)
-    _feed(s, "b" * 60)
-    assert len(s._raw) <= 100
-    assert bytes(s._raw).endswith(b"b" * 60)
-
-
 def test_capture_survives_an_orphaned_wide_char_stub() -> None:
     s = PtyScreen(cols=20, rows=3)
     _feed(s, "\u4e2d")

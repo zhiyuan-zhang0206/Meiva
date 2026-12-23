@@ -1,8 +1,5 @@
 [uses]
 "tests" = ["__init__.py"]
 
-[purity]
-"row_text.py" = "strict"
-
 [roots]
 "__init__.py" = { kinds = ["random"], why = "For a detached host SDK caller the public send_message doorway gives a new call its operation identity before using its private Host socket." }

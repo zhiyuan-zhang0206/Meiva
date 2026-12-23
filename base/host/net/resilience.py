@@ -6,7 +6,6 @@ import random
 import time
 import urllib.error
 from collections.abc import Awaitable, Callable
-from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from typing import Protocol, TypeVar, runtime_checkable
 
@@ -195,51 +194,19 @@ def _is_transport(exc: Exception) -> bool:
     return isinstance(exc, httpx.TransportError)
 
 
-@dataclass(frozen=True, init=False)
+@dataclass(frozen=True)
 class HttpClassifier:
     """The one HTTP error-classification semantics (design D2).
 
     Retryable: transient statuses (429/5xx) and transport errors. Permanent:
     any other HTTP status (a deterministic caller/upstream bug) and every
-    non-HTTP exception (a deterministic programming error). Call sites
-    compose local overrides with ``with_`` instead of re-implementing
-    classification (only-override, never-rewrite — grep-able). The classifier
-    snapshots overrides into immutable sets; composing a new value never
-    changes an existing caller's classification policy.
+    non-HTTP exception (a deterministic programming error).
     """
-
-    _permanent: frozenset[int]
-    _transient: frozenset[int]
-
-    def __init__(
-        self,
-        *,
-        permanent: AbstractSet[int] = frozenset(),
-        transient: AbstractSet[int] = frozenset(),
-    ) -> None:
-        object.__setattr__(self, "_permanent", frozenset(permanent))
-        object.__setattr__(self, "_transient", frozenset(transient))
-
-    def with_(
-        self,
-        *,
-        permanent: AbstractSet[int] = frozenset(),
-        transient: AbstractSet[int] = frozenset(),
-    ) -> HttpClassifier:
-        """Compose: the same base semantics plus the given status overrides."""
-        return HttpClassifier(
-            permanent=self._permanent | permanent,
-            transient=self._transient | transient,
-        )
 
     def __call__(self, exc: Exception) -> bool:
         """True when ``exc`` is a retryable failure."""
         status = _status_of(exc)
         if status is not None:
-            if status in self._transient:
-                return True
-            if status in self._permanent:
-                return False
             return status in _TRANSIENT_STATUSES
         return _is_transport(exc)
 
