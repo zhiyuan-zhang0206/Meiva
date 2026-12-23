@@ -129,9 +129,11 @@ class _OpenPage:
             await asyncio.sleep(0.1)
 
     def matches(self, response: httpx.Response) -> bool:
-        """Whether the page shows what a page opened now would."""
+        """Whether the page shows what a page opened now would. The end of a turn reaches it after
+        the rows of the turn."""
         shown = sorted(self.rows.values(), key=lambda row: int(str(row["seq"])))
-        return shown == _rows(response)
+        status = _OBJECT.validate_json(response.content)["run_status"]
+        return shown == _rows(response) and [run for run, _ in self.runs[-1:]] == [status]
 
     @asynccontextmanager
     async def open(self, client: httpx.AsyncClient) -> AsyncGenerator[None]:
