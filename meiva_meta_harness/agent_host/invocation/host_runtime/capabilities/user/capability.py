@@ -131,7 +131,6 @@ class UserAccess:
     local_send: Callable[[AgentSend], Awaitable[JSONAnswer]] | None = None
     attention_focus: Callable[[AttentionFocusIn], Awaitable[JSONAnswer]] | None = None
     host_schedules: UserHostSchedules | None = None
-    status: Callable[[], Awaitable[JSONAnswer]] | None = None
     balances: Callable[[], Awaitable[JSONAnswer]] | None = None
     usage: Callable[[HostUsageRequest], Awaitable[JSONAnswer]] | None = None
     create_agent_options: Callable[[], Awaitable[JSONAnswer]] | None = None
@@ -392,13 +391,6 @@ class UserCapability:
             raise _missing("host-schedules")
         return await schedules.read_logs(request)
 
-    async def status(self, caller: UserCaller, _request: UserEmpty) -> JSONAnswer:
-        del caller
-        status = self._access.status
-        if status is None:
-            raise _missing("status")
-        return await status()
-
     async def balances(self, caller: UserCaller, _request: UserEmpty) -> JSONAnswer:
         del caller
         balances = self._access.balances
@@ -512,9 +504,6 @@ class UserOperations:
         request: HostScheduleLogsQuery,
     ) -> JSONAnswer:
         return await self._user.host_schedule_logs(caller, request)
-
-    async def user_status(self, caller: UserCaller, request: UserEmpty) -> JSONAnswer:
-        return await self._user.status(caller, request)
 
     async def user_balances(self, caller: UserCaller, request: UserEmpty) -> JSONAnswer:
         return await self._user.balances(caller, request)

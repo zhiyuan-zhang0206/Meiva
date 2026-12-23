@@ -87,7 +87,6 @@ export const COMMANDS = "/api/commands";
 export const CHAT_LIVE_AGENTS_STREAM = "/api/chat/live/agents/stream";
 export const NOTIFICATIONS = "/api/notifications";
 export const ATTENTION_FOCUS = "/api/attention/focus";
-export const STATUS_LIVE = "/api/status/live";
 export const STATUS_USAGE = "/api/status/usage";
 export const STATUS_BALANCES = "/api/status/balances";
 export const SCHEDULES = "/api/schedules";

@@ -50,7 +50,7 @@ the listed exceptions (`[single-owner.peer-request]` in `meizel.policy.toml`).
 | Kind | Function | A Host that does not answer | Operations |
 |---|---|---|---|
 | Owner: each Host runs its own | `find_owner`, then `ask_owner` | Matters only if it may be the owner | Messages, status, last message, interrupt, spawn and create on a named Host, the web's reads and writes of one Agent, conversation and file streams, one Host's schedule actions |
-| Gather: ask all, show what arrives | `ask_all` | Named in `unavailable_hosts` | Rosters, Agent directory and search, subtree activity, notifications, schedule list, create-Agent options, usage and attention, Host status, stored balances and the accounts each Host is logged into, copying settled aliases |
+| Gather: ask all, show what arrives | `ask_all` | Named in `unavailable_hosts` | Rosters, Agent directory and search, subtree activity, notifications, schedule list, create-Agent options, usage and attention, stored balances and the accounts each Host is logged into, copying settled aliases |
 | Any: whoever can | `ask_any` | The next one is asked | Reading one subscription account's balance |
 | All required | `require_all` | The operation is refused and names it | Claiming an alias |
 

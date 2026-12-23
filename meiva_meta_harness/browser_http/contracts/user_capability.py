@@ -49,7 +49,6 @@ type HostLocalAction = Literal[
     "host-schedules/delete",
     "host-schedules/runs",
     "host-schedules/logs",
-    "status",
     "usage",
     "balances",
 ]

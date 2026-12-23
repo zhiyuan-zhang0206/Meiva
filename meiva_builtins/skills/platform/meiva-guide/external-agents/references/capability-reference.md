@@ -72,7 +72,6 @@ the calling session's Agent and binds it to that session.
 | `user_send_message` | user | user | user HTTP `POST /host-local/inbox` | routed | user HTTP: `UserSubmit` -> `JSONAnswer` | Submit a user chat message to an Agent at its current placement. |
 | `user_set_chat_visibility` | user | user | user HTTP `POST /host-local/user-scoped` (action `set_chat_visibility`) | scoped | user HTTP: `ChatViewSubmission` -> `JSONAnswer` | Hide or show one Agent in the user Chat list. |
 | `user_slash_commands` | user | user | user HTTP `POST /host-local/commands` | routed | user HTTP: `UserCommandsQuery` -> `JSONAnswer` | List the slash commands one Agent or the host accepts. |
-| `user_status` | user | user | user HTTP `POST /host-local/status` | local | user HTTP: `UserEmpty` -> `JSONAnswer` | Read the live host status snapshot. |
 | `user_steps` | user | user | user HTTP `POST /host-local/steps` | routed | user HTTP: `UserAgentTarget` -> `JSONAnswer` | Read one Agent's visible steps checklist at its current placement. |
 | `user_timeline` | user | user | user HTTP `POST /host-local/timeline` | routed | user HTTP: `UserTimelinePage` -> `JSONAnswer` | Read an Agent's Chat timeline page at its current placement. |
 | `user_usage` | user | user | user HTTP `POST /host-local/usage` | local | user HTTP: `HostUsageRequest` -> `JSONAnswer` | Read the host usage window summary. |

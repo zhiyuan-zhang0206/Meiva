@@ -414,30 +414,6 @@ export interface components {
         MarkChatUnread: {
             action: "mark_chat_unread";
         };
-        NodeObservationState: "responding" | "unavailable" | "unverified";
-        NodeServiceKind: "entry_gateway" | "local_agent_host" | "agent_host_peer";
-        NodeServiceState: "responding" | "unavailable" | "unverified";
-        NodeStatusObservation: {
-            node: string;
-            state: components["schemas"]["NodeObservationState"];
-            observed_at: string;
-            services: components["schemas"]["NodeStatusService"][];
-            release?: string | null;
-            agent_count?: null;
-            up_since_at?: null;
-        };
-        NodeStatusService: {
-            service: components["schemas"]["NodeServiceKind"];
-            state: components["schemas"]["NodeServiceState"];
-            observed_at: string;
-        };
-        NodeStatusSnapshot: {
-            scope: "live_node_hosts";
-            observed_at: string;
-            nodes: components["schemas"]["NodeStatusObservation"][];
-            unavailable_hosts: components["schemas"]["UnavailableHosts"];
-            full_cluster_status: "unavailable";
-        };
         NoteIconKey: string;
         NoteLabel: string;
         NoteTypeKey: string;

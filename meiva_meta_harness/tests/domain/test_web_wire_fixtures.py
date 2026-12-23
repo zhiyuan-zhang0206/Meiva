@@ -37,7 +37,6 @@ from base.api_contracts.harness.values import AttachmentInfo, QuestionType, Text
 from base.api_contracts.host.status import (
     LiveHostUsage,
     LiveSubscriptionBalances,
-    NodeStatusSnapshot,
 )
 from base.api_contracts.web.statistics import AgentCost, AgentInspectStatistics
 from meiva_meta_harness.browser_http.contracts.commands import CommandItem, CommandsResponse
@@ -214,11 +213,6 @@ def _status_examples() -> dict[str, Example]:
     )
     return {
         "activity": (AgentInspectStatistics(agent_id=1, cost=cost), "cost", {}),
-        "status": (
-            NodeStatusSnapshot(unavailable_hosts=(), observed_at=_AT, nodes=()),
-            "nodes",
-            {},
-        ),
         "usage": (usage, "window_hours", -1),
         "balances": (
             LiveSubscriptionBalances(unavailable_hosts=(), observed_at=_AT, entries=()),

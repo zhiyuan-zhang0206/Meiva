@@ -52,7 +52,6 @@ export const VALIDATORS = {
   validateAgentInspectStatistics: { schema: 'AgentInspectStatistics', rows: [] },
   validateAgentCost: { schema: 'AgentCost', rows: [] },
   validateQuote: { schema: 'Quote', rows: [] },
-  validateNodeStatusSnapshot: { schema: 'NodeStatusSnapshot', rows: [] },
   validateLiveHostUsage: { schema: 'LiveHostUsage', rows: [] },
   validateLiveSubscriptionBalances: { schema: 'LiveSubscriptionBalances', rows: [] },
   validateHostScheduleEntry: { schema: 'HostScheduleEntry', rows: [] },

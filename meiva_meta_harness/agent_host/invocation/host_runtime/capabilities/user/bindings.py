@@ -414,17 +414,6 @@ USER_SCHEDULE_LOGS = OperationBinding(
         local_path="/host-schedules/logs",
     ),
 )
-USER_STATUS = OperationBinding(
-    key="user_status",
-    family="user",
-    description="Read the live host status snapshot.",
-    user=user_binding(
-        UserEmpty,
-        call=UserOperations.user_status,
-        placement="local",
-        local_path="/status",
-    ),
-)
 USER_BALANCES = OperationBinding(
     key="user_balances",
     family="user",
@@ -478,7 +467,6 @@ USER_BINDINGS: tuple[OperationBinding, ...] = (
     USER_SCHEDULE_DELETE,
     USER_SCHEDULE_RUNS,
     USER_SCHEDULE_LOGS,
-    USER_STATUS,
     USER_BALANCES,
     USER_USAGE,
 )
