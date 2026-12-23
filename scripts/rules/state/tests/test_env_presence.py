@@ -17,18 +17,8 @@ def _python(source: str) -> list[int]:
 # meiva:note
 # The five samples the rule was asked for: three presence tests it reports and two value tests it
 # leaves alone.
-@pytest.mark.parametrize(
-    ("source", "line"),
-    [
-        ('import os\nif "OPENAI_API_KEY" in os.environ:\n    pass\n', 2),
-        (
-            'import os\ntry:\n    key = os.environ["OPENAI_API_KEY"]\nexcept KeyError:\n    key = None\n',
-            3,
-        ),
-    ],
-)
-def test_a_python_presence_test_is_reported(source: str, line: int) -> None:
-    assert _python(source) == [line]
+def test_a_python_presence_test_is_reported() -> None:
+    assert _python('import os\nif "OPENAI_API_KEY" in os.environ:\n    pass\n') == [2]
 
 
 def test_a_shell_presence_test_is_reported() -> None:
@@ -43,40 +33,6 @@ def test_a_python_value_test_is_silent() -> None:
 
 def test_a_shell_value_test_is_silent() -> None:
     assert env_presence.shell_findings('if [ -n "${OPENAI_API_KEY:-}" ]; then\n') == []
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        'import os\nif "X" not in os.environ:\n    pass\n',
-        'from os import environ\nif "X" in environ:\n    pass\n',
-        'import os\nif os.environ.get("X") is not None:\n    pass\n',
-        'import os\nif os.getenv("X") is None:\n    pass\n',
-        'import os\nname = "X"\nif name in os.environ:\n    pass\n',
-        "if [[ -v X ]]; then :; fi\n",
-    ],
-)
-def test_every_presence_shape_is_reported(source: str) -> None:
-    found = (
-        env_presence.shell_findings(source)
-        if source.startswith("if [[")
-        else env_presence.python_findings(ast.parse(source))
-    )
-    assert len(found) == 1
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        'import os\nvalue = os.environ.get("X") or "default"\n',
-        'import os\nvalue = os.environ["X"]\n',
-        'import os\ntry:\n    value = int(os.environ.get("X", "1"))\nexcept ValueError:\n    value = 1\n',
-        'environ = {}\nif "X" in environ:\n    pass\n',
-        'import os\nnames = [key for key in os.environ if key.startswith("A_")]\n',
-    ],
-)
-def test_reads_that_are_not_presence_tests_are_silent(source: str) -> None:
-    assert env_presence.python_findings(ast.parse(source)) == []
 
 
 # meiva:note

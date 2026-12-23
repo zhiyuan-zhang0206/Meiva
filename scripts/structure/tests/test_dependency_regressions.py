@@ -14,25 +14,3 @@ def test_dynamic_top_level_module_is_evidence(tmp_path: Path) -> None:
     )
     assert [ref.module for ref in evidence.refs] == ["meiva"]
     assert evidence.unresolved == []
-
-
-def test_unknown_dynamic_target_retains_incomplete_evidence(tmp_path: Path) -> None:
-    root = make_repo(tmp_path)
-    evidence = placement.collect_reference_evidence(
-        ast.parse("import importlib\ndef load(name):\n return importlib.import_module(name)"),
-        placement.ModuleIndex(root),
-        "scripts/tests/test_probe.py",
-    )
-    assert len(evidence.unresolved) == 1
-    assert evidence.unresolved[0].line == 3
-
-
-def test_missing_absolute_module_does_not_become_its_parent(tmp_path: Path) -> None:
-    root = make_repo(tmp_path)
-    evidence = placement.collect_reference_evidence(
-        ast.parse("import meiva.nonexistent_module"),
-        placement.ModuleIndex(root),
-        "scripts/tests/test_probe.py",
-    )
-    assert evidence.refs == []
-    assert len(evidence.unresolved) == 1

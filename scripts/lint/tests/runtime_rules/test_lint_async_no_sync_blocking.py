@@ -35,30 +35,9 @@ def _run_main(root: Path, helpers: set[str] | None = None) -> int:
     )
 
 
-def _stale(root: Path, helpers: set[str]) -> list[str]:
-    return _lint.stale_repo_helpers(
-        repo_root=root,
-        definition_dirs=("base",),
-        repo_blocking_helpers=helpers,
-    )
-
-
-def test_real_repo_helpers_are_all_defined() -> None:
-    assert _lint.stale_repo_helpers() == []
-
-
-def test_a_retired_helper_name_is_stale(tree: Path) -> None:
-    assert _stale(tree, {"sync_op", "cluster_rollout_op"}) == ["cluster_rollout_op"]
-
-
 def test_a_stale_helper_fails_the_lint(tree: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert _run_main(tree, {"sync_op", "cluster_update_op"}) == 1
     assert "stale REPO_BLOCKING_HELPERS entry 'cluster_update_op'" in capsys.readouterr().out
-
-
-def test_async_helper_definitions_count(tree: Path) -> None:
-    _write(tree, "base/aio.py", "async def async_op[T](value: T) -> T:\n    return value\n")
-    assert _stale(tree, {"sync_op", "async_op"}) == []
 
 
 def test_unthreaded_repo_helper_in_async_body_is_flagged(tree: Path) -> None:

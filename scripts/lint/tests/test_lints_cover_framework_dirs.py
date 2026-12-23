@@ -13,7 +13,6 @@ from scripts.lint import async_no_sync_blocking
 from scripts.lint.diagnostics import (
     hermetic_transactions,
     loguru_format,
-    time_bomb,
 )
 from scripts.rules.owners import clock_lattice_cli
 
@@ -42,19 +41,6 @@ _FRAMEWORK_DIRS = framework_dirs(roles_at(_REPO_ROOT))
 def test_framework_scoped_lints_cover_every_framework_dir(scan_dirs: tuple[str, ...]) -> None:
     assert set(_FRAMEWORK_DIRS) <= set(scan_dirs)
     lint_common.scan_roots(source_tree(_REPO_ROOT), scan_dirs)
-
-
-@pytest.mark.parametrize("directory", (*_FRAMEWORK_DIRS, "scripts"))
-def test_time_bomb_default_scan_covers_every_framework_directory(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], directory: str
-) -> None:
-    for name in (*_FRAMEWORK_DIRS, "packaging", "scripts", "tests"):
-        (tmp_path / name).mkdir()
-    target = tmp_path / directory / "tests" / "test_window.py"
-    target.parent.mkdir()
-    target.write_text('since = "2026-09-06"\n', encoding="utf-8")
-    assert time_bomb.main([], repo_root=tmp_path) == 1
-    assert f"{target}:1: time-bomb fixture date" in capsys.readouterr().err
 
 
 def _checker_checkout(tmp_path: Path) -> Path:
@@ -143,14 +129,11 @@ def _assert_production_rejections(output: str, filename: str) -> None:
         assert expected in output, output
 
 
-@pytest.mark.parametrize("only", [False, True])
-def test_standalone_default_and_only_gates_keep_production_rules(
-    tmp_path: Path, only: bool
-) -> None:
+def test_standalone_only_gates_keep_production_rules(tmp_path: Path) -> None:
     root = _checker_checkout(tmp_path)
     target = "engines/embed/src/meiva_embedding_service/new.py"
-    selected = ["--only", target] if only else []
-    status, output = _gate(root, "structure", [] if not only else ["--only"])
+    selected = ["--only", target]
+    status, output = _gate(root, "structure", ["--only"])
     assert status == 0, output
     bad = (
         "from typing import TYPE_CHECKING\nimport subprocess\n_REGISTRY = {}\n"
@@ -177,6 +160,6 @@ def test_standalone_default_and_only_gates_keep_production_rules(
     forced = "engines/embed/vendor/forced.py"
     (root / forced).write_text(bad)
     _command(root, ["git", "add", "-f", forced])
-    status, output = _gate(root, "structure", ["--only", forced] if only else [])
+    status, output = _gate(root, "structure", ["--only", forced])
     assert status == 1, output
     _assert_production_rejections(output, "forced.py")

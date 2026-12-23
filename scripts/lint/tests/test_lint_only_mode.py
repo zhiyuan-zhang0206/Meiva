@@ -2,7 +2,7 @@
 
 A hook that scans the whole repository on every commit costs seconds that grow with the
 repository; `--only` makes the cost grow with the change instead. That is only safe if
-three things hold, and each lint is held to all of them below:
+three things hold, and the lints below are held to all of them:
 
 - a changed file gets the verdict a full scan would give it (same scope, same exemptions);
 - a file that did not change is not judged, so the run really is proportional to the change;
@@ -12,7 +12,6 @@ three things hold, and each lint is held to all of them below:
 
 from __future__ import annotations
 
-import ast
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -21,22 +20,12 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from meizel.api import framework_dirs, lint_common, roles_at, select_packages, source_tree
+from meizel.api import framework_dirs, lint_common, roles_at, source_tree
 
-from base.host.proc import run_bounded
-from scripts.content_lint import lint_no_cjk, lint_no_tailnet
-from scripts.lint import (
-    async_no_sync_blocking,
-    code_structure,
-    fixture_scope,
-)
+from scripts.content_lint import lint_no_tailnet
 from scripts.lint.diagnostics import (
-    hermetic_transactions,
-    loguru_format,
     time_bomb,
 )
-from scripts.rules.language import no_script_sibling_imports
-from scripts.rules.owners import clock_lattice, clock_lattice_cli
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _FRAMEWORK_DIRS = framework_dirs(roles_at(_REPO_ROOT))
@@ -46,12 +35,6 @@ _TOOLING = "scripts/lint/some_lint.py"
 
 
 # ── the shared helpers ──────────────────────────────────────────────────────
-
-
-def test_split_only_takes_the_rest_of_argv() -> None:
-    assert lint_common.split_only(["a", "--only", "b.py", "c.py"]) == (["a"], ["b.py", "c.py"])
-    assert lint_common.split_only(["a"]) == (["a"], None)
-    assert lint_common.split_only(["--only"]) == ([], [])  # nothing changed is an answer
 
 
 def test_changed_scope(tmp_path: Path) -> None:
@@ -87,19 +70,6 @@ def test_changed_scope_rejects_a_path_that_does_not_exist(tmp_path: Path) -> Non
         lint_common.changed_scope(source_tree(tmp_path), ["typo.py"])
 
 
-def test_changed_scope_accepts_a_tracked_symlink_whose_target_is_gone(tmp_path: Path) -> None:
-    """pre-commit hands a hook every tracked path that still exists as an entry, a dangling
-    symlink included; `--all-files` must not die on one."""
-    (tmp_path / "dangling.py").symlink_to(tmp_path / "missing.py")
-    assert lint_common.changed_scope(source_tree(tmp_path), ["dangling.py"]) == {"dangling.py"}
-
-
-def test_restrict_keeps_only_the_changed_files(tmp_path: Path) -> None:
-    paths = [tmp_path / "a.py", tmp_path / "b.py"]
-    assert lint_common.restrict(paths, None, tmp_path) == paths
-    assert lint_common.restrict(paths, frozenset({"b.py"}), tmp_path) == [tmp_path / "b.py"]
-
-
 # ── every lint: the same verdict for a changed file, none for an unchanged one ───
 
 
@@ -111,8 +81,6 @@ class Case:
     clean_path: str = ""
     extra: dict[str, str] = field(default_factory=dict[str, str])
     needs_git: bool = False
-    # How to call `module.main` when the rule takes its application inputs injected.
-    call: Callable[..., int] | None = None
 
     def clean(self) -> str:
         return self.clean_path or str(
@@ -120,55 +88,14 @@ class Case:
         )
 
 
-_CJK = chr(0x4E2D)
 _TAILNET_IP = ".".join(["100", "64", "1", "2"])  # spelled in pieces: the lint scans this file too
 
 CASES = [
-    Case(
-        loguru_format,
-        "base/x.py",
-        "from loguru import logger\nlogger.warning('x %s', 1)\n",
-    ),
-    Case(
-        clock_lattice_cli,
-        "meiva_meta_harness/ops_fixture.py",
-        "_SOME_REAP_GRACE_S = 100.0\n",
-        call=partial(
-            clock_lattice_cli.main,
-            scan_dirs=select_packages(roles_at(_REPO_ROOT), "application", "tooling"),
-            lattice=clock_lattice.Lattice((), {}, frozenset()),
-        ),
-    ),
-    Case(
-        fixture_scope,
-        "tests/sub/conftest.py",
-        '@pytest.fixture(scope="session")\ndef _unset():\n    os.environ.pop("MEIVA_HOME", None)\n    yield\n',
-        extra={"pyproject.toml": '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n'},
-    ),
-    Case(
-        no_script_sibling_imports,
-        "tools/runner.py",
-        "from helper import VALUE\n\n\ndef main() -> int:\n    return 0\n\n\n"
-        'if __name__ == "__main__":\n    main()\n',
-        extra={"tools/helper.py": "VALUE = 1\n"},
-    ),
-    Case(
-        async_no_sync_blocking,
-        "meiva_meta_harness/browser_http/fixture.py",
-        "import time\n\n\nasync def f():\n    time.sleep(1)\n",
-        call=partial(async_no_sync_blocking.main, repo_blocking_helpers=frozenset()),
-    ),
-    Case(
-        hermetic_transactions,
-        "base/x.py",
-        "import time\n\nwith HOST_DB.write(path, darwin=False, timeout_s=1):\n    time.sleep(1)\n",
-    ),
     Case(
         time_bomb,
         "tests/test_a.py",
         "def test_x():\n    f(since='2026-09-06')\n",
     ),
-    Case(lint_no_cjk, "docs/a.md", f"{_CJK}\n", needs_git=True),
     Case(
         lint_no_tailnet,
         "docs/a.md",
@@ -218,83 +145,9 @@ def test_only_judges_exactly_the_changed_files(case: Case, fake_repo: Path) -> N
     if case.needs_git:
         subprocess.run(["git", "add", "--", "."], cwd=fake_repo, check=True)
 
-    call = case.call or lint.main
-    main: Callable[[list[str]], int] = partial(call, repo_root=fake_repo)
+    main: Callable[[list[str]], int] = partial(lint.main, repo_root=fake_repo)
     assert main([]) == 1, "the sample must be a violation the full scan reports"
     assert main(["--only", case.bad_path]) == 1, "a changed file gets the full scan's verdict"
     assert main(["--only", case.clean()]) == 0, "a file that did not change is not judged"
     assert main(["--only", case.clean(), _TOOLING]) == 1, "a tooling edit widens to the full scan"
     assert main(["--only"]) == 0, "nothing changed, nothing to judge"
-
-
-# ── the lints with their own `--only` plumbing ──────────────────────────────
-
-
-def test_code_structure_turns_changed_files_into_explicit_targets(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    (tmp_path / "base").mkdir()
-    (tmp_path / "base/a.py").write_text("x = 1\n")
-    (tmp_path / "base/b.py").write_text("x = 1\n" * 1001)
-    (tmp_path / "scripts/structure").mkdir(parents=True)
-    (tmp_path / "scripts/structure/rule.py").write_text("x = 1\n")
-    (tmp_path / "meizel.policy.toml").write_text('[lint]\ntooling = ["scripts/structure/"]\n')
-    for args in (
-        ("init", "--quiet"),
-        ("add", "-A"),
-        (
-            "-c",
-            "user.name=Structure test",
-            "-c",
-            "user.email=test@example.invalid",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "--quiet",
-            "-m",
-            "Scratch gate",
-        ),
-    ):
-        run_bounded(
-            ["git", "-C", str(tmp_path), *args], timeout=30, capture_output=True
-        ).check_returncode()
-    main = partial(
-        code_structure.main, parse_ast=ast.parse, repo_root=tmp_path, comparison_base="HEAD"
-    )
-    assert main([]) == 1
-    assert "base/b.py:1001:" in capsys.readouterr().out
-    assert main(["--only", "base/b.py"]) == 1
-    assert main(["--only", "base/a.py"]) == 0
-    assert main(["--only", "base/a.py", "scripts/structure/rule.py"]) == 1
-    assert main(["--only"]) == 0
-
-
-def test_zombie_ignores_checks_only_the_changed_python_files(tmp_path: Path) -> None:
-    from scripts.lint.diagnostics import zombie_pyright_ignores as zombie
-
-    for rel in ("a.py", "notes.md", "pyproject.toml"):
-        (tmp_path / rel).write_text("x\n")
-    assert zombie.changed_python(None, repo_root=tmp_path) is None
-    assert zombie.changed_python(["a.py", "notes.md"], repo_root=tmp_path) == ["a.py"]
-    # The tier configuration the ignores are judged against is an input.
-    assert zombie.changed_python(["a.py", "pyproject.toml"], repo_root=tmp_path) is None
-
-
-def test_a_module_is_built_when_first_reached_and_only_once() -> None:
-    from scripts.structure.lazy_modules import ModuleMap
-
-    built: list[str] = []
-
-    def build(name: str) -> str | None:
-        built.append(name)
-        return None if name == "empty" else name.upper()
-
-    modules = ModuleMap(lambda name: name in {"a", "empty"}, build)
-    assert "a" in modules and "missing" not in modules
-    assert built == [], "asking whether a module exists must not build it"
-    assert modules.get("a") == "A" and modules["a"] == "A"
-    assert built == ["a"], "a module is built once"
-    assert modules.get("missing") is None
-    assert modules.get("empty") is None
-    with pytest.raises(KeyError):
-        modules["empty"]

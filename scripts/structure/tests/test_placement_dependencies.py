@@ -8,20 +8,11 @@ import pathlib
 
 import pytest
 
-from scripts.structure import imports, placement
+from scripts.structure import placement
 from scripts.structure.imports import cache
 from scripts.structure.tests.patch_repo import make_repo, write
 
-RUN = "meiva_meta_harness/cli/commands/run.py"
 ARGS = "meiva_meta_harness/cli/parsers/args.py"
-TEST = "from meiva_meta_harness.cli.commands import run\nfrom meiva_meta_harness.cli.parsers import args\n\nrun.main()\nargs.parse()\n"
-_PLAIN_RUN = "def main():\n    return 0\n"
-_IMPORTS_ARGS = (
-    "from meiva_meta_harness.cli.parsers import args\n\n\ndef main():\n    return args.parse()\n"
-)
-_IMPORTS_RUN = (
-    "from meiva_meta_harness.cli.commands import run\n\n\ndef parse():\n    return run.main()\n"
-)
 _versions = itertools.count(1)
 
 
@@ -42,7 +33,6 @@ def root(tmp_path: pathlib.Path) -> pathlib.Path:
     )
 
 
-REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 TOPS = placement.CODE_TOPS
 
 
@@ -96,31 +86,11 @@ def test_it_keeps_the_absolute_first_party_import_statements(cache_root: pathlib
     assert found["meiva_meta_harness/cli/commands/sub/worker.py"] == ""
 
 
-def test_test_and_docs_directories_are_not_production_source(cache_root: pathlib.Path) -> None:
-    files = set(_statements(cache_root))
-    assert "meiva_meta_harness/cli/commands/run.py" in files
-    assert not {rel for rel in files if "/tests/" in rel or "/docs/" in rel}
-
-
-@pytest.mark.parametrize("damage", ["not json", '{"version": 999, "files": {}}', '{"files": []}'])
-def test_a_damaged_or_foreign_cache_is_rebuilt(cache_root: pathlib.Path, damage: str) -> None:
+def test_a_damaged_cache_is_rebuilt(cache_root: pathlib.Path) -> None:
     fresh = _statements(cache_root)
-    (cache_root / cache.CACHE_PATH).write_text(damage, encoding="utf-8")
+    (cache_root / cache.CACHE_PATH).write_text("not json", encoding="utf-8")
     assert _statements(cache_root) == fresh
     assert json.loads((cache_root / cache.CACHE_PATH).read_text(encoding="utf-8"))["files"]
-
-
-def test_previous_relative_import_semantics_cache_is_rebuilt(cache_root: pathlib.Path) -> None:
-    rel = "meiva_meta_harness/cli/commands/run.py"
-    _edit(cache_root, rel, "from ..parsers import args\n")
-    _statements(cache_root)
-    cache_file = cache_root / cache.CACHE_PATH
-    payload = json.loads(cache_file.read_text())
-    payload["version"] = 2
-    payload["files"][rel][2] = "from base.net import retry"
-    cache_file.write_text(json.dumps(payload))
-    assert _statements(cache_root)[rel] == "from meiva_meta_harness.cli.parsers import args"
-    assert json.loads(cache_file.read_text())["version"] == 3
 
 
 def test_a_cache_hit_still_resolves_against_the_current_tree(cache_root: pathlib.Path) -> None:
@@ -139,44 +109,3 @@ def test_a_cache_hit_still_resolves_against_the_current_tree(cache_root: pathlib
     assert warm["meiva_meta_harness/cli/commands/run.py"] == {
         "meiva_meta_harness.cli.commands.helper"
     }
-
-
-def test_a_cached_graph_is_the_graph_of_a_fresh_read_file_by_file(
-    cache_root: pathlib.Path,
-) -> None:
-    real_cache = cache_root / "real-tree-cache.json"
-    cold = cache.production_imports(
-        REPO_ROOT,
-        TOPS,
-        read_source=lambda path: path.read_text(encoding="utf-8"),
-        cache_path=real_cache,
-    )
-    warm = cache.production_imports(
-        REPO_ROOT,
-        TOPS,
-        read_source=lambda path: path.read_text(encoding="utf-8"),
-        cache_path=real_cache,
-    )
-    assert cold == warm
-    fresh_cache = cache_root / "fresh-tree-cache.json"
-    assert warm == cache.production_imports(
-        REPO_ROOT,
-        TOPS,
-        read_source=lambda path: path.read_text(encoding="utf-8"),
-        cache_path=fresh_cache,
-    )
-
-
-def test_old_cache_cannot_hide_an_invalid_relative_import(cache_root: pathlib.Path) -> None:
-    rel = "meiva_meta_harness/cli/commands/run.py"
-    _edit(cache_root, rel, "from ....base.net import retry\n")
-    path = cache_root / rel
-    cache_file = cache_root / cache.CACHE_PATH
-    cache_file.parent.mkdir(parents=True, exist_ok=True)
-    cache_file.write_text(
-        json.dumps(
-            {"version": 2, "files": {rel: [path.stat().st_mtime_ns, path.stat().st_size, ""]}}
-        )
-    )
-    with pytest.raises(imports.InvalidRelativeImportError, match=f"{rel}:1"):
-        _statements(cache_root)

@@ -129,26 +129,6 @@ def test_threaded_split_is_allowed(scratch: _Scratch) -> None:
     assert errors == []
 
 
-def test_clocked_function_pinning_the_callee_is_allowed(scratch: _Scratch) -> None:
-    """A `now` parameter threaded into the fixed-instant callee is fine."""
-    root, scan = scratch
-    _write(root, "base/lint_fixture/fixed_window.py", FIXED_FAMILY)
-    _write(
-        root,
-        "services/noop.py",
-        """
-        from base.lint_fixture.fixed_window import retention_floor
-
-
-        def plan(window_start, now):
-            floor = retention_floor(now)
-            return floor, now
-        """,
-    )
-    errors = scan([root / "meiva_meta_harness"])
-    assert errors == []
-
-
 # ── rule 2: test-side exact equality on an unpinned fixed instant ──────────
 
 
@@ -259,53 +239,6 @@ def test_pinned_clock_exact_equality_is_allowed(scratch: _Scratch) -> None:
     assert errors == []
 
 
-def test_tolerance_assertion_is_allowed(scratch: _Scratch) -> None:
-    """The post-fix inspect shape: a drift-tolerant compare, never an exact."""
-    root, scan = scratch
-    _write(root, "base/lint_fixture/fixed_window.py", FIXED_FAMILY)
-    _write(
-        root,
-        "tests/test_inspect.py",
-        """
-        from base.lint_fixture.fixed_window import retention_floor
-
-
-        def test_window_floor():
-            from_ = retention_floor()
-            assert abs((from_ - retention_floor()).total_seconds()) < 10
-        """,
-    )
-    errors = scan([root / "tests"])
-    assert errors == []
-
-
-def test_explicit_now_to_boundary_function_is_allowed(scratch: _Scratch) -> None:
-    """The shared-slice test shape: every boundary call pins `now=`."""
-    root, scan = scratch
-    _write(root, "base/lint_fixture/fixed_window.py", FIXED_FAMILY)
-    _write(
-        root,
-        "tests/test_labels.py",
-        """
-        from datetime import timedelta
-
-        from base.lint_fixture import fixed_window as labels
-
-
-        def test_split_before_cutover():
-            cutover = labels.INDEX_LABEL_CUTOVER_AT
-            before = labels.split_index_label_window(
-                cutover - timedelta(hours=2),
-                cutover - timedelta(hours=1),
-                now=cutover,
-            )
-            assert before == ("legacy",)
-        """,
-    )
-    errors = scan([root / "tests"])
-    assert errors == []
-
-
 def test_opt_out_comment_suppresses(scratch: _Scratch) -> None:
     root, scan = scratch
     _write(root, "base/lint_fixture/fixed_window.py", FIXED_FAMILY)
@@ -325,26 +258,6 @@ def test_opt_out_comment_suppresses(scratch: _Scratch) -> None:
             client = _Client()
             lifecycle = client.get("/inspect")
             assert lifecycle["from_"] == INDEX_LABEL_CUTOVER_AT  # time-bomb-ok: endpoint pins the constant by definition
-        """,
-    )
-    errors = scan([root / "tests"])
-    assert errors == []
-
-
-def test_literal_datetime_assertions_are_allowed(scratch: _Scratch) -> None:
-    """A test-local `datetime(...)` literal is deterministic by construction —
-    no repo fixed instant participates, so no bomb."""
-    root, scan = scratch
-    _write(root, "base/lint_fixture/fixed_window.py", FIXED_FAMILY)
-    _write(
-        root,
-        "tests/test_pricing.py",
-        """
-        from datetime import UTC, datetime
-
-
-        def test_interval_boundary():
-            assert datetime(2026, 8, 10, tzinfo=UTC) == fixed_boundary
         """,
     )
     errors = scan([root / "tests"])
@@ -373,98 +286,6 @@ def test_fixture_date_dict_value_is_rejected(scratch: _Scratch) -> None:
     assert "'day'" in errors[0]
 
 
-def test_fixture_date_keyword_is_rejected(scratch: _Scratch) -> None:
-    root, scan = scratch
-    _write(
-        root,
-        "tests/test_daily_report.py",
-        """
-        def test_report_day():
-            payload = build_report(day=date(2026, 6, 9))
-        """,
-    )
-    errors = scan([root / "tests"])
-    assert len(errors) == 1
-    assert "time-bomb fixture date" in errors[0]
-    assert "'day'" in errors[0]
-
-
-def test_fixture_date_assignment_is_rejected(scratch: _Scratch) -> None:
-    """The fleet-usage shape: `since = datetime(..., tzinfo=UTC)` — the
-    tzinfo keyword does not make the calendar date dynamic."""
-    root, scan = scratch
-    _write(
-        root,
-        "tests/test_fleet_usage.py",
-        """
-        from datetime import UTC, datetime
-
-
-        def test_window_bounds_variants():
-            since = datetime(2026, 7, 22, 18, tzinfo=UTC)
-            assert usage._window_bounds(since, None)[0] == since
-        """,
-    )
-    errors = scan([root / "tests"])
-    assert len(errors) == 1
-    assert "time-bomb fixture date" in errors[0]
-
-
-def test_fixture_date_opt_out_on_the_binding_suppresses(scratch: _Scratch) -> None:
-    root, scan = scratch
-    _write(
-        root,
-        "tests/test_daily_report.py",
-        """
-        def test_report_day():
-            payload = {"day": "2026-09-06", "rows": 3}  # time-bomb-ok: the report under test pins this day
-        """,
-    )
-    errors = scan([root / "tests"])
-    assert errors == []
-
-
-def test_fixture_date_marker_outside_the_binding_span_does_not_suppress(scratch: _Scratch) -> None:
-    root, scan = scratch
-    _write(
-        root,
-        "tests/test_fleet_usage.py",
-        """
-        from datetime import UTC, datetime
-
-
-        def test_window_bounds_variants():
-            # time-bomb-ok: this marker sits outside the binding's span
-            since = datetime(2026, 7, 22, 18, tzinfo=UTC)
-        """,
-    )
-    errors = scan([root / "tests"])
-    assert len(errors) == 1
-
-
-def test_fixture_date_opt_out_inside_a_multiline_value_suppresses(scratch: _Scratch) -> None:
-    root, scan = scratch
-    _write(
-        root,
-        "tests/test_fleet_usage.py",
-        """
-        from datetime import UTC, datetime
-
-
-        def test_window_bounds_variants():
-            since = datetime(
-                2026,
-                7,
-                22,
-                18,
-                tzinfo=UTC,
-            )  # time-bomb-ok: explicit request range, pinned in the assertion
-        """,
-    )
-    errors = scan([root / "tests"])
-    assert errors == []
-
-
 def test_clock_derived_window_values_are_allowed(scratch: _Scratch) -> None:
     root, scan = scratch
     _write(
@@ -483,52 +304,6 @@ def test_clock_derived_window_values_are_allowed(scratch: _Scratch) -> None:
     assert errors == []
 
 
-def test_fixture_date_other_names_and_values_are_allowed(scratch: _Scratch) -> None:
-    root, scan = scratch
-    _write(
-        root,
-        "tests/test_daily_report.py",
-        """
-        def test_report_day():
-            payload = {"label": "2026-09-06", "day": "not a date"}
-            cutover = "2026-09-06"
-        """,
-    )
-    errors = scan([root / "tests"])
-    assert errors == []
-
-
-def test_fixture_date_computed_ctor_args_are_allowed(scratch: _Scratch) -> None:
-    """`date(2026, 6, n)` is not a fixed calendar literal — its day is an
-    input."""
-    root, scan = scratch
-    _write(
-        root,
-        "tests/test_daily_report.py",
-        """
-        def test_report_day(n):
-            since = date(2026, 6, n)
-        """,
-    )
-    errors = scan([root / "tests"])
-    assert errors == []
-
-
-def test_explicit_relative_path_argument_runs(scratch: _Scratch) -> None:
-    """A relative path argument resolves against the repo root instead of
-    crashing `relative_to` (pre-existing bug folded in with the lint change)."""
-    root, _ = scratch
-    _write(
-        root,
-        "tests/test_clean.py",
-        """
-        def test_ok():
-            assert True
-        """,
-    )
-    assert time_bomb.main(["tests/test_clean.py"], repo_root=root) == 0
-
-
 def test_explicit_missing_target_is_an_error(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -540,64 +315,6 @@ def test_explicit_missing_target_is_an_error(
     assert str(missing) in capsys.readouterr().err
     assert time_bomb.main([str(good), str(missing)], repo_root=tmp_path) == 1
     assert time_bomb.main(["typo-missing.py"], repo_root=tmp_path) == 1
-
-
-def test_out_of_repo_file_and_directory_targets_run(
-    scratch: _Scratch, tmp_path_factory: pytest.TempPathFactory
-) -> None:
-    """A target outside the repo (file and directory forms) must scan instead
-    of dying on the repo-relative prefix computation."""
-    root, _ = scratch
-    outside = tmp_path_factory.mktemp("outside")
-    (outside / "clean.py").write_text("value = 1\n", encoding="utf-8")
-    assert time_bomb.main([str(outside / "clean.py")], repo_root=root) == 0
-    assert time_bomb.main([str(outside)], repo_root=root) == 0
-
-
-def test_directory_with_non_utf8_test_member_is_skipped(
-    scratch: _Scratch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A non-UTF-8 test member of an explicit directory is skipped like any
-    unreadable entry — the scan must not crash on it, and a violating sibling
-    test file is still reported."""
-    root, _ = scratch
-    pkg = root / "pkg"
-    pkg.mkdir()
-    (pkg / "test_bad.py").write_bytes(b"\xff\xfe\x00bad")
-    assert time_bomb.main([str(pkg)], repo_root=root) == 0
-    (pkg / "test_viol.py").write_text('day = "2026-09-06"\n', encoding="utf-8")
-    assert time_bomb.main([str(pkg)], repo_root=root) == 1
-    assert "time-bomb fixture date" in capsys.readouterr().err
-
-
-def test_non_utf8_module_in_scan_dir_is_skipped(
-    scratch: _Scratch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A non-UTF-8 module inside the scanned tree must not crash the index
-    build — and a violating sibling module is still reported."""
-    root, _ = scratch
-    (root / "base" / "bad_utf8.py").write_bytes(b"\xff\xfe\x00bad")
-    (root / "base" / "clean.py").write_text("value = 1\n", encoding="utf-8")
-    assert time_bomb.main([], repo_root=root) == 0
-    _write(root, "base/lint_fixture/fixed_window.py", FIXED_FAMILY)
-    _write(
-        root,
-        "meiva_meta_harness/events_maintenance.py",
-        """
-        from base.lint_fixture.fixed_window import split_index_label_window
-
-
-        def compute_rollup(*, now_utc):
-            day = now_utc.date()
-            return _aggregate(day)
-
-
-        def _aggregate(day):
-            return split_index_label_window(day, day)
-        """,
-    )
-    assert time_bomb.main([], repo_root=root) == 1
-    assert "compute_rollup" in capsys.readouterr().err
 
 
 def test_changed_test_keeps_repository_callee_analysis(

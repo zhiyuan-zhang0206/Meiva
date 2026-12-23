@@ -6,7 +6,7 @@ exports = ["allowlist.py"]
 "bundle.py" = ["scan.py", "tree.py"]
 "module.py" = ["tree.py"]
 "scan.py" = ["allowlist.py", "module.py", "tree.py"]
-"tests" = ["__init__.py", "allowlist.py", "bundle.py", "module.py"]
+"tests" = ["__init__.py", "allowlist.py", "module.py"]
 
 [purity]
 "." = "strict"

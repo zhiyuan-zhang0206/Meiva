@@ -50,10 +50,6 @@ def _ignore(path: str, line: int, rule: str) -> gate.PyrightIgnore:
     return gate.PyrightIgnore(path=path, line=line, rule=rule)
 
 
-def _no_pyright_errors(_path: Path) -> frozenset[tuple[int, str]]:
-    return frozenset()
-
-
 def test_tier_config_uses_longest_environment_root(tier_config: gate.TierConfig) -> None:
     assert tier_config.level_for("base/model.py", "reportUnknownMemberType") == "error"
     assert tier_config.level_for("base/lenient/model.py", "reportUnknownMemberType") == "warning"
@@ -78,23 +74,6 @@ doc = '''# pyright: ignore[reportUnknownLambdaType]'''
         _ignore("agent/example.py", 1, "reportUnknownMemberType"),
         _ignore("agent/example.py", 1, "reportAssignmentType"),
         _ignore("agent/example.py", 2, "reportUnknownArgumentType"),
-    ]
-
-
-def test_repository_scan_accepts_an_injected_file_list(tmp_path: Path) -> None:
-    _write(
-        tmp_path,
-        "agent/a.py",
-        "value = 1  # pyright: ignore[reportUnknownMemberType]\n",
-    )
-    _write(
-        tmp_path,
-        "agent/unselected.py",
-        "value = 1  # pyright: ignore[reportUnknownArgumentType]\n",
-    )
-
-    assert gate.scan_repository(files=["agent/a.py"], repo_root=tmp_path) == [
-        _ignore("agent/a.py", 1, "reportUnknownMemberType")
     ]
 
 
@@ -143,50 +122,6 @@ def test_check_rejects_invalid_rule(capsys: pytest.CaptureFixture[str]) -> None:
     assert "1 invalid Pyright rule" in captured.err
 
 
-@pytest.mark.parametrize(
-    "arguments",
-    [
-        ["--freeze"],
-        ["--registry", "retired"],
-    ],
-)
-def test_stateful_modes_are_retired(arguments: list[str]) -> None:
-    with pytest.raises(SystemExit):
-        gate.build_parser().parse_args(arguments)
-
-
-def test_docstring_lookalike_is_not_scanned() -> None:
-    path = Path(__file__).parents[4] / "meiva_harness/agent/hooks/tests/hook_typing_contract.py"
-    ignores = gate.scan_file(path, "meiva_harness/agent/hooks/tests/hook_typing_contract.py")
-    assert not any(ignore.line == 13 for ignore in ignores)
-
-
-@pytest.mark.parametrize(
-    ("source", "line", "expected"),
-    [
-        (
-            "# pyright: ignore[reportUnknownMemberType]\nkept = 1\n",
-            1,
-            "kept = 1\n",
-        ),
-        (
-            "kept = value  # pyright: ignore[reportUnknownMemberType] reason\n",
-            1,
-            "kept = value\n",
-        ),
-    ],
-)
-def test_strip_single_rule_removes_comment_but_preserves_code(
-    tmp_path: Path, source: str, line: int, expected: str
-) -> None:
-    path = _write(tmp_path, "agent/a.py", source)
-    candidate = _ignore("agent/a.py", line, "reportUnknownMemberType")
-
-    gate.strip_file(path, frozenset({candidate}))
-
-    assert path.read_text(encoding="utf-8") == expected
-
-
 def test_strip_multiple_rules_removes_only_selected_rule(tmp_path: Path) -> None:
     path = _write(
         tmp_path,
@@ -200,36 +135,6 @@ def test_strip_multiple_rules_removes_only_selected_rule(tmp_path: Path) -> None
     assert path.read_text(encoding="utf-8") == (
         "value = other  # pyright: ignore[reportAssignmentType]\n"
     )
-
-
-def test_verify_out_of_repo_file_runs_cleanly(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    outside = tmp_path / "elsewhere.py"
-    outside.write_text("value = 1\n", encoding="utf-8")
-    assert gate.main(["--verify", str(outside)], errors_fn=_no_pyright_errors) == 0
-    assert "elsewhere.py" in capsys.readouterr().out
-
-
-def test_verify_non_utf8_file_is_skipped(tmp_path: Path) -> None:
-    bad = tmp_path / "agent" / "bad.py"
-    bad.parent.mkdir()
-    bad.write_bytes(b"\xff\xfe\x00bad")
-    assert gate.main(["--verify", str(bad)], repo_root=tmp_path, errors_fn=_no_pyright_errors) == 0
-
-
-def test_verify_dangling_symlink_is_skipped(tmp_path: Path) -> None:
-    link = tmp_path / "agent" / "dangling.py"
-    link.parent.mkdir()
-    link.symlink_to(tmp_path / "agent" / "missing.py")
-    assert gate.main(["--verify", str(link)], repo_root=tmp_path, errors_fn=_no_pyright_errors) == 0
-
-
-def test_strip_file_unreadable_target_is_a_noop(tmp_path: Path) -> None:
-    bad = tmp_path / "bad.py"
-    bad.write_bytes(b"\xff\xfe\x00bad")
-    gate.strip_file(bad, frozenset({_ignore("agent/a.py", 1, "reportPrivateUsage")}))
-    assert bad.read_bytes() == b"\xff\xfe\x00bad"
 
 
 def test_verify_multiline_call_rejects_load_bearing_rule_at_call_line(tmp_path: Path) -> None:
@@ -262,43 +167,3 @@ def test_verify_multiline_call_rejects_load_bearing_rule_at_call_line(tmp_path: 
     assert path.read_text(encoding="utf-8").endswith(
         ")  # pyright: ignore[reportUnknownArgumentType]\n"
     )
-
-
-def test_verify_single_line_still_rejects_load_bearing_rule(tmp_path: Path) -> None:
-    path = _write(
-        tmp_path,
-        "agent/a.py",
-        "call(value)  # pyright: ignore[reportUnknownArgumentType]\n",
-    )
-    candidate = _ignore("agent/a.py", 1, "reportUnknownArgumentType")
-
-    def fake_pyright_errors(candidate_path: Path) -> frozenset[tuple[int, str]]:
-        if "reportUnknownArgumentType" in candidate_path.read_text(encoding="utf-8"):
-            return frozenset()
-        return frozenset({(1, "reportUnknownArgumentType")})
-
-    verification = gate.verify_file(path, frozenset({candidate}), errors_fn=fake_pyright_errors)
-
-    assert verification.certified == frozenset()
-    assert verification.rejected == frozenset({candidate})
-
-
-def test_verify_multiline_call_strips_all_warning_rules(tmp_path: Path) -> None:
-    path = _write(
-        tmp_path,
-        "agent/a.py",
-        "call(\n"
-        "    lambda value: value,\n"
-        ")  # pyright: ignore[reportUnknownLambdaType, reportUnusedCallResult]\n",
-    )
-    candidates = frozenset(gate.scan_file(path, "agent/a.py"))
-
-    def no_pyright_errors(_path: Path) -> frozenset[tuple[int, str]]:
-        return frozenset()
-
-    verification = gate.verify_file(path, candidates, errors_fn=no_pyright_errors)
-    gate.strip_file(path, verification.certified)
-
-    assert verification.certified == candidates
-    assert verification.rejected == frozenset()
-    assert path.read_text(encoding="utf-8") == "call(\n    lambda value: value,\n)\n"

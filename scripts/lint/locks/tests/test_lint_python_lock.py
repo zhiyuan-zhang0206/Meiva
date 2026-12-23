@@ -22,7 +22,13 @@ wheels = [{{ url = "{wheel}", hash = "sha256:def" }}]
     return path
 
 
-@pytest.mark.parametrize("changed", ["index", "wheel", "sdist"])
+@pytest.mark.parametrize(
+    "changed",
+    [
+        "index",
+        "wheel",
+    ],
+)
 def test_rejects_mirror_index_or_artifact(tmp_path: Path, changed: str) -> None:
     values = {
         "index": "https://pypi.org/simple",

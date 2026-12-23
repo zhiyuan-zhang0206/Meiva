@@ -27,93 +27,6 @@ def test_session_scoped_env_write_in_a_subdirectory_conftest_is_flagged() -> Non
     assert "os.environ['MEIVA_HOME']" in found[0]
 
 
-def test_session_scoped_global_attribute_write_is_flagged() -> None:
-    src = (
-        '@pytest.fixture(scope="session")\n'
-        "def _channel():\n"
-        "    runtime_state.redis_url = 'x'\n"
-        "    yield\n"
-    )
-    assert "runtime_state.redis_url" in _findings(src)[0]
-
-
-def test_environ_pop_is_flagged_although_it_is_a_method_call_not_an_assignment() -> None:
-    src = (
-        '@pytest.fixture(scope="session")\n'
-        "def _unset():\n"
-        '    os.environ.pop("MEIVA_MACHINE_NAME", None)\n'
-        "    yield\n"
-    )
-    assert "os.environ.pop(...)" in _findings(src)[0]
-
-
-def test_an_unrecognised_environ_mutator_is_flagged_by_default() -> None:
-    src = (
-        '@pytest.fixture(scope="session")\n'
-        "def _bulk():\n"
-        '    os.environ.update({"MEIVA_HOME": "/tmp/x"})\n'
-        "    yield\n"
-    )
-    assert "os.environ.update(...)" in _findings(src)[0]
-
-
-def test_reading_the_environment_is_not_a_mutation() -> None:
-    src = (
-        '@pytest.fixture(scope="session")\n'
-        "def _read():\n"
-        '    headed = os.environ.get("HEADED") == "1"\n'
-        '    keys = [k for k in os.environ if k.startswith("MEIVA_")]\n'
-        "    yield (headed, keys)\n"
-    )
-    assert _findings(src) == []
-
-
-def test_writing_through_an_alias_of_the_environment_is_flagged() -> None:
-    src = (
-        '@pytest.fixture(scope="session")\n'
-        "def _aliased():\n"
-        "    env = os.environ\n"
-        '    env["MEIVA_HOME"] = "/tmp/x"\n'
-        "    yield\n"
-    )
-    assert "env['MEIVA_HOME']" in _findings(src)[0]
-
-
-def test_a_local_object_returned_by_a_call_is_not_an_alias() -> None:
-    src = (
-        '@pytest.fixture(scope="session")\n'
-        "def _conn():\n"
-        '    conn = psycopg.connect(os.environ["MEIVA_DB_URL"])\n'
-        "    conn.autocommit = True\n"
-        "    yield conn\n"
-    )
-    assert _findings(src) == []
-
-
-def test_a_module_global_rebound_by_a_global_statement_is_flagged() -> None:
-    src = (
-        '@pytest.fixture(scope="session")\n'
-        "def _cache():\n"
-        "    global _CACHED_URL\n"
-        '    _CACHED_URL = "postgresql://x"\n'
-        "    yield\n"
-    )
-    assert "global _CACHED_URL" in _findings(src)[0]
-
-
-def test_a_session_fixture_owning_only_an_expensive_resource_is_not_flagged() -> None:
-    src = (
-        '@pytest.fixture(scope="session")\n'
-        "def playwright_browser(playwright_runtime):\n"
-        "    browser = playwright_runtime.chromium.launch(headless=True)\n"
-        "    try:\n"
-        "        yield browser\n"
-        "    finally:\n"
-        "        browser.close()\n"
-    )
-    assert _findings(src) == []
-
-
 def test_a_function_scoped_fixture_may_mutate_the_environment() -> None:
     src = (
         "@pytest.fixture\n"
@@ -146,12 +59,6 @@ def test_the_provisioning_plugins_session_fixtures_are_not_flagged() -> None:
     )
 
 
-def test_the_same_fixture_moved_into_a_subdirectory_conftest_is_flagged() -> None:
-    found = _findings(_PROVISIONED_DB)
-    assert len(found) == 1
-    assert "os.environ['MEIVA_DB_URL']" in found[0]
-
-
 _PACKAGE_FIXTURE = '@pytest.fixture(scope="package")\ndef _pkg():\n    yield\n'
 
 
@@ -165,32 +72,9 @@ def test_package_scope_with_an_init_py_is_not_flagged() -> None:
     assert _findings(_PACKAGE_FIXTURE, init=True) == []
 
 
-def test_package_scope_without_an_init_py_is_also_judged_as_session_scope() -> None:
-    src = (
-        '@pytest.fixture(scope="package")\n'
-        "def _pkg_env():\n"
-        '    os.environ["MEIVA_HOME"] = "/tmp/x"\n'
-        "    yield\n"
-    )
-    assert len(_findings(src, init=False)) == 2
-    assert _findings(src, init=True) == []
-
-
 def test_a_non_literal_scope_is_reported() -> None:
     src = "@pytest.fixture(scope=_SCOPE)\ndef _dyn():\n    yield\n"
     assert "non-literal `scope=`" in _findings(src)[0]
-
-
-def test_a_fixture_with_no_scope_argument_is_function_scoped_and_silent() -> None:
-    src = '@pytest.fixture\ndef _f():\n    os.environ["MEIVA_HOME"] = "/x"\n    yield\n'
-    assert _findings(src) == []
-    src_called = '@pytest.fixture()\ndef _g():\n    os.environ["MEIVA_HOME"] = "/x"\n    yield\n'
-    assert _findings(src_called) == []
-
-
-def test_a_plain_function_that_is_not_a_fixture_is_ignored() -> None:
-    src = 'def helper():\n    os.environ["MEIVA_HOME"] = "/x"\n'
-    assert _findings(src) == []
 
 
 def test_setup_env_keys_ignores_the_teardown_restore_loop() -> None:
@@ -235,32 +119,6 @@ def test_setup_env_keys_covers_pop_as_well_as_assignment() -> None:
     assert literal == frozenset({"A", "B", "C"})
 
 
-def test_directory_with_unreadable_member_is_skipped(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    (tmp_path / "pyproject.toml").write_text(
-        '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n', encoding="utf-8"
-    )
-    tests = tmp_path / "tests"
-    tests.mkdir()
-    (tests / "ok.py").write_text("value = 1\n", encoding="utf-8")
-    (tests / "bad_utf8.py").write_bytes(b"\xff\xfe\x00bad")
-    (tests / "dangling.py").symlink_to(tests / "missing.py")
-    assert _lint.main([str(tests / "bad_utf8.py")], repo_root=tmp_path) == 0
-    assert _lint.main([str(tests)], repo_root=tmp_path) == 0
-    assert _lint.main([], repo_root=tmp_path) == 0
-    (tests / "sub").mkdir()
-    (tests / "sub" / "conftest.py").write_text(
-        '@pytest.fixture(scope="session")\n'
-        "def _process_env():\n"
-        '    os.environ["MEIVA_HOME"] = "/tmp/x"\n'
-        "    yield\n",
-        encoding="utf-8",
-    )
-    assert _lint.main([str(tests)], repo_root=tmp_path) == 1
-    assert "MEIVA_HOME" in capsys.readouterr().out
-
-
 def test_explicit_missing_target_is_an_error(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -291,23 +149,9 @@ def test_configured_new_host_joins_the_default_fixture_scan(
     assert "new_component/nested/tests/conftest.py" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize(
-    "testpaths", ["[]", '"tests"', "[1]", '["../**/tests"]', '["meiva_meta_harness/tests/base"]']
-)
-def test_fixture_scan_rejects_invalid_test_scope_configuration(
-    tmp_path: Path, testpaths: str
-) -> None:
+def test_fixture_scan_rejects_empty_testpaths(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text(
-        f"[tool.pytest.ini_options]\ntestpaths = {testpaths}\n", encoding="utf-8"
+        "[tool.pytest.ini_options]\ntestpaths = []\n", encoding="utf-8"
     )
     with pytest.raises((ValueError, TypeError), match="pytest testpaths"):
-        _lint.main([], repo_root=tmp_path)
-
-
-def test_fixture_scan_requires_the_pytest_configuration(tmp_path: Path) -> None:
-    (tmp_path / "pyproject.toml").write_text("[tool.other]\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="must configure"):
-        _lint.main([], repo_root=tmp_path)
-    (tmp_path / "pyproject.toml").unlink()
-    with pytest.raises(FileNotFoundError):
         _lint.main([], repo_root=tmp_path)

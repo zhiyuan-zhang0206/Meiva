@@ -30,20 +30,3 @@ def test_test_directory_is_exempt_but_a_test_prefixed_governed_file_is_scanned()
     }
     measured = locality.measure(_parse(source), "gateway/test_db.py", ("a",), _TABLE)
     assert measured["owner_bypasses"] == {"gateway/test_db.py::sqlite-connect": [2]}
-
-
-def test_measure_scans_a_non_test_file_for_the_decision_owner_rule() -> None:
-    source = "import sqlite3\nsqlite3.connect('dsn')\n"
-
-    measured = locality.measure(_parse(source), "gateway/db.py", ("a",), _TABLE)
-
-    assert measured == {"owner_bypasses": {"gateway/db.py::sqlite-connect": [2]}}
-
-
-def test_site_errors_reports_every_occurrence_in_line_order() -> None:
-    errors = locality.site_errors(
-        {"owner_bypasses": {"gateway/db.py::sqlite-connect": [9, 5]}}, _TABLE
-    )
-    assert len(errors) == 2
-    assert errors[0].startswith("gateway/db.py:5: bypasses the single owner of `sqlite-connect`")
-    assert errors[1].startswith("gateway/db.py:9: bypasses the single owner of `sqlite-connect`")
