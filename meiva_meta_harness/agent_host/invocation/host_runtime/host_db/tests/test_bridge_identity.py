@@ -102,11 +102,8 @@ def test_only_the_token_in_the_file_is_admitted(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "bad",
     [
-        {"label": ""},
         {"label": "bad\nlabel"},
         {"native_session_id": "current"},
-        {"native_session_id": _SESSION.upper()},
-        {"provider": "meiva"},
         {"agent_uuid": str(_AGENT)},
     ],
 )

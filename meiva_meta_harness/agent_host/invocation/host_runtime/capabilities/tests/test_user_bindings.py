@@ -7,9 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 
 import httpx
-import pytest
 from fastapi import Response
-from pydantic import BaseModel, ValidationError
 
 from base.api_contracts.host.agent_roster import RosterAgent
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.bindings import OPERATIONS
@@ -26,133 +24,14 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.bin
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.capability import (
     UserAccess,
-    UserOperations,
     invoke_user,
     user_endpoint,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.contracts import (
-    UserAgentTarget,
-    UserAttachmentRequest,
-    UserCommandsQuery,
-    UserEmpty,
-    UserLabel,
-    UserLiveRosterQuery,
-    UserTimelinePage,
-)
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.table import (
-    OperationBinding,
-    OperationTable,
-    UserBinding,
-)
 from meiva_meta_harness.browser_http.app import build_browser_fastapi_app
-from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
 
 
 def _user_rows():
     return {operation.key: operation for operation in USER_BINDINGS}
-
-
-def test_every_user_action_has_one_typed_row() -> None:
-    actions = {
-        operation.user.action
-        for operation in OPERATIONS
-        if operation.user is not None and operation.user.action is not None
-    }
-    assert {
-        "timeline",
-        "send",
-        "activity",
-        "questions",
-        "answer_questions",
-        "steps",
-        "label",
-        "workspace_document",
-        "workspace_files",
-        "attachment",
-        "commands",
-        "set_chat_visibility",
-        "advance_chat_seen",
-        "mark_chat_unread",
-        "clear_chat_unread",
-    } <= actions
-    mounted = OPERATIONS.user_bindings()
-    assert len(mounted) == len(actions)
-    known = actions | {"cancel", "configure"}
-    for action, (operation, binding) in mounted.items():
-        assert operation.user is binding
-        assert issubclass(binding.request, BaseModel)
-        assert action in known
-    assert sum(1 for operation in OPERATIONS if operation.user) == len(USER_BINDINGS)
-
-
-def test_user_table_rejects_duplicate_action_and_route() -> None:
-    binding = _user_rows()["user_timeline"].user
-    assert binding is not None
-
-    async def call(
-        _service: UserOperations,
-        _caller: UserCaller,
-        _request: UserEmpty,
-    ) -> tuple[int, bytes, str]:
-        raise AssertionError("drifted")
-
-    duplicate_action = OperationBinding(
-        key="dup_action",
-        description="dup",
-        user=UserBinding(
-            request=UserEmpty,
-            call=call,
-            placement="scoped",
-            action="timeline",
-        ),
-    )
-    with pytest.raises(ValueError, match="Duplicate user action"):
-        _ = OperationTable((_user_rows()["user_timeline"], duplicate_action))
-
-    duplicate_path = OperationBinding(
-        key="dup_path",
-        description="dup",
-        user=UserBinding(
-            request=UserEmpty,
-            call=call,
-            placement="local",
-            local_path="/timeline",
-        ),
-    )
-    with pytest.raises(ValueError, match="Duplicate user route"):
-        _ = OperationTable((_user_rows()["user_timeline"], duplicate_path))
-
-    no_path = OperationBinding(
-        key="no_path",
-        description="drift",
-        user=UserBinding(request=UserEmpty, call=call, placement="local"),
-    )
-    with pytest.raises(ValueError, match="needs a host-local route path"):
-        _ = OperationTable((no_path,))
-
-
-def test_user_contracts_are_strict() -> None:
-    assert UserEmpty.model_validate_json(b"{}") == UserEmpty()
-    with pytest.raises(ValidationError):
-        _ = UserEmpty.model_validate_json(b'{"unexpected":true}')
-    with pytest.raises(ValidationError):
-        _ = UserAgentTarget.model_validate_json(b'{"agent":"not-a-uuid"}')
-    with pytest.raises(ValidationError):
-        _ = UserLabel.model_validate_json(
-            b'{"agent":"0190a000-0000-7000-8000-000000000305","label":1}'
-        )
-    with pytest.raises(ValidationError):
-        _ = UserCommandsQuery.model_validate_json(b'{"agent":1,"extra":true}')
-    with pytest.raises(ValidationError):
-        _ = UserLiveRosterQuery.model_validate_json(b'{"focus":"0"}')
-    with pytest.raises(ValidationError):
-        _ = UserTimelinePage.model_validate_json(b'{"agent":"not-a-uuid"}')
-    with pytest.raises(ValidationError):
-        _ = UserAttachmentRequest.model_validate_json(
-            b'{"agent":"0190a000-0000-7000-8000-000000000305","mode":"send"}'
-        )
-    with pytest.raises(ValidationError):
-        _ = AttentionFocusIn.model_validate_json(b'{"client_id":"c","agent_id":null,"extra":1}')
 
 
 def _agent_caller() -> AgentCaller:

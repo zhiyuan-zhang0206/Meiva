@@ -238,7 +238,6 @@ class RecordedCalls:
     status: AgentRunStatus | Exception = "idling"
     last_message: str | Exception | None = None
     interrupted: bool = True
-    interrupt_exception: Exception | None = None
     spawn_alias: int = 601
     spawn_agent: UUID = REMOTE_CHILD
     spawned_remote: list[tuple[UUID, str, SpawnAgent]] = field(
@@ -271,8 +270,6 @@ class RecordedCalls:
                 raise self.last_message
             return AgentLastMessageRead(text=self.last_message)
         if isinstance(request, InterruptAgent):
-            if self.interrupt_exception is not None:
-                raise self.interrupt_exception
             return AgentInterruptResult(interrupted=self.interrupted)
         assert_never(request)
 

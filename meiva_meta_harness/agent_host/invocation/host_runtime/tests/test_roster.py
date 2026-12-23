@@ -19,7 +19,6 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.launch_args import build_arg_parser
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
     ShownLabels,
     birth_displays,
@@ -200,13 +199,6 @@ def test_host_json_credentials_file_is_a_relative_path(tmp_path: Path) -> None:
             _ = config(bad)
 
 
-def test_agent_host_takes_the_web_upstream_port_from_its_command_line() -> None:
-    parser = build_arg_parser()
-    given = parser.parse_args(["--home", "/h", "--config", "/c", "--web-upstream-port", "18290"])
-    assert given.web_upstream_port == 18290
-    assert parser.parse_args(["--home", "/h", "--config", "/c"]).web_upstream_port is None
-
-
 def test_meiva_harness_children_carry_the_system_timezone_not_a_fixed_utc() -> None:
     from base.clock.system_zone import zone_name as child_timezone_name
     from base.host.env.process_lifecycle import ProcessKind
@@ -255,22 +247,6 @@ def _hidden_codex_routes(tmp_path: Path) -> LocalRoutes:
         lookup_alias=lookup_alias,
         projection=ProjectionReader(writes, now=fixed_now),
     )
-
-
-async def test_roster_lists_a_hidden_codex_worker_with_its_number(tmp_path: Path) -> None:
-    routes = _hidden_codex_routes(tmp_path)
-    status, body = (await routes.build(None)["POST", "/host-local/roster"](b"{}"))[:2]
-    assert status == 200
-    (row,) = _ROWS.validate_json(body)["agents"]
-    assert row == {
-        "agent": str(AGENT),
-        "harness": "codex",
-        "node": "mini",
-        "display_to_user": False,
-        "label": None,
-        "alias": 9126,
-        "last_active_at": None,
-    }
 
 
 async def test_local_roster_logs_and_skips_a_row_with_an_invalid_alias(

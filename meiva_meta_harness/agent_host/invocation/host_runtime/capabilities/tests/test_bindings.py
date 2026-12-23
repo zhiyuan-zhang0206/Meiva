@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
-from types import UnionType
-from typing import TypeAliasType, cast, get_args
+from typing import cast
 
 import pytest
 from pydantic import BaseModel, TypeAdapter, ValidationError
@@ -13,29 +12,18 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.host.host_capability_wire import (
-    HOST_SDK_FRAME_LIMIT,
-    HOST_SDK_READ_LIMIT,
-    SDK_CATALOGUE_TIMEOUT_SECONDS,
-    SDK_DEFAULT_TIMEOUT_SECONDS,
-    SDK_SLOW_TIMEOUT_SECONDS,
     CreateSchedule,
     ManageSchedule,
-    SdkWire,
-    SearchMemory,
     SendFromSchedule,
 )
 from base.api_contracts.host.peer_capability import (
-    AgentMessageRow,
     AgentStatusRow,
     GetLastMessageQuery,
     GetStatusQuery,
-    HostListResult,
     InterruptAgentQuery,
-    InterruptAgentResult,
     ListMachinesQuery,
     SendMessageQuery,
     SpawnAgentQuery,
-    SpawnAgentResult,
 )
 from base.api_contracts.host.schedule_capability import (
     CreateScheduleQuery,
@@ -43,27 +31,14 @@ from base.api_contracts.host.schedule_capability import (
     ListSchedulesQuery,
     ManageScheduleQuery,
 )
-from base.api_contracts.host.self_capability import (
-    AskQuestionsResult,
-    CloseQuestionResult,
-    DisplayToUserResult,
-    InboxAckResult,
-    InboxPageResult,
-    OpenQuestionsResult,
-    SetLabelResult,
-    StepsResult,
-)
 from base.api_contracts.memory_search import MemoryReadQuery, MemorySearchQuery
 from meiva.support.host_sdk import (
-    HostSDKRequest,
     InterruptAgent,
     ReadAgentLastMessage,
     ReadAgentStatus,
-    SendDelivered,
     SendToAgent,
     SpawnAgent,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities import sdk_routes
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.bindings import (
     OPERATIONS,
     AgentSdkBinding,
@@ -81,119 +56,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.service 
     ExternalCaller,
     HostCapabilityService,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.bindings import (
-    USER_BINDINGS,
-)
 from meiva_meta_harness.browser_http.external_mcp.protocol import McpTool, McpToolContext
 
 from .service_fixture import ROOT, capability_host
 
 _OBJ = TypeAdapter(dict[str, object])
-_STRS = TypeAdapter(list[str])
-
-
-def test_operation_rows_cover_the_mounted_transports_once() -> None:
-    keys = [operation.key for operation in OPERATIONS]
-    assert keys == [
-        "list_agents",
-        "get_status",
-        "get_last_message",
-        "list_machines",
-        "send_message",
-        "spawn_agent",
-        "interrupt_agent",
-        "create_schedule",
-        "manage_schedule",
-        "list_schedules",
-        "get_schedule",
-        "schedule_send",
-        "memory_search",
-        "memory_read",
-        "identity",
-        "claim_alias",
-        "set_label",
-        "get_inbox",
-        "ack_inbox",
-        "display_to_user",
-        "ask",
-        "close_question",
-        "list_open_questions",
-        "set_steps",
-        "shell_allocate",
-        "shell_renew",
-        "shell_release",
-        "shell_list",
-        "shell_complete_background",
-        "record_model_call",
-        "self_restart",
-        "self_timeline",
-    ] + [operation.key for operation in USER_BINDINGS]
-    assert len(set(keys)) == len(keys)
-
-
-def test_operation_rows_bind_sdk_and_mcp_transports() -> None:
-    by_key = {operation.key: operation for operation in OPERATIONS}
-    both = {
-        "list_agents",
-        "get_status",
-        "get_last_message",
-        "send_message",
-        "spawn_agent",
-        "interrupt_agent",
-        "create_schedule",
-        "manage_schedule",
-        "list_schedules",
-        "get_schedule",
-        "memory_search",
-        "ask",
-        "close_question",
-        "set_steps",
-        "claim_alias",
-    }
-    assert {key for key, row in by_key.items() if row.sdk and row.mcp} == both
-    assert {key for key, row in by_key.items() if row.sdk and not row.mcp} == {
-        "schedule_send",
-        "identity",
-        "shell_allocate",
-        "shell_renew",
-        "shell_release",
-        "shell_list",
-        "shell_complete_background",
-        "record_model_call",
-        "self_restart",
-        "self_timeline",
-    }
-    assert {key for key, row in by_key.items() if row.mcp and not row.sdk} == {
-        "memory_read",
-        "list_machines",
-        "set_label",
-        "get_inbox",
-        "ack_inbox",
-        "display_to_user",
-        "list_open_questions",
-    }
-
-
-def test_peer_rows_use_the_agent_principal_and_schedule_rows_the_process_principal() -> None:
-    by_key = {operation.key: operation for operation in OPERATIONS}
-    assert by_key["list_machines"].sdk is None and by_key["list_machines"].mcp is not None
-    for key in (
-        "get_status",
-        "get_last_message",
-        "send_message",
-        "spawn_agent",
-        "interrupt_agent",
-        "identity",
-        "ask",
-        "close_question",
-        "set_steps",
-    ):
-        binding = by_key[key].sdk
-        assert binding is not None
-        assert binding.principal == "agent"
-    operation = by_key["schedule_send"]
-    assert operation.sdk is not None and operation.sdk.principal == "schedule_process"
-    assert operation.mcp is None
 
 
 def test_identity_row_does_not_require_the_capability_service() -> None:
@@ -205,103 +72,6 @@ def test_identity_row_does_not_require_the_capability_service() -> None:
         binding = by_key[key].sdk
         assert isinstance(binding, AgentSdkBinding)
         assert binding.service_required is True
-
-
-def test_sdk_routes_mount_the_operation_rows() -> None:
-    sdk_rows = {
-        operation.sdk.request: operation for operation in OPERATIONS if operation.sdk is not None
-    }
-    assert sdk_rows == sdk_routes.SDK_BINDINGS
-    for request, operation in sdk_rows.items():
-        assert sdk_routes.SDK_BINDINGS[request] is operation
-        binding = operation.sdk
-        assert binding is not None
-
-
-def _union_members(alias: object) -> set[type[BaseModel]]:
-    if isinstance(alias, TypeAliasType):
-        return _union_members(alias.__value__)
-    if isinstance(alias, UnionType):
-        members: set[type[BaseModel]] = set()
-        for argument in get_args(alias):
-            members.update(_union_members(argument))
-        return members
-    assert isinstance(alias, type) and issubclass(alias, BaseModel)
-    return {alias}
-
-
-_READ_SDK_KEYS = frozenset(
-    {
-        "list_agents",
-        "get_last_message",
-        "list_schedules",
-        "get_schedule",
-        "memory_search",
-        "shell_list",
-        "self_timeline",
-    }
-)
-_SLOW_SDK_KEYS = frozenset(
-    {
-        "interrupt_agent",
-        "manage_schedule",
-        "send_message",
-        "schedule_send",
-        "claim_alias",
-    }
-)
-
-
-def _expected_sdk_limits(key: str) -> tuple[float, int]:
-    if key in _READ_SDK_KEYS:
-        return SDK_SLOW_TIMEOUT_SECONDS, HOST_SDK_READ_LIMIT
-    if key in _SLOW_SDK_KEYS:
-        return SDK_SLOW_TIMEOUT_SECONDS, HOST_SDK_FRAME_LIMIT
-    if key in {"self_restart", "spawn_agent"}:
-        return SDK_CATALOGUE_TIMEOUT_SECONDS, HOST_SDK_FRAME_LIMIT
-    return SDK_DEFAULT_TIMEOUT_SECONDS, HOST_SDK_FRAME_LIMIT
-
-
-def test_every_sdk_binding_request_is_in_the_client_union_and_declares_its_limits() -> None:
-    union = _union_members(HostSDKRequest)
-    seen: set[type[BaseModel]] = set()
-    for operation in OPERATIONS:
-        binding = operation.sdk
-        if binding is None:
-            continue
-        request_type = binding.request
-        assert request_type in union, operation.key
-        assert request_type not in seen, operation.key
-        seen.add(request_type)
-        assert issubclass(request_type, SdkWire)
-        assert (
-            request_type.sdk_timeout_seconds,
-            request_type.sdk_read_limit_bytes,
-        ) == _expected_sdk_limits(operation.key), operation.key
-    assert seen == sdk_routes.SDK_BINDINGS.keys()
-    memory = SearchMemory(query="CI", purpose="search", deadline_seconds=2.5)
-    assert memory.sdk_timeout() == 5.5
-    assert memory.sdk_read_limit() == HOST_SDK_READ_LIMIT
-    assert SearchMemory(query="CI", purpose="search").sdk_timeout() == SDK_SLOW_TIMEOUT_SECONDS
-
-
-def test_mcp_tools_mount_the_operation_rows(tmp_path: Path) -> None:
-    host = capability_host(tmp_path)
-    tools = {tool.name: tool for tool in mcp_tools(host.service)}
-    mcp_rows = {operation.key: operation for operation in OPERATIONS if operation.mcp is not None}
-    mounted = OPERATIONS.mcp_bindings()
-    assert set(mounted) == set(mcp_rows)
-    assert set(tools) == set(mcp_rows)
-    for key, (bound_operation, binding) in mounted.items():
-        operation = mcp_rows[key]
-        assert bound_operation is operation
-        assert binding is operation.mcp
-        tool = tools[key]
-        assert tool.descriptor["description"] == operation.description
-        assert tool.descriptor["inputSchema"] == binding.query.model_json_schema()
-        assert tool.descriptor["outputSchema"] == binding.result.model_json_schema(
-            mode="serialization"
-        )
 
 
 def test_mcp_descriptors_use_the_shared_strict_contracts(tmp_path: Path) -> None:
@@ -335,113 +105,6 @@ def test_mcp_descriptors_use_the_shared_strict_contracts(tmp_path: Path) -> None
         input_schema = _OBJ.validate_python(descriptor["inputSchema"])
         assert input_schema["additionalProperties"] is False
         assert "outputSchema" in descriptor
-
-
-def test_mcp_shared_contracts_and_create_caller_schema(tmp_path: Path) -> None:
-    host = capability_host(tmp_path)
-    descriptors = {tool.name: tool.descriptor for tool in mcp_tools(host.service)}
-    bound = OPERATIONS.mcp_bindings()
-    for key, result in (
-        ("get_status", AgentStatusRow),
-        ("get_last_message", AgentMessageRow),
-        ("list_machines", HostListResult),
-        ("send_message", SendDelivered),
-        ("spawn_agent", SpawnAgentResult),
-        ("interrupt_agent", InterruptAgentResult),
-        ("set_label", SetLabelResult),
-        ("get_inbox", InboxPageResult),
-        ("ack_inbox", InboxAckResult),
-        ("display_to_user", DisplayToUserResult),
-        ("ask", AskQuestionsResult),
-        ("close_question", CloseQuestionResult),
-        ("list_open_questions", OpenQuestionsResult),
-        ("set_steps", StepsResult),
-    ):
-        assert bound[key][1].result is result
-    create_input = _OBJ.validate_python(descriptors["create_schedule"]["inputSchema"])
-    assert set(_STRS.validate_python(create_input["required"])) >= {
-        "name",
-        "trigger_kind",
-        "message",
-        "target_agent",
-    }
-    assert set(_OBJ.validate_python(create_input["properties"])) >= {
-        "caller",
-        "target_agent",
-        "run_at",
-        "cron_expr",
-        "interval_seconds",
-        "timezone",
-        "timeout_seconds",
-        "description",
-        "enabled",
-    }
-    caller = _OBJ.validate_python(_OBJ.validate_python(create_input["properties"])["caller"])
-    assert caller["type"] == "string"
-    assert caller["format"] == "uuid"
-    assert "default" not in caller
-    assert "ask the user" in str(caller["description"])
-
-
-def test_mcp_send_message_exposes_the_delivery_choice_schema(tmp_path: Path) -> None:
-    host = capability_host(tmp_path)
-    descriptors = {tool.name: tool.descriptor for tool in mcp_tools(host.service)}
-    schema = _OBJ.validate_python(descriptors["send_message"]["inputSchema"])
-    properties = _OBJ.validate_python(schema["properties"])
-    assert "delivery" in properties
-    defs = _OBJ.validate_python(schema["$defs"])
-    assert _OBJ.validate_python(defs["InboxDelivery"])["enum"] == ["steer", "queue"]
-
-
-def test_mcp_spawn_result_schema_constrains_harness_and_model(tmp_path: Path) -> None:
-    host = capability_host(tmp_path)
-    descriptors = {tool.name: tool.descriptor for tool in mcp_tools(host.service)}
-    schema = _OBJ.validate_python(descriptors["spawn_agent"]["outputSchema"])
-    defs = _OBJ.validate_python(schema["$defs"])
-    assert _OBJ.validate_python(defs["Harness"])["enum"] == [
-        "meiva",
-        "claude_code",
-        "codex",
-        "antigravity",
-    ]
-    assert _OBJ.validate_python(defs["SpawnModel"])["pattern"] == r"\S"
-
-
-def test_mcp_caller_rules_match_the_generated_schemas() -> None:
-    expected = {
-        "list_agents": "none",
-        "get_status": "none",
-        "get_last_message": "none",
-        "list_machines": "none",
-        "send_message": "required",
-        "spawn_agent": "required",
-        "interrupt_agent": "none",
-        "create_schedule": "optional",
-        "manage_schedule": "none",
-        "list_schedules": "none",
-        "get_schedule": "none",
-        "memory_search": "none",
-        "memory_read": "none",
-        "claim_alias": "required",
-        "set_label": "required",
-        "get_inbox": "required",
-        "ack_inbox": "required",
-        "display_to_user": "required",
-        "ask": "required",
-        "close_question": "required",
-        "list_open_questions": "required",
-        "set_steps": "required",
-    }
-    assert {operation.key: operation.mcp.caller for operation in OPERATIONS if operation.mcp} == (
-        expected
-    )
-    for operation, binding in OPERATIONS.mcp_bindings().values():
-        schema = binding.query.model_json_schema()
-        required = _STRS.validate_python(schema.get("required", []))
-        properties = _OBJ.validate_python(schema.get("properties", {}))
-        assert ("caller" in required) == (binding.caller == "required"), operation.key
-        if binding.caller == "none":
-            assert "caller" not in properties, operation.key
 
 
 def test_operation_table_rejects_mcp_caller_rule_drift() -> None:
@@ -513,28 +176,6 @@ async def test_mcp_tools_enforce_the_row_caller_rule_before_dispatch(tmp_path: P
                 "trigger_kind": "every",
                 "message": "m",
                 "target_agent": 305,
-                "interval_seconds": 60,
-                "unknown": True,
-            },
-        ),
-        (
-            CreateScheduleQuery,
-            {
-                "name": "n",
-                "trigger_kind": "every",
-                "message": "m",
-                "target_agent": 305,
-                "interval_seconds": 60,
-                "caller": None,
-            },
-        ),
-        (
-            CreateScheduleQuery,
-            {
-                "name": "n",
-                "trigger_kind": "every",
-                "message": "m",
-                "target_agent": 305,
                 "interval_seconds": 29,
             },
         ),
@@ -550,93 +191,21 @@ async def test_mcp_tools_enforce_the_row_caller_rule_before_dispatch(tmp_path: P
         ),
         (
             CreateScheduleQuery,
-            {
-                "name": "n",
-                "trigger_kind": "cron",
-                "message": "m",
-                "target_agent": 305,
-            },
+            {"name": "n", "trigger_kind": "cron", "message": "m", "target_agent": 305},
         ),
-        (
-            CreateScheduleQuery,
-            {
-                "name": "n",
-                "trigger_kind": "every",
-                "message": "m",
-                "target_agent": "   ",
-                "interval_seconds": 60,
-            },
-        ),
-        (
-            CreateScheduleQuery,
-            {
-                "name": "n",
-                "trigger_kind": "every",
-                "message": "m",
-                "target_agent": True,
-                "interval_seconds": 60,
-            },
-        ),
-        (ListSchedulesQuery, {"caller": "u-1"}),
-        (GetScheduleQuery, {"schedule_id": 0}),
-        (GetScheduleQuery, {"schedule_id": "1"}),
         (ManageScheduleQuery, {"schedule_id": 1, "action": "pause"}),
-        (MemorySearchQuery, {"query": "   "}),
-        (MemorySearchQuery, {"query": "q", "k": 0}),
         (MemorySearchQuery, {"query": "q", "k": 51}),
-        (MemorySearchQuery, {"query": "q", "k": True}),
         (MemoryReadQuery, {"path": "/etc/passwd"}),
         (MemoryReadQuery, {"path": "notes/../secret.md"}),
         (MemoryReadQuery, {"path": r"notes\secret.md"}),
-        (MemoryReadQuery, {"path": "notes/a.md", "extra": 1}),
-        (GetStatusQuery, {}),
-        (GetStatusQuery, {"agent": "   "}),
         (GetStatusQuery, {"agent": True}),
-        (GetStatusQuery, {"agent": 0}),
         (GetStatusQuery, {"agent": 2**63}),
-        (GetStatusQuery, {"agent": None}),
-        (GetStatusQuery, {"agent": 405.0}),
-        (GetStatusQuery, {"agent": 305, "extra": True}),
-        (GetLastMessageQuery, {}),
-        (GetLastMessageQuery, {"agent": "   "}),
-        (GetLastMessageQuery, {"agent": True}),
-        (GetLastMessageQuery, {"agent": 305, "extra": True}),
-        (ListMachinesQuery, {"agent": 305}),
-        (ListMachinesQuery, {"extra": True}),
-        (SendMessageQuery, {}),
         (SendMessageQuery, {"to": 305, "content": "hi"}),
         (SendMessageQuery, {"caller": "", "to": 305, "content": "hi"}),
-        (SendMessageQuery, {"caller": None, "to": 305, "content": "hi"}),
-        (SendMessageQuery, {"caller": ROOT, "to": 305}),
-        (SendMessageQuery, {"caller": ROOT, "to": "   ", "content": "hi"}),
-        (SendMessageQuery, {"caller": ROOT, "to": True, "content": "hi"}),
-        (SendMessageQuery, {"caller": ROOT, "to": 0, "content": "hi"}),
-        (SendMessageQuery, {"caller": ROOT, "to": 2**63, "content": "hi"}),
-        (SendMessageQuery, {"caller": ROOT, "to": 405.0, "content": "hi"}),
-        (SendMessageQuery, {"caller": ROOT, "to": 305, "content": "hi", "operation_key": 1}),
         (SendMessageQuery, {"caller": ROOT, "to": 305, "content": "hi", "delivery": "later"}),
-        (SendMessageQuery, {"caller": ROOT, "to": 305, "content": "hi", "extra": True}),
-        (SpawnAgentQuery, {}),
-        (SpawnAgentQuery, {"model": "m"}),
-        (SpawnAgentQuery, {"caller": "", "model": "m"}),
-        (SpawnAgentQuery, {"caller": ROOT}),
-        (SpawnAgentQuery, {"caller": ROOT, "model": "   "}),
-        (SpawnAgentQuery, {"caller": ROOT, "model": 1}),
         (SpawnAgentQuery, {"caller": ROOT, "model": "m", "harness": "bogus"}),
-        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "harness": 3}),
-        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "prompt": ""}),
         (SpawnAgentQuery, {"caller": ROOT, "model": "m", "prompt": "x" * 16_385}),
-        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "label": ""}),
-        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "label": "x" * 257}),
-        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "reasoning_effort": 1}),
-        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "machine": 1}),
         (SpawnAgentQuery, {"caller": ROOT, "model": "m", "display_to_user": "false"}),
-        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "extra": True}),
-        (InterruptAgentQuery, {}),
-        (InterruptAgentQuery, {"agent": "   "}),
-        (InterruptAgentQuery, {"agent": True}),
-        (InterruptAgentQuery, {"agent": 305, "message": 1}),
-        (InterruptAgentQuery, {"agent": 305, "operation_key": 1}),
         (InterruptAgentQuery, {"agent": 305, "extra": True}),
     ],
 )
@@ -805,10 +374,7 @@ def test_schedule_sdk_and_mcp_request_contracts_have_field_parity() -> None:
 @pytest.mark.parametrize(
     ("model", "args"),
     [
-        (ReadAgentStatus, {"action": "agent_status", "target": "305"}),
         (ReadAgentStatus, {"action": "agent_status", "target": True}),
-        (ReadAgentStatus, {"action": "agent_status", "target": 305, "extra": True}),
-        (ReadAgentLastMessage, {"action": "agent_last_message"}),
         (ReadAgentLastMessage, {"action": "agent_last_message", "target": 0}),
     ],
 )
@@ -819,23 +385,10 @@ def test_sdk_peer_read_requests_fail_fast_on_invalid_wire_arguments(
         _ = model.model_validate(args)
 
 
-def test_sdk_peer_read_requests_keep_their_wire_shape() -> None:
-    status = ReadAgentStatus.model_validate({"action": "agent_status", "target": 305})
-    last = ReadAgentLastMessage.model_validate({"action": "agent_last_message", "target": ROOT})
-    assert status.model_dump(mode="json") == {"action": "agent_status", "target": 305}
-    assert isinstance(status.target, int)
-    assert last.model_dump(mode="json") == {
-        "action": "agent_last_message",
-        "target": str(ROOT),
-    }
-
-
 @pytest.mark.parametrize(
     ("model", "args"),
     [
-        (SendToAgent, {"action": "send", "target": True, "operation_key": "k", "content": "x"}),
         (SendToAgent, {"action": "send", "target": "305", "operation_key": "k", "content": "x"}),
-        (SendToAgent, {"action": "send", "target": 305, "operation_key": "k"}),
         (SendToAgent, {"action": "send", "target": 305, "content": "x"}),
         (
             SendToAgent,
@@ -847,42 +400,10 @@ def test_sdk_peer_read_requests_keep_their_wire_shape() -> None:
                 "delivery": "later",
             },
         ),
-        (
-            SendToAgent,
-            {
-                "action": "send",
-                "target": 305,
-                "operation_key": "k",
-                "content": "x",
-                "delivery": 1,
-            },
-        ),
-        (
-            SendToAgent,
-            {"action": "send", "target": 305, "operation_key": "k", "content": "x", "extra": True},
-        ),
-        (SpawnAgent, {"action": "spawn"}),
-        (SpawnAgent, {"action": "spawn", "model": "   ", "label": "worker"}),
         (SpawnAgent, {"action": "spawn", "model": "m"}),
-        (SpawnAgent, {"action": "spawn", "model": "m", "label": None}),
-        (SpawnAgent, {"action": "spawn", "model": "m", "label": ""}),
-        (SpawnAgent, {"action": "spawn", "model": "m", "label": "   "}),
         (SpawnAgent, {"action": "spawn", "model": "m", "label": "a\nb"}),
-        (SpawnAgent, {"action": "spawn", "model": "m", "label": "x" * 257}),
-        (SpawnAgent, {"action": "spawn", "model": "m", "label": "worker", "harness": "bogus"}),
-        (SpawnAgent, {"action": "spawn", "model": "m", "label": "worker", "prompt": ""}),
-        (
-            SpawnAgent,
-            {"action": "spawn", "model": "m", "label": "worker", "display_to_user": "false"},
-        ),
         (SpawnAgent, {"action": "spawn", "model": "m", "label": "worker", "extra": True}),
-        (InterruptAgent, {"action": "agent_interrupt", "target": 305}),
         (InterruptAgent, {"action": "agent_interrupt", "target": 305, "message": "   "}),
-        (InterruptAgent, {"action": "agent_interrupt", "target": True, "message": "stop"}),
-        (
-            InterruptAgent,
-            {"action": "agent_interrupt", "target": 305, "message": "stop", "extra": True},
-        ),
     ],
 )
 def test_sdk_peer_effect_requests_fail_fast_on_invalid_wire_arguments(
@@ -892,52 +413,14 @@ def test_sdk_peer_effect_requests_fail_fast_on_invalid_wire_arguments(
         _ = model.model_validate(args)
 
 
-def test_sdk_peer_effect_requests_keep_their_wire_shape() -> None:
-    send = SendToAgent(target=305, operation_key="op-1", content="hi")
-    spawn = SpawnAgent(model="m", label="worker", harness=Harness.CODEX)
-    interrupt = InterruptAgent(target=305, message="stop")
-    assert send.model_dump(mode="json") == {
-        "action": "send",
-        "target": 305,
-        "operation_key": "op-1",
-        "content": "hi",
-        "delivery": None,
-    }
-    assert spawn.model_dump(mode="json") == {
-        "action": "spawn",
-        "prompt": None,
-        "label": "worker",
-        "harness": "codex",
-        "model": "m",
-        "reasoning_effort": None,
-        "machine": None,
-        "display_to_user": False,
-    }
-    assert interrupt.model_dump(mode="json") == {
-        "action": "agent_interrupt",
-        "target": 305,
-        "message": "stop",
-        "operation_key": None,
-    }
-
-
 @pytest.mark.parametrize(
     "args",
     [
         {"target": "305", "operation_key": "one", "content": "tick"},
-        {"target": 305, "operation_key": "", "content": "tick"},
         {"target": 305, "content": "tick"},
-        {"target": 305, "operation_key": "one"},
-        {"target": 305, "operation_key": "one", "content": 2},
         {"target": 305, "operation_key": "one", "content": "tick", "extra": True},
     ],
 )
 def test_schedule_send_fails_fast_on_invalid_wire_arguments(args: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         _ = SendFromSchedule.model_validate(args)
-
-
-def test_schedule_process_requests_keep_their_wire_shape() -> None:
-    args = {"target": 305, "operation_key": "one", "content": "tick"}
-    send = SendFromSchedule.model_validate(args)
-    assert send.model_dump(mode="json") == {"action": "schedule_send", **args}

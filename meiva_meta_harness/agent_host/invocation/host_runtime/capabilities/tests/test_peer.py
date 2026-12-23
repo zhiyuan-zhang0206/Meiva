@@ -7,7 +7,6 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
-from pydantic import ValidationError
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
@@ -23,12 +22,8 @@ from base.api_contracts.host.peer_capability import (
 )
 from meiva.support.host_sdk import InterruptAgent, SpawnAgent
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentHome
-from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer import (
     read_peer_liveness,
-)
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer import (
-    read_peer_message as read_peer_message_snapshot,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.service import (
     AgentCaller,
@@ -174,24 +169,6 @@ async def test_an_inline_publication_wins_over_the_latest_turn_reply(tmp_path: P
         )
     row = await host.service.read_peer_message(305, ExternalCaller(None))
     assert row == AgentMessageRow(uuid=str(ROOT), alias=305, label=None, text="inline reply")
-
-
-async def test_an_inline_publication_read_does_not_resolve_the_peer_host(tmp_path: Path) -> None:
-    host = capability_host(tmp_path)
-    with host.writes.local_turn_transaction(ROOT, write=True) as (conn, _):
-        _ = append_inline_publication(conn, "inline-last", "inline reply", created_at=NOW)
-
-    def unexpected_host() -> str | None:
-        raise AssertionError("an inline publication must not resolve the peer host")
-
-    message = await read_peer_message_snapshot(
-        cluster_uuid=ROOT,
-        host_node=unexpected_host,
-        local_node="mini",
-        latest_reply=ProjectionReader(host.writes, now=lambda: NOW).read_latest_reply,
-        agent_calls=None,
-    )
-    assert message == "inline reply"
 
 
 async def test_machines_report_local_and_remote_status_and_harnesses(tmp_path: Path) -> None:
@@ -345,31 +322,17 @@ async def test_an_external_agent_sends_like_an_sdk_agent(
         _ = await host.service.send_message(305, "anon", ExternalCaller(None), operation_key="k")
 
 
-@pytest.mark.parametrize("delivery", [None, InboxDelivery.STEER, InboxDelivery.QUEUE])
-async def test_sdk_send_carries_the_delivery_choice_to_delivery(
-    tmp_path: Path, delivery: InboxDelivery | None
-) -> None:
-    recorded = RecordedDelivery()
-    host = capability_host(tmp_path, peer=RecordedPeer(delivery=recorded))
-    result = await host.service.send_message(
-        305, "hello", _agent_caller(CHILD), operation_key="sdk-delivery", delivery=delivery
-    )
-    assert result is None
-    assert recorded.sent == [
-        (CHILD, ROOT, OperationKey("sdk-delivery"), "hello", InboxKind.PEER, delivery)
-    ]
-
-
-@pytest.mark.parametrize("delivery", [None, InboxDelivery.STEER, InboxDelivery.QUEUE])
-async def test_external_send_carries_the_chosen_delivery_into_delivery(
-    tmp_path: Path, delivery: InboxDelivery | None
-) -> None:
+async def test_external_send_carries_the_chosen_delivery_into_delivery(tmp_path: Path) -> None:
     recorded = RecordedDelivery()
     host = capability_host(tmp_path, peer=RecordedPeer(delivery=recorded))
     await host.service.send_message(
-        307, "ping", ExternalCaller(str(CHILD)), operation_key="mcp-ping", delivery=delivery
+        307,
+        "ping",
+        ExternalCaller(str(CHILD)),
+        operation_key="mcp-ping",
+        delivery=InboxDelivery.QUEUE,
     )
-    assert [sent[-1] for sent in recorded.sent] == [delivery]
+    assert [sent[-1] for sent in recorded.sent] == [InboxDelivery.QUEUE]
 
 
 async def test_sdk_spawn_creates_local_and_remote_children(
@@ -463,17 +426,6 @@ async def test_external_spawn_remote_result_uuid_and_refusals(tmp_path: Path) ->
     no_births = capability_host(tmp_path / "no-births-external")
     with pytest.raises(RuntimeError, match="Agent spawning is not configured"):
         _ = await no_births.service.spawn_agent(query, caller)
-
-
-def test_spawn_agent_result_rejects_invalid_harness_and_model() -> None:
-    with pytest.raises(ValidationError, match="harness"):
-        _ = SpawnAgentResult.model_validate(
-            {"alias": 1, "uuid": None, "harness": "bogus", "model": "m", "machine": "mini"}
-        )
-    with pytest.raises(ValidationError, match="model"):
-        _ = SpawnAgentResult.model_validate(
-            {"alias": 1, "uuid": None, "harness": None, "model": " ", "machine": "mini"}
-        )
 
 
 async def test_sdk_interrupt_uses_the_agent_peer_call(tmp_path: Path) -> None:

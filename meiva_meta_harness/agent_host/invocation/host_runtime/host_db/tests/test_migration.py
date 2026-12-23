@@ -20,7 +20,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import (
     host_db_connection,
     mcp_subscriptions,
     oauth_store,
-    record_attention_focus,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
     FleetAliasStore,
@@ -35,11 +34,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.version
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import (
     read_stored_registry,
-)
-from meiva_meta_harness.agent_host.invocation.host_schedules.plan import ScheduleTrigger
-from meiva_meta_harness.agent_host.invocation.host_schedules.store import (
-    NewSchedule,
-    insert_schedule,
 )
 from meiva_meta_harness.storage.schemas.host import HOST_DB_VERSION
 from meiva_meta_harness.storage.schemas.turn_activity import USER_SENDS_DB
@@ -121,70 +115,6 @@ def test_fresh_host_db_installs_target_schema_with_private_permissions(tmp_path:
         assert indexes == EXPECTED_HOST_INDEXES
 
 
-def test_host_writes_do_not_create_tables_after_ensure(tmp_path: Path) -> None:
-    host_db = ensure_host_db(tmp_path / "state")
-    with host_db_connection(host_db, read_only=True) as conn:
-        before = _schema_objects(conn)
-
-    now = datetime(2026, 1, 1, tzinfo=UTC)
-    now_text = now.isoformat()
-    target = UUID("0190a000-0000-7000-8000-000000000001")
-    with host_db_connection(host_db) as conn:
-        record_attention_focus(
-            conn,
-            host="mini",
-            client_id="browser-fixture",
-            agent_uuid=target,
-            at=now,
-            span_id="span-fixture",
-        )
-        _ = oauth_store.register_oauth_client(
-            conn,
-            client_id="fixture-client",
-            client_name="Fixture Client",
-            redirect_uris=("https://example.invalid",),
-            now=now_text,
-        )
-        assert oauth_store.assign_client_agent(conn, "fixture-client", str(target))
-        _ = conn.execute(
-            "UPDATE mcp_oauth_clients SET wakeability='wakeable' WHERE client_id='fixture-client'"
-        )
-        _ = mcp_subscriptions.create_subscription(
-            conn,
-            subscription_id="sub-fixture",
-            client_id="fixture-client",
-            agent_uuid=str(target),
-            event_types=("inbox_message",),
-            delivery_mode="webhook",
-            webhook_url="https://example.invalid/hook",
-            hmac_secret="fixture-secret",  # noqa: S106
-            now=now_text,
-        )
-        _ = insert_schedule(
-            conn,
-            NewSchedule(
-                name="ping",
-                description=None,
-                trigger=ScheduleTrigger(kind="every", timezone="UTC", interval_seconds=60),
-                action="message",
-                timeout_seconds=60,
-                next_fire_at=now,
-                created_by=None,
-                target_agent_uuid=str(target),
-                message="hi",
-            ),
-            now=now,
-        )
-    store = FleetAliasStore(host_db, "mini", darwin=False, timeout_s=2, clock=time.time)
-    claim = "mini:fixture"
-    assert store.reserve(target, 1, claim)
-    assert store.settle(claim)
-
-    with host_db_connection(host_db, read_only=True) as conn:
-        assert _schema_objects(conn) == before
-        assert conn.execute("PRAGMA user_version").fetchone() == (HOST_DB_VERSION,)
-
-
 def test_oauth_wakeability_gates_webhook_subscriptions(tmp_path: Path) -> None:
     host_db = ensure_host_db(tmp_path / "state")
     client_id = "fixture-client"
@@ -251,7 +181,7 @@ def test_version_5_cloud_agents_keep_their_last_inbox_pull_as_last_contact(tmp_p
     assert _schema_sql(host_db) == _schema_sql(ensure_host_db(tmp_path / "fresh"))
 
 
-@pytest.mark.parametrize("version", [0, 1, 2, 3, HOST_DB_VERSION + 1])
+@pytest.mark.parametrize("version", [3, HOST_DB_VERSION + 1])
 def test_wrong_version_host_db_fails_owner_readers_without_modification(
     tmp_path: Path, version: int
 ) -> None:

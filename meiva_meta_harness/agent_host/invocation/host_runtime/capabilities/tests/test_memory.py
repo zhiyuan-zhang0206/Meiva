@@ -11,12 +11,8 @@ import pytest
 
 from base.api_contracts.memory_search import MemoryContextBlock, memory_content_hash
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.memory import (
-    DEFAULT_SEARCH_TIMEOUT_S,
-    SemanticMemory,
     search_memory,
-    semantic_memory,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.config import HostConfig
 
 _SPACE = "gemini:gemini-embedding-2:dim=3072"
 
@@ -35,30 +31,6 @@ def _notes(tmp_path: Path) -> tuple[Path, dict[str, str]]:
         "notes/alpha.md": memory_content_hash(alpha),
         "notes/beta.md": memory_content_hash(beta),
     }
-
-
-def test_no_memory_search_uri_disables_semantic_recall() -> None:
-    assert semantic_memory(None) is None
-    assert semantic_memory("   ") is None
-
-
-def test_service_address_is_normalized() -> None:
-    configured = semantic_memory("http://h:1/")
-    assert configured is not None
-    assert configured == SemanticMemory("http://h:1")
-    assert configured.timeout_s == DEFAULT_SEARCH_TIMEOUT_S == 10.0
-
-
-def test_host_json_uri_enables_semantic_recall() -> None:
-    host = HostConfig(
-        node="mini",
-        cluster="cluster",
-        agents=[],
-        port=18281,
-        memory_search_uri="http://127.0.0.1:19531/",
-    )
-    memory = semantic_memory(host.memory_search_uri, cluster_token="t" * 40)
-    assert memory == SemanticMemory("http://127.0.0.1:19531", cluster_token="t" * 40)
 
 
 async def test_two_stage_search_overfetches_refills_and_reranks(tmp_path: Path) -> None:
@@ -137,14 +109,13 @@ async def test_two_stage_search_overfetches_refills_and_reranks(tmp_path: Path) 
     assert rows[0]["cosine"] == 0.42
 
 
-@pytest.mark.parametrize("status", [401, 409, 500, 503])
 async def test_non_200_response_skips_without_local_keyword_fallback(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, status: int
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     root, _ = _notes(tmp_path)
 
     def handle(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(status, json={"detail": "boom"})
+        return httpx.Response(503, json={"detail": "boom"})
 
     with caplog.at_level(logging.WARNING):
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:

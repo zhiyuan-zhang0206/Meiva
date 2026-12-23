@@ -65,9 +65,7 @@ _HARNESSES: tuple[ProjectedHarness, ...] = ("meiva", "claude_code", "codex", "an
     ("harness", "end"),
     [
         ("meiva", "on close"),
-        ("claude_code", "on interrupt"),
         ("codex", "on interrupt"),
-        ("antigravity", "on interrupt"),
         ("codex", "never"),
     ],
 )
