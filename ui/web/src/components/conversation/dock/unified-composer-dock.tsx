@@ -27,8 +27,8 @@ import {
   RunningDockPanel,
   StepsDockPanel,
   userPending,
-  type AttachmentReader,
 } from "./dock-panels";
+import type { AttachmentReader } from "@/components/content/attachments";
 
 type DockTabId = "questions" | "steps" | "running" | "pending";
 

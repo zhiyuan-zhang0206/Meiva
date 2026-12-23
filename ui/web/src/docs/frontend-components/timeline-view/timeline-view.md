@@ -67,6 +67,12 @@ one `undefined`-means-full-width convention on narrow viewports.
 
 ## Uploaded images
 
+The timeline and the composer dock's Pending panel draw attachments with the
+same component (`components/content/attachments.tsx`), one element per
+attachment: a thumbnail for an image of inline size, a file card otherwise. A
+pending row is one truncated body line with its attachments wrapping below it as
+40 px square thumbnails and short file cards.
+
 Human message thumbnails precede the message body. Attach captions keep their
 per-image pairing, and upload notices retain their file-card order. Thumbnails
 use their natural aspect ratio within the pane and a 256 × 192 px cap; small

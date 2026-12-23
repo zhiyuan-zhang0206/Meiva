@@ -1,4 +1,4 @@
-exports = ["code-highlighter-preloader.tsx", "copy-button.tsx", "file-path-utils.ts", "lazy-chunk.ts", "chat-markdown", "markdown.tsx", "python-code.tsx", "zoomable-image.tsx"]
+exports = ["attachments.tsx", "code-highlighter-preloader.tsx", "copy-button.tsx", "file-path-utils.ts", "lazy-chunk.ts", "chat-markdown", "markdown.tsx", "python-code.tsx", "zoomable-image.tsx"]
 
 [uses]
 "chat-markdown" = ["copy-button.tsx", "file-path-utils.ts", "lazy-chunk.ts", "mermaid-code.tsx", "python-code.tsx", "zoomable-image.tsx"]

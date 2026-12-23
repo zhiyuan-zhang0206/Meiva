@@ -19,27 +19,19 @@
 // background_task / system_notice strip a leading status: prefix into
 // MarkerBody, and error renders ErrorMarkerBody.
 
-import { FileText } from "lucide-react";
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { Fragment, memo, useMemo, useRef } from "react";
 
+import { MessageAttachment, Thumbnail } from "@/components/content/attachments";
 import { ChatMarkdown } from "@/components/content/markdown";
 import { PythonCode } from "@/components/content/python-code";
-import { Spinner } from "@/components/ui/spinner";
 import { useLiveChatView } from "@/lib/transport/transport-context";
-import { useHostFileSave, useHostFileUrl } from "@/lib/context/host-file-url";
 import type { BackendTimelineItem, TimelineUploadFile } from "@/lib/contracts/types";
-import {
-  getCachedImageDimensions,
-  normalizeImageDimensions,
-  setCachedImageDimensions,
-  type ImageDimensions,
-} from "@/lib/timeline/image-dimensions-cache";
+import type { ImageDimensions } from "@/lib/timeline/image-dimensions-cache";
 import { repairStreamingMarkdown } from "@/lib/markdown/streaming-repair";
 import { useMediaQuery } from "@/lib/layout/use-media-query";
 import { useEdgeFadeHost, useStreamEdgeFade } from "@/lib/timeline/reveal/use-stream-edge-fade";
 import { useStreamReveal } from "@/lib/timeline/reveal/use-stream-reveal";
-import { cn, formatFileSize, isRasterImageType } from "@/lib/format/utils";
+import { cn } from "@/lib/format/utils";
 
 import { TimelineItemImageBatch } from "./model/image-loading";
 import { ErrorMarkerBody, harnessSwitchBody, MarkerBody } from "./markers";
@@ -80,206 +72,6 @@ export function streamingParseIntervalMs(payloadLength: number): number {
 // stateless read-time display text (leaving External Bridge messages untouched verbatim).
 export function copyPayloadFor(item: BackendTimelineItem): string {
   return displayPayloadFor(item);
-}
-
-const THUMBNAIL_MAX_WIDTH = 256;
-const THUMBNAIL_MAX_HEIGHT = 192;
-
-function computeThumbnailBox(dims: ImageDimensions): ImageDimensions {
-  const scale = Math.min(1, THUMBNAIL_MAX_WIDTH / dims.width, THUMBNAIL_MAX_HEIGHT / dims.height);
-  return {
-    width: Math.max(1, Math.round(dims.width * scale)),
-    height: Math.max(1, Math.round(dims.height * scale)),
-  };
-}
-
-// meiva:note
-// Attach items (attachMode) render through AttachContent: the backend caption
-// lines interleave with their thumbnails (label → image → label → image), the
-// leading notice line renders dimmed, and every thumbnail opens a lightbox on
-// click instead of navigating away. Multimodal inbound_chat shares the same
-// lightbox thumbnails.
-// meiva:link meiva_harness/agent/messages/docs/message-format.md
-function Thumbnail({
-  src,
-  alt,
-  dimensions,
-  onError,
-}: {
-  src: string;
-  alt: string;
-  dimensions?: { readonly width: number; readonly height: number } | null;
-  onError?: () => void;
-}) {
-  // Click-to-zoom overlay: no navigation (the old
-  // <a target="_blank"> opened the raw data-URI in a new tab). Click anywhere
-  // on the backdrop (or the image) or press Escape to close. While open the
-  // dialog holds focus (Tab is trapped — the dialog is the only focusable
-  // node), background scroll is locked, and closing returns focus to the
-  // trigger button.
-  const [open, setOpen] = useState(false);
-  const [lockedLayout, setLockedLayout] = useState<{ src: string; dims: ImageDimensions | null }>(
-    () => ({
-      src,
-      dims: normalizeImageDimensions(dimensions) ?? getCachedImageDimensions(src),
-    }),
-  );
-  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const imgRef = useRef<HTMLImageElement | null>(null);
-
-  let resolvedDims = lockedLayout.dims;
-  if (lockedLayout.src !== src) {
-    resolvedDims = normalizeImageDimensions(dimensions) ?? getCachedImageDimensions(src);
-    setLockedLayout({ src, dims: resolvedDims });
-  }
-
-  const loaded = loadedSrc === src;
-  const failed = failedSrc === src;
-
-  const attachImgRef = useCallback(
-    (node: HTMLImageElement | null) => {
-      imgRef.current = node;
-      if (node && node.complete && node.naturalWidth > 0 && node.naturalHeight > 0) {
-        setCachedImageDimensions(src, node.naturalWidth, node.naturalHeight);
-        setLoadedSrc((prev) => (prev === src ? prev : src));
-      }
-    },
-    [src],
-  );
-
-  useEffect(() => {
-    if (!open) return;
-    const prevOverflow = document.body.style.overflow;
-    const trigger = buttonRef.current;
-    document.body.style.overflow = "hidden";
-    dialogRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setOpen(false);
-      } else if (e.key === "Tab") {
-        // meiva:note
-        // Focus trap: keep Tab inside the modal instead of escaping to the
-        // background content behind the overlay.
-        e.preventDefault();
-        dialogRef.current?.focus();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prevOverflow;
-      trigger?.focus();
-    };
-  }, [open]);
-
-  // meiva:note
-  // Lock the thumbnail frame on first paint so network decode causes 0px vertical
-  // shift: known dimensions (server metadata or session cache) reserve the exact
-  // scaled aspect box; legacy uploads without dimensions stay inside a fixed
-  // 256x192 box for the current mount while caching natural dimensions for later mounts.
-  const box = resolvedDims ? computeThumbnailBox(resolvedDims) : null;
-  return (
-    <>
-      <button
-        ref={buttonRef}
-        type="button"
-        onClick={() => setOpen(true)}
-        aria-label={alt}
-        data-testid="attach-thumbnail"
-        style={
-          box && resolvedDims
-            ? { width: `${box.width}px`, aspectRatio: `${resolvedDims.width} / ${resolvedDims.height}` }
-            : undefined
-        }
-        className={
-          box
-            ? cn(
-                "relative block max-w-[min(16rem,100%)] max-h-48 self-start rounded border border-border cursor-zoom-in p-0",
-                !loaded && !failed && "bg-muted/30",
-                OVERFLOW_HIDDEN,
-              )
-            : cn(
-                "relative block h-48 w-64 max-w-[min(16rem,100%)] self-start rounded border border-border cursor-zoom-in p-0",
-                !loaded && !failed && "bg-muted/25",
-                OVERFLOW_HIDDEN,
-              )
-        }
-      >
-        {!loaded && !failed ? (
-          <span
-            data-testid="timeline-image-placeholder"
-            aria-hidden="true"
-            className={cn("pointer-events-none absolute inset-0 items-center justify-center", FLEX)}
-          >
-            <Spinner className="size-4" />
-          </span>
-        ) : null}
-        {/* eslint-disable-next-line @next/next/no-img-element -- user upload / attach media, not a static asset */}
-        <img
-          ref={attachImgRef}
-          src={src}
-          alt={alt}
-          width={resolvedDims?.width}
-          height={resolvedDims?.height}
-          crossOrigin="use-credentials"
-          loading="eager"
-          onLoad={(event) => {
-            const el = event.currentTarget;
-            if (el.naturalWidth > 0 && el.naturalHeight > 0) {
-              setCachedImageDimensions(src, el.naturalWidth, el.naturalHeight);
-            }
-            setLoadedSrc(src);
-          }}
-          onError={() => {
-            setFailedSrc(src);
-            onError?.();
-          }}
-          className={cn(
-            "block h-full w-full object-contain transition-opacity duration-150",
-            loaded ? "opacity-100" : "opacity-0",
-          )}
-        />
-      </button>
-      {open
-        ? createPortal(
-            // meiva:note
-            // Full-page image viewer: the
-            // overlay must cover the whole viewport and sit above every
-            // interactive control, and the enlarged image takes 60-80% of the
-            // screen (big images scale down to fit, small ones keep their
-            // natural size — contain, never stretched). It is mounted at
-            // document.body (same pattern the Radix dialogs use), outside the
-            // timeline's scroll container and its stacking contexts: inline,
-            // the backdrop was once clipped to the row's box (~440x861 vs the
-            // 1182x839 viewport) and the z-30 scroll-to-bottom button painted
-            // above the z-50 backdrop.
-            <div
-              ref={dialogRef}
-              role="dialog"
-              aria-modal="true"
-              aria-label={alt}
-              data-testid="attach-lightbox"
-              tabIndex={-1}
-              onClick={() => setOpen(false)}
-              className={cn("fixed inset-0 z-50 cursor-zoom-out items-center justify-center bg-black/80 p-4 outline-none", FLEX)}
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element -- user upload / attach media, not a static asset */}
-              <img
-                src={src}
-                alt={alt}
-                crossOrigin="use-credentials"
-                loading="lazy"
-                className="max-h-[80vh] max-w-[80vw] rounded object-contain shadow-2xl"
-              />
-            </div>,
-            document.body,
-          )
-        : null}
-    </>
-  );
 }
 
 // meiva:note
@@ -356,77 +148,6 @@ function AttachContent({
   );
 }
 
-const MAX_INLINE_IMAGE_BYTES = 8 * 1024 * 1024;
-
-function HostUploadedFileCard({ file }: { file: TimelineUploadFile }) {
-  const current = useLiveChatView()?.continuation;
-  const key = String(current?.agent);
-  const prefix = `host-attachment:${key}:`;
-  const id = file.url.startsWith(prefix) ? file.url.slice(prefix.length) : "";
-  const fetch = current?.readAttachment;
-  const [requested, setRequested] = useState(false);
-  const inline = isRasterImageType(file.content_type) && file.size <= MAX_INLINE_IMAGE_BYTES;
-  const preview = useHostFileUrl(key, id, fetch && id && (inline || requested) ? (signal) => fetch(id, signal) : undefined);
-  const save = useHostFileSave(preview.url);
-  function download() {
-    save.wait();
-    if (preview.error) void preview.retry();
-    else setRequested(true);
-  }
-  return (
-    <>
-      {preview.url && !inline && <a ref={(anchor) => save.connect(anchor)} href={preview.url} download={file.name} hidden>{file.name}</a>}
-      <UploadedFileCard file={{ ...file, url: preview.url ?? "" }} download
-        onDownload={fetch && id && !inline && preview.url === null ? download : undefined} />
-    </>
-  );
-}
-
-function UploadedFileCard({ file, onDownload, download }: {
-  file: TimelineUploadFile;
-  onDownload?: () => void;
-  download?: boolean;
-}) {
-  const [imgFailed, setImgFailed] = useState(false);
-  const canPreviewImage =
-    Boolean(file.url) && isRasterImageType(file.content_type) && file.size <= MAX_INLINE_IMAGE_BYTES;
-  if (canPreviewImage && !imgFailed) {
-    const dims = normalizeImageDimensions({ width: file.width, height: file.height });
-    return (
-      <Thumbnail
-        src={file.url}
-        alt={file.name}
-        dimensions={dims}
-        onError={() => setImgFailed(true)}
-      />
-    );
-  }
-  return (
-    <div
-      data-testid="timeline-upload-file"
-      className={cn(
-        "items-center gap-2 rounded-md border border-border/70 bg-background/60 px-2.5 py-1.5 text-xs",
-        FLEX,
-      )}
-    >
-      <FileText className="size-3.5 shrink-0 text-muted-foreground" />
-      {file.url ? <a
-        href={file.url}
-        download={download ? file.name : undefined}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="truncate font-mono font-medium text-foreground underline-offset-2 hover:underline"
-      >
-        {file.name}
-      </a> : onDownload ? <button type="button" onClick={onDownload} className="truncate font-mono font-medium hover:underline">{file.name}</button>
-        : <span className="truncate font-mono font-medium">{file.name}</span>}
-      <span className="shrink-0 text-[11px] text-muted-foreground">
-        {formatFileSize(file.size)} · {file.content_type}
-      </span>
-    </div>
-  );
-}
-
 function EnvelopeContent({
   payload,
   images,
@@ -454,6 +175,7 @@ function EnvelopeContent({
   imagesFirst?: boolean;
 }) {
   const body = payload;
+  const attachmentHost = useLiveChatView()?.continuation;
   const showBody =
     Boolean(body) &&
     !(images?.length && (body === "[image]" || body === "[files]")) &&
@@ -506,9 +228,7 @@ function EnvelopeContent({
       {files?.length ? (
         <div className={cn("items-start flex-wrap gap-2", showBody && "mt-2", FLEX)}>
           {files.map((file, idx) => (
-            file.url.startsWith("host-attachment:")
-              ? <HostUploadedFileCard key={`${idx}:${file.url}`} file={file} />
-              : <UploadedFileCard key={`${idx}:${file.url}`} file={file} />
+            <MessageAttachment key={`${idx}:${file.url}`} file={file} host={attachmentHost} />
           ))}
         </div>
       ) : null}

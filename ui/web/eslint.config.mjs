@@ -179,7 +179,7 @@ export default tseslint.config(
     // The focus-managed lightbox closes on the global Escape handler and its
     // backdrop click. Those handlers are covered by timeline tests, but are
     // intentionally not co-located where the static rules can inspect them.
-    files: ["src/components/timeline/item.tsx"],
+    files: ["src/components/content/attachments.tsx"],
     rules: {
       "jsx-a11y/click-events-have-key-events": "off",
       "jsx-a11y/no-noninteractive-element-interactions": "off",
