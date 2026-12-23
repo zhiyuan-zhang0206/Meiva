@@ -5,7 +5,13 @@ list also reads from memory is kept in the containers here, which report their o
 in the few objects that call `mark` themselves. Time is the third source: the reader arms a
 timer for what expires (`roster_feed`)."""
 
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import (
+    Callable,
+    Generator,
+    Iterable,
+    Iterator,
+    MutableSet,
+)
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock
@@ -114,66 +120,32 @@ class WatchedDict[K, V](dict[K, V]):
         return self
 
 
-class WatchedSet[T](set[T]):
+class WatchedSet[T](MutableSet[T]):
     """A set that reports every write."""
 
     def __init__(self, changed: Callable[[], None], initial: Iterable[T] = ()) -> None:
-        super().__init__(initial)
+        self._items = set(initial)
         self._changed = changed
 
     @override
-    def add(self, element: T, /) -> None:
-        super().add(element)
+    def __contains__(self, element: object) -> bool:
+        return element in self._items
+
+    @override
+    def __iter__(self) -> Iterator[T]:
+        return iter(self._items)
+
+    @override
+    def __len__(self) -> int:
+        return len(self._items)
+
+    @override
+    def add(self, value: T) -> None:
+        self._items.add(value)
         self._changed()
 
     @override
-    def discard(self, element: T, /) -> None:  # pyright: ignore[reportIncompatibleMethodOverride]
-        if element in self:
-            super().discard(element)
+    def discard(self, value: T) -> None:
+        if value in self._items:
+            self._items.discard(value)
             self._changed()
-
-    @override
-    def remove(self, element: T, /) -> None:
-        super().remove(element)
-        self._changed()
-
-    @override
-    def pop(self) -> T:
-        element = super().pop()
-        self._changed()
-        return element
-
-    @override
-    def clear(self) -> None:
-        super().clear()
-        self._changed()
-
-    @override
-    def update(self, *others: Iterable[T]) -> None:
-        super().update(*others)
-        self._changed()
-
-    @override
-    def difference_update(self, *others: Iterable[object]) -> None:
-        super().difference_update(*others)
-        self._changed()
-
-    @override
-    def intersection_update(self, *others: Iterable[object]) -> None:
-        super().intersection_update(*others)
-        self._changed()
-
-    @override
-    def __ior__(self, value: object, /) -> Self:  # pyright: ignore[reportIncompatibleMethodOverride]
-        self.update(value)  # pyright: ignore[reportArgumentType]
-        return self
-
-    @override
-    def __isub__(self, value: object, /) -> Self:  # pyright: ignore[reportIncompatibleMethodOverride]
-        self.difference_update(value)  # pyright: ignore[reportArgumentType]
-        return self
-
-    @override
-    def __iand__(self, value: object, /) -> Self:  # pyright: ignore[reportIncompatibleMethodOverride]
-        self.intersection_update(value)  # pyright: ignore[reportArgumentType]
-        return self

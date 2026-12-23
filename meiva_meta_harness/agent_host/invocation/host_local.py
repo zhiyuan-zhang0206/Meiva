@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections.abc import Callable, Container, Generator, Mapping, Sequence
+from collections.abc import Callable, Container, Generator, Mapping, MutableSet, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -318,7 +318,7 @@ class HostLocalWrites:
     waker: HostWake
     hint_client: Callable[[UUID], None] | None = None
     notify_delivery: Callable[[UUID, int], None] | None = None
-    paused: set[UUID] = field(default_factory=set[UUID])
+    paused: MutableSet[UUID] = field(default_factory=set[UUID])
     """Agents being moved to another Host: they stay readable and take no writes."""
     changes: Changes = field(default_factory=Changes)
     """What the user's Agent list is built from changed; in memory, so everyone here has it."""

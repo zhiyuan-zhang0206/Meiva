@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, MutableSet
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
@@ -78,7 +78,7 @@ _SQLITE_TIMEOUT_S = 5.0
 class ClientInboxSignals:
     hub: EventHub
     loop: asyncio.AbstractEventLoop
-    bridge_agents: set[UUID] = field(default_factory=set[UUID])
+    bridge_agents: MutableSet[UUID] = field(default_factory=set[UUID])
     cloud_agents: frozenset[UUID] = frozenset()
     cloud_delivery: Callable[[UUID, int], None] | None = None
 
@@ -202,7 +202,7 @@ async def prepare_host(
         home,
     )
     active.update(provisioned.local_agents)
-    signals.bridge_agents.update(provisioned.bridge_agents)
+    signals.bridge_agents |= provisioned.bridge_agents
     signals.cloud_agents = provisioned.cloud_agents
     identity = BridgeIdentityStore(
         await asyncio.to_thread(ensure_host_db, home / "state", darwin=process.darwin),
