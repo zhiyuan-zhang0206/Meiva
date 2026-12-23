@@ -66,7 +66,7 @@ class TestPtyMax:
 
 
 def test_a_daemon_started_at_launchds_256_files_raises_its_own_limit() -> None:
-    """The 2026-12-18 office-air host ran at launchd's 256-descriptor soft limit until SQLite
+    """A host ran at launchd's 256-descriptor soft limit until SQLite
     could no longer open a database. A fresh process lowered to 256 must end at the daemon
     target (or the hard limit below it), and a later smaller request must not lower it."""
     _soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)

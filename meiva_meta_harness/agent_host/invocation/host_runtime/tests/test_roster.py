@@ -131,7 +131,7 @@ def test_schedule_environment_is_closed_and_carries_node_machine_name(tmp_path: 
         },
         homes=ProcessHomes(user, home, home),
         launch_facts={
-            "MEIVA_MACHINE_NAME": "codex-user",
+            "MEIVA_MACHINE_NAME": "studio",
             "TZ": "UTC",
             "MEIVA_HOST_SCHEDULE_SDK_SOCKET": str(tmp_path / "sdk.sock"),
             "MEIVA_SCHEDULE_ID": "1",
@@ -144,7 +144,7 @@ def test_schedule_environment_is_closed_and_carries_node_machine_name(tmp_path: 
     assert env["HOME"] == str(user)
     assert env["MEIVA_NODE_HOME"] == str(home)
     assert env["MEIVA_HOME"] == str(home)
-    assert env["MEIVA_MACHINE_NAME"] == "codex-user"
+    assert env["MEIVA_MACHINE_NAME"] == "studio"
     assert "PYTHONPATH" not in env
     for name in (
         "BRAVE_API_KEY",

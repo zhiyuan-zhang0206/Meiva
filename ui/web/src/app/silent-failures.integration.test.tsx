@@ -17,7 +17,7 @@ import { LiveChat } from "./live-conversation";
 // A failed send, stop, steps read or timeline read puts no banner above the Composer, and
 // a failed send keeps the draft.
 const AGENT: LiveChatAgent = {
-  agent: "0190a000-0000-7000-8000-000000000405", alias: "405", node: "main-mini",
+  agent: "0190a000-0000-7000-8000-000000000305", alias: "305", node: "main-mini",
   harness: "claude_code", capabilities: { stop: true },
 };
 const REMOVED_BANNERS = /Could not confirm|Dismiss send error|stop request|Agent steps are unavailable|The conversation is unavailable/;

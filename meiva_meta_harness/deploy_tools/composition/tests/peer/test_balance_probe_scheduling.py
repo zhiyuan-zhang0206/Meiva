@@ -219,13 +219,13 @@ async def test_should_skip_probe_uses_explicit_priority_order() -> None:
         exchange = AgentMessagePeerExchange(
             client, lambda target: httpx.URL(f"http://{target}"), bearer_token=_BEARER
         )
-        main-mini = HostStatusPeer(
+        main_mini = HostStatusPeer(
             "main-mini", endpoints, exchange, lambda: _NOW, preferred_probe_hosts=order
         )
         office_air = HostStatusPeer(
             "office-air", endpoints, exchange, lambda: _NOW, preferred_probe_hosts=order
         )
-        assert not await main-mini.should_skip_probe("codex", _ACCOUNT)
+        assert not await main_mini.should_skip_probe("codex", _ACCOUNT)
         assert await office_air.should_skip_probe("codex", _ACCOUNT)
     assert set(requested) == {"main-mini", "office-mini"}
 

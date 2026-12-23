@@ -24,9 +24,9 @@ HOSTILE_PARENT = {
     "MEIVA_CLUSTER_SECRET": "must-not-ride-cluster-secret",
     "SOME_UNLISTED_KNOB": "unlisted-value",
 }
-_USER_HOME = Path("/home/user")
-_HOST_HOME = Path("/home/user/.meiva/host")
-_MEIVA_HOME = Path("/home/user/.meiva")
+_USER_HOME = Path("/home/fixture")
+_HOST_HOME = Path("/home/fixture/.meiva/host")
+_MEIVA_HOME = Path("/home/fixture/.meiva")
 
 
 def _closed(

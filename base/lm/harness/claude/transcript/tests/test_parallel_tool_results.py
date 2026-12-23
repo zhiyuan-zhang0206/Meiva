@@ -1,6 +1,6 @@
 """Claude record parsing retains the valid set of merged input IDs."""
 
-SESSION = "0190a000-0000-56f7-8532-e8bf216e989b"
+SESSION = "0f000003-0000-4000-8000-0f0000000003"
 
 
 def test_malformed_merged_send_uuids_are_ignored_without_crashing_the_parser() -> None:

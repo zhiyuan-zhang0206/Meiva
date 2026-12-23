@@ -8,7 +8,7 @@ fake daemon that persists mutations, so no test changes the host firewall.
 
 **No test here mutates a real firewall.** Every `socketfilterfw` and `sudo` call goes
 through the `Host` a test builds. The repair tests pin the unprivileged-first path (exit 0 as the
-ordinary user, re-verified on the main-mini running macOS 15.3.1), the `sudo -n`
+ordinary user, re-verified on a Mac running macOS 15.3.1), the `sudo -n`
 fallback for versions that still require it, and — the regression this suite
 guards — the post-mutation verification: macOS 15.3.1's daemon *accepts* an
 `--add` whose bundle identifier already has a rule and persists nothing, so a
@@ -16,7 +16,7 @@ repair that trusted the exit code would report "allowed" for rules that never
 existed.
 
 One thing *was* verified against the real tool during development, on the
-main-mini running macOS 15.3.1: `allowlisted_paths()` parsed that host's genuine
+Mac running macOS 15.3.1: `allowlisted_paths()` parsed that host's genuine
 `--listapps` output into exactly the 8 rules the tool printed, and correctly
 found the running uv interpreter absent from them. `_LISTAPPS_OUTPUT` below is
 that real output, trimmed — so the parser is pinned against a true sample rather
@@ -44,7 +44,7 @@ from meiva_meta_harness.host.system.tests.fake_commands import (
     fake_host,
 )
 
-# Real `--listapps` output from the main-mini running macOS 15.3.1, trimmed to four
+# Real `--listapps` output from a Mac running macOS 15.3.1, trimmed to four
 # entries with a Block state substituted into one. The exact two-line-per-rule
 # shape (index line, then an indented parenthesised state) is what the parser
 # keys on.

@@ -395,7 +395,7 @@ describe("Node mode multi-host schedules", () => {
     expect(screen.getByText("mini-agent-job")).toBeTruthy();
     const statuses = screen.getAllByRole("status").map((node) => node.textContent);
     expect(statuses[0]).toContain("orphan-node");
-    expect(statuses[1]).toContain("laptop-air #1");
+    expect(statuses[1]).toContain("laptop-air #1109");
     expect(statuses[1]).toContain("legacy schedules not imported: bad trigger");
 
     const airRow = screen.getByText("air-machine-job").closest("tr")!;

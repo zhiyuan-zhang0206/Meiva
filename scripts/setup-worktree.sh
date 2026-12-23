@@ -107,7 +107,7 @@ create_worktree() {
   # reproduced in a throwaway clone, same alternation). Every push hook then fails with "requires
   # local origin/main" for a reason no reader of the branch could see.
   #
-  # And this fetch is the ONLY thing on a main-mini checkout that moves `origin/main` forward: no
+  # And this fetch is the ONLY thing on a production host's checkout that moves `origin/main` forward: no
   # timer, no cron, nothing else writes that ref. So a branch created here is the moment the
   # local base becomes true, and the pre-push hooks that read `merge-base(origin/main, HEAD)`
   # are only correct until the next merge elsewhere. When you need to know what main actually

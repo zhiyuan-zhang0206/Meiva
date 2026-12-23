@@ -262,7 +262,7 @@ def _converge_child_stat(
     except PermissionError:
         # meiva:note
         # The operating system refuses the repair: a macOS application bundle an agent
-        # built in its workspace answers a launchd job's `chmod` with EPERM (office-mini
+        # built in its workspace answers a launchd job's `chmod` with EPERM (seen
 
         # from this process, so it is skipped like any other node converge has no repair
         # for and named in the one summary. The tree root is not such a node: a root that
@@ -295,7 +295,7 @@ def _repair_child(
         # Unix sockets and FIFOs are live-service plumbing, not storage:
         # there is no permission converge could repair, and raising over a
         # dead workspace socket aborted the whole converge — and with it
-        # the updater and the host (main-mini 2026-09-12). Skip like symlinks.
+        # the updater and the host. Skip like symlinks.
         logger.debug("private storage convergence skipped non-regular file {path}", path=child)
         skips.non_regular.append(child)
         return
@@ -350,7 +350,7 @@ def _scan_entry_node(
 # Read-only: the nodes `converge_private_tree(root)` would skip as non-regular.
 #
 # Sockets, FIFOs, and device nodes are live-service plumbing, not storage:
-# converge has no permission repair for them and skips them (main-mini 2026-09-12).
+# converge has no permission repair for them and skips them.
 # The walk mirrors that traversal — symlinks, foreign-owned paths, and pruned
 # package/cache subtrees are not descended, exactly as converge does not follow or
 # descend them — so the pre-stop report and the converge log cannot disagree about

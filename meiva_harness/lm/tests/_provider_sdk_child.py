@@ -12,7 +12,7 @@ import traceback
 
 # meiva:note
 # The production first-touch paths, each repeated so several threads ask for the same SDK at once:
-# the per-turn provider build that crashed on office-mini (`lm_deepseek.build` imports this compat
+# the per-turn provider build that crashed in production (`lm_deepseek.build` imports this compat
 # module) and the failure-path imports of `meiva_harness/lm/errors.py`, which reach all three SDKs. The Google
 # provider's own entry is not raced here: `base` may not import `meiva_builtins`, and its import site
 # is covered by `test_provider_sdk_imports.py`.

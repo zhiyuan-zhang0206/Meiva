@@ -31,7 +31,7 @@ def test_runtime_path_uses_the_explicit_home_without_creating_it(
 
 def test_long_node_home_mcp_sockets_use_deterministic_short_fallback(tmp_path: Path) -> None:
     cutover_home = Path(
-        "/Users/Shared/.meiva-cutover-main-mini-501/volume/metaharness-history-readonly-294c/node-home"
+        "/Users/Shared/.meiva-cutover-example-501/volume/metaharness-history-readonly-294c/node-home"
     )
     assert len(str(cutover_home)) > 90
 

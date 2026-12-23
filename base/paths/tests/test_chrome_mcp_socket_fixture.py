@@ -13,10 +13,10 @@ from base import paths
 
 _FIXTURE = Path(__file__).resolve().parent / "fixtures" / "chrome_mcp_socket_cases.json"
 _CUTOVER_HOME = Path(
-    "/Users/Shared/.meiva-cutover-main-mini-501/volume/metaharness-history-readonly-294c/node-home"
+    "/Users/Shared/.meiva-cutover-example-501/volume/metaharness-history-readonly-294c/node-home"
 )
 _OTHER_LONG_HOME = Path(
-    "/Users/Shared/.meiva-cutover-main-mini-501/volume/metaharness-history-readonly-295c/node-home"
+    "/Users/Shared/.meiva-cutover-example-501/volume/metaharness-history-readonly-295c/node-home"
 )
 _NATURAL_SUFFIX = "/run/chrome-mcp.9222.sock"
 _FALLBACK_TEMPLATE = "/tmp/meiva-mcp-{uid}"  # noqa: S108

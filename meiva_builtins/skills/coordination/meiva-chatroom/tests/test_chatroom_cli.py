@@ -561,7 +561,7 @@ def test_remote_post_sends_the_body_over_stdin_and_wakes_from_here(
     assert (
         target == "00000000-0000-7000-8000-000000000102"
         and "Room: main-mini:/r/o.md" in text
-        and "--room main-mini:/r/o.md --from 00000000-0000-7000-8000-000000008902 --mention 00000000-0000-7000-8000-000000008901"
+        and "--room main-mini:/r/o.md --from 00000000-0000-7000-8000-000000000102 --mention 00000000-0000-7000-8000-000000000101"
         in text
     )
 

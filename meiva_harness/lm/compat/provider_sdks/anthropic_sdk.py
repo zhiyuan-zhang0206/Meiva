@@ -7,7 +7,7 @@
 # waits for the running one, but a *submodule* import does not — its parent is already in
 # `sys.modules`, so it runs against a package whose `__init__` is still executing, and the
 # `from ... import name` behind it reads a half-built module. That surfaced as four crashed turns in
-# 24h on office-mini: `ImportError: cannot import name 'DEFAULT_MAX_RETRIES' from partially
+# 24h on one host: `ImportError: cannot import name 'DEFAULT_MAX_RETRIES' from partially
 # initialized module 'anthropic._base_client'`, and the same shape for `Messages` from
 # `anthropic.resources.beta`.
 #

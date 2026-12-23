@@ -128,7 +128,7 @@ def cdp_unreachable(port: int) -> CdpAnswer:
     `port`; else the reason it did not, and whether anything answered at all.
 
     A bare 200 is not "a debuggable Chrome is up". A Chrome that survived its
-    daemon being killed (main-mini swap-pressure incident: HTTP 200,
+    daemon being killed (swap pressure: HTTP 200,
     EMPTY body, browser unusable for ~8 minutes) can keep the port answered
     while its DevTools endpoint is wedged. The body must therefore parse as
     JSON and carry the `Browser` field real Chrome always serves, or the

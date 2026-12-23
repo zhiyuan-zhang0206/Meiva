@@ -9,7 +9,7 @@ from pathlib import Path
 from base.lm.harness.claude.delivery import key_uuid
 from meiva_meta_harness.agent_host.invocation.provider.claude_record import scan_claude_record
 
-SESSION = "0190a000-0000-56f7-8532-e8bf216e989b"
+SESSION = "0f000003-0000-4000-8000-0f0000000003"
 INPUT_KEY = "0000000000000000000000000000000000000000000000000000000000000000"
 FIXTURE = (
     Path(__file__).parents[5]

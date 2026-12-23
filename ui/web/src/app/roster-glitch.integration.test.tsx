@@ -19,11 +19,11 @@ import { cleanupHomePageTest, wrap } from "./page-test-mock";
 // The home page over the real host client: a roster poll that fails, or that a Host did not
 // answer, must leave the sidebar, the open conversation and its in-flight upload standing.
 const REMOTE: LiveChatAgent = {
-  agent: "0190a000-0000-7000-8000-000000009984", alias: "9984", node: "office-mini",
+  agent: "0190a000-0000-7000-8000-000000009104", alias: "9104", node: "office-mini",
   harness: "claude_code", capabilities: { stop: true, attachments: true },
 };
 const LOCAL: LiveChatAgent = {
-  agent: "0190a000-0000-7000-8000-000000000405", alias: "405", node: "main-mini",
+  agent: "0190a000-0000-7000-8000-000000000305", alias: "305", node: "main-mini",
   harness: "claude_code", capabilities: { stop: true, attachments: true },
 };
 const CHUNK = 24 * 1024;

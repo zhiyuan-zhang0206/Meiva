@@ -1,6 +1,6 @@
 """The Agent Host process ends when its serving ends, whatever the executor still runs.
 
-On 2026-12-18 office-air's host failed (SQLite could not open files at launchd's
+A host failed (SQLite could not open files at launchd's
 256-descriptor limit), closed every listener, and its `asyncio.run` exit then waited on roster
 reads still running in the default executor: up to CPython's 300-second join, then an
 unbounded interpreter join. Run as a script, this file is the child: it leaves through the

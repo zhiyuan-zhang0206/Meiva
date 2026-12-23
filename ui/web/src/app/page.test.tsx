@@ -73,7 +73,7 @@ it("reloads the roster on its normal polling interval after failure", async () =
 
 it("keeps a remote conversation through an outage and closes it once its Host answers without it", async () => {
   const row = {
-    agent: "0190a000-0000-7eea-84ea-97c355b164a5", alias: "405", node: "main-mini",
+    agent: "0190a000-0000-7000-8000-00000045a121", alias: "305", node: "main-mini",
     harness: "claude_code", capabilities: { stop: true },
   };
   const roster = vi.fn<() => Promise<Response>>()

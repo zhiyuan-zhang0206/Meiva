@@ -16,7 +16,7 @@ from meiva_meta_harness.cli.commands.agents.node_client import (
     set_label,
 )
 
-_CODEX_WORKER = "0190a000-0000-7f97-859e-d676265c011b"
+_CODEX_WORKER = "0198c1a0-0000-7000-8000-000000000002"
 _NATIVE = "0198c1a0-0000-7000-8000-000000000001"
 _UNNUMBERED = "0190a000-0000-7000-8000-00000000f00e"
 

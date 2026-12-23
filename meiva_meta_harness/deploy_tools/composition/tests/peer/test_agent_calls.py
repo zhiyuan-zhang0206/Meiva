@@ -320,17 +320,19 @@ async def test_agent_peer_interrupt_replay_leaves_a_new_harness_turn_running(
 def test_resolve_target_machine_aliases_and_refusals() -> None:
     peers = frozenset({"office-air", "office-mini", "laptop-air"})
     assert resolve_target_machine(None, local_node="main-mini", peer_nodes=peers) == "main-mini"
-    assert resolve_target_machine("mac-mini", local_node="main-mini", peer_nodes=peers) == "main-mini"
+    assert (
+        resolve_target_machine("mainmini", local_node="main-mini", peer_nodes=peers) == "main-mini"
+    )
     assert (
         resolve_target_machine("office_air", local_node="main-mini", peer_nodes=peers)
         == "office-air"
     )
     assert (
-        resolve_target_machine("Company Mini", local_node="main-mini", peer_nodes=peers)
+        resolve_target_machine("Office Mini", local_node="main-mini", peer_nodes=peers)
         == "office-mini"
     )
     assert (
-        resolve_target_machine("macbookair", local_node="main-mini", peer_nodes=peers)
+        resolve_target_machine("laptopair", local_node="main-mini", peer_nodes=peers)
         == "laptop-air"
     )
     with pytest.raises(ValueError, match="blank"):

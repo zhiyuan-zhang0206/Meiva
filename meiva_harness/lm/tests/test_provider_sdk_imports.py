@@ -1,7 +1,7 @@
 # meiva:note
 # The provider SDKs are entered at their root, through `meiva_harness.lm.compat.provider_sdks`, because a submodule
 # import from one thread while another thread executes that package's `__init__` gets the
-# half-built package back and fails: four hosted turns dropped on office-mini in 24h.
+# half-built package back and fails: four hosted turns dropped on one host in 24h.
 # meiva:link meiva_harness/lm/compat/README.md
 
 from __future__ import annotations

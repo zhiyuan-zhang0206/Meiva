@@ -80,7 +80,7 @@ def status_tail_lines(stale: tuple[str, ...], *, sudo_grant: bool) -> tuple[str,
         "  sudo fallback grant: installed (used only if direct mutation is rejected)"
         if sudo_grant
         else "  sudo fallback grant: not installed (direct mutation was verified on "
-        "the main-mini running macOS 15.3.1; "
+        "a Mac running macOS 15.3.1; "
         "sync prints manual commands if this host requires elevation)"
     )
     return (f"  stale rules: {len(stale)}", *(f"    - {path}" for path in stale), grant)

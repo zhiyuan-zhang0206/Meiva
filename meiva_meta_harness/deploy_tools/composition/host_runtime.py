@@ -116,7 +116,7 @@ def run_to_exit_code(serving: Coroutine[object, object, None]) -> int:
     `asyncio.Runner`, not `asyncio.run`: closing the loop waits up to CPython's 300-second
     `THREAD_JOIN_TIMEOUT` for the default executor, and interpreter teardown then joins its
     workers without a bound. A host whose serving failed has already closed every listener, so
-    that wait is a live process serving nothing (office-air, 2026-12-18: roster reads still
+    that wait is a live process serving nothing (roster reads still
     ran in the executor). The runner is never closed; after the drain the caller leaves through
     `hard_exit`, like the other daemons (`base.daemon.shutdown`).
     """
