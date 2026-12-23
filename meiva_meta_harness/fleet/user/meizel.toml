@@ -5,4 +5,4 @@ exports = ["conversation.py", "directory.py", "file_stream.py", "user_relay.py",
 "file_stream.py" = ["user_relay.py", "user_wire.py"]
 "directory.py" = ["user_wire.py"]
 "user_relay.py" = ["directory.py", "user_wire.py"]
-"tests" = ["directory.py", "file_stream.py", "user_relay.py", "user_wire.py"]
+"tests" = ["file_stream.py", "user_relay.py"]

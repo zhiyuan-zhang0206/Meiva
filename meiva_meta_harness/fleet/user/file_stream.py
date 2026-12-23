@@ -1,9 +1,11 @@
 """Send an Agent's file to the browser, from this Host or from the Host that runs the Agent."""
 
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+import asyncio
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from sqlite3 import Error as SQLiteError
+from typing import Literal
 from uuid import UUID
 
 import httpx
@@ -16,6 +18,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.file_rou
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
     AmbiguousAgentAliasError,
+    find_agent,
 )
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 from meiva_meta_harness.domain.to_user.file_stream import (
@@ -42,8 +45,8 @@ _FORWARDED = (
     "ETag",
     "X-Content-Type-Options",
 )
-# The Host that was asked does not run the Agent, though it said so a moment before.
-_MOVED = "file_placement_changed"
+# The asked Host does not run the Agent: it never did, or the Agent has left it.
+_ELSEWHERE = frozenset({"agent_not_found", "file_placement_changed"})
 # A paused video keeps its connection open without reading.
 _PAUSED_S = 3600.0
 
@@ -71,6 +74,28 @@ def _reason(error: PeerHTTPStatusError) -> str | None:
         return _Reason.model_validate_json(error.body).code
     except ValidationError:
         return None
+
+
+def _no_stream(error: Exception) -> Literal["elsewhere", "left", "silent"]:
+    """What a failed ask says; the home Host's own refusal of the file is raised."""
+    if not isinstance(error, PeerHTTPStatusError):
+        return "silent"
+    reason = _reason(error)
+    if reason is None:
+        return "silent"
+    if reason not in _ELSEWHERE:
+        raise error
+    return "left" if reason == "file_placement_changed" else "elsewhere"
+
+
+async def _close_unchosen(
+    asks: Iterable[asyncio.Task[tuple[AsyncExitStack, FileStream]]], chosen: AsyncExitStack | None
+) -> None:
+    for ask in asks:
+        _ = ask.cancel()
+    for answer in await asyncio.gather(*asks, return_exceptions=True):
+        if not isinstance(answer, BaseException) and answer[0] is not chosen:
+            _ = await answer[0].__aexit__(None, None, None)
 
 
 def _refusal(error: PeerHTTPStatusError) -> FileStream:
@@ -116,39 +141,71 @@ class FileEndpoint:
     async def _open_at_home(
         self, stack: AsyncExitStack, relay: UserRelay, request: HostFileMediaRead
     ) -> FileStream:
-        home = await self._home(relay, request.agent)
-        if home is None:
-            return fixed_stream(*file_error(404, "agent_not_found"))
-        try:
-            return await self._open_at(stack, relay, home, request)
-        except (NotCurrentHostError, PeerHTTPStatusError) as error:
-            if isinstance(error, PeerHTTPStatusError) and _reason(error) != _MOVED:
-                raise
-            # That Host may still be the first to claim the Agent, so ask only the others.
-            home = await self._home(relay, request.agent, besides=home)
-            if home is None:
-                raise
-        return await self._open_at(stack, relay, home, request)
-
-    async def _home(
-        self, relay: UserRelay, agent: UUID, *, besides: str | None = None
-    ) -> str | None:
-        here = self.local.writes.node.local_node
-        if besides != here and relay.local.hosted_here(agent):
-            return here
-        if relay.directory is None:
-            return None
-        home = await relay.directory.locate_for_read(agent, besides=besides)
-        return None if home is None else home.node
-
-    async def _open_at(
-        self, stack: AsyncExitStack, relay: UserRelay, home: str, request: HostFileMediaRead
-    ) -> FileStream:
-        if home == self.local.writes.node.local_node:
+        left = False
+        if relay.local.hosted_here(request.agent):
+            try:
+                return await stack.enter_async_context(self.local.open(request))
+            except NotCurrentHostError:
+                left = True
+        stream, moved = await self._ask_peers(stack, relay, request)
+        if stream is not None:
+            return stream
+        # It may have moved here while the peers were asked.
+        if not left and relay.local.hosted_here(request.agent):
             return await stack.enter_async_context(self.local.open(request))
-        if relay.exchange is None:
-            return fixed_stream(*file_error(404, "agent_not_found"))
-        return await self._ask(stack, relay.exchange, home, request)
+        if left or moved:
+            return fixed_stream(*file_error(409, "file_placement_changed"))
+        return fixed_stream(*file_error(404, "agent_not_found"))
+
+    async def _ask_peers(
+        self, stack: AsyncExitStack, relay: UserRelay, request: HostFileMediaRead
+    ) -> tuple[FileStream | None, bool]:
+        """Ask every peer for the file itself; the one that runs the Agent answers with it.
+
+        Returns that stream, or none with whether a peer said the Agent had left it. For reads
+        only: the first such answer wins, so two Hosts claiming one Agent go unnoticed. A peer
+        that gives no answer matters only when no other one has the file, and then
+        `DirectoryUnavailableError` is raised: the Agent may be there, so it is not called missing.
+        """
+        exchange = relay.exchange
+        if exchange is None:
+            return None, False
+        nodes = relay.peer_nodes - {self.local.writes.node.local_node}
+        asks = {
+            asyncio.create_task(self._ask_held(exchange, node, request)): node for node in nodes
+        }
+        pending = set(asks)
+        chosen: AsyncExitStack | None = None
+        moved = False
+        silent: list[str] = []
+        try:
+            while pending:
+                done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                for ask in done:
+                    try:
+                        chosen, stream = ask.result()
+                    except (PeerHTTPStatusError, OSError, ValueError) as error:
+                        found = _no_stream(error)
+                        moved = moved or found == "left"
+                        if found == "silent":
+                            silent.append(asks[ask])
+                    else:
+                        _ = await stack.enter_async_context(chosen)
+                        return stream, moved
+            if silent:
+                # The delivery lookup's rule and words: nobody had it, and some Host did not say.
+                _ = find_agent((), request.agent, tuple(sorted(silent)))
+            return None, moved
+        finally:
+            await _close_unchosen(asks, chosen)
+
+    async def _ask_held(
+        self, exchange: AgentMessagePeerExchange, node: str, request: HostFileMediaRead
+    ) -> tuple[AsyncExitStack, FileStream]:
+        """One peer's stream with what keeps it open, for the caller to hold or close."""
+        async with AsyncExitStack() as stack:
+            stream = await self._ask(stack, exchange, node, request)
+            return stack.pop_all(), stream
 
     async def _ask(
         self,
