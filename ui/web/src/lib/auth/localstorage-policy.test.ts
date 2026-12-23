@@ -18,10 +18,6 @@ const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 // Files permitted to call localStorage.setItem directly. Each is an EPHEMERAL,
 // per-device selection deliberately kept on this device.
 const SETITEM_ALLOWLIST = new Set<string>([
-  // meiva:note
-  // meiva.home.showHiddenAgents: whether this device lists hidden conversations.
-  // meiva:link ui/web/src/docs/frontend-state/frontend-state.md
-  "lib/agents/show-hidden.ts",
   "lib/agents/use-conversation-selection.ts", // meiva.active.agent_id — last-viewed agent
   // meiva:note
   // meiva.home.contextPanelOpen: shared-context panel open/closed on this device.
@@ -49,7 +45,6 @@ const ALLOWED_KEYS = new Set<string>([
   "meiva.home.contextPanelOpen",
   "meiva.home.fileTreeWidth",
   "meiva.home.sidebarOpen",
-  "meiva.home.showHiddenAgents",
   "meiva.memory.graph.split",
   "meiva.home.columns.context",
   "meiva.home.columns.mobile",

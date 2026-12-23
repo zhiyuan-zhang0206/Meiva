@@ -3,9 +3,9 @@
 The desktop rail and mobile drawer share one agent tree built from the host's
 live roster (`live-tree.tsx`). The host follows recorded UUID links across
 agents absent from the roster and returns the closest ancestor with a roster
-row. The tree follows those links past any conversations hidden by the current
-display setting. An agent whose chain reaches no visible row appears at the
-root. Every rendered row opens its conversation. The header holds search, the
+row. The tree follows those links past any hidden conversation, so its children
+stay under the nearest visible ancestor. An agent whose chain reaches no visible
+row appears at the root. Every rendered row opens its conversation. The header holds search, the
 icon-only new-agent trigger (`+`, `aria-label="New agent"`, using the same
 quiet monochrome `SidebarIconButton` styling with no active highlight), the
 desktop collapse button, and the mobile drawer's close button. Clicking `+`
@@ -106,18 +106,27 @@ row permanently).
 
 ## Hidden agents
 
-**Show hidden agents** is the eye toggle in the sidebar footer. The choice is
-kept on this device (`lib/agents/show-hidden.ts`) and defaults to off;
-when on, the tree includes conversations the host's chat view marks hidden.
-The user's own Hide or Unhide decides; until there is one, an Agent born
-hidden (`display_to_user` false at its birth, as a legacy directory import's
-smoke tests and probes were) starts hidden. An Agent born hidden that another Agent
-created has no row until the user shows it: it counts among its parent's hidden
-workers. Once shown it has its own row and leaves that count. An Agent born shown
-keeps its row when the user hides it, so this toggle can find it. A hidden row's label renders at
-reduced opacity. Every live row's context menu (long-press on touch, right-click on desktop) offers **Rename** (also triggered by double-click on desktop), and when the host grants it, **Hide**
-or **Unhide** and **Mark unread**; a hidden conversation has an eye-off button
-beside its title to unhide it.
+A hidden conversation is in neither the tree nor the search. The user's own Hide
+or Unhide decides; until there is one, an Agent born hidden (`display_to_user`
+false at its birth, as a legacy directory import's smoke tests and probes were)
+starts hidden. A hidden Agent has nothing unread and no open question: a new
+message for the user, a new question or **Mark unread** shows it, and it stays
+shown after the user reads or answers. **Hide** marks everything read, and is
+refused while a question is open; the toast says so.
+
+An Agent born hidden that another Agent created has no row until it is shown: it
+counts among its parent's hidden workers. Once shown it has its own row and leaves
+that count. An Agent born shown keeps its roster entry when the user hides it,
+marked hidden, so that it and its own hidden workers stay in its ancestors'
+activity.
+
+To find a hidden Agent again, open its address (`?agent_id=<alias or UUID>`): the
+roster lists the Agent being opened, and the eye-off button beside its title
+unhides it. `meiva agents ls` lists hidden Agents with `visible` set to `no`.
+
+Every live row's context menu (long-press on touch, right-click on desktop) offers
+**Rename** (also triggered by double-click on desktop), and when the host grants
+it, **Hide** and **Mark unread**.
 
 ## Inline rename
 
@@ -142,7 +151,7 @@ An empty roster replaces the list with one explanatory line.
 
 ## Quiet defaults and state
 
-The list is stably sorted by birth time (the UUIDv7), newest first, and status or activity changes never re-sort it. Each row renders as a compact inset Crisp Card pill
+Siblings are sorted by alias, highest first, at every level of the tree and in the search results; Agents without an alias follow, newest birth (the UUIDv7) first. Status or activity changes never re-sort the list. Each row renders as a compact inset Crisp Card pill
 (`.agent-row-item` / `.agent-row-pill`) with softened charcoal active text
 (`#3B3B3B` light / `#E2E4E8` dark at `font-weight: 450`) and readable mid-gray
 idle text (`#525252` light / `#A8ABB0` dark). A `working` agent's title keeps its normal row color and weight; the working ring

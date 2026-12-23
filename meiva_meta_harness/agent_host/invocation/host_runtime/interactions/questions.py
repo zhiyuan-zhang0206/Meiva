@@ -24,6 +24,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.peer_contract.trust import body_digest, canonical_json
+from meiva_meta_harness.domain.timeline.user_view import write_user_choice
 from meiva_meta_harness.domain.to_user.questions import read_open_questions
 
 _MAX_OPEN = 32
@@ -132,6 +133,7 @@ class HostQuestions:
                     (question.model_dump_json(), identifier),
                 )
                 ids.append(identifier)
+            write_user_choice(conn, shown=True)
             _record(conn, "ask", key, digest, _IDS.dump_json(ids))
             return AskResult(ids=ids)
 

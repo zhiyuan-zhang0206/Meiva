@@ -252,7 +252,7 @@ it("shows the same visible descendants and nesting as the sidebar", () => {
   render(
     <LiveChatViewProvider value={{ agents, loading: false }}>
       <ul aria-label="Sidebar roster">
-        <LiveAgentTree rows={visibleAgentTree(agents, false).roots} active={10} onSelect={vi.fn()} />
+        <LiveAgentTree rows={visibleAgentTree(agents).roots} active={10} onSelect={vi.fn()} />
       </ul>
       <CurrentInspector metadata={{ node: "mini", harness: "codex" }} />
     </LiveChatViewProvider>,

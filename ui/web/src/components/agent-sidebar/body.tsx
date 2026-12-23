@@ -13,9 +13,8 @@ import type { InnerProps } from "./types";
 import { FLEX, FLEX_1, MIN_H_0 } from "@/lib/layout/layout";
 
 export function SidebarBody(props: InnerProps) {
-  const { showHidden, isLoading } = props;
-  const { liveAgents } = props;
-  const { roots } = useMemo(() => visibleAgentTree(liveAgents ?? [], showHidden), [liveAgents, showHidden]);
+  const { liveAgents, isLoading } = props;
+  const { roots } = useMemo(() => visibleAgentTree(liveAgents ?? []), [liveAgents]);
 
   return (
     <AgentHoverGroup>
@@ -26,7 +25,7 @@ export function SidebarBody(props: InnerProps) {
           </div>
         ) : roots.length === 0 ? (
           <div className="px-4 py-4 text-xs text-muted-foreground">
-            <p>{showHidden ? "No agents yet." : "No visible agents."}</p>
+            <p>{"No visible agents."}</p>
           </div>
         ) : (
           <ul className="py-1">

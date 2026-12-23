@@ -195,7 +195,7 @@ it("keeps the attention bar on a read row while a question is open", () => {
   expect(screen.getByTestId("attention-bar").getAttribute("aria-label")).toBe("Waiting for your answer");
 });
 
-it.each([false, true])("groups authorized agents by parent and sorts each branch newest first (mobile=%s)", (mobile) => {
+it.each([false, true])("groups authorized agents by parent and sorts each branch by alias, highest first (mobile=%s)", (mobile) => {
   const roster = [
     { agent: "0190a000-0000-7000-8000-000000000001", alias: "305", label: "Studio", parent: { agent: "0190a000-0000-7000-8000-000000000002" }, active_workers_count: 1 },
     { agent: "0190a000-0000-7000-8000-000000000002", alias: "211", label: "Parent", active_workers_count: 0 },
@@ -209,7 +209,7 @@ it.each([false, true])("groups authorized agents by parent and sorts each branch
   );
   const parent = container.querySelector('li[data-live-agent-alias="211"]');
   const children = [...(parent?.querySelectorAll("[data-live-agent-alias]") ?? [])];
-  expect(children.map((element) => element.getAttribute("data-live-agent-alias"))).toEqual(["2101", "6101", "305"]);
+  expect(children.map((element) => element.getAttribute("data-live-agent-alias"))).toEqual(["6101", "2101", "305"]);
   expect(screen.getByRole("button", { name: "#305 · Studio" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "1 active descendant" }).closest("li")?.getAttribute("data-live-agent-alias")).toBe("305");
   expect(screen.queryByText("#12")).toBeNull();
@@ -218,7 +218,7 @@ it.each([false, true])("groups authorized agents by parent and sorts each branch
   fireEvent.click(screen.getByRole("button", { name: "Search agents" }));
   const results = within(screen.getByRole("dialog", { name: "Search agents" }));
   expect(results.getAllByRole("button").map((button) => button.textContent))
-    .toEqual(["#47", "#2101", "#6101", "#211 · Parent", "#305 · Studio"]);
+    .toEqual(["#6101", "#2101", "#305 · Studio", "#211 · Parent", "#47"]);
   fireEvent.change(results.getByRole("searchbox"), { target: { value: "Studio" } });
   expect(results.queryByRole("button", { name: "#6101" })).toBeNull();
   expect(results.getByRole("button", { name: "#305 · Studio" })).toBeTruthy();
@@ -227,37 +227,24 @@ it.each([false, true])("groups authorized agents by parent and sorts each branch
   expect(useStore.getState().activeId).toBe(305);
 });
 
-it("shows live unread state and can unhide a parent without losing its visible child", async () => {
+it("leaves a hidden Agent out of the tree and the search, keeping its visible child", () => {
   const parent = "0190a000-0000-7000-8000-000000000001";
-  const roster = [
+  wrap(<AgentSidebar {...handlers} liveAgents={[
     {
-      agent: parent, alias: "211", capabilities: { stop: false },
-      chat_view: { hidden: true, unread: true, seen_seq: "0", manual_unread_revision: "1", has_open_question: false },
+      agent: parent, alias: "211",
+      chat_view: { hidden: true, unread: false, seen_seq: "0", manual_unread_revision: null, has_open_question: false },
     },
-    {
-      agent: "0190a000-0000-7000-8000-000000000002", alias: "305", parent: { agent: parent },
-    },
-  ] as const;
-  const updateView = vi.fn().mockResolvedValue(undefined);
-  const { container } = wrap(
-    <LiveChatViewProvider value={{ agents: roster, updateView, loading: false }}>
-      <AgentSidebar {...handlers} liveAgents={roster} />
-    </LiveChatViewProvider>,
-  );
+    { agent: "0190a000-0000-7000-8000-000000000002", alias: "305", parent: { agent: parent } },
+  ]} />);
 
   expect(screen.queryByRole("button", { name: "#211" })).toBeNull();
   expect(screen.getByRole("button", { name: "#305" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Show hidden agents" }));
-  const parentRow = container.querySelector('li[data-live-agent-alias="211"]');
-  if (!parentRow) throw new Error("Missing hidden conversation row.");
-  expect(within(parentRow as HTMLElement).getByRole("button", { name: "#305" })).toBeTruthy();
-  expect(within(parentRow as HTMLElement).getByRole("img", { name: "Marked as unread" })).toBeTruthy();
-  fireEvent.contextMenu(screen.getByRole("button", { name: "#211" }));
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Unhide" }));
-  expect(updateView).toHaveBeenCalledWith(parent, { action: "set_chat_visibility", hidden: false });
+  fireEvent.click(screen.getByRole("button", { name: "Search agents" }));
+  const results = within(screen.getByRole("dialog", { name: "Search agents" }));
+  expect(results.getAllByRole("button").map((button) => button.textContent)).toEqual(["#305"]);
 });
 
-it("skips multiple hidden roster rows and restores their branches when shown", () => {
+it("skips multiple hidden roster rows and keeps the branches under them", () => {
   const root = "0190a000-0000-7000-8000-000000000101";
   const first = "0190a000-0000-7000-8000-000000000102";
   const second = "0190a000-0000-7000-8000-000000000103";
@@ -274,8 +261,7 @@ it("skips multiple hidden roster rows and restores their branches when shown", (
   expect(parentOfChild()).toBe(screen.getByRole("button", { name: "#1" }).closest("li"));
   expect(screen.queryByText("#2")).toBeNull();
   expect(screen.queryByText("#3")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Show hidden agents" }));
-  expect(parentOfChild()).toBe(screen.getByRole("button", { name: "#3" }).closest("li"));
+  expect(screen.queryByRole("button", { name: "Show hidden agents" })).toBeNull();
 });
 
 it("dispatches sidebar actions while still rendering the supplied roster snapshot", async () => {
