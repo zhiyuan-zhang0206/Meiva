@@ -1,5 +1,4 @@
 exports = ["fake_commands.py", "fake_process_supervisor.py"]
 
 [uses]
-"test_hostport.py" = ["fake_commands.py"]
 "test_probes.py" = ["fake_commands.py"]

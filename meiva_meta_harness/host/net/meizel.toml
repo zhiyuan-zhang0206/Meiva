@@ -1,7 +1,7 @@
 exports = ["browser_origins.py", "peer_exchange.py", "ports.py", "read_snapshot.py", "tests"]
 
 [uses]
-"tests" = ["browser_origins.py", "ports.py", "read_snapshot.py"]
+"tests" = ["browser_origins.py", "ports.py"]
 
 [purity]
 "browser_origins.py" = "strict"
