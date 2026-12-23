@@ -55,31 +55,51 @@ def capture_owned_tree(pid: int, *, process_control: ProcessControl) -> OwnedTre
     return OwnedTree(pid, pgid, leader.birth)
 
 
+def running_process(pid: int) -> OwnedProcess | None:
+    """The process that has `pid` now."""
+    try:
+        return OwnedProcess.capture(psutil.Process(pid))
+    except psutil.NoSuchProcess:
+        return None
+
+
 class _Members:
     """The processes seen in one tree. A child that led its own session stays known after its
     parent exits, because it was seen before."""
 
-    def __init__(self, tree: OwnedTree, process_control: ProcessControl) -> None:
+    def __init__(
+        self,
+        tree: OwnedTree,
+        process_control: ProcessControl,
+        running: Callable[[int], OwnedProcess | None],
+    ) -> None:
         self._tree = tree
         self._process_control = process_control
+        self._running = running
         self._seen: set[OwnedProcess] = set()
         self.foreign = False
 
     def observe(self) -> tuple[OwnedProcess, ...]:
         """The live members, parents before the children they started."""
-        try:
-            leader = OwnedProcess.capture(psutil.Process(self._tree.pid))
-        except psutil.NoSuchProcess:
-            leader = None
-        self.foreign = leader is not None and leader.birth != self._tree.started_at
+        leader = self._leader()
         if leader is not None and not self.foreign:
             retain_processes(self._seen, [leader])
         if self._tree.own_session and not self.foreign:
-            retain_processes(self._seen, self._session())
+            session = self._session()
+            # A new process can take the PID of a leader that is gone, and lead a session of the
+            # same number, while the processes are listed.
+            _ = self._leader()
+            if not self.foreign:
+                retain_processes(self._seen, session)
         for member in tuple(self._seen):
             retain_processes(self._seen, capture_tree(member))
         live = (member for member in self._seen if member.live())
         return tuple(sorted(live, key=lambda member: (member.birth, member.pid)))
+
+    def _leader(self) -> OwnedProcess | None:
+        leader = self._running(self._tree.pid)
+        self.foreign = leader is not None and leader.birth != self._tree.started_at
+        return leader
 
     def _session(self) -> list[OwnedProcess]:
         # A remaining member pins its session ID after the leader exits.
@@ -106,10 +126,11 @@ def stop_owned_tree(
     process_control: ProcessControl,
     timers: Timers = SYSTEM_TIMERS,
     request: Callable[[], None] | None = None,
+    running: Callable[[int], OwnedProcess | None] = running_process,
 ) -> OwnedStop:
     """Stop the recorded process, its session if it leads one, and every descendant, pinning each
     birth before signaling. Raises when one of them is still alive at the end."""
-    members = _Members(tree, process_control)
+    members = _Members(tree, process_control, running)
     found = members.observe()
     if not found:
         return OwnedStop.FOREIGN if members.foreign else OwnedStop.ABSENT

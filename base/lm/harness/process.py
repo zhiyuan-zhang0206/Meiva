@@ -330,20 +330,28 @@ class ProcessFamily:
 
     def observe_session(self, *, include_marked: bool) -> None:
         self.observe()
-        current = self._probe.started_at(self._root)
-        original_session = self._started is not None and (
-            current is None or current == self._started
-        )
+        listed = self._session_is_ours()
+        session: dict[int, float] = {}
         for process in psutil.process_iter():
             try:
                 if process.uids().real != self._uid:
                     continue
                 started = process.create_time()
-                same_session = original_session and _session_id(process.pid) == self._root
-                if same_session or (include_marked and self._owns_residue(process, started)):
+                if include_marked and self._owns_residue(process, started):
                     self._known[process.pid] = started
+                elif listed and _session_id(process.pid) == self._root:
+                    session[process.pid] = started
             except (psutil.Error, OSError, NotImplementedError):
                 continue
+        # A new process can take the PID of a root that is gone, and lead a session of the same
+        # number, while the processes are listed.
+        if self._session_is_ours():
+            self._known.update(session)
+
+    def _session_is_ours(self) -> bool:
+        """Whether the session numbered as the root is the one the root led."""
+        current = self._probe.started_at(self._root)
+        return self._started is not None and (current is None or current == self._started)
 
     def _owns_residue(self, process: psutil.Process, started: float) -> bool:
         return (

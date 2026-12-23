@@ -16,6 +16,7 @@ from base.host.env.harness.owned_tree import (
     OwnedTree,
     OwnedTreeSurvivedError,
     capture_owned_tree,
+    running_process,
     stop_owned_tree,
 )
 from base.host.env.process_lifecycle import ProcessKind, StopPlan, stop_plan
@@ -85,6 +86,23 @@ def test_a_process_with_another_birth_is_left_alone(own_session: bool) -> None:
         assert _stop(replace(tree, started_at=tree.started_at - 1)) is OwnedStop.FOREIGN
         assert leader.poll() is None
         assert child.live()
+
+
+def test_a_process_that_takes_the_pid_while_the_session_is_listed_is_left_alone() -> None:
+    """The leader is gone when the look begins, and its PID belongs to another process at the end."""
+    with _launch("wait_child", own_session=True) as (leader, tree, child):
+        looks: list[int] = []
+
+        def running(pid: int) -> OwnedProcess | None:
+            looks.append(pid)
+            return None if len(looks) == 1 else running_process(pid)
+
+        gone = replace(tree, started_at=tree.started_at - 1)
+        stopped = stop_owned_tree(
+            gone, plan=_PLAN, process_control=SYSTEM_PROCESS_CONTROL, running=running
+        )
+        assert stopped is OwnedStop.FOREIGN
+        assert leader.poll() is None and child.live()
 
 
 def test_a_child_that_does_not_stop_is_named() -> None:
