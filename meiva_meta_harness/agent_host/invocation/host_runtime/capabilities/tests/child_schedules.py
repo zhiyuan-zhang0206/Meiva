@@ -21,7 +21,8 @@ sys.stdout.write(
         {
             "id": made.id,
             "owner": made.created_by_alias,
-            "target": made.target_agent_id,
+            "target": made.target_alias,
+            "target_uuid": made.target_agent_uuid,
             "status": ran.status,
             "missing": missing,
         }

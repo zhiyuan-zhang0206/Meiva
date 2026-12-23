@@ -84,7 +84,7 @@ def test_a_schedule_wire_row_round_trips_into_the_sdk_schedule() -> None:
     assert schedule.next_launch_at == stamp
     assert schedule.id == 7
     assert (schedule.created_by_agent_uuid, schedule.created_by_alias) == (str(_B), 306)
-    assert schedule.target_agent_id == 305
+    assert (schedule.target_agent_uuid, schedule.target_alias) == (str(_A), 305)
     unnamed = sdk_schedule_row(schedule_wire(row, owner=_B, node="mini", alias_for={_A: 305}.get))
     assert (unnamed.created_by_agent_uuid, unnamed.created_by_alias) == (str(_B), None)
     # A schedule created through `/mcp` names its caller too, here and in the CLI and web list.

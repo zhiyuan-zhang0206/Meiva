@@ -7,14 +7,9 @@ from uuid import UUID, uuid4
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery, parse_inbox_delivery
 from base.api_contracts.host.agent_roster import DEFAULT_DIRECTORY_LIMIT
 from base.api_contracts.host.agent_roster import AgentDirectoryRow as AgentRow
-from base.api_contracts.identity import (
-    InvalidAgentIdentityError,
-    parse_agent_uuid,
-    try_parse_agent_alias,
-)
 from base.api_contracts.web.submissions import REQUIRED_LABEL_ADAPTER
 from meiva.sdk_surface import attachment_transport, process_context
-from meiva.sdk_surface.validation import coerce_str, coerce_typed
+from meiva.sdk_surface.validation import coerce_str, coerce_typed, peer_target
 from meiva.support.host_sdk import AgentMessageRow, AgentStatusRow, ReadAgentDirectory, SpawnAgent
 
 __all_for_meiva__ = [
@@ -155,17 +150,6 @@ def spawn_impl(
     return SpawnedAgent(uuid=accepted.agent, alias=accepted.alias)
 
 
-def _peer_target(agent_id: object) -> int | UUID:
-    if isinstance(agent_id, str | UUID):
-        try:
-            return parse_agent_uuid(agent_id)
-        except InvalidAgentIdentityError:
-            if isinstance(agent_id, str) and (alias := try_parse_agent_alias(agent_id)) is not None:
-                return alias
-            raise
-    return coerce_typed(agent_id, "agent_id", int)
-
-
 def interrupt(
     agent_id: int | UUID | str, message: str, *, operation_key: str | None = None
 ) -> bool:
@@ -179,7 +163,7 @@ def interrupt(
     already idling and did not need interruption. Background work and shell
     sessions continue independently. On a Node, retain the same operation key
     to confirm a result after an uncertain response."""
-    target = _peer_target(agent_id)
+    target = peer_target(agent_id, "agent_id")
     message = coerce_str(message, "message")
     if not message.strip():
         raise ValueError("message must not be blank")
@@ -230,7 +214,7 @@ def send_message(
         if operation_key is None and context is not None
         else operation_key
     )
-    target = _peer_target(agent_id)
+    target = peer_target(agent_id, "agent_id")
     host.send(target, content, operation_key=fresh_key if key is None else key, delivery=choice)
 
 
@@ -244,13 +228,13 @@ def get_last_message(agent_id: int | UUID | str) -> AgentMessageRow:
     can be a half-finished preamble that ends mid-sentence (often with a
     trailing colon), not a conclusion. A Node reads the latest verified committed
     reply, falling back to the latest imported assistant message."""
-    target = _peer_target(agent_id)
+    target = peer_target(agent_id, "agent_id")
     host = attachment_transport.require_host_client("meiva.agents.get_last_message")
     return host.agent_last_message(target)
 
 
 def get_status(agent_id: int | UUID | str) -> AgentStatusRow:
     """Read an agent's UUID, alias, label, and current status by alias or UUID."""
-    target = _peer_target(agent_id)
+    target = peer_target(agent_id, "agent_id")
     host = attachment_transport.require_host_client("meiva.agents.get_status")
     return host.agent_status(target)

@@ -173,6 +173,7 @@ async def test_meiva_schedules_create_and_run_now_reach_the_host_service(tmp_pat
     answer = object_of(json.loads, out)
     assert is_object_dict(answer)
     assert answer["owner"] == 307 and answer["target"] == 307
+    assert answer["target_uuid"] == str(GRANDCHILD)
     assert answer["status"] == "scheduled"
     assert answer["missing"] == "schedule 4242 does not exist"
 

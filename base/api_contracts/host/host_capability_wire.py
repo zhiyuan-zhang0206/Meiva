@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 from typing import Annotated, ClassVar, Literal
+from uuid import UUID
 
 from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field
 
@@ -57,7 +58,7 @@ class CreateSchedule(SdkWire):
     name: Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
     trigger_kind: ScheduleTriggerKind
     message: Annotated[str, Field(min_length=1, pattern=r"\S")]
-    target: AgentAlias | None = None
+    target: AgentAlias | UUID | None = None
     run_at: AwareDatetime | None = None
     cron_expr: Annotated[str, Field(min_length=1, max_length=256)] | None = None
     interval_seconds: Annotated[int, Field(ge=30)] | None = None

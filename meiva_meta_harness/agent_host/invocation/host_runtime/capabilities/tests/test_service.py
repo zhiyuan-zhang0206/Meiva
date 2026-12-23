@@ -9,6 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.host.host_capability_wire import BornAncestor
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.decisions import (
     ScheduleSpec,
@@ -18,7 +19,16 @@ from meiva_meta_harness.domain.inbox.host_write import (
     NotCurrentHostError,
 )
 
-from .service_fixture import CHILD, GRANDCHILD, ROOT, CapabilityHost, capability_host
+from .service_fixture import (
+    CHILD,
+    GRANDCHILD,
+    REMOTE,
+    ROOT,
+    CapabilityHost,
+    RecordedDirectory,
+    RecordedPeer,
+    capability_host,
+)
 
 
 @pytest.fixture
@@ -60,6 +70,22 @@ async def test_a_named_target_receives_the_message_and_an_unknown_one_is_refused
     assert (row["target_agent_uuid"], row["target_alias"]) == (str(ROOT), 305)
     with pytest.raises(LookupError, match="Unknown agent: 999"):
         _ = await host.service.create_schedule(_every(target=999), creator=CHILD)
+
+
+async def test_a_target_named_by_uuid_needs_no_alias(tmp_path: Path) -> None:
+    unnamed = RosterAgent(
+        agent=REMOTE,
+        node="air",
+        alias=None,
+        label=None,
+        harness="meiva",
+        display_to_user=False,
+        last_active_at=None,
+    )
+    host = capability_host(tmp_path, peer=RecordedPeer(directory=RecordedDirectory((unnamed,))))
+    for target in (REMOTE, str(REMOTE)):
+        row = await host.service.create_schedule(_every(target=target), creator=CHILD)
+        assert (row["target_agent_uuid"], row["target_alias"]) == (str(REMOTE), None)
 
 
 async def test_a_caller_without_an_agent_identity_creates_a_node_schedule(

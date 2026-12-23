@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import builtins
 from datetime import datetime
+from uuid import UUID
 
 from base.api_contracts.host.host_capability_wire import CreateSchedule
 from base.api_contracts.host.schedule_capability import (
@@ -12,6 +13,7 @@ from base.api_contracts.host.schedule_capability import (
     ScheduleTriggerKind,
 )
 from meiva.sdk_surface import attachment_transport
+from meiva.sdk_surface.validation import peer_target
 
 __all_for_meiva__ = [
     "Schedule",
@@ -34,7 +36,7 @@ def _create(
     name: str,
     trigger_kind: ScheduleTriggerKind,
     message: str,
-    target_agent_id: int | None,
+    target_agent_id: int | UUID | str | None,
     run_at: datetime | None,
     cron_expr: str | None,
     interval_seconds: int | None,
@@ -47,7 +49,7 @@ def _create(
         name=name,
         trigger_kind=trigger_kind,
         message=message,
-        target=target_agent_id,
+        target=None if target_agent_id is None else peer_target(target_agent_id, "target_agent_id"),
         run_at=run_at,
         cron_expr=cron_expr,
         interval_seconds=interval_seconds,
@@ -65,7 +67,7 @@ def at(
     *,
     name: str,
     message: str,
-    target_agent_id: int | None = None,
+    target_agent_id: int | UUID | str | None = None,
     timezone: str | None = None,
     timeout_seconds: int = 600,
     description: str | None = None,
@@ -73,8 +75,8 @@ def at(
 ) -> Schedule:
     """Create a one-shot schedule; a missed instant fires once after machine recovery.
 
-    At `run_at` the machine delivers `message` to `target_agent_id`, which defaults
-    to you. You own the schedule.
+    At `run_at` the machine delivers `message` to `target_agent_id`, an Agent's UUID or
+    alias, which defaults to you. You own the schedule.
     """
     if run_at.utcoffset() is None:
         raise ValueError("run_at must be timezone-aware")
@@ -98,7 +100,7 @@ def cron(
     *,
     name: str,
     message: str,
-    target_agent_id: int | None = None,
+    target_agent_id: int | UUID | str | None = None,
     timezone: str | None = None,
     timeout_seconds: int = 600,
     description: str | None = None,
@@ -106,8 +108,8 @@ def cron(
 ) -> Schedule:
     """Create a cron schedule whose fires never overlap or replay old missed slots.
 
-    Each fire delivers `message` to `target_agent_id`, which defaults to you.
-    `expression` is read in `timezone`, an IANA name that defaults to your machine's
+    Each fire delivers `message` to `target_agent_id`, an Agent's UUID or alias, which
+    defaults to you. `expression` is read in `timezone`, an IANA name that defaults to your machine's
     system timezone. You own the schedule.
     """
     return _create(
@@ -130,7 +132,7 @@ def every(
     *,
     name: str,
     message: str,
-    target_agent_id: int | None = None,
+    target_agent_id: int | UUID | str | None = None,
     timezone: str | None = None,
     timeout_seconds: int = 600,
     description: str | None = None,
@@ -138,8 +140,8 @@ def every(
 ) -> Schedule:
     """Create a fixed-interval schedule, with at least 30 seconds between fires.
 
-    Each fire delivers `message` to `target_agent_id`, which defaults to you.
-    You own the schedule.
+    Each fire delivers `message` to `target_agent_id`, an Agent's UUID or alias, which
+    defaults to you. You own the schedule.
     """
     if interval_seconds < 30:
         raise ValueError("interval_seconds must be at least 30")
