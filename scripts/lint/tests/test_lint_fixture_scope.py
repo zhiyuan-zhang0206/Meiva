@@ -149,17 +149,9 @@ def test_configured_new_host_joins_the_default_fixture_scan(
     assert "new_component/nested/tests/conftest.py" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize(
-    "testpaths",
-    [
-        "[]",
-    ],
-)
-def test_fixture_scan_rejects_invalid_test_scope_configuration(
-    tmp_path: Path, testpaths: str
-) -> None:
+def test_fixture_scan_rejects_empty_testpaths(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text(
-        f"[tool.pytest.ini_options]\ntestpaths = {testpaths}\n", encoding="utf-8"
+        "[tool.pytest.ini_options]\ntestpaths = []\n", encoding="utf-8"
     )
     with pytest.raises((ValueError, TypeError), match="pytest testpaths"):
         _lint.main([], repo_root=tmp_path)

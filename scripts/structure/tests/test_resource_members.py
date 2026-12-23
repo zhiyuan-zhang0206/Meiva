@@ -75,26 +75,12 @@ def test_opaque_alternative_keeps_its_own_unknown(tmp_path: Path) -> None:
     )
 
 
-@pytest.mark.parametrize(
-    "alias",
-    [
-        "root",
-    ],
-)
-def test_filesystem_alias_disables_the_proof(tmp_path: Path, alias: str) -> None:
+def test_filesystem_alias_disables_the_proof(tmp_path: Path) -> None:
     root = make_repo(tmp_path)
     plugins = root / "base/plugins"
     outside = root / "base/other"
     outside.mkdir()
-    if alias == "root":
-        plugins.symlink_to(outside, target_is_directory=True)
-    else:
-        plugins.mkdir()
-        if alias == "entry":
-            (plugins / "plugin").symlink_to(outside, target_is_directory=True)
-        else:
-            (plugins / "plugin").mkdir()
-            (plugins / "plugin/config.json").symlink_to(outside / "data.json")
+    plugins.symlink_to(outside, target_is_directory=True)
     found = _collect(root)
     assert not any(fact.member is not None for fact in found.records)
     assert any("filesystem alias" in gap.reason for gap in found.unknown)

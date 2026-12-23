@@ -86,15 +86,9 @@ def test_it_keeps_the_absolute_first_party_import_statements(cache_root: pathlib
     assert found["meiva_meta_harness/cli/commands/sub/worker.py"] == ""
 
 
-@pytest.mark.parametrize(
-    "damage",
-    [
-        "not json",
-    ],
-)
-def test_a_damaged_or_foreign_cache_is_rebuilt(cache_root: pathlib.Path, damage: str) -> None:
+def test_a_damaged_cache_is_rebuilt(cache_root: pathlib.Path) -> None:
     fresh = _statements(cache_root)
-    (cache_root / cache.CACHE_PATH).write_text(damage, encoding="utf-8")
+    (cache_root / cache.CACHE_PATH).write_text("not json", encoding="utf-8")
     assert _statements(cache_root) == fresh
     assert json.loads((cache_root / cache.CACHE_PATH).read_text(encoding="utf-8"))["files"]
 

@@ -71,16 +71,11 @@ def test_resource_chain_keeps_only_final_path_and_known_missing_target(tmp_path:
     assert found.unknown == ()
 
 
-@pytest.mark.parametrize(
-    "read",
-    [
-        "open('base/data.txt')",
-    ],
-)
-def test_recognized_resource_read_without_anchor_is_unknown(tmp_path: Path, read: str) -> None:
+def test_recognized_resource_read_without_anchor_is_unknown(tmp_path: Path) -> None:
     found = evidence(
         make_repo(tmp_path),
-        "from pathlib import Path\nROOT = Path(__file__).resolve().parents[3]\n" + read,
+        "from pathlib import Path\nROOT = Path(__file__).resolve().parents[3]\n"
+        "open('base/data.txt')",
     )
     assert found.records == ()
     assert len(found.unknown) == 1
@@ -94,16 +89,10 @@ def test_known_external_absolute_resource_does_not_depend_on_checkout(tmp_path: 
     assert found.records == found.unknown == ()
 
 
-@pytest.mark.parametrize(
-    "callee",
-    [
-        "replace",
-    ],
-)
-def test_literal_mock_patch_target_is_a_runtime_import(tmp_path: Path, callee: str) -> None:
+def test_literal_mock_patch_target_is_a_runtime_import(tmp_path: Path) -> None:
     found = evidence(
         make_repo(tmp_path),
-        f"from unittest.mock import patch as replace\n{callee}('base.net.retry._sleep')\n",
+        "from unittest.mock import patch as replace\nreplace('base.net.retry._sleep')\n",
     )
     assert [fact.target for fact in found.records] == ["base.net.retry"]
     assert found.unknown == ()
@@ -163,13 +152,8 @@ def test_mutated_or_spread_tables_stay_unknown(tmp_path: Path) -> None:
     assert len(found.unknown) == 3
 
 
-@pytest.mark.parametrize(
-    "expression",
-    [
-        "Path(f'/{name}').read_text()",
-    ],
-)
-def test_open_ended_absolute_prefixes_are_not_external(tmp_path: Path, expression: str) -> None:
+def test_open_ended_absolute_prefixes_are_not_external(tmp_path: Path) -> None:
+    expression = "Path(f'/{name}').read_text()"
     root = make_repo(tmp_path)
     found = evidence(
         root,
@@ -211,17 +195,12 @@ def test_read_operations_require_eager_reads_or_proven_open_modes(
     )
 
 
-@pytest.mark.parametrize(
-    "loader",
-    [
-        "from importlib.util import spec_from_file_location as load\nload('probe', resource)",
-    ],
-)
-def test_known_read_cannot_hide_an_unsupported_file_loader(tmp_path: Path, loader: str) -> None:
+def test_known_read_cannot_hide_an_unsupported_file_loader(tmp_path: Path) -> None:
     found = evidence(
         make_repo(tmp_path),
         "from pathlib import Path\nresource = Path(__file__).resolve().parents[3] / 'base/net/retry.py'\n"
-        "resource.read_text()\n" + loader,
+        "resource.read_text()\n"
+        "from importlib.util import spec_from_file_location as load\nload('probe', resource)",
     )
     assert [read.target for read in found.resource_reads] == ["base/net/retry.py"]
     assert len(found.unknown) == 1

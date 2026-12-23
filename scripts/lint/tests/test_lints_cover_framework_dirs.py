@@ -129,19 +129,11 @@ def _assert_production_rejections(output: str, filename: str) -> None:
         assert expected in output, output
 
 
-@pytest.mark.parametrize(
-    "only",
-    [
-        True,
-    ],
-)
-def test_standalone_default_and_only_gates_keep_production_rules(
-    tmp_path: Path, only: bool
-) -> None:
+def test_standalone_only_gates_keep_production_rules(tmp_path: Path) -> None:
     root = _checker_checkout(tmp_path)
     target = "engines/embed/src/meiva_embedding_service/new.py"
-    selected = ["--only", target] if only else []
-    status, output = _gate(root, "structure", [] if not only else ["--only"])
+    selected = ["--only", target]
+    status, output = _gate(root, "structure", ["--only"])
     assert status == 0, output
     bad = (
         "from typing import TYPE_CHECKING\nimport subprocess\n_REGISTRY = {}\n"
@@ -168,6 +160,6 @@ def test_standalone_default_and_only_gates_keep_production_rules(
     forced = "engines/embed/vendor/forced.py"
     (root / forced).write_text(bad)
     _command(root, ["git", "add", "-f", forced])
-    status, output = _gate(root, "structure", ["--only", forced] if only else [])
+    status, output = _gate(root, "structure", ["--only", forced])
     assert status == 1, output
     _assert_production_rejections(output, "forced.py")

@@ -34,27 +34,15 @@ def _sites(
     return {key.split("::", 1)[1]: len(lines) for key, lines in measured.items()}
 
 
-@pytest.mark.parametrize(
-    "value",
-    [
-        "{}",
-    ],
-)
-def test_an_empty_container_is_ambient_state(tmp_path: pathlib.Path, value: str) -> None:
+def test_an_empty_container_is_ambient_state(tmp_path: pathlib.Path) -> None:
+    value = "{}"
     sites = _sites(tmp_path, f"_REGISTRY = {value}\n")
 
     assert sites == {"ambient-container:_REGISTRY": 1}
 
 
-@pytest.mark.parametrize(
-    "mutation",
-    [
-        "_TABLE.update(extra)",
-    ],
-)
-def test_a_filled_table_is_ambient_when_the_module_mutates_it(
-    tmp_path: pathlib.Path, mutation: str
-) -> None:
+def test_a_filled_table_is_ambient_when_the_module_mutates_it(tmp_path: pathlib.Path) -> None:
+    mutation = "_TABLE.update(extra)"
     source = f"_TABLE = {{'a': [1]}}\n\ndef fill(extra, v):\n    {mutation}\n"
 
     assert _sites(tmp_path, source) == {"ambient-container:_TABLE": 1}
@@ -80,21 +68,11 @@ def test_a_holder_object_is_an_ambient_instance(tmp_path: pathlib.Path) -> None:
     assert _sites(tmp_path, source) == {"ambient-instance:_STATE": 1}
 
 
-@pytest.mark.parametrize(
-    "definition",
-    [
-        (
-            "from dataclasses import dataclass\n\n@dataclass(frozen=True)\n"
-            "class _Limits:\n    cap: int\n\n_LIMITS = _Limits(3)"
-        ),
-    ],
-    ids=[
-        "frozen-dataclass",
-    ],
-)
-def test_an_instance_of_a_value_class_is_not_ambient(
-    tmp_path: pathlib.Path, definition: str
-) -> None:
+def test_an_instance_of_a_value_class_is_not_ambient(tmp_path: pathlib.Path) -> None:
+    definition = (
+        "from dataclasses import dataclass\n\n@dataclass(frozen=True)\n"
+        "class _Limits:\n    cap: int\n\n_LIMITS = _Limits(3)"
+    )
     assert _sites(tmp_path, definition + "\n") == {}
 
 
@@ -117,16 +95,10 @@ def test_wiring_pure_constants_and_write_only_handles_are_not_ambient(
     assert _sites(tmp_path, header + line + "\n") == {}
 
 
-@pytest.mark.parametrize(
-    "line",
-    [
-        "_V = ContextVar('v')",
-    ],
-)
-def test_a_contextvar_is_its_own_rule_not_wiring(tmp_path: pathlib.Path, line: str) -> None:
+def test_a_contextvar_is_its_own_rule_not_wiring(tmp_path: pathlib.Path) -> None:
     header = "import contextvars\nfrom contextvars import ContextVar\nfrom contextvars import ContextVar as CV\n\n"
 
-    assert _sites(tmp_path, header + line + "\n") == {"contextvar:_V": 1}
+    assert _sites(tmp_path, header + "_V = ContextVar('v')\n") == {"contextvar:_V": 1}
 
 
 @pytest.mark.parametrize(

@@ -28,14 +28,10 @@ def test_link_to_an_existing_file_is_not_reported(tmp_path: Path) -> None:
     assert _targets(tmp_path, "See [the note](there.md).\n") == []
 
 
-@pytest.mark.parametrize(
-    ("shape", "body"),
-    [
-        ("fenced", "Format:\n\n```\n- [Title](path.md) — what it holds\n```\n"),
-    ],
-)
-def test_a_sample_path_is_not_a_link(shape: str, body: str, tmp_path: Path) -> None:
-    assert _targets(tmp_path, body) == [], f"{shape} sample was read as a link"
+def test_a_sample_path_is_not_a_link(tmp_path: Path) -> None:
+    assert _targets(tmp_path, "Format:\n\n```\n- [Title](path.md) — what it holds\n```\n") == [], (
+        "fenced sample was read as a link"
+    )
 
 
 def test_the_planned_marker_exempts_the_link_it_follows(tmp_path: Path) -> None:
@@ -45,27 +41,15 @@ def test_the_planned_marker_exempts_the_link_it_follows(tmp_path: Path) -> None:
     assert problems == []
 
 
-@pytest.mark.parametrize(
-    "link",
-    [
-        "[[gone.meiva.okf.md|the label]]",
-    ],
-)
-def test_a_dangling_wikilink_is_reported_with_or_without_a_label(link: str, tmp_path: Path) -> None:
-    target = link[2:-2].split("|", maxsplit=1)[0]
-    assert _targets(tmp_path, f"See {link} for detail.\n", nodes=_TEST_NODES) == [
-        f"`[[{target}]]` — no such OKF node"
+def test_a_dangling_labelled_wikilink_is_reported(tmp_path: Path) -> None:
+    text = "See [[gone.meiva.okf.md|the label]] for detail.\n"
+    assert _targets(tmp_path, text, nodes=_TEST_NODES) == [
+        "`[[gone.meiva.okf.md]]` — no such OKF node"
     ]
 
 
-@pytest.mark.parametrize(
-    "link",
-    [
-        "[[real.meiva.okf.md]]",
-    ],
-)
-def test_a_resolving_wikilink_is_clean(link: str, tmp_path: Path) -> None:
-    assert _targets(tmp_path, f"See {link} for detail.\n", nodes=_TEST_NODES) == []
+def test_a_resolving_wikilink_is_clean(tmp_path: Path) -> None:
+    assert _targets(tmp_path, "See [[real.meiva.okf.md]] for detail.\n", nodes=_TEST_NODES) == []
 
 
 def test_live_cli_options_reject_wrong_command(tmp_path: Path) -> None:
@@ -127,15 +111,7 @@ def test_skill_load_dir_prefix_ref_is_clean(tmp_path: Path) -> None:
     assert check_doc(doc, {}) == []
 
 
-@pytest.mark.parametrize(
-    "explicit_docs",
-    [
-        False,
-    ],
-)
-def test_scan_uses_one_repository_for_docs_and_relative_wikilinks(
-    tmp_path: Path, explicit_docs: bool
-) -> None:
+def test_scan_uses_one_repository_for_docs_and_relative_wikilinks(tmp_path: Path) -> None:
     for name, target_exists in (("present", True), ("absent", False)):
         repo = tmp_path / name
         guide = repo / "docs" / "area" / "guide.md"
@@ -148,9 +124,9 @@ def test_scan_uses_one_repository_for_docs_and_relative_wikilinks(
             other.write_text("A second basename forces relative resolution.\n")
         run_bounded(["git", "init", "-q", str(repo)], timeout=10).check_returncode()
         run_bounded(["git", "-C", str(repo), "add", "."], timeout=10).check_returncode()
-        assert check_doc_references.main(
-            repo=repo, commands={}, docs=[guide] if explicit_docs else None
-        ) == (0 if target_exists else 1)
+        assert check_doc_references.main(repo=repo, commands={}, docs=None) == (
+            0 if target_exists else 1
+        )
 
 
 @pytest.mark.parametrize("axis", ["postmortems"])

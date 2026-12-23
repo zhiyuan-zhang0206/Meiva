@@ -17,24 +17,16 @@ def evidence(root: Path, text: str) -> facts.Evidence:
     )
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
-        "import os\npatch.dict(os.environ, {})",
-    ],
-)
-def test_stdlib_mapping_object_does_not_use_string_importer(tmp_path: Path, source: str) -> None:
-    found = evidence(make_repo(tmp_path), "from unittest.mock import patch\n" + source)
+def test_stdlib_mapping_object_does_not_use_string_importer(tmp_path: Path) -> None:
+    found = evidence(
+        make_repo(tmp_path),
+        "from unittest.mock import patch\nimport os\npatch.dict(os.environ, {})",
+    )
     assert found.records == found.unknown == ()
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
-        "import base.net.retry as target\npatch.multiple(target, backoff=None)",
-    ],
-)
-def test_module_object_keeps_static_import_without_dynamic_gap(tmp_path: Path, source: str) -> None:
+def test_module_object_keeps_static_import_without_dynamic_gap(tmp_path: Path) -> None:
+    source = "import base.net.retry as target\npatch.multiple(target, backoff=None)"
     found = evidence(make_repo(tmp_path), "from unittest.mock import patch\n" + source)
     assert [(record.kind, record.target) for record in found.records] == [
         (facts.FactKind.IMPORT, "base.net.retry")
@@ -55,16 +47,10 @@ def test_unproven_object_target_stays_unknown(tmp_path: Path, source: str) -> No
     assert "not bounded literal text" in found.unknown[0].reason
 
 
-@pytest.mark.parametrize(
-    "callee",
-    [
-        "patch.dict",
-    ],
-)
-def test_string_forms_continue_to_import_target(tmp_path: Path, callee: str) -> None:
+def test_the_patch_dict_string_form_imports_its_target(tmp_path: Path) -> None:
     found = evidence(
         make_repo(tmp_path),
-        f"from unittest.mock import patch\n{callee}('base.net.retry.REGISTRY')\n",
+        "from unittest.mock import patch\npatch.dict('base.net.retry.REGISTRY')\n",
     )
     assert [(record.kind, record.target) for record in found.records] == [
         (facts.FactKind.DYNAMIC_IMPORT, "base.net.retry")

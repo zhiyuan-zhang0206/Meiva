@@ -63,15 +63,10 @@ sys.path.insert(0, "/somewhere")
 """
 
 
-@pytest.mark.parametrize(
-    "location",
-    [
-        "base/pkg/tests/test_x.py",
-    ],
-)
 def test_ast_rules_do_not_govern_a_package_tests_directory(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], location: str
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    location = "base/pkg/tests/test_x.py"
     pkg = location.split("/", 1)[0]
     _module(tmp_path / "meizel.toml", f'[roles]\napplication = ["{pkg}"]\n')
     _module(tmp_path / f"{pkg}/__init__.py", "")
@@ -81,16 +76,11 @@ def test_ast_rules_do_not_govern_a_package_tests_directory(
     assert capsys.readouterr().out == ""
 
 
-@pytest.mark.parametrize(
-    "location",
-    [
-        "base/pkg/mod.py",
-    ],
-)
 def test_the_same_source_outside_tests_is_governed(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], location: str
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The control: the exemption is the location, not a weakened rule."""
+    location = "base/pkg/mod.py"
     pkg = location.split("/", 1)[0]
     _module(tmp_path / "meizel.toml", f'[roles]\napplication = ["{pkg}"]\n')
     _module(tmp_path / f"{pkg}/__init__.py", "")

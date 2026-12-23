@@ -150,22 +150,13 @@ def test_an_allowed_test_passes_and_a_file_that_is_gone_makes_its_entry_stale(
     assert "stale entry `tests/ci/test_workflow.py`: the file no longer exists" in out
 
 
-@pytest.mark.parametrize(
-    ("entry", "message"),
-    [
-        (("harness", "x"), "has category 'harness'"),
-    ],
-)
-def test_an_allowed_entry_needs_a_known_category_and_a_reason(
-    repo: pathlib.Path,
-    capsys: pytest.CaptureFixture[str],
-    entry: tuple[str, str],
-    message: str,
+def test_an_allowed_entry_needs_a_known_category(
+    repo: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _track(repo, "tests/ci/test_workflow.py")
-    status, out, _ = _run(repo, capsys, allowed={"tests/ci/test_workflow.py": entry})
+    status, out, _ = _run(repo, capsys, allowed={"tests/ci/test_workflow.py": ("harness", "x")})
     assert status == 1
-    assert message in out
+    assert "has category 'harness'" in out
 
 
 # ------------------------------------------------------------------ explicit paths and --only
@@ -251,15 +242,10 @@ def test_suggest_names_the_lowest_package_that_may_hold_the_test(repo: pathlib.P
     assert "base.net.retry, meiva_harness.own.hosted" in message
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
-        "from meiva_harness.own import hosted\nfrom base.net import retry\nhosted.admit()\nretry.backoff()\n",
-    ],
-)
 def test_complete_cross_package_subjects_prove_root_without_registration(
-    repo: pathlib.Path, capsys: pytest.CaptureFixture[str], source: str
+    repo: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    source = "from meiva_harness.own import hosted\nfrom base.net import retry\nhosted.admit()\nretry.backoff()\n"
     _track(repo, "tests/components/agent/test_integration.py", source)
     assert _run(repo, capsys) == (0, "", "")
 

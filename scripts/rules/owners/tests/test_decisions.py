@@ -41,13 +41,8 @@ def test_sqlite_connect_references_require_the_owner(source: str, line: int) -> 
     assert decisions.owner_bypasses(_parse(source), "base/db/sqlite/write.py", (), _TABLE) == {}
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
-        "from langgraph.checkpoint.sqlite import SqliteSaver\nSqliteSaver(owned_conn)",
-    ],
-)
-def test_sqlite_boundary_permits_other_savers_and_connections_it_already_owns(source: str) -> None:
+def test_sqlite_boundary_permits_a_saver_on_an_owned_connection() -> None:
+    source = "from langgraph.checkpoint.sqlite import SqliteSaver\nSqliteSaver(owned_conn)"
     assert decisions.owner_bypasses(_parse(source), "gateway/db.py", (), _TABLE) == {}
 
 

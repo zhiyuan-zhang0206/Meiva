@@ -35,17 +35,9 @@ def _sites(
     return {key.split("::", 1)[1]: len(lines) for key, lines in measured.items()}
 
 
-@pytest.mark.parametrize(
-    "line",
-    [
-        "HOME = os.environ['HOME']",
-    ],
-)
-def test_reading_the_environment_while_importing_is_reported(
-    tmp_path: pathlib.Path, line: str
-) -> None:
+def test_reading_the_environment_while_importing_is_reported(tmp_path: pathlib.Path) -> None:
     header = "import os, time\nfrom pathlib import Path\n\n"
-    sites = _sites(tmp_path, header + line + "\n")
+    sites = _sites(tmp_path, header + "HOME = os.environ['HOME']\n")
 
     assert len(sites) == 1
     assert next(iter(sites)).startswith("import-time-read:")
@@ -66,13 +58,8 @@ def test_a_lazy_read_inside_a_function_or_lambda_is_not_import_time(
     assert _sites(tmp_path, source) == {}
 
 
-@pytest.mark.parametrize(
-    "line",
-    [
-        "IS_MACOS = sys.platform == 'darwin'",
-    ],
-)
-def test_a_platform_constant_is_a_host_fact(tmp_path: pathlib.Path, line: str) -> None:
+def test_a_platform_constant_is_a_host_fact(tmp_path: pathlib.Path) -> None:
+    line = "IS_MACOS = sys.platform == 'darwin'"
     sites = _sites(tmp_path, f"import os, platform, sys\n\n{line}\n")
 
     assert len(sites) == 1

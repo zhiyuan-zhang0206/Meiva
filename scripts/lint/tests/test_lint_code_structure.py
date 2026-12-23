@@ -61,16 +61,10 @@ def _isolated_repo(tmp_path: pathlib.Path) -> None:
         1001,
     ],
 )
-@pytest.mark.parametrize(
-    "scope",
-    [
-        "base",
-    ],
-)
 def test_line_budget_boundary(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], scope: str, lines: int
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], lines: int
 ) -> None:
-    _write(tmp_path, f"{scope}/example.py", lines)
+    _write(tmp_path, "base/example.py", lines)
 
     assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == (
         1 if lines > 1000 else 0
@@ -78,7 +72,7 @@ def test_line_budget_boundary(
 
     output = capsys.readouterr().out
     if lines > 1000:
-        assert f"{scope}/example.py:{lines}:" in output
+        assert f"base/example.py:{lines}:" in output
         assert "cohesive subpackage" in output
         assert "hard ceiling" in output
     else:
@@ -143,28 +137,22 @@ def test_explicit_directory_checks_itself_and_descendants_only(
     assert "unrelated" not in output
 
 
-@pytest.mark.parametrize(
-    "scope",
-    [
-        "base",
-    ],
-)
-def test_ast_rules_apply_to_application_and_tooling_roles(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], scope: str
+def test_ast_rules_apply_to_application_code(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    path = _write(tmp_path, f"{scope}/example.py", 0)
+    path = _write(tmp_path, "base/example.py", 0)
     path.write_text(
         "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import example\n",
         encoding="utf-8",
     )
     role = _write(tmp_path, "meizel.toml", 0)
-    role.write_text(f'[roles]\napplication = ["{scope}"]\n', encoding="utf-8")
-    _write(tmp_path, f"{scope}/__init__.py", 0)
-    _git(tmp_path, "add", "meizel.toml", f"{scope}/__init__.py")
+    role.write_text('[roles]\napplication = ["base"]\n', encoding="utf-8")
+    _write(tmp_path, "base/__init__.py", 0)
+    _git(tmp_path, "add", "meizel.toml", "base/__init__.py")
 
     assert lcs.main([], repo_root=tmp_path, comparison_base="HEAD", parse_ast=ast.parse) == 1
     output = capsys.readouterr().out
-    assert f"{scope}/example.py:2:" in output
+    assert "base/example.py:2:" in output
     assert "`if TYPE_CHECKING:` is banned" in output
     assert "this is an application, not a library" in output
     assert "docs/conventions/python-conventions.md" in output
@@ -214,16 +202,9 @@ def test_nesting_semantics(body: str, depth: int) -> None:
     assert quality.max_depth(ast.parse(body).body) == depth
 
 
-@pytest.mark.parametrize(
-    "ref",
-    [
-        "missing-structure-base",
-    ],
-)
 def test_explicit_unresolvable_base_fails(
-    tmp_path: pathlib.Path,
-    capsys: pytest.CaptureFixture[str],
-    ref: str,
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    ref = "missing-structure-base"
     assert lcs.main([], repo_root=tmp_path, env_base=ref, parse_ast=ast.parse) == 1
     assert f"LINT_STRUCTURE_BASELINE_BASE={ref!r} cannot resolve" in capsys.readouterr().out

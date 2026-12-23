@@ -17,14 +17,8 @@ def _python(source: str) -> list[int]:
 # meiva:note
 # The five samples the rule was asked for: three presence tests it reports and two value tests it
 # leaves alone.
-@pytest.mark.parametrize(
-    ("source", "line"),
-    [
-        ('import os\nif "OPENAI_API_KEY" in os.environ:\n    pass\n', 2),
-    ],
-)
-def test_a_python_presence_test_is_reported(source: str, line: int) -> None:
-    assert _python(source) == [line]
+def test_a_python_presence_test_is_reported() -> None:
+    assert _python('import os\nif "OPENAI_API_KEY" in os.environ:\n    pass\n') == [2]
 
 
 def test_a_shell_presence_test_is_reported() -> None:

@@ -135,11 +135,6 @@ def test_sqlite_write_shapes_reject_sleep(context: str) -> None:
     assert errors[0][0] == 2
 
 
-@pytest.mark.parametrize(
-    "context",
-    [
-        "HOST_DB.read(database, timeout_s=timeout)",
-    ],
-)
-def test_other_contexts_do_not_hold_the_sqlite_write_lock(context: str) -> None:
-    assert _lint.scan_source(f"with {context}:\n    time.sleep(1)\n") == []
+def test_a_database_read_does_not_hold_the_sqlite_write_lock() -> None:
+    source = "with HOST_DB.read(database, timeout_s=timeout):\n    time.sleep(1)\n"
+    assert _lint.scan_source(source) == []

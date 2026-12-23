@@ -60,13 +60,8 @@ def test_clean_or_binary_file_passes(
     assert capsys.readouterr() == ("", "")
 
 
-@pytest.mark.parametrize(
-    "rel",
-    [
-        "frontend/locales/zh/app.json",
-    ],
-)
-def test_content_is_scanned(repo: Path, rel: str) -> None:
+def test_content_is_scanned(repo: Path) -> None:
+    rel = "frontend/locales/zh/app.json"
     _write(repo, rel, "\u4e2d\n")
     assert gate.main([rel], repo_root=repo) == 1
 

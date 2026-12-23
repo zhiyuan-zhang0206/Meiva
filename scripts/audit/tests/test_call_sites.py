@@ -45,13 +45,8 @@ def test_a_call_without_the_parameter_is_reported_as_missing() -> None:
 # meiva:note
 # An expanded argument list proves nothing in either direction, so it is never reported as missing:
 # an `--enforce` run stays red only for a call that demonstrably cannot carry the parameter.
-@pytest.mark.parametrize(
-    "call",
-    [
-        "build(*args)",
-    ],
-)
-def test_an_expanded_argument_list_is_unproven_not_missing(call: str) -> None:
+def test_an_expanded_argument_list_is_unproven_not_missing() -> None:
+    call = "build(*args)"
     assert _judge(("caller/go.py", f"def go(build, args, kwargs):\n    {call}\n")) == (
         [("caller/go.py", 2, UNPROVEN)],
         1,
@@ -101,15 +96,9 @@ def test_a_prose_string_that_mentions_a_call_is_not_a_finding() -> None:
     assert _judge_full(("caller/prose.py", source)) == []
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "build",
-    ],
-)
-def test_a_spec_that_does_not_parse_is_an_error_not_an_empty_search(text: str) -> None:
+def test_a_spec_that_does_not_parse_is_an_error_not_an_empty_search() -> None:
     with pytest.raises(ValueError):
-        parse_call_spec(text)
+        parse_call_spec("build")
 
 
 def _tree(tmp_path: Path, text: str = "def go(build):\n    build()\n") -> Path:

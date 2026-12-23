@@ -74,20 +74,14 @@ def test_every_tracked_directory_has_the_same_cap(
     assert (f"{directory}: directory has 21 direct entries" in output) == (count > 20)
 
 
-@pytest.mark.parametrize(
-    "extension",
-    [
-        ".md",
-    ],
-)
-def test_changed_files_of_every_suffix_check_their_directory(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], extension: str
+def test_a_changed_markdown_file_checks_its_directory(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     folder = tmp_path / "docs"
     folder.mkdir()
     for index in range(20):
         (folder / f"entry_{index}.md").write_text("Documentation.\n", encoding="utf-8")
-    changed = folder / f"extra{extension}"
+    changed = folder / "extra.md"
     changed.write_bytes(b"x = 1\n")
     _track(folder)
 
@@ -140,29 +134,17 @@ def test_untracked_local_artifacts_do_not_add_slots(
     assert "| directory-entries | docs | 20 | 20 | 0 | **yes** |" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize(
-    "mode",
-    [
-        "exit",
-    ],
-)
 def test_real_cli_fails_when_the_tracked_query_cannot_establish_structure(
-    tmp_path: pathlib.Path, mode: str
+    tmp_path: pathlib.Path,
 ) -> None:
     git = shutil.which("git")
     assert git is not None
     binaries = tmp_path / "bin"
     binaries.mkdir()
     shim = binaries / "git"
-    output = {
-        "exit": "raise SystemExit(73)",
-        "truncated": "sys.stdout.write('docs/a.md')",
-        "empty_path": "sys.stdout.write('\\0')",
-        "dot_path": "sys.stdout.write('.\\0')",
-    }[mode]
     shim.write_text(
         f"#!{sys.executable}\nimport os, sys\n"
-        f"if 'ls-files' in sys.argv:\n    {output}\n    raise SystemExit(0)\n"
+        f"if 'ls-files' in sys.argv:\n    raise SystemExit(73)\n"
         f"os.execv({git!r}, [{git!r}, *sys.argv[1:]])\n",
         encoding="utf-8",
     )

@@ -13,17 +13,12 @@ def _inputs(text: str) -> executed.Inputs:
     return executed.inputs(ast.parse(text), _PATH)
 
 
-@pytest.mark.parametrize(
-    "launch",
-    [
-        "subprocess.run([sys.executable, '-c', code])",
-    ],
-)
-def test_single_literal_binding_reaches_real_python_argv(launch: str) -> None:
+def test_single_literal_binding_reaches_real_python_argv() -> None:
     found = _inputs(
         "import sys, subprocess, asyncio\n"
         "code = 'from base.db import pool'\n"
-        "sample = 'from meiva_harness.agent.execution import child'\n" + launch
+        "sample = 'from meiva_harness.agent.execution import child'\n"
+        "subprocess.run([sys.executable, '-c', code])"
     )
     assert [source.text for source in found.sources] == ["from base.db import pool"]
     assert found.unresolved == []
@@ -46,24 +41,15 @@ def test_transparent_local_helper_uses_callers_literal_or_single_binding() -> No
     assert found.unresolved == []
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "import sys\nsource = 'import base.config'\nprint(sys.executable, source)",
-    ],
-)
-def test_non_execution_data_and_non_python_c_argv_are_not_source(text: str) -> None:
+def test_non_execution_data_is_not_source() -> None:
+    text = "import sys\nsource = 'import base.config'\nprint(sys.executable, source)"
     assert _inputs(text) == executed.Inputs()
 
 
-@pytest.mark.parametrize(
-    "body",
-    [
-        "code = make_code()\n",
-    ],
-)
-def test_unsupported_source_values_keep_path_line_and_reason(body: str) -> None:
-    text = "import sys, subprocess\n" + body + "subprocess.run([sys.executable, '-c', code])"
+def test_unsupported_source_values_keep_path_line_and_reason() -> None:
+    text = (
+        "import sys, subprocess\ncode = make_code()\nsubprocess.run([sys.executable, '-c', code])"
+    )
     found = _inputs(text)
     assert found.sources == []
     assert found.unresolved == [
@@ -102,27 +88,15 @@ def test_aliased_dynamic_imports_match_python_execution(pytester: pytest.Pyteste
     assert facts.unresolved == []
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
-        "import !broken",
-    ],
-)
-def test_unresolved_embedded_targets_and_invalid_source_remain_explicit(source: str) -> None:
-    facts = executed.import_facts(executed.Source(14, source), _PATH)
+def test_invalid_embedded_source_remains_explicit() -> None:
+    facts = executed.import_facts(executed.Source(14, "import !broken"), _PATH)
     assert [(u.path, u.line) for u in facts.unresolved] == [(_PATH, 14)]
 
 
-@pytest.mark.parametrize(
-    "operand",
-    [
-        "dynamic",
-    ],
-)
-def test_unknown_option_operand_still_retains_a_gap(operand: str) -> None:
+def test_unknown_option_operand_still_retains_a_gap() -> None:
     found = _inputs(
         "import sys, subprocess\n"
-        f"subprocess.run([sys.executable, '-X', {operand}, '-c', 'import base.config'])"
+        "subprocess.run([sys.executable, '-X', dynamic, '-c', 'import base.config'])"
     )
     assert found.sources == []
     assert found.unresolved == [

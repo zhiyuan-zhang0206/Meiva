@@ -149,17 +149,11 @@ def test_a_longer_path_or_dotted_name_is_not_a_reference() -> None:
     assert [hit.line for hit in report.groups["strings"]] == [1]
 
 
-@pytest.mark.parametrize(
-    ("raw", "message"),
-    [
-        ("pkg.engine:nope", "binds no top-level name 'nope'"),
-    ],
-)
-def test_resolution_fails_fast_on_unknown_targets(raw: str, message: str) -> None:
+def test_resolution_fails_fast_on_unknown_targets() -> None:
     repo = finder.index_repo(FILES)
 
-    with pytest.raises(ValueError, match=message):
-        finder.resolve(raw, repo)
+    with pytest.raises(ValueError, match="binds no top-level name 'nope'"):
+        finder.resolve("pkg.engine:nope", repo)
 
 
 class _Group(BaseModel):

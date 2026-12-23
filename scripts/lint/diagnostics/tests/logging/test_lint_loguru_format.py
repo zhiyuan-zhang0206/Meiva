@@ -25,13 +25,8 @@ def test_positional_args_without_any_field_are_flagged() -> None:
     assert "no `{}` field" in violations[0][1]
 
 
-@pytest.mark.parametrize(
-    "src",
-    [
-        'from base.log import logger\nlogger.warning("gate for {} raised: {}", name, exc)\n',
-    ],
-)
-def test_correct_or_unverifiable_calls_are_clean(src: str) -> None:
+def test_a_correct_call_is_clean() -> None:
+    src = 'from base.log import logger\nlogger.warning("gate for {} raised: {}", name, exc)\n'
     assert _lines(src) == []
 
 
@@ -66,26 +61,16 @@ def test_explicit_directory_target_is_scanned(tmp_path: Path) -> None:
     assert _lint.main([str(tmp_path)]) == 1
 
 
-@pytest.mark.parametrize(
-    "src",
-    [
-        'import logging\n_log = logging.getLogger("svc")\n_log.info("n={}", n)\n',
-    ],
-)
-def test_loguru_style_fields_on_a_stdlib_logger_are_flagged(src: str) -> None:
+def test_loguru_style_fields_on_a_stdlib_logger_are_flagged() -> None:
+    src = 'import logging\n_log = logging.getLogger("svc")\n_log.info("n={}", n)\n'
     violations = _lint.violations_in_source(src)
     assert len(violations) == 1
     assert "stdlib logging call" in violations[0][1]
     assert "%s" in violations[0][1]
 
 
-@pytest.mark.parametrize(
-    "src",
-    [
-        'import logging\n_log = logging.getLogger("a")\n_log.info("n=%s", n)\n',
-    ],
-)
-def test_correct_or_unverifiable_stdlib_calls_are_clean(src: str) -> None:
+def test_a_correct_stdlib_call_is_clean() -> None:
+    src = 'import logging\n_log = logging.getLogger("a")\n_log.info("n=%s", n)\n'
     assert _lines(src) == []
 
 
@@ -105,24 +90,14 @@ def test_a_module_with_both_loggers_is_judged_per_variable() -> None:
     assert "loguru call" in violations[1][1]
 
 
-@pytest.mark.parametrize(
-    "src",
-    [
-        'from base.log import logger\nlogger.warning("gate raised", exc_info=True)\n',
-    ],
-)
-def test_exc_info_on_a_loguru_call_is_flagged(src: str) -> None:
+def test_exc_info_on_a_loguru_call_is_flagged() -> None:
+    src = 'from base.log import logger\nlogger.warning("gate raised", exc_info=True)\n'
     violations = _lint.violations_in_source(src)
     assert len(violations) == 1
     assert "exc_info" in violations[0][1]
     assert "opt(exception=True)" in violations[0][1]
 
 
-@pytest.mark.parametrize(
-    "src",
-    [
-        'import logging\n_log = logging.getLogger("svc")\n_log.warning("failed", exc_info=True)\n',
-    ],
-)
-def test_exc_info_outside_loguru_log_calls_is_clean(src: str) -> None:
+def test_exc_info_outside_loguru_log_calls_is_clean() -> None:
+    src = 'import logging\n_log = logging.getLogger("svc")\n_log.warning("failed", exc_info=True)\n'
     assert _lines(src) == []

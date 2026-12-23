@@ -1,27 +1,14 @@
 import ast
 
-import pytest
-
 from scripts.structure.imports import bindings
 
 
-@pytest.mark.parametrize(
-    ("source", "root_scope", "names"),
-    [
-        (
-            "def outer():\n local = before\n def inner(arg=default):\n  hidden = body\n after = local\n",
-            True,
-            ["local", "before", "default", "after", "local"],
-        ),
-    ],
-)
-def test_local_names_follow_scope_boundaries(
-    source: str, root_scope: bool, names: list[str]
-) -> None:
+def test_local_names_follow_scope_boundaries() -> None:
+    source = (
+        "def outer():\n local = before\n def inner(arg=default):\n  hidden = body\n after = local\n"
+    )
     tree = ast.parse(source)
-    scope = tree.body[0] if root_scope else tree
-    if isinstance(scope, ast.Assign):
-        scope = scope.value
+    scope = tree.body[0]
 
     found = [
         node.id
@@ -29,7 +16,7 @@ def test_local_names_follow_scope_boundaries(
         if isinstance(node, ast.Name)
     ]
 
-    assert found == names
+    assert found == ["local", "before", "default", "after", "local"]
 
 
 def test_binding_scan_keeps_rebinding_and_attribute_writes_opaque() -> None:
