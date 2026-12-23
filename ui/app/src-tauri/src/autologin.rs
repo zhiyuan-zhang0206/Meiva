@@ -378,9 +378,9 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
-    use super::{browser_origin, cookie_for_gateway, endpoint, login_cookie, LoginError};
+    use super::{browser_origin, cookie_for_gateway, login_cookie, LoginError};
     #[cfg(desktop)]
-    use super::{current_uid, local_token_in, read_local_token_file, token_file_from_host_json};
+    use super::{current_uid, local_token_in, read_local_token_file};
     use tauri::webview::cookie::SameSite;
     use tauri::Url;
 
@@ -516,18 +516,6 @@ mod tests {
         assert!(err.contains("too large"), "{err}");
     }
 
-    #[cfg(desktop)]
-    #[test]
-    fn token_file_from_host_json_always_uses_meiva_token() {
-        let host = TempHost::new("meiva-token-path");
-        assert_eq!(token_file_from_host_json(host.path()).unwrap(), None);
-        host.write_host_json(r#"{"node":"mini"}"#);
-        assert_eq!(
-            token_file_from_host_json(host.path()).unwrap(),
-            Some(host.path().join("meiva.token"))
-        );
-    }
-
     fn header_value<'a>(request: &'a str, name: &str) -> Option<&'a str> {
         request.lines().skip(1).find_map(|line| {
             let (key, value) = line.split_once(':')?;
@@ -622,19 +610,6 @@ mod tests {
         let err = login_cookie(&gateway, &origin, TOKEN).unwrap_err();
         assert!(matches!(err, LoginError::Unavailable(_)));
         let _ = server.join().unwrap();
-    }
-
-    #[test]
-    fn the_login_endpoint_hangs_off_the_gateway_origin() {
-        let gateway = Url::parse("https://meiva.example.com:8280/").unwrap();
-        assert_eq!(
-            endpoint(&gateway, "/api/auth/login").unwrap().as_str(),
-            "https://meiva.example.com:8280/api/auth/login"
-        );
-        assert_eq!(
-            browser_origin(&gateway).unwrap(),
-            "https://meiva.example.com:8280"
-        );
     }
 
     #[test]

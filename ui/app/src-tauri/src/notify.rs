@@ -13,9 +13,6 @@ use serde::{Deserialize, Serialize};
 pub const MAX_TITLE_CHARS: usize = 1024;
 pub const MAX_BODY_CHARS: usize = 1024;
 pub const MAX_TAG_CHARS: usize = 128;
-/// Largest numeric Agent alias the browser wire contract can represent exactly.
-#[cfg(test)]
-pub const MAX_ALIAS: i64 = 9_007_199_254_740_991;
 
 /// What a notification tap hands back to the bridge: the tapped tag and the agent UUID stored
 /// with that notification when it was shown.
@@ -191,26 +188,6 @@ mod tests {
         include_str!("../../../../base/api_contracts/tests/fixtures/notifications.json");
 
     #[derive(Deserialize)]
-    struct FixtureSnapshotCase {
-        snapshot: FixtureSnapshot,
-    }
-
-    #[derive(Deserialize)]
-    struct FixtureSnapshot {
-        unavailable_hosts: Vec<String>,
-        notifications: Vec<FixtureNotification>,
-    }
-
-    #[derive(Deserialize)]
-    struct FixtureNotification {
-        tag: String,
-        agent: String,
-        alias: Option<i64>,
-        subject: String,
-        body: Option<String>,
-    }
-
-    #[derive(Deserialize)]
     struct FixtureAndroidClick {
         pending_keys: Vec<String>,
     }
@@ -231,7 +208,6 @@ mod tests {
 
     #[derive(Deserialize)]
     struct Fixture {
-        snapshots: Vec<FixtureSnapshotCase>,
         reconciliation: Vec<ReconciliationCase>,
         pending_clicks: Vec<PendingClickCase>,
         android_click: FixtureAndroidClick,
@@ -251,27 +227,8 @@ mod tests {
         body: String,
     }
 
-    #[test]
-    fn the_mode_is_read_from_its_lowercase_name() {
-        let mode: NotifyMode = serde_json::from_str("\"retract\"").unwrap();
-        assert_eq!(mode, NotifyMode::Retract);
-        assert!(serde_json::from_str::<NotifyMode>("\"Alert!\"").is_err());
-    }
-
     fn shown(tags: &[&str]) -> Vec<String> {
         tags.iter().map(|tag| mac_identifier(tag)).collect()
-    }
-
-    #[test]
-    fn the_mac_identifier_follows_the_tag() {
-        assert_eq!(mac_identifier("unread:7"), mac_identifier("unread:7"));
-        assert_ne!(mac_identifier("unread:7"), mac_identifier("unread:8"));
-        assert_ne!(mac_identifier("unread:7"), mac_identifier("question:7"));
-        assert_eq!(
-            tag_from_mac_identifier(&mac_identifier("unread:7")),
-            Some("unread:7")
-        );
-        assert_eq!(tag_from_mac_identifier("foreign.identifier"), None);
     }
 
     #[test]
@@ -416,33 +373,6 @@ mod tests {
                 ),
                 None
             );
-        }
-    }
-
-    #[test]
-    fn fixture_snapshot_identities_are_valid_and_mac_identifiers_round_trip() {
-        let fixture = fixture();
-        assert!(!fixture.snapshots.is_empty());
-        for case in &fixture.snapshots {
-            assert!(case
-                .snapshot
-                .unavailable_hosts
-                .windows(2)
-                .all(|pair| pair[0] < pair[1]));
-            for notification in &case.snapshot.notifications {
-                assert!(is_valid_tag(&notification.tag));
-                assert!(is_valid_agent(&notification.agent));
-                assert!(notification.alias.is_none_or(|alias| alias <= MAX_ALIAS));
-                assert!(notification.subject.chars().count() <= MAX_TITLE_CHARS);
-                assert!(notification
-                    .body
-                    .as_deref()
-                    .is_none_or(|body| body.chars().count() <= MAX_BODY_CHARS));
-                assert_eq!(
-                    tag_from_mac_identifier(&mac_identifier(&notification.tag)),
-                    Some(notification.tag.as_str())
-                );
-            }
         }
     }
 

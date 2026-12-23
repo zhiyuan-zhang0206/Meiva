@@ -2,7 +2,6 @@ exports = ["context-panel-open.ts", "file-tree-width.ts", "live-workspace-tab.ts
 
 [uses]
 "context-panel-open.test.tsx" = ["context-panel-open.ts"]
-"file-tree-width.test.ts" = ["file-tree-width.ts"]
 
 [purity]
 "reference-url.ts" = "strict"

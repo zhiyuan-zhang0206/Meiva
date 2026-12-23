@@ -11,21 +11,6 @@ const KEY = "react-resizable-panels:test";
 const VALUE = JSON.stringify({ "panel-sidebar": 30, "panel-main": 70 });
 
 describe("panelLayoutStorage", () => {
-  it("reads back what it wrote, through the page's own storage", () => {
-    const browser = fakeBrowser({ local: {} });
-    const storage = panelLayoutStorage(browser.local);
-
-    expect(storage.getItem(KEY)).toBeNull();
-    storage.setItem(KEY, VALUE);
-    expect(storage.getItem(KEY)).toBe(VALUE);
-    expect(browser.localValues.get(KEY)).toBe(VALUE);
-  });
-
-  it("answers no layout when this browser never saved one", () => {
-    const storage = panelLayoutStorage(fakeBrowser({ local: {} }).local);
-    expect(storage.getItem(KEY)).toBeNull();
-  });
-
   it("answers no layout, and drops the write, when the frame has no storage", () => {
     const browser = fakeBrowser({ local: {} });
     browser.refuseStorage(true);

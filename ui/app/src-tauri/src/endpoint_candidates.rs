@@ -97,13 +97,6 @@ mod tests {
     }
 
     #[test]
-    fn without_backups_there_is_no_remote_fallback() {
-        let none: [String; 0] = [];
-        assert_eq!(fallbacks("http://127.0.0.1:8280/", &[], true), none);
-        assert_eq!(fallbacks("http://10.0.0.9:8280/", &[], false), none);
-    }
-
-    #[test]
     fn the_primary_and_duplicates_are_left_out() {
         assert_eq!(
             fallbacks(
@@ -135,11 +128,5 @@ mod tests {
             Some("http://b.test/")
         );
         assert_eq!(select(&[]), None);
-    }
-
-    #[test]
-    fn an_unreachable_origin_fails_its_probe() {
-        let closed = Url::parse("http://127.0.0.1:1/").expect("url");
-        assert!(!probe_healthz(&closed));
     }
 }

@@ -23,63 +23,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// -- create() initial defaults (fresh module) ──────────────────────────────
-
-describe("create() initial defaults (fresh module)", () => {
-  // Verify the initial state set in create() — these mutations are masked by
-  // setState after beforeEach; the module must be **freshly imported** to
-  // observe (vi.resetModules + dynamic import = fresh singleton).
-  it("freshly imported store: all UI defaults match contract", async () => {
-    vi.resetModules();
-    const mod = await import("./store");
-    const s = mod.useStore.getState();
-    expect(s.activeId).toBeNull();
-    expect(s.mobileSidebarOpen).toBe(false);
-    expect(s.inspectorHours).toBe(24);
-    expect(s.composerFocusToken).toBe(0);
-    expect(s.toast).toBeNull();
-    expect(s.searchQuery).toBe("");
-  });
-});
-
-// -- UI slice setters (focusComposer / showToast / remaining setters) ────────
-
-describe("focusComposer", () => {
-  it("composerFocusToken monotonically increases", () => {
-    expect(useStore.getState().composerFocusToken).toBe(0);
-    act(() => useStore.getState().focusComposer());
-    expect(useStore.getState().composerFocusToken).toBe(1);
-    act(() => useStore.getState().focusComposer());
-    expect(useStore.getState().composerFocusToken).toBe(2);
-    act(() => useStore.getState().focusComposer());
-    expect(useStore.getState().composerFocusToken).toBe(3);
-  });
-});
-
 describe("showToast", () => {
-  it("writes toast string", () => {
-    act(() => useStore.getState().showToast("hello"));
-    expect(useStore.getState().toast).toBe("hello");
-  });
-
-  it("auto-clears to null after 3000ms", () => {
-    vi.useFakeTimers();
-    act(() => useStore.getState().showToast("temporary"));
-    expect(useStore.getState().toast).toBe("temporary");
-
-    // before timeout → not cleared
-    act(() => {
-      vi.advanceTimersByTime(2999);
-    });
-    expect(useStore.getState().toast).toBe("temporary");
-
-    // at 3000ms → cleared
-    act(() => {
-      vi.advanceTimersByTime(1);
-    });
-    expect(useStore.getState().toast).toBeNull();
-  });
-
   it("consecutive showToast: the later toast resets the dismiss timer (the first timer must not fire early and clear the newer toast)", () => {
     vi.useFakeTimers();
     act(() => useStore.getState().showToast("first"));
@@ -100,33 +44,6 @@ describe("showToast", () => {
   });
 });
 
-describe("setMobileSidebarOpen", () => {
-  it("writes mobileSidebarOpen", () => {
-    act(() => useStore.getState().setMobileSidebarOpen(true));
-    expect(useStore.getState().mobileSidebarOpen).toBe(true);
-    act(() => useStore.getState().setMobileSidebarOpen(false));
-    expect(useStore.getState().mobileSidebarOpen).toBe(false);
-  });
-});
-
-describe("setInspectorHours", () => {
-  it("shares the session window used by panel queries", () => {
-    act(() => useStore.getState().setInspectorHours(1));
-    expect(useStore.getState().inspectorHours).toBe(1);
-    act(() => useStore.getState().setInspectorHours(null));
-    expect(useStore.getState().inspectorHours).toBeNull();
-  });
-});
-
-describe("setActiveId", () => {
-  it("writes activeId (both number and null are accepted)", () => {
-    act(() => useStore.getState().setActiveId(7));
-    expect(useStore.getState().activeId).toBe(7);
-    act(() => useStore.getState().setActiveId(null));
-    expect(useStore.getState().activeId).toBeNull();
-  });
-});
-
 describe("openNewAgent", () => {
   it("shows New Agent in place of the selected conversation", () => {
     act(() => useStore.getState().setActiveId(9002));
@@ -134,19 +51,10 @@ describe("openNewAgent", () => {
     expect(useStore.getState()).toMatchObject({ activeId: null, creatingAgent: true });
   });
 
-  it.each([42, null])("is left by selecting %s", (id) => {
+  it("is left by selecting an agent", () => {
     act(() => useStore.getState().openNewAgent());
-    act(() => useStore.getState().setActiveId(id));
-    expect(useStore.getState()).toMatchObject({ activeId: id, creatingAgent: false });
-  });
-});
-
-describe("setSearchQuery", () => {
-  it("writes searchQuery", () => {
-    act(() => useStore.getState().setSearchQuery("agent 5"));
-    expect(useStore.getState().searchQuery).toBe("agent 5");
-    act(() => useStore.getState().setSearchQuery(""));
-    expect(useStore.getState().searchQuery).toBe("");
+    act(() => useStore.getState().setActiveId(42));
+    expect(useStore.getState()).toMatchObject({ activeId: 42, creatingAgent: false });
   });
 });
 

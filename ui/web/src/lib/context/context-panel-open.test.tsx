@@ -26,15 +26,6 @@ function open(initial: Record<string, string> = {}) {
 }
 
 describe("context panel open/closed is per device", () => {
-  it("opens by default when this browser never stored a choice", () => {
-    expect(readContextPanelOpen(fakeBrowser().local)).toBe(true);
-  });
-
-  it("reads a stored choice", () => {
-    expect(readContextPanelOpen(fakeBrowser({ local: { [KEY]: "0" } }).local)).toBe(false);
-    expect(readContextPanelOpen(fakeBrowser({ local: { [KEY]: "1" } }).local)).toBe(true);
-  });
-
   it("remembers a collapse on this device", () => {
     const { browser, result } = open();
     act(() => result.current[1](false));

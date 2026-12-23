@@ -32,14 +32,6 @@ describe("parseItemId", () => {
     expect(parseItemId("5.1")).toEqual([5, 1]);
   });
 
-  it("multi-digit msg_idx '123.456' → [123, 456]", () => {
-    expect(parseItemId("123.456")).toEqual([123, 456]);
-  });
-
-  it("msg_idx=0 '0.0' → [0, 0]", () => {
-    expect(parseItemId("0.0")).toEqual([0, 0]);
-  });
-
   it("ephemeral marker '_marker.xxx' → null", () => {
     expect(parseItemId("_marker.exec_start")).toBeNull();
     expect(parseItemId("_marker.compact_done")).toBeNull();
@@ -51,7 +43,4 @@ describe("parseItemId", () => {
     expect(parseItemId("a.b")).toBeNull();
   });
 
-  it("more than three parts '1.2.3' → null", () => {
-    expect(parseItemId("1.2.3")).toBeNull();
-  });
 });

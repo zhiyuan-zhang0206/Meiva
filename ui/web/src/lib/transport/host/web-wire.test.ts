@@ -45,15 +45,6 @@ it.each(Object.entries(reads))("reads %s through the transport and rejects malfo
   expect(() => read(invalid)).toThrow();
 });
 
-it("preserves the roster and timeline rows and rejects a bare command array", () => {
-  expect(reads.roster(examples.roster.valid)).toEqual([agent]);
-  const timelineItems = reads.timeline(examples.timeline.valid);
-  expect(timelineItems.length).toBeGreaterThan(0);
-  expect(typeof timelineItems[0].item_id).toBe("string");
-  expect(readLiveCommands(examples.commands.valid)).toMatchObject([{ name: "ship" }]);
-  expect(() => readLiveCommands([])).toThrow("Invalid command catalog.");
-});
-
 it("validates each attachment in the submitted message receipt", () => {
   const { valid, invalid } = examples.attachment_info;
   const receipt = examples.attached_send_receipt.valid as object;

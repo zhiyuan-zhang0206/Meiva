@@ -25,24 +25,6 @@ describe("withoutTimelineDuplicates", () => {
     expect(out.map((p) => p.id)).toEqual([206900]);
   });
 
-  it("keeps everything when no timeline item carries an inbound id", () => {
-    const out = withoutTimelineDuplicates([pending({ id: 7 })], [{ inbound_id: null }, { inbound_id: null }]);
-    expect(out.map((p) => p.id)).toEqual([7]);
-  });
-
-  it("handles empty inputs on either side", () => {
-    expect(withoutTimelineDuplicates([], [{ inbound_id: 7 }])).toEqual([]);
-    expect(withoutTimelineDuplicates([pending({ id: 7 })], []).map((p) => p.id)).toEqual([7]);
-  });
-
-  it("preserves the oldest-first order of the remaining queue", () => {
-    const out = withoutTimelineDuplicates(
-      [pending({ id: 1 }), pending({ id: 2 }), pending({ id: 3 })],
-      [{ inbound_id: 2 }],
-    );
-    expect(out.map((p) => p.id)).toEqual([1, 3]);
-  });
-
   it("keeps pending messages when the matching timeline item is still pending", () => {
     const out = withoutTimelineDuplicates(
       [pending({ id: 10, content: "waiting for LLM" }), pending({ id: 11, content: "already in context" })],

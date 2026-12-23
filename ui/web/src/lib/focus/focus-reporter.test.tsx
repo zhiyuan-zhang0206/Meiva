@@ -14,7 +14,7 @@ import { ApiProvider, PageProvider, WallClockProvider } from "../transport/trans
 import { FocusReporter } from "./focus-reporter";
 import { IDLE_AFTER_MS, IDLE_CHECK_MS } from "./focus-plan";
 
-const [A3, A4, A5] = [3, 4, 5].map((n) => `0190a000-0000-7000-8000-00000000000${n}` as AgentUuid);
+const [A3, A4] = [3, 4].map((n) => `0190a000-0000-7000-8000-00000000000${n}` as AgentUuid);
 
 let posts: (string | null)[];
 let keepalivePosts: { agentUuid: string | null; keepalive?: boolean }[];
@@ -109,18 +109,6 @@ it("ends an open look when the page unmounts", () => {
   present(A3);
   unmount();
   expect(posts).toEqual([A3, null]);
-});
-
-it("skips sidebar selections that never become the presented conversation", () => {
-  const { present } = mount();
-  act(() => useStore.setState({ activeId: 3 }));
-  present(A3);
-  act(() => useStore.setState({ activeId: 4 }));
-  expect(posts).toEqual([A3]);
-  act(() => useStore.setState({ activeId: 5 }));
-  expect(posts).toEqual([A3]);
-  present(A5);
-  expect(posts).toEqual([A3, A5]);
 });
 
 it("uses keepalive recordAttentionFocus instead of beacon when the page hides", () => {

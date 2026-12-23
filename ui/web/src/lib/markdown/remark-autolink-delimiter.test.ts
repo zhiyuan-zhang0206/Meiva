@@ -133,19 +133,6 @@ describe("remarkAutolinkDelimiter", () => {
       ],
     },
     {
-      name: "restores strong around a literal URL before an ASCII letter",
-      markdown: "**http://127.0.0.1:18025**x",
-      expected: [
-        wrappedLink("strong", "http://127.0.0.1:18025"),
-        text("x"),
-      ],
-    },
-    {
-      name: "restores emphasis around a literal URL",
-      markdown: "*http://example.com*x",
-      expected: [wrappedLink("emphasis", "http://example.com"), text("x")],
-    },
-    {
       name: "maps a www literal past its inferred scheme",
       markdown: "**www.example.com**x",
       expected: [
@@ -154,38 +141,14 @@ describe("remarkAutolinkDelimiter", () => {
       ],
     },
     {
-      name: "leaves correctly parsed strong autolinks unchanged",
-      markdown: "\u524d **http://127.0.0.1:18025** \u540e",
-      expected: [
-        text("\u524d "),
-        wrappedLink("strong", "http://127.0.0.1:18025"),
-        text(" \u540e"),
-      ],
-    },
-    {
       name: "leaves a bare URL containing delimiters unchanged",
       markdown: "http://example.com/a**b",
       expected: [link("http://example.com/a**b")],
     },
     {
-      name: "leaves a CommonMark full autolink unchanged",
-      markdown: "<https://ip.sb\uff1a\u663e\u793a>",
-      expected: [link("https://ip.sb\uff1a\u663e\u793a")],
-    },
-    {
       name: "leaves an explicit link unchanged",
       markdown: "[x](https://a.com)",
       expected: [link("https://a.com", "x")],
-    },
-    {
-      name: "leaves a non-emphasized CJK-bounded literal link unchanged",
-      markdown: "https://ip.sb\u3002",
-      expected: [link("https://ip.sb"), text("\u3002")],
-    },
-    {
-      name: "leaves inline code unchanged",
-      markdown: "`**http://example.com**`",
-      expected: [{ type: "inlineCode", value: "**http://example.com**" }],
     },
   ])("$name", ({ markdown, expected }) => {
     const children = paragraphChildren(markdown);

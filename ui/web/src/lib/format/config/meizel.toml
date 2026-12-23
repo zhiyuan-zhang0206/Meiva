@@ -1,7 +1,6 @@
 exports = ["config-display.ts"]
 
 [uses]
-"config-display.test.ts" = ["config-display.ts"]
 
 [purity]
 "config-display.ts" = "strict"

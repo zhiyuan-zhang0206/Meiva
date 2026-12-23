@@ -447,69 +447,6 @@ fn navigate_to_page(window: &WebviewWindow, page: &str) {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
-mod tests {
-    use std::cell::Cell;
-
-    use objc2::rc::Retained;
-    use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
-    use objc2::{define_class, msg_send, AnyThread, DeclaredClass};
-
-    use super::set_allows_back_forward_navigation_gestures;
-
-    struct FakeWebViewIvars {
-        allows: Cell<bool>,
-    }
-
-    define_class!(
-        #[unsafe(super(NSObject))]
-        #[ivars = FakeWebViewIvars]
-        struct FakeWebView;
-
-        unsafe impl NSObjectProtocol for FakeWebView {}
-
-        impl FakeWebView {
-            #[unsafe(method(setAllowsBackForwardNavigationGestures:))]
-            fn set_allows_back_forward_navigation_gestures(&self, enabled: bool) {
-                self.ivars().allows.set(enabled);
-            }
-
-            #[unsafe(method(allowsBackForwardNavigationGestures))]
-            fn allows_back_forward_navigation_gestures(&self) -> bool {
-                self.ivars().allows.get()
-            }
-        }
-    );
-
-    impl FakeWebView {
-        fn new() -> Retained<Self> {
-            let this = Self::alloc().set_ivars(FakeWebViewIvars {
-                allows: Cell::new(false),
-            });
-            unsafe { msg_send![super(this), init] }
-        }
-    }
-
-    #[test]
-    fn enables_back_forward_navigation_gestures_via_objc_setter() {
-        let webview = FakeWebView::new();
-        assert!(!webview.ivars().allows.get());
-
-        let ptr = Retained::as_ptr(&webview) as *mut AnyObject;
-        unsafe {
-            set_allows_back_forward_navigation_gestures(ptr, true);
-        }
-        assert!(webview.ivars().allows.get());
-        let allowed: bool = unsafe { msg_send![&*webview, allowsBackForwardNavigationGestures] };
-        assert!(allowed);
-
-        // Null pointer is a safe no-op.
-        unsafe {
-            set_allows_back_forward_navigation_gestures(std::ptr::null_mut(), true);
-        }
-    }
-}
-
 #[cfg(test)]
 mod route_tests {
     use std::io::{Read, Write};

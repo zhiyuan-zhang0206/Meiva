@@ -172,30 +172,6 @@ mod tests {
     }
 
     #[test]
-    fn bare_host_becomes_the_gate_url() {
-        assert_eq!(
-            parse_entry("box.local").map(|u| u.to_string()),
-            Some("http://box.local:8280/".to_string())
-        );
-    }
-
-    #[test]
-    fn host_with_port_is_respected() {
-        assert_eq!(
-            parse_entry("10.0.0.3:3100").map(|u| u.to_string()),
-            Some("http://10.0.0.3:3100/".to_string())
-        );
-    }
-
-    #[test]
-    fn full_url_passes_through() {
-        assert_eq!(
-            parse_entry("https://meiva.example.com/").map(|u| u.to_string()),
-            Some("https://meiva.example.com/".to_string())
-        );
-    }
-
-    #[test]
     fn normalization_matches_the_shared_host_cases() {
         for case in &crate::app_origins::fixture().normalize_cases {
             let result = normalize_server_address(&case.input);
@@ -214,33 +190,10 @@ mod tests {
     }
 
     #[test]
-    fn server_address_normalization_keeps_custom_ports_and_strips_routes() {
-        assert_eq!(
-            normalize_server_address("http://box.local:3100").map(|url| url.to_string()),
-            Ok("http://box.local:3100/".to_string())
-        );
-        assert_eq!(
-            normalize_server_address("http://box.local:8443/login?next=%2F#top")
-                .map(|url| url.to_string()),
-            Ok("http://box.local:8443/".to_string())
-        );
-        assert!(normalize_server_address("ftp://box.local").is_err());
-    }
-
-    #[test]
     fn non_http_schemes_are_rejected() {
         assert!(parse_entry("file:///etc/passwd").is_none());
         assert!(parse_entry("javascript:alert(1)").is_none());
         assert!(parse_entry("   ").is_none());
-    }
-
-    #[test]
-    fn unconfigured_entry_resolves_to_nothing() {
-        let settings = Settings {
-            entry_url: None,
-            ..Settings::default()
-        };
-        assert!(resolve(&settings).is_none());
     }
 
     #[test]

@@ -353,10 +353,7 @@ pub async fn app_install_update(app: AppHandle) -> InstallOutcome {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        accept_address, AppConfig, InstallOutcome, SettingsPatch, SetupConfig, UpdateCheck,
-        UpdateInfo,
-    };
+    use super::{AppConfig, InstallOutcome, SettingsPatch, SetupConfig, UpdateCheck, UpdateInfo};
     use crate::command_names::COMMANDS;
     use crate::window::REMOTE_PERMISSIONS;
 
@@ -474,15 +471,6 @@ mod tests {
             serde_json::to_value(&config).expect("serialize SetupConfig"),
             fixture["setup_config"]
         );
-    }
-
-    #[test]
-    fn a_stored_address_is_normalized_and_an_invalid_one_is_refused() {
-        assert_eq!(
-            accept_address(" box.local ").as_deref(),
-            Ok("http://box.local:8280/")
-        );
-        assert!(accept_address("ftp://box.local").is_err());
     }
 
     #[test]

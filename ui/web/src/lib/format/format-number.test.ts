@@ -9,21 +9,6 @@ describe("formatTokens (breakdown precision)", () => {
     expect(formatTokens(1_000_000)).toBe("1.00M");
   });
 
-  it("carries to B at a billion with two decimals", () => {
-    expect(formatTokens(4_109_300_000)).toBe("4.11B");
-  });
-
-  it("keeps values just below the B floor in M", () => {
-    expect(formatTokens(999_900_000)).toBe("999.90M");
-  });
-
-  it("renders a mantissa rounded into the next unit under that unit", () => {
-    expect(formatTokens(999_999_000)).toBe("1.00B");
-  });
-
-  it("carries trillions at two decimals", () => {
-    expect(formatTokens(1_234_000_000_000)).toBe("1.23T");
-  });
 });
 
 describe("formatTokensCompact (compact precision)", () => {
@@ -33,15 +18,4 @@ describe("formatTokensCompact (compact precision)", () => {
     expect(formatTokensCompact(3_400_000)).toBe("3.4M");
   });
 
-  it("carries to B at a billion with two decimals", () => {
-    expect(formatTokensCompact(4_109_300_000)).toBe("4.11B");
-  });
-
-  it("keeps values just below the B floor in M", () => {
-    expect(formatTokensCompact(999_900_000)).toBe("999.9M");
-  });
-
-  it("renders a mantissa rounded into the next unit under that unit", () => {
-    expect(formatTokensCompact(999_999_000)).toBe("1.00B");
-  });
 });

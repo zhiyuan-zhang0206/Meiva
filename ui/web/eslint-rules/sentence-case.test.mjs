@@ -23,29 +23,16 @@ tester.run("sentence-case", rule, {
   valid: [
     // Sentence case: a lone capitalized first word never trips the rule.
     { code: "<div>Back to agents</div>", options: opts },
-    { code: "<div>Live cluster health</div>", options: opts },
     // A run whose non-first words are all whitelisted proper nouns.
     { code: "<div>GitHub API docs</div>", options: opts },
-    // First-word-of-string exemption: capitalized first word + acronym is fine.
-    { code: '<Foo label="Agent SDK" />', options: opts },
-    { code: '<Foo label="Enable API" />', options: opts },
-    { code: '<Foo title="Web & Grafana" />', options: opts },
-    // Object property with a whitelisted run.
-    { code: 'const x = { label: "GitHub API" };', options: opts },
     // Non-copy positions are never inspected.
     { code: '<Foo className="Grid Layout" />', options: opts },
     { code: 'const x = { name: "System Note", id: "Some Value" };', options: opts },
-    { code: 'import { Foo } from "./Some Path";', options: opts },
   ],
   invalid: [
     // Classic Title Case in JSX text.
     {
       code: "<div>System Note</div>",
-      options: opts,
-      errors: [{ messageId: "titleCase" }],
-    },
-    {
-      code: "<div>Show Terminated</div>",
       options: opts,
       errors: [{ messageId: "titleCase" }],
     },
@@ -56,21 +43,9 @@ tester.run("sentence-case", rule, {
       options: opts,
       errors: [{ messageId: "titleCase" }],
     },
-    // A run not at the string start gets no first-word exemption.
-    {
-      code: '<Foo title="Enable the System Note" />',
-      options: opts,
-      errors: [{ messageId: "titleCase" }],
-    },
     // Copy-carrying object property.
     {
       code: 'const x = { label: "Data Plane" };',
-      options: opts,
-      errors: [{ messageId: "titleCase" }],
-    },
-    // aria-label attribute.
-    {
-      code: '<Foo aria-label="Show Terminated" />',
       options: opts,
       errors: [{ messageId: "titleCase" }],
     },

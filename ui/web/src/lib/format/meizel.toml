@@ -2,11 +2,9 @@ exports = ["config", "format-number.ts", "inbound-source.ts", "item-summary.ts",
 
 [uses]
 "format-number.test.ts" = ["format-number.ts"]
-"inbound-source.test.ts" = ["inbound-source.ts"]
 "item-summary.test.ts" = ["item-summary.ts"]
 "time.test.ts" = ["time.ts"]
 "time.ts" = ["utils.ts"]
-"use-time-format.test.tsx" = ["use-time-format.ts"]
 "use-time-format.ts" = ["time.ts"]
 
 [purity]

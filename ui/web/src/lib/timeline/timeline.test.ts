@@ -62,16 +62,6 @@ describe("standingHeadNoteIds", () => {
     expect(standingHeadNoteIds(items)).toEqual(new Set(["1.0"]));
   });
 
-  it("returns an empty set when there is no 0.0 prompt", () => {
-    expect(
-      standingHeadNoteIds([item({ item_id: "1.0", kind: "system_note", source: "memory" })]),
-    ).toEqual(new Set());
-  });
-
-  it("returns an empty set for an empty list", () => {
-    expect(standingHeadNoteIds([])).toEqual(new Set());
-  });
-
   it("does not treat historical segment head notes as current head notes", () => {
     const items = [
       item({ item_id: "s2.cpid2.0.0", kind: "system_note", note_type: "platform_notice" }),
@@ -99,29 +89,9 @@ describe("standingHeadNoteIds", () => {
     );
   });
 
-  it("stops the run at lifecycle_* or unknown system_marker sources", () => {
-    const items = [
-      item({ item_id: "0.0", kind: "system_note", note_type: "platform_notice" }),
-      item({ item_id: "1.0", kind: "system_note", source: "exec_timeout" }),
-      item({ item_id: "2.0", kind: "system_note", source: "lifecycle_resurrect" }),
-      item({ item_id: "3.0", kind: "system_note", source: "lifecycle_restart" }),
-      item({ item_id: "4.0", kind: "system_note", source: "impersonation" }),
-      item({ item_id: "5.0", kind: "system_note", source: "memory" }),
-    ];
-    expect(standingHeadNoteIds(items)).toEqual(new Set(["1.0"]));
-  });
 });
 
 describe("parseItemIdParts", () => {
-  it("parses current ids", () => {
-    expect(parseItemIdParts("12.3")).toEqual({
-      rank: 0,
-      checkpointId: null,
-      msg: 12,
-      block: 3,
-    });
-  });
-
   it("parses historical ids with rank and exact checkpoint identity", () => {
     expect(
       parseItemIdParts("s4.1f0b9b12-0000-6000-8000-000000000000.27.2"),

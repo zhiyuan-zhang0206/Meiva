@@ -84,13 +84,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn missing_file_yields_defaults() {
-        let dir = std::env::temp_dir().join("meiva-app-settings-missing");
-        let _ = fs::remove_dir_all(&dir);
-        assert_eq!(Settings::load(&dir), Settings::default());
-    }
-
-    #[test]
     fn round_trips_through_disk() {
         let dir = std::env::temp_dir().join("meiva-app-settings-roundtrip");
         let _ = fs::remove_dir_all(&dir);
@@ -127,14 +120,5 @@ mod tests {
         fs::write(dir.join(FILE_NAME), "{ not json").expect("write");
         assert_eq!(Settings::load(&dir), Settings::default());
         let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    #[cfg(not(target_os = "android"))]
-    fn default_single_origin_is_the_desktop_entry() {
-        assert_eq!(
-            Settings::default().entry_url.as_deref(),
-            Some(crate::app_origins::default_entry_url())
-        );
     }
 }

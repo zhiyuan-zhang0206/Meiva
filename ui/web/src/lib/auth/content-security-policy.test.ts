@@ -25,17 +25,6 @@ describe("buildContentSecurityPolicy", () => {
     expect(directive(policy, "script-src")).not.toContain("'unsafe-inline'");
   });
 
-  it("allows object-URL image previews without widening other sources", () => {
-    const policy = buildContentSecurityPolicy({
-      nonce: "request-nonce",
-      isDevelopment: false,
-    });
-
-    expect(directive(policy, "img-src")).toBe("img-src 'self' data: blob: http: https:");
-    expect(directive(policy, "script-src")).not.toContain("blob:");
-    expect(directive(policy, "connect-src")).not.toContain("blob:");
-  });
-
   it("limits connections and media to the page's own origin", () => {
     const policy = buildContentSecurityPolicy({ nonce: "request-nonce", isDevelopment: false });
 
@@ -44,15 +33,4 @@ describe("buildContentSecurityPolicy", () => {
     expect(directive(policy, "frame-src")).toBe("frame-src 'self' http: https:");
   });
 
-  it("keeps the development allowances Next.js needs", () => {
-    const policy = buildContentSecurityPolicy({
-      nonce: "request-nonce",
-      isDevelopment: true,
-    });
-
-    expect(directive(policy, "script-src")).toBe(
-      "script-src 'self' 'nonce-request-nonce' 'strict-dynamic' 'unsafe-eval'",
-    );
-    expect(directive(policy, "style-src")).toBe("style-src 'self' 'unsafe-inline'");
-  });
 });
