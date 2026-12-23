@@ -50,8 +50,8 @@ Antigravity reads the main full transcript in file order. The adapter ledger (`m
   runs again, after `--resume`, an input it had absorbed mid-turn and that was sent again) is reported in
   `Projection.redelivered` and attributed to nothing.
 - **The turn ledger** (`TurnLedger` in `projection.py`): the turns of a conversation folded from the
-  projection, each with its origin (one of our inputs, or the CLI itself over a finished task or a fired timer),
-  the keys of our inputs it consumed (the one that opened it and every one absorbed into it) and its status
+  projection, each with its origin (one of our inputs, or the CLI itself over a finished task, a fired timer or
+  a sub-agent's message), the keys of our inputs it consumed (the one that opened it and every one absorbed into it) and its status
   (open, completed, failed, interrupted; a turn the record left for a later one without closing it is
   interrupted). `pending` names the inputs the record shows no turn consumed, which is what an input is
   redelivered by ([the decision](../../../../docs/decisions/2026-12-18-external-cli-owns-its-truth.md)).
@@ -128,8 +128,10 @@ it is ours and it settles, whatever origin the row names (the records we have of
 inputs, so what a CLI tags them with is unknown, and an input that is not settled is sent again, which the CLI would receive
 twice); (2) the origin is one `harness_cause` knows (`task-notification`, a timer): a notice; (3) no origin, or `human`
 (what a newer CLI puts on what a person typed): an input we did not send, shown as unmatched; (4) any other origin: an
-anomaly (`origin/<kind>`) that is reported and puts nothing on the timeline, because nothing can say what it is. An
-anomaly is reported once per (type, detail) within the latest `REPORTED_LIMIT` ones the projector remembers, so a restart
+anomaly (`origin/<kind>`) that is reported and puts nothing on the timeline, because nothing can say what it is.
+A row of kind (4) that no running turn absorbed still opens a turn the CLI started by itself: a message of a sub-agent
+does (`origin.kind` `peer`, on an `isMeta` row with `turnOrigin` `peer`), and the inputs it absorbs belong to it, not to
+the closed turn before it. An anomaly is reported once per (type, detail) within the latest `REPORTED_LIMIT` ones the projector remembers, so a restart
 reports it again. The sample in the format of a long session (`claude/transcript/tests/fixtures/long_session`) pins
 this, and that the bookkeeping rows of such a session are ignored and not reported.
 

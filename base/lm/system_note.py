@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 __all__ = [
+    "CONTEXT_WINDOW_KEY_PREFIX",
     "SYSTEM_NOTE_CLOSE",
     "SYSTEM_NOTE_LEAD",
     "SYSTEM_NOTE_OPEN",
@@ -60,8 +61,11 @@ def context_window_note(revision: int, content: str) -> str:
     return wrap_system_note(f"{_WINDOW_HEADING}{revision})\n\n{content}")
 
 
+CONTEXT_WINDOW_KEY_PREFIX = "mmh-context-window:"
+
+
 def context_window_key(root_key: str, revision: int) -> str:
-    return f"mmh-context-window:{revision}:{root_key}"
+    return f"{CONTEXT_WINDOW_KEY_PREFIX}{revision}:{root_key}"
 
 
 def has_standing_context(text: str) -> bool:

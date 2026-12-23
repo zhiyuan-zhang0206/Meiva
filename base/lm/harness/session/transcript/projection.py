@@ -353,7 +353,8 @@ class Projector:
     # our own inputs with an origin we have never seen, and an input that is not settled is sent again); (2) its origin
     # is one the vocabulary knows (a finished task, a timer): a notice; (3) it names no origin, or `human`: an input
     # we did not send (unmatched), shown as such; (4) any other origin: an anomaly, reported and not shown, because
-    # nothing can say what it is.
+    # nothing can say what it is. The turn such a row opens is still a turn of its own: what follows is not the work of
+    # the turn before it, which has closed.
     def _on_human(self, entry: HumanInput) -> None:
         sent, basis = self._recognise(entry)
         matches: list[tuple[SentInput, MatchBasis | None]] = []
@@ -395,28 +396,29 @@ class Projector:
                 )
 
     def _on_origin(self, entry: HumanInput, origin: HumanOrigin) -> None:
-        if origin.cause is HarnessCause.UNKNOWN:
-            self._on_anomaly(
-                Anomaly(
-                    key=f"{entry.key}:anomaly:origin",
-                    order=entry.order,
-                    record=entry.record,
-                    anomaly=AnomalyKind.UNKNOWN_TYPE,
-                    detail=f"origin/{origin.kind}",
-                )
-            )
+        notice = Notice(
+            key=entry.key,
+            order=entry.order,
+            record=entry.record,
+            turn=entry.turn,
+            at=entry.at,
+            text=origin.text,
+            cause=origin.cause,
+            call_id=origin.call_id,
+            opens_turn=not entry.joined_running_turn,
+        )
+        if origin.cause is not HarnessCause.UNKNOWN:
+            self._on_notice(notice)
             return
-        self._on_notice(
-            Notice(
-                key=entry.key,
+        if notice.opens_turn:
+            _ = self._turn(notice, opens=True)
+        self._on_anomaly(
+            Anomaly(
+                key=f"{entry.key}:anomaly:origin",
                 order=entry.order,
                 record=entry.record,
-                turn=entry.turn,
-                at=entry.at,
-                text=origin.text,
-                cause=origin.cause,
-                call_id=origin.call_id,
-                opens_turn=not entry.joined_running_turn,
+                anomaly=AnomalyKind.UNKNOWN_TYPE,
+                detail=f"origin/{origin.kind}",
             )
         )
 

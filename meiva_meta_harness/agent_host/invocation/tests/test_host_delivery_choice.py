@@ -527,3 +527,57 @@ async def test_startup_books_a_call_the_last_host_did_not_see(tmp_path: Path) ->
     async with _process(rig) as second:
         _ = await second.driver.startup(AGENT)
     assert len(_booked_calls(rig.writes)) == booked + 1
+
+
+def _gap_notes(writes: HostLocalWrites) -> list[object]:
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        return [
+            payload
+            for (payload,) in conn.execute(
+                "SELECT payload FROM timeline_items WHERE source = 'projection_gap'"
+            ).fetchall()
+        ]
+
+
+def _own_turns(writes: HostLocalWrites) -> list[tuple[int, ...]]:
+    """The inputs of each turn the CLI started by itself."""
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        keys = conn.execute(
+            "SELECT turn_key FROM host_projected_turns WHERE origin = 'harness'"
+        ).fetchall()
+        return [read_projected_turn_inputs(conn, str(key)) for (key,) in keys]
+
+
+async def test_a_message_that_joins_a_sub_agents_turn_is_settled(tmp_path: Path) -> None:
+    async with _hosted(tmp_path) as host:
+        first = await _wait_turn(host.writes, host.accept("fixture messaging sub-agent"))
+        host.release("release-message-fixture")
+        await _wait_until(lambda: host.delivery.running_turn_id(AGENT) is not None, "no own turn")
+        joined = host.accept("Joined input")
+        turn = await _wait_turn(host.writes, joined, status=ProjectedTurnStatus.COMPLETED)
+        assert turn.turn_key != first.turn_key
+        assert _own_turns(host.writes) == [(joined,)]
+        # Every later projection reads the whole record again.
+        _ = await _wait_turn(host.writes, host.accept("Next input"))
+        assert _gap_notes(host.writes) == []
+
+
+@pytest.mark.parametrize("read_early", [False, True])
+async def test_an_own_turn_that_compacted_leaves_no_gap(tmp_path: Path, read_early: bool) -> None:
+    async with _hosted(tmp_path) as host:
+        _ = await _wait_turn(host.writes, host.accept("fixture compacting background task"))
+        host.release("release-compact-fixture")
+        await _wait_record(host, "compacting background done")
+        if read_early:
+            # The reading the compaction asked for can find the turn closed before the CLI says so.
+            (session,) = host.driver.harness.sessions
+            _ = await host.driver.project(
+                AGENT, session, writer_alive=True, terminal=None, submitted=()
+            )
+            assert _own_turns(host.writes) == [()]
+        host.release("release-answer-fixture")
+        await _wait_until(lambda: host.delivery.running_turn_id(AGENT) is None, "still running")
+        await host.delivery.quiesce(AGENT)
+        assert "context window" in host.record_text()
+        assert _own_turns(host.writes) == [()]
+        assert _gap_notes(host.writes) == []

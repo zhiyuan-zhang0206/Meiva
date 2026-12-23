@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness, is_built_in
@@ -593,7 +594,16 @@ def _matching_terminal(terminal: Terminal, scan: RecordScan, committed: Observat
             return any(turn.result.provider_turn_id == native for turn in scan.turns)
     if terminal.keys:
         return any(terminal.keys.intersection(turn.input_keys) for turn in scan.turns)
-    return bool(committed.turns)
+    return bool(committed.turns) or _closed_since(scan, terminal.began)
+
+
+def _closed_since(scan: RecordScan, began: datetime | None) -> bool:
+    """Whether the record closed a turn after `began`: the reading a compaction asks for can
+    commit the turn before its end is reported."""
+    return began is not None and any(
+        turn.ended_at is not None and datetime.fromisoformat(turn.ended_at) >= began
+        for turn in scan.turns
+    )
 
 
 def _live_origin(scan: RecordScan, terminal: Terminal | None) -> RecordScan:
