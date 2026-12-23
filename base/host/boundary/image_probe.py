@@ -1,8 +1,10 @@
 """Pillow-backed image metadata validation."""
 
+import logging
 from io import BytesIO
 from pathlib import Path
 
+_log = logging.getLogger(__name__)
 _EXIF_ORIENTATION_TAG = 274
 _EXIF_TRANSPOSE_ORIENTATIONS = frozenset({5, 6, 7, 8})
 
@@ -40,8 +42,11 @@ def _dimensions(source: Path | BytesIO, expected_mime: str | None = None) -> tup
             orientation = image.getexif().get(_EXIF_ORIENTATION_TAG)
     except MemoryError:
         raise
+    except OSError:  # unreadable, or no image at all
+        return None
     # The bytes are untrusted and the decoders name no closed set of errors: a broken EXIF block
     # raises `SyntaxError`, for one. Whatever they raise says that this is not a valid image.
     except Exception:
+        _log.warning("An image could not be decoded, so it counts as invalid", exc_info=True)
         return None
     return _oriented_size(width, height, orientation)
