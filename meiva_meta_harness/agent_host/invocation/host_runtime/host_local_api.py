@@ -1,11 +1,12 @@
 import asyncio
+import logging
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import datetime
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
-from typing import Protocol, Self
+from typing import Literal, Protocol, Self
 from uuid import UUID
 
 from pydantic import (
@@ -66,6 +67,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roste
     solve_agent,
     visible_roster,
 )
+from meiva_meta_harness.browser_http.contracts.session import BrowserError
 from meiva_meta_harness.browser_http.contracts.user_capability import UserAction
 from meiva_meta_harness.browser_http.notification_wire import NotificationSnapshot
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
@@ -75,6 +77,56 @@ from meiva_meta_harness.domain.peer_contract.trust import (
 from meiva_meta_harness.host.net.read_snapshot import SNAPSHOT_TIMEOUT_S
 
 type LocalNotificationSnapshot = Callable[[], Awaitable[NotificationSnapshot]]
+
+
+_log = logging.getLogger(__name__)
+
+# Where a user call failed: finding the Host that runs the Agent (nothing was delivered), the
+# exchange with that Host (it may or may not have taken the call), or that Host's refusal.
+type RefusalStage = Literal["lookup", "relay", "target"]
+
+# Pages repeat these reads, so their 4xx answers are not recorded.
+_POLLED_READS: frozenset[UserAction] = frozenset(
+    {
+        "timeline",
+        "questions",
+        "steps",
+        "activity",
+        "commands",
+        "workspace_document",
+        "workspace_files",
+    }
+)
+_LOGGED_ERROR_CHARS = 300
+
+
+def log_refused_call(
+    call: ScopedUserCall, stage: RefusalStage, answer: JSONAnswer, *, cause: str | None = None
+) -> None:
+    """One line for a browser call answered 4xx or 5xx. Nothing the user typed or attached:
+    of the request only the action, Agent and operation key, of the answer only its error."""
+    status, body, _ = answer
+    if status < 400:
+        return
+    mode = call.values.get("mode") if call.action == "attachment" else None
+    if status < 500 and (call.action in _POLLED_READS or mode == "read"):
+        return
+    try:
+        reply = BrowserError.model_validate_json(body)
+        error = reply.error or reply.code
+    except ValueError:
+        error = None
+    key = call.values.get("operation_key")
+    _log.warning(
+        "User call refused: action=%s agent=%s operation_key=%s status=%d stage=%s cause=%s error=%s",
+        call.action if mode is None else f"{call.action}/{mode}",
+        call.agent,
+        key if isinstance(key, str) else None,
+        status,
+        stage,
+        cause,
+        None if error is None else error[:_LOGGED_ERROR_CHARS],
+    )
 
 
 class ReadActivity(Protocol):
@@ -214,10 +266,14 @@ class HostLocalAPI:
         if isinstance(request, tuple):
             return request
         if not self.hosted_here(request.agent):
-            return await self.not_started(request.agent) or _error_answer(
+            missing = await self.not_started(request.agent) or _error_answer(
                 404, "agent is not hosted on any cluster node"
             )
-        return await self.apply_here(request.action, request.agent, user_values(request))
+            log_refused_call(request, "lookup", missing)
+            return missing
+        answer = await self.apply_here(request.action, request.agent, user_values(request))
+        log_refused_call(request, "target", answer)
+        return answer
 
     async def live_roster(self, raw: bytes) -> JSONAnswer:
         try:

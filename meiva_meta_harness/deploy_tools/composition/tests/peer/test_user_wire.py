@@ -351,6 +351,20 @@ async def test_refused_directory_is_reported_as_unavailable(tmp_path: Path) -> N
     assert response.status_code == 503
 
 
+async def test_a_failed_send_leaves_one_line_without_the_message(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    key, content = "node-send-v2:failed-once", "words only the recipient may read"
+    async with _relay_http(tmp_path, receiver_hosts=frozenset({"mini"})) as http:
+        response = await http.post(
+            f"/api/agents/{_RELAY_AGENT}/inbox", json={"operation_key": key, "content": content}
+        )
+    assert response.status_code == 503
+    [line] = [r.getMessage() for r in caplog.records if key in r.getMessage()]
+    assert f"action=send agent={_RELAY_AGENT}" in line and "stage=lookup" in line
+    assert content not in caplog.text
+
+
 async def test_cross_node_browser_http_activity_relay(tmp_path: Path) -> None:
     async with _relay_http(tmp_path) as http:
         r_1h = await http.get(f"/api/agents/{_RELAY_AGENT}/activity?hours=1")

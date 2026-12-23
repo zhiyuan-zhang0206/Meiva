@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
@@ -84,6 +85,8 @@ type LiveRosterFocus = Annotated[
 ]
 type _InvokeFn = Callable[[UserAction, AgentRef, dict[str, object]], Awaitable[Response]]
 
+
+_log = logging.getLogger(__name__)
 
 # The browser may drop a message with this answer: no Host has taken it.
 _REJECTED_BEFORE_ADMISSION = {"X-Meiva-Inbox-Disposition": "rejected-before-admission"}
@@ -312,6 +315,11 @@ async def _invalid_request(request: Request, error: Exception) -> Response:
         raise error
     route = request.scope.get("route")
     if isinstance(route, APIRoute) and route.name == "agent_inbox":
+        # None of the request: a validation error can repeat what the user sent.
+        _log.warning(
+            "User call refused: action=send agent=%s status=422 stage=admission",
+            request.path_params.get("agent"),
+        )
         return JSONResponse(
             BrowserError(error="The Node rejected this message before admission.").wire(),
             status_code=422,
