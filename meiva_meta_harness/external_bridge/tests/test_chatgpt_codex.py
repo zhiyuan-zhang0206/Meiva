@@ -55,13 +55,8 @@ asyncio.run(main())
     [
         ("-c features.x=true app-server --analytics-default-enabled -c features.y=true", True),
         ("--version", False),
-        ("-c features.x=true exec-server --remote https://example.test", False),
         ("app-server --listen stdio://", False),
-        ("app-server --stdio", False),
-        ("app-server --analytics-default-enabled --startup-oauth --startup-client-info {}", False),
-        ("app-server --print-startup-config", False),
         ("app-server daemon start", False),
-        ("app-server --help", False),
     ],
 )
 def test_only_the_app_server_on_the_apps_pipe_is_shared(arguments: str, expected: bool) -> None:

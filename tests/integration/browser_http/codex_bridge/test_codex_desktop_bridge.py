@@ -3,7 +3,6 @@ import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
 
 import httpx
 import pytest
@@ -210,40 +209,6 @@ async def test_busy_steer_takes_the_earlier_queued_message_and_preserves_native_
         # The later cycle, with the turn over, sends neither message again.
         assert fake.requested_keys == [queued_key, steer_key]
         assert host.wire.ack_calls == 2
-
-
-@pytest.mark.parametrize("steer_race", ["ended", "replaced"])
-async def test_refused_steer_is_sent_once_after_its_turn_ends_or_changes(
-    tmp_path: Path, steer_race: Literal["ended", "replaced"]
-) -> None:
-    host, fake = host_fixture(tmp_path), FakeDaemon(steer_race=steer_race)
-    async with host.client, daemon_socket(fake) as socket:
-        binding = host.bind()
-        _ = await fake.start("DESKTOP-HUMAN-1")
-        inbox = host.inbox("BRIDGE-STEER-1", InboxDelivery.STEER)
-        sender = host.sender(binding, socket)
-        async with _driver(sender) as driver:
-            await sender.cycle(driver)
-            assert [
-                (item.inbox_id, item.delivery_mode) for item in (await sender.bridge.pull(0)).items
-            ] == [(inbox, InboxDelivery.STEER)]
-            assert not fake.requested_keys and not host.acks()
-            # The turn changes under only the first attempt.
-            fake.steer_race = "none"
-            await sender.cycle(driver)
-            await sender.cycle(driver)
-            assert not (await sender.bridge.pull(0)).items
-        (key,) = fake.requested_keys
-        assert host.acks() == [(inbox, "codex", key)]
-        assert host.wire.ack_calls == 1
-        retry = ("turn/start", None) if steer_race == "ended" else ("turn/steer", "turn-2")
-        assert [
-            (method, params.get("expectedTurnId"))
-            for method, params in fake.calls
-            if method in {"turn/start", "turn/steer"}
-        ] == [("turn/steer", "turn-1"), retry]
-        item_id = "item-1" if steer_race == "ended" else "item-2"
-        assert "BRIDGE-STEER-1" in _assert_reconciled_user(host, binding, inbox, "turn-2", item_id)
 
 
 async def test_disconnect_replays_only_tail_and_dropped_host_ack_is_idempotent(

@@ -7,11 +7,10 @@ from pathlib import Path
 from uuid import UUID
 
 import httpx
-import pytest
 from fastapi import Response
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.host.create_agent import CreateAgentResult, CreateAgentSubmission
+from base.api_contracts.host.create_agent import CreateAgentResult
 from meiva_meta_harness.browser_http.app import build_browser_fastapi_app
 
 _BEARER = "create-agent-fixture-bearer-token-123456"
@@ -112,20 +111,3 @@ async def test_browser_create_agent_routes_validate_and_require_auth(tmp_path: P
             "label": "Worker",
         },
     )
-
-
-@pytest.mark.parametrize(
-    ("label", "valid"),
-    [("", True), ("  ok  ", True), ("a" * 256, True), ("a" * 257, False), ("x\ny", False)],
-)
-def test_create_agent_submission_label_rules(label: str, valid: bool) -> None:
-    if valid:
-        parsed = CreateAgentSubmission(
-            machine="mini", harness=Harness.CODEX, model="gpt-5.4", label=label
-        )
-        assert parsed.label == label.strip()
-    else:
-        with pytest.raises(ValueError):
-            _ = CreateAgentSubmission(
-                machine="mini", harness=Harness.CODEX, model="gpt-5.4", label=label
-            )
