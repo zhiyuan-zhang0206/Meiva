@@ -86,7 +86,7 @@ def _host(
         background(),
         {},
         workers,
-        lambda _agent: 0,
+        lambda _agents: {},
         running_turn_id=lambda agent: "turn" if agent in running else None,
     )
     return writes, HostLocalAPI(

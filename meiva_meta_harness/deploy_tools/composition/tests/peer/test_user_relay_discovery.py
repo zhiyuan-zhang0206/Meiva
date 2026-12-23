@@ -104,7 +104,7 @@ def _relay(
         background(),
         {},
         {},
-        lambda _: 0,
+        lambda _agents: {},
         running_turn_id=lambda _agent: None,
     )
     return UserRelay(

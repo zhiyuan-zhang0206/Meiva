@@ -216,7 +216,7 @@ def _build_remote_host_relay(
         background(),
         {},
         {},
-        lambda _: 0,
+        lambda _agents: {},
         context_usage=context_usage,
         running_turn_id=lambda _agent: None,
         has_workspace=has_workspace,
@@ -318,7 +318,7 @@ async def _relay_http(
             background(),
             {},
             {},
-            lambda _: 0,
+            lambda _agents: {},
             context_usage=context_usage,
             running_turn_id=lambda _agent: None,
         )
@@ -628,7 +628,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
         background(),
         {},
         {},
-        lambda _: 0,
+        lambda _agents: {},
         running_turn_id=lambda _agent: None,
     )
     relay_b = UserRelay(
@@ -676,7 +676,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
             background(),
             {},
             {},
-            lambda _: 0,
+            lambda _agents: {},
             running_turn_id=lambda _agent: None,
         )
         relay_a = UserRelay(
