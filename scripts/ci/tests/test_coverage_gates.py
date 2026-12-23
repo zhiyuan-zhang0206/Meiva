@@ -105,4 +105,7 @@ def test_bare_cli_composes_real_workflow_threshold_and_canonical_floors(tmp_path
     )
     assert result.returncode == 1, result.stderr
     assert "threshold 80.0%" in result.stdout
-    assert "meiva_builtins coverage 0.0% below floor 78.0%" in result.stdout
+    assert (
+        f"meiva_builtins coverage 0.0% below floor {gates.FLOORS['meiva_builtins']}%"
+        in result.stdout
+    )
