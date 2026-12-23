@@ -221,6 +221,7 @@ async def test_live_sdk_lease_refuses_writes_after_handoff_and_revokes(
         caller = await lifetime.enter_async_context(_tool_process(path))
         with sdk.tools(AGENT, configs).register(caller.pid):
             assert await _request(caller, b"identity") == str(AGENT)
+            assert "needs text or an attached file" in await _request(caller, b"send-blank")
             drop_hosted(writes.node.host_db, AGENT)
             assert (await _request(caller, b"send")).endswith("unavailable")
         assert (await _request(caller, b"identity")).endswith("unauthorized")

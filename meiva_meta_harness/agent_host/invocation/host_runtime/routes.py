@@ -70,6 +70,7 @@ from meiva_meta_harness.browser_http.contracts.session import BrowserError
 from meiva_meta_harness.browser_http.contracts.user_capability import UserAction
 from meiva_meta_harness.domain.inbox.host_write import (
     DeliveryResult,
+    EmptyMessageError,
     InboundRequest,
     NotCurrentHostError,
     OperationKey,
@@ -168,6 +169,7 @@ _ERROR_RESPONSES: tuple[tuple[type[Exception], int, BrowserError], ...] = (
             error="answer or skip the open question before hiding the agent", code="open_question"
         ),
     ),
+    (EmptyMessageError, 422, BrowserError(error=str(EmptyMessageError()))),
     (ValueError, 400, BrowserError(error="invalid request values")),
 )
 

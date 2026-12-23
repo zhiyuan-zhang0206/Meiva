@@ -35,6 +35,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.domain.inbox.host_write import (
+    EmptyMessageError,
     NotCurrentHostError,
     OperationKeyConflictError,
     PrincipalNotAuthorizedError,
@@ -82,6 +83,8 @@ def _refusal(exc: Exception) -> HostSDKRefusal | None:
             return HostSDKRefusal(reason="unauthorized")
         case _ if isinstance(exc, _UNAVAILABLE_ERRORS):
             return HostSDKRefusal(reason="unavailable")
+        case EmptyMessageError():
+            return HostSDKRefusal(reason="invalid_request", detail=str(exc))
         case ValueError():
             return HostSDKRefusal(reason="invalid_request")
         case _:

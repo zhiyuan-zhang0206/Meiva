@@ -59,9 +59,8 @@ def find(name: str, candidates: Iterable[str]) -> str | None:
     """Return the candidate `name` refers to, or None when nothing matches.
 
     An exact hit wins; otherwise the *unique* candidate sharing its
-    `match_key`. Ambiguity reads as "not found" — the loader refuses a
-    post-normalization duplicate outright (`meiva.skills.SkillNameCollision`), so
-    there is no correct pick to make here.
+    `match_key`. Ambiguity reads as "not found" — the skill tree never holds two names
+    that fold to one key, so there is no correct pick to make here.
 
     This is the bridge for every surface where an inbound name has to become a
     real registry key or directory name.

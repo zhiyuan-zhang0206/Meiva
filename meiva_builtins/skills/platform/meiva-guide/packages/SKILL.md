@@ -41,8 +41,8 @@ it loads**; a dot-prefixed directory never loads.
 - **Built-in skills** (`meiva_builtins/skills/` and the feature skills) load
   straight from the running release's code tree; nothing is copied into the
   load dir. Change one in the code tree (L4). A directory in the load dir that
-  takes a built-in's name is refused: every skill scan fails with
-  `SkillNameCollision` naming both folders until you rename or delete the copy.
+  takes a built-in's name is skipped: every skill scan logs a warning naming both
+  folders until you rename or delete the copy.
 
 A skill that lives in a git repo of your own is updated by pulling the repo and
 copying the skill directory over the load-dir copy again.

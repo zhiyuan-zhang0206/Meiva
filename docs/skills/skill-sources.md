@@ -22,9 +22,9 @@ A Meiva Harness agent's skill tree has three sources, mounted in this order
 ## Name collisions
 
 Built-ins and user skills are one mount layer. A user skill that takes a
-built-in's name (dash and underscore fold together) raises
-`SkillNameCollision`, and the skill scan fails until the user copy is renamed or
-deleted: a built-in has one source, and a stale copy must never shadow it. A
+built-in's name (dash and underscore fold together) is skipped with a warning that
+names both folders: a built-in has one source, and a stale copy must never shadow
+it. Of two user skills with one name, the first in folder order loads. A
 byte-identical SKILL.md is deduplicated rather than refused. Provider roots are
 later layers and override a same-named built-in or user skill.
 

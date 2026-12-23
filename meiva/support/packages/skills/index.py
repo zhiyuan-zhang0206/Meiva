@@ -34,6 +34,7 @@ drops `.claude/skills/` into the scan with no user action).
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Callable
 from pathlib import Path
@@ -51,11 +52,13 @@ from meiva.support.packages.skills.index_plan import (
     skill_md_facts,
 )
 
+_log = logging.getLogger(__name__)
 
-def _read_utf8(path: Path) -> tuple[str | None, OSError | None]:
+
+def _read_utf8(path: Path) -> tuple[str | None, OSError | UnicodeDecodeError | None]:
     try:
         return path.read_text(encoding="utf-8"), None
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         return None, exc
 
 
@@ -99,7 +102,11 @@ def _skill_file(
     skill_stat = _regular_file_stat(skill_md, stat_of)
     index_stat = _regular_file_stat(index_md, stat_of)
     skill_facts = skill_md_facts(*_read_utf8(skill_md)) if skill_stat is not None else None
-    index_text = _read_utf8(index_md)[0] if index_stat is not None else None
+    index_text = None
+    if index_stat is not None:
+        index_text, unreadable = _read_utf8(index_md)
+        if unreadable is not None:
+            _log.warning("skipping unreadable %s: %s", index_md, unreadable)
     return assemble_skill_file(
         folder,
         root,

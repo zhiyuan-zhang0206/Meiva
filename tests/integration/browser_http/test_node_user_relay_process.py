@@ -354,6 +354,7 @@ async def test_user_live_agents_reports_the_full_capabilities_without_grants(
         rejected = await _scoped_send(client, "before-admission", "")
         assert rejected.status_code == 422
         assert rejected.headers["X-Meiva-Inbox-Disposition"] == "rejected-before-admission"
+        assert "needs text or an attached file" in rejected.text
         assert timeline_rows(await client.get(f"{_LIVE_TARGET}/timeline")) == []
         assert (await client.post(_LIVE_AGENTS)).status_code == 405
         assert (

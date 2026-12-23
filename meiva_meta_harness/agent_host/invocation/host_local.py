@@ -220,9 +220,7 @@ def validate_client_input(request: InboundRequest) -> None:
         or payload.keys() - {"quote", "attachments"}
     ):
         raise ValueError("An attached Antigravity session accepts text chat only")
-    attachments = inbound_attachments(request.payload_json)
-    if not request.content.strip() and not attachments:
-        raise ValueError("An attached Antigravity session accepts text chat only")
+    _ = inbound_attachments(request.payload_json)
     _ = host_chat_quote(request.payload_json)
 
 

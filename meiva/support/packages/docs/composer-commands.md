@@ -6,7 +6,11 @@ Composition roots supply the active skill reader through `CommandCatalog`.
 
 ## Catalog boundary
 
-Ordinary text bypasses catalog discovery. Disabled commands do not read skills or command files. Enabled discovery reads the current skill source and command files on each call; discovery failures remain visible to command callers.
+Ordinary text bypasses catalog discovery. Disabled commands do not read skills or command files. Enabled discovery reads the current skill source and command files on each call. One file that cannot be read is skipped with a warning.
+
+The Host expands a slash message of an external harness when it prepares the input. If
+that fails for any other reason, the Agent gets the message as typed and the log has a
+warning: a message that cannot be prepared would hold up every message after it.
 
 Ordinary text means a message that does not start with `/`; a slash inside prose
 or after leading whitespace is not an invocation. This check belongs before
@@ -41,10 +45,9 @@ expansion echoes the caller's spelling.
 A command file has optional `description` and `instruction-hint` frontmatter;
 `argument-hint` is accepted for Claude Code interoperability. The hint
 describes one free-text argument, not parsed positional arguments. A file
-without frontmatter uses its entire body. Malformed frontmatter is logged and
-skipped so an authoring error does not remove otherwise valid picker entries.
-Read and decoding failures are not classified as malformed frontmatter and
-continue to fail enabled discovery.
+without frontmatter uses its entire body. Malformed frontmatter and a file
+that cannot be read or is not UTF-8 are logged and skipped, so one bad file does not
+remove the other picker entries.
 
 ## Expansion inside one message
 

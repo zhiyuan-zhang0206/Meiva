@@ -34,9 +34,9 @@ from meiva.skills.skill_proxies import Namespace, SkillProxy, node_to_obj
 #     dropping one in installs it and deleting it uninstalls it.
 #   - provider roots (a plugin's declared skill_sources) → tree root (runtime, project-local).
 #
-# Built-ins and user skills are one layer: a user skill that takes a built-in's name raises
-# `SkillNameCollision` (fail fast; rename or delete the user copy). Provider roots are later layers
-# and override.
+# Built-ins and user skills are one layer: a user skill that takes a built-in's name is
+# skipped with a warning (rename or delete the user copy). Provider roots are later layers and
+# override.
 #
 # So `<repo>/meiva_builtins/skills/coordination/meiva-goal/SKILL.md` → meiva.skills.meiva_goal;
 # `<repo>/meiva_builtins/features/memory/skills/consolidation/SKILL.md` →
@@ -63,7 +63,7 @@ from meiva.skills.skill_proxies import Namespace, SkillProxy, node_to_obj
 #     meiva.skills.superpowers.test_driven_development (see `target`).
 # Every dash/underscore comparison in this module goes through `match_key`, so a
 # legacy underscore directory and its dash spelling are one name — which is also
-# why two directories that fold together are refused (`SkillNameCollision`).
+# why only the first of two directories that fold together loads.
 #
 # A dot-prefixed (hidden) top-level directory of `~/.meiva/skills/` never loads.
 # The scan is the shared, mtime-cached SkillIndex (doorplate ⑤) — see meiva/support/packages/skills/index.py.

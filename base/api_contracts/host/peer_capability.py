@@ -58,7 +58,7 @@ class SendMessageQuery(_Strict):
 
     caller: CallerAgent
     to: AgentTarget
-    content: Annotated[str, Field(min_length=1, pattern=r"\S")]
+    content: str
     operation_key: str | None = None
     delivery: StrictInboxDelivery | None = Field(
         default=None,

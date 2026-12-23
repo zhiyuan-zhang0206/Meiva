@@ -332,6 +332,8 @@ async def spawn_external_agent(
             }
         )
     if agent_calls is not None:
+        if request.prompt is not None:
+            InboundRequest.require_content(request.prompt)
         child, alias = await agent_calls.spawn_remote_external(spawner_uuid, target_host, request)
         return SpawnAgentResult.model_validate(
             {

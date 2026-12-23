@@ -81,7 +81,11 @@ def scan_dir(d: Path, base_ns: tuple[str, ...]) -> dict[str, Command]:
     if not d.is_dir():
         return out
     for f in sorted(d.glob("*.md")):
-        content = f.read_text(encoding="utf-8")
+        try:
+            content = f.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            logger.warning("[commands] skip unreadable {f}: {e}", f=f, e=e)
+            continue
         if content.startswith("---\n"):
             try:
                 fields, body = parse_frontmatter(content)

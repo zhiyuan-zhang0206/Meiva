@@ -83,6 +83,7 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import
     managed_birth_state,
 )
 from meiva_meta_harness.domain.inbox.host_write import (
+    EmptyMessageError,
     OriginPrincipal,
     PrincipalNotAuthorizedError,
 )
@@ -454,6 +455,19 @@ async def test_managed_birth_service_distinguishes_unauthorized_from_unavailable
         _ = empty_birth.authorize_remote_spawn(empty_parent.agent, spawn)
     with pytest.raises(RuntimeError, match="no local child birth harnesses are configured"):
         _ = await empty_birth.create_external_child(spawn, spawner=empty_parent.agent)
+
+
+async def test_a_blank_prompt_is_refused_before_the_birth(tmp_path: Path) -> None:
+    request, state, parent = managed_birth_state(tmp_path)
+    birth = _make_birth_service(request, state)
+    spawn = SpawnAgent(model="child-model", label="worker", prompt=" \n")
+    with pytest.raises(EmptyMessageError):
+        _ = await birth.create_child(parent.agent, spawn)
+    with pytest.raises(EmptyMessageError):
+        _ = await birth.create_external_child(spawn, spawner=parent.agent)
+    with pytest.raises(EmptyMessageError):
+        _ = birth.authorize_remote_spawn(parent.agent, spawn)
+    assert not (request.home / str(_BIRTH_AGENT)).exists()
 
 
 @dataclass(frozen=True, slots=True)

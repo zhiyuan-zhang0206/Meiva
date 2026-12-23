@@ -36,6 +36,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.service 
 )
 from meiva_meta_harness.domain.inbox.host_write import (
     EXTERNAL_MCP_PRINCIPAL,
+    EmptyMessageError,
     NotCurrentHostError,
     OperationKey,
 )
@@ -451,6 +452,11 @@ async def test_external_spawn_remote_result_uuid_and_refusals(tmp_path: Path) ->
     assert calls.spawned_external[-1][0] == ROOT
     assert calls.spawned_external[-1][1] == "air"
     assert calls.spawned_external[-1][2].machine == "air"
+
+    blank = query.model_copy(update={"prompt": " "})
+    with pytest.raises(EmptyMessageError):
+        _ = await host.service.spawn_agent(blank, caller)
+    assert len(calls.spawned_external) == 1
 
     with pytest.raises(PermissionError, match="verified caller"):
         _ = await host.service.spawn_agent(query, ExternalCaller(None))

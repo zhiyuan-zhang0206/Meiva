@@ -1,7 +1,8 @@
 # meiva:note
 # Skill Recall and Memory Recall for one input: which inputs trigger them, the conversation both
 # judge, and the notes they add. The two run concurrently and each fails to "no note", so a slow or
-# unreachable provider delays an input by at most its deadline and never blocks it.
+# unreachable provider delays an input by at most its deadline. Any other failure means no notes for
+# this input: Recall never blocks it.
 # meiva:link meiva_meta_harness/docs/agents/harness/recall.md
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.api_contracts.harness.values import NoteTag
 from base.host.env.agent_slices import SkillRecall
 from base.lm.usage.recording import CallRecorder
+from base.log import logger
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 
 from ..host_local import HarnessTurn, HostLocalWrites, inbound_content
@@ -76,6 +78,21 @@ class InputRecall:
         inputs: TimestampPolicy,
     ) -> RecallOffer:
         """The recall notes for `turn`, leaving out what this window has `seen`."""
+        try:
+            return await self._ask(turn, config, seen, now=now, inputs=inputs)
+        except Exception as error:
+            logger.opt(exception=error).warning("[recall] skip: {}", type(error).__name__)
+            return NOTHING_OFFERED
+
+    async def _ask(
+        self,
+        turn: HarnessTurn,
+        config: AgentProfile,
+        seen: RecallOffer,
+        *,
+        now: datetime,
+        inputs: TimestampPolicy,
+    ) -> RecallOffer:
         messages = [fact for fact in turn.members if fact.kind in _DIALOGUE]
         if not messages:
             return NOTHING_OFFERED

@@ -24,6 +24,7 @@ from base.packages.skills.tree import Skill
 from meiva_meta_harness.agent_host.invocation.external.host_commands import (
     HostCommands,
     SkillLoader,
+    expand_external_slash_input,
     list_host_commands,
 )
 from meiva_meta_harness.agent_host.invocation.external.host_input import (
@@ -348,3 +349,24 @@ def test_compact_command_matches_only_the_composer_command() -> None:
     assert not is_compact_composer_command("/compact please")
     assert not is_compact_composer_command("/recap /compact")
     assert not is_compact_composer_command("compact")
+
+
+async def test_a_slash_message_is_delivered_as_typed_when_its_expansion_fails(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(_home: Path, _environ: Mapping[str, str]) -> list[Skill]:
+        raise RuntimeError("the scan failed")
+
+    config = HostHarnessConfig(
+        Harness.CODEX,
+        tmp_path,
+        {"HOME": str(tmp_path)},
+        tmp_path / "codex",
+        tmp_path,
+        meiva_home=tmp_path,
+        settings=prompt_settings(),
+    )
+    text = "/demo-skill check the diff"
+    assert await expand_external_slash_input(text, InboxKind.USER, config, broken) == text
+    (record,) = caplog.records
+    assert record.levelname == "WARNING" and record.exc_info is not None

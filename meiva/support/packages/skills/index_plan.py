@@ -101,7 +101,9 @@ class SkillMdFacts:
 
 # meiva:note
 # The facts of one SKILL.md from its text, or from the error that kept it from being read.
-def skill_md_facts(raw: str | None, unreadable: OSError | None) -> SkillMdFacts:
+def skill_md_facts(
+    raw: str | None, unreadable: OSError | UnicodeDecodeError | None
+) -> SkillMdFacts:
     if raw is None:
         return SkillMdFacts(None, None, None, f"unreadable: {unreadable}", ())
     content_hash = hashlib.sha256(raw.encode()).hexdigest()

@@ -4,8 +4,16 @@ import logging
 from collections.abc import Sequence
 from pathlib import Path
 
-from base.packages.skills.names import SkillIdentity, match_key
-from base.packages.skills.tree import NS, Leaf, Skill, Tree, claim, descend
+from base.packages.skills.names import SkillIdentity, SkillIdentityMismatch, match_key
+from base.packages.skills.tree import (
+    NS,
+    Leaf,
+    Skill,
+    SkillNameCollision,
+    Tree,
+    claim,
+    descend,
+)
 from meiva.support.packages.skills.index_plan import SkillFile
 
 __all__ = ["SkillIndexBuilder"]
@@ -21,9 +29,9 @@ def _is_staging_residue(rel: tuple[str, ...]) -> bool:
 
 # meiva:note
 # Builds the skill namespace tree from the entries of each mount root (the `SkillIndex` entries the
-# caller scanned). Mounts within one layer share `_claimed`, so two folders claiming one name
-# raise `SkillNameCollision`; `new_layer` starts a layer whose mounts override the earlier ones
-# (a provider root). Identical SKILL.md content across roots is deduplicated via `_seen_hashes`.
+# caller scanned). Mounts within one layer share `_claimed`: of two folders that claim one name
+# the first is mounted and the other is skipped with a warning; `new_layer` starts a layer whose
+# mounts override the earlier ones (a provider root). A SKILL.md whose content is already mounted is left out (`_seen_hashes`).
 # meiva:link meiva/skills/README.md
 class SkillIndexBuilder:
     def __init__(self, base_ns: tuple[str, ...] = ()) -> None:
@@ -68,10 +76,8 @@ class SkillIndexBuilder:
         if _is_staging_residue(entry.rel):
             return
         rel = self._prefix + entry.rel
-        if entry.content_hash is not None:
-            if entry.content_hash in self._seen_hashes:
-                return
-            self._seen_hashes.add(entry.content_hash)
+        if entry.content_hash in self._seen_hashes:
+            return
         if entry.error is not None:
             _log.warning("skipping malformed skill %s: %s", skill_md, entry.error)
             return
@@ -92,14 +98,20 @@ class SkillIndexBuilder:
             "path": str(entry.folder),
             "namespace": (),
         }
-        if rel:
-            SkillIdentity.from_dir(rel[-1]).verify(SkillIdentity.from_frontmatter(name))
+        key = match_key(name)
+        try:
+            if rel:
+                SkillIdentity.from_dir(rel[-1]).verify(SkillIdentity.from_frontmatter(name))
+            self._claim_paths(rel, key, str(skill_md.parent))
+        except (SkillIdentityMismatch, SkillNameCollision) as exc:
+            _log.warning("skipping skill %s: %s", skill_md, exc)
+            return
+        if entry.content_hash is not None:
+            self._seen_hashes.add(entry.content_hash)
         ns = self._base_ns + rel[:-1] if rel else self._base_ns
         skill["namespace"] = ns
         parent = descend(self.tree, ns)
         self._stamp_folders(rel, include_self=False)
-        key = match_key(skill["name"])
-        self._claim_paths(rel, key, str(skill_md.parent))
         existing = parent.get(key)
         if isinstance(existing, NS):
             existing.skill = skill

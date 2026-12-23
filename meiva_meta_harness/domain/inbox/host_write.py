@@ -23,6 +23,7 @@ from base.host.boundary.untyped import object_of
 __all__ = [
     "DeliveryReceipt",
     "DeliveryResult",
+    "EmptyMessageError",
     "HostFacts",
     "HostWake",
     "InboundRequest",
@@ -92,6 +93,14 @@ def host_admits(principal: OriginPrincipal, *, user: OriginPrincipal) -> bool:
     return principal in fixed or principal.value.startswith(("agent:", HOST_SCHEDULE_PREFIX))
 
 
+class EmptyMessageError(ValueError):
+    """No turn can take the message, and it would hold up the ones after it. The sender can correct
+    that, so each entry answers with this text."""
+
+    def __init__(self) -> None:
+        super().__init__("The message is empty: it needs text or an attached file.")
+
+
 @dataclass(frozen=True, slots=True)
 class InboundRequest:
     agent: uuid.UUID
@@ -108,11 +117,19 @@ class InboundRequest:
         if self.kind is InboxKind.RETIRED:
             raise ValueError("a retired message type is not accepted")
         object.__setattr__(self, "delivery", InboxDelivery(self.delivery))
+        files = False
         if self.kind is not InboxKind.HARNESS_HANDOFF and self.payload_json is not None:
             payload = object_of(json.loads, self.payload_json)
             if not is_object_dict(payload):
                 raise ValueError("inbound payload must be an object")
             _ = inbound_image_uploads(payload)
+            files = bool(payload.get("attachments"))
+        self.require_content(self.content, files=files)
+
+    @staticmethod
+    def require_content(content: str, *, files: bool = False) -> None:
+        if not content.strip() and not files:
+            raise EmptyMessageError
 
 
 def request_digest(request: InboundRequest) -> str:

@@ -417,3 +417,27 @@ async def _until(reached: Callable[[], bool]) -> None:
     async with asyncio.timeout(5):
         while not reached():
             await asyncio.sleep(0.01)
+
+
+async def test_a_bad_skill_file_only_removes_itself_from_recall(host: _Host) -> None:
+    write_skill(host.root / "meiva-home", "broken")
+    broken = host.root / "meiva-home" / "skills" / "broken" / "SKILL.md"
+    _ = broken.write_bytes(broken.read_bytes() + b"\xff\xfe")
+    server = _likes("skills.review`", "skills.broken`")
+    offer = await host.offer(server, host.turn((_USER, "Please review this")))
+    assert offer.skills == {"review"}
+
+
+async def test_an_unexpected_failure_means_no_recommendation(
+    host: _Host, loguru_records: LogRecords
+) -> None:
+    async def broken(query: str, **_: object) -> tuple[MemoryHit, ...]:
+        raise KeyError(query)
+
+    offer = await host.offer(
+        _likes("skills.review`"),
+        host.turn((_USER, "Please review this"), search=broken),
+        passive_memory_recall_enabled=True,
+    )
+    assert offer == NOTHING_OFFERED
+    assert loguru_records.messages("WARNING") == ["[recall] skip: KeyError"]
