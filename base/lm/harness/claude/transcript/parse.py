@@ -116,6 +116,9 @@ _INTERRUPT_PREFIX = "[Request interrupted by user"
 _LOCAL_COMMAND_PREFIXES = ("<local-command-stdout>", "<local-command-caveat>")
 _SYNTHETIC_MODEL = "<synthetic>"
 _SCHEDULED_TURN = "scheduled"
+# `turnOrigin` of the turn a message of another session, or of a sub-agent of this one, opened. The row of a
+# sub-agent's message has no `msg_id` (observed on CLI 2.1.354), so `peer_message` does not know it.
+_PEER_TURN = "peer"
 _HUMAN_ORIGIN = "human"
 _NOTIFICATION_FIELD = re.compile(
     r"<(task-id|tool-use-id|status|summary)>(.*?)</\1>|<(?:note|result|usage)>",
@@ -431,7 +434,8 @@ def _user(
         turn = raw.get("promptId")
         opened = _peer_input(row, peer)
         return state, (replace(opened, turn=turn if isinstance(turn, str) else None),)
-    if raw.get("isMeta") is True or raw.get("isCompactSummary") is True:
+    agent_message = raw.get("turnOrigin") == _PEER_TURN
+    if raw.get("isCompactSummary") is True or (raw.get("isMeta") is True and not agent_message):
         return state, ()
     content = message.get("content")
     if is_object_list(content) and any(

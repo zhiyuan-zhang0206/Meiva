@@ -3,7 +3,13 @@ from __future__ import annotations
 import pytest
 
 from base.api_contracts.harness.arp.events import HarnessCause, TurnOrigin
-from base.lm.harness.claude.transcript.tests.support import entries_of, project, sent
+from base.lm.harness.claude.transcript.tests.support import (
+    entries_of,
+    parse_all,
+    project,
+    rows,
+    sent,
+)
 from base.lm.harness.session.transcript.drafts import (
     Delivery,
     MatchBasis,
@@ -126,5 +132,30 @@ def test_a_fired_timer_opens_a_turn_the_cli_started_by_itself() -> None:
         TurnOrigin.HARNESS,
         HarnessCause.SCHEDULED_WAKE,
         (),
+        LedgerStatus.COMPLETED,
+    )
+
+
+def test_a_sub_agents_message_opens_a_turn_and_takes_what_joins_it() -> None:
+    raw = rows("scheduled_wakeup")
+    (index,) = [at for at, row in enumerate(raw) if row.get("turnOrigin") == "scheduled"]
+    text = "Another Claude session sent a message:\nHalfway"
+    message = dict(raw[index], message={"role": "user", "content": text}, turnOrigin="peer")
+    del message["wakeupSource"]
+    # The shape of CLI 2.1.354: a sub-agent's message names its task and has no `msg_id`.
+    message["origin"] = {"kind": "peer", "from": "a1", "senderTaskId": "a1", "body": "Halfway"}
+    joined = {
+        "type": "attachment",
+        "uuid": "joined",
+        "timestamp": raw[index]["timestamp"],
+        "attachment": {"type": "queued_command", "source_uuid": "wire-2", "prompt": "And this"},
+    }
+    _, entries = parse_all([*raw[:index], message, joined, *raw[index + 1 :]])
+    _, projection = project(entries, [sent(WAKE_INPUT, "k1", ""), sent("wire-2", "k2", "")])
+    first, own = TurnLedger().fold(projection).turns
+    assert (first.inputs, first.status) == (("k1",), LedgerStatus.COMPLETED)
+    assert (own.origin, own.inputs, own.status) == (
+        TurnOrigin.HARNESS,
+        ("k2",),
         LedgerStatus.COMPLETED,
     )

@@ -435,6 +435,20 @@ _BACKGROUND_FIXTURES = {
         "release-absorb-fixture",
         "absorbing background done",
     ),
+    "fixture compacting background task": (
+        "compact-fixture",
+        "local_agent",
+        "fixture compacting sub-agent",
+        "release-compact-fixture",
+        "compacting background done",
+    ),
+    "fixture messaging sub-agent": (
+        "message-fixture",
+        "local_agent",
+        "fixture messaging sub-agent",
+        "release-message-fixture",
+        "sub-agent message answered",
+    ),
     "fixture background bash": (
         "bash-fixture",
         "local_bash",
@@ -471,6 +485,7 @@ def _own_turn(
     Like Claude Code 2.1.322, the record opens it with a `user` row never sent on stdout: one that
     carries the CLI's own `origin` (a `<task-notification>` for a finished background task), or,
     for a fired timer, an `isMeta` row with `turnOrigin` `scheduled` holding the timer's prompt.
+    Like 2.1.354, a message of a running sub-agent is an `isMeta` row with the `peer` origin.
     With `absorb` the turn takes the next stdin input: a `queued_command` attachment row naming its
     uuid, and the input's echo on stdout, before the answer.
     """
@@ -492,8 +507,11 @@ def _own_turn_rows(
     _emit({"type": "system", "subtype": "init", "session_id": session, "cwd": str(Path.cwd())})
     parent, _ = previous_turns(record)
     if origin is not None or wake_prompt is not None:
-        if origin is not None:
-            kind: dict[str, object] = {"origin": origin}
+        if origin is not None and origin["kind"] == "peer":
+            kind: dict[str, object] = {"origin": origin, "isMeta": True, "turnOrigin": "peer"}
+            content = f"Another Claude session sent a message:\n{origin['body']}"
+        elif origin is not None:
+            kind = {"origin": origin}
             content = f"<task-notification>{name}</task-notification>"
         else:
             kind = {"isMeta": True, "turnOrigin": "scheduled", "wakeupSource": "loop_wakeup"}
@@ -511,6 +529,8 @@ def _own_turn_rows(
             timestamp=datetime.now(UTC).isoformat(),
         )
         parent = opening
+    if name == "answer-compact-fixture":
+        _emit({"type": "system", "subtype": "compact_boundary", "session_id": session})
     if absorb is not None:
         parent = _tool_boundary(record, common, session, name, parent)
         parent = _absorb_queued(record, common, session, parent, absorb.get(timeout=30))
@@ -590,9 +610,14 @@ def _start_background_task(
         if not _wait_for(record.parent / release):
             return
         absorb: queue.Queue[dict[str, object]] | None = None
-        if task_id == "absorb-fixture":
+        if task_id in {"absorb-fixture", "compact-fixture", "message-fixture"}:
             absorb = queue.Queue()
             _ABSORBER.append(absorb)
+        if task_id == "message-fixture":
+            sender = {"from": task_id, "senderTaskId": task_id, "name": "fork", "body": "Halfway"}
+            peer: dict[str, object] = {"kind": "peer", **sender}
+            _own_turn(record, common, session, f"answer-{task_id}", answer, peer, absorb=absorb)
+            return
         note("task_updated", patch={"status": "completed"})
         note(
             "task_notification",
@@ -602,7 +627,8 @@ def _start_background_task(
             uuid=f"task-notification-{task_id}",
         )
         origin: dict[str, object] = {"kind": "task-notification", "producer": "session-task"}
-        hold = record.parent / "release-answer-fixture" if task_id == "held-fixture" else None
+        held = task_id in {"held-fixture", "compact-fixture"}
+        hold = record.parent / "release-answer-fixture" if held else None
         _own_turn(record, common, session, f"answer-{task_id}", answer, origin, hold, absorb=absorb)
 
     threading.Thread(target=finish, daemon=True).start()

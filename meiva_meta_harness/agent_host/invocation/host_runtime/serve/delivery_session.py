@@ -12,6 +12,7 @@ from base.api_contracts.harness.arp.events import ArpEvent, TurnCompleted, TurnF
 from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.protocol import HarnessSession
+from base.lm.system_note import CONTEXT_WINDOW_KEY_PREFIX
 from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn
 from meiva_meta_harness.agent_host.invocation.provider.reply_stream import ProviderReplyDrafts
 from meiva_meta_harness.agent_host.invocation.provider.work_steps import ProviderWorkSteps
@@ -37,6 +38,8 @@ class Terminal:
     started: TurnStarted | None
     keys: frozenset[str]
     cancelled: bool = False
+    # When the Host saw the turn start.
+    began: datetime | None = None
 
 
 class SessionDriver(Protocol):
@@ -212,8 +215,12 @@ class AgentLane:
             opening = () if self.opening is None else (self.opening,)
             terminal = Terminal(event, None, frozenset(opening))
         else:
-            keys = frozenset(active.keys)
-            terminal = Terminal(event, active.turn, keys, cancelled=active.cancelled)
+            # The standing context a turn got after a compaction is no inbox input: the record
+            # names none for it, so it cannot tell which record turn this is.
+            keys = frozenset(
+                key for key in active.keys if not key.startswith(CONTEXT_WINDOW_KEY_PREFIX)
+            )
+            terminal = Terminal(event, active.turn, keys, active.cancelled, active.started)
         self.terminals.append(terminal)
 
     def eligible(self) -> tuple[HostInboundFact, ...]:
