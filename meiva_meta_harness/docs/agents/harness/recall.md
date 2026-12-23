@@ -82,6 +82,7 @@ a missed one costs rework. In a replay of past peer messages, 0.30 kept every re
 **Failure.** Nothing here can fail an input. Without a key for the model Skill Recall is silently off;
 an unknown model, an unreadable credentials file, a provider error or an expired deadline is logged as
 `event=skill_recall`. Memory search answers with no hits when it is unavailable.
+Any other error is logged with its stack, and the input goes without recall notes.
 [Memory Recall](../../../../meiva_builtins/features/memory/docs/memory-recall.md) covers its scores and
 thresholds.
 

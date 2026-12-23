@@ -1,6 +1,6 @@
 """JSON request bodies accepted at the browser edge."""
 
-from typing import Annotated, Final, Self
+from typing import Annotated, Final
 from uuid import UUID
 
 from pydantic import (
@@ -10,7 +10,6 @@ from pydantic import (
     Field,
     StrictStr,
     TypeAdapter,
-    model_validator,
 )
 
 from base.api_contracts.conversation.ask import AnswerQuestions
@@ -52,12 +51,6 @@ class BrowserInboxBody[Quote, Attachments: tuple[UUID, ...]](BaseModel):
     quote: Quote | None = None
     delivery: StrictInboxDelivery | None = None
     attachment_ids: Annotated[Attachments, Field(default_factory=tuple)]
-
-    @model_validator(mode="after")
-    def require_input(self) -> Self:
-        if not self.content and not self.attachment_ids:
-            raise ValueError("A Chat send requires text or attachments")
-        return self
 
 
 class QuestionSubmission(BaseModel):

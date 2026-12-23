@@ -624,7 +624,6 @@ async def _assert_invalid_operation_arguments(client: httpx.AsyncClient, schedul
         ("list_machines", {"extra": True}),
         ("send_message", {}),
         ("send_message", {"caller": str(AGENT), "to": 305}),
-        ("send_message", {"caller": str(AGENT), "to": 305, "content": "   "}),
         ("send_message", {"caller": str(AGENT), "to": 305, "content": "hi", "extra": True}),
         ("send_message", {"caller": "", "to": 305, "content": "hi"}),
         ("spawn_agent", {"caller": str(AGENT)}),
@@ -649,6 +648,9 @@ async def _assert_invalid_operation_arguments(client: httpx.AsyncClient, schedul
             {"name": name, "arguments": arguments},
         )
         assert result.get("isError") is True, (name, arguments, result)
+    empty = {"caller": str(AGENT), "to": 305, "content": "   "}
+    refused = await tool_call(client, "send_message", empty, expect_error=True)
+    assert "needs text or an attached file" in str(refused["content"])
 
 
 def _checked_operation_tools(

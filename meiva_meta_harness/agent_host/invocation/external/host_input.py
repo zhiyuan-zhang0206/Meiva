@@ -77,8 +77,6 @@ class ExternalInputComposer:
             self._load_skills,
         )
         files = inbound_attachments(fact.payload_json)
-        if fact.kind is InboxKind.RETIRED or (not raw_content.strip() and not files):
-            raise ValueError("Host harness accepts text chat input")
         source = inbound_source(fact)
         quoted = quoted_context(raw_content, host_chat_quote(fact.payload_json))
         content = await asyncio.to_thread(

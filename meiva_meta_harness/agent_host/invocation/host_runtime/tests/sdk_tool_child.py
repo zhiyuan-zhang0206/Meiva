@@ -106,7 +106,8 @@ def main() -> None:
             elif action in _AGENT_CALLS or action.startswith("alias-status:"):
                 reply = _agent_call(client, action)
             else:
-                client.send(target, "stale host write", operation_key="stale-host")
+                content = " " if action == "send-blank" else "stale host write"
+                client.send(target, content, operation_key="stale-host")
                 reply = "delivered"
         except (HostSDKError, ValueError) as exc:
             reply = str(exc)

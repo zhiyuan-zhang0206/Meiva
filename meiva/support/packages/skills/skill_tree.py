@@ -1,7 +1,7 @@
 # meiva:note
 # The shell that scans skill roots and mounts what they hold: it takes the entries of each root from
 # the mtime-cached `SkillIndex` and hands them to `SkillIndexBuilder`, which decides what is
-# mounted, in what namespace and which collisions are refused.
+# mounted, in what namespace and which of two colliding skills loads.
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def builtin_skill_dirs(repo: Path) -> list[Path]:
 
 # meiva:note
 # The built-in skill folders and the user's skills folder are one layer: a user skill that takes a
-# built-in's name raises `SkillNameCollision` (a byte-identical SKILL.md is deduplicated instead).
+# built-in's name is skipped with a warning (a byte-identical SKILL.md is deduplicated silently).
 # Each provider root is a later layer and overrides.
 # meiva:link meiva/skills/README.md
 def scan_tree(

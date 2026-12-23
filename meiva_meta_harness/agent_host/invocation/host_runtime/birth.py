@@ -581,12 +581,11 @@ class ManagedBirthService:
 
 
 def _require_spawn_text(request: SpawnAgent) -> None:
-    if (
-        not request.model.strip()
-        or (request.prompt is not None and not request.prompt.strip())
-        or not request.label.strip()
-    ):
-        raise ValueError("Child birth has invalid model, prompt, or label")
+    # The prompt becomes a message only after the birth, which is too late to refuse it.
+    if request.prompt is not None:
+        InboundRequest.require_content(request.prompt)
+    if not request.model.strip() or not request.label.strip():
+        raise ValueError("Child birth has invalid model or label")
 
 
 class _Arguments(argparse.Namespace):

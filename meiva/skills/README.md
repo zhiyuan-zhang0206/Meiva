@@ -51,8 +51,8 @@ registry key. Every dash/underscore comparison in the system routes through it,
 which is why a legacy underscore directory (a hand-installed
 `~/.meiva/skills/my_skill/`) still loads, still answers to
 `meiva.skills.my_skill`, and still displays as `my-skill`. Two directories
-that fold together are refused outright (`SkillNameCollision`) rather than one
-silently winning.
+that fold together never both load: the first is mounted and the scan logs a
+warning for the other.
 
 **Built-in feature directories are the deliberate exception: they stay underscore on
 disk** (`meiva_builtins/features/code/`), because they are real Python
@@ -72,7 +72,7 @@ feature carries are dash-named like any other.
 
 ## Loading Sources
 
-Built-in skills load straight from the code tree: `meiva/support/packages/skills/skill_tree.py:builtin_skill_dirs` lists `<repo>/meiva_builtins/skills/<group>/<name>/` and `<repo>/meiva_builtins/features/<f>/skills/` (a feature's skills folder is itself one skill, or holds one per child), and each folder mounts at the tree root under its SKILL.md name (`meiva.skills.meiva_memory.consolidation`, `meiva.skills.reduce_context_switch_for_human`). `~/.meiva/skills/` holds user-added skills only; every top-level directory there loads except a dot-prefixed one. Built-ins and user skills are one mount layer, so a user skill that takes a built-in's name raises `SkillNameCollision`; provider roots mount later and override. Duplicate SKILL.md files across paths are deduplicated by full-file SHA256 (including frontmatter).
+Built-in skills load straight from the code tree: `meiva/support/packages/skills/skill_tree.py:builtin_skill_dirs` lists `<repo>/meiva_builtins/skills/<group>/<name>/` and `<repo>/meiva_builtins/features/<f>/skills/` (a feature's skills folder is itself one skill, or holds one per child), and each folder mounts at the tree root under its SKILL.md name (`meiva.skills.meiva_memory.consolidation`, `meiva.skills.reduce_context_switch_for_human`). `~/.meiva/skills/` holds user-added skills only; every top-level directory there loads except a dot-prefixed one. Built-ins and user skills are one mount layer, so a user skill that takes a built-in's name is skipped with a warning; provider roots mount later and override. Duplicate SKILL.md files across paths are deduplicated by full-file SHA256 (including frontmatter).
 
 A mount root's `INDEX.md` is ignored; its `SKILL.md` is retained. Auto-promotion
 of a same-named child preserves the old child access path but omits its duplicate
@@ -84,4 +84,4 @@ Direct skill-file reads, including partial reads, attribute each read.
 - [System Prompt — System Prompt](../../meiva_harness/agent/graph/docs/system-prompt/system-prompt.md) — the skill index is injected into the system prompt by the **agent process itself** (`meiva_harness/agent/graph/prompt/capabilities.py:_skill_index_lines` scans local `~/.meiva/skills`; `system_prompt.py` imports the rendered sections from `capabilities`), once, into `# Capabilities` (wildcard catalogs fold descendants under real entry skills; explicit lists stay verbatim) — `MEIVA_SDK_EXPAND`'s `*` skips `meiva.skills` so the expanded SDK reference does not render a second index; the Host only reuses `base.packages.composer_commands.CommandCatalog` (over `meiva.skills.names`) for `/`-autocomplete, does not inject prompt
 
 ## Notes
-Skills are essentially instruction text that agents actively load and read, not passively injected behavior. Which skills are available is determined by the code tree's `meiva_builtins/` and the files in `~/.meiva/skills/`, not enumerated in `meiva/` source. Malformed SKILL.md are skipped during scanning with a loud warning, without dragging down the entire fleet.
+Skills are essentially instruction text that agents actively load and read, not passively injected behavior. Which skills are available is determined by the code tree's `meiva_builtins/` and the files in `~/.meiva/skills/`, not enumerated in `meiva/` source. A SKILL.md that is malformed, unreadable or not UTF-8, or whose name another folder has or its own folder does not, is skipped during scanning with a warning; the other skills load.

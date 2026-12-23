@@ -83,6 +83,10 @@ type LiveRosterFocus = Annotated[
 type _InvokeFn = Callable[[UserAction, AgentRef, dict[str, object]], Awaitable[Response]]
 
 
+# The browser may drop a message with this answer: no Host has taken it.
+_REJECTED_BEFORE_ADMISSION = {"X-Meiva-Inbox-Disposition": "rejected-before-admission"}
+
+
 def _register_question_and_display_routes(router: APIRouter, invoke: _InvokeFn) -> None:
     @router.get(AGENT_QUESTIONS)
     async def questions(agent: AgentRef) -> Response:
@@ -285,11 +289,14 @@ def _agent_routes(
                     "mode": "send",
                 },
             )
-        return await invoke(
+        reply = await invoke(
             "send",
             agent,
             submission.model_dump(mode="json", exclude={"attachment_ids"}, exclude_none=True),
         )
+        if reply.status_code == 422:
+            reply.headers.update(_REJECTED_BEFORE_ADMISSION)
+        return reply
 
     return router
 
@@ -302,10 +309,7 @@ async def _invalid_request(request: Request, error: Exception) -> Response:
         return JSONResponse(
             BrowserError(error="The Node rejected this message before admission.").wire(),
             status_code=422,
-            headers={
-                "Cache-Control": "no-store",
-                "X-Meiva-Inbox-Disposition": "rejected-before-admission",
-            },
+            headers={"Cache-Control": "no-store", **_REJECTED_BEFORE_ADMISSION},
         )
     if request.url.path.startswith(API + "/"):
         return JSONResponse(BrowserError(error="Invalid request payload").wire(), status_code=422)

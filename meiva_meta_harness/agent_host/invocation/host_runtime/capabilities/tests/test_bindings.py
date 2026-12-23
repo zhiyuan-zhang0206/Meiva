@@ -613,8 +613,6 @@ async def test_mcp_tools_enforce_the_row_caller_rule_before_dispatch(tmp_path: P
         (SendMessageQuery, {"caller": ROOT, "to": 0, "content": "hi"}),
         (SendMessageQuery, {"caller": ROOT, "to": 2**63, "content": "hi"}),
         (SendMessageQuery, {"caller": ROOT, "to": 405.0, "content": "hi"}),
-        (SendMessageQuery, {"caller": ROOT, "to": 305, "content": ""}),
-        (SendMessageQuery, {"caller": ROOT, "to": 305, "content": "   "}),
         (SendMessageQuery, {"caller": ROOT, "to": 305, "content": "hi", "operation_key": 1}),
         (SendMessageQuery, {"caller": ROOT, "to": 305, "content": "hi", "delivery": "later"}),
         (SendMessageQuery, {"caller": ROOT, "to": 305, "content": "hi", "extra": True}),

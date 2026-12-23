@@ -9,6 +9,7 @@ from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.identity import InvalidAgentIdentityError
 from meiva_meta_harness.domain.inbox.host_write import (
+    EmptyMessageError,
     InboundRequest,
     OperationKey,
     OperationKeyConflictError,
@@ -53,6 +54,20 @@ def test_inbound_request_rejects_an_image_without_its_upload_reference() -> None
             _request(),
             payload_json='{"image_uploads":[{"name":"image.png","size":1,"content_type":"image/png","ordinal":0}]}',
         )
+
+
+@pytest.mark.parametrize("content", ["", " \n\t"])
+@pytest.mark.parametrize("payload", [None, "{}", '{"attachments":[]}'])
+def test_a_message_without_text_or_files_is_refused_with_the_reason(
+    content: str, payload: str | None
+) -> None:
+    with pytest.raises(EmptyMessageError, match="needs text or an attached file"):
+        _ = replace(_request(), content=content, payload_json=payload)
+
+
+def test_a_message_of_files_alone_is_accepted() -> None:
+    request = replace(_request(), content="", payload_json='{"attachments":[{"name":"a.txt"}]}')
+    assert _writer().accept(request).inserted
 
 
 def test_retry_replays_the_original_receipt_without_a_second_row() -> None:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
@@ -18,6 +19,8 @@ from base.packages.composer_commands import CommandCatalog
 from base.packages.skills.tree import Skill
 from meiva import skills as meiva_skills
 from meiva_meta_harness.browser_http.contracts.commands import CommandItem, CommandsResponse
+
+_log = logging.getLogger(__name__)
 
 type JSONAnswer = tuple[int, bytes, str]
 type SkillLoader = Callable[[Path, Mapping[str, str]], Sequence[Skill]]
@@ -140,4 +143,9 @@ async def expand_external_slash_input(
         home=meiva_home,
         read_field=agent_default_reader,
     )
-    return await asyncio.to_thread(catalog.expand_for_external, content)
+    try:
+        return await asyncio.to_thread(catalog.expand_for_external, content)
+    except Exception:
+        # The Agent can still read what was typed, and a message that fails here holds up the rest.
+        _log.warning("A slash message is delivered as typed: expanding it failed", exc_info=True)
+        return content

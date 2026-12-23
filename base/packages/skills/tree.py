@@ -47,9 +47,9 @@ class SkillNameCollision(ValueError):  # noqa: N818
     namespace path once dash and underscore are unified (`foo-bar/` beside
     `foo_bar/`, or two SKILL.md files claiming the same `name:`).
 
-    The tree can hold only one of them, so the loader refuses rather than
-    silently keeping whichever sorted last — a skill vanishing with no signal is
-    the failure mode worth crashing over. Rename one; dash is canonical."""
+    The tree can hold only one of them: `claim` raises this for the later one, and
+    the scan skips that one with a warning that names both. Rename one; dash is
+    canonical."""
 
 
 def identifier(skill: Skill) -> str:

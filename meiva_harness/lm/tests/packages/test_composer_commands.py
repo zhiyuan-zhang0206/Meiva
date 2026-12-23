@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from base.log.tests.log_records import LogRecords
+from base.log.tests.log_records import loguru_records as loguru_records
 from base.packages import composer_commands
 from base.packages.composer_commands import CommandCatalog, CommandSources
 from base.packages.skills.tree import Skill
@@ -64,6 +66,15 @@ def test_scan_dir_skips_malformed_frontmatter(tmp_path: Path):
     out = composer_commands.scan_dir(tmp_path, ())
     assert "bad" not in out
     assert "good" in out
+
+
+def test_scan_dir_skips_a_file_it_cannot_read(tmp_path: Path, loguru_records: LogRecords):
+    (tmp_path / "bad.md").write_bytes(b"\xff\xfe")
+    (tmp_path / "gone.md").symlink_to(tmp_path / "nowhere")
+    _write(tmp_path, "good.md", "fine")
+    assert set(composer_commands.scan_dir(tmp_path, ())) == {"good"}
+    bad, gone = loguru_records.messages("WARNING")
+    assert "bad.md" in bad and "gone.md" in gone
 
 
 def test_scan_dir_missing_dir_is_empty(tmp_path: Path):
@@ -278,7 +289,7 @@ def test_catalog_plain_text_does_not_read_skills(content: str):
     assert catalog.expand(content) == content
 
 
-def test_catalog_plain_text_does_not_read_command_files(tmp_path: Path):
+def test_catalog_plain_text_does_not_read_command_files(tmp_path: Path, loguru_records: LogRecords):
     commands_dir = tmp_path / "commands"
     commands_dir.mkdir()
     (commands_dir / "bad.md").write_bytes(b"\xff")
@@ -290,8 +301,11 @@ def test_catalog_plain_text_does_not_read_command_files(tmp_path: Path):
     }
     catalog = CommandCatalog.system(skills=lambda: [skill], home=meiva_home(), read_field=_on)
     assert catalog.expand("just chatting") == "just chatting"
-    with pytest.raises(UnicodeDecodeError):
-        catalog.expand("/local:bad")
+    assert not any("bad.md" in message for message in loguru_records.messages("WARNING"))
+    # A command does read them, and the bad one is only left out.
+    assert catalog.expand("/local:bad") == "/local:bad"
+    (warning,) = loguru_records.messages("WARNING")
+    assert str(commands_dir / "bad.md") in warning
 
 
 def test_catalog_reads_command_files_afresh(tmp_path: Path):
