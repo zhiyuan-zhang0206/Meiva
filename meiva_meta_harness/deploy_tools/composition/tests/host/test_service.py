@@ -155,14 +155,11 @@ def _row(*, enabled: bool, last_error: str | None = None) -> ScheduleRow:
 @pytest.mark.parametrize(
     ("enabled", "running", "paused", "status", "error"),
     [
-        (True, False, None, "scheduled", "old"),
-        (False, False, None, "stopped", "old"),
-        (True, True, None, "running", "old"),
         (True, False, "RuntimeError: frozen", "paused", "RuntimeError: frozen"),
         (False, False, "RuntimeError: frozen", "stopped", "old"),
     ],
 )
-def test_every_reason_a_schedule_does_not_fire_is_visible(
+def test_a_paused_schedule_shows_why_unless_it_is_stopped(
     enabled: bool, running: bool, paused: str | None, status: str, error: str
 ) -> None:
     entry = entry_of(

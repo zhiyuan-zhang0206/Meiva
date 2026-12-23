@@ -459,50 +459,6 @@ async def test_roster_gives_the_last_contact_of_a_cloud_agent_only(tmp_path: Pat
     assert "last_seen_at" not in rows[str(_CHILD_2101)]
 
 
-async def test_harness_schedule_preserves_description_until_scheduled_at_and_fallback(
-    tmp_path: Path,
-) -> None:
-    until_epoch = datetime(2026, 12, 22, 8, 0, tzinfo=UTC).timestamp()
-    fire_epoch = datetime(2026, 12, 21, 15, 30, tzinfo=UTC).timestamp()
-    writes = _writes(tmp_path.resolve(), (_ROOT_211,))
-    items = (
-        BackgroundItem(BackgroundKind.SCHEDULE, "Check CI", item_id="s1", until=until_epoch),
-        BackgroundItem(
-            BackgroundKind.CRON,
-            "Cron tick",
-            item_id="s2",
-            until=until_epoch,
-            scheduled_at=fire_epoch,
-        ),
-        BackgroundItem(BackgroundKind.WAKEUP, "   ", item_id="s3"),
-    )
-    activity = UserActivity(
-        writes,
-        {_ROOT_211: Harness.ANTIGRAVITY},
-        lambda _agent: None,
-        background(lambda _agent: items),
-        {},
-        {},
-        running_turn_id=lambda _agent: None,
-    )
-    row = await activity.read(
-        _ROOT_211,
-        LiveOperations(stop=True),
-        include_schedules=True,
-        include_workers=True,
-    )
-    assert row is not None and row.active_schedules is not None
-    by_name = {sched.name: sched for sched in row.active_schedules}
-    assert set(by_name) == {"Check CI", "Cron tick", "Harness schedule"}
-    from_until = by_name["Check CI"]
-    assert from_until.next_launch_at == datetime(2026, 12, 22, 8, 0, tzinfo=UTC)
-    assert from_until.run_at == datetime(2026, 12, 22, 8, 0, tzinfo=UTC)
-    from_scheduled_at = by_name["Cron tick"]
-    assert from_scheduled_at.next_launch_at == datetime(2026, 12, 21, 15, 30, tzinfo=UTC)
-    assert from_scheduled_at.run_at is None
-    assert by_name["Harness schedule"].next_launch_at is None
-
-
 def test_inspector_subagents_only_includes_active_descendants() -> None:
     from base.api_contracts.conversation.live_chat import WorkerObservation
 

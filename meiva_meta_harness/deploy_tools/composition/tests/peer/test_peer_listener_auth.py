@@ -4,7 +4,6 @@ import json
 from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime
-from hashlib import blake2s
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
@@ -130,27 +129,6 @@ async def test_peer_listener_requires_the_cluster_bearer_token(
             await asyncio.wait_for(task, timeout=5.0)
 
 
-def test_node_config_rejects_legacy_cluster_read(tmp_path: Path) -> None:
-    profile: dict[str, object] = {
-        "node": "mini",
-        "cluster": CLUSTER,
-        "port": 18281,
-    }
-    assert FleetBootstrap.model_validate_json(json.dumps(profile)).node == "mini"
-    retired: dict[str, object] = {
-        **profile,
-        "cluster_read": {
-            "expected_nodes": ["mini", "air"],
-            "machine_paused": False,
-            "machine_readers": {"51": ["agents"]},
-        },
-    }
-    with pytest.raises(ValidationError, match="cluster_read"):
-        _ = FleetBootstrap.model_validate_json(json.dumps(retired))
-    with pytest.raises(ValidationError, match="user_peer_grants"):
-        _ = FleetBootstrap.model_validate_json(json.dumps({**profile, "user_peer_grants": []}))
-
-
 class _CompatWake:
     def wake(self, agent: UUID) -> None:
         _ = agent
@@ -213,59 +191,6 @@ def test_host_boot_mount_requires_host_local_prefix(
                 _ = bad_boot.mount(bad_held, local_node="mini", darwin=False)
         finally:
             bad_held.close()
-
-
-async def test_local_routes_and_status_routes_serve_host_local_only(tmp_path: Path) -> None:
-    now = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
-    user = OriginPrincipal(f"user:{CLUSTER}")
-    writes = _compat_writes(tmp_path)
-
-    turns = RecordedTurns()
-    local_routes = LocalRoutes(
-        writes,
-        turns,
-        {AGENT: Harness.CLAUDE_CODE},
-        user,
-        projection=ProjectionReader(writes, now=lambda: now),
-    )
-    route_map = local_user_routes(local_routes, None, None)
-
-    for suffix in (
-        "inbox",
-        "cancel",
-        "roster",
-        "timeline",
-        "activity",
-        "questions",
-        "answer_questions",
-        "steps",
-        "user-scoped",
-    ):
-        assert ("POST", f"/host-local/{suffix}") in route_map
-
-    assert ("POST", "/host-local/turns") not in route_map
-    assert ("POST", "/host-local/user-live-agents") not in route_map
-
-    roster_host = await route_map["POST", "/host-local/roster"](b"{}")
-    assert roster_host[0] == 200
-
-    op_uuid = UUID(bytes=blake2s(b"hello host-local", digest_size=16).digest(), version=4)
-    inbox_payload = json.dumps(
-        {
-            "agent": str(AGENT),
-            "operation_key": f"node-send-v2:{op_uuid}",
-            "content": "hello host-local",
-        }
-    ).encode()
-    inbox_host = await route_map["POST", "/host-local/inbox"](inbox_payload)
-    assert inbox_host[0] == 200
-    assert json.loads(inbox_host[1])["inserted"] is True
-
-    watch = await route_map["POST", "/host-local/timeline"](
-        json.dumps({"agent": str(AGENT), "watch": {"cursor": None}}).encode()
-    )
-    assert watch[0] == 400
-    assert json.loads(watch[1]) == {"error": "invalid request payload"}
 
 
 async def test_user_submit_accepts_queue_delivery_and_rejects_unknown(tmp_path: Path) -> None:

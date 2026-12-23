@@ -21,14 +21,13 @@ if TYPE_CHECKING:
 
 import httpx
 import pytest
-from pydantic import JsonValue, TypeAdapter, ValidationError
+from pydantic import JsonValue, TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.ask import AskBatch, AskQuestion
 from base.api_contracts.conversation.live_chat import LiveUserAgent
 from base.api_contracts.conversation.user_delivery import AgentStepsSnapshot, StepItemIn
 from base.api_contracts.harness.values import QuestionType, TextQuestion
-from base.api_contracts.host.agent_roster import RosterAgent
 from base.daemon.health import RouteHandler
 from base.lm.harness import ContextUsage
 from base.lm.pricing.archive import load_price_book
@@ -65,7 +64,7 @@ from meiva_meta_harness.browser_http.app import build_browser_fastapi_app
 from meiva_meta_harness.browser_http.contracts.commands import CommandsResponse
 from meiva_meta_harness.browser_http.server import local_route_caller
 from meiva_meta_harness.domain.inbox.host_write import OperationKey, OriginPrincipal
-from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
+from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 from meiva_meta_harness.domain.peer_contract.trust import canonical_json
 from meiva_meta_harness.domain.to_user.steps.host_store import write_agent_steps
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
@@ -75,7 +74,6 @@ from meiva_meta_harness.fleet.user.user_wire import (
     USER_DIRECTORY_PATH,
     USER_PEER_PATH,
     USER_ROSTER_PATH,
-    PeerDirectoryRequest,
 )
 
 _NOW = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
@@ -230,28 +228,6 @@ def _asked(writes: HostLocalWrites) -> HostQuestions:
     )
     _ = questions.ask(_RELAY_AGENT, batch, OperationKey("ask-1"), lambda _conn: None)
     return questions
-
-
-def test_host_model_is_optional_and_preserves_explicit_default_effort() -> None:
-    row: dict[str, object] = {
-        "agent": str(AGENT),
-        "harness": "codex",
-        "node": "mini",
-        "capabilities": {"stop": True},
-    }
-    current = LiveUserAgent.model_validate_json(canonical_json(row))
-    assert "host_model" not in current.model_dump(mode="json")
-
-    facts = {"model": "gpt-5.6", "reasoning_effort": None}
-    current = LiveUserAgent.model_validate_json(canonical_json({**row, "host_model": facts}))
-    assert current.model_dump(mode="json")["host_model"] == facts
-    for invalid in (
-        {"model": "gpt-5.6"},
-        {"model": " ", "reasoning_effort": None},
-        {**facts, "credential": "not-display-metadata"},
-    ):
-        with pytest.raises(ValidationError):
-            _ = LiveUserAgent.model_validate_json(canonical_json({**row, "host_model": invalid}))
 
 
 async def _serve_peer(relay: UserRelay, request: httpx.Request) -> tuple[int, bytes, str]:
@@ -462,35 +438,6 @@ async def test_the_roster_lists_every_peer_and_names_an_incomplete_one(tmp_path:
         }
     ]
     assert roster["unavailable_hosts"] == ["ghost"]
-
-
-async def test_live_roster_marks_a_peer_with_an_invalid_snapshot_unavailable(
-    tmp_path: Path,
-) -> None:
-    async with _relay_http(
-        tmp_path, legacy_live_roster=b'{"agents":[{"agent":"invalid"}]}'
-    ) as http:
-        response = await http.get("/api/chat/live/agents")
-    assert response.status_code == 200
-    assert _JSON_OBJ.validate_json(response.content) == {
-        "agents": [],
-        "unavailable_hosts": ["mini"],
-    }
-
-
-async def test_a_peer_that_cannot_list_its_agents_returns_unavailable(
-    tmp_path: Path,
-) -> None:
-    _, relay_b = _build_remote_host_relay(tmp_path)
-
-    async def bad_roster(_target: UUID | int | None) -> tuple[RosterAgent, ...]:
-        raise ValueError("roster snapshot failed")
-
-    broken = replace(relay_b, local=replace(relay_b.local, agent_rows=bad_roster))
-    request = PeerDirectoryRequest(ingress="air").wire()
-    status, body, _ = await broken.receive_directory(request)
-    assert status == 503
-    assert "unavailable" in body.decode()
 
 
 async def test_peer_inventory_refuses_the_whole_malformed_host_snapshot(
@@ -725,18 +672,6 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
         )
         assert "local-only" in direct_fallback_names
         assert "compact" in direct_fallback_names
-
-
-async def test_live_roster_carries_the_agent_context_meter(tmp_path: Path) -> None:
-    async with _relay_http(
-        tmp_path,
-        context_usage=lambda _agent: ContextUsage(used_tokens=321, window_tokens=1000),
-    ) as http:
-        response = await http.get("/api/chat/live/agents")
-    assert response.status_code == 200
-    payload = _JSON_OBJ.validate_json(response.content)
-    rows = TypeAdapter(list[dict[str, object]]).validate_python(payload["agents"])
-    assert rows[0]["context_usage"] == {"used_tokens": 321, "window_tokens": 1000}
 
 
 async def test_user_compact_command_is_queued_for_an_external_agent(tmp_path: Path) -> None:

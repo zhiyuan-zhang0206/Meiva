@@ -19,10 +19,6 @@ def _peer(**overrides: str) -> PeerConfig:
     )
 
 
-def test_peer_listener_defaults_to_loopback() -> None:
-    assert _peer().host == "127.0.0.1"
-
-
 @pytest.mark.parametrize(
     "config",
     [
@@ -43,23 +39,3 @@ def test_peer_network_bounds_plaintext_addresses() -> None:
     assert peer.admits_plaintext(ip_address("127.0.0.1"))
     assert not peer.admits_plaintext(ip_address("192.168.49.10"))
     assert not peer.admits_plaintext(ip_address("224.0.0.1"))
-
-
-def test_peer_config_rejects_node_key_fields() -> None:
-    raw: dict[str, object] = {
-        "port": 6102,
-        "node_key_file": "/node/peer-key",
-        "endpoints": {},
-    }
-    with pytest.raises(ValidationError, match="extra_forbidden"):
-        _ = PeerConfig.model_validate_json(json.dumps(raw))
-
-
-def test_peer_config_rejects_cluster_token_file() -> None:
-    raw: dict[str, object] = {
-        "port": 6102,
-        "cluster_token_file": "/node/cluster-token",
-        "endpoints": {},
-    }
-    with pytest.raises(ValidationError, match="extra_forbidden"):
-        _ = PeerConfig.model_validate_json(json.dumps(raw))

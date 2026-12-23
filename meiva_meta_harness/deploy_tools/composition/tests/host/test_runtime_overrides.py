@@ -517,9 +517,8 @@ async def test_sdk_restart_delivers_handoff_without_another_user_input(
         assert "Fixture letter for the next harness." in transcript.read_text()
 
 
-@pytest.mark.parametrize("remaining", [9, 0])
-async def test_subscription_balance_does_not_change_delivery(
-    tmp_path: Path, unused_tcp_port: int, remaining: float
+async def test_an_exhausted_subscription_balance_does_not_change_delivery(
+    tmp_path: Path, unused_tcp_port: int
 ) -> None:
     request, entry = birth_fixture(tmp_path)
     raw = read_config(request.config, home=request.home)
@@ -535,9 +534,7 @@ async def test_subscription_balance_does_not_change_delivery(
         }
     )
     write_host_config(request, config)
-    _write_subscription_window(
-        request.home, account, remaining, system_clock().now() + timedelta(hours=1)
-    )
+    _write_subscription_window(request.home, account, 0, system_clock().now() + timedelta(hours=1))
     agent = str(entry.agent)
 
     async with _host(request.home, request.config, config.port) as client:

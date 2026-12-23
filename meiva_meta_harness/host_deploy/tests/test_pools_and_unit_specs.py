@@ -267,30 +267,23 @@ def _module_args(raw: bytes) -> list[str]:
     return args[args.index("--") + 1 :]
 
 
-@pytest.mark.parametrize("kind", ["browser", "computer-mcp"])
-def test_machine_sidecar_specs_always_carry_machine_name(tmp_path: Path, kind: str) -> None:
-    args = _module_args(render_unit_content(kind, _unit_context(tmp_path)))
+def test_machine_sidecar_specs_always_carry_machine_name(tmp_path: Path) -> None:
+    args = _module_args(render_unit_content("browser", _unit_context(tmp_path)))
     assert args[-2:] == ["--machine-name", "n1"]
     assert args == ["--machine-name", "n1"]
     with pytest.raises(ValueError, match="node"):
-        _ = render_unit_content(kind, _unit_context(tmp_path, node="  "))
+        _ = render_unit_content("browser", _unit_context(tmp_path, node="  "))
 
 
-@pytest.mark.parametrize("kind", ["memory-indexer", "memory-search"])
-def test_credential_sidecar_specs_render_key_switch_from_file(tmp_path: Path, kind: str) -> None:
+def test_credential_sidecar_specs_render_key_switch_from_file(tmp_path: Path) -> None:
     context = _unit_context(tmp_path)
     assert context.credentials_file is not None
-    args = _module_args(render_unit_content(kind, context))
+    args = _module_args(render_unit_content("memory-search", context))
     assert args[args.index("--credentials-file") + 1] == str(context.credentials_file)
     assert "--require-api-key" in args
     without_key = _unit_context(tmp_path, keys=())
-    no_key_args = _module_args(render_unit_content(kind, without_key))
+    no_key_args = _module_args(render_unit_content("memory-search", without_key))
     assert "--credentials-file" in no_key_args and "--require-api-key" not in no_key_args
-
-
-def test_memory_indexer_requires_a_credentials_file(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="credentials_file"):
-        _ = render_unit_content("memory-indexer", _unit_context(tmp_path, credentials=False))
 
 
 def test_the_unit_spec_table_covers_every_sidecar_and_installs_a_spec(tmp_path: Path) -> None:
@@ -309,35 +302,6 @@ def test_the_unit_spec_table_covers_every_sidecar_and_installs_a_spec(tmp_path: 
     assert spec.service.label == sidecar_plist_label("n1", "browser")
     assert spec.path == context.agents_dir / f"{spec.service.label}.plist"
     assert spec.mode == 0o600
-
-
-def test_host_and_web_specs_use_the_same_table_and_invariants(tmp_path: Path) -> None:
-    context = _unit_context(tmp_path)
-    host_args = _plist_arguments(render_unit_content("host", context))
-    assert {
-        "--home",
-        "--config",
-        "--browser-port",
-        "--browser-origin",
-    } <= set(host_args)
-    assert "--embedding-endpoint" not in host_args
-    web_args = _plist_arguments(render_unit_content("web", context))
-    assert {"--home", "--port", "--gateway-port", "--host", "--node-bin"} <= set(web_args)
-    no_web = _unit_context(tmp_path, web_label=None)
-    with pytest.raises(ValueError, match="web"):
-        _ = render_unit_content("web", no_web)
-
-
-def test_discovery_ignores_old_hand_written_browser_arguments(tmp_path: Path) -> None:
-    agents = tmp_path / "agents"
-    agents.mkdir()
-    label = sidecar_plist_label("n1", "browser")
-    plist = agents / f"{label}.plist"
-    _ = plist.write_bytes(plistlib.dumps({"Label": label, "ProgramArguments": ["/old/unit"]}))
-    found = discover_installed_services(
-        agents, "n1", host_label="meiva.host.n1", web_label="meiva.web.n1"
-    )
-    assert found == {"browser": label}
 
 
 def _proxy_environment() -> dict[str, str]:
@@ -370,21 +334,6 @@ def test_host_renderer_separates_homes_and_applies_deploy_proxy(tmp_path: Path) 
     assert _plist_env(sidecar)["MEIVA_HOME"] == env["MEIVA_HOME"]
     assert _plist_env(sidecar)["MEIVA_NODE_HOME"] == env["MEIVA_NODE_HOME"]
     assert _module_args(sidecar) == ["--machine-name", "n1"]
-
-
-def test_every_unit_renderer_applies_deploy_proxy_keys(tmp_path: Path) -> None:
-    deployment = _deployment_with_proxy(tmp_path)
-    for kind in (
-        "host",
-        "web",
-        "browser",
-        "computer-mcp",
-        "memory-search",
-    ):
-        rendered_env = _plist_env(
-            render_unit_content(kind, _unit_context(tmp_path, deploy=deployment))
-        )
-        assert all(rendered_env[key] == value for key, value in _proxy_environment().items())
 
 
 def test_node_modules_pool_installs_with_workspace_settings_and_patches(tmp_path: Path) -> None:

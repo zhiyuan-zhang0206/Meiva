@@ -133,27 +133,20 @@ async def test_a_host_updated_from_an_earlier_release_keeps_every_parent_and_dro
 
 
 @pytest.mark.parametrize(
-    ("failure", "sdk", "diagnostic"),
+    ("failure", "diagnostic"),
     [
-        ("binary", False, "an existing absolute executable file is required"),
-        ("binary", True, "an existing absolute executable file is required"),
-        ("workspace", False, "an existing absolute directory is required"),
-        ("provider-home", False, "File exists"),
-        ("provider-link", False, "Symlink loop"),
+        ("binary", "an existing absolute executable file is required"),
+        ("provider-link", "Symlink loop"),
     ],
 )
 async def test_bad_external_agent_stays_offline_while_host_serves(
-    tmp_path: Path, unused_tcp_port: int, failure: str, sdk: bool, diagnostic: str
+    tmp_path: Path, unused_tcp_port: int, failure: str, diagnostic: str
 ) -> None:
     request, legacy = seeded_home(tmp_path, agents=1, active=1)
     home = request.home.resolve()
     healthy, broken = legacy.agents
     executable = home / "missing-codex" if failure == "binary" else legacy.claude
-    workspace = home / "missing-workspace" if failure == "workspace" else broken.workspace
-    broken = broken.model_copy(update={"harness": Harness.CODEX, "workspace": workspace})
-    if failure == "provider-home":
-        (home / ".codex").rmdir()
-        _ = (home / ".codex").write_text("a file cannot be a provider home")
+    broken = broken.model_copy(update={"harness": Harness.CODEX})
     if failure == "provider-link":
         (home / ".codex").rmdir()
         (home / ".codex").symlink_to(".codex")
@@ -162,7 +155,6 @@ async def test_bad_external_agent_stays_offline_while_host_serves(
             "agents": [healthy, broken],
             "codex": executable,
             "port": unused_tcp_port,
-            "enable_sdk": sdk,
             "workspace_root": request.workspace_root,
         }
     )

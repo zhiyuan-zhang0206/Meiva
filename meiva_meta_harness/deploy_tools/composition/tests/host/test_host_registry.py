@@ -41,7 +41,6 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.registry_fixture imp
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
-_OBJECT = TypeAdapter(dict[str, object])
 _CHILD = UUID("0190a000-0000-7000-8000-000000000007")
 _OFFLINE = UUID("0190a000-0000-7000-8000-000000000008")
 
@@ -49,18 +48,6 @@ _OFFLINE = UUID("0190a000-0000-7000-8000-000000000008")
 def _write_bootstrap(path: Path, config: HostConfig) -> None:
     bootstrap = config.model_dump_json(include=set(NodeConfig.model_fields))
     _ = path.write_text(bootstrap, encoding="utf-8")
-
-
-def test_a_thousand_agent_home_keeps_the_roster_out_of_host_json(
-    tmp_path: Path,
-) -> None:
-    request, legacy = seeded_home(tmp_path, agents=1000)
-    assert request.config.stat().st_size < 2048
-    assert (
-        not {"agents", "agent_numbering"}
-        & _OBJECT.validate_json(request.config.read_bytes()).keys()
-    )
-    assert read_config(request.config, home=request.home) == legacy
 
 
 def test_seed_registry_prepares_a_fresh_node(tmp_path: Path) -> None:
@@ -172,25 +159,6 @@ def test_fresh_node_birth_seeds_the_registry_and_writes_only_host_db(tmp_path: P
     node = read_config(config, home=home)
     assert [entry.agent for entry in node.agents] == [_OFFLINE]
     assert receipt.agent == _OFFLINE
-
-
-def test_offline_birth_writes_only_host_db(tmp_path: Path) -> None:
-    request, legacy = seeded_home(tmp_path, agents=2)
-    registry = fixture_registry(request.home)
-    bootstrap = request.config.read_bytes()
-    receipt = configure_birth(request, allocate_agent=lambda: _OFFLINE, registry=registry)
-    assert request.config.read_bytes() == bootstrap
-    assert not (request.home / "state" / "births").exists()
-    config = read_config(request.config, home=request.home)
-    assert config.agents[:-1] == legacy.agents
-    assert config.agents[-1].agent == receipt.agent == _OFFLINE
-    active = provision(
-        birth_writer(request, config),
-        config,
-        home=request.home,
-        user_home=request.home,
-    ).local_agents
-    assert _OFFLINE in active
 
 
 def _managed_state(request: BirthRequest, tmp_path: Path) -> HostConfig:

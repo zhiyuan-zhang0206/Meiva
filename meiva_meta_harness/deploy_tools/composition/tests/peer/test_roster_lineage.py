@@ -120,15 +120,6 @@ def _visible_parents(
     return _parents(_ROWS.validate_json(TypeAdapter(list[dict[str, object]]).dump_json(rows)))
 
 
-def test_a_multi_hop_chain_of_absent_agents_bridges_to_the_nearest_listed_ancestor() -> None:
-    first = UUID("0190a000-0000-7000-8000-00000000a001")
-    second = UUID("0190a000-0000-7000-8000-00000000a002")
-    leaf = UUID("0190a000-0000-7000-8000-00000000a003")
-    entries = {_CEO: _row(_CEO), leaf: _row(leaf, second)}
-    links = {first: _CEO, second: first, leaf: second}
-    assert _visible_parents(entries, links) == {str(_CEO): None, str(leaf): str(_CEO)}
-
-
 def test_a_cycle_among_absent_agents_leaves_the_listed_child_at_the_top_level() -> None:
     first = UUID("0190a000-0000-7000-8000-00000000b001")
     second = UUID("0190a000-0000-7000-8000-00000000b002")

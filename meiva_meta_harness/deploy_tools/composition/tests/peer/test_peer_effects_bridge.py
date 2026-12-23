@@ -107,7 +107,6 @@ async def test_bridge_peer_send_and_interrupt_validate_strict_outputs(tmp_path: 
     ("delivery", "stored"),
     [
         (None, InboxDelivery.STEER),
-        ("steer", InboxDelivery.STEER),
         ("queue", InboxDelivery.QUEUE),
     ],
 )

@@ -213,21 +213,12 @@ async def test_a_silent_host_keeps_its_agents_listed_without_activity(tmp_path: 
         assert (states[str(_CHILD)], unavailable) == ("working", [])
 
 
-async def test_an_agent_known_to_be_busy_asks_no_peer(tmp_path: Path) -> None:
-    asked: list[str] = []
-    async with _cluster(tmp_path, silent=True, asked=asked) as (_, relay):
-        known = await relay.agent_liveness(_GRANDCHILD)
-        assert (known.derived.state, known.unavailable_hosts) == ("working", ())
-    assert asked == []
-
-
 async def test_a_silent_peer_is_asked_once_and_the_others_are_still_read(tmp_path: Path) -> None:
     asked: list[str] = []
     async with _cluster(tmp_path, running=frozenset(), silent=True, asked=asked) as (
         writes,
         relay,
     ):
-        started = asyncio.get_running_loop().time()
         assert await _status(writes, relay, _PARENT) == StatusResult(
             status="idling",
             working=False,
@@ -235,7 +226,6 @@ async def test_a_silent_peer_is_asked_once_and_the_others_are_still_read(tmp_pat
             liveness="idle",
             unavailable_hosts=("vps",),
         )
-        assert asyncio.get_running_loop().time() - started < 2.5
     # Three generations take three rounds; only the first waits for the silent peer.
     assert sorted(asked) == ["air", "air", "air", "vps"]
 

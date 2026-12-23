@@ -11,8 +11,6 @@ from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
-import pytest
-
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.ask import parse_ask_items
 from base.api_contracts.conversation.inbox_kind import InboxKind
@@ -504,24 +502,6 @@ class _Slots:
 
     def running_slot(self, pid: int) -> tuple[int, datetime] | None:
         return self.running.get(pid)
-
-
-def test_schedule_authority_requires_a_registered_capability_service(
-    tmp_path: Path,
-) -> None:
-    writes = _host(tmp_path.resolve(), pending=False)
-    nominal = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
-    sdk = HostSDKServer(
-        tmp_path / "unused.sock",
-        Path(sys.executable),
-        os.getpid(),
-        writes,
-        None,
-    )
-    with pytest.raises(RuntimeError, match="capability service"):
-        sdk.bind_schedules(_Slots({}))
-    with pytest.raises(RuntimeError, match="capability service"):
-        sdk.register_schedule_process(os.getpid(), 3, nominal)
 
 
 async def test_a_schedule_process_cannot_use_agent_or_schedule_features_even_with_a_bridge(

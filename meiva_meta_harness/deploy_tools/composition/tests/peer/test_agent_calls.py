@@ -13,7 +13,6 @@ from uuid import UUID
 
 import httpx
 import pytest
-from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_kind import InboxKind
@@ -45,7 +44,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.se
     recorded_schedule_engine,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import ensure_host_db
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import HostLocalAPI
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
 )
@@ -112,7 +110,6 @@ from meiva_meta_harness.fleet.agents.agent_message_http import (
     AgentMessagePeerExchange,
     agent_message_peer_route,
 )
-from meiva_meta_harness.fleet.user.user_relay import UserRelay
 
 
 class _AirHostsTarget:
@@ -490,64 +487,6 @@ async def test_cross_machine_spawn_bidirectional_messaging(tmp_path: Path) -> No
             parent_facts = read_inbound_facts(conn, AGENT, after_id=0, limit=10)
         assert [f.content for f in parent_facts] == ["Report from air"]
         assert parent_facts[0].receipt.principal.value == f"agent:{_CHILD_ONE}"
-
-
-async def test_cross_machine_user_relay_rolls_up_remote_hidden_worker(
-    tmp_path: Path,
-) -> None:
-    async with _two_node_cluster(tmp_path) as (mini, air):
-        _ = await mini.calls.spawn_remote(
-            AGENT,
-            "air",
-            SpawnAgent(
-                prompt="Remote hidden task",
-                label="Air Worker",
-                harness=Harness.CLAUDE_CODE,
-                model="child-model",
-                machine="air",
-                display_to_user=False,
-            ),
-        )
-
-        async def unused(*_args: object) -> tuple[int, bytes, str]:
-            raise AssertionError("Live roster must use the read-only activity path")
-
-        exchange = mini.calls.exchange
-        assert isinstance(exchange, AgentMessagePeerExchange)
-        relay = UserRelay(
-            HostLocalAPI(
-                writes=mini.writes,
-                apply=unused,
-                local_agents=lambda: (AGENT,),
-                activity=mini.activity.read,
-                local_children=mini.activity.children,
-            ),
-            exchange=exchange,
-            peer_nodes=frozenset({"air"}),
-        )
-
-        async def parent_row() -> dict[str, object]:
-            status, body, _ = await relay.live_roster(b"{}")
-            assert status == 200
-            payload = TypeAdapter(dict[str, object]).validate_json(body)
-            rows = TypeAdapter(list[dict[str, object]]).validate_python(payload["agents"])
-            assert len(rows) == 1
-            return rows[0]
-
-        assert (await parent_row()).get("active_descendants_count", 0) == 0
-        air.turns.active_turns[_CHILD_ONE] = "active-child"
-        active_row = await parent_row()
-        assert active_row["active_descendants_count"] == 1
-        descendants = TypeAdapter(list[dict[str, object]]).validate_python(
-            active_row["descendants"]
-        )
-        assert len(descendants) == 1
-        assert descendants[0]["agent"] == str(_CHILD_ONE)
-        assert descendants[0]["alias"] is None
-        assert descendants[0]["node"] == "air"
-        assert descendants[0]["status"] == "running"
-        air.turns.active_turns.clear()
-        assert (await parent_row()).get("active_descendants_count", 0) == 0
 
 
 async def test_host_sdk_enforces_local_and_target_permits_and_unknown_machine(

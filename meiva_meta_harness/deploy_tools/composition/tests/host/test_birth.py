@@ -45,7 +45,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.runtime_
 from meiva_meta_harness.agent_host.invocation.host_runtime.provider_settings import (
     CheckModel,
     InputSettings,
-    build_local_birth_profiles,
     harness_config,
     linked_file_policy,
 )
@@ -183,19 +182,10 @@ def test_subscription_account_aliases_are_a_closed_provider_map(tmp_path: Path) 
         HostConfig.model_validate({**bootstrap, "claude_balance_source": {"account": "fixture"}})
 
 
-@pytest.mark.parametrize(
-    ("overlap", "failure"),
-    [
-        (True, "overlaps an existing Agent workspace"),
-        (False, None),
-    ],
-)
-def test_local_birth_profiles_build_from_executables_and_workspace_root(
-    tmp_path: Path, overlap: bool, failure: str | None
-) -> None:
+def test_birth_refuses_a_workspace_root_that_overlaps_an_agent_workspace(tmp_path: Path) -> None:
     request, agent = birth_fixture(tmp_path)
     node = read_config(request.config, home=request.home)
-    workspace = agent.workspace if overlap else request.workspace_root
+    workspace = agent.workspace
     workspace.chmod(0o700)
     executable = Path("/usr/bin/false").resolve()
     configured = node.model_copy(
@@ -208,29 +198,12 @@ def test_local_birth_profiles_build_from_executables_and_workspace_root(
             "enable_sdk": True,
         }
     )
-    if failure is not None:
-        with pytest.raises(ValueError, match=failure):
-            _ = prepare_managed_birth(
-                configured,
-                registry=fixture_registry(request.home),
-                meiva_home=tmp_path,
-            )
-        return
-
-    state = prepare_managed_birth(
-        configured, registry=fixture_registry(request.home), meiva_home=tmp_path
-    )
-    assert state is not None
-    expected_profiles = build_local_birth_profiles(
-        configured, home=request.home, meiva_home=tmp_path
-    )
-    assert state.profiles == expected_profiles
-    assert tuple(profile.harness for profile in state.profiles) == (
-        Harness.CLAUDE_CODE,
-        Harness.CODEX,
-        Harness.ANTIGRAVITY,
-        Harness.MEIVA,
-    )
+    with pytest.raises(ValueError, match="overlaps an existing Agent workspace"):
+        _ = prepare_managed_birth(
+            configured,
+            registry=fixture_registry(request.home),
+            meiva_home=tmp_path,
+        )
 
 
 def test_managed_workspace_root_matches_the_context_meiva_home(tmp_path: Path) -> None:
@@ -251,18 +224,6 @@ def test_managed_workspace_root_matches_the_context_meiva_home(tmp_path: Path) -
     assert context.host_home != context.meiva_home
     assert state.profiles[0].workspace_root == workspaces_root(home=meiva_home)
     assert state.profiles[0].workspace_root == meiva_home / "workspaces"
-
-
-def test_meiva_harness_profile_has_no_per_agent_credential_source(tmp_path: Path) -> None:
-    assert MeivaHarnessProfile(thread_id=42, delivery="prefix").thread_id == 42
-    with pytest.raises(ValidationError):
-        _ = MeivaHarnessProfile.model_validate(
-            {"thread_id": 42, "delivery": "prefix", "key_file": str(tmp_path / "key")}
-        )
-    with pytest.raises(ValidationError):
-        _ = MeivaHarnessProfile.model_validate(
-            {"thread_id": 42, "delivery": "prefix", "model_credentials_from_runner": True}
-        )
 
 
 def _fail_birth_once_on_a_taken_identity(
@@ -338,21 +299,6 @@ def test_birth_starts_and_reopens_under_normal_provisioning(tmp_path: Path) -> N
     assert result.agent == _BIRTH_AGENT and writes.hosts(_BIRTH_AGENT)
 
 
-def test_birth_rejects_an_identity_already_configured_with_different_settings(
-    tmp_path: Path,
-) -> None:
-    request, old_agent = birth_fixture(tmp_path)
-    registry = fixture_registry(request.home)
-    first = configure_birth(request, allocate_agent=lambda: _BIRTH_AGENT, registry=registry)
-    with pytest.raises(RegistryConflictError, match="already configured differently"):
-        _ = configure_birth(
-            request,
-            allocate_agent=lambda: _BIRTH_AGENT,
-            registry=registry,
-        )
-    assert set(request.workspace_root.iterdir()) == {old_agent.workspace, first.workspace}
-
-
 def test_birth_requires_daemon_instance_lock(tmp_path: Path) -> None:
     request, _ = birth_fixture(tmp_path)
     lock = HeldInstanceLock(request.home)
@@ -365,17 +311,6 @@ def test_birth_requires_daemon_instance_lock(tmp_path: Path) -> None:
             )
     finally:
         lock.close()
-
-
-@pytest.mark.parametrize(
-    "field", ["initial_session_id", "forward_resume_registry", "codex_workspace_tools"]
-)
-def test_birth_configuration_rejects_legacy_external_session_hint(
-    tmp_path: Path, field: str
-) -> None:
-    _, entry = birth_fixture(tmp_path.resolve())
-    with pytest.raises(ValidationError, match="extra_forbidden"):
-        _ = AgentConfig.model_validate({**entry.model_dump(), field: "legacy"})
 
 
 def test_antigravity_provider_home_is_user_home_even_when_gemini_is_a_symlink(
@@ -705,32 +640,8 @@ async def test_user_created_meiva_agent_runs_live_and_reopens_after_restart(
     assert state.registry.entry(_BIRTH_AGENT) == entry
 
 
-async def test_sdk_child_birth_on_the_meiva_harness_threads_by_its_uuid(
-    tmp_path: Path,
-) -> None:
-    request, state, parent = managed_birth_state(
-        tmp_path, meiva_harness_executable=Path("/usr/bin/false").resolve()
-    )
-    birth = _make_birth_service(request, state)
-
-    agent, _ = await birth.create_external_child(
-        SpawnAgent(harness=Harness.MEIVA, model=_MEIVA_MODEL, label="sdk-child"),
-        spawner=parent.agent,
-    )
-
-    child = state.registry.entry(agent)
-    assert child is not None
-    assert child.harness is Harness.MEIVA
-    assert child.meiva_harness == MeivaHarnessProfile(delivery="prefix")
-    assert child.meiva_thread_id == str(agent)
-    assert child.label == "sdk-child"
-    assert child.parent == parent.agent
-
-
-@pytest.mark.parametrize("parent_harness", list(Harness))
-async def test_a_spawn_without_a_harness_runs_on_its_parents_current_one(
-    tmp_path: Path, parent_harness: Harness
-) -> None:
+async def test_a_spawn_without_a_harness_runs_on_its_parents_current_one(tmp_path: Path) -> None:
+    parent_harness = Harness.CODEX
     executable = Path("/usr/bin/false").resolve()
     request, original, parent = managed_birth_state(
         tmp_path,

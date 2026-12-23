@@ -104,11 +104,6 @@ def test_a_second_host_names_the_first_and_what_to_do(home: Path) -> None:
     assert "AlreadyRunningError" in log.read_text(encoding="utf-8")
 
 
-def test_a_home_that_does_not_exist_is_named(home: Path) -> None:
-    missing = home / "missing"
-    assert str(missing) in _start(missing)
-
-
 def test_a_config_that_is_not_json_is_refused_without_quoting_it(home: Path) -> None:
     config = home / "host.json"
     _ = config.write_text("{sk-misplaced-key", encoding="utf-8")

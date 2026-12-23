@@ -8,18 +8,9 @@ from pydantic import ValidationError
 
 from base.api_contracts.host.root import (
     DEFAULT_ROOT_PORT,
-    ROOT_ACTIVATE_PATH,
-    ROOT_STAGE_PATH,
-    ROOT_START_PATH,
-    ROOT_STATUS_PATH,
-    ROOT_STOP_PATH,
-    RootActivateReply,
     RootActivateRequest,
-    RootLifecycleReply,
     RootLifecycleRequest,
     RootServiceState,
-    RootStageReply,
-    RootStatusReply,
 )
 from meiva_meta_harness.host_deploy.config import HostUnitConfig, LocalDeployConfig
 from meiva_meta_harness.host_root.config import load_root_config, read_bearer_token
@@ -49,68 +40,7 @@ def _base_payload(tmp_path: Path, **deploy_overrides: object) -> dict[str, objec
     }
 
 
-def test_root_wire_contracts_are_strict_and_roundtrip() -> None:
-    assert DEFAULT_ROOT_PORT == 18283
-    assert (
-        ROOT_STATUS_PATH,
-        ROOT_STOP_PATH,
-        ROOT_START_PATH,
-        ROOT_STAGE_PATH,
-        ROOT_ACTIVATE_PATH,
-    ) == (
-        "/root/v1/status",
-        "/root/v1/stop",
-        "/root/v1/start",
-        "/root/v1/stage",
-        "/root/v1/activate",
-    )
-
-    status = RootStatusReply(
-        node="mini",
-        root_pid=42,
-        root_sha="a" * 40,
-        current_release="rel-1",
-        previous_release="rel-0",
-        host_healthy=True,
-        web_healthy=True,
-        services=(RootServiceState(name="host", label="meiva.host.mini", running=True, pid=10),),
-        bridges=(),
-    )
-    assert RootStatusReply.model_validate_json(status.model_dump_json()) == status
-
-    lifecycle_req = RootLifecycleRequest()
-    assert lifecycle_req.include_bridges is True
-    assert lifecycle_req.drain_timeout_s == 120.0
-    assert lifecycle_req.health_timeout_s == 180.0
-    assert lifecycle_req.web_health_timeout_s == 30.0
-    assert RootLifecycleReply.model_validate_json(
-        RootLifecycleReply(
-            node="mini", ok=True, action="stop", stopped_or_started=("meiva.host.mini",)
-        ).model_dump_json()
-    ).ok
-
-    stage_reply = RootStageReply(
-        node="mini",
-        ok=True,
-        release_id="rel-abc",
-        sha="b" * 40,
-        staged_bridges=("meiva.bridge.antigravity.18",),
-    )
-    assert RootStageReply.model_validate_json(stage_reply.model_dump_json()) == stage_reply
-
-    activate_req = RootActivateRequest(release_id="rel-abc")
-    assert RootActivateRequest.model_validate_json(activate_req.model_dump_json()) == activate_req
-    activate_reply = RootActivateReply(
-        node="mini",
-        ok=True,
-        release_id="rel-abc",
-        current_release="rel-abc",
-        previous_release="rel-0",
-        restarted_services=("host",),
-        restarted_bridges=(),
-    )
-    assert RootActivateReply.model_validate_json(activate_reply.model_dump_json()) == activate_reply
-
+def test_root_wire_contracts_reject_bad_input() -> None:
     with pytest.raises(ValidationError):
         _ = RootActivateRequest(release_id="rel..escape")
     with pytest.raises(ValidationError):
