@@ -246,13 +246,25 @@ function HostAttachment({ file, host, compact }: {
   host: AttachmentReader | undefined;
   compact: boolean;
 }) {
-  const key = String(host?.agent);
-  const prefix = `host-attachment:${key}:`;
+  const agent = String(host?.agent);
+  const prefix = `host-attachment:${agent}:`;
   const id = file.url.startsWith(prefix) ? file.url.slice(prefix.length) : "";
-  const fetch = host?.readAttachment;
+  const read = host?.readAttachment;
+  return read && id
+    ? <ReadableAttachment file={file} agent={agent} id={id} read={read} compact={compact} />
+    : <UploadedFileCard file={{ ...file, url: "" }} download compact={compact} />;
+}
+
+function ReadableAttachment({ file, agent, id, read, compact }: {
+  file: TimelineUploadFile;
+  agent: string;
+  id: string;
+  read: NonNullable<AttachmentReader["readAttachment"]>;
+  compact: boolean;
+}) {
   const [requested, setRequested] = useState(false);
   const inline = isRasterImageType(file.content_type) && file.size <= MAX_INLINE_IMAGE_BYTES;
-  const preview = useHostFileUrl(key, id, fetch && id && (inline || requested) ? (signal) => fetch(id, signal) : undefined);
+  const preview = useHostFileUrl(agent, id, (signal) => read(id, signal), inline || requested);
   const save = useHostFileSave(preview.url);
   function download() {
     save.wait();
@@ -260,7 +272,7 @@ function HostAttachment({ file, host, compact }: {
     else setRequested(true);
   }
   // A row has no room for a file card that turns into a thumbnail once the image arrives.
-  if (compact && inline && fetch && id && preview.url === null && !preview.error) {
+  if (compact && inline && preview.url === null && !preview.error) {
     return (
       <span
         data-testid="attachment-loading"
@@ -275,7 +287,7 @@ function HostAttachment({ file, host, compact }: {
     <>
       {preview.url && !inline && <a ref={(anchor) => save.connect(anchor)} href={preview.url} download={file.name} hidden>{file.name}</a>}
       <UploadedFileCard file={{ ...file, url: preview.url ?? "" }} download compact={compact}
-        onDownload={fetch && id && !inline && preview.url === null ? download : undefined} />
+        onDownload={!inline && preview.url === null ? download : undefined} />
     </>
   );
 }

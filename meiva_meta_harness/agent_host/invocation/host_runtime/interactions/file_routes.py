@@ -1,6 +1,8 @@
 import asyncio
 import errno
-from collections.abc import Callable
+import logging
+from collections.abc import AsyncGenerator, Callable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -18,11 +20,15 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_attac
 from meiva_meta_harness.browser_http.contracts.receipts import AttachedSendReceipt
 from meiva_meta_harness.browser_http.contracts.session import BrowserError
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
+from meiva_meta_harness.domain.to_user.file_hold import FileHold
+from meiva_meta_harness.domain.to_user.file_stream import FileStream, file_stream, fixed_stream
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 from meiva_meta_harness.domain.to_user.host_workspace import (
+    HostFileMediaRead,
     HostWorkspaceRead,
     WorkspaceDirectoryError,
     WorkspaceFileChangedError,
+    open_host_file,
     read_host_workspace,
 )
 
@@ -32,7 +38,12 @@ from ..capabilities.user.contracts import (
     user_json,
     user_receipt,
 )
+from ..user_views.scope import local_host_scope
 from .quote_admission import valid_host_quote
+
+
+def file_error(status: int, code: str) -> JSONAnswer:
+    return user_json(status, BrowserError(code=code).wire())
 
 
 def _file_failure(error: Exception) -> JSONAnswer:
@@ -46,7 +57,11 @@ def _file_failure(error: Exception) -> JSONAnswer:
         return user_json(403, BrowserError(code="file_unreadable").wire())
     if isinstance(error, ValueError) or (isinstance(error, OSError) and error.errno == errno.ELOOP):
         return user_json(400, BrowserError(code="file_invalid_request").wire())
-    return user_json(503, BrowserError(code="file_host_unreachable").wire())
+    _log.warning("Host file read failed: %s: %s", type(error).__name__, error)
+    return file_error(500, "file_host_failed")
+
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,15 +111,18 @@ class UserFiles:
         self._require_agent(query.agent)
         workspace = self.workspace
         if workspace is None:
-            return user_json(503, BrowserError(code="file_host_unreachable").wire())
+            return file_error(404, "agent_not_found")
         return await asyncio.to_thread(self._read_workspace, workspace, query)
 
     def _read_workspace(self, workspace: Path, query: HostWorkspaceRead) -> JSONAnswer:
+        # The transaction holds a lock every Agent of this Host shares, so it covers the custody
+        # check only: a slow disk must not stop the others.
         with self.writes.local_turn_transaction(self.agent, write=False, authorize=self.authorize):
-            try:
-                result = read_host_workspace(workspace, query, policy=self.policy)
-            except (OSError, ValueError) as error:
-                return _file_failure(error)
+            pass
+        try:
+            result = read_host_workspace(workspace, query, policy=self.policy)
+        except (OSError, ValueError) as error:
+            return _file_failure(error)
         return 200, result.model_dump_json().encode(), "application/json"
 
     async def _attachment(self, raw: bytes) -> JSONAnswer:
@@ -129,8 +147,8 @@ class UserFiles:
             )
         except LookupError:
             return user_json(404, BrowserError(error="attachment is unavailable").wire())
-        except OSError:
-            return user_json(503, BrowserError(code="file_host_unreachable").wire())
+        except OSError as error:
+            return _file_failure(error)
         if isinstance(result, AttachedReceipt):
             if result.result.inserted and self.on_attachment_committed is not None:
                 self.on_attachment_committed()
@@ -152,3 +170,35 @@ class UserFiles:
     def _require_agent(self, agent: UUID) -> None:
         if agent != self.agent:
             raise ValueError("user file request targets a different Agent")
+
+
+@dataclass(frozen=True, slots=True)
+class LocalFileStreams:
+    """Opens a file of an Agent this Host runs, for the browser to read in pieces.
+
+    Raises `NotCurrentHostError` when the Agent has left this Host.
+    """
+
+    writes: HostLocalWrites
+    workspaces: Mapping[UUID, Path]
+    policy: LinkedFilePolicy | None = None
+
+    @asynccontextmanager
+    async def open(self, request: HostFileMediaRead) -> AsyncGenerator[FileStream]:
+        with FileHold() as file:
+            yield await asyncio.to_thread(self._open, request, file)
+
+    def _open(self, request: HostFileMediaRead, file: FileHold) -> FileStream:
+        workspace = self.workspaces.get(request.agent)
+        if workspace is None:
+            return fixed_stream(*file_error(404, "agent_not_found"))
+        authorize = local_host_scope(self.writes.node.local_node)
+        try:
+            with self.writes.local_turn_transaction(
+                request.agent, write=False, authorize=authorize
+            ):
+                pass
+            opened = open_host_file(workspace, request, file, policy=self.policy)
+        except (OSError, ValueError) as error:
+            return fixed_stream(*_file_failure(error))
+        return file_stream(opened, request)

@@ -174,7 +174,7 @@ it("opens a reply file from Inspector and remembers it when toggling Inspector",
         truncated: false,
         entries: [],
       }),
-      file: vi.fn(),
+      url: vi.fn(),
       content: () => Promise.resolve({
         root: { kind: "machine", path: "/", agent_id: null },
         path: "/tmp/report.md", name: "report.md", extension: ".md", content: "# Open report",

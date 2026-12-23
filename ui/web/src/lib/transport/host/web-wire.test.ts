@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, it, vi } from "vitest";
 
-import { attachmentFileBlob, readWorkspaceFile, readWorkspaceList, stageHostAttachment, workspaceFileBlob } from "./host-files";
+import { attachmentFileBlob, readWorkspaceFile, readWorkspaceList, stageHostAttachment } from "./host-files";
 import { createLiveChatClient, readLiveCommands } from "./live";
 import { readLiveQuestions, readQuestionsChanged } from "./live-question-wire";
 import { readLiveChatStream } from "./live-stream";
@@ -76,11 +76,9 @@ it("reads the stream event through the SSE reader", async () => {
   await expect(readLiveChatStream(frame(invalid), emit)).rejects.toThrow();
 });
 
-it.each([
-  ["workspace_chunk", workspaceFileBlob],
-  ["attachment_window", attachmentFileBlob],
-] as const)("assembles %s through the file reader", async (family, assemble) => {
-  const { valid, invalid } = examples[family];
+it("assembles attachment_window through the file reader", async () => {
+  const assemble = attachmentFileBlob;
+  const { valid, invalid } = examples.attachment_window;
   await expect(assemble(() => Promise.resolve(valid))).resolves.toMatchObject({ size: 1, type: "text/plain" });
   await expect(assemble(() => Promise.resolve(invalid))).rejects.toThrow();
 });

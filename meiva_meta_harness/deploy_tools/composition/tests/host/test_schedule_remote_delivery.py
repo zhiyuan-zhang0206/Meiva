@@ -1,7 +1,6 @@
 """Schedule messages take the agent message path to an agent another host runs."""
 
 import asyncio
-from asyncio import Server
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
@@ -13,7 +12,7 @@ from uuid import UUID
 import httpx
 
 from base.clock import SYSTEM_TIMERS
-from base.daemon.http_transport import start_daemon_http
+from base.daemon.http_transport import DaemonServer, start_daemon_http
 from base.host.boundary.untyped import object_of
 from base.host.env.processes import ProcessHomes
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import (
@@ -137,7 +136,7 @@ def _inbox(delivery: AgentMessageDelivery, agent: UUID) -> list[tuple[str, str]]
     return [(fact.receipt.principal.value, fact.content) for fact in facts]
 
 
-def _port(server: Server) -> int:
+def _port(server: DaemonServer) -> int:
     match object_of(server.sockets[0].getsockname):
         case (str(), int() as port):
             return port

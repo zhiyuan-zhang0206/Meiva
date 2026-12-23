@@ -5,7 +5,6 @@ import {
   validateAttachmentStaged,
   validateAttachmentWindow,
   validateWorkspaceDirListing,
-  validateWorkspaceFileChunk,
   validateWorkspaceFileResponse,
 } from "./wire-validators-generated.cjs";
 
@@ -16,7 +15,8 @@ export type FileRequest = (path: string, signal?: AbortSignal, body?: unknown) =
 export interface HostWorkspace {
   list(path: string | undefined, signal: AbortSignal): Promise<WorkspaceDirListing>;
   content(path: string, signal: AbortSignal, sourceItemId?: string, via?: readonly string[]): Promise<WorkspaceFileResponse>;
-  file(path: string, signal: AbortSignal, sourceItemId?: string, via?: readonly string[]): Promise<Blob>;
+  /** Address of the file's own bytes, for `src` and download links; the node serves byte ranges. */
+  url(path: string, sourceItemId?: string, via?: readonly string[]): string;
 }
 
 export interface HostAttachmentUpload {
@@ -93,34 +93,6 @@ export function readWorkspaceFile(value: unknown): WorkspaceFileResponse {
     throw new Error("Invalid workspace file.");
   }
   return value;
-}
-
-export async function workspaceFileBlob(
-  fetchPart: (offset: number, version: string | undefined) => Promise<unknown>,
-): Promise<Blob> {
-  let offset = 0;
-  let version: string | undefined;
-  let size: number | undefined;
-  let type: string | undefined;
-  const slices: Uint8Array<ArrayBuffer>[] = [];
-  for (;;) {
-    const part = await fetchPart(offset, version);
-    if (!validateWorkspaceFileChunk(part) || part.size < 0 || part.size > HOST_FILE_LIMIT ||
-        part.content_base64.length > 4 * 1024 * 1024) throw new Error("Invalid file window.");
-    const bytes = Uint8Array.from(globalThis.atob(part.content_base64), (value) => value.charCodeAt(0));
-    const end = offset + bytes.length;
-    if ((version !== undefined && version !== part.version) ||
-        (size !== undefined && size !== part.size) || (type !== undefined && type !== part.content_type) ||
-        (part.next_offset === null ? end !== part.size : part.next_offset !== end || !bytes.length || end >= part.size)) {
-      throw new Error("File changed during transfer.");
-    }
-    version = part.version;
-    size = part.size;
-    type = part.content_type;
-    slices.push(bytes);
-    if (part.next_offset === null) return new Blob(slices, { type });
-    offset = end;
-  }
 }
 
 export async function attachmentFileBlob(

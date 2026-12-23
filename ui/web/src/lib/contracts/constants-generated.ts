@@ -73,6 +73,7 @@ export const AGENT_QUESTION_ANSWERS = "/api/agents/{agent}/questions/answers";
 export const AGENT_STEPS = "/api/agents/{agent}/steps";
 export const AGENT_COMMANDS = "/api/agents/{agent}/commands";
 export const AGENT_FILES = "/api/agents/{agent}/files/{mode}";
+export const AGENT_FILE_MEDIA = "/api/agents/{agent}/files/media";
 export const AGENT_ATTACHMENT_PARTS = "/api/agents/{agent}/attachments/{attachment}/parts";
 export const AGENT_ATTACHMENT = "/api/agents/{agent}/attachments/{attachment}";
 export const AGENT_ATTACHMENT_DISCARD = "/api/agents/{agent}/attachments/{attachment}/discard";

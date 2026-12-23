@@ -6,8 +6,6 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
 import { SIDEBAR_ICON_CLASS, SidebarIconButton } from "@/components/agent-sidebar/icon-button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Spinner } from "@/components/ui/spinner";
-import { useHostFileSave, useHostFileUrl } from "@/lib/context/host-file-url";
 import { encodeFile } from "@/lib/context/reference-url";
 import type { HostWorkspace } from "@/lib/transport/host/host-files";
 import type { LiveWorkspaceFile } from "@/lib/transport/transport-context";
@@ -15,7 +13,7 @@ import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { formatRelative } from "@/lib/format/time";
 import { cn, formatFileSize } from "@/lib/format/utils";
 import { BAR_DIVIDER_CLASS, FLEX, FLEX_1, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
-import { FILES_PATH, LOADING } from "@/lib/shared-copy";
+import { FILES_PATH } from "@/lib/shared-copy";
 import { ancestorDirPaths, prefetchDirPaths, WorkspaceDirBranch, workspaceDirScopeKey } from "./workspace-dir";
 
 // meiva:note
@@ -96,7 +94,6 @@ export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = fa
   const now = useWallDate();
   const [editing, setEditing] = useState<string | null>(null);
   const [menu, setMenu] = useState<PathMenuState>(null);
-  const [downloadRequested, setDownloadRequested] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const bar = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -142,22 +139,6 @@ export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = fa
   });
   const data = content.isError || (file?.sourceItemId && content.isFetching && !content.isFetchedAfterMount)
     ? undefined : content.data;
-  const downloadFile = useHostFileUrl(
-    scope,
-    JSON.stringify([file?.path, file?.sourceItemId, file?.via, data?.modified_at]),
-    file && data && downloadRequested
-      ? (signal) => workspace.file(file.path, signal, file.sourceItemId, file.via)
-      : undefined,
-  );
-  const save = useHostFileSave(downloadFile.url);
-  const rawUrl = downloadFile.url ?? undefined;
-  const downloadPending = downloadRequested && !rawUrl && !downloadFile.error;
-  function requestDownload() {
-    save.wait();
-    if (downloadFile.error) void downloadFile.retry();
-    else setDownloadRequested(true);
-  }
-
   const canonical = data?.path;
   const writablePath = file?.path ?? "to_user.md";
   const inside = data?.root.kind === "workspace" && canonical !== undefined
@@ -194,23 +175,6 @@ export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = fa
       ];
       if (file && fileQueryKey) {
         tasks.push(queryClient.invalidateQueries({ queryKey: fileQueryKey }));
-        tasks.push(
-          queryClient.invalidateQueries({
-            queryKey: ["host-file", scope],
-            predicate: (query) => {
-              const rawKey = query.queryKey[2];
-              if (typeof rawKey !== "string") return false;
-              try {
-                const parsed: unknown = JSON.parse(rawKey);
-                return Array.isArray(parsed)
-                  && parsed[0] === file.path
-                  && (parsed[1] ?? undefined) === file.sourceItemId;
-              } catch {
-                return false;
-              }
-            },
-          }),
-        );
       } else if (!browsingRoot && onRefreshDocument) {
         tasks.push(onRefreshDocument());
       }
@@ -259,8 +223,6 @@ export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = fa
       if (!request.signal.aborted) choose(value);
     }
   }
-
-  const downloadLabel = downloadFile.error ? "Retry download" : "Download file";
 
   return (
     <div ref={bar} data-testid="path-bar" className={cn(BAR_CLASS, "font-mono text-[11px] text-muted-foreground", MIN_W_0)}>
@@ -331,30 +293,16 @@ export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = fa
             {data && <span className="hidden whitespace-nowrap font-sans text-[10px] @[340px]:inline">{formatFileSize(data.size)}</span>}
             {updated && <span className="hidden whitespace-nowrap font-sans text-[10px] @[460px]:inline">{`Updated ${formatRelative(updated, now)}`}</span>}
             {file && data && (
-              rawUrl ? (
-                <a
-                  ref={(anchor) => save.connect(anchor)}
-                  href={rawUrl}
-                  download={data.name}
-                  aria-label="Download file"
-                  title="Download file"
-                  data-testid="file-download-button"
-                  className={cn(SIDEBAR_ICON_CLASS, "p-1")}
-                >
-                  <Download aria-hidden className="size-3.5" />
-                </a>
-              ) : (
-                <SidebarIconButton
-                  label={downloadLabel}
-                  title={downloadLabel}
-                  testid="file-download-button"
-                  disabled={downloadPending}
-                  onClick={requestDownload}
-                  className="p-1"
-                >
-                  {downloadPending ? <Spinner className="size-3.5" label={LOADING} /> : <Download aria-hidden className="size-3.5" />}
-                </SidebarIconButton>
-              )
+              <a
+                href={`${workspace.url(file.path, file.sourceItemId, file.via)}&download=1`}
+                download={data.name}
+                aria-label="Download file"
+                title="Download file"
+                data-testid="file-download-button"
+                className={cn(SIDEBAR_ICON_CLASS, "p-1")}
+              >
+                <Download aria-hidden className="size-3.5" />
+              </a>
             )}
             <SidebarIconButton
               label="Refresh"

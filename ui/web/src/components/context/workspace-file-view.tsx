@@ -5,7 +5,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Highlight, type PrismTheme } from "prism-react-renderer";
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { CopyButton } from "@/components/content/copy-button";
 import { isAudioExtension, isImageExtension, isVideoExtension, parseLineRange } from "@/components/content/file-path-utils";
@@ -17,7 +17,6 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn, formatFileSize } from "@/lib/format/utils";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
 import type { LiveWorkspaceFile } from "@/lib/transport/transport-context";
-import { useHostFileUrl } from "@/lib/context/host-file-url";
 import type { HostWorkspace } from "@/lib/transport/host/live";
 import { LOADING } from "@/lib/shared-copy";
 
@@ -133,10 +132,15 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
   const isAudio = isAudioExtension(ext);
   const isPdf = ext === ".pdf";
   const binary = data?.binary === true || isImage || isVideo || isAudio || isPdf;
-  const preview = useHostFileUrl(user.scope, JSON.stringify([requestPath, sourceItemId, via, data?.modified_at]),
-    data && binary ?
-      (signal) => user.workspace.file(requestPath, signal, sourceItemId, via) : undefined);
-  const rawUrl = preview.url ?? undefined;
+  // The modification time is part of the address, so a changed file is loaded again.
+  const rawUrl = data && binary
+    ? `${user.workspace.url(requestPath, sourceItemId, via)}&v=${encodeURIComponent(data.modified_at)}`
+    : undefined;
+  const player = useReleasedMedia(rawUrl);
+  const media = useMediaFailure(
+    `${rawUrl} ${query.dataUpdatedAt}`,
+    (signal) => user.workspace.content(requestPath, signal, sourceItemId, via),
+  );
 
   const language = EXTENSION_LANGUAGE_MAP[ext] || "text";
 
@@ -166,9 +170,14 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
               </button>
             </div>
           </div>
-        ) : !data ? null : binary && !rawUrl ? (
-          <div className="p-6 text-center text-sm">
-            {preview.error ? <InlineError>{errText(preview.error)}</InlineError> : <Spinner className="size-4" label={LOADING} />}
+        ) : !data ? null : media.reason !== null ? (
+          <div className="p-6 space-y-3 text-center">
+            <InlineError>{media.reason}</InlineError>
+            <div>
+              <button type="button" onClick={() => void refetch()} className="text-xs text-primary underline hover:opacity-80">
+                {"Refresh"}
+              </button>
+            </div>
           </div>
         ) : isMarkdown && !data.binary && (sourceItemId === undefined || parsedRange === null) ? (
           <div className="px-5 py-3.5 text-[13px] leading-[21px] text-foreground/90 dark:text-[#dfdcd6] [&>.chat-md>:first-child]:mt-0">
@@ -183,6 +192,7 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
             <ZoomableImage
               src={rawUrl ?? ""}
               alt={data.name}
+              onError={media.report}
               className="max-w-full max-h-[70vh] rounded border shadow-sm object-contain"
             />
           </div>
@@ -191,7 +201,8 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
             <video
               controls
               preload="metadata"
-              src={rawUrl}
+              ref={player}
+              onError={media.report}
               data-testid="workspace-video-player"
               className="max-w-full max-h-[70vh] rounded border shadow-sm"
             >
@@ -200,7 +211,7 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
           </div>
         ) : isAudio ? (
           <div className={cn("items-center justify-center p-6", FLEX, FLEX_COL)}>
-            <audio controls preload="metadata" src={rawUrl} data-testid="workspace-audio-player" aria-label={"Audio"} className="w-full max-w-xl">
+            <audio ref={player} controls preload="metadata" onError={media.report} data-testid="workspace-audio-player" aria-label={"Audio"} className="w-full max-w-xl">
               <track kind="captions" />
             </audio>
           </div>
@@ -266,4 +277,36 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
 
 function errText(value: unknown): string {
   return value instanceof Error ? value.message : "Failed to read file";
+}
+
+// A browser keeps loading a removed player until it is collected, so the player's source is
+// taken away with it: that ends the request, and the Hosts stop reading the file.
+function useReleasedMedia(url: string | undefined) {
+  return useCallback(
+    (player: HTMLMediaElement | null) => {
+      if (!player || url === undefined) return;
+      player.setAttribute("src", url);
+      return () => {
+        player.removeAttribute("src");
+        player.load();
+      };
+    },
+    [url],
+  );
+}
+
+// meiva:note
+// A media element says only that it failed. Reading the file's details over the Chat API gets the
+// node's reason; when that works, the bytes themselves could not be loaded or played.
+function useMediaFailure(attempt: string, read: (signal: AbortSignal) => Promise<unknown>) {
+  const [failure, setFailure] = useState<{ attempt: string; reason: string } | null>(null);
+  return {
+    reason: failure?.attempt === attempt ? failure.reason : null,
+    report: () => {
+      void read(new AbortController().signal).then(
+        () => setFailure({ attempt, reason: "This file could not be loaded or played." }),
+        (error: unknown) => setFailure({ attempt, reason: errText(error) }),
+      );
+    },
+  };
 }

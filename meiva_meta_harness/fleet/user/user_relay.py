@@ -20,6 +20,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import
     user_values,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
+    DirectoryUnavailableError,
     HostDirectorySnapshot,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.scope import (
@@ -64,11 +65,18 @@ from meiva_meta_harness.host.net.peer_exchange import (
     PeerErrorReply,
     PeerHTTPStatusError,
     PeerNotHomeReply,
+    PeerTimeoutError,
+    PeerUnreachableError,
 )
 
+_log = logging.getLogger(__name__)
 _JSON_OBJECT: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _JSON_CONTENT = "application/json"
 _EXCHANGE_TIMEOUT = 5.0
+# A file reply carries up to 4 MiB, so it is given no total deadline: a slow link is not a lost Host.
+# It fails when no byte arrives for this long.
+_FILE_IDLE_TIMEOUT = 30.0
+_FILE_ACTIONS = frozenset({"workspace_files", "attachment"})
 
 
 def _error_answer(status: int, message: str) -> JSONAnswer:
@@ -81,6 +89,24 @@ def _error_answer(status: int, message: str) -> JSONAnswer:
 
 def _unavailable() -> JSONAnswer:
     return _error_answer(503, "user peer unavailable; operation outcome may be unconfirmed")
+
+
+def file_peer_failure(error: Exception) -> JSONAnswer:
+    """Why a file could not be read from the Host that has it."""
+    if isinstance(error, (PeerUnreachableError, DirectoryUnavailableError)):
+        status, code = 503, "file_host_unreachable"
+    elif isinstance(error, (TimeoutError, PeerTimeoutError)):
+        status, code = 504, "file_host_timeout"
+    else:
+        status, code = 502, "file_host_failed"
+    _log.warning("File read from a peer failed: %s: %s", type(error).__name__, error)
+    reply = BrowserError(code=code)
+    return status, reply.model_dump_json(exclude_none=True).encode(), _JSON_CONTENT
+
+
+def _file_agent_missing() -> JSONAnswer:
+    reply = BrowserError(code="agent_not_found")
+    return 404, reply.model_dump_json(exclude_none=True).encode(), _JSON_CONTENT
 
 
 def _not_found() -> JSONAnswer:
@@ -146,12 +172,14 @@ class UserRelay:
         *,
         request_limit: int = MAX_USER_REQUEST,
         timeout_s: float = _EXCHANGE_TIMEOUT,
+        total: bool = True,
     ) -> bytes:
+        """`timeout_s` bounds the whole exchange, or with `total` false each wait for a byte."""
         if self.exchange is None:
             raise ConnectionError("user relay has no enrolled peer exchange")
         if len(body) > request_limit:
             raise ValueError("user relay request exceeds its limit")
-        async with asyncio.timeout(timeout_s):
+        async with asyncio.timeout(timeout_s if total else None):
             return await self.exchange.post_peer(
                 node, path, body, limit=MAX_USER_REPLY, timeout_s=timeout_s
             )
@@ -170,7 +198,8 @@ class UserRelay:
             USER_PEER_PATH,
             outgoing,
             request_limit=_action_request_limit(action),
-            timeout_s=CATALOGUE_CHECK_TIMEOUT_S if action == "configure" else _EXCHANGE_TIMEOUT,
+            timeout_s=_action_timeout_s(action),
+            total=action not in _FILE_ACTIONS,
         )
         try:
             return UserReply.model_validate_json(reply)
@@ -186,7 +215,7 @@ class UserRelay:
         if answer is not None:
             return answer
         if not self.local.hosted_here(call.agent):
-            return _not_found()
+            return _file_agent_missing() if call.action in _FILE_ACTIONS else _not_found()
         return await self.local.apply_here(call.action, call.agent, raw_values)
 
     async def forward(
@@ -210,8 +239,8 @@ class UserRelay:
             return _peer_refusal(exc, action)
         except UserReplyVerificationError:
             return _peer_refused() if action == "workspace_files" else _unavailable()
-        except (OSError, SQLiteError, ValueError):
-            return _unavailable()
+        except (OSError, SQLiteError, ValueError) as error:
+            return file_peer_failure(error) if action in _FILE_ACTIONS else _unavailable()
 
     async def _forward_remote(
         self,
@@ -457,6 +486,12 @@ def _peer_refusal(exc: PeerHTTPStatusError, action: UserAction) -> JSONAnswer:
             return _unavailable()
         return exc.status, canonical_json(dict[str, object](values)), _JSON_CONTENT
     return _peer_refused() if action == "workspace_files" else _unavailable()
+
+
+def _action_timeout_s(action: UserAction) -> float:
+    if action in _FILE_ACTIONS:
+        return _FILE_IDLE_TIMEOUT
+    return CATALOGUE_CHECK_TIMEOUT_S if action == "configure" else _EXCHANGE_TIMEOUT
 
 
 def _action_request_limit(action: UserAction) -> int:

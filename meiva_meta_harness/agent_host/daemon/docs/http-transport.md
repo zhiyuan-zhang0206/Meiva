@@ -19,6 +19,14 @@ A route can return an `IteratorBody` for an open-ended response. It receives
 HTTP/1.1 chunked framing and uses a dedicated connection with the same blocked
 write deadline. The transport closes the iterator's scope on completion,
 disconnect or cancellation. Concurrent RPCs continue on their own connections.
+An `IteratorBody` may set `write_timeout_s` to replace the 30 s blocked-write
+limit: a file stream to another Host does, because a paused video stops reading.
+
+`start_daemon_http` returns a `DaemonServer`, which owns the listener and every
+connection it accepted. `close()` stops accepting and cuts the streams at once,
+also one whose reader has paused: the connection is aborted and the iterator's
+scope closed. `wait_closed()` gives the other answers in progress 5 s to finish,
+then cancels them, aborts their connections and waits for their cleanup.
 
 A route the caller lists in `gzip_routes` answers a JSON or text body of 1 KiB or
 more gzipped (level 5) to a client that sent
@@ -64,8 +72,10 @@ configuration (`base/agents/to_user/limits.py`).
 - Requests per connection 100 (`KeepAlive.max_requests`). The server then asks the client to
   reconnect, so no connection (and whatever state its TCP path has accumulated) lives forever.
 - Idle poll 1 s. An idle connection re-checks whether the server is still serving this often, so
-  `server.close()` ends it within a second; asyncio's `wait_closed` waits for every open
+  `server.close()` ends it within a second; `wait_closed` waits for every open
   connection and a deploy would otherwise stall by the idle timeout.
+- Drain 5 s. The browser listener gives its answers the same time when a Host stops; a stream
+  gets none, because its reader asks again for the rest.
 
 The settings-free boundary supports explicit read-only tools without loading
 ordinary daemon configuration. The transport does not validate a release,

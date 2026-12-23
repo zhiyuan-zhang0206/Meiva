@@ -95,7 +95,6 @@ from meiva_meta_harness.browser_http.contracts.schedules import (
 )
 from meiva_meta_harness.browser_http.contracts.session import AuthAck, AuthCheck, BrowserError
 from meiva_meta_harness.browser_http.notification_wire import Notification, NotificationSnapshot
-from meiva_meta_harness.domain.to_user.host_workspace import WorkspaceFileChunk
 from meiva_meta_harness.domain.upload_delivery.browser_submission import InboxSubmission
 from meiva_meta_harness.domain.upload_delivery.host_attachments import (
     AttachmentDiscarded,
@@ -173,7 +172,6 @@ _RESPONSE_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     TimelineUploadFile,
     WorkspaceDirListing,
     WorkspaceDocumentResponse,
-    WorkspaceFileChunk,
     WorkspaceFileResponse,
 )
 _REQUEST_MODELS: tuple[type[object] | TypeAliasType, ...] = (

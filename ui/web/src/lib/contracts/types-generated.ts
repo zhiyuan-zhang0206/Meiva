@@ -668,14 +668,6 @@ export interface components {
             content: string | null;
             modified_at: string | null;
         };
-        WorkspaceFileChunk: {
-            content_base64: string;
-            name: string;
-            size: number;
-            content_type: string;
-            version: string;
-            next_offset: number | null;
-        };
         WorkspaceFileResponse: {
             path: string;
             root: components["schemas"]["FileRoot"];

@@ -452,24 +452,6 @@
       "window_hours": 0
     }
   },
-  "workspace_chunk": {
-    "invalid": {
-      "content_base64": {},
-      "content_type": "text/plain",
-      "name": "a.txt",
-      "next_offset": null,
-      "size": 1,
-      "version": "fixture"
-    },
-    "valid": {
-      "content_base64": "YQ==",
-      "content_type": "text/plain",
-      "name": "a.txt",
-      "next_offset": null,
-      "size": 1,
-      "version": "fixture"
-    }
-  },
   "workspace_document": {
     "invalid": {
       "content": {},

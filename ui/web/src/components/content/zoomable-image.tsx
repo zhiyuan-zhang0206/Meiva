@@ -212,7 +212,9 @@ export function ZoomableImage({
   className,
   buttonClassName,
   overlay,
+  onError,
 }: {
+  onError?: () => void;
   src: string;
   alt: string;
   className?: string;
@@ -236,7 +238,7 @@ export function ZoomableImage({
           buttonClassName,
         )}
       >
-        <img src={src} alt={alt} loading="lazy" className={cn("max-w-full rounded border border-border object-contain", className)} />
+        <img src={src} alt={alt} onError={onError} loading="lazy" className={cn("max-w-full rounded border border-border object-contain", className)} />
         {overlay}
       </button>
       <ImageLightbox open={open} onClose={close} src={src} alt={alt} triggerRef={buttonRef} />

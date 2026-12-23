@@ -666,6 +666,9 @@ root = "meiva_meta_harness/domain/timeline/tests"
 root = "meiva_meta_harness/domain/to_user/delivery/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/domain/to_user/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/domain/upload_delivery/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -673,6 +676,9 @@ root = "meiva_meta_harness/entrypoints/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/external_bridge/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/fleet/user/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/host/env/tests"

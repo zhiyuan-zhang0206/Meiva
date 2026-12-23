@@ -64,7 +64,6 @@ export const VALIDATORS = {
   validateScheduleLogsView: { schema: 'ScheduleLogsView', rows: [] },
   validateWorkspaceDirListing: { schema: 'WorkspaceDirListing', rows: [] },
   validateWorkspaceFileResponse: { schema: 'WorkspaceFileResponse', rows: [] },
-  validateWorkspaceFileChunk: { schema: 'WorkspaceFileChunk', rows: [] },
   validateWorkspaceDocumentResponse: { schema: 'WorkspaceDocumentResponse', rows: [] },
   validateAttachmentInfo: { schema: 'AttachmentInfo', rows: [] },
   validateAttachmentWindow: { schema: 'AttachmentWindow', rows: [] },

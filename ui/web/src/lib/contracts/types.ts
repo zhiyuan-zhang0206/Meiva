@@ -106,7 +106,6 @@ export type WorkspaceFileResponse = Schemas["WorkspaceFileResponse"];
 export type WorkspaceDirListing = Schemas["WorkspaceDirListing"];
 export type WorkspaceFileResponseWire = Schemas["WorkspaceFileResponse"];
 export type WorkspaceDirListingWire = Schemas["WorkspaceDirListing"];
-export type WorkspaceFileChunkWire = Schemas["WorkspaceFileChunk"];
 export type WorkspaceDocumentResponseWire = Schemas["WorkspaceDocumentResponse"];
 export type AttachmentInfoWire = Schemas["AttachmentInfo"];
 export type AttachmentWindowWire = Schemas["AttachmentWindow"];

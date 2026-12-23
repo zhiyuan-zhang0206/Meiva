@@ -5,7 +5,7 @@ Concurrent-loop trackers live in ``base.daemon.loop_health``.
 Design:
 - ``start_health_server(name, port, extra_routes=...)`` starts the
   server in the caller's asyncio loop and returns an
-  ``asyncio.Server``; the caller's finally block calls
+  ``DaemonServer``; the caller's finally block calls
   ``stop_health_server`` for cleanup
 - bind ``127.0.0.1``-only; daemon RPC is strictly local
 - ``/healthz`` is always present: it wraps the identity fields
@@ -31,7 +31,13 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from base.daemon import health_schema
-from base.daemon.http_transport import BearerRoute, KeepAlive, ServedRoute, start_daemon_http
+from base.daemon.http_transport import (
+    BearerRoute,
+    DaemonServer,
+    KeepAlive,
+    ServedRoute,
+    start_daemon_http,
+)
 from base.daemon.http_transport import RouteHandler as RouteHandler
 from base.daemon.loop_health import LivenessGroup
 from base.daemon.loop_health import LoopProgress as LoopProgress
@@ -177,7 +183,7 @@ async def start_health_server(
     image: LoadedCommit,
     keep_alive: KeepAlive | None = None,
     gzip_routes: frozenset[tuple[str, str]] = frozenset(),
-) -> asyncio.Server:
+) -> DaemonServer:
     started_at = time.time()
     pid = os.getpid()
     # meiva:note
@@ -213,7 +219,7 @@ async def start_health_server(
     )
 
 
-async def stop_health_server(server: asyncio.Server) -> None:
+async def stop_health_server(server: DaemonServer) -> None:
     """Close health server (idempotent + does not raise). Called in daemon finally."""
     server.close()
     # Runs in the daemon's `finally`: a failed wait must not abort the rest of cleanup.

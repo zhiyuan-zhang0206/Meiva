@@ -5,6 +5,7 @@ import {
   AGENT_ATTACHMENT_PARTS,
   AGENT_CANCEL,
   AGENT_COMMANDS,
+  AGENT_FILE_MEDIA,
   AGENT_FILES,
   AGENT_INBOX,
   AGENT_LABEL,
@@ -26,7 +27,7 @@ import { fillRoute, record } from "./wire-values";
 import { readLiveQuestions, readQuestionsChanged } from "./live-question-wire";
 import { parseAgentStepsSnapshot } from "./live-steps-wire";
 import type { LiveChatFrame } from "./live-stream";
-import { attachmentFileBlob, readWorkspaceFile, readWorkspaceList, stageHostAttachment, workspaceFileBlob, type HostAttachmentUpload, type HostWorkspace } from "./host-files";
+import { attachmentFileBlob, readWorkspaceFile, readWorkspaceList, stageHostAttachment, type HostAttachmentUpload, type HostWorkspace } from "./host-files";
 import { validateAgentInspectStatistics, validateAttachmentDiscarded, validateCommandsResponse, validateLabelResult, validateLabelSubmission, validateQuestionAnswerReceipt, validateQuote } from "./wire-validators-generated.cjs";
 import {
   carryUnansweredRows,
@@ -132,15 +133,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         content: async (path, signal, sourceItemId, via) => readWorkspaceFile(await scopedFileRequest(row, "workspace_files")(
           AGENT_FILES, signal, undefined, fileQuery(path, sourceItemId, via), { mode: "content" },
         )),
-        file: (path, signal, sourceItemId, via) => {
-          const scoped = scopedFileRequest(row, "workspace_files");
-          return workspaceFileBlob((offset, version) => {
-            const query = fileQuery(path, sourceItemId, via);
-            query.set("offset", String(offset));
-            if (version !== undefined) query.set("version", version);
-            return scoped(AGENT_FILES, signal, undefined, query, { mode: "raw" });
-          });
-        },
+        url: (path, sourceItemId, via) => resource(row, AGENT_FILE_MEDIA, fileQuery(path, sourceItemId, via)),
       };
     },
     attachmentUploads(row: LiveChatAgent, digest: Pick<SubtleCrypto, "digest">): HostAttachmentUpload {

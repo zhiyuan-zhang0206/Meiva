@@ -19,7 +19,7 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.harness.values import AttachedRunStatus
 from base.clock.tests.fakes import system_clock
-from base.daemon.http_transport import start_daemon_http
+from base.daemon.http_transport import DaemonServer, start_daemon_http
 from base.host.boundary.untyped import object_of
 from meiva.support.host_sdk import (
     AgentInterruptResult,
@@ -203,7 +203,7 @@ async def _wire(
         [UUID, host_local.HostScopeCheck], Awaitable[AttachedRunStatus | None]
     ] = _no_attached_status,
     http_timeout: float = 3.0,
-) -> AsyncGenerator[tuple[PeerMessageExchange, asyncio.Server]]:
+) -> AsyncGenerator[tuple[PeerMessageExchange, DaemonServer]]:
     receiver = AgentMessageDelivery(host)
 
     projection = ProjectionReader(host, now=_now)
