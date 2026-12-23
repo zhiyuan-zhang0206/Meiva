@@ -91,12 +91,18 @@ class FileEndpoint:
     relay: UserRelay | None = None
 
     @asynccontextmanager
-    async def open(self, address: UUID | int, query: FileMediaQuery) -> AsyncGenerator[FileStream]:
+    async def open(
+        self, address: UUID | int, query: FileMediaQuery, hint: str | None = None
+    ) -> AsyncGenerator[FileStream]:
         async with AsyncExitStack() as stack:
-            yield await self._open(stack, address, query)
+            yield await self._open(stack, address, query, hint)
 
     async def _open(
-        self, stack: AsyncExitStack, address: UUID | int, query: FileMediaQuery
+        self,
+        stack: AsyncExitStack,
+        address: UUID | int,
+        query: FileMediaQuery,
+        hint: str | None,
     ) -> FileStream:
         try:
             agent = await self.resolve_alias(address) if isinstance(address, int) else address
@@ -105,7 +111,7 @@ class FileEndpoint:
             request = HostFileMediaRead.model_validate({**query.model_dump(), "agent": agent})
             if self.relay is None:
                 return await stack.enter_async_context(self.local.open(request))
-            return await self._open_at_home(stack, self.relay, request)
+            return await self._open_at_home(stack, self.relay, request, hint)
         except NotCurrentHostError:
             return fixed_stream(*file_error(409, "file_placement_changed"))
         except PeerHTTPStatusError as error:
@@ -114,7 +120,7 @@ class FileEndpoint:
             return fixed_stream(*file_peer_failure(error))
 
     async def _open_at_home(
-        self, stack: AsyncExitStack, relay: UserRelay, request: HostFileMediaRead
+        self, stack: AsyncExitStack, relay: UserRelay, request: HostFileMediaRead, hint: str | None
     ) -> FileStream:
         left = False
         if relay.local.hosted_here(request.agent):
@@ -122,7 +128,12 @@ class FileEndpoint:
                 return await stack.enter_async_context(self.local.open(request))
             except NotCurrentHostError:
                 left = True
-        stream, moved = await self._ask_peers(stack, relay, request)
+        stream, moved = None, False
+        if hint is not None and hint in relay.peer_nodes - {self.local.writes.node.local_node}:
+            stream, moved = await self._ask_hinted(stack, relay, hint, request)
+        if stream is None:
+            stream, elsewhere = await self._ask_peers(stack, relay, request)
+            moved = moved or elsewhere
         if stream is not None:
             return stream
         # It may have moved here while the peers were asked.
@@ -131,6 +142,23 @@ class FileEndpoint:
         if left or moved:
             return fixed_stream(*file_error(409, "file_placement_changed"))
         return fixed_stream(*file_error(404, "agent_not_found"))
+
+    async def _ask_hinted(
+        self, stack: AsyncExitStack, relay: UserRelay, host: str, request: HostFileMediaRead
+    ) -> tuple[FileStream | None, bool]:
+        """Ask the Host the caller's list has the Agent on. No stream when it does not run it,
+        with whether it says the Agent left."""
+        if relay.exchange is None:
+            return None, False
+        try:
+            held, stream = await self._ask_held(relay.exchange, host, request)
+        except PeerHTTPStatusError as error:
+            reason = _reason(error)
+            if reason not in _ELSEWHERE:
+                raise
+            return None, reason == "file_placement_changed"
+        _ = await stack.enter_async_context(held)
+        return stream, False
 
     async def _ask_peers(
         self, stack: AsyncExitStack, relay: UserRelay, request: HostFileMediaRead

@@ -1,15 +1,15 @@
 "use client";
 
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { liveConversationLabel, withRunState, type AgentUuid, type ConversationAddress, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 import { useLocalSends } from "@/lib/state/local-sends";
 import { useStagedUploads } from "@/lib/state/staged-uploads";
 import { useStore } from "@/lib/state/store";
-import { isSessionRefusal, type LiveChatClient } from "@/lib/transport/host/live";
-import type { LiveChatAgent, LiveRosterSnapshot } from "@/lib/transport/host/live-wire";
-import { LiveChatViewProvider, type HostCommandCatalog, type LiveContinuationView } from "@/lib/transport/transport-context";
+import { isSessionRefusal, type AppliedAt, type ListState, type ListSubscription, type LiveChatClient } from "@/lib/transport/host/live";
+import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
+import { LiveChatViewProvider, usePage, type HostCommandCatalog, type LiveContinuationView } from "@/lib/transport/transport-context";
+import { usePageVisible } from "@/lib/transport/page-visible";
 
 import {
   addPendingLabel,
@@ -24,7 +24,7 @@ import {
   addPendingChatView,
   EMPTY_OPTIMISTIC_CHAT_VIEW,
   projectRosterAgents,
-  pruneSettledRoster,
+  pruneSettledView,
   removePendingChatView,
   setReadingAgent,
   settlePendingChatView,
@@ -35,13 +35,36 @@ import { useLiveConversation } from "./view";
 import { useLiveWorkspaceTabs } from "./workspace-tabs";
 import { visibilityFailed } from "@/lib/shared-copy";
 
-interface RosterRead {
-  readonly snapshot: LiveRosterSnapshot;
-  readonly startedAtSeq: number;
-}
-
 const NO_UNAVAILABLE_HOSTS: readonly string[] = [];
 const EMPTY_ROSTER: readonly LiveChatAgent[] = [];
+const NO_LIST: ListState = { list: null, focus: null, failure: undefined, retrying: false, epoch: 0 };
+
+// Whether the list's rows already include a write, or can no longer be told apart from it: the Host
+// left the list, or (`epoch`) a whole new list arrived since the write was sent.
+function coveredBy(state: ListState, epoch: number): (at: AppliedAt) => boolean {
+  return (at) => state.epoch !== epoch || (state.list !== null &&
+    (state.list.unavailableHosts.includes(at.node) || (at.node in state.list.hosts && state.list.hosts[at.node].seq >= at.seq)));
+}
+
+interface PendingNest {
+  readonly under: AgentUuid | null;
+  readonly at?: AppliedAt;
+}
+
+interface SeenRow {
+  readonly address: ConversationAddress;
+  readonly row: LiveChatAgent;
+  // Its Host has answered without it.
+  readonly gone: boolean;
+}
+
+function withoutRunState(row: LiveChatAgent): LiveChatAgent {
+  return {
+    ...row, status: undefined, working: undefined, active: undefined, liveness: undefined, shells: undefined,
+    active_schedules: undefined, active_descendants_count: undefined,
+    active_hidden_descendants_count: undefined, descendants: undefined,
+  };
+}
 
 function rowMatches(row: LiveChatAgent, address: ConversationAddress): boolean {
   return typeof address === "number" ? row.alias === String(address) : row.agent === address;
@@ -52,59 +75,62 @@ export function LiveChat({ children, client, attachmentDigest }: {
   readonly client: LiveChatClient;
   readonly attachmentDigest?: Pick<SubtleCrypto, "digest">;
 }) {
-  const queryClient = useQueryClient();
-  const scope = useId();
+  const { page } = usePage();
+  const visible = usePageVisible(page);
   const selected = useStore((state) => state.activeId);
-  const rosterPrefixKey = useMemo(() => ["live-chat", "roster", scope] as const, [scope]);
-  const rosterKey = useMemo(() => ["live-chat", "roster", scope, selected] as const, [scope, selected]);
-  const rosterKeyRef = useRef<readonly unknown[]>(rosterKey);
   const mutationIdRef = useRef(0);
-  const settledSeqRef = useRef(0);
   const latestAgentsRef = useRef<readonly LiveChatAgent[]>(EMPTY_ROSTER);
   const clearDispatchedRef = useRef(new Map<AgentUuid, { revision: string; status: "pending" | "failed" }>());
   const [optimistic, setOptimistic] = useState<OptimisticChatViewState>(EMPTY_OPTIMISTIC_CHAT_VIEW);
   const [optimisticLabels, setOptimisticLabels] = useState<OptimisticLabelState>(EMPTY_OPTIMISTIC_LABELS);
-  // meiva:note
-  // The last successful read, held across failed polls and across a change of query key, so a
-  // poll that fails never empties the sidebar or unmounts the open conversation.
-  // meiva:link ui/web/src/docs/frontend-state/api-requests.md
-  const [known, setKnown] = useState<RosterRead>();
+  // Nestings sent and not yet in the list. Only the new place is known here: where an Agent
+  // returns to when the nesting is taken off is for the Hosts to say.
+  const [pendingNests, setPendingNests] = useState<ReadonlyMap<AgentUuid, PendingNest>>(() => new Map());
 
-  const roster = useQuery({
-    queryKey: rosterKey,
-    queryFn: async ({ signal }): Promise<RosterRead> => {
-      const startedAtSeq = settledSeqRef.current;
-      const snapshot = await client.roster(signal, selected).catch((error: unknown) => {
-        if (!signal.aborted && isSessionRefusal(error)) {
-          setKnown(undefined);
+  // meiva:note
+  // The list keeps its rows across a dropped stream, a hidden page and a change of focus, so none of
+  // them empties the sidebar or unmounts the open conversation.
+  // meiva:link ui/web/src/docs/frontend-state/api-requests.md
+  const [listed, setListed] = useState<ListState>(NO_LIST);
+  const listedRef = useRef(listed);
+  const subscription = useRef<ListSubscription>(null);
+  useEffect(() => {
+    const held = client.followList({
+      state(next) {
+        const previous = listedRef.current;
+        listedRef.current = next;
+        setListed(next);
+        const covered = coveredBy(next, previous.epoch);
+        setOptimistic((prev) => pruneSettledView(prev, covered));
+        setOptimisticLabels((prev) => pruneSettledLabels(prev, covered));
+        setPendingNests((prev) => {
+          const kept = [...prev].filter(([, nesting]) => !nesting.at || !covered(nesting.at));
+          return kept.length === prev.size ? prev : new Map(kept);
+        });
+        if (isSessionRefusal(next.failure) && next.failure !== previous.failure) {
           useStagedUploads.getState().clear();
           useLocalSends.getState().clear();
         }
-        throw error;
-      });
-      signal.throwIfAborted();
-      setOptimistic((prev) => pruneSettledRoster(prev, snapshot.agents, startedAtSeq));
-      setOptimisticLabels((prev) => pruneSettledLabels(prev, snapshot.agents, startedAtSeq));
-      const read = { snapshot, startedAtSeq };
-      setKnown(read);
-      return read;
-    },
-    placeholderData: keepPreviousData,
-    structuralSharing: false,
-    gcTime: 0,
-    staleTime: 0,
-    refetchOnWindowFocus: true,
-    refetchInterval: 5_000,
-    retry: false,
-  });
-  const { isError, isFetching, isPending, isPlaceholderData, refetch } = roster;
-  const rawAgents = known?.snapshot.agents ?? EMPTY_ROSTER;
-  const pollStartedAtSeq = known?.startedAtSeq;
+      },
+    });
+    subscription.current = held;
+    return () => held.close();
+  }, [client]);
+  const rawAgents = listed.list?.agents ?? EMPTY_ROSTER;
+  // A hidden Agent is in the list only when the stream names it, so the open address is named once
+  // the list lacks it, and for as long as it stays open.
+  const [focus, setFocus] = useState<ConversationAddress | null>(null);
+  const wantedFocus = selected === null ? null
+    : focus === selected || (listed.list !== null && !rawAgents.some((row) => rowMatches(row, selected)))
+      ? selected : null;
+  if (wantedFocus !== focus) setFocus(wantedFocus);
+  useEffect(() => {
+    subscription.current?.update({ open: visible, focus });
+  }, [client, focus, visible]);
 
   useLayoutEffect(() => {
-    rosterKeyRef.current = rosterKey;
     latestAgentsRef.current = rawAgents;
-  }, [rawAgents, rosterKey]);
+  }, [rawAgents]);
 
   useEffect(() => {
     for (const row of rawAgents) {
@@ -137,31 +163,41 @@ export function LiveChat({ children, client, attachmentDigest }: {
 
   const agents = useMemo(
     () => projectRosterLabels(
-      projectRosterAgents(rawAgents, optimistic, activeReadingAgent, pollStartedAtSeq),
+      projectRosterAgents(rawAgents, optimistic, activeReadingAgent),
       optimisticLabels,
-      pollStartedAtSeq,
     ),
-    [activeReadingAgent, optimistic, optimisticLabels, pollStartedAtSeq, rawAgents],
+    [activeReadingAgent, optimistic, optimisticLabels, rawAgents],
   );
-  const unavailableHosts = isError || isPlaceholderData
-    ? NO_UNAVAILABLE_HOSTS : known?.snapshot.unavailableHosts ?? NO_UNAVAILABLE_HOSTS;
-  const continuing = selected === null ? undefined : agents.find((row) => rowMatches(row, selected));
-  const loading = isPending || (isPlaceholderData && selected !== null && continuing === undefined);
-  const failed = isError;
+  const failed = listed.failure !== undefined;
+  const unavailableHosts = failed ? NO_UNAVAILABLE_HOSTS
+    : listed.list?.unavailableHosts ?? NO_UNAVAILABLE_HOSTS;
+  const listedRow = selected === null ? undefined : agents.find((row) => rowMatches(row, selected));
+  // Whether every Host asked has answered a stream that names the open address.
+  const answered = !failed && listed.list !== null && listed.focus === selected &&
+    listed.list.pendingHosts.length === 0;
   // meiva:note
-  // Only a successful read focused on the open address can say its Agent is gone; its staged
-  // attachments then have nowhere to be sent and are dropped.
-  const shownRef = useRef<{ readonly address: ConversationAddress; readonly agent: AgentUuid }>(undefined);
-  const answered = !isError && !isPending && !isPlaceholderData;
+  // The open conversation stays on the row last seen at its address while that row is not listed.
+  // Only its own Host answering without it says that the Agent is gone; its staged attachments then
+  // have nowhere to be sent and are dropped. An unreachable Host says nothing.
+  const [seen, setSeen] = useState<SeenRow>();
+  const held = seen?.address === selected ? seen : undefined;
+  let nextSeen = held;
+  if (isSessionRefusal(listed.failure)) nextSeen = undefined;
+  else if (selected !== null && listedRow !== undefined) {
+    if (held?.row !== listedRow || held.gone) nextSeen = { address: selected, row: listedRow, gone: false };
+  } else if (held && !held.gone && answered && held.row.node in listed.list.hosts) {
+    nextSeen = { ...held, gone: true };
+  }
+  if (nextSeen !== seen) setSeen(nextSeen);
+  const continuing = listedRow ?? (nextSeen?.gone ? undefined : nextSeen?.row);
+  // A row that is shown and not listed cannot be read or written; what it was doing is unknown.
+  const reachable = listedRow !== undefined;
+  const loading = !failed && (listed.list === null || (selected !== null && continuing === undefined && !answered));
   useEffect(() => {
-    if (selected === null) return;
-    if (continuing !== undefined) {
-      shownRef.current = { address: selected, agent: continuing.agent };
-    } else if (answered && shownRef.current?.address === selected) {
-      useStagedUploads.getState().release(shownRef.current.agent);
-      useLocalSends.getState().release(shownRef.current.agent);
-    }
-  }, [answered, continuing, selected]);
+    if (!seen?.gone) return;
+    useStagedUploads.getState().release(seen.row.agent);
+    useLocalSends.getState().release(seen.row.agent);
+  }, [seen]);
   const { agent, node, harness, alias, kind } = continuing ?? {};
   const { stop, attachments, workspace_files: workspaceFiles } = continuing?.capabilities ?? {};
   const grant = useMemo<LiveChatAgent | undefined>(() => {
@@ -204,31 +240,21 @@ export function LiveChat({ children, client, attachmentDigest }: {
   const readAttachment = useMemo(() => grant?.capabilities.attachments
     ? (id: string, signal: AbortSignal) => client.readAttachment(grant, id, signal)
     : undefined, [client, grant]);
-  const invalidateRoster = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: rosterKeyRef.current, exact: true }, { cancelRefetch: false });
-  }, [queryClient]);
-  const refreshRoster = useCallback(async () => {
-    await queryClient.invalidateQueries({ queryKey: rosterPrefixKey }, { cancelRefetch: false });
-  }, [queryClient, rosterPrefixKey]);
   // The row loses its open question as soon as the answer is sent. The returned callback keeps it
-  // that way once the Host accepted the answer, and brings it back when it did not.
+  // that way from the Host's acceptance on, and brings it back when it did not accept.
   const beginAnswering = useCallback((target: AgentUuid) => {
     const mutationId = ++mutationIdRef.current;
+    const epoch = listedRef.current.epoch;
     setOptimistic((prev) => addPendingChatView(prev, {
       id: mutationId, agent: target, change: { action: "answer_questions" },
     }));
-    void queryClient.cancelQueries({ queryKey: rosterPrefixKey });
-    return (accepted: boolean) => {
-      if (accepted) {
-        const settledAtSeq = ++settledSeqRef.current;
-        setOptimistic((prev) => settlePendingChatView(prev, mutationId, null, settledAtSeq));
-      } else {
-        setOptimistic((prev) => removePendingChatView(prev, mutationId));
-      }
-      void queryClient.invalidateQueries({ queryKey: rosterKeyRef.current, exact: true });
+    return (applied: AppliedAt | undefined) => {
+      setOptimistic((prev) => applied === undefined || coveredBy(listedRef.current, epoch)(applied)
+        ? removePendingChatView(prev, mutationId)
+        : settlePendingChatView(prev, mutationId, null, applied));
     };
-  }, [queryClient, rosterPrefixKey]);
-  const continuation = useLiveConversation(grant, client, invalidateRoster, beginAnswering);
+  }, []);
+  const continuation = useLiveConversation(grant, client, beginAnswering, reachable);
   const { run } = continuation;
   // The sidebar and the inspector show the open agent's run state from its conversation, so they
   // change together with it and an older roster read cannot contradict it.
@@ -249,11 +275,10 @@ export function LiveChat({ children, client, attachmentDigest }: {
     if (change.action === "clear_chat_unread") {
       clearDispatchedRef.current.set(target, { revision: change.observed_revision, status: "pending" });
     }
+    const epoch = listedRef.current.epoch;
     setOptimistic((prev) => addPendingChatView(prev, { id: mutationId, agent: target, change }));
-    void queryClient.cancelQueries({ queryKey: rosterPrefixKey });
     try {
-      const confirmed = await client.changeChatView(row, change);
-      const settledAtSeq = ++settledSeqRef.current;
+      const { view: confirmed, applied } = await client.changeChatView(row, change);
       if (change.action === "clear_chat_unread") {
         const tracked = clearDispatchedRef.current.get(target);
         if (tracked?.revision === change.observed_revision &&
@@ -262,8 +287,10 @@ export function LiveChat({ children, client, attachmentDigest }: {
           clearDispatchedRef.current.delete(target);
         }
       }
-      setOptimistic((prev) => settlePendingChatView(prev, mutationId, confirmed, settledAtSeq));
-      await queryClient.invalidateQueries({ queryKey: rosterKeyRef.current, exact: true });
+      setOptimistic((prev) => {
+        const covered = coveredBy(listedRef.current, epoch);
+        return pruneSettledView(settlePendingChatView(prev, mutationId, confirmed, applied), covered);
+      });
     } catch (error: unknown) {
       if (change.action === "clear_chat_unread") {
         const tracked = clearDispatchedRef.current.get(target);
@@ -276,78 +303,78 @@ export function LiveChat({ children, client, attachmentDigest }: {
         mutationId,
         change.action === "advance_chat_seen" ? target : undefined,
       ));
-      if (queryClient.getQueryData(rosterKeyRef.current) === undefined) {
-        void queryClient.invalidateQueries({ queryKey: rosterKeyRef.current, exact: true }, { cancelRefetch: false });
-      }
       throw error;
     }
-  }, [client, queryClient, rosterPrefixKey]);
+  }, [client]);
   const setLabel = useCallback(async (target: AgentUuid, label: string) => {
     const row = latestAgentsRef.current.find((candidate) => candidate.agent === target);
     if (!row) throw new Error("The agent is unavailable.");
     const trimmed = label.trim();
     const mutationId = ++mutationIdRef.current;
+    const epoch = listedRef.current.epoch;
     setOptimisticLabels((prev) => addPendingLabel(prev, {
       id: mutationId,
       agent: target,
       label: trimmed.length > 0 ? trimmed : null,
     }));
-    void queryClient.cancelQueries({ queryKey: rosterPrefixKey });
     try {
-      const confirmed = await client.setLabel(row, trimmed);
-      const settledAtSeq = ++settledSeqRef.current;
-      setOptimisticLabels((prev) => settlePendingLabel(prev, mutationId, confirmed, settledAtSeq));
-      await queryClient.invalidateQueries({ queryKey: rosterKeyRef.current, exact: true });
+      const { label: confirmed, applied } = await client.setLabel(row, trimmed);
+      setOptimisticLabels((prev) => pruneSettledLabels(
+        settlePendingLabel(prev, mutationId, confirmed, applied), coveredBy(listedRef.current, epoch),
+      ));
     } catch (error: unknown) {
       setOptimisticLabels((prev) => removePendingLabel(prev, mutationId));
-      if (queryClient.getQueryData(rosterKeyRef.current) === undefined) {
-        void queryClient.invalidateQueries({ queryKey: rosterKeyRef.current, exact: true }, { cancelRefetch: false });
-      }
       throw error;
     }
-  }, [client, queryClient, rosterPrefixKey]);
-  // Nestings sent and not yet in the roster. Only the new place is known here: where an Agent
-  // returns to when the nesting is taken off is for the Hosts to say.
-  const [pendingNests, setPendingNests] = useState<ReadonlyMap<AgentUuid, AgentUuid | null>>(() => new Map());
+  }, [client]);
   const nest = useCallback(async (target: AgentUuid, nestedUnder: AgentUuid | null) => {
     const row = latestAgentsRef.current.find((candidate) => candidate.agent === target);
     if (!row) throw new Error("The agent is unavailable.");
-    setPendingNests((prev) => new Map(prev).set(target, nestedUnder));
-    void queryClient.cancelQueries({ queryKey: rosterPrefixKey });
+    const nesting: PendingNest = { under: nestedUnder };
+    const epoch = listedRef.current.epoch;
+    setPendingNests((prev) => new Map(prev).set(target, nesting));
+    // A newer nesting of the same Agent has replaced this one.
+    const replace = (next: PendingNest | undefined) => setPendingNests((prev) => {
+      if (prev.get(target) !== nesting) return prev;
+      const changed = new Map(prev);
+      if (next) changed.set(target, next);
+      else changed.delete(target);
+      return changed;
+    });
     try {
-      await client.nest(row, nestedUnder);
-      await queryClient.invalidateQueries({ queryKey: rosterKeyRef.current, exact: true });
-    } finally {
-      setPendingNests((prev) => {
-        const next = new Map(prev);
-        next.delete(target);
-        return next;
-      });
+      const applied = await client.nest(row, nestedUnder);
+      replace(coveredBy(listedRef.current, epoch)(applied) ? undefined : { under: nestedUnder, at: applied });
+    } catch (error: unknown) {
+      replace(undefined);
+      throw error;
     }
-  }, [client, queryClient, rosterPrefixKey]);
+  }, [client]);
   const nestedAgents = useMemo(() => (pendingNests.size === 0 ? shownAgents : shownAgents.map((row) => {
-    const under = pendingNests.get(row.agent);
+    const under = pendingNests.get(row.agent)?.under;
     if (under === undefined) return row;
     return under === null
       ? { ...row, nested_under: undefined }
       : { ...row, nested_under: under, parent: { agent: under } };
   })), [pendingNests, shownAgents]);
   const onReadingTail = useLiveReadState(
-    continuing,
+    listedRow,
     continuation.observedTailSeq,
     updateView,
     undefined,
     isManualClearAttempted,
   );
+  const releases = useMemo(() => Object.fromEntries(
+    Object.entries(listed.list?.hosts ?? {}).map(([name, host]) => [name, host.release]),
+  ), [listed.list]);
   const value = useMemo(() => ({
-    agents: nestedAgents, updateView, setLabel, nest, beginReading, refreshRoster, loading, unavailableHosts,
-    failure: failed ? { retry: () => { void refetch({ cancelRefetch: false }); }, retrying: isFetching } : undefined,
+    releases, agents: nestedAgents, updateView, setLabel, nest, beginReading, loading, unavailableHosts,
+    failure: failed ? { retry: () => client.retryList(), retrying: listed.retrying } : undefined,
     continuation: selected === null || continuing === undefined ? undefined : {
       ...continuation, address: selected, agent: continuing.agent,
       label: continuing.alias === null ? liveConversationLabel(continuing) : `Agent ${liveConversationLabel(continuing)}`,
-      inspector: nestedAgents.find((row) => row.agent === continuing.agent),
+      inspector: nestedAgents.find((row) => row.agent === continuing.agent) ?? withoutRunState(continuing),
       onReadingTail,
-      unhide: continuing.chat_view?.hidden
+      unhide: reachable && continuing.chat_view?.hidden
         ? () => void updateView(continuing.agent, { action: "set_chat_visibility", hidden: false }).catch((error: unknown) => {
           useStore.getState().showToast(visibilityFailed(String(error)));
         })
@@ -357,12 +384,13 @@ export function LiveChat({ children, client, attachmentDigest }: {
       workspaceTabs: files.tabs,
       closeWorkspaceTab: workspace ? closeWorkspaceTab : undefined,
       openWorkspaceFile: workspace ? openWorkspaceFile : undefined,
-      readDocument,
+      // Not asked while unreachable, so the panel keeps what it last read.
+      readDocument: reachable ? readDocument : undefined,
       readActivity,
     },
   }), [
     attachmentUploads, beginReading, closeWorkspaceTab, hostCommands, continuation, files.active, files.tabs, nest, nestedAgents, continuing, onReadingTail,
-    openWorkspaceFile, readActivity, readAttachment, readDocument, failed, isFetching, loading, refetch, refreshRoster, selected, setLabel, unavailableHosts, updateView, workspace,
+    openWorkspaceFile, reachable, readActivity, readAttachment, readDocument, failed, listed.retrying, loading, client, releases, selected, setLabel, unavailableHosts, updateView, workspace,
   ]);
   return (
     <LiveChatViewProvider value={value}>

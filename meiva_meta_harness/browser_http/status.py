@@ -5,29 +5,16 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from base.api_contracts.host.status import (
     HOST_USAGE_WINDOWS,
     HostUsageRequest,
-    LiveHostStatus,
     LiveHostUsage,
     LiveSubscriptionBalances,
-    NodeStatusObservation,
-    NodeStatusService,
-    NodeStatusSnapshot,
-)
-from base.api_contracts.host.status import (
-    NodeServiceKind as ServiceName,
-)
-from base.api_contracts.host.status import (
-    NodeServiceState as ReadState,
 )
 from meiva_meta_harness.browser_http.contracts.routes import (
     STATUS_BALANCES,
-    STATUS_LIVE,
     STATUS_USAGE,
 )
 from meiva_meta_harness.browser_http.contracts.user_capability import HostLocalAction
 
-__all__ = ["NodeStatusSnapshot", "ReadState", "ServiceName", "live_node_status_router"]
-
-# The gateway edge for host status, usage and balances: the host capability table owns the
+# The gateway edge for usage and balances: the host capability table owns the
 # user bindings; this router authenticates the user session and shapes the public rows.
 _NO_CACHE = {"Cache-Control": "no-store"}
 _USAGE_WINDOWS = frozenset(str(hours) for hours in HOST_USAGE_WINDOWS)
@@ -38,21 +25,6 @@ def live_node_status_router(
     call_host: Callable[[HostLocalAction, dict[str, object]], Awaitable[Response]],
 ) -> APIRouter:
     router = APIRouter(dependencies=[Depends(authenticate)])
-
-    @router.get(STATUS_LIVE)
-    async def status(request: Request) -> Response:
-        if request.query_params:
-            raise HTTPException(400, "Live Node Status takes no parameters", headers=_NO_CACHE)
-        reply = await call_host("status", {})
-        if reply.status_code != 200:
-            raise HTTPException(503, "Local agent host is unavailable", headers=_NO_CACHE)
-        try:
-            result = _live_snapshot(LiveHostStatus.model_validate_json(bytes(reply.body)))
-        except ValueError:
-            raise HTTPException(
-                503, "Local agent host status is unavailable", headers=_NO_CACHE
-            ) from None
-        return Response(result.model_dump_json(), media_type="application/json", headers=_NO_CACHE)
 
     @router.get(STATUS_USAGE)
     async def usage(request: Request) -> Response:
@@ -94,35 +66,3 @@ def live_node_status_router(
         return Response(result.model_dump_json(), media_type="application/json", headers=_NO_CACHE)
 
     return router
-
-
-def _live_snapshot(host: LiveHostStatus) -> NodeStatusSnapshot:
-    seen = host.observed_at
-    local = NodeStatusObservation(
-        node=host.node,
-        state="responding",
-        observed_at=seen,
-        release=host.release,
-        services=(
-            NodeStatusService(service="entry_gateway", state="responding", observed_at=seen),
-            NodeStatusService(service="local_agent_host", state="responding", observed_at=seen),
-        ),
-    )
-    peers: list[NodeStatusObservation] = []
-    for peer in host.peers:
-        observed = NodeStatusService(service="agent_host_peer", state=peer.state, observed_at=seen)
-        peers.append(
-            NodeStatusObservation(
-                node=peer.node,
-                state=peer.state,
-                observed_at=seen,
-                services=(observed,),
-                release=peer.release,
-            )
-        )
-    return NodeStatusSnapshot(
-        scope="live_node_hosts",
-        observed_at=seen,
-        nodes=(local, *peers),
-        unavailable_hosts=host.unavailable_hosts,
-    )

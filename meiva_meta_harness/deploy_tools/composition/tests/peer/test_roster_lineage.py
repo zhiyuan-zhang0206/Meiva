@@ -33,7 +33,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentCo
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import (
     HostLocalAPI,
     LocalRosterSnapshot,
-    roster_answer,
+    roster_rows,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
@@ -51,7 +51,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roste
     visible_roster,
 )
 from meiva_meta_harness.deploy_tools.composition.host_process import agent_nester
+from meiva_meta_harness.deploy_tools.composition.tests.agent_list_fixture import read_list
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
+from meiva_meta_harness.domain.peer_contract.trust import canonical_json
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
 from meiva_meta_harness.fleet.ask import PULL_TIMEOUT_S
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
@@ -114,8 +116,7 @@ def test_a_child_of_an_agent_absent_from_the_roster_nests_under_its_nearest_list
         workers=(),
         parents=registry | roster_parent_links({row.agent: row for row in agents}, ()),
     )
-    status, body, _ = roster_answer(None, (snapshot,), ())
-    assert status == 200
+    body = canonical_json({"agents": roster_rows(None, (snapshot,))})
     rows = _ROSTER.validate_json(body)["agents"]
     assert _parents(rows) == {str(_CEO): None, str(_WORKER): str(_CEO)}
     ceo = next(row for row in rows if row["agent"] == str(_CEO))
@@ -237,10 +238,9 @@ def _host(
 
 
 async def _cluster_rows(*hosts: _Host) -> dict[str, _Row]:
-    snapshots = [await host.api.local_roster() for host in hosts]
+    snapshots = [(await host.api.read_roster())[0] for host in hosts]
     wired = tuple(LocalRosterSnapshot.model_validate_json(one.wire()) for one in snapshots)
-    status, body, _ = roster_answer(None, wired, ())
-    assert status == 200
+    body = canonical_json({"agents": roster_rows(None, wired)})
     return {row["agent"]: row for row in _ROSTER.validate_json(body)["agents"]}
 
 
@@ -317,11 +317,12 @@ async def test_a_chain_through_an_unlisted_agent_on_another_host_is_asked_for_wh
             relays[node] = UserRelay(one.api, exchange, frozenset(hosts))
 
         async def parents() -> dict[str, str | None]:
-            status, body, _ = await relays["air"].live_roster(b"{}")
+            answering = [one.api for node, one in hosts.items() if node not in {"air", *offline}]
+            status, body, _ = await read_list(relays["air"], *answering)
             assert status == 200
             return _parents(_ROSTER.validate_json(body)["agents"])
 
-        answer = await hosts["mini"].api.local_roster()
+        answer = (await hosts["mini"].api.read_roster())[0]
         assert [row.agent for row in answer.agents] == [root]
         assert not {finished, its_worker} & {*named_agents((), answer.workers), *answer.parents}
 
@@ -369,7 +370,7 @@ async def test_a_parent_no_host_knows_is_asked_for_until_every_host_has_answered
 
         async def read() -> int:
             asked.clear()
-            status, _, _ = await relays["air"].live_roster(b"{}")
+            status, _, _ = await read_list(relays["air"], mini.api)
             assert status == 200
             return len(asked)
 

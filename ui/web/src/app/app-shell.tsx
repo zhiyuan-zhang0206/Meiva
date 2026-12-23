@@ -50,7 +50,7 @@ function SelectedShell({ children, nonce, release }: AppShellProps) {
       <Providers nonce={nonce} theme={SYSTEM_THEME} navigation={navigation} client={nodeApi}
         banner={<DeployBanner state={state} reload={reloadPage} />}>
         <VisualViewportHeightSync />
-        <NativeNotifications readSnapshot={nodeApi.notificationSnapshot} />
+        <NativeNotifications readSnapshot={nodeApi.notificationSnapshot} followList={nodeApi.liveChat.followList} />
         <AuthGuard>
           {navigation.pathname() === "/" ? (
             <LiveChat client={nodeApi.liveChat} attachmentDigest={attachmentDigest}>{children}</LiveChat>

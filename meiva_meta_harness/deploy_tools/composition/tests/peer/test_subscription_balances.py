@@ -651,7 +651,7 @@ async def test_any_local_claude_agent_can_supply_observations(tmp_path: Path) ->
 
 async def test_host_status_peer_routes_validate_requests_replies_and_failures() -> None:
     now = datetime(2026, 12, 14, 3, tzinfo=UTC)
-    reply_body: list[bytes] = [b'{"ok":true,"node":"air","harnesses":["meiva"],"release":null}']
+    reply_body: list[bytes] = [b'{"ok":true,"node":"air","harnesses":["meiva"]}']
     seen_headers: list[dict[str, str]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:

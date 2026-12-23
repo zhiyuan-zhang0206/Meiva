@@ -23,6 +23,7 @@ import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { useStore } from "@/lib/state/store";
 import { cleanupHomePageTest, HomePageBound as HomePage, homePageProps, HomePageView, makeContinuation, resetHomePageTestState, wrap } from "./page-test-mock";
 import { LiveChat } from "./live-conversation";
+import { asListStream, isListPath } from "@/lib/transport/host/tests/agent-list";
 
 afterEach(cleanupHomePageTest);
 beforeEach(resetHomePageTestState);
@@ -30,14 +31,14 @@ beforeEach(resetHomePageTestState);
 function liveRosterApi(roster: () => Promise<Response>, respond?: HttpTransport["fetch"]) {
   const fetch = vi.fn<HttpTransport["fetch"]>((path, options) => {
     if (path === "/api/auth/check") return Promise.resolve(Response.json({ authenticated: true }));
-    if (path === "/api/chat/live/agents" || path.startsWith("/api/chat/live/agents?")) return roster();
-    if (respond) return respond(path, options);
+    if (isListPath(path)) return roster().then((response) => asListStream(response, path, options.signal));
+    if (respond) return respond(path.replace(/[?&]host=[^&]*/, ""), options);
     throw new Error(`Unexpected live Chat request: ${path}`);
   });
   return createHostApi({ fetch }, vi.fn(), () => "http://localhost:3000");
 }
 
-it("reloads the roster on its normal polling interval after failure", async () => {
+it("reconnects the Agent list after it failed", async () => {
   const roster = vi.fn<() => Promise<Response>>()
     .mockResolvedValueOnce(Response.json({ detail: "Roster unavailable" }, { status: 503 }))
     .mockRejectedValueOnce(new TypeError("Network connection lost"))
@@ -58,9 +59,9 @@ it("reloads the roster on its normal polling interval after failure", async () =
     expect(screen.getByText("Could not load live conversations.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
     expect(roster).toHaveBeenCalledTimes(1);
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
     expect(roster).toHaveBeenCalledTimes(2);
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
     expect(screen.getByText("This conversation is unavailable.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(roster).toHaveBeenCalledTimes(3);
@@ -105,7 +106,7 @@ it("retries a failed first read of a conversation on the reconnect schedule, the
     expect(timeline).toHaveBeenCalledTimes(1);
     await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
     expect(timeline).toHaveBeenCalledTimes(2);
-    await act(async () => { await vi.advanceTimersByTimeAsync(2_000 + 4_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000 + 4_000 + 50); });
     expect(timeline).toHaveBeenCalledTimes(4);
     expect(screen.getByText("Could not load this conversation.")).toBeTruthy();
 

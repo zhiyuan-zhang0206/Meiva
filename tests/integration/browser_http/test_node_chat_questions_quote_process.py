@@ -24,6 +24,7 @@ from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_pay
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
+    agent_list_when,
     get_when,
     read_node_document,
     save_node_config,
@@ -170,7 +171,10 @@ async def test_sdk_questions_answer_once_via_a_different_signed_ingress(
         }
         first = await client.post(route, json=sent)
         retry = await client.post(route, json=sent)
-        assert first.is_success and retry.json() == first.json()
+        # `applied` is where the Host's Agent list stands now, so a retry may name a later place.
+        assert (
+            first.is_success and retry.json() | {"applied": first.json()["applied"]} == first.json()
+        )
         await _assert_question_scope(client, database)
         receipt = await get_when(
             client,
@@ -459,7 +463,9 @@ async def _assert_quote_after_interrupt(
     assert public_row["payload"] == "MEIVA_DISPLAY_TO_USER\npublic fixture reply"
     assert _vis(public_row) == ("public fixture reply", True)
     if interrupt == "harness_switch":
-        roster = await client.get("/api/chat/live/agents")
+        roster = await agent_list_when(
+            client, lambda reply: bool(_OBJECT.validate_json(reply.content)["agents"])
+        )
         [current] = _ROWS.validate_python(_OBJECT.validate_json(roster.content)["agents"])
         assert current["harness"] == "codex"
     reference = {

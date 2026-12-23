@@ -43,6 +43,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     worker_identity,
 )
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
+from meiva_meta_harness.deploy_tools.composition.tests.agent_list_fixture import read_list
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     alone_alias_at_birth,
     birth_fixture,
@@ -221,7 +222,7 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
 
 
 async def _live_rows(relay: UserRelay) -> list[dict[str, object]]:
-    status, body, _ = await relay.live_roster(b"{}")
+    status, body, _ = await read_list(relay)
     assert status == 200
     payload = TypeAdapter(dict[str, object]).validate_json(body)
     return TypeAdapter(list[dict[str, object]]).validate_python(payload["agents"])

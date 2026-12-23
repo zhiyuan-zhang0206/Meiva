@@ -278,22 +278,6 @@
       "operation_key": "op-1"
     }
   },
-  "status": {
-    "invalid": {
-      "full_cluster_status": "unavailable",
-      "nodes": {},
-      "observed_at": "2026-12-16T00:00:00Z",
-      "scope": "live_node_hosts",
-      "unavailable_hosts": []
-    },
-    "valid": {
-      "full_cluster_status": "unavailable",
-      "nodes": [],
-      "observed_at": "2026-12-16T00:00:00Z",
-      "scope": "live_node_hosts",
-      "unavailable_hosts": []
-    }
-  },
   "stream": {
     "invalid": {
       "delta_seq": null,

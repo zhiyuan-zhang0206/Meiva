@@ -31,10 +31,16 @@ async function mount(readSnapshot: () => Promise<unknown>, pending?: unknown) {
     pending = undefined;
     return Promise.resolve(click);
   });
+  let changed: () => void = () => undefined;
   stop = startNotificationBridge(invoke, api.notificationSnapshot, () => ({
     visible, focused, search: window.location.search,
-  }), vi.fn());
+  }), vi.fn(), (listener) => {
+    changed = listener;
+    return () => { changed = () => undefined; };
+  });
   return {
+    /** A Host says its notifications differ. */
+    changed: () => changed(),
     calls: () => invoke.mock.calls.filter(([command]) => command === "app_notify").map(([, args]) => args),
     click: (value: unknown) => { pending = value; },
   };
@@ -62,7 +68,7 @@ it.each(fixture.reconciliation)("renders $name", async ({ initial, events, expec
       setView(event);
     } else {
       snapshot = snapshots.get(event.snapshot ?? "");
-      await vi.advanceTimersByTimeAsync(15_000);
+      bridge.changed();
     }
     await settle();
   }
@@ -75,7 +81,7 @@ it.each(fixture.pending_clicks)("opens $name while the first snapshot is unavail
   expect(window.location.pathname + window.location.search).toBe(expected_path);
 });
 
-it("handles a warm tap even while a previous poll is stalled", async () => {
+it("handles a warm tap even while a previous read is stalled", async () => {
   const { pending, expected_path } = fixture.pending_clicks[0];
   const read = vi.fn(() => new Promise(() => undefined));
   const bridge = await mount(read);
@@ -99,7 +105,9 @@ it("uses the production validator and leaves the presented set intact on malform
   await settle();
   const initialCalls = bridge.calls();
   expect(initialCalls).toHaveLength(2);
-  for (const _ of [...fixture.invalid_snapshots.filter(({ schema_rejects }) => schema_rejects), null]) {
+  // One change is told; each failed read is then repeated until one succeeds.
+  bridge.changed();
+  for (const _ of fixture.invalid_snapshots.filter(({ schema_rejects }) => schema_rejects)) {
     await vi.advanceTimersByTimeAsync(15_000);
     expect(bridge.calls()).toEqual(initialCalls);
   }

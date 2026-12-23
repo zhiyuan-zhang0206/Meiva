@@ -1,3 +1,5 @@
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager
 from hashlib import sha256
 from pathlib import Path
 
@@ -11,12 +13,21 @@ _BEARER = "node-fixture-browser-bearer-live-roster"
 _UUID = "0190a000-0000-7000-8000-00000000f00d"
 
 
-async def _roster(query: str, session_db: Path) -> tuple[int, list[tuple[str, dict[str, object]]]]:
-    calls: list[tuple[str, dict[str, object]]] = []
+async def _roster(query: str, session_db: Path) -> tuple[int, list[str | None]]:
+    opened: list[str | None] = []
 
-    async def call_host(action: str, payload: dict[str, object]) -> Response:
-        calls.append((action, payload))
-        return Response(b'{"agents":[]}', media_type="application/json")
+    async def call_host(_action: str, _payload: dict[str, object]) -> Response:
+        raise AssertionError("The stream must use its own port")
+
+    @asynccontextmanager
+    async def open_roster(focus: str | None) -> AsyncGenerator[AsyncIterator[bytes]]:
+        opened.append(focus)
+
+        async def frames() -> AsyncIterator[bytes]:
+            for frame in ():
+                yield frame
+
+        yield frames()
 
     app = build_browser_fastapi_app(
         call_host,
@@ -25,33 +36,31 @@ async def _roster(query: str, session_db: Path) -> tuple[int, list[tuple[str, di
         wall_clock=lambda: 0.0,
         mint_session=lambda: "unused",
         session_db_path=session_db,
+        open_roster=open_roster,
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
     ) as client:
         response = await client.get(
-            f"/api/chat/live/agents{query}", headers={"Authorization": f"Bearer {_BEARER}"}
+            f"/api/chat/live/agents/stream{query}",
+            headers={"Authorization": f"Bearer {_BEARER}"},
         )
-    return response.status_code, calls
+    return response.status_code, opened
 
 
 # meiva:note
-# The opened Agent travels to the host as the roster's focus, so a hidden worker can be opened
+# The opened Agent travels to the host as the list's focus, so a hidden worker can be opened
 # by alias or UUID; anything else is refused before the host is asked.
 @pytest.mark.parametrize(
-    ("query", "payload"),
-    [("", {}), ("?focus=11001", {"focus": "11001"}), (f"?focus={_UUID}", {"focus": _UUID})],
+    ("query", "focus"), [("", None), ("?focus=11001", "11001"), (f"?focus={_UUID}", _UUID)]
 )
 async def test_the_live_roster_forwards_only_a_well_formed_focus(
-    query: str, payload: dict[str, object], tmp_path: Path
+    query: str, focus: str | None, tmp_path: Path
 ) -> None:
-    assert await _roster(query, tmp_path / "sessions.sqlite3") == (
-        200,
-        [("user-live-agents", payload)],
-    )
+    assert await _roster(query, tmp_path / "sessions.sqlite3") == (200, [focus])
 
 
 @pytest.mark.parametrize("query", ["?focus=0", "?focus=x", "?focus=01234"])
 async def test_a_malformed_focus_never_reaches_the_host(query: str, tmp_path: Path) -> None:
-    status, calls = await _roster(query, tmp_path / "sessions.sqlite3")
-    assert status == 422 and calls == []
+    status, opened = await _roster(query, tmp_path / "sessions.sqlite3")
+    assert status == 422 and opened == []

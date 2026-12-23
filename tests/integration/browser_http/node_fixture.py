@@ -51,6 +51,9 @@ from meiva_meta_harness.host.host_bootstrap import host_config_path, meiva_token
 
 HOST_TOKEN = "fixture-host-token-host-fixture-token"  # noqa: S105
 _RECEIPT = TypeAdapter(dict[str, object])
+_LIST_FRAME: TypeAdapter[dict[str, object]] = TypeAdapter(dict[str, object])
+_LIST_ROWS: TypeAdapter[list[dict[str, object]]] = TypeAdapter(list[dict[str, object]])
+_NAMES: TypeAdapter[list[str]] = TypeAdapter(list[str])
 
 
 def lease_fixture_ports(count: int) -> list[int]:
@@ -324,3 +327,56 @@ async def user_cli(home: Path, *args: str) -> tuple[int, str, str]:
     assert not (home / "absent-legacy-home").exists()
     assert process.returncode is not None
     return process.returncode, stdout.decode(), stderr.decode()
+
+
+LIVE_LIST = "/api/chat/live/agents/stream"
+
+
+async def read_agent_list(
+    client: httpx.AsyncClient, path: str = LIVE_LIST, *, hosts: int = 1
+) -> httpx.Response:
+    """The Agent list a page holds once `hosts` Hosts have said their part or been found silent,
+    as one reply. A refused stream is returned as it is."""
+    async with asyncio.timeout(20), client.stream("GET", path) as response:
+        if response.status_code != 200:
+            _ = await response.aread()
+            return response
+        rows: dict[str, object] = {}
+        async for line in response.aiter_lines():
+            if not line.startswith("data: "):
+                continue
+            frame = _LIST_FRAME.validate_json(line.removeprefix("data: "))
+            if frame["type"] != "roster":
+                continue
+            if frame["reset"]:
+                rows = {}
+            for agent in _NAMES.validate_python(frame["removed"]):
+                del rows[agent]
+            for row in _LIST_ROWS.validate_python(frame["agents"]):
+                rows[str(row["agent"])] = row
+            silent = _NAMES.validate_python(frame["unavailable_hosts"])
+            if len(_LIST_FRAME.validate_python(frame["hosts"])) + len(silent) >= hosts:
+                return httpx.Response(
+                    200,
+                    json={"agents": list(rows.values()), "unavailable_hosts": silent},
+                    headers={"Cache-Control": response.headers["Cache-Control"]},
+                    request=response.request,
+                )
+    raise AssertionError("the Agent list stream ended early")
+
+
+async def agent_list_when(
+    client: httpx.AsyncClient,
+    ready: Callable[[httpx.Response], bool],
+    path: str = LIVE_LIST,
+    *,
+    hosts: int = 1,
+    timeout_s: float = 30.0,
+) -> httpx.Response:
+    async with asyncio.timeout(timeout_s):
+        while True:
+            with suppress(httpx.ConnectError):
+                response = await read_agent_list(client, path, hosts=hosts)
+                if ready(response):
+                    return response
+            await asyncio.sleep(0.05)

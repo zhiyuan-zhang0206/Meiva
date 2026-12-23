@@ -14,7 +14,7 @@ import { cn } from "@/lib/format/utils";
 import { FLEX, FLEX_COL } from "@/lib/layout/layout";
 import { RETRY } from "@/lib/shared-copy";
 import type { MoveSubmission } from "@/lib/transport/api";
-import { useApi, useLiveChatView } from "@/lib/transport/transport-context";
+import { useApi } from "@/lib/transport/transport-context";
 
 const HOST_CLASS = "inline-flex items-center rounded-md border px-2.5 py-1 text-xs leading-4 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45";
 
@@ -66,7 +66,6 @@ function HostChoices({ from, selected, onSelect }: {
  *  Closing it only stops watching: the Host carries the move on. */
 export function MoveDialog({ link, onClose }: { link: LiveConversationLink; onClose: () => void }) {
   const api = useApi();
-  const refreshRoster = useLiveChatView()?.refreshRoster;
   const [host, setHost] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [lines, setLines] = useState<readonly string[]>([]);
@@ -83,13 +82,11 @@ export function MoveDialog({ link, onClose }: { link: LiveConversationLink; onCl
     setLines([]);
     try {
       await api.moveAgent(link.agent, submission, (line) => setLines((said) => [...said, line]), controller.signal);
-      await refreshRoster?.();
       onClose();
     } catch (error: unknown) {
       if (controller.signal.aborted) return;
       setRefusal(errMsg(error));
       setRunning(false);
-      await refreshRoster?.();
     }
   }
 

@@ -184,21 +184,28 @@ class _PageSent:
 
     rows: _Sent = field(default_factory=lambda: _Sent({}))
     unavailable: list[str] = field(default_factory=list[str])
+    pending: list[str] = field(default_factory=list[str])
     hosts: dict[str, object] = field(default_factory=dict[str, object])
     notifications: dict[str, str] | None = None
     schedules: dict[str, str] | None = None
 
     def frames(
-        self, rows: dict[str, object], parts: dict[str, RosterPart], unavailable: list[str]
+        self,
+        rows: dict[str, object],
+        parts: dict[str, RosterPart],
+        unavailable: list[str],
+        pending: list[str],
     ) -> Iterator[bytes]:
-        """The frames that bring the page up to `parts`."""
+        """The frames that bring the page up to `parts`. A `pending` Host has not answered yet:
+        it is neither shown as unavailable nor taken to have no rows."""
         agents, removed = _diff(self.rows, rows)
         hosts: dict[str, object] = {
             node: {"seq": part.seq, "release": part.release} for node, part in parts.items()
         }
         reset, self.rows.started = not self.rows.started, True
-        if reset or agents or removed or unavailable != self.unavailable or hosts != self.hosts:
-            self.unavailable, self.hosts = unavailable, hosts
+        said = (unavailable, pending, hosts)
+        if reset or agents or removed or said != (self.unavailable, self.pending, self.hosts):
+            self.unavailable, self.pending, self.hosts = said
             yield _event(
                 {
                     "type": "roster",
@@ -206,6 +213,7 @@ class _PageSent:
                     "agents": agents,
                     "removed": removed,
                     "unavailable_hosts": unavailable,
+                    "pending_hosts": pending,
                     "hosts": hosts,
                 }
             )
@@ -361,8 +369,12 @@ class RosterStreams:
                 node: held.part for node, held in self.peers.items() if held.part is not None
             }
             await self._merge(focus, parts, merged)
-            for frame in page.frames(merged.rows, parts, sorted(self.silent)):
+            for frame in page.frames(merged.rows, parts, sorted(self.silent), self._pending(parts)):
                 yield frame
+
+    def _pending(self, parts: dict[str, RosterPart]) -> list[str]:
+        """The peers a stream is open to that have said nothing yet."""
+        return sorted(self._tasks.keys() - parts.keys() - self.silent)
 
     async def _merge(
         self, focus: RosterFocus | None, parts: dict[str, RosterPart], merged: _Merged

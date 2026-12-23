@@ -45,68 +45,6 @@ def _host_profile(
     return config
 
 
-def _states(response: httpx.Response) -> dict[str, object]:
-    assert response.status_code == 200
-    assert response.headers["cache-control"] == "no-store"
-    result = _PARAMETERS.validate_json(response.content)
-    assert result["scope"] == "live_node_hosts"
-    rows = _STATUS_ROWS.validate_python(result["nodes"])
-    assert all(row["agent_count"] is None and row["up_since_at"] is None for row in rows)
-    return {str(row["node"]): row["state"] for row in rows}
-
-
-async def test_node_status_reads_the_live_fleet_without_archive_or_agents(tmp_path: Path) -> None:
-    local, remote = tmp_path.resolve() / "local", tmp_path.resolve() / "remote"
-    local.mkdir()
-    remote.mkdir()
-    host_port, host_peer, remote_port, remote_peer, gateway_port = lease_fixture_ports(5)
-    local_config = _host_profile(
-        local, "mini", host_port, host_peer, {"air": f"http://127.0.0.1:{remote_peer}"}
-    )
-    remote_config = _host_profile(
-        remote, "air", remote_port, remote_peer, {"mini": f"http://127.0.0.1:{host_peer}"}
-    )
-    route = "/api/status/live"
-    async with (
-        serve_fixture(
-            local,
-            "host.log",
-            partial(start_host, local, local_config, browser_port=gateway_port),
-        ),
-        httpx.AsyncClient(base_url=f"http://127.0.0.1:{gateway_port}", trust_env=False) as client,
-    ):
-        _ = await get_when(client, route, lambda r: r.status_code == 401)
-        client.headers["Authorization"] = f"Bearer {HOST_TOKEN}"
-        async with serve_fixture(remote, "host.log", partial(start_host, remote, remote_config)):
-            response = await get_when(
-                client,
-                route,
-                lambda r: r.status_code == 200 and _states(r).get("air") == "responding",
-            )
-            assert _states(response) == {
-                "mini": "responding",
-                "air": "responding",
-            }
-            wrong_auth = {"Authorization": "Bearer wrong-fixture-token-00000000000000000000"}
-            refused = await client.post(
-                f"http://127.0.0.1:{remote_peer}/host-local/status-peer",
-                json={},
-                headers=wrong_auth,
-            )
-            assert refused.status_code == 401
-            peer_ok = await client.post(
-                f"http://127.0.0.1:{remote_peer}/host-local/status-peer", json={}
-            )
-            assert peer_ok.status_code == 200
-        assert _states(await client.get(route)) == {
-            "mini": "responding",
-            "air": "unavailable",
-        }
-        assert (await client.get(route + "?node=other")).status_code == 400
-        assert (await client.post(route)).status_code == 405
-        assert (await client.get("/api/chat/agents")).status_code == 404
-
-
 def _quota_config(config: Path, **aliases: str) -> None:
     data = _PARAMETERS.validate_json(config.read_bytes())
     data["subscription_account_aliases"] = dict[str, JsonValue](aliases)
@@ -224,7 +162,7 @@ async def test_attention_focus_is_pulled_into_peer_live_usage(tmp_path: Path) ->
         mini_focus = f"http://127.0.0.1:{mini_gateway}/api/attention/focus"
         unauth = await get_when(
             client,
-            f"http://127.0.0.1:{mini_gateway}/api/status/live",
+            f"http://127.0.0.1:{mini_gateway}/api/status/usage?hours=1",
             lambda r: r.status_code == 401,
         )
         assert unauth.status_code == 401

@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 
-import { readLiveChatStream, type LiveChatFrame } from "./live-stream";
+import { readLiveChatStream, type LiveChatFrame } from "../live-stream";
 
 const sampleItem = {
   seq: "1",

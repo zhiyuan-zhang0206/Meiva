@@ -2,13 +2,14 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, it, vi } from "vitest";
 
+import { noAgentList } from "./tests/agent-list";
 import { attachmentFileBlob, readWorkspaceFile, readWorkspaceList, stageHostAttachment } from "./host-files";
 import { createLiveChatClient, readLiveCommands } from "./live";
 import { readLiveQuestions, readQuestionsChanged } from "./live-question-wire";
 import { readLiveChatStream } from "./live-stream";
-import { checkLiveSubmission, readLiveCancellation, readLiveRosterResult, readTimelinePageV4, readLiveWorkspaceDocument } from "./live-wire";
+import { applyListFrame, checkLiveSubmission, readListEvent, readLiveCancellation, readTimelinePageV4, readLiveWorkspaceDocument } from "./live-wire";
 import { readNodeSchedulesSnapshot } from "./schedules";
-import { readNodeBalances, readNodeStatus, readNodeUsage } from "./status";
+import { readNodeBalances, readNodeUsage } from "./status";
 import { checkChatViewReceipt } from "./view-wire";
 
 interface Example { valid: unknown; invalid: unknown }
@@ -17,10 +18,18 @@ const examples = JSON.parse(readFileSync(
 )) as Record<string, Example>;
 
 const signal = new AbortController().signal;
-const [agent] = readLiveRosterResult(examples.roster.valid).agents;
+function readRows(value: unknown) {
+  const frame = readListEvent({
+    type: "roster", reset: true, removed: [], pending_hosts: [], hosts: {}, ...(value as object),
+  });
+  if (frame.type !== "roster") throw new Error("Not a roster frame.");
+  return applyListFrame(null, frame).agents;
+}
+
+const [agent] = readRows(examples.roster.valid);
 
 const reads = {
-  roster: (value: unknown) => readLiveRosterResult(value).agents,
+  roster: readRows,
   timeline: (value: unknown) => readTimelinePageV4(value).items,
   open_questions_feed: readLiveQuestions,
   questions_changed: readQuestionsChanged,
@@ -30,7 +39,6 @@ const reads = {
   cancel_turn_receipt: (value: unknown) => readLiveCancellation(value, agent, "turn-1"),
   compact_queued_receipt: (value: unknown) => checkLiveSubmission(value, agent, "op-3"),
   chat_view_receipt: (value: unknown) => checkChatViewReceipt(value, agent),
-  status: readNodeStatus,
   usage: (value: unknown) => readNodeUsage(value, 0),
   balances: readNodeBalances,
   schedules: readNodeSchedulesSnapshot,
@@ -75,9 +83,9 @@ it("assembles attachment_window through the file reader", async () => {
 });
 
 it("reads activity and attachment-discard replies through the scoped client", async () => {
-  const session = { roster: { agents: [agent], unavailableHosts: [] } };
+  const session = { roster: { agents: [agent], unavailableHosts: [], pendingHosts: [], hosts: {}, carried: new Set<never>() } };
   const request = vi.fn<() => Promise<unknown>>();
-  const client = createLiveChatClient(() => session, request, () => Promise.resolve());
+  const client = createLiveChatClient(() => session, request, () => Promise.resolve(), noAgentList);
   const activity = examples.activity;
   request.mockResolvedValueOnce(activity.valid).mockResolvedValueOnce(activity.invalid);
   await expect(client.activity(agent, null, signal)).resolves.toEqual(activity.valid);

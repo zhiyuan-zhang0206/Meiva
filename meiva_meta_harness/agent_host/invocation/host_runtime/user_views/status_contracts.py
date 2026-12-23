@@ -13,4 +13,3 @@ class HostStatusAck(BaseModel):
     ok: Literal[True]
     node: str
     harnesses: tuple[Harness, ...]
-    release: str | None

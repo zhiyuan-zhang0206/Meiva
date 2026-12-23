@@ -6,7 +6,7 @@ import {
   addPendingChatView,
   EMPTY_OPTIMISTIC_CHAT_VIEW,
   projectRosterAgents,
-  pruneSettledRoster,
+  pruneSettledView,
   removePendingChatView,
   setReadingAgent,
   settlePendingChatView,
@@ -21,15 +21,16 @@ function projectOne(
   chatView: LiveChatViewState,
   state: OptimisticChatViewState,
   activeReadingAgent: AgentUuid | null = state.readingAgent,
-  pollStartedAtSeq?: number,
 ) {
   return projectRosterAgents(
     [{ agent, chat_view: chatView }],
     state,
     activeReadingAgent,
-    pollStartedAtSeq,
   )[0].chat_view;
 }
+
+const at = (seq: number) => ({ node: "mini", seq });
+const upTo = (seq: number) => (applied: { readonly seq: number }) => applied.seq <= seq;
 
 const base: LiveChatViewState = {
   hidden: false,
@@ -39,110 +40,30 @@ const base: LiveChatViewState = {
 };
 
 describe("optimistic-view", () => {
-  it("keeps settled seen_seq and clearedManualRevision when an unrelated field updates first", () => {
-    let state = addPendingChatView(EMPTY_OPTIMISTIC_CHAT_VIEW, {
-      id: 1,
-      agent: AGENT_A,
-      change: { action: "clear_chat_unread", observed_revision: "4" },
-    });
-    state = addPendingChatView(state, {
-      id: 2,
-      agent: AGENT_A,
-      change: { action: "advance_chat_seen", up_to_seq: "11" },
-    });
-    state = settlePendingChatView(
-      state,
-      1,
-      { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: null, has_open_question: false },
-      1,
-    );
-    state = settlePendingChatView(
-      state,
-      2,
-      { hidden: false, unread: false, seen_seq: "11", manual_unread_revision: null, has_open_question: false },
-      2,
-    );
-
-    // Unrelated field `hidden` flipped while `seen_seq` and `manual_unread_revision` remain stale.
-    const partialServer: LiveChatViewState = {
-      hidden: true,
-      unread: true,
-      seen_seq: "5",
-      manual_unread_revision: "4", has_open_question: false,
-    };
-    const projected = projectOne(AGENT_A, partialServer, state, null, 0);
-    expect(projected).toEqual({
-      hidden: true,
-      unread: false,
-      seen_seq: "11",
-      manual_unread_revision: null, has_open_question: false,
-    });
-
-    // Once manual_unread_revision clears, only seenSeqAtLeast remains until seen_seq >= 11.
-    const afterManualConverged = pruneSettledRoster(
-      state,
-      [{ agent: AGENT_A, chat_view: { hidden: true, unread: true, seen_seq: "5", manual_unread_revision: null, has_open_question: false } }],
-      2,
-    );
-    expect(afterManualConverged.settled.get(AGENT_A)?.clearedManualRevision).toBeUndefined();
-    expect(afterManualConverged.settled.get(AGENT_A)?.seenSeqAtLeast?.value).toBe("11");
-
-    // Once seen_seq reaches 11 (or beyond), the entire override is pruned.
-    expect(
-      pruneSettledRoster(
-        afterManualConverged,
-        [{ agent: AGENT_A, chat_view: { hidden: true, unread: false, seen_seq: "11", manual_unread_revision: null, has_open_question: false } }],
-        2,
-      ).settled.size,
-    ).toBe(0);
-  });
-
-  it("preserves hidden and markedUnread across stale pre-settle polls even when unrelated fields change", () => {
+  it("holds each settled write over older rows until the rows include that write", () => {
     let state = addPendingChatView(EMPTY_OPTIMISTIC_CHAT_VIEW, {
       id: 1,
       agent: AGENT_A,
       change: { action: "set_chat_visibility", hidden: true },
     });
-    state = addPendingChatView(state, {
-      id: 2,
-      agent: AGENT_A,
-      change: { action: "mark_chat_unread" },
-    });
+    state = addPendingChatView(state, { id: 2, agent: AGENT_A, change: { action: "mark_chat_unread" } });
     state = settlePendingChatView(
-      state,
-      1,
-      { hidden: true, unread: false, seen_seq: "5", manual_unread_revision: null, has_open_question: false },
-      1,
+      state, 1, { hidden: true, unread: false, seen_seq: "5", manual_unread_revision: null, has_open_question: false }, at(1),
     );
     state = settlePendingChatView(
-      state,
-      2,
-      { hidden: true, unread: true, seen_seq: "5", manual_unread_revision: "7", has_open_question: false },
-      2,
+      state, 2, { hidden: true, unread: true, seen_seq: "5", manual_unread_revision: "7", has_open_question: false }, at(3),
     );
-
-    // Pre-settle poll (startedAtSeq = 0) with seen_seq changed from 5 to 6.
-    const stalePoll: LiveChatViewState = {
-      hidden: false,
-      unread: false,
-      seen_seq: "6",
-      manual_unread_revision: null, has_open_question: false,
+    const older: LiveChatViewState = {
+      hidden: false, unread: false, seen_seq: "6", manual_unread_revision: null, has_open_question: false,
     };
-    expect(projectOne(AGENT_A, stalePoll, state, null, 0)).toEqual({
-      hidden: true,
-      unread: true,
-      seen_seq: "6",
-      manual_unread_revision: "7", has_open_question: false,
+    expect(projectOne(AGENT_A, older, state, null)).toEqual({
+      ...older, hidden: true, unread: true, manual_unread_revision: "7",
     });
-
-    // Post-settle poll (startedAtSeq = 2) returning a genuinely newer server state converges.
-    const newerPoll: LiveChatViewState = {
-      hidden: false,
-      unread: false,
-      seen_seq: "6",
-      manual_unread_revision: null, has_open_question: false,
-    };
-    expect(pruneSettledRoster(state, [{ agent: AGENT_A, chat_view: newerPoll }], 2).settled.size).toBe(0);
+    // Rows up to the first write drop only it.
+    expect(projectOne(AGENT_A, older, pruneSettledView(state, upTo(1)), null)).toEqual({
+      ...older, unread: true, manual_unread_revision: "7",
+    });
+    expect(pruneSettledView(state, upTo(3)).settled.size).toBe(0);
   });
 
   it("suppresses out-of-order stale visibility settlements and preserves newer manual marks", () => {
@@ -157,9 +78,9 @@ describe("optimistic-view", () => {
       change: { action: "set_chat_visibility", hidden: false },
     });
     // Newer write settles first.
-    state = settlePendingChatView(state, 2, { ...base, hidden: false }, 1);
+    state = settlePendingChatView(state, 2, { ...base, hidden: false }, at(1));
     // Older write arrives late and must not overwrite hidden=false.
-    state = settlePendingChatView(state, 1, { ...base, hidden: true }, 2);
+    state = settlePendingChatView(state, 1, { ...base, hidden: true }, at(2));
     expect(state.settled.get(AGENT_A)?.hidden?.value).toBe(false);
 
     // Clearing rev 4 must not hide a newer manual mark rev 5.
@@ -176,7 +97,7 @@ describe("optimistic-view", () => {
       clearState,
       3,
       { ...base, manual_unread_revision: "5", unread: true },
-      3,
+      at(3),
     );
     expect(clearState.settled.size).toBe(0);
   });
@@ -231,40 +152,25 @@ describe("optimistic-view", () => {
     expect(projectOne(AGENT_A, autoUnread, rolledBack).unread).toBe(true);
   });
 
-  it("drops confirmedUnread=false from clearedManualRevision only after server converges past observed revision", () => {
+  it("keeps a newer manual mark over an older cleared one, and an answered question gone until covered", () => {
     let state = addPendingChatView(EMPTY_OPTIMISTIC_CHAT_VIEW, {
       id: 1,
       agent: AGENT_A,
       change: { action: "clear_chat_unread", observed_revision: "4" },
     });
     state = settlePendingChatView(
-      state,
-      1,
-      { hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null, has_open_question: false },
-      1,
+      state, 1, { hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null, has_open_question: false }, at(1),
     );
-    expect(projectOne(AGENT_A, { ...base, hidden: true }, state, null, 0)).toEqual({
-      hidden: true,
-      unread: false,
-      seen_seq: "5",
-      manual_unread_revision: null, has_open_question: false,
-    });
-    // Newer manual mark rev 5 supersedes cleared rev 4.
     const newerManual = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "5", has_open_question: false };
-    expect(projectOne(AGENT_A, newerManual, state, null, 1)).toEqual(newerManual);
-  });
+    expect(projectOne(AGENT_A, newerManual, state, null)).toEqual(newerManual);
 
-  it("keeps an answered question gone until a read started after the answer was accepted", () => {
     const asking: LiveChatViewState = { ...base, has_open_question: true };
-    let state = addPendingChatView(EMPTY_OPTIMISTIC_CHAT_VIEW, {
-      id: 1,
-      agent: AGENT_A,
-      change: { action: "answer_questions" },
+    let answered = addPendingChatView(EMPTY_OPTIMISTIC_CHAT_VIEW, {
+      id: 2, agent: AGENT_A, change: { action: "answer_questions" },
     });
-    state = settlePendingChatView(state, 1, null, 2);
-
-    expect(projectOne(AGENT_A, asking, state, null, 1)).toEqual(base);
-    // A later read that still has one was asked after the answer.
-    expect(projectOne(AGENT_A, asking, state, null, 2)).toEqual(asking);
+    answered = settlePendingChatView(answered, 2, null, at(2));
+    expect(projectOne(AGENT_A, asking, answered, null)).toEqual(base);
+    // A question in rows that include the answer was asked after it.
+    expect(projectOne(AGENT_A, asking, pruneSettledView(answered, upTo(2)), null)).toEqual(asking);
   });
 });

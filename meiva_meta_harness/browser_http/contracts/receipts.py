@@ -14,6 +14,18 @@ class _ReceiptWire(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", frozen=True, hide_input_in_errors=True)
 
 
+class AppliedAt(_ReceiptWire):
+    """Which Host applied a write, and its change count after it: the Agent list of that Host
+    shows the write once its `seq` reaches this one."""
+
+    node: str
+    seq: int
+
+
+def not_applied(applied: AppliedAt | None) -> bool:
+    return applied is None
+
+
 class Receipt(_ReceiptWire):
     agent: UUID7
     operation_key: str
@@ -40,11 +52,13 @@ class QuestionAnswerReceipt(_ReceiptWire):
     agent: UUID7
     operation_key: str
     inbox_id: InboxId
+    applied: AppliedAt | None = Field(default=None, exclude_if=not_applied)
 
 
 class ChatViewReceipt(_ReceiptWire):
     agent: UUID7
     chat_view: ChatViewState
+    applied: AppliedAt | None = Field(default=None, exclude_if=not_applied)
 
 
 class CancelTurnReceipt(_ReceiptWire):

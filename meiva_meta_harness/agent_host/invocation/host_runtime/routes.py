@@ -105,7 +105,6 @@ from .capabilities.user.contracts import (
     UserCancelTurn,
     UserConfigure,
     UserEmpty,
-    UserLiveRosterQuery,
     UserSubmit,
     UserTimelinePage,
     send_receipt,
@@ -135,8 +134,6 @@ type RouteMap = dict[tuple[str, str], RouteHandler]
 
 class LiveUserRoutes(Protocol):
     async def scoped(self, raw: bytes) -> JSONAnswer: ...
-
-    async def live_roster(self, raw: bytes) -> JSONAnswer: ...
 
 
 class RoutedUserRoutes(LiveUserRoutes, Protocol):
@@ -260,18 +257,15 @@ class LocalRoutes(UserRouteActions):
         delivery: AgentMessageDelivery | None,
         *,
         relay: RoutedUserRoutes | None = None,
-        local: LiveUserRoutes | None = None,
     ) -> RouteMap:
         user = None if relay is None else relay.forward
-        roster = self.bind_user_routes(delivery, relay, local)
+        self.bind_user_routes(delivery, relay)
         access = self.user_access
         endpoint = user_endpoint(access)
         routes: RouteMap = {}
         for operation in OPERATIONS:
             binding = operation.user
             if binding is None or binding.local_path is None:
-                continue
-            if binding.requires == "relay" and roster is None:
                 continue
             if binding.requires == "delivery" and delivery is None:
                 continue
@@ -293,19 +287,9 @@ class LocalRoutes(UserRouteActions):
         self,
         delivery: AgentMessageDelivery | None,
         relay: RoutedUserRoutes | None,
-        local: LiveUserRoutes | None,
-    ) -> LiveUserRoutes | None:
+    ) -> None:
         access = self.user_access
         access.peer_roster = None if relay is None else relay.peer_agent_rows
-        roster = local if relay is None else relay
-        if roster is None:
-            access.live_roster = None
-        else:
-
-            async def live_roster(request: UserLiveRosterQuery) -> JSONAnswer:
-                return await roster.live_roster(request.model_dump_json(exclude_none=True).encode())
-
-            access.live_roster = live_roster
         if delivery is None:
             access.local_send = None
         else:
@@ -314,7 +298,6 @@ class LocalRoutes(UserRouteActions):
                 return await self._send_message(request, delivery)
 
             access.local_send = local_send
-        return roster
 
     def _local_user_route(self, endpoint: UserOperations, binding: UserBinding) -> RouteHandler:
         caller = UserCaller(self.writes.node.local_node)
@@ -672,7 +655,7 @@ def local_user_routes(
     *,
     local: LiveUserRoutes | None = None,
 ) -> RouteMap:
-    built = routes.build(delivery, relay=relay, local=local)
+    built = routes.build(delivery, relay=relay)
     scoped = {("POST", USER_SCOPED_PATH): routes.scoped_handler(local if relay is None else relay)}
     return with_agent_refs({**built, **scoped}, routes.agent_by_alias)
 

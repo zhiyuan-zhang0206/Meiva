@@ -36,7 +36,9 @@ class _Served:
         app = FastAPI()
 
         @asynccontextmanager
-        async def opened(_agent: UUID | int, query: FileMediaQuery) -> AsyncGenerator[FileStream]:
+        async def opened(
+            _agent: UUID | int, query: FileMediaQuery, _hint: str | None = None
+        ) -> AsyncGenerator[FileStream]:
             chunks = self._silent() if query.path == "silent" else self._endless()
             try:
                 yield FileStream(200, "video/mp4", 1 << 40, chunks)

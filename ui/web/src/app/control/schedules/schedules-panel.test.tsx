@@ -1,11 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { FakeBrowser } from "@/lib/browser/testing";
 import type { NodeSchedulesSnapshot, NodeScheduleTarget, ScheduleSummary } from "@/lib/contracts/types";
 import type { NodeSchedulesClient } from "@/lib/transport/api";
-import { ApiProvider, WallClockProvider } from "@/lib/transport/transport-context";
+import { ApiProvider, PageProvider, WallClockProvider } from "@/lib/transport/transport-context";
+import { FakePage } from "@/lib/transport/tests/fake-page";
+import { fakePagePort } from "@/test-support/page";
 import { resetTransport, transport } from "@/lib/transport/tests/fake-api";
 import { renderWithBrowser } from "@/test-support/render";
 
@@ -67,14 +69,29 @@ function makeQc() {
 
 function wrap(ui: React.ReactElement, browser?: FakeBrowser) {
   return renderWithBrowser(
-    <WallClockProvider wallNow={() => Date.now()}>
-      <QueryClientProvider client={makeQc()}>{ui}</QueryClientProvider>
-    </WallClockProvider>,
+    <PageProvider page={fakePagePort(new FakePage())}>
+      <WallClockProvider wallNow={() => Date.now()}>
+        <QueryClientProvider client={makeQc()}>{ui}</QueryClientProvider>
+      </WallClockProvider>
+    </PageProvider>,
     browser === undefined ? {} : { browser },
   );
 }
 
 describe("SchedulesPanel", () => {
+  it("reads the schedules again when a Host says they changed", async () => {
+    let changed: ((kind: "schedules" | "notifications") => void) | undefined;
+    transport.liveChat.followList.mockImplementation((...args: never[]) => {
+      changed = (args[0] as { changed: typeof changed }).changed;
+      return { update: () => undefined, close: () => undefined };
+    });
+    transport.nodeSchedules.list.mockResolvedValue(snapshot([SCHEDULE]));
+    wrap(<ApiProvider api={transport}><SchedulesPanel /></ApiProvider>);
+    await screen.findByText("custom-nightly");
+    transport.nodeSchedules.list.mockResolvedValue(snapshot([scheduleRow({ name: "renamed-nightly" })]));
+    act(() => changed?.("schedules"));
+    await screen.findByText("renamed-nightly");
+  });
 
   it("switch toggles an enabled schedule off and a paused schedule on", async () => {
     const paused = scheduleRow({
@@ -197,13 +214,15 @@ describe("Node mode multi-host schedules", () => {
     window.confirm = vi.fn(() => true);
 
     renderWithBrowser(
-      <ApiProvider api={{ ...transport, nodeSchedules }}>
-        <WallClockProvider wallNow={() => Date.now()}>
-          <QueryClientProvider client={makeQc()}>
-            <SchedulesPanel />
-          </QueryClientProvider>
-        </WallClockProvider>
-      </ApiProvider>,
+      <PageProvider page={fakePagePort(new FakePage())}>
+        <ApiProvider api={{ ...transport, nodeSchedules }}>
+          <WallClockProvider wallNow={() => Date.now()}>
+            <QueryClientProvider client={makeQc()}>
+              <SchedulesPanel />
+            </QueryClientProvider>
+          </WallClockProvider>
+        </ApiProvider>
+      </PageProvider>,
     );
 
     await screen.findByText("air-machine-job");

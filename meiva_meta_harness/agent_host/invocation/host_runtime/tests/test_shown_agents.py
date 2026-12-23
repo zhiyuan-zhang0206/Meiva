@@ -22,9 +22,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.se
 )
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
+from meiva_meta_harness.domain.peer_contract.trust import canonical_json
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
 
-from ..host_local_api import HostLocalAPI, LocalRosterSnapshot, roster_answer
+from ..host_local_api import HostLocalAPI, LocalRosterSnapshot, roster_rows
 from ..user_views.chat_view import write_chat_view
 from ..user_views.user_activity import UserActivity, WorkerIdentity
 
@@ -87,9 +88,8 @@ class _Host:
             )
 
     async def roster(self, *peers: LocalRosterSnapshot) -> dict[UUID, Mapping[str, JsonValue]]:
-        snapshot = await self.api.local_roster()
-        status, body, _ = roster_answer(None, (snapshot, *peers), ())
-        assert status == 200
+        snapshot = (await self.api.read_roster())[0]
+        body = canonical_json({"agents": roster_rows(None, (snapshot, *peers))})
         rows = _ROWS.validate_python(_REPLY.validate_json(body)["agents"])
         return {UUID(str(row["agent"])): row for row in rows}
 

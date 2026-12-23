@@ -1,8 +1,6 @@
 import asyncio
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
 from sqlite3 import Error as SQLiteError
 from typing import NamedTuple
 from uuid import UUID
@@ -11,7 +9,6 @@ from pydantic import JsonValue, TypeAdapter
 
 from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.host.host_capability_wire import RESTART_REQUEST_LIMIT
-from base.clock import utc_now
 from meiva_meta_harness.agent_host.invocation.host_local import not_started
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import (
     HostLocalAPI,
@@ -19,8 +16,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import
     RefusalStage,
     log_refused_call,
     parse_scoped_user,
-    roster_answer,
-    roster_focus,
     user_values,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
@@ -61,7 +56,6 @@ from meiva_meta_harness.fleet.user.user_wire import (
     USER_DIRECTORY_PATH,
     USER_NOTIFICATIONS_PATH,
     USER_PEER_PATH,
-    USER_ROSTER_PATH,
     USER_SUBTREE_PATH,
     PeerBirthsReply,
     PeerBirthsRequest,
@@ -161,15 +155,8 @@ class UserRelay:
     exchange: AgentMessagePeerExchange | None
     peer_nodes: frozenset[str] = frozenset()
     directory: PeerDirectory | None = None
-    now: Callable[[], datetime] = utc_now
-    # A silent peer says nothing about its Agents, so a page opened meanwhile still lists them.
-    last_rosters: dict[str, LocalRosterSnapshot] = field(
-        default_factory=dict[str, LocalRosterSnapshot], init=False
-    )
-    # The peers that answered the latest roster read: only their rows say where to send a call.
-    answering: set[str] = field(default_factory=set[str], init=False)
-    # Who created whom, as far as any roster read has asked. It never changes, so it is asked
-    # once; a nesting does change, and every roster answer carries all of them.
+    # Who created whom, as far as any list read has asked. It never changes, so it is asked
+    # once; a nesting does change, and every Host's part carries all of them.
     births: dict[UUID, UUID | None] = field(default_factory=dict[UUID, UUID | None], init=False)
 
     @property
@@ -183,13 +170,6 @@ class UserRelay:
 
     def _remote_hosts(self) -> frozenset[str]:
         return self.peer_nodes - {self._this_host}
-
-    def _listed_on(self, agent: UUID) -> str | None:
-        """The peer whose roster lists `agent`: where to try first, not a fact. It may have moved."""
-        for node in self.answering:
-            if any(row.agent == agent for row in self.last_rosters[node].agents):
-                return node
-        return None
 
     def _is_known_host(self, node: str) -> bool:
         return self.local.writes.is_known_host(node)
@@ -251,7 +231,7 @@ class UserRelay:
         if isinstance(call, tuple):
             return call
         raw_values = user_values(call)
-        routed = await self._routed(call.action, call.agent, raw_values)
+        routed = await self._routed(call.action, call.agent, raw_values, call.host)
         if routed is not None:
             answer = routed.answer
             log_refused_call(call, routed.stage, answer, cause=routed.cause)
@@ -275,8 +255,11 @@ class UserRelay:
         routed = await self._routed(action, agent, raw)
         return None if routed is None else routed.answer
 
-    async def _routed(self, action: UserAction, agent: UUID, raw: bytes) -> _Routed | None:
-        """`forward`, with where the answer came from."""
+    async def _routed(
+        self, action: UserAction, agent: UUID, raw: bytes, hint: str | None = None
+    ) -> _Routed | None:
+        """`forward`, with where the answer came from. `hint` is the Host the caller's Agent list
+        has `agent` on: asked first, not believed, as the Agent may have moved."""
         if self.local.hosted_here(agent):
             return None
         if self.exchange is None:
@@ -289,9 +272,9 @@ class UserRelay:
                 return None
             values = _JSON_OBJECT.validate_json(raw)
             reply: UserReply | None = None
-            if (listed := self._listed_on(agent)) is not None:
+            if hint in self._remote_hosts():
                 stage = "relay"
-                reply = await self._remote(AgentRoute(agent, listed), action, values)
+                reply = await self._remote(AgentRoute(agent, hint), action, values)
             if reply is None or reply.not_hosted:
                 stage = "lookup"
                 home = await self.directory.locate(agent)
@@ -311,49 +294,6 @@ class UserRelay:
             ValueError,
         ) as error:
             return _Routed(stage, _forward_failure(error, action), _cause(error))
-
-    async def live_roster(self, raw: bytes) -> JSONAnswer:
-        try:
-            focus = roster_focus(raw)
-        except ValueError:
-            return _error_answer(400, "user live roster takes only a focus")
-        request = PeerDirectoryRequest(ingress=self._this_host, focus=focus).wire()
-        # One deadline for the whole read: the roster and every round of births after it.
-        deadline = asyncio.get_running_loop().time() + PULL_TIMEOUT_S
-        try:
-            local, remote = await asyncio.gather(
-                self.local.local_roster(*(() if focus is None else (focus,))),
-                ask_all(
-                    self.exchange,
-                    self._remote_hosts(),
-                    USER_ROSTER_PATH,
-                    request,
-                    LocalRosterSnapshot.model_validate_json,
-                    limit=MAX_USER_REPLY,
-                ),
-            )
-        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-            return _unavailable()
-        replies = (local, *remote.replies.values())
-        # An Agent that moved is listed by the Host that answers with it.
-        answered = {row.agent for reply in replies for row in reply.agents}
-        remembered = tuple(
-            self.last_rosters[node].without(answered)
-            for node in remote.unavailable_hosts
-            if node in self.last_rosters
-        )
-        seen_at = self.now()
-        self.last_rosters.update(
-            (node, reply.last_known(seen_at)) for node, reply in remote.replies.items()
-        )
-        self.answering.difference_update(remote.unavailable_hosts)
-        self.answering.update(remote.replies)
-        snapshots = (*remembered, *replies)
-        try:
-            await self.complete_births(snapshots, remote.unavailable_hosts, deadline)
-        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-            return _unavailable()
-        return roster_answer(focus, snapshots, remote.unavailable_hosts, self.births)
 
     async def complete_births(
         self,
@@ -490,7 +430,6 @@ class UserRelay:
         return (
             PeerRoute(USER_PEER_PATH, self.receive, RESTART_REQUEST_LIMIT),
             PeerRoute(USER_DIRECTORY_PATH, self.receive_directory, MAX_USER_REQUEST),
-            PeerRoute(USER_ROSTER_PATH, self.receive_roster, MAX_USER_REQUEST),
             PeerRoute(USER_NOTIFICATIONS_PATH, self.receive_notifications, MAX_USER_REQUEST),
             PeerRoute(USER_SUBTREE_PATH, self.receive_subtree, MAX_USER_REQUEST),
             PeerRoute(USER_BIRTHS_PATH, self.receive_births, MAX_USER_REQUEST),
@@ -530,18 +469,6 @@ class UserRelay:
             return _unavailable()
         return (200, reply, _JSON_CONTENT) if len(reply) <= MAX_USER_REPLY else _unavailable()
 
-    async def receive_roster(self, raw: bytes) -> JSONAnswer:
-        request = await self._member(raw)
-        if request is None:
-            return _peer_refused()
-        try:
-            reply = (
-                await self.local.local_roster(*(() if request.focus is None else (request.focus,)))
-            ).wire()
-        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-            return _unavailable()
-        return (200, reply, _JSON_CONTENT) if len(reply) <= MAX_USER_REPLY else _unavailable()
-
     async def receive(self, raw: bytes) -> JSONAnswer:
         local = self._this_host
         try:
@@ -561,7 +488,7 @@ class UserRelay:
             refusal = UserReply(status=404, values=values, not_hosted=True)
             return 200, refusal.wire(), _JSON_CONTENT
         if self.local.hosted_here(call.agent):
-            status, body, _ = await self.local.apply(
+            status, body, _ = await self.local.apply_here(
                 call.action, call.agent, canonical_json(dict[str, object](call.values))
             )
         else:

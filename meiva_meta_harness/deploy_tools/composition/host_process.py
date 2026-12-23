@@ -12,7 +12,6 @@ from base.api_contracts.conversation.live_chat import LiveHostModel
 from base.api_contracts.host.host_capability_wire import RESTART_REQUEST_LIMIT
 from base.daemon.health import RouteHandler, start_health_server, stop_health_server
 from base.lm.harness.session import BackgroundItem
-from base.native_process.loaded_commit import release_id_of
 from base.paths import memory_dir
 from meiva_meta_harness.agent_host.daemon.schedules.builtin_schedules import BuiltinSchedule
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
@@ -292,7 +291,6 @@ def _wire_user_access(
     create_agent_service: HostCreateAgentService,
 ) -> None:
     user_access.host_schedules = sched_service
-    user_access.status = live_status.read
     user_access.balances = live_status.read_balances
     user_access.create_agent_options = create_agent_service.list_options
     user_access.create_agent = create_agent_service.create
@@ -559,7 +557,6 @@ async def _run_live_services(
             None if peer is None else peer.status,
             balances,
             writes.node.known_hosts,
-            release=None if process.image.sha is None else release_id_of(process.image.sha),
         )
         create_agent_service, create_agent_peers = compose_create_agent_service(
             process,
@@ -957,8 +954,6 @@ def _host_status(
     peer: HostStatusPeer | None,
     balances: LocalSubscriptionBalances,
     known_hosts: frozenset[str],
-    *,
-    release: str | None,
 ) -> HostStatusService:
     bound = (
         None
@@ -969,7 +964,6 @@ def _host_status(
             local_offers=partial(_balance_offers, balances),
             local_refresh=balances.refresh,
             harnesses=tuple(map(Harness, config.available_harnesses())),
-            release=release,
         )
     )
     return HostStatusService(
@@ -980,5 +974,4 @@ def _host_status(
         balances.read,
         partial(_balance_offers, balances),
         balances.refresh,
-        release,
     )

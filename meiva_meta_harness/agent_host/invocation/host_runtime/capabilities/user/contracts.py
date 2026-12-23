@@ -32,7 +32,12 @@ from meiva.support.host_sdk import RestartLetter
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_attachments import (
     AttachmentSend,
 )
-from meiva_meta_harness.browser_http.contracts.receipts import Receipt, SendReceipt
+from meiva_meta_harness.browser_http.contracts.receipts import (
+    AppliedAt,
+    Receipt,
+    SendReceipt,
+    not_applied,
+)
 from meiva_meta_harness.domain.inbox.host_write import DeliveryReceipt
 from meiva_meta_harness.domain.upload_delivery.host_attachments import (
     AttachmentPart,
@@ -67,6 +72,7 @@ class UserNest(UserAgentTarget):
 
 class NestResult(UserAgentTarget):
     nested_under: UUID7 | None
+    applied: AppliedAt | None = Field(default=None, exclude_if=not_applied)
 
 
 class UserLabel(UserAgentTarget):
@@ -75,6 +81,7 @@ class UserLabel(UserAgentTarget):
 
 class LabelResult(UserAgentTarget):
     label: str | None
+    applied: AppliedAt | None = Field(default=None, exclude_if=not_applied)
 
 
 class HarnessRestartTarget(StrictJSON):
@@ -134,20 +141,6 @@ class UserActivityQuery(UserAgentTarget):
 
 class UserCommandsQuery(StrictJSON):
     agent: UUID | None = None
-
-
-class UserLiveRosterQuery(StrictJSON):
-    focus: (
-        Annotated[
-            str,
-            Field(
-                min_length=1,
-                max_length=36,
-                pattern=r"^(?:[1-9][0-9]{0,18}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$",
-            ),
-        ]
-        | None
-    ) = None
 
 
 class UserAnswerQuestions(UserAgentTarget):

@@ -2,6 +2,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -53,7 +54,6 @@ from meiva_meta_harness.browser_http.contracts.routes import (
     AGENTS,
     API,
     ATTENTION_FOCUS,
-    CHAT_LIVE_AGENTS,
     CHAT_LIVE_AGENTS_STREAM,
     COMMANDS,
     HEALTHZ,
@@ -89,7 +89,23 @@ type LiveRosterFocus = Annotated[
         max_length=36, pattern=r"^(?:[1-9][0-9]{0,18}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$"
     ),
 ]
-type _InvokeFn = Callable[[UserAction, AgentRef, dict[str, object]], Awaitable[Response]]
+
+
+@dataclass(frozen=True, slots=True)
+class AgentTarget:
+    agent: AgentRef
+    host: str | None
+    """The Host the page's Agent list has the Agent on."""
+
+
+def _agent_target(
+    agent: AgentRef, host: Annotated[str | None, Query(max_length=128)] = None
+) -> AgentTarget:
+    return AgentTarget(agent, host)
+
+
+type TargetRef = Annotated[AgentTarget, Depends(_agent_target)]
+type _InvokeFn = Callable[[UserAction, AgentTarget, dict[str, object]], Awaitable[Response]]
 
 
 _log = logging.getLogger(__name__)
@@ -100,19 +116,19 @@ _REJECTED_BEFORE_ADMISSION = {"X-Meiva-Inbox-Disposition": "rejected-before-admi
 
 def _register_question_and_display_routes(router: APIRouter, invoke: _InvokeFn) -> None:
     @router.get(AGENT_QUESTIONS)
-    async def questions(agent: AgentRef) -> Response:
+    async def questions(agent: TargetRef) -> Response:
         return await invoke("questions", agent, {})
 
     @router.get(AGENT_STEPS)
-    async def steps(agent: AgentRef) -> Response:
+    async def steps(agent: TargetRef) -> Response:
         return await invoke("steps", agent, {})
 
     @router.get(AGENT_COMMANDS)
-    async def commands(agent: AgentRef) -> Response:
+    async def commands(agent: TargetRef) -> Response:
         return await invoke("commands", agent, {})
 
     @router.post(AGENT_QUESTION_ANSWERS)
-    async def answer_questions(agent: AgentRef, submission: QuestionSubmission) -> Response:
+    async def answer_questions(agent: TargetRef, submission: QuestionSubmission) -> Response:
         return await invoke("answer_questions", agent, submission.model_dump(mode="json"))
 
 
@@ -155,11 +171,18 @@ def _agent_routes(
     # meiva:note
     # Every per-Agent call is a user call scoped to the Agent's host: the host that serves
     # this gateway authorizes it there, or relays it to the host that does.
-    async def invoke(action: UserAction, agent: AgentRef, values: dict[str, object]) -> Response:
-        payload = {**values, "agent": str(agent)}
-        return await call_host(
-            "user-scoped", {"action": action, "agent": str(agent), "values": payload}
-        )
+    async def invoke(
+        action: UserAction, target: AgentTarget, values: dict[str, object]
+    ) -> Response:
+        agent = str(target.agent)
+        call: dict[str, object] = {
+            "action": action,
+            "agent": agent,
+            "values": {**values, "agent": agent},
+        }
+        if target.host is not None:
+            call["host"] = target.host
+        return await call_host("user-scoped", call)
 
     @router.get(AGENTS)
     async def roster() -> Response:
@@ -181,7 +204,7 @@ def _agent_routes(
 
     @router.get(AGENT_TIMELINE)
     async def timeline(
-        agent: AgentRef,
+        agent: TargetRef,
         before_seq: Annotated[str | None, Query(pattern=r"^[1-9][0-9]*$")] = None,
         after_seq: Annotated[str | None, Query(pattern=r"^(?:0|[1-9][0-9]*)$")] = None,
         limit: Annotated[int | None, Query(ge=1, le=MAX_TIMELINE_PAGE_LIMIT)] = None,
@@ -199,7 +222,7 @@ def _agent_routes(
 
     @router.get(AGENT_ACTIVITY)
     async def activity(
-        agent: AgentRef,
+        agent: TargetRef,
         hours: Annotated[StatsWindowHours | None, Query()] = None,
     ) -> Response:
         return await invoke("activity", agent, {} if hours is None else {"hours": int(hours)})
@@ -212,7 +235,7 @@ def _agent_routes(
 
     @router.get(AGENT_WORKSPACE_DOCUMENT)
     async def workspace_document(
-        agent: AgentRef,
+        agent: TargetRef,
         kind: WorkspaceDocumentKind,
     ) -> Response:
         reply = await invoke("workspace_document", agent, {"kind": kind})
@@ -226,7 +249,7 @@ def _agent_routes(
 
     @router.get(AGENT_FILES)
     async def workspace_files(
-        agent: AgentRef,
+        agent: TargetRef,
         mode: Literal["list", "content"],
         path: Annotated[str, Query(max_length=2048)] = "",
         source_item_id: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
@@ -247,7 +270,7 @@ def _agent_routes(
 
     @router.post(AGENT_ATTACHMENT_PARTS)
     async def stage_attachment(
-        agent: AgentRef,
+        agent: TargetRef,
         attachment: AttachmentId,
         chunk: AttachmentChunk,
     ) -> Response:
@@ -263,7 +286,7 @@ def _agent_routes(
 
     @router.get(AGENT_ATTACHMENT)
     async def read_attachment(
-        agent: AgentRef,
+        agent: TargetRef,
         attachment: AttachmentId,
         offset: Annotated[int, Query(ge=0, le=50 << 20)] = 0,
     ) -> Response:
@@ -274,19 +297,19 @@ def _agent_routes(
         )
 
     @router.post(AGENT_ATTACHMENT_DISCARD)
-    async def discard_attachment(agent: AgentRef, attachment: AttachmentId) -> Response:
+    async def discard_attachment(agent: TargetRef, attachment: AttachmentId) -> Response:
         return await invoke("attachment", agent, {"id": str(attachment), "mode": "discard"})
 
     @router.post(AGENT_CANCEL)
-    async def cancel(agent: AgentRef, turn_id: LiveTurnID) -> Response:
+    async def cancel(agent: TargetRef, turn_id: LiveTurnID) -> Response:
         return await invoke("cancel", agent, {"turn_id": turn_id})
 
     @router.post(AGENT_LABEL)
-    async def label(agent: AgentRef, submission: LabelSubmission) -> Response:
+    async def label(agent: TargetRef, submission: LabelSubmission) -> Response:
         return await invoke("label", agent, submission.model_dump(mode="json"))
 
     @router.post(AGENT_NEST)
-    async def nest(agent: AgentRef, submission: NestSubmission) -> Response:
+    async def nest(agent: TargetRef, submission: NestSubmission) -> Response:
         return await invoke("nest", agent, submission.model_dump(mode="json"))
 
     @router.post(AGENT_MOVE)
@@ -294,7 +317,7 @@ def _agent_routes(
         return await stream_move(move_command, agent, submission, updating)
 
     @router.post(AGENT_INBOX, name="agent_inbox")
-    async def inbox(agent: AgentRef, submission: InboxSubmission) -> Response:
+    async def inbox(agent: TargetRef, submission: InboxSubmission) -> Response:
         if submission.attachment_ids:
             return await invoke(
                 "attachment",
@@ -425,12 +448,6 @@ def build_browser_fastapi_app(
     @app.get(COMMANDS, dependencies=[Depends(sessions.authenticate)])
     async def host_commands() -> Response:
         return await call_host("commands", {})
-
-    @app.get(CHAT_LIVE_AGENTS, dependencies=[Depends(sessions.authenticate)])
-    async def user_live_agents(focus: LiveRosterFocus = None) -> Response:
-        reply = await call_host("user-live-agents", {} if focus is None else {"focus": focus})
-        reply.headers["Cache-Control"] = "no-store"
-        return reply
 
     @app.get(CHAT_LIVE_AGENTS_STREAM, dependencies=[Depends(sessions.authenticate)])
     async def live_agents_stream(request: Request, focus: LiveRosterFocus = None) -> Response:

@@ -5,11 +5,9 @@ import type { HttpTransport } from "../transport";
 import { createHostApi } from "./api";
 
 const observedAt = "2026-12-13T08:00:00.000Z";
-const rosterPath = "/api/chat/live/agents";
 
 function setup(respond: HttpTransport["fetch"]) {
-  const fetch = vi.fn<HttpTransport["fetch"]>((path, options) =>
-    path === rosterPath ? Promise.resolve(Response.json({ agents: [], unavailable_hosts: [] })) : respond(path, options));
+  const fetch = vi.fn<HttpTransport["fetch"]>(respond);
   const transport: HttpTransport = { fetch: nodeSessionFetch(fetch) };
   const expire = vi.fn();
   return { api: createHostApi(transport, expire, nodeBrowserOrigin), fetch, expire };
@@ -22,14 +20,11 @@ it("opens and closes the Node session without touching other routes", async () =
   await expect(api.checkAuth()).resolves.toEqual({ authenticated: true });
   await expect(api.logout()).resolves.toBeUndefined();
   await expect(api.checkAuth()).resolves.toEqual({ authenticated: false });
-  await expect(api.nodeStatus.read()).rejects.toMatchObject({ status: 401 });
+  await expect(api.nodeStatus.balances()).rejects.toMatchObject({ status: 401 });
   expect(fetch.mock.calls.map(([path]) => path)).toEqual([]);
 });
 
 describe("Node Status adapter", () => {
-  const observation = { scope: "live_node_hosts", unavailable_hosts: [], full_cluster_status: "unavailable", observed_at: observedAt,
-    nodes: [{ node: "node-a", state: "responding", observed_at: observedAt, agent_count: null, up_since_at: null,
-      services: [{ service: "entry_gateway", state: "responding", observed_at: observedAt }] }] };
   const usage = { scope: "live_host_usage", unavailable_hosts: [], node: "node-a", as_of: observedAt,
     recording_since: observedAt, window_hours: 0,
     activity: { agents: 2, started: 3, completed: 1, failed: 0 },
@@ -42,16 +37,13 @@ describe("Node Status adapter", () => {
 
   it("uses the explicit authenticated Node Status paths", async () => {
     const { api, fetch } = setup((path) => Promise.resolve(Response.json(
-      path.includes("/usage?") ? usage : path.endsWith("/balances") ? balances : observation,
+      path.includes("/usage?") ? usage : balances,
     )));
-    await expect(api.nodeStatus.read()).rejects.toMatchObject({ status: 401 });
     await expect(api.nodeStatus.balances()).rejects.toMatchObject({ status: 401 });
     await api.login("fixture");
-    await expect(api.nodeStatus.read()).resolves.toEqual(observation);
     await expect(api.nodeStatus.usage(0)).resolves.toEqual(usage);
     await expect(api.nodeStatus.balances()).resolves.toEqual(balances);
     expect(fetch.mock.calls.map(([url, init]) => [url, new Headers(init.headers).get("X-Meiva-Browser-Origin")])).toEqual([
-      ["/api/status/live", nodeBrowserOrigin()],
       ["/api/status/usage?hours=0", nodeBrowserOrigin()],
       ["/api/status/balances", nodeBrowserOrigin()],
     ]);
@@ -65,38 +57,16 @@ describe("Node Status adapter", () => {
     await expect(api.nodeStatus.balances()).rejects.toMatchObject({ status: 502 });
   });
 
-  it("refuses unsupported observations and a usage response for a different window", async () => {
-    const { api } = setup((path) => Promise.resolve(Response.json(
-      path.includes("/usage?") ? usage : { ...observation, nodes: [...observation.nodes, ...observation.nodes] },
-    )));
+  it("refuses a usage response for a different window", async () => {
+    const { api } = setup(() => Promise.resolve(Response.json(usage)));
     await api.login("fixture");
-    await expect(api.nodeStatus.read()).rejects.toMatchObject({ status: 502 });
     await expect(api.nodeStatus.usage(24)).rejects.toMatchObject({ status: 502 });
-  });
-
-  it("accepts the owner's minimal status defaults and unavailable service states", async () => {
-    const minimal = {
-      unavailable_hosts: [],
-      observed_at: observedAt,
-      nodes: [{
-        node: "node-a", state: "responding", observed_at: observedAt,
-        services: [{ service: "entry_gateway", state: "unavailable", observed_at: observedAt }],
-      }],
-    };
-    const { api } = setup(() => Promise.resolve(Response.json(minimal)));
-    await api.login("fixture");
-    await expect(api.nodeStatus.read()).resolves.toMatchObject({
-      scope: "live_node_hosts", unavailable_hosts: [],
-      full_cluster_status: "unavailable",
-      nodes: [{ node: "node-a", agent_count: null, up_since_at: null,
-        services: [{ service: "entry_gateway", state: "unavailable", observed_at: observedAt }] }],
-    });
   });
 
   it("invalidates the browser session on an expired user bearer", async () => {
     const { api, expire } = setup(() => Promise.resolve(new Response(null, { status: 401 })));
     await api.login("fixture");
-    await expect(api.nodeStatus.read()).rejects.toMatchObject({ status: 401 });
+    await expect(api.nodeStatus.balances()).rejects.toMatchObject({ status: 401 });
     expect(expire).toHaveBeenCalledOnce();
     await expect(api.checkAuth()).resolves.toEqual({ authenticated: false });
   });

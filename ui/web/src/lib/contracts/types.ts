@@ -10,7 +10,7 @@ import type { AgentUuid, LiveConversationLink } from "./chat-address";
 import type { ChatQuote } from "./types-quote";
 import type { components } from "./types-generated";
 
-export type { LiveHostUsage, LiveSubscriptionBalances, NodeStatusObservation, NodeSystemStatus, SubscriptionBalance, SubscriptionWindow } from "./types-node-status";
+export type { LiveHostUsage, LiveSubscriptionBalances, SubscriptionBalance, SubscriptionWindow } from "./types-node-status";
 
 export type { BackendTimelineItem, TimelineItemKind, TimelineItemStatus } from "./types-events";
 
@@ -137,11 +137,6 @@ export type ScheduleDeleteReplyWire = Schemas["ScheduleDeleteReply"];
 
 // --- Status / usage ---
 
-type NodeStatusSnapshotSchema = Schemas["NodeStatusSnapshot"];
-export type NodeStatusSnapshotWire = Omit<NodeStatusSnapshotSchema, "scope" | "full_cluster_status"> & {
-  readonly scope?: NodeStatusSnapshotSchema["scope"];
-  readonly full_cluster_status?: NodeStatusSnapshotSchema["full_cluster_status"];
-};
 type LiveHostUsageSchema = Schemas["LiveHostUsage"];
 export type LiveHostUsageWire = Omit<LiveHostUsageSchema, "scope"> & {
   readonly scope?: LiveHostUsageSchema["scope"];
