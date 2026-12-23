@@ -22,10 +22,6 @@ from .pure.plans.installation.attempt_plan import attempt_marked
 from .pure.plans.installation.lifecycle_plan import rollback_outcome
 
 
-def load_attempted() -> bool:
-    return isinstance(slot(), Loading)
-
-
 def mark_load_attempt() -> None:
     write = attempt_marked(slot())
     if write is not None:
@@ -110,7 +106,6 @@ def install(
         credentials=options.get("credentials"),
         authority=options.get("authority"),
         clock=options.get("clock"),
-        external_caller=options.get("external_caller"),
     )
     setattr(meiva_module(), SLOT, installation)
 

@@ -61,7 +61,7 @@ from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture impor
 )
 from meiva_meta_harness.agent_host.invocation.provider.usage_record import price_usage_row
 from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import upsert_usage_rows
-from meiva_meta_harness.browser_http.app import create_browser_app
+from meiva_meta_harness.browser_http.app import build_browser_fastapi_app
 from meiva_meta_harness.browser_http.contracts.commands import CommandsResponse
 from meiva_meta_harness.browser_http.server import local_route_caller
 from meiva_meta_harness.domain.inbox.host_write import OperationKey, OriginPrincipal
@@ -328,7 +328,7 @@ async def _relay_http(
         handlers_a = local_user_routes(routes_a, None, relay_a)
         if routes_out is not None:
             routes_out.update(handlers_a)
-        app = create_browser_app(
+        app = build_browser_fastapi_app(
             local_route_caller(handlers_a),
             gateway_token_digest=hashlib.sha256(token.encode("ascii")).hexdigest(),
             monotonic=lambda: 100.0,
@@ -679,7 +679,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
         )
         token = "t" * 40
         host_routes_a = local_user_routes(routes_a, None, relay_a)
-        app = create_browser_app(
+        app = build_browser_fastapi_app(
             local_route_caller(host_routes_a),
             gateway_token_digest=hashlib.sha256(token.encode("ascii")).hexdigest(),
             monotonic=lambda: 100.0,

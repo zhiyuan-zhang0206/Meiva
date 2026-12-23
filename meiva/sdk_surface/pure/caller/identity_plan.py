@@ -1,9 +1,7 @@
 # meiva:note
-# Who is acting, decided over facts the caller read: which agent id a call is attributed to,
-# which actor string a durable write is stamped with and which refusal an agent-only action
-# earns. The facade (`agent_identity.py`) reads the bound context and the external-caller profile the installation carries
-# (parsed once from the process environment by the load) and builds the facts; nothing here reads
-# or writes the process.
+# Who is acting, decided over facts the caller read: which agent id a call is attributed to and
+# which refusal an agent-only action earns. The facade (`agent_identity.py`) reads the bound
+# context and builds the facts; nothing here reads or writes the process.
 # meiva:link meiva/docs/sdk-surface/sdk-surface.md
 
 from __future__ import annotations
@@ -18,21 +16,8 @@ from meiva.support.context.identity import AgentIdentity
 @dataclass(frozen=True, slots=True)
 class CallerFacts:
     agent_id: UUID | None
-    actor: str | None
     owns_loop: bool
     harness: str = DEFAULT_HARNESS.value
-
-
-@dataclass(frozen=True, slots=True)
-class ActorFacts:
-    context_supplied: bool
-    identity: CallerFacts | None
-
-
-@dataclass(frozen=True, slots=True)
-class ActorDecision:
-    actor: str | None
-    recheck_load_failure: bool = False
 
 
 def caller_facts(
@@ -42,33 +27,9 @@ def caller_facts(
         return None
     return CallerFacts(
         agent_id=identity.agent_id,
-        actor=identity.actor,
         owns_loop=bool(identity.owns_loop),
         harness=harness,
     )
-
-
-def actor_before_external(facts: ActorFacts) -> str | None:
-    identity = facts.identity
-    if facts.context_supplied and identity is not None:
-        if identity.actor is not None:
-            return identity.actor
-        if identity.agent_id is not None:
-            return f"agent:{identity.agent_id}"
-    return None
-
-
-def actor_after_external(facts: ActorFacts, external_source: str | None) -> ActorDecision:
-    if external_source is not None:
-        return ActorDecision(external_source)
-    identity = facts.identity
-    if identity is not None and identity.actor is not None:
-        return ActorDecision(identity.actor)
-    if identity is None or identity.agent_id is None:
-        return ActorDecision(
-            None, recheck_load_failure=identity is None and not facts.context_supplied
-        )
-    return ActorDecision(f"agent:{identity.agent_id}")
 
 
 # meiva:note

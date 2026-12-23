@@ -375,7 +375,6 @@ def test_host_one_shot_launchers_use_the_lifecycle_owner() -> None:
     scope = (
         "meiva_meta_harness/domain/birth/harness_cli_login.py",
         "meiva_meta_harness/domain/birth/harness_model_probe.py",
-        "base/host/runtime_interpreter.py",
         "meiva_meta_harness/operations/toolchain/git/memory_repo.py",
         "meiva_meta_harness/agent_host/invocation/host_runtime/host_db/subscription_balances.py",
         "meiva_meta_harness/host_deploy/fs_ops.py",

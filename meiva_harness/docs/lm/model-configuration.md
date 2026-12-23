@@ -7,11 +7,10 @@ parent's effort. Reasoning effort has no cluster default. `reasoning_effort`
 remains a Settings field only as the per-agent pin (`scope="agent"`, read-only
 in the cluster settings).
 
-`validate_model_config` checks Meiva Harness catalog membership and exact effort on
-`Harness.MEIVA`, while admitting non-blank string `llm_model` and string/empty
-`reasoning_effort` (still rejecting internal `decision_models`) on external
-harnesses, whose CLIs own their model ladder; `validate_model_launch` adds the provider key held
-in the caller's `ProviderKeys` for Meiva Harness execution. Self restart commits the
+Creation, `configure` and self restart check a model and effort against what this host offers
+(`ProviderSettings.check_model` in Meta Harness): the harness can be launched, offers the model,
+holds its credential and supports the effort. No effort means the model's own default.
+Self restart commits the
 config edit and restart inbound together before raising `AgentRestart`.
 
 Catalog membership belongs to admission, using the corresponding Installation or

@@ -20,6 +20,7 @@ from meiva.sdk_surface import process_context
 from meiva.sdk_surface.attachment_transport import plan_media, record_media, register
 from meiva.sdk_surface.installation import Installation
 from meiva.sdk_surface.tests.installation_holder import held_installation
+from meiva.tests.fixtures.exec_slot import unbind_exec_turn
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.tests.packages.model_catalog import AddModels
 
@@ -188,7 +189,7 @@ def exec_turn() -> Iterator[dict[str, Any]]:
     process_context.set_state(object())
     process_context.set_state_update(update)
     yield update
-    process_context.unbind_exec_turn()
+    unbind_exec_turn()
     process_context.bind_context(prior)
 
 
@@ -325,7 +326,7 @@ def test_register_in_a_turn_it_does_not_run_is_refused(
     image = tmp_path / "result.png"
     image.write_bytes(b"png")
     pin_agent(7)
-    process_context.unbind_exec_turn()
+    unbind_exec_turn()
 
     with (
         held_installation(Installation.bare(catalog=model_catalog, authority=authority)),

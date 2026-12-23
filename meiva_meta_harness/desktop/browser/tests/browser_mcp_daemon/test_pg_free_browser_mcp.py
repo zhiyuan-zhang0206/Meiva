@@ -16,6 +16,7 @@ from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.env.agent_env import CHROME_MCP_SOCKET_ENV
 from meiva_meta_harness.desktop.browser import daemon as browser_daemon
 from meiva_meta_harness.desktop.browser import mcp_daemon, mcp_wrapper
+from meiva_meta_harness.desktop.browser.tests.fake_browser import serve_with_upstream
 
 
 def test_browser_daemon_parse_args_supports_home_cdp_port_and_profile(tmp_path: Path) -> None:
@@ -79,7 +80,7 @@ async def test_pg_free_browser_mcp_serves_unix_socket_without_gateway() -> None:
         )
 
         task = asyncio.create_task(
-            mcp_daemon.serve_with_upstream(
+            serve_with_upstream(
                 home=home,
                 browser_cdp_port=cdp_port,
                 stop=stop,

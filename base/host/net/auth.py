@@ -23,13 +23,7 @@ from collections.abc import Collection
 from pathlib import Path
 
 from base.host.net import (
-    ClusterSecretMissingError as ClusterSecretMissingError,
-)
-from base.host.net import (
     bearer_header as bearer_header,
-)
-from base.host.net import (
-    require_cluster_secret as require_cluster_secret,
 )
 
 _SCHEME = "Bearer "

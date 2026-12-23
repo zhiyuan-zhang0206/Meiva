@@ -67,7 +67,7 @@ catalog; effort remains a separate setting.
   [credentials file](../../../meiva/support/credentials.py). SDK consumers resolve the file
   under the host home when they first need keys. The
   [process table](../../../base/host/env/processes.py) supplies the home as a launch fact. `build_chat_model`,
-  `validate_model_launch`, model-list and context
+  model-list and context
   endpoints, vision checks and the compact gate's `resolve_context_budget`
   consume the supplied catalog without constructing an owner. DTO validators
   check overlay structure; admission checks membership with the request owner's

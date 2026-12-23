@@ -19,8 +19,8 @@ from mcp.types import REQUEST_TIMEOUT
 from base.clock.tests.fakes import system_clock
 from base.host.env.tests import port_lease
 from meiva.support.context.tests.agents import agent_uuid
-from meiva_meta_harness.desktop.browser.mcp_daemon import serve_with_upstream
 from meiva_meta_harness.desktop.browser.mcp_upstream import UpstreamCallTimeoutError
+from meiva_meta_harness.desktop.browser.tests.fake_browser import serve_with_upstream
 from meiva_meta_harness.desktop.browser.tests.test_browser_mcp_daemon import (
     FakeUpstream,
     new_daemon,

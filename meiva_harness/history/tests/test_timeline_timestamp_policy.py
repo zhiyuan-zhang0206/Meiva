@@ -3,9 +3,7 @@ from datetime import UTC, datetime
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.api_contracts.harness.values import NoteTag, ResolvedTimelineBody
-from base.api_contracts.runtime_event import BodyIdentity, RuntimeBodyState
-from base.api_contracts.runtime_locators import source_key
+from base.api_contracts.harness.values import NoteTag
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from meiva_harness.history.timeline import build_timeline_items
 from meiva_harness.messages.kwargs import MeivaMsgType
@@ -55,7 +53,7 @@ def test_historical_termination_notice_keeps_its_timeline_timestamp() -> None:
     assert items[0].show_timestamp is True
 
 
-def test_body_resolution_preserves_checkpoint_duration_observations() -> None:
+def test_items_preserve_checkpoint_duration_observations() -> None:
     items, _ = build_timeline_items(
         [
             AIMessage(
@@ -73,14 +71,5 @@ def test_body_resolution_preserves_checkpoint_duration_observations() -> None:
         ],
         inputs=TimestampPolicy.off(),
     )
-    locators = tuple(
-        BodyIdentity(seq=str(index), source_key=source_key(1, "meiva", item.item_id, "body"))
-        for index, item in enumerate(items, start=1)
-    )
-    bodies = ResolvedTimelineBody.for_locators(
-        locators,
-        RuntimeBodyState.NO_BODY,
-        dict(zip((loc.seq for loc in locators), items, strict=True)),
-    )
-    assert [body.measured_duration_ms for body in bodies] == [720, 450]
+    assert [item.measured_duration_ms for item in items] == [720, 450]
     assert all("measured_duration_ms" not in item.model_dump() for item in items)

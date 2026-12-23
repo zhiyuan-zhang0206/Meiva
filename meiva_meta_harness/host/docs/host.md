@@ -18,7 +18,7 @@ helpers. HTTPX uses its installed import behavior and public entry points.
 ## Documented components
 
 - [Process environment and lifecycle](../env/docs/registry.md) — Launch recipes, process homes and lifecycle plans.
-- [Loaded-runtime interpreter binding](runtime_interpreter.md) — Loaded-runtime interpreter binding.
+- [Interpreter binding](runtime_interpreter.md) — Interpreter binding.
 - [Retry primitives and the wait seam](resilience.md) — Retry primitives, classification and the wait seam.
 - [Untyped-value boundary](../../../base/host/boundary/README.md) — The one place a value typed `Any` by a library or decoded from JSON is narrowed to a checked shape.
 

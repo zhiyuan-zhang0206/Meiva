@@ -19,7 +19,6 @@
 | `qwen` | ReasoningContentChatModel (Alibaba) | DASHSCOPE_API_KEY |
 
 - `meiva_harness/lm/catalog/__init__.py:ModelCatalog` is an immutable value built from the built-in providers (`providers.registry.build_model_catalog()`). A withdrawn model resolves persisted config to its declared spawnable fallback, never after provider failure.
-- `validate_model_config()` / `validate_model_launch()` — pre-checks: model registered, explicit effort supported; launch also needs the key in `keys` ([Provider Mechanics](../provider-mechanics.md)), else 400. Effort is exact, never translated.
 - [Effective Agent Model Configuration](../model-configuration.md) — effective agent model validation.
 - [LM Media Capabilities and Attachments](../media-capabilities.md) — per-model media resolution and attachment packing.
 - `MEIVA_LLM_OVERRIDE=mod:factory` injects a fake factory (e2e/multi-instance); key checks skipped. Factories receive `factory(model, *, agent_id)`; None means a non-agent caller.

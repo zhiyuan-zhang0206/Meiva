@@ -94,7 +94,7 @@ import sys
 distributions = {entry.metadata['Name'].lower() for entry in installed()}
 image = LoadedCommit.capture()
 resources = image.source_root
-assert image.sha and image.code_version
+assert image.sha
 assert resources.is_relative_to(Path(sys.prefix).resolve())
 assert not any(path.endswith('tests') for path in sys.path)
 assert 'meiva-sdk' in distributions

@@ -1,6 +1,6 @@
 # meiva:note
 # Run one scenario of `child_sdk_probes.py` in a fresh interpreter whose environment is the
-# test's own: the launch markers (`MEIVA_AGENT_ID`, `MEIVA_CALLER_IDENTITY`) are dropped from the
+# test's own: the launch markers (`MEIVA_AGENT_ID`) are dropped from the
 # inherited environment (every `MEIVA_*` key and `VIRTUAL_ENV` with `clean=True`) and `env` adds
 # what the scenario is about. The environment decides what a launched process makes of itself,
 # so those scenarios are real children, not patches.
@@ -17,7 +17,7 @@ from base.host.proc import run_bounded
 __all__ = ["run_probe"]
 
 _CHILD = Path(__file__).with_name("child_sdk_probes.py")
-_LAUNCH_MARKERS = ("MEIVA_AGENT_ID", "MEIVA_CALLER_IDENTITY")
+_LAUNCH_MARKERS = ("MEIVA_AGENT_ID",)
 
 
 def run_probe(

@@ -331,42 +331,6 @@ def with_release_header(app: ASGIApp, release: str) -> ASGIApp:
     return serve
 
 
-def create_browser_app(
-    call_host: CallHost,
-    *,
-    gateway_token_digest: str,
-    monotonic: Callable[[], float],
-    wall_clock: Callable[[], float],
-    mint_session: Callable[[], str],
-    browser_origins: tuple[str, ...] = (),
-    session_db_path: Path,
-    lifespan: Callable[[FastAPI], AbstractAsyncContextManager[None]] | None = None,
-    extra_routers: tuple[APIRouter, ...] = (),
-    commit_sha: str | None = None,
-    web_upstream_port: int | None = None,
-    updating: asyncio.Event | None = None,
-    open_conversation: OpenConversationStream | None = None,
-    open_file: OpenFileStream | None = None,
-) -> ASGIApp:
-    app = build_browser_fastapi_app(
-        call_host,
-        gateway_token_digest=gateway_token_digest,
-        monotonic=monotonic,
-        wall_clock=wall_clock,
-        mint_session=mint_session,
-        browser_origins=browser_origins,
-        session_db_path=session_db_path,
-        lifespan=lifespan,
-        extra_routers=extra_routers,
-        commit_sha=commit_sha,
-        web_upstream_port=web_upstream_port,
-        updating=updating,
-        open_conversation=open_conversation,
-        open_file=open_file,
-    )
-    return with_release_header(app, f"rel-{commit_sha}" if commit_sha is not None else "unknown")
-
-
 def build_browser_fastapi_app(
     call_host: CallHost,
     *,

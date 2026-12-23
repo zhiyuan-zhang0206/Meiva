@@ -453,7 +453,7 @@ async def _shutdown_daemon(
         sock.unlink()
 
 
-async def _serve_daemon_loop(
+async def serve_daemon_loop(
     *,
     home: Path,
     browser_cdp_port: int,
@@ -506,32 +506,6 @@ async def _serve_daemon_loop(
 
 
 # meiva:note
-# Run the browser-mcp socket server and lifecycle tasks against an already-opened
-# upstream session and exit stack.
-async def serve_with_upstream(
-    *,
-    home: Path,
-    browser_cdp_port: int,
-    stop: asyncio.Event,
-    upstream: ClientSession,
-    current_stack: AsyncExitStack | None,
-    clock: Clock,
-    default_ttl_seconds: float = page_lifecycle.DEFAULT_PAGE_TTL_SECONDS,
-) -> None:
-    async def existing_upstream() -> tuple[ClientSession, AsyncExitStack | None]:
-        return upstream, current_stack
-
-    await _serve_daemon_loop(
-        home=home,
-        browser_cdp_port=browser_cdp_port,
-        stop=stop,
-        clock=clock,
-        default_ttl_seconds=default_ttl_seconds,
-        open_upstream=existing_upstream,
-    )
-
-
-# meiva:note
 # Start the browser-mcp daemon of `home`.
 async def run(
     *,
@@ -544,7 +518,7 @@ async def run(
 ) -> None:
     browser_url = f"http://127.0.0.1:{browser_cdp_port}"
     async with shutdown_event() as stop:
-        await _serve_daemon_loop(
+        await serve_daemon_loop(
             home=home,
             browser_cdp_port=browser_cdp_port,
             stop=stop,

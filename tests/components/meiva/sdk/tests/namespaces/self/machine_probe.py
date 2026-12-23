@@ -14,7 +14,7 @@ def main() -> None:
     import meiva
     from base.cluster.configured_machine import ConfiguredMachineIdentity
     from base.cluster.tests.machine_identity import TestMachineConfig
-    from meiva.sdk_surface import install, process_context
+    from meiva.sdk_surface import process_context
     from meiva.sdk_surface.installation import installed
     from meiva.support.context import MeivaContext
 
@@ -25,7 +25,6 @@ def main() -> None:
     spec = meiva.self.MACHINE_SPEC
     report = {
         "spec": list(spec),
-        "load_attempted": install.load_attempted(),
         "installed": installed() is not None,
         "db_stack_loaded": "psycopg" in sys.modules,
     }

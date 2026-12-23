@@ -3,7 +3,7 @@
 The execution child, schedule runner and external attachment publish their context
 here; ``meiva.context`` / ``meiva.state`` / ``meiva.state_update`` on the ``meiva`` module are attribute
 delegations to the slots below. Hosted graph runs receive their context through LangGraph Runtime
-and never publish an agent identity: a shared host only records its posture (`bind_host_process`).
+and never publish an agent identity.
 The slots are kept in the ``meiva`` module object's own dictionary (as the SDK installation is), so
 reloading ``meiva`` neither resets nor duplicates them. This module owns no thread patch or live
 clients; the clients a context carries are built lazily by `process_clients`.
@@ -42,9 +42,6 @@ from . import (
     PluginStateOutsideTurnError as PluginStateOutsideTurnError,
 )
 from . import (
-    SdkProcessPurpose as SdkProcessPurpose,
-)
-from . import (
     get_state as get_state,
 )
 from . import (
@@ -65,30 +62,13 @@ from .validation import (
 from .validation import (
     set_state_update as set_state_update,
 )
-from .validation import (
-    unbind_exec_turn as unbind_exec_turn,
-)
 
 
 def _slots() -> dict[str, object]:
     return meiva_module().__dict__
 
 
-def is_host_process() -> bool:
-    return _slots().get(CONTEXT_KEY) is SdkProcessPurpose.SHARED_HOST
-
-
-def bind_host_process() -> None:
-    slots = _slots()
-    bound = slots.get(CONTEXT_KEY)
-    if bound is not None and bound is not SdkProcessPurpose.SHARED_HOST:
-        raise RuntimeError("cannot boot a shared host with an established SDK process context")
-    slots[CONTEXT_KEY] = SdkProcessPurpose.SHARED_HOST
-
-
 def bind_context(context: object) -> None:
-    if is_host_process():
-        raise RuntimeError("the shared agent host cannot bind an SDK process context")
     if not isinstance(context, MeivaContext):
         raise TypeError("meiva.context must be an MeivaContext")
     _slots()[CONTEXT_KEY] = context
@@ -101,22 +81,18 @@ def bind_context(context: object) -> None:
 _MISSING = object()
 
 
-def _bound() -> MeivaContext | SdkProcessPurpose | None:
+def _bound() -> MeivaContext | None:
     value = _slots().get(CONTEXT_KEY, _MISSING)
     if value is _MISSING:
         return None
-    if isinstance(value, (MeivaContext, SdkProcessPurpose)):
+    if isinstance(value, MeivaContext):
         return value
-    raise TypeError(
-        f"meiva.{CONTEXT_KEY} must be a MeivaContext or an SdkProcessPurpose, "
-        f"got {type(value).__name__}"
-    )
+    raise TypeError(f"meiva.{CONTEXT_KEY} must be a MeivaContext, got {type(value).__name__}")
 
 
 def bound_context() -> MeivaContext | None:
-    """Inspect the existing entry without turning host posture into a context."""
-    bound = _bound()
-    return None if isinstance(bound, SdkProcessPurpose) else bound
+    """Inspect the existing entry without building one."""
+    return _bound()
 
 
 def require_bound_context() -> MeivaContext:
@@ -124,11 +100,6 @@ def require_bound_context() -> MeivaContext:
 
     The raw slot read behind the `meiva.context` attribute; it never builds a launched context."""
     bound = _bound()
-    if bound is SdkProcessPurpose.SHARED_HOST:
-        raise ContextOutsideProcessError(
-            "the shared agent host has no SDK process context; "
-            "host code uses the context its caller supplied"
-        )
     if bound is None:
         raise outside_process("context")
     return bound
@@ -155,8 +126,6 @@ def unbind_context() -> MeivaContext | None:
 
     The caller owns restoration and closing its clients.
     """
-    if is_host_process():
-        raise RuntimeError("the shared agent host cannot release its startup posture")
     value = _slots().pop(CONTEXT_KEY, _MISSING)
     if value is _MISSING:
         return None

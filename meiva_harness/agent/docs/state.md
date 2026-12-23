@@ -25,7 +25,7 @@ Meiva agent's LangGraph state management system. Base `BaseAgentState` carries c
 - `meiva_harness/agent/state.py:BaseAgentState` — base state class
 - `meiva_harness/agent/state.py:plugin_state_schema()` — validates the declared feature state
 - `meiva_harness/agent/state.py:build_agent_state()` — dynamic class construction
-- `meiva_harness/agent/state.py:checkpoint_msgpack_allowlist()` — checkpoint serde allowlist (framework saver + eval driver)
+- `meiva_harness/history/checkpoint_serde.py:STATIC_CHECKPOINT_MSGPACK_TYPES` — checkpoint serde allowlist
 
 ## Notes
 
@@ -34,4 +34,4 @@ Meiva agent's LangGraph state management system. Base `BaseAgentState` carries c
 - Prefix mechanism avoids field name conflicts between features, no global registry coordination needed
 - **Nested sub-state writing**: `compact` and `attach` are last-value channels. `attach.pending` holds resolved path + optional label entries from completed exec calls until claim drains them into one message, then clears it; duplicate paths retain their first position and latest label. See `meiva_harness/agent/graph/hooks/compact.py`.
 - **`capabilities.indexed`** is the record of what the rendered `# Capabilities` index actually lists — written by `init_context` when it builds the prompt, advanced by the drift check in `meiva_harness/agent/graph/hooks/capabilities.py`. Its `None` default is load-bearing and distinct from an empty set: `None` = a checkpoint written before the field existed, where the drift check adopts the live catalog silently rather than announcing the whole catalog as newly installed. See [System Prompt](../graph/docs/system-prompt/system-prompt.md)
-- **Checkpoint storage, delta message reads, and msgpack allowlist**: channel-key compatibility across schema nesting, Meiva Harness SQLite delta message reads, and `checkpoint_msgpack_allowlist()` rules live in [Agent State Checkpoint Storage](state-checkpoint-storage.md)
+- **Checkpoint storage, delta message reads, and msgpack allowlist**: channel-key compatibility across schema nesting, Meiva Harness SQLite delta message reads, and checkpoint msgpack allowlist rules live in [Agent State Checkpoint Storage](state-checkpoint-storage.md)

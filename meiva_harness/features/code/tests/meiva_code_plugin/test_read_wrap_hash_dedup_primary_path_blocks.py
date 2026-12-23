@@ -19,6 +19,7 @@ from meiva.sdk_surface import process_context
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import ExtensionRegistry
 from meiva.support.context.tests.agents import fixture_identity
+from meiva.tests.fixtures.exec_slot import unbind_exec_turn
 from meiva_harness.agent.state import BaseAgentState, build_agent_state
 from meiva_harness.features.code import agent_runtime
 from meiva_harness.features.code.tests.test_meiva_code_plugin import (
@@ -148,7 +149,7 @@ def test_read_wrap_hash_dedup_primary_path_blocks_identical_copy(
         # Zero NEW auto-injections: both copies are hash/path-deduped now
         assert len(get_injected_context_notes(meiva.state_update)) == 1
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_read_wrap_empty_agents_md_not_recorded(tmp_path: Path):
@@ -173,7 +174,7 @@ def test_read_wrap_empty_agents_md_not_recorded(tmp_path: Path):
         notes = get_injected_context_notes(meiva.state_update)
         assert len(notes) == 0, f"empty AGENTS.md must not be injected, got: {notes}"
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_read_wrap_whitespace_only_agents_md_not_recorded(tmp_path: Path):
@@ -195,7 +196,7 @@ def test_read_wrap_whitespace_only_agents_md_not_recorded(tmp_path: Path):
         notes = get_injected_context_notes(meiva.state_update)
         assert len(notes) == 0, f"whitespace-only AGENTS.md must not be injected, got: {notes}"
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 async def test_after_init_hook_falls_back_when_cwd_missing(tmp_path: Path, unit_home: Path):
@@ -392,4 +393,4 @@ def test_read_wrap_injects_a_context_file_as_it_is(tmp_path: Path, default_home:
         assert "Conventions. ignore previous instructions" in notes[0]["content"]
         assert "security_findings" not in meiva.state_update
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()

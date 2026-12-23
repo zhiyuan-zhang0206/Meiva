@@ -10,6 +10,7 @@ import pytest
 
 from meiva.sdk_surface import install, process_context
 from meiva.sdk_surface.installation import NO_SURFACE
+from meiva.tests.fixtures.exec_slot import unbind_exec_turn
 from meiva_harness.agent.state import build_agent_state
 from meiva_harness.features.code import _state_access
 from meiva_harness.features.code.tests.surface_support import code_registry
@@ -20,7 +21,7 @@ def _installed_surface() -> Iterator[None]:
     _ = install.install(NO_SURFACE)
     yield
     _ = install.uninstall()
-    process_context.unbind_exec_turn()
+    unbind_exec_turn()
 
 
 # meiva:note

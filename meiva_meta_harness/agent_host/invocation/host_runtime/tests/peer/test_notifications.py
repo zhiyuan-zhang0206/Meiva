@@ -69,7 +69,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection imp
     RecordProfile,
     write_projection,
 )
-from meiva_meta_harness.browser_http.app import create_browser_app
+from meiva_meta_harness.browser_http.app import build_browser_fastapi_app
 from meiva_meta_harness.browser_http.notification_wire import (
     NotificationSnapshot,
     question_tag,
@@ -288,7 +288,7 @@ def _self_capability(world: _World, *, alias_for: Callable[[UUID], int | None]) 
 
 def _browser_app(world: _World, *, notifications: bool = True):
     handlers = _handlers(world, notifications=notifications)
-    return create_browser_app(
+    return build_browser_fastapi_app(
         local_route_caller(handlers),
         gateway_token_digest=hashlib.sha256(_BEARER.encode()).hexdigest(),
         monotonic=lambda: 100.0,

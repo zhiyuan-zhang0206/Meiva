@@ -12,16 +12,11 @@ from base.api_contracts.agent_contract import DEFAULT_HARNESS
 from meiva.sdk_surface import process_context
 from meiva.sdk_surface.process_context import MeivaContext
 from meiva.sdk_surface.pure.caller.identity_plan import (
-    ActorFacts,
-    actor_after_external,
-    actor_before_external,
     caller_facts,
     meiva_harness_refusal,
     self_action_refusal,
 )
 from meiva.support.context.identity import AgentIdentity
-
-from .installation import installed
 
 
 def _bound(context: MeivaContext | None = None) -> AgentIdentity | None:
@@ -91,43 +86,6 @@ def require_agent_id(context: MeivaContext | None = None) -> UUID:
             "of a shell session launched by one"
         )
     return resolved
-
-
-def require_actor(context: MeivaContext | None = None) -> str:
-    """Return this process's asserted provenance.
-
-    A supplied host context is authoritative; without one, an explicit external
-    tool profile precedes the local SDK context's actor and agent identity.
-    These provenance channels do not replace the gateway's credential checks.
-
-    Use at every call site that stamps provenance into durable data (spawner /
-    message source). Fails fast if neither a system actor nor an agent id was
-    established, instead of letting a malformed ``agent:None`` leak into the DB.
-
-    Raises:
-        RuntimeError: no actor or agent identity is available.
-    """
-    facts = ActorFacts(
-        context_supplied=context is not None,
-        identity=caller_facts(_bound(context)),
-    )
-    early = actor_before_external(facts)
-    if early is not None:
-        return early
-    installation = installed()
-    external = None if installation is None else installation.external_caller
-    decision = actor_after_external(facts, None if external is None else external.source())
-    if decision.actor is not None:
-        return decision.actor
-    if decision.recheck_load_failure:
-        from meiva.sdk_surface import sdk_disable
-
-        sdk_disable.raise_load_failure()
-    raise RuntimeError(
-        "this process has no established actor or agent identity — "
-        "meiva.agents.spawn / send_message need one "
-        "(a bootstrapped agent process, or a context with an actor for a system principal)"
-    )
 
 
 def assert_self_action(action: str) -> None:

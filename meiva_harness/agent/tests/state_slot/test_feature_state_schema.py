@@ -22,7 +22,6 @@ from meiva_harness.agent.state import (
     BaseAgentState,
     PluginStateHandle,
     build_agent_state,
-    checkpoint_msgpack_allowlist,
     plugin_state_schema,
     validate_plugin_state_keys,
 )
@@ -157,16 +156,6 @@ def test_the_handle_routes_base_fields_bare_and_private_fields_prefixed() -> Non
     handle = PluginStateHandle(_MessagesDeclaring, "demo")
 
     assert handle._channel_keys == {"messages": "messages", "note": "demo__note"}
-
-
-def test_the_allowlist_includes_a_plugin_class_only_when_passed_it() -> None:
-    entry = (_Private.__module__, _Private.__name__)
-
-    assert entry not in checkpoint_msgpack_allowlist()
-    assert entry in checkpoint_msgpack_allowlist((_Private,))
-    # The classes a built AgentState carries are what a serializer holding that class gets.
-    state_cls = build_agent_state(_registry(("demo", _Private)))
-    assert entry in checkpoint_msgpack_allowlist(_declared_classes(state_cls))
 
 
 def test_building_the_state_class_binds_nothing_into_the_module() -> None:

@@ -44,7 +44,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.tab
     OperationTable,
     UserBinding,
 )
-from meiva_meta_harness.browser_http.app import create_browser_app
+from meiva_meta_harness.browser_http.app import build_browser_fastapi_app
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
 
 
@@ -217,7 +217,7 @@ async def test_user_session_transport_requires_authentication(tmp_path: Path) ->
         return Response(b'{"agents":[]}', media_type="application/json")
 
     token = "b" * 40
-    app = create_browser_app(
+    app = build_browser_fastapi_app(
         call_host,
         gateway_token_digest=sha256(token.encode()).hexdigest(),
         monotonic=lambda: 0.0,

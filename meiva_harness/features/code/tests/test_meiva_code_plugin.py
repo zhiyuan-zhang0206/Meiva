@@ -17,6 +17,7 @@ from base.host.env.tests.configuration import SettingValues
 from meiva.sdk_surface import install, process_context
 from meiva.support.context.extensions import ExtensionRegistry
 from meiva.support.context.tests.agents import fixture_workspace
+from meiva.tests.fixtures.exec_slot import unbind_exec_turn
 from meiva.tests.fixtures.pin_agent import pin_agent
 from meiva.tests.fixtures.scripted_chat_model import Script, ScriptedModels, scripted
 from meiva_harness.agent.state import BaseAgentState, CompactState, build_agent_state
@@ -126,7 +127,7 @@ def test_get_cwd_returns_state_value(tmp_path: Path):
         assert result == Path(str(tmp_path))
         assert isinstance(result, Path)
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_files_module_docstring_keeps_core_path_claim(load_meiva_code_plugin: None) -> None:
@@ -153,7 +154,7 @@ def test_get_cwd_after_set_cwd_reads_new_value_without_changing_process_cwd(tmp_
         assert meiva.cwd.get() == p2.resolve()
         assert Path.cwd() == process_cwd
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_get_cwd_outside_turn_raises():
@@ -187,7 +188,7 @@ def test_set_cwd_writes_state_update(tmp_path: Path):
         meiva.cwd.set(tmp_path)
         assert meiva.state_update["cwd"] == str(tmp_path.resolve())
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_set_cwd_nonexistent_raises(tmp_path: Path):
@@ -200,7 +201,7 @@ def test_set_cwd_nonexistent_raises(tmp_path: Path):
             meiva.cwd.set(fake)
         assert "cwd" not in meiva.state_update
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_set_cwd_not_directory_raises(tmp_path: Path):
@@ -213,7 +214,7 @@ def test_set_cwd_not_directory_raises(tmp_path: Path):
         with pytest.raises(NotADirectoryError):
             meiva.cwd.set(f)
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_set_cwd_outside_turn_raises(tmp_path: Path):
@@ -275,7 +276,7 @@ def test_read_wrap_injects_agents_md(
         # injected_paths adds this AGENTS.md
         assert agents_path in meiva.state_update["meiva_code__injected_paths"]
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_read_wrap_injects_agents_and_claude(tmp_path: Path, default_home: Path):
@@ -304,7 +305,7 @@ def test_read_wrap_injects_agents_and_claude(tmp_path: Path, default_home: Path)
         assert agents_path in injected
         assert claude_path in injected
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_read_wrap_no_emoji_in_marker(tmp_path: Path, default_home: Path):
@@ -323,7 +324,7 @@ def test_read_wrap_no_emoji_in_marker(tmp_path: Path, default_home: Path):
             meiva.files.read("foo.py")
         assert "📎" not in buf.getvalue()  # emoji-ok: asserts the marker is emoji-free
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_read_wrap_dedup_via_injected_paths(tmp_path: Path, default_home: Path):
@@ -347,7 +348,7 @@ def test_read_wrap_dedup_via_injected_paths(tmp_path: Path, default_home: Path):
         # injected_paths unchanged → doesn't write update
         assert "meiva_code__injected_paths" not in meiva.state_update
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 # ── files.read wrap: line-range params (start/end/limit/with_line_numbers) ──
@@ -391,7 +392,7 @@ def test_read_wrap_forwards_line_range_in_turn(tmp_path: Path, default_home: Pat
             == "3: three\n4: four\n5: five\n"
         )
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_read_wrap_target_is_agents_md_marks_but_not_prints(tmp_path: Path, default_home: Path):
@@ -420,7 +421,7 @@ def test_read_wrap_target_is_agents_md_marks_but_not_prints(tmp_path: Path, defa
         )  # no longer print marker (avoid double surface)
         assert str(agents_md.resolve()) in meiva.state_update["meiva_code__injected_paths"]
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_read_wrap_target_is_claude_md_marks_but_not_prints(tmp_path: Path, default_home: Path):
@@ -443,7 +444,7 @@ def test_read_wrap_target_is_claude_md_marks_but_not_prints(tmp_path: Path, defa
         assert "Project CLAUDE.md from" not in buf.getvalue()  # no re-print marker
         assert str(claude_md.resolve()) in meiva.state_update["meiva_code__injected_paths"]
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_read_wrap_target_agents_md_via_symlink_still_primary(tmp_path: Path, default_home: Path):
@@ -471,7 +472,7 @@ def test_read_wrap_target_agents_md_via_symlink_still_primary(tmp_path: Path, de
         # injected_paths adds AGENTS.md (resolved real path)
         assert str(agents_md.resolve()) in meiva.state_update["meiva_code__injected_paths"]
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_read_wrap_target_agents_md_then_sibling_no_reinject(tmp_path: Path, default_home: Path):
@@ -496,7 +497,7 @@ def test_read_wrap_target_agents_md_then_sibling_no_reinject(tmp_path: Path, def
         assert "Project AGENTS.md from" not in buf.getvalue()
         assert "PROJECT" not in buf.getvalue()
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_read_wrap_compact_resets_injected_paths(tmp_path: Path, default_home: Path):
@@ -530,7 +531,7 @@ def test_read_wrap_compact_resets_injected_paths(tmp_path: Path, default_home: P
         assert "PROJECT" in notes[0]["content"]
         assert meiva.state_update["meiva_code__last_seen_compact"] == 1
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_read_wrap_compact_not_advanced_keeps_dedup(tmp_path: Path, default_home: Path):
@@ -563,7 +564,7 @@ def test_read_wrap_compact_not_advanced_keeps_dedup(tmp_path: Path, default_home
         assert "meiva_code__last_seen_compact" not in meiva.state_update
         assert "messages" not in meiva.state_update
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_read_wrap_dedup_within_same_turn(tmp_path: Path, default_home: Path):
@@ -589,7 +590,7 @@ def test_read_wrap_dedup_within_same_turn(tmp_path: Path, default_home: Path):
         assert len(notes) == 1
         assert "PROJECT" in notes[0]["content"]
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_read_wrap_resolves_relative_to_cwd(tmp_path: Path, default_home: Path):
@@ -612,7 +613,7 @@ def test_read_wrap_resolves_relative_to_cwd(tmp_path: Path, default_home: Path):
         assert len(notes) == 1
         assert "X" in notes[0]["content"]
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_read_wrap_no_agents_md_no_op(tmp_path: Path, default_home: Path):
@@ -631,7 +632,7 @@ def test_read_wrap_no_agents_md_no_op(tmp_path: Path, default_home: Path):
         assert buf.getvalue() == ""  # no injection
         assert "messages" not in meiva.state_update
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 # ── review-fix guard tests (I8/I9/I10) ──────────────────────────────────
@@ -686,7 +687,7 @@ def test_read_wrap_target_missing_still_injects(tmp_path: Path, default_home: Pa
         agents_path = str((repo / "AGENTS.md").resolve())
         assert f"Project AGENTS.md from {agents_path}:" == notes[0]["prefix"]
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 # ── project-local skill source (set_cwd surfaces + records) ────────────────
@@ -747,4 +748,4 @@ def test_read_wrap_oversized_agents_md_truncates_and_archives(
         assert str(files[0]) in notes[0]["content"]
         assert files[0].read_bytes() == big
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()

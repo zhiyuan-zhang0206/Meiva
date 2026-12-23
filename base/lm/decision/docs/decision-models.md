@@ -14,9 +14,9 @@ primitive from chat models, not a kind of chat model.
   models, requires_key=True)` in `providers/<vendor>/provider.py`, and the registry
   lists it. Decision prefixes may neither repeat nor nest.
 - Meiva Harness holds the same value as `ModelCatalog.decisions`. Decision ids never enter
-  `ModelCatalog.models`, so no `ModelSpec`, spawn dropdown entry, `validate_model_config`
-  success or `build_chat_model` dispatch exists for them; those two reject a decision id with
-  an explicit error. Its builder also refuses a chat prefix that overlaps a decision prefix of
+  `ModelCatalog.models`, so no `ModelSpec`, spawn dropdown entry or
+  `build_chat_model` dispatch exists for them; `build_chat_model` rejects a decision id with an
+  explicit error. Its builder also refuses a chat prefix that overlaps a decision prefix of
   another vendor. One vendor may hold both (`gpt-`), but the ids must be disjoint, which is why
   OpenAI's decision id is `gpt-6-luna-decisions` while the wire model is `gpt-6-luna`: the same
   wire model is priced differently (input only).

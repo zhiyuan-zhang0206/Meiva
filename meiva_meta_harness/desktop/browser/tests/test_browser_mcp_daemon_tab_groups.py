@@ -14,9 +14,9 @@ from base.clock.tests.fakes import system_clock
 from base.host.env.tests import port_lease
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser import page_lifecycle
-from meiva_meta_harness.desktop.browser.mcp_daemon import ChromeMcpDaemon, serve_with_upstream
+from meiva_meta_harness.desktop.browser.mcp_daemon import ChromeMcpDaemon
 from meiva_meta_harness.desktop.browser.tab_groups.grouping import AgentTabGroups, ExtensionWorker
-from meiva_meta_harness.desktop.browser.tests.fake_browser import FakeBrowser
+from meiva_meta_harness.desktop.browser.tests.fake_browser import FakeBrowser, serve_with_upstream
 from meiva_meta_harness.desktop.browser.tests.test_browser_mcp_daemon import (
     FakeUpstream,
     err,

@@ -85,14 +85,13 @@ def test_the_launch_environment_establishes_a_non_owning_identity() -> None:
     # A watcher / persistent-shell / schedule child: MEIVA_AGENT_ID forwarded in the env, no
     # explicit establish. Reading the identity establishes it from the env as a non-owner and
     # is_launched_child reports True — the signal that gates the lazy plugin-namespace load in
-    # meiva.__getattr__. require_actor derives `agent:<id>` from the same context.
+    # meiva.__getattr__.
     outcome = _probe("launched_identity", {"MEIVA_AGENT_ID": str(agent_uuid(42))})
     assert (outcome["agent_id"], outcome["owns_loop"], outcome["launched_child"]) == (
         str(agent_uuid(42)),
         False,
         True,
     )
-    assert outcome["actor"] == f"agent:{agent_uuid(42)}"
     # meiva:note
     # Turn metadata handed in explicitly never grants a launched script the turn loop.
     assert outcome["turn_agent_id"] == str(agent_uuid(5))
@@ -107,7 +106,6 @@ def test_a_process_nobody_launched_has_no_identity_and_no_context() -> None:
     outcome = _probe("unestablished_identity", {})
     assert outcome["agent_id"] is None
     assert "no established agent identity" in outcome["require_agent_id"]
-    assert "no established actor or agent identity" in outcome["require_actor"]
     assert "established agent identity" in outcome["assert_self_action"]
     assert "meiva.context requires an execution child" in outcome["context"]
     assert outcome["launched_child"] is False
@@ -120,27 +118,6 @@ def test_the_agent_process_is_never_a_launched_child() -> None:
     # lazily reloads plugins (which would clear its built-in hooks).
     pin_agent(7, owns_loop=True)
     assert agent_identity.is_launched_child() is False
-
-
-def test_actor_sets_system_principal() -> None:
-    pin_agent(None, actor="schedule:7")
-    assert agent_identity.require_actor() == "schedule:7"
-
-
-def test_require_actor_derives_agent_when_no_actor() -> None:
-    pin_agent(42, owns_loop=True)  # no actor
-    assert agent_identity.require_actor() == f"agent:{agent_uuid(42)}"
-
-
-def test_actor_takes_precedence_over_agent_id() -> None:
-    pin_agent(5, owns_loop=True, actor="schedule:9")
-    assert agent_identity.require_actor() == "schedule:9"
-
-
-def test_require_actor_raises_with_no_identity() -> None:
-    pin_agent(None)
-    with pytest.raises(RuntimeError, match="no established actor or agent identity"):
-        agent_identity.require_actor()
 
 
 def test_compact_refuses_from_launched_script() -> None:

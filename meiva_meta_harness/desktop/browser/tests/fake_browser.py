@@ -10,10 +10,18 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Mapping
+from contextlib import AsyncExitStack
+from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
+from mcp import ClientSession
+
+from base.clock import Clock
+from meiva_meta_harness.desktop.browser import page_lifecycle
+from meiva_meta_harness.desktop.browser.mcp_daemon import serve_daemon_loop
 from meiva_meta_harness.desktop.browser.tab_groups.grouping import agent_id_of_title, group_title
 from meiva_meta_harness.desktop.browser.tab_groups.page_ledger import PageRecord, TabState
 
@@ -229,3 +237,27 @@ class FakeBrowser:
         self.closed.append(target_id)
         self._forget(target_id)
         return True
+
+
+# meiva:note
+# The daemon loop over an upstream session and exit stack the test already holds.
+async def serve_with_upstream(
+    *,
+    home: Path,
+    browser_cdp_port: int,
+    stop: asyncio.Event,
+    upstream: ClientSession,
+    current_stack: AsyncExitStack | None,
+    clock: Clock,
+) -> None:
+    async def existing_upstream() -> tuple[ClientSession, AsyncExitStack | None]:
+        return upstream, current_stack
+
+    await serve_daemon_loop(
+        home=home,
+        browser_cdp_port=browser_cdp_port,
+        stop=stop,
+        clock=clock,
+        default_ttl_seconds=page_lifecycle.DEFAULT_PAGE_TTL_SECONDS,
+        open_upstream=existing_upstream,
+    )

@@ -10,7 +10,6 @@ Its component nodes describe the current contracts and implementation.
   ([launchable set and the birth gate](harness/launchable-and-birth.md),
   [which models a harness runs](harness/harness-models.md)).
 - [Agent inbox](../../domain/inbox/README.md) — Agent inbox.
-- [External Caller Profiles](../../../base/agents/messages/docs/external_caller.md) — External Caller Profiles.
 - [Message Metadata Contract](../../../base/agents/messages/docs/kwargs.md) — Message Metadata Contract.
 - [SDK-call counting](../../../meiva/support/sdk/docs/call-counting.md) — The per-execution tally of public SDK calls.
 

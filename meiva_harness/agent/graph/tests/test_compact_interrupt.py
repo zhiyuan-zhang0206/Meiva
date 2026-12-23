@@ -38,7 +38,8 @@ from meiva_harness.agent.graph.hooks.tests.scripted_model import HangingSummariz
 from meiva_harness.agent.graph.interrupt.tests.meiva_harness_host import as_meiva_harness_host
 from meiva_harness.agent.graph.interrupt.tests.meiva_harness_stops import ScriptedStops
 from meiva_harness.agent.graph.llm.node import llm_node
-from meiva_harness.agent.state import AgentState, CompactState, checkpoint_msgpack_allowlist
+from meiva_harness.agent.state import AgentState, CompactState
+from meiva_harness.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 from meiva_harness.lm.catalog import require_model_catalog
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
@@ -149,7 +150,7 @@ async def test_auto_compaction_cancels_at_llm_node_without_replacing_context(
 
 
 def _round_tripped(messages: Sequence[BaseMessage]) -> list[BaseMessage]:
-    serde = JsonPlusSerializer(allowed_msgpack_modules=checkpoint_msgpack_allowlist())
+    serde = JsonPlusSerializer(allowed_msgpack_modules=STATIC_CHECKPOINT_MSGPACK_TYPES)
     restored = object_of(serde.loads_typed, serde.dumps_typed(list(messages)))
     assert is_object_list(restored)
     round_tripped = [message for message in restored if isinstance(message, BaseMessage)]

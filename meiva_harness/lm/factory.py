@@ -83,12 +83,6 @@ if TYPE_CHECKING:
     from langchain_core.language_models.chat_models import BaseChatModel
 from loguru import logger
 
-from base.api_contracts.agent_contract import (
-    DEFAULT_HARNESS,
-    Harness,
-    HarnessAdapterKind,
-    harness_adapter_facts,
-)
 from base.api_contracts.harness.model.model_catalog import (
     attach_modalities_for_model as attach_modalities_for_model,  # re-exported resolution
 )
@@ -100,13 +94,9 @@ from base.api_contracts.harness.model.model_catalog import (
     resolve_setting,
 )
 
-# Reasoning-effort dispatch lives in the companion module base/api_contracts/harness/model/reasoning_effort.py
-# (split for the file-size ceiling); per-model facts and the media-capability
-# resolution live in base/api_contracts/harness/model/model_catalog.py. Both are re-imported here so
-# factory stays the catalog import surface for callers and tests.
-from base.api_contracts.harness.model.reasoning_effort import (
-    validate_effort as validate_effort,
-)  # re-exported (tests import it via factory)
+# Per-model facts and the media-capability resolution live in
+# base/api_contracts/harness/model/model_catalog.py and are re-imported here so factory stays the
+# catalog import surface for callers and tests.
 from base.host.env.agent_slices import ModelOverrides, PromptCacheTtl
 from base.lm.provider_keys import ProviderKeys
 from meiva_harness.lm import provider_api
@@ -149,105 +139,12 @@ def process_provider_keys(catalog: ModelCatalog, *, environ: Mapping[str, str]) 
 # meiva:note
 # Provider dispatch prefix/key → (display name, key env var).
 #
-# The single source for `_ensure_provider_key`.
+# Names the key a provider failure message points at.
 def provider_key_map(*, catalog: ModelCatalog) -> dict[str, tuple[str, str]]:
     return {
         binding.provider_key or prefix: (binding.display_name, binding.key_env)
         for prefix, binding in catalog.bindings.items()
     }
-
-
-# meiva:note
-# Validate the selected model and its explicit effort.
-#
-# Resolves the effective model from ``config.llm_model`` first, falling back
-# to the caller-supplied ``model``, then checks:
-# 1. The model name is a spawnable model of the catalog.
-# 2. An explicit effort is one of the selected model's declared options.
-#
-# Launch credentials are `validate_model_launch`'s: a config-only edit does not
-# need them.
-#
-# Args:
-#     model: explicit model argument. Ignored when
-#         ``config["llm_model"]`` is set.
-#     config: per-agent config overlay, may contain ``llm_model``.
-#
-# Returns:
-#     The resolved model name on success — the caller may use it directly.
-#
-# Raises:
-#     ValueError: model unknown or its effort unsupported. The message is
-#         user-facing (fit for an HTTP 400 body).
-def validate_model_config(
-    *,
-    model: str | None = None,
-    config: dict[str, object] | None = None,
-    catalog: ModelCatalog,
-    harness: Harness = DEFAULT_HARNESS,
-    require_effort: bool = False,
-) -> str:
-    # Resolve effective model: per-agent configuration wins over the model argument.
-    effective_model: str | None = None
-    if config is not None:
-        m = config.get("llm_model")
-        if isinstance(m, str):
-            effective_model = m
-    if effective_model is None and model is not None:
-        effective_model = model
-    if effective_model is None or not effective_model.strip():
-        raise ValueError("no model configured — provide an explicit llm_model")
-
-    if harness_adapter_facts(harness).kind is HarnessAdapterKind.EXTERNAL_CLI:
-        _reject_decision_model(effective_model, catalog=catalog)
-        if config is not None:
-            effort = config.get("reasoning_effort")
-            if effort is not None and not isinstance(effort, str):
-                raise ValueError("reasoning_effort must be a string")
-        return effective_model
-
-    effective_model = resolve_available_model(effective_model, models=catalog.models)
-
-    # 1. Model must be registered.
-    _reject_decision_model(effective_model, catalog=catalog)
-    all_models: list[str] = [m for models in catalog.supported_models.values() for m in models]
-    if effective_model not in all_models:
-        raise ValueError(
-            f"unknown model {effective_model!r}. Available models: " + ", ".join(sorted(all_models))
-        )
-
-    _validate_model_effort(effective_model, config, catalog=catalog, require=require_effort)
-    return effective_model
-
-
-# meiva:note
-# `validate_model_config` plus the launch credentials of the resolved model.
-#
-# Called at the spawn boundary (gateway keyed spawn handler) to fail
-# fast before forwarding to the runner — a 400 with a clear message is
-# better than an agent process starting and silently hanging. The model's provider
-# key must be in ``keys`` for native execution, unless an LLM override is active
-# (e2e tests inject fake chat models). External harnesses use their CLI login.
-def validate_model_launch(
-    *,
-    model: str | None = None,
-    config: dict[str, object] | None = None,
-    catalog: ModelCatalog,
-    keys: ProviderKeys,
-    llm_override: str,
-    harness: Harness = DEFAULT_HARNESS,
-    require_effort: bool = False,
-) -> str:
-    effective_model = validate_model_config(
-        model=model,
-        config=config,
-        catalog=catalog,
-        harness=harness,
-        require_effort=require_effort,
-    )
-    if harness_adapter_facts(harness).kind is HarnessAdapterKind.BUILT_IN and not llm_override:
-        _ensure_provider_key(effective_model, catalog=catalog, keys=keys)
-    return effective_model
 
 
 def _reject_decision_model(model: str, *, catalog: ModelCatalog) -> None:
@@ -257,52 +154,6 @@ def _reject_decision_model(model: str, *, catalog: ModelCatalog) -> None:
             f"{model!r} is a decision model, not a chat model — it cannot be used as an agent "
             "or chat model; call base.lm.decision.call.decide() instead"
         )
-
-
-def _validate_model_effort(
-    model: str, config: dict[str, object] | None, *, catalog: ModelCatalog, require: bool = False
-) -> None:
-    """Reject unsupported explicit effort before spawn or override dispatch.
-
-    `require` is the birth rule: a model with effort levels must be given one explicitly, and a
-    model without levels must not be (a stored legacy config reaches launch with `require` off).
-    """
-    effort = config.get("reasoning_effort") if config is not None else None
-    if not isinstance(effort, str) and effort is not None:
-        # Spawn handlers translate ValueError into an HTTP 400 response.
-        raise ValueError("reasoning_effort must be a string")
-    levels = catalog.models[model].effort_levels or ()
-    if effort is None or effort == "":
-        if require and levels:
-            raise ValueError(
-                f"reasoning_effort must be explicitly provided with llm_model {model!r} "
-                f"(supported: {', '.join(levels)})"
-            )
-        return
-    validate_effort(effort, levels, target=model)
-
-
-# meiva:note
-# Fail fast when the effective model's provider API key is not in ``keys``.
-#
-# Drives the lookup from `provider_key_map()`. An unregistered model that slipped past the
-# spawnable-model check raises.
-def _ensure_provider_key(
-    effective_model: str, *, catalog: ModelCatalog, keys: ProviderKeys
-) -> None:
-    for prefix, (_display, env_var) in provider_key_map(catalog=catalog).items():
-        if not effective_model.startswith(prefix):
-            continue
-        if keys.present(env_var):
-            return
-        raise ValueError(
-            f"{effective_model} requires {env_var} which is not configured on this unit — set "
-            "it in the host credentials file or the launch environment, then restart the service"
-        )
-    raise ValueError(
-        f"no provider mapping for model {effective_model!r} — "
-        "register the provider that owns its prefix"
-    )
 
 
 def resolve_override(override: str, model: str, *, agent_id: UUID | None = None) -> BaseChatModel:

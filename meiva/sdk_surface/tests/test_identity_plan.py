@@ -7,10 +7,7 @@ from __future__ import annotations
 import pytest
 
 from meiva.sdk_surface.pure.caller.identity_plan import (
-    ActorFacts,
     CallerFacts,
-    actor_after_external,
-    actor_before_external,
     self_action_refusal,
 )
 from meiva.sdk_surface.pure.plans.load_plan import (
@@ -31,61 +28,14 @@ from meiva.support.context.tests.agents import agent_uuid
 def _caller(
     agent_id: int | None = 7,
     *,
-    actor: str | None = None,
     owns_loop: bool = True,
     harness: str = "meiva",
 ) -> CallerFacts:
     return CallerFacts(
         agent_id=None if agent_id is None else agent_uuid(agent_id),
-        actor=actor,
         owns_loop=owns_loop,
         harness=harness,
     )
-
-
-# meiva:note
-# --- who is acting ---
-
-
-@pytest.mark.parametrize(
-    ("supplied", "identity", "expected"),
-    [
-        (True, _caller(42, actor="schedule:9"), "schedule:9"),
-        (True, _caller(42), f"agent:{agent_uuid(42)}"),
-        (True, _caller(None), None),
-        (False, _caller(42, actor="schedule:9"), None),
-        (True, None, None),
-    ],
-)
-def test_the_actor_before_the_external_profile(
-    supplied: bool, identity: CallerFacts | None, expected: str | None
-) -> None:
-    facts = ActorFacts(context_supplied=supplied, identity=identity)
-    assert actor_before_external(facts) == expected
-
-
-@pytest.mark.parametrize(
-    ("supplied", "identity", "external", "actor", "recheck"),
-    [
-        (False, _caller(42), "external_agent:codex", "external_agent:codex", False),
-        (False, _caller(42, actor="schedule:7"), None, "schedule:7", False),
-        (False, _caller(42), None, f"agent:{agent_uuid(42)}", False),
-        (False, _caller(None), None, None, False),
-        (False, None, None, None, True),
-        (True, None, None, None, False),
-    ],
-)
-def test_the_actor_after_the_external_profile(
-    supplied: bool,
-    identity: CallerFacts | None,
-    external: str | None,
-    actor: str | None,
-    recheck: bool,
-) -> None:
-    decision = actor_after_external(
-        ActorFacts(context_supplied=supplied, identity=identity), external
-    )
-    assert (decision.actor, decision.recheck_load_failure) == (actor, recheck)
 
 
 def test_self_actions_need_a_loop_owner_with_an_agent_id() -> None:
@@ -140,15 +90,14 @@ def test_the_load_step_follows_the_slot_and_the_request(facts: LoadFacts, plan: 
 @pytest.mark.parametrize(
     ("facts", "launched"),
     [
-        (LaunchFacts(True, False, None, True), False),
-        (LaunchFacts(False, True, IdentityFacts(True, False), False), True),
-        (LaunchFacts(False, True, IdentityFacts(False, False, True), False), True),
-        (LaunchFacts(False, True, IdentityFacts(True, True), True), False),
-        (LaunchFacts(False, True, IdentityFacts(False, False), True), False),
-        (LaunchFacts(False, True, None, True), False),
-        (LaunchFacts(False, False, None, True), True),
-        (LaunchFacts(False, False, None, False, True), True),
-        (LaunchFacts(False, False, None, False), False),
+        (LaunchFacts(True, IdentityFacts(True, False), False), True),
+        (LaunchFacts(True, IdentityFacts(False, False, True), False), True),
+        (LaunchFacts(True, IdentityFacts(True, True), True), False),
+        (LaunchFacts(True, IdentityFacts(False, False), True), False),
+        (LaunchFacts(True, None, True), False),
+        (LaunchFacts(False, None, True), True),
+        (LaunchFacts(False, None, False, True), True),
+        (LaunchFacts(False, None, False), False),
     ],
 )
 def test_a_process_is_launched_by_its_bound_identity_or_else_by_the_environment(

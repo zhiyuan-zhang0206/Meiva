@@ -26,6 +26,5 @@ from base.api_contracts.harness.question import parse_numbered_answer as parse_n
 from base.api_contracts.harness.question import parse_question as parse_question
 from base.api_contracts.harness.question import question_instructions as question_instructions
 from base.api_contracts.harness.question import validate_answer as validate_answer
-from base.api_contracts.harness.timeline_item import ResolvedTimelineBody as ResolvedTimelineBody
 from base.api_contracts.harness.timeline_item import TimelineItem as TimelineItem
 from base.api_contracts.harness.timeline_item import work_item_id as work_item_id

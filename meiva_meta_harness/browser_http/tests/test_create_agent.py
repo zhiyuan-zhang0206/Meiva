@@ -12,7 +12,7 @@ from fastapi import Response
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.host.create_agent import CreateAgentResult, CreateAgentSubmission
-from meiva_meta_harness.browser_http.app import create_browser_app
+from meiva_meta_harness.browser_http.app import build_browser_fastapi_app
 
 _BEARER = "create-agent-fixture-bearer-token-123456"
 _AGENT = UUID("0190a000-0000-7000-8000-000000000777")
@@ -38,7 +38,7 @@ async def test_browser_create_agent_routes_validate_and_require_auth(tmp_path: P
         )
         return Response(result.model_dump_json(), status_code=201, media_type="application/json")
 
-    app = create_browser_app(
+    app = build_browser_fastapi_app(
         call_host,
         gateway_token_digest=sha256(_BEARER.encode()).hexdigest(),
         monotonic=lambda: 0.0,

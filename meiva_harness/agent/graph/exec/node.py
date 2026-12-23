@@ -632,6 +632,3 @@ async def exec_node_impl(
     update["messages"] = replacements + results + notes
     update["pending_exec_notes"] = []
     return Command[ExecGoto](update=update, goto=CLAIM)
-
-
-_exec_node_impl = exec_node_impl

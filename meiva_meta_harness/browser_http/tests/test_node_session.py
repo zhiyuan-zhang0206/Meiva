@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, FastAPI, Response
 from starlette.types import ASGIApp
 
 from base.host.net.auth import new_session_id
-from meiva_meta_harness.browser_http.app import create_browser_app
+from meiva_meta_harness.browser_http.app import build_browser_fastapi_app, with_release_header
 from meiva_meta_harness.browser_http.contracts.user_capability import HostLocalAction
 from meiva_meta_harness.browser_http.session import NodeSessions
 from meiva_meta_harness.storage.schemas.browser_sessions import BROWSER_SESSIONS_DB
@@ -235,15 +235,18 @@ async def test_session_cookie_survives_app_restart_and_fails_on_token_rotation(
         return Response(b'{"commands":[]}', status_code=200, media_type="application/json")
 
     def build_app(*, bearer: str, commit_sha: str, monotonic_s: float) -> ASGIApp:
-        return create_browser_app(
-            call_host,
-            gateway_token_digest=sha256(bearer.encode()).hexdigest(),
-            monotonic=lambda: monotonic_s,
-            wall_clock=lambda: wall[0],
-            mint_session=lambda: new_session_id(SystemRandom()),
-            browser_origins=(_FIRST,),
-            session_db_path=db_path,
-            commit_sha=commit_sha,
+        return with_release_header(
+            build_browser_fastapi_app(
+                call_host,
+                gateway_token_digest=sha256(bearer.encode()).hexdigest(),
+                monotonic=lambda: monotonic_s,
+                wall_clock=lambda: wall[0],
+                mint_session=lambda: new_session_id(SystemRandom()),
+                browser_origins=(_FIRST,),
+                session_db_path=db_path,
+                commit_sha=commit_sha,
+            ),
+            f"rel-{commit_sha}",
         )
 
     before_restart = build_app(bearer=_BEARER, commit_sha="1111111111", monotonic_s=500.0)
