@@ -32,6 +32,18 @@ agent: it sends the call there. A wrapped 404 marked `not_hosted` says that host
 nothing, and only then does the relay ask who has the agent and send the call there.
 Any other answer, an unreachable host and a timeout end the call.
 
+## Roster answers
+
+A Host's roster answer (`user-peer-roster`) grows with what it shows, not with its registry.
+It carries its rows, their workers, every nesting the user set, and the birth edges above the
+Agents those mention, as far as this Host has them. A chain that leaves the Host is finished by
+the reader: it asks every peer who created the missing Agents (`user-peer-births`), one Host
+further each round, and remembers the answers, since a birth never changes. Nestings do change,
+so they are only taken from the latest answers. An Agent that no Host knows, when every Host
+answered, is remembered as having nothing above it. The roster and its births rounds share one
+read deadline; a chain not finished by then, or through a silent Host's Agent that no earlier
+read asked about, ends there.
+
 ## Peer HTTP wires
 
 Every `/host-local` peer route takes its request and reply shapes

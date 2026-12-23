@@ -27,6 +27,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_dire
     DirectoryUnavailableError,
     HostDirectorySnapshot,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.lineage import (
+    lineage,
+    named_agents,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.scope import (
     JSONAnswer,
 )
@@ -52,11 +56,14 @@ from meiva_meta_harness.fleet.user.directory import PeerDirectory
 from meiva_meta_harness.fleet.user.user_wire import (
     MAX_USER_REPLY,
     MAX_USER_REQUEST,
+    USER_BIRTHS_PATH,
     USER_DIRECTORY_PATH,
     USER_NOTIFICATIONS_PATH,
     USER_PEER_PATH,
     USER_ROSTER_PATH,
     USER_SUBTREE_PATH,
+    PeerBirthsReply,
+    PeerBirthsRequest,
     PeerDirectoryRequest,
     PeerNotificationsReply,
     PeerNotificationsRequest,
@@ -158,6 +165,9 @@ class UserRelay:
     )
     # The peers that answered the latest roster read: only their rows say where to send a call.
     answering: set[str] = field(default_factory=set[str], init=False)
+    # Who created whom, as far as any roster read has asked. It never changes, so it is asked
+    # once; a nesting does change, and every roster answer carries all of them.
+    births: dict[UUID, UUID | None] = field(default_factory=dict[UUID, UUID | None], init=False)
 
     @property
     def _this_host(self) -> str:
@@ -305,6 +315,8 @@ class UserRelay:
         except ValueError:
             return _error_answer(400, "user live roster takes only a focus")
         request = PeerDirectoryRequest(ingress=self._this_host, focus=focus).wire()
+        # One deadline for the whole read: the roster and every round of births after it.
+        deadline = asyncio.get_running_loop().time() + PULL_TIMEOUT_S
         try:
             local, remote = await asyncio.gather(
                 self.local.local_roster(focus),
@@ -333,7 +345,67 @@ class UserRelay:
         )
         self.answering.difference_update(remote.unavailable_hosts)
         self.answering.update(remote.replies)
-        return roster_answer(focus, (*remembered, *replies), remote.unavailable_hosts)
+        snapshots = (*remembered, *replies)
+        try:
+            await self._complete_births(snapshots, remote.unavailable_hosts, deadline)
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
+            return _unavailable()
+        return roster_answer(focus, snapshots, remote.unavailable_hosts, self.births)
+
+    async def _complete_births(
+        self,
+        snapshots: tuple[LocalRosterSnapshot, ...],
+        silent: tuple[str, ...],
+        deadline: float,
+    ) -> None:
+        """Ask for the birth edges above the listed Agents that no answer carried: a chain that
+        leaves the Host that answered. Each round follows it one Host further, until `deadline`;
+        the roster is then drawn with what is known."""
+        named: set[UUID] = set()
+        for snapshot in snapshots:
+            self.births.update(snapshot.parents)
+            self.births.update(dict.fromkeys(snapshot.parentless))
+            named.update(named_agents(snapshot.agents, snapshot.workers))
+            named.update(snapshot.nested, snapshot.nested.values())
+        asked: set[UUID] = set()
+        while missing := lineage(named, self.births) - self.births.keys() - asked:
+            asked |= missing
+            self.births.update(await self.local.local_births(missing))
+            if not (missing := missing - self.births.keys()):
+                continue
+            if (left := deadline - asyncio.get_running_loop().time()) <= 0:
+                return
+            request = PeerBirthsRequest(ingress=self._this_host, agents=tuple(sorted(missing)))
+            remote = await ask_all(
+                self.exchange,
+                self._remote_hosts() - set(silent),
+                USER_BIRTHS_PATH,
+                request.wire(),
+                PeerBirthsReply.model_validate_json,
+                limit=MAX_USER_REPLY,
+                timeout=left,
+            )
+            for reply in remote.replies.values():
+                self.births.update(reply.births)
+            # Every Host answered and none knows them: nothing is above, so ask no more.
+            if not silent and not remote.unavailable_hosts:
+                self.births.update(dict.fromkeys(missing - self.births.keys()))
+
+    async def receive_births(self, raw: bytes) -> JSONAnswer:
+        if len(raw) > MAX_USER_REQUEST:
+            return _peer_refused()
+        try:
+            request = PeerBirthsRequest.model_validate_json(raw)
+        except ValueError:
+            return _peer_refused()
+        if not self._trusted_ingress(request.ingress):
+            return _peer_refused()
+        try:
+            births = await self.local.local_births(frozenset(request.agents))
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
+            return _unavailable()
+        reply = PeerBirthsReply(node=self._this_host, births=births).wire()
+        return (200, reply, _JSON_CONTENT) if len(reply) <= MAX_USER_REPLY else _unavailable()
 
     async def agent_liveness(self, agent: UUID) -> ClusterLiveness:
         return await self.local.agent_liveness(agent, self._peer_subtrees)
@@ -417,6 +489,7 @@ class UserRelay:
             PeerRoute(USER_ROSTER_PATH, self.receive_roster, MAX_USER_REQUEST),
             PeerRoute(USER_NOTIFICATIONS_PATH, self.receive_notifications, MAX_USER_REQUEST),
             PeerRoute(USER_SUBTREE_PATH, self.receive_subtree, MAX_USER_REQUEST),
+            PeerRoute(USER_BIRTHS_PATH, self.receive_births, MAX_USER_REQUEST),
         )
 
     async def peer_agent_rows(self) -> tuple[dict[str, tuple[RosterAgent, ...]], set[str]]:

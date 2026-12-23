@@ -4,7 +4,7 @@ A parent the user set wins over the birth one. Nothing else combines the two: co
 the result of `effective_parents`.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from uuid import UUID
 
 from base.api_contracts.conversation.live_chat import (
@@ -39,6 +39,37 @@ def _on_cycle(agent: UUID, parents: Mapping[UUID, UUID]) -> bool:
         seen.add(current)
         current = parents.get(current)
     return False
+
+
+def lineage(agents: Iterable[UUID], births: Mapping[UUID, UUID | None]) -> set[UUID]:
+    """`agents` and every Agent above them by birth, as far up as `births` says."""
+    found = set(agents)
+    pending = list(found)
+    while pending:
+        above = births.get(pending.pop())
+        if above is not None and above not in found:
+            found.add(above)
+            pending.append(above)
+    return found
+
+
+def named_agents(
+    rows: Iterable[LiveUserAgent], observations: Iterable[WorkerObservation]
+) -> Iterator[UUID]:
+    """Every Agent that roster rows and worker observations mention."""
+    listed = list(observations)
+    for row in rows:
+        yield row.agent
+        if row.parent is not None:
+            yield row.parent.agent
+        if row.nested_under is not None:
+            yield row.nested_under
+        listed.extend(row.worker_observations or ())
+        yield from (one.agent for one in row.descendants or () if one.agent is not None)
+    for item in listed:
+        yield item.parent
+        if item.worker.agent is not None:
+            yield item.worker.agent
 
 
 def nest_observations(
