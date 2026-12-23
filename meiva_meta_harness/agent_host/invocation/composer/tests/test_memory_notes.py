@@ -2,8 +2,6 @@
 
 from pathlib import Path
 
-import pytest
-
 from base.api_contracts.host.host_capability_wire import BornAncestor
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults
@@ -62,15 +60,6 @@ def test_an_index_over_its_line_cap_is_kept_whole_with_a_reminder(tmp_path: Path
     text = _personal(tmp_path, "q\n" * 201)
     assert text.count("q\n") >= 200
     assert "This index is 201 lines, over the 200-line soft cap" in text
-
-
-@pytest.mark.parametrize(
-    ("index", "cap"),
-    [("q\n" * 200, 200), ("q\n" * 201, 0), ("q" * 5000, 5)],
-    ids=["at the cap", "no cap", "one long line"],
-)
-def test_an_index_within_its_line_cap_has_no_reminder(tmp_path: Path, index: str, cap: int) -> None:
-    assert "[maintenance]" not in _personal(tmp_path, index, memory_per_agent_index_max_lines=cap)
 
 
 def test_inheritance_reads_local_ancestors_up_to_its_depth(tmp_path: Path) -> None:

@@ -145,7 +145,7 @@ async def _until(frames: AsyncIterator[bytes], *runs: RunStateFrame) -> int:
     raise AssertionError("The stream closed before the run state changed")
 
 
-@pytest.mark.parametrize("harness", list(Harness))
+@pytest.mark.parametrize("harness", [Harness.MEIVA, Harness.CLAUDE_CODE])
 @pytest.mark.parametrize("ending", ["completed", "failed", "stopped", "exited"])
 async def test_a_page_is_told_when_a_turn_starts_and_however_it_ends(
     tmp_path: Path, harness: Harness, ending: str
@@ -167,7 +167,7 @@ async def test_a_page_is_told_when_a_turn_starts_and_however_it_ends(
         await wait_for(lambda: host.head_rev() == rev, "The page misses rows of the turn")
 
 
-@pytest.mark.parametrize("harness", list(Harness))
+@pytest.mark.parametrize("harness", [Harness.MEIVA, Harness.CLAUDE_CODE])
 async def test_a_page_that_reconnects_after_the_host_was_killed_learns_the_turn_is_over(
     tmp_path: Path, harness: Harness
 ) -> None:

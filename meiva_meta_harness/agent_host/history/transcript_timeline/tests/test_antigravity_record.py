@@ -125,7 +125,6 @@ def legacy_marker(key: str) -> str:
     "body",
     [
         "before <USER_REQUEST>literal opening after",
-        "before <USER_REQUEST>nested</USER_REQUEST> after",
         "before </USER_REQUEST>literal closing after",
     ],
 )

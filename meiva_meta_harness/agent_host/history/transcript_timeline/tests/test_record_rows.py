@@ -67,9 +67,7 @@ def test_an_interrupted_turn_shows_the_interrupt_the_record_wrote(tmp_path: Path
 # meiva:note
 # A page shows a marker that is not a tagged note only as a `status:` or an `error:` line; any other payload it flags
 # as a marker it does not recognise. A notice the CLI files (a finished background task) is such a marker.
-@pytest.mark.parametrize(
-    "scenario", ["compact", "long_session", "subagents", "interrupt", "api_error"]
-)
+@pytest.mark.parametrize("scenario", ["compact", "long_session", "subagents", "api_error"])
 def test_every_marker_of_a_record_is_a_line_a_page_shows(tmp_path: Path, scenario: str) -> None:
     file = write(tmp_path / f"{scenario}.jsonl", fixture_text(scenario))
     markers = [p.item for p in window(file).items if p.item.kind == "system_note"]

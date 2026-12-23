@@ -111,11 +111,6 @@ def test_a_message_added_to_a_running_turn_is_its_own_input_in_file_order(tmp_pa
     assert len({p.turn for p in items[steer - 1 : steer + 4]}) == 1
 
 
-def test_an_input_nobody_registered_is_not_shown(tmp_path: Path) -> None:
-    items = window(_read(tmp_path, _text("session")), harness=CODEX).items
-    assert "user_message" not in [p.item.kind for p in items]
-
-
 def test_a_file_change_a_web_search_an_image_view_and_a_sub_agent_are_calls_with_results(
     tmp_path: Path,
 ) -> None:

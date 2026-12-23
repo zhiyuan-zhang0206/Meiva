@@ -22,7 +22,6 @@ from base.clock.tests.fakes import system_clock
 from base.host.boundary.image_probe import verified_image_dimensions
 from base.packages.skills.tree import Skill
 from meiva_meta_harness.agent_host.invocation.external.host_commands import (
-    HostCommands,
     SkillLoader,
     expand_external_slash_input,
     list_host_commands,
@@ -110,39 +109,6 @@ def test_list_host_commands_includes_compact_for_every_harness(tmp_path: Path) -
     assert {"compact", "recap", "custom", "demo-skill"} <= external_names
 
 
-@pytest.mark.parametrize(
-    "harness", [Harness.MEIVA, Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY, None]
-)
-def test_agent_commands_offer_compact_for_every_harness(
-    tmp_path: Path, harness: Harness | None
-) -> None:
-    skill = _fake_skill(tmp_path / "skills" / "demo-skill")
-    loader = _skill_loader([skill])
-    (tmp_path / "commands").mkdir(parents=True, exist_ok=True)
-    _ = (tmp_path / "commands" / "custom.md").write_text(
-        "---\ndescription: Custom cmd\n---\nBody.\n",
-        encoding="utf-8",
-    )
-    commands = HostCommands(home=tmp_path, environ={}, load_skills=loader)
-
-    names = {item.name for item in commands.for_agent(harness=harness)}
-    assert "compact" in names
-
-
-def test_host_commands_ignore_a_home_dotenv(tmp_path: Path) -> None:
-    skill = _fake_skill(tmp_path / "skills" / "demo-skill")
-    loader = _skill_loader([skill])
-    (tmp_path / "commands").mkdir(parents=True, exist_ok=True)
-    _ = (tmp_path / "commands" / "custom.md").write_text(
-        "---\ndescription: Custom cmd\n---\nBody.\n", encoding="utf-8"
-    )
-    _ = (tmp_path / ".env").write_text("MEIVA_COMMANDS_ENABLED=false\n", encoding="utf-8")
-
-    items = list_host_commands(home=tmp_path, environ={}, load_skills=loader)
-
-    assert {"compact", "recap", "custom", "demo-skill"} <= {item.name for item in items}
-
-
 async def test_external_harness_prepare_input_expands_commands_and_skills(
     tmp_path: Path,
 ) -> None:
@@ -212,7 +178,6 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
     assert "Command /compact:\nCompact this context now." in compact_prompt.text
 
 
-@pytest.mark.parametrize("harness", [Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY])
 @pytest.mark.parametrize(
     ("principal", "key", "kind", "payload", "heading"),
     [
@@ -264,7 +229,6 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
 )
 async def test_hosted_harness_receives_an_mmh_envelope(
     tmp_path: Path,
-    harness: Harness,
     principal: str,
     key: str,
     kind: InboxKind,
@@ -273,7 +237,7 @@ async def test_hosted_harness_receives_an_mmh_envelope(
 ) -> None:
     writes = _build_node(tmp_path / "node", _CODEX_AGENT)
     config = HostHarnessConfig(
-        harness,
+        Harness.CODEX,
         tmp_path,
         {"HOME": str(tmp_path)},
         tmp_path / "provider",

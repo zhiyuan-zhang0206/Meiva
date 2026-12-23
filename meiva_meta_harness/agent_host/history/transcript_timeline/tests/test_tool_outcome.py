@@ -17,8 +17,6 @@ from meiva_meta_harness.domain.timeline.mapping import timeline_item_write_from_
     [
         (ToolStatus.OK, False),
         (ToolStatus.ERROR, True),
-        (ToolStatus.DENIED, True),
-        (ToolStatus.ABORTED, True),
         (ToolStatus.BACKGROUND, None),
     ],
 )

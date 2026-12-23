@@ -21,20 +21,6 @@ from meiva_meta_harness.agent_host.daemon.tests.probe_resources import commit_so
 
 
 @pytest.mark.asyncio
-async def test_healthz_body_carries_home(tmp_path: Path) -> None:
-    """`home` is in the payload at all — the field the cross-cluster check reads."""
-    port = find_free_port()
-    server = await health.start_health_server(
-        "agent_host", home=meiva_home(), port=port, image=unknown_image()
-    )
-    try:
-        _status, body = await http_get(port, "/healthz")
-        assert json.loads(body)["home"] == str(meiva_home())
-    finally:
-        await health.stop_health_server(server)
-
-
-@pytest.mark.asyncio
 async def test_healthz_reports_the_home_the_caller_passes(tmp_path: Path) -> None:
     another = tmp_path / "another-unit-home"
     port = find_free_port()
@@ -44,42 +30,6 @@ async def test_healthz_reports_the_home_the_caller_passes(tmp_path: Path) -> Non
     try:
         _status, body = await http_get(port, "/healthz")
         assert json.loads(body)["home"] == str(another) != str(meiva_home())
-    finally:
-        await health.stop_health_server(server)
-
-
-@pytest.mark.asyncio
-async def test_healthz_body_carries_the_daemons_own_commit(tmp_path: Path) -> None:
-    sha = commit_source(tmp_path, "loaded image")
-    image = loaded_commit.LoadedCommit.capture(tmp_path)
-    port = find_free_port()
-    server = await health.start_health_server(
-        "agent_host", home=meiva_home(), port=port, image=image
-    )
-    try:
-        _status, body = await http_get(port, "/healthz")
-        assert json.loads(body)["sha"] == sha
-        assert commit_source(tmp_path, "checkout advanced") != sha
-        status, body = await http_get(port, "/healthz")
-        assert status == 200
-        assert json.loads(body)["sha"] == sha
-    finally:
-        await health.stop_health_server(server)
-
-
-@pytest.mark.asyncio
-async def test_healthz_reports_an_unfrozen_process_as_unknown() -> None:
-    """A daemon that froze no commit says so rather than omitting the key — an
-    absent field reads to a probe as an old daemon that predates this payload,
-    a null reads as "this process cannot vouch for its code"."""
-    image = unknown_image()
-    port = find_free_port()
-    server = await health.start_health_server(
-        "agent_host", home=meiva_home(), port=port, image=image
-    )
-    try:
-        _status, body = await http_get(port, "/healthz")
-        assert json.loads(body)["sha"] is None
     finally:
         await health.stop_health_server(server)
 

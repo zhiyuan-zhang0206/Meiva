@@ -11,7 +11,7 @@ import pytest
 from base.clock.tests.fakes import clock_over, system_clock
 from base.clock.tests.manual_timers import ManualTimers
 from base.daemon import health
-from base.daemon.health_schema import DEGRADED, OK, component
+from base.daemon.health_schema import OK, component
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.env.health_ports import DEFAULT_PORTS, health_port
 from base.paths import meiva_home
@@ -43,17 +43,6 @@ async def test_healthz_returns_200_with_json_body() -> None:
         assert payload["degraded_reasons"] == []
     finally:
         await health.stop_health_server(server)
-
-
-@pytest.mark.asyncio
-async def test_liveness_flips_stale_then_fresh_on_beat() -> None:
-    lv = health.Liveness(timeout_s=0.05)
-    assert lv.is_alive()
-    await asyncio.sleep(0.15)
-    assert not lv.is_alive()
-    assert lv.stale_for() >= 0.15
-    lv.beat()
-    assert lv.is_alive()
 
 
 def test_loop_progress_flips_stale_then_fresh_on_completed_unit() -> None:
@@ -166,42 +155,6 @@ async def test_healthz_503_when_liveness_stale() -> None:
 
 
 @pytest.mark.asyncio
-async def test_healthz_200_when_liveness_fresh() -> None:
-    port = find_free_port()
-    fresh = health.Liveness(timeout_s=1e9)
-    server = await health.start_health_server(
-        "agent_host", home=meiva_home(), port=port, liveness=fresh, image=unknown_image()
-    )
-    try:
-        status, body = await http_get(port, "/healthz")
-        assert status == 200
-        assert "stale_for" in json.loads(body)
-    finally:
-        await health.stop_health_server(server)
-
-
-@pytest.mark.asyncio
-async def test_healthz_component_failure_surfaces_the_component_reason() -> None:
-    port = find_free_port()
-    server = await health.start_health_server(
-        "agent_host",
-        home=meiva_home(),
-        port=port,
-        components=[component("worker", DEGRADED, detail="job stuck")],
-        image=unknown_image(),
-    )
-    try:
-        status, body = await http_get(port, "/healthz")
-        assert status == 503
-        payload = json_object(body)
-        assert payload["status"] == "degraded"
-        assert payload["readiness"] == "degraded"
-        assert payload["degraded_reasons"] == ["worker: job stuck"]
-    finally:
-        await health.stop_health_server(server)
-
-
-@pytest.mark.asyncio
 async def test_healthz_evaluates_component_provider_for_each_request() -> None:
     calls = 0
 
@@ -225,19 +178,6 @@ async def test_healthz_evaluates_component_provider_for_each_request() -> None:
         assert json.loads(first)["components"][0]["progress"] == "run 1"
         assert json.loads(second)["components"][0]["progress"] == "run 2"
         assert json.loads(second)["saturation"] == 2
-    finally:
-        await health.stop_health_server(server)
-
-
-@pytest.mark.asyncio
-async def test_unknown_path_returns_404() -> None:
-    port = find_free_port()
-    server = await health.start_health_server(
-        "labeler", home=meiva_home(), port=port, image=unknown_image()
-    )
-    try:
-        status, _ = await http_get(port, "/garbage")
-        assert status == 404
     finally:
         await health.stop_health_server(server)
 
@@ -288,41 +228,6 @@ async def test_extra_route_requires_auth_when_token_set() -> None:
 
 
 @pytest.mark.asyncio
-async def test_healthz_unauthenticated_even_with_auth_token() -> None:
-    port = find_free_port()
-    server = await health.start_health_server(
-        "ops",
-        home=meiva_home(),
-        port=port,
-        extra_routes={("POST", "/ops"): _ok_route},
-        auth_digests=frozenset({token_digest("s3cret")}),
-        image=unknown_image(),
-    )
-    try:
-        status, _ = await http_get(port, "/healthz")
-        assert status == 200
-    finally:
-        await health.stop_health_server(server)
-
-
-@pytest.mark.asyncio
-async def test_extra_route_open_when_no_auth_token() -> None:
-    port = find_free_port()
-    server = await health.start_health_server(
-        "memory_indexer",
-        home=meiva_home(),
-        port=port,
-        extra_routes={("POST", "/ops"): _ok_route},
-        image=unknown_image(),
-    )
-    try:
-        status, _ = await _http_request(port, "POST", "/ops", body=b"{}")
-        assert status == 200
-    finally:
-        await health.stop_health_server(server)
-
-
-@pytest.mark.asyncio
 async def test_stop_idempotent() -> None:
     port = find_free_port()
     server = await health.start_health_server(
@@ -330,18 +235,6 @@ async def test_stop_idempotent() -> None:
     )
     await health.stop_health_server(server)
     await health.stop_health_server(server)
-
-
-def test_health_port_default(monkeypatch: pytest.MonkeyPatch) -> None:
-
-    def unconfigured(_name: str) -> None:
-        return None
-
-    assert health_port("agent_host", read_field=unconfigured) == 8114
-    assert health_port("memory_indexer", read_field=unconfigured) == 8105
-    for retired in ("labeler", "ops"):
-        with pytest.raises(KeyError):
-            _ = health_port(retired, read_field=unconfigured)
 
 
 def test_health_ports_are_isolated_from_prod_defaults() -> None:

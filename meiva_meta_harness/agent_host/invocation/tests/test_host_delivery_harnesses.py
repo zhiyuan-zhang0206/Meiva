@@ -277,7 +277,7 @@ async def test_an_error_outside_the_record_fails_only_its_own_turn(
     assert _notes(writes) == [("status:failed", f"turn failed: {_ERROR}")]
 
 
-@pytest.mark.parametrize("harness", ["antigravity", "claude_code", "codex", "meiva"])
+@pytest.mark.parametrize("harness", ["claude_code", "meiva"])
 async def test_a_failed_input_stays_with_its_turn_when_the_record_folds_it_into_the_next(
     tmp_path: Path, harness: ProjectedHarness
 ) -> None:

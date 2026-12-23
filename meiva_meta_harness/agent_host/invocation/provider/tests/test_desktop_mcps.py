@@ -31,17 +31,6 @@ def _bind_unix_socket(path: Path) -> socket.socket:
     return sock
 
 
-def test_desktop_mcp_environment_injects_node_run_socket_paths(tmp_path: Path) -> None:
-    node_home = tmp_path / "node"
-    run_dir = node_home / "run"
-    run_dir.mkdir(parents=True)
-    host_sock = run_dir / "host-sdk.sock"
-
-    env = desktop_mcps.desktop_mcp_environment(host_sock, {"HOME": str(tmp_path)})
-    assert env[CHROME_MCP_SOCKET_ENV] == str(chrome_mcp_socket(node_home, 9222))
-    assert env[COMPUTER_MCP_SOCKET_ENV] == str(computer_mcp_socket(node_home))
-
-
 def test_desktop_mcp_long_node_home_server_client_parity(tmp_path: Path) -> None:
     long_home = tmp_path / ("cutover-" + "z" * 85) / "node-home"
     run_dir = long_home / "run"

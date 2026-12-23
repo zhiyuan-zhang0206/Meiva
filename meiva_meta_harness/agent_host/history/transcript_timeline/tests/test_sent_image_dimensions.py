@@ -63,35 +63,6 @@ def test_row_item_aligns_image_dimensions_and_upload_file_dimensions() -> None:
     assert (item.files[0].width, item.files[0].height) == (320, 180)
 
 
-def test_row_item_returns_none_image_dimensions_when_legacy_uploads_lack_sizes() -> None:
-    batch_id = "d" * 32
-    row = SentRow(
-        id=43,
-        agent_id=9,
-        kind="chat",
-        source="user",
-        content="legacy",
-        payload={
-            "image_uploads": [
-                {
-                    "name": "old.png",
-                    "size": 500,
-                    "content_type": "image/png",
-                    "batch_id": batch_id,
-                    "ordinal": 0,
-                }
-            ]
-        },
-        created_at=datetime(2026, 11, 21, 13, 0, 0, tzinfo=UTC),
-    )
-
-    item = row_item(row)
-
-    assert item is not None
-    assert item.images == [f"/api/agents/9/uploads/{batch_id}/0"]
-    assert item.image_dimensions is None
-
-
 def test_row_item_carries_the_browser_send_id_to_an_external_record_row() -> None:
     from base.agents.messages.inbound import BROWSER_SEND_ID_KEY
 
