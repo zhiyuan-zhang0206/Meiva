@@ -23,6 +23,9 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     RosterCache,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import HostConfig
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
+    one_per_key,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import no_alias
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
     on_user_roster,
@@ -368,22 +371,26 @@ def roster_answer(
     snapshots: tuple[LocalRosterSnapshot, ...],
     unavailable_hosts: tuple[str, ...],
 ) -> JSONAnswer:
-    current: dict[UUID, LiveUserAgent] = {}
-    conflicts: set[UUID] = set()
     parents: dict[UUID, UUID] = {}
     for snapshot in snapshots:
         parents.update(snapshot.parents)
-        for row in snapshot.agents:
-            if row.agent in current:
-                conflicts.add(row.agent)
-            current[row.agent] = row
-    for agent in conflicts:
-        del current[agent]
+    current: dict[UUID, LiveUserAgent] = {
+        row.agent: row
+        for row in one_per_key(
+            (row for snapshot in snapshots for row in snapshot.agents),
+            key=lambda row: row.agent,
+            content=lambda row: row.model_dump_json(),
+            what="Agent",
+        )
+    }
     workers = tuple(
         item
         for snapshot in snapshots
         for item in snapshot.workers
-        if item.worker.agent not in conflicts
+        # Of an Agent two Hosts claim, only the workers of the row that is shown.
+        if item.worker.agent is None
+        or (shown := current.get(item.worker.agent)) is None
+        or shown.node == snapshot.node
     )
     agents = visible_roster(
         dict(sorted(current.items())), workers, focus=focus, parent_links=parents

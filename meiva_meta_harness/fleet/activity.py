@@ -10,8 +10,8 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity
 )
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
+from meiva_meta_harness.fleet.ask import ask_all
 from meiva_meta_harness.fleet.listener import PeerRoute
-from meiva_meta_harness.fleet.pull import pull
 from meiva_meta_harness.host.net.peer_exchange import PeerErrorReply
 from meiva_meta_harness.host.net.read_snapshot import PeerRead
 
@@ -31,7 +31,7 @@ async def pull_activity(
             raise ValueError("Peer activity reply has a different window")
         return result
 
-    return await pull(
+    return await ask_all(
         exchange,
         nodes,
         ACTIVITY_PEER_PATH,

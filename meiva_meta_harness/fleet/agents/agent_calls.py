@@ -68,7 +68,10 @@ from meiva_meta_harness.fleet.agents.agent_call_wire import (
     RemoteSpawnCall,
     RemoteSpawnReply,
 )
-from meiva_meta_harness.host.net.peer_exchange import PeerHTTPStatusError, PeerUnreachableError
+from meiva_meta_harness.host.net.peer_exchange import (
+    PeerRefusedError,
+    PeerUnreachableError,
+)
 
 
 class RemoteBirthHandler(Protocol):
@@ -149,12 +152,14 @@ class AgentPeerCalls:
         operation_key: str | None,
     ) -> InterruptResult:
         key = OperationKey(operation_key or self.nonce()).value
-        snapshot = await self._call(source, target, Snapshot())
+        home = await self._home(target)  # asked once for both calls
+        snapshot = await self._call_home(source, target, home, Snapshot())
         if not isinstance(snapshot, TurnSnapshot):
             raise PeerContractError("Agent interruption requires a current turn snapshot")
-        reply = await self._call(
+        reply = await self._call_home(
             source,
             target,
+            home,
             Interrupt(turn_id=snapshot.turn_id, operation_key=key, message=message),
         )
         if not isinstance(reply, InterruptResult):
@@ -205,7 +210,7 @@ class AgentPeerCalls:
         )
         try:
             reply = await self.exchange(packet)
-        except PeerHTTPStatusError as exc:
+        except PeerRefusedError as exc:
             if exc.status == 409 and isinstance(operation, Interrupt):
                 raise OperationKeyConflictError(
                     "Agent interruption operation key identifies another reason"
@@ -292,7 +297,7 @@ class AgentPeerCalls:
             raise ConnectionError("Remote spawn has no configured peer route")
         try:
             reply = await self.exchange(packet)
-        except PeerHTTPStatusError as exc:
+        except PeerRefusedError as exc:
             refusal = f"{target_node} refused the spawn: {exc.reason or exc}"
             if exc.status == 403:
                 raise PrincipalNotAuthorizedError(refusal) from exc

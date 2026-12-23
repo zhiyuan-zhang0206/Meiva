@@ -329,7 +329,7 @@ def test_display_name_matches_the_console_and_always_has_a_fallback() -> None:
     assert display_name(AGENT, None, None) == str(AGENT)
 
 
-def test_merge_snapshots_dedups_by_tag_with_local_precedence_and_sorting() -> None:
+def test_merge_snapshots_dedups_by_tag_whatever_the_order_and_sorts() -> None:
     def snapshot(agent: UUID, alias: int | None, label: str) -> NotificationSnapshot:
         return NotificationSnapshot.model_validate_json(
             f'{{"unavailable_hosts": [], "notifications":[{{"tag":"{unread_tag(agent)}","kind":"unread",'
@@ -349,7 +349,7 @@ def test_merge_snapshots_dedups_by_tag_with_local_precedence_and_sorting() -> No
         [unread_tag(AGENT), unread_tag(OTHER_AGENT)]
     )
     by_tag = {item.tag: item for item in merged.notifications}
-    assert by_tag[unread_tag(AGENT)].subject == "Local"
+    assert merge_snapshots(remote, (local,)) == merged
     assert by_tag[unread_tag(OTHER_AGENT)].subject == "#8"
 
 

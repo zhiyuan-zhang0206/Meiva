@@ -1,11 +1,9 @@
 """Send an Agent's file to the browser, from this Host or from the Host that runs the Agent."""
 
-import asyncio
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from sqlite3 import Error as SQLiteError
-from typing import Literal
 from uuid import UUID
 
 import httpx
@@ -18,7 +16,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.file_rou
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
     AmbiguousAgentAliasError,
-    find_agent,
 )
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 from meiva_meta_harness.domain.to_user.file_stream import (
@@ -27,6 +24,7 @@ from meiva_meta_harness.domain.to_user.file_stream import (
 )
 from meiva_meta_harness.domain.to_user.host_workspace import FileMediaQuery, HostFileMediaRead
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
+from meiva_meta_harness.fleet.ask import find_owner
 from meiva_meta_harness.fleet.listener import StreamPeerRoute
 from meiva_meta_harness.fleet.user.user_relay import UserRelay, file_peer_failure
 from meiva_meta_harness.fleet.user.user_wire import MAX_USER_REQUEST
@@ -76,26 +74,8 @@ def _reason(error: PeerHTTPStatusError) -> str | None:
         return None
 
 
-def _no_stream(error: Exception) -> Literal["elsewhere", "left", "silent"]:
-    """What a failed ask says; the home Host's own refusal of the file is raised."""
-    if not isinstance(error, PeerHTTPStatusError):
-        return "silent"
-    reason = _reason(error)
-    if reason is None:
-        return "silent"
-    if reason not in _ELSEWHERE:
-        raise error
-    return "left" if reason == "file_placement_changed" else "elsewhere"
-
-
-async def _close_unchosen(
-    asks: Iterable[asyncio.Task[tuple[AsyncExitStack, FileStream]]], chosen: AsyncExitStack | None
-) -> None:
-    for ask in asks:
-        _ = ask.cancel()
-    for answer in await asyncio.gather(*asks, return_exceptions=True):
-        if not isinstance(answer, BaseException) and answer[0] is not chosen:
-            _ = await answer[0].__aexit__(None, None, None)
+async def _close(answer: tuple[AsyncExitStack, FileStream]) -> None:
+    _ = await answer[0].__aexit__(None, None, None)
 
 
 def _refusal(error: PeerHTTPStatusError) -> FileStream:
@@ -170,34 +150,29 @@ class FileEndpoint:
         exchange = relay.exchange
         if exchange is None:
             return None, False
-        nodes = relay.peer_nodes - {self.local.writes.node.local_node}
-        asks = {
-            asyncio.create_task(self._ask_held(exchange, node, request)): node for node in nodes
-        }
-        pending = set(asks)
-        chosen: AsyncExitStack | None = None
         moved = False
-        silent: list[str] = []
-        try:
-            while pending:
-                done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-                for ask in done:
-                    try:
-                        chosen, stream = ask.result()
-                    except (PeerHTTPStatusError, OSError, ValueError) as error:
-                        found = _no_stream(error)
-                        moved = moved or found == "left"
-                        if found == "silent":
-                            silent.append(asks[ask])
-                    else:
-                        _ = await stack.enter_async_context(chosen)
-                        return stream, moved
-            if silent:
-                # The delivery lookup's rule and words: nobody had it, and some Host did not say.
-                _ = find_agent((), request.agent, tuple(sorted(silent)))
+
+        async def claim(host: str) -> tuple[AsyncExitStack, FileStream] | None:
+            nonlocal moved
+            try:
+                return await self._ask_held(exchange, host, request)
+            except PeerHTTPStatusError as error:
+                reason = _reason(error)
+                if reason is None:
+                    raise
+                if reason not in _ELSEWHERE:
+                    # The home Host's own refusal of the file is its answer.
+                    return AsyncExitStack(), _refusal(error)
+                moved = moved or reason == "file_placement_changed"
+                return None
+
+        hosts = relay.peer_nodes - {self.local.writes.node.local_node}
+        found = await find_owner(hosts, claim, discard=_close)
+        if found is None:
             return None, moved
-        finally:
-            await _close_unchosen(asks, chosen)
+        held, stream = found
+        _ = await stack.enter_async_context(held)
+        return stream, moved
 
     async def _ask_held(
         self, exchange: AgentMessagePeerExchange, node: str, request: HostFileMediaRead

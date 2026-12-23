@@ -22,7 +22,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
 )
 from meiva_meta_harness.domain.peer_contract.trust import PeerContractError
 from meiva_meta_harness.host.net.peer_exchange import (
-    PeerHTTPStatusError,
+    PeerRefusedError,
     PeerUnreachableError,
 )
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
@@ -41,10 +41,6 @@ from .host_local import HostLocalWrites
 # What another host may send for its node, and for one of its Agents.
 _NODE_KINDS = frozenset({InboxKind.SCHEDULE})
 _AGENT_KINDS = frozenset({InboxKind.PEER, InboxKind.SCHEDULE})
-# The statuses with which a receiving host says it took nothing: refused, or unable to write
-# (which includes not having the Agent).
-_REFUSALS = frozenset({403, 422, 503})
-
 PeerMessageExchange = Callable[[AgentMessagePacket], Awaitable[AgentMessagePacket]]
 
 
@@ -104,8 +100,11 @@ class AgentMessageDelivery:
         kind: InboxKind,
         payload_json: str | None = None,
         delivery: InboxDelivery | None = None,
+        home: AgentHome | None = None,
     ) -> DeliveryReceipt:
-        """Put an Agent's message in the target's inbox."""
+        """Put an Agent's message in the target's inbox.
+
+        `home` is the Host a lookup just found for the target; without it the Host is looked up."""
         sender = parse_agent_uuid(source)
         request = InboundRequest(
             parse_agent_uuid(target),
@@ -119,7 +118,7 @@ class AgentMessageDelivery:
         outgoing = _Outgoing(sender, request)
         _ = outgoing.packet(self.writes.node.local_node, "")  # refuse an oversized body first
         await asyncio.to_thread(self._require_sender, sender)
-        return await self._send(outgoing)
+        return await self._send(outgoing, home)
 
     async def send_from_node(
         self, target: UUID, operation_key: OperationKey, content: str
@@ -138,10 +137,10 @@ class AgentMessageDelivery:
         with self.writes.node.commit_gate:
             _ = self.writes.require_active(sender)
 
-    async def _send(self, outgoing: _Outgoing) -> DeliveryReceipt:
+    async def _send(self, outgoing: _Outgoing, home: AgentHome | None = None) -> DeliveryReceipt:
         target = outgoing.request.agent
         try:
-            home = await self.home_of(target)
+            home = home or await self.home_of(target)
         except ConnectionError as error:
             raise MessageNotDeliveredError(
                 f"Not delivered: cannot tell which machine hosts agent {target} ({error})."
@@ -171,16 +170,14 @@ class AgentMessageDelivery:
             return self._receipt(request, attempt, await self.exchange(attempt))
         except PeerUnreachableError as error:
             raise MessageNotDeliveredError(f"{unreachable} ({error})") from error
-        except PeerHTTPStatusError as error:
+        except PeerRefusedError as error:
             if error.status == 409:
                 raise OperationKeyConflictError(
                     "operation key already identifies a different agent message"
                 ) from error
-            if error.status in _REFUSALS:
-                raise MessageNotDeliveredError(
-                    f"Not delivered: machine {home.node} refused the message (HTTP {error.status})."
-                ) from error
-            raise MessageNotDeliveredError(f"{unknown} ({error})") from error
+            raise MessageNotDeliveredError(
+                f"Not delivered: Host {home.node} refused the message (HTTP {error.status})."
+            ) from error
         except (ConnectionError, PeerContractError) as error:
             raise MessageNotDeliveredError(f"{unknown} ({error})") from error
 

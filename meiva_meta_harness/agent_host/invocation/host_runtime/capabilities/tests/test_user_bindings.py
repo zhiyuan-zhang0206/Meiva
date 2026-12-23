@@ -164,9 +164,9 @@ def _agent_caller() -> AgentCaller:
 async def test_user_binding_admits_only_an_user_principal() -> None:
     called: list[bytes] = []
 
-    async def local_roster() -> tuple[list[tuple[RosterAgent, dict[str, object]]], list[str]]:
+    async def local_roster() -> list[tuple[RosterAgent, dict[str, object]]]:
         called.append(b"roster")
-        return [], []
+        return []
 
     access = UserAccess(roster=local_roster)
     service = user_endpoint(access)

@@ -22,6 +22,7 @@ from base.api_contracts.host.peer_capability import (
     SpawnAgentResult,
 )
 from meiva.support.host_sdk import InterruptAgent, SpawnAgent
+from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentHome
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer import (
     read_peer_liveness,
@@ -256,6 +257,27 @@ async def test_sdk_send_goes_to_delivery_as_the_caller(tmp_path: Path) -> None:
         _ = await no_delivery.service.send_message(
             305, "hello", _agent_caller(CHILD), operation_key="sdk-op"
         )
+
+
+async def test_a_message_goes_to_the_host_the_lookup_found(tmp_path: Path) -> None:
+    delivery = RecordedDelivery()
+    row = RosterAgent(
+        agent=REMOTE,
+        harness=Harness.CODEX.value,
+        node="other",
+        display_to_user=False,
+        alias=999,
+        label=None,
+        last_active_at=None,
+    )
+    host = capability_host(
+        tmp_path,
+        peer=RecordedPeer(delivery=delivery, directory=RecordedDirectory((row,))),
+    )
+
+    await host.service.send_message(999, "hello", _agent_caller(CHILD), operation_key="op")
+
+    assert delivery.homes == [AgentHome("other")]
 
 
 async def test_sdk_peer_effects_trust_a_remote_uuid_unknown_to_routing(tmp_path: Path) -> None:
@@ -558,57 +580,15 @@ async def test_external_interrupt_calls_a_remote_peer_without_fabricating_a_reas
         )
 
 
-async def test_alias_matching_same_uuid_locally_and_on_peer_resolves_to_peer(
+async def test_a_number_of_an_agent_run_here_is_answered_without_asking_peers(
     tmp_path: Path,
 ) -> None:
-    calls = RecordedCalls(status="running")
-    peer_row = RosterAgent(
-        agent=ROOT,
-        harness=Harness.ANTIGRAVITY.value,
-        node="air",
-        display_to_user=False,
-        alias=305,
-        label="memory-arbiter",
-        last_active_at=None,
-    )
-    host = capability_host(
-        tmp_path,
-        peer=RecordedPeer(calls=calls, directory=RecordedDirectory((peer_row,))),
-    )
-    resolved = await host.service.resolve_agent(305)
-    assert resolved == ROOT
-    status = await host.service.read_peer_status(305, ExternalCaller(None))
-    assert status == AgentStatusRow(
-        uuid=str(ROOT),
-        alias=305,
-        label="memory-arbiter",
-        status="running",
-        working=True,
-        active=True,
-        liveness="working",
-    )
-    assert len(calls.requests) == 1 and calls.requests[0][:2] == (None, ROOT)
+    def asked() -> None:
+        pytest.fail("a peer was asked about an Agent this Host runs")
 
+    host = capability_host(tmp_path, peer=RecordedPeer(directory=RecordedDirectory(on_read=asked)))
 
-async def test_alias_matching_distinct_local_and_peer_uuids_stays_ambiguous(
-    tmp_path: Path,
-) -> None:
-    peer_row = RosterAgent(
-        agent=REMOTE,
-        harness=Harness.ANTIGRAVITY.value,
-        node="air",
-        display_to_user=False,
-        alias=305,
-        label="other-worker",
-        last_active_at=None,
-    )
-    host = capability_host(
-        tmp_path,
-        peer=RecordedPeer(directory=RecordedDirectory((peer_row,))),
-    )
-    with pytest.raises(AmbiguousAgentAliasError) as exc_info:
-        _ = await host.service.resolve_agent(305)
-    assert exc_info.value.candidates == tuple(sorted((str(ROOT), str(REMOTE))))
+    assert await host.service.resolve_agent(305) == ROOT
 
 
 def test_ambiguous_agent_alias_error_deduplicates_candidates() -> None:

@@ -26,6 +26,7 @@ skills-scope = "names"
 [sections.single-owner]
 "*" = "reasons"
 sqlite-connect-owners = "names"
+peer-request-owners = "names"
 
 [external]
 "meiva_harness/agent/execution/child.py" = "executes the agent-authored code of one execute_code call"
@@ -267,6 +268,11 @@ family-modules = [
 # single-owner (scripts.rules.owners.decisions): modules that bypass a decision's one owner, per decision.
 [single-owner]
 sqlite-connect-owners = ["base/db/sqlite/schema.py"]
+peer-request-owners = ["meiva_meta_harness/fleet/ask.py", "meiva_meta_harness/fleet/agents/agent_message_http.py"]
+
+[single-owner.peer-request]
+"meiva_meta_harness/fleet/user/conversation.py" = "holds a live conversation stream from the one Host that runs the Agent"
+"meiva_meta_harness/fleet/user/file_stream.py" = "holds the file stream open on the Host that claimed it, found through ask.find_owner"
 
 # type-checking (meizel.language.type_checking): files allowed an `if TYPE_CHECKING:` block.
 [type-checking.files]

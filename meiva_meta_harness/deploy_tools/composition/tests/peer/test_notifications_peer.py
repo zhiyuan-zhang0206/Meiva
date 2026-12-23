@@ -617,7 +617,7 @@ async def test_peer_route_authorization_and_route_absence_from_public_listeners(
             assert browser_response.status_code in {404, 405}
 
 
-async def test_peer_notifications_resolve_tag_conflicts_by_node_order(
+async def test_peer_notifications_show_one_of_two_claims_to_a_tag(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
     unused_tcp_port_factory: Callable[[], int],
@@ -682,14 +682,10 @@ async def test_peer_notifications_resolve_tag_conflicts_by_node_order(
     )
     with caplog.at_level(logging.WARNING):
         merged = merge_snapshots(local, read[0])
-    assert [item.subject for item in merged.notifications] == ["Local"]
-    assert any("conflicts across snapshots" in message for message in caplog.messages)
-    assert [
-        item.subject
-        for item in merge_snapshots(
-            NotificationSnapshot(unavailable_hosts=(), notifications=()), read[0]
-        ).notifications
-    ] == ["From laptop-air"]
+    assert len(merged.notifications) == 1
+    assert any("Two Hosts claim" in message for message in caplog.messages)
+    # The choice does not depend on which Host is asking or in what order replies arrive.
+    assert merge_snapshots(read[0][1], (read[0][0], local)) == merged
 
 
 async def test_peer_notifications_have_no_stale_rows_and_reject_oversized_replies(

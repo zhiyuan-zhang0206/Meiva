@@ -176,3 +176,18 @@ def test_every_decision_carries_a_reason() -> None:
     assert _TABLE
     for name, decision in _TABLE.items():
         assert decision.why.strip(), name
+
+
+def test_only_the_named_modules_send_to_other_hosts() -> None:
+    table = decisions.decision_table(
+        allowances.parse(
+            '[sections.single-owner]\n"*" = "reasons"\npeer-request-owners = "names"\n\n'
+            '[single-owner]\npeer-request-owners = ["fleet/ask.py"]\n'
+        )[0]
+    )
+    tree = _parse("async def f(exchange):\n    await exchange.post_peer('a', '/x', b'')\n")
+
+    assert decisions.owner_bypasses(tree, "fleet/ask.py", (), table) == {}
+    assert decisions.owner_bypasses(tree, "fleet/other.py", (), table) == {
+        "fleet/other.py::peer-request": [2]
+    }

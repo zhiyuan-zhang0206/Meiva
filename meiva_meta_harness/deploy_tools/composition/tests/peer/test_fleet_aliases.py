@@ -192,3 +192,16 @@ async def test_a_host_alone_needs_no_one(tmp_path: Path) -> None:
     fleet = _Fleet(tmp_path, "mini")
 
     assert await fleet.hosts["mini"].alias_at_birth(_agent(1)) == 1
+
+
+async def test_hosts_configured_with_different_members_claim_nothing(tmp_path: Path) -> None:
+    fleet = _Fleet(tmp_path, "one", "two", "three")
+    # `three` was added to the others' configuration, but `one` was never told.
+    fleet.hosts["one"] = fleet._host(tmp_path, "one", ("one", "two"))
+
+    with pytest.raises(FleetAliasError, match="one lacks three"):
+        _ = await fleet.hosts["two"].claim_alias(_agent(1))
+    with pytest.raises(FleetAliasError, match="one lacks three"):
+        _ = await fleet.hosts["one"].claim_alias(_agent(1))
+
+    assert fleet.tables() == [({}, {})] * 3

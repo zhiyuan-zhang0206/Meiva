@@ -17,32 +17,64 @@ cluster bearer and checks peer admission and target scope.
 ## Fleet responsibilities
 
 1. Enrolled endpoints, mutual peer authentication and incoming admission.
-2. Concurrent snapshot reads, bounded by one 4-second deadline, with sorted
-   `unavailable_hosts`. Each successful responder contributes live rows.
+2. Gathering reads (`ask.ask_all`), bounded by one 4-second deadline, with
+   sorted `unavailable_hosts`. Each successful responder contributes live rows.
    Every peer that fails or misses the deadline is logged at `WARNING` with its
-   Node name, the read path, the elapsed time and the failure type.
+   Host name, the read path, the elapsed time and the failure type.
    The open conversation alone relays disposable SSE drafts and invalidations.
 3. One target and one attempt for each write. Failed proof of a commit yields an
    unconfirmed result.
-4. Global numeric aliases from non-overlapping Host ranges.
-   `host_agent_numbers` records them, learned ones included; a number never
-   changes. Current
-   availability and placement come from live Host reads.
+4. Numeric aliases. A Host claims the smallest free alias with all Hosts, and
+   settles it only when every one has reserved it (`aliases.py`); a number never
+   changes. Nothing is claimed while a Host is silent, or while two Hosts are
+   configured with different members: the error names which Host lacks which.
 5. Shared-account probe scheduling for Codex and Antigravity. Before a
    background usage probe for a recognized account, Fleet pulls balances from
-   enrolled peers whose Node names sort before the local Node. A recent reading
-   for the exact provider and account defers the local probe. It must be less
-   than five minutes old, within its expiry, and have windows with any
-   advertised reset still ahead. The shared read deadline is 4 seconds.
-   Without qualifying evidence, the Host proceeds with its probe. The policy
-   permits duplicate attempts when Hosts start together or peer reads fail.
-   Local balance collection remains Host-owned.
+   the peers ranked before the local Host: those in `peer.preferred_probe_hosts`
+   first, in that order, then the rest by name. A recent reading for the exact
+   provider and account defers the local probe. It must be less than five
+   minutes old, within its expiry, and have windows with any advertised reset
+   still ahead. The shared read deadline is 4 seconds. Without qualifying
+   evidence, the Host proceeds with its probe. At a cold start each Host waits
+   15 seconds per rank plus a small fixed jitter. The policy permits duplicate
+   attempts when Hosts start together or peer reads fail. Local balance
+   collection remains Host-owned.
 6. A schedule belongs to the Host it is on. Hosts do not coordinate schedules:
    the same name may be enabled on any number of them.
 
 Release updates across Hosts are not a Fleet route: `meiva update --all` calls
 each Host's `meiva-root` (see the
 [runbook](../../docs/conventions/runbook.md#updating-a-networked-cluster)).
+
+## The four kinds of cross-Host operation
+
+Every operation that involves another Host is one of four kinds, and the
+function it calls in [`ask.py`](ask.py) names the kind. Only that module and the
+peer exchange call `post_peer`; the two held streams (conversation and file) are
+the listed exceptions (`[single-owner.peer-request]` in `meizel.policy.toml`).
+
+| Kind | Function | A Host that does not answer | Operations |
+|---|---|---|---|
+| Owner: each Host runs its own | `find_owner`, then `ask_owner` | Matters only if it may be the owner | Messages, status, last message, interrupt, spawn and create on a named Host, the web's reads and writes of one Agent, conversation and file streams, one Host's schedule actions |
+| Gather: ask all, show what arrives | `ask_all` | Named in `unavailable_hosts` | Rosters, Agent directory and search, subtree activity, notifications, schedule list, create-Agent options, usage and attention, Host status, balances, copying settled aliases |
+| Any: whoever can | `ask_any` | The next one is asked | None yet |
+| All required | `require_all` | The operation is refused and names it | Claiming an alias |
+
+`meiva update --all` also needs every Host while it stages; it calls each Host's
+`meiva-root` rather than a peer route.
+
+**Finding the owner.** A Host answers for the Agents it runs without asking
+anyone. Otherwise the first Host that claims the Agent wins and unrelated Hosts
+are not waited for. "Nobody has it" is concluded only when every Host answered.
+
+**A failed `ask_owner`** is one of three: not delivered
+(`PeerUnreachableError`, no connection was made), refused (`PeerRefusedError`,
+the Host says it took nothing) or unconfirmed (`PeerUnconfirmedError`, the
+request may have taken effect). Nothing is retried or sent later.
+
+**Two claims to one thing** are an anomaly. Lists, rosters and notifications show
+one of them, chosen by freshness and content so every Host picks the same, and
+log a warning.
 
 ## Delivery semantics
 

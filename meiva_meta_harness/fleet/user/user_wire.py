@@ -46,7 +46,7 @@ class UserReply(_Wire):
     values: dict[str, JsonValue]
 
 
-def _no_focus(value: RosterFocus | None) -> bool:
+def _absent(value: object) -> bool:
     return value is None
 
 
@@ -55,7 +55,11 @@ class _PeerRosterRequest(_Wire):
 
 
 class PeerDirectoryRequest(_PeerRosterRequest):
-    focus: RosterFocus | None = Field(default=None, exclude_if=_no_focus)
+    focus: RosterFocus | None = Field(default=None, exclude_if=_absent)
+    # Ask about this one Agent only, by UUID or alias.
+    target: Annotated[UUID, Field(strict=False)] | int | None = Field(
+        default=None, exclude_if=_absent
+    )
 
 
 class PeerSubtreeRequest(_PeerRosterRequest):

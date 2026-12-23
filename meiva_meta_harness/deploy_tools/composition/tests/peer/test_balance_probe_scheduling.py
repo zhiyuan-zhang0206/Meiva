@@ -22,6 +22,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.host_statu
     PeerBalances,
 )
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
+from meiva_meta_harness.fleet.ask import PULL_TIMEOUT_S
 from meiva_meta_harness.fleet.config import PeerConfig
 from meiva_meta_harness.fleet.host_status import (
     HOST_BALANCES_PEER_PATH,
@@ -33,7 +34,6 @@ from meiva_meta_harness.fleet.host_status import (
     preferred_probe_nodes,
     probe_rank,
 )
-from meiva_meta_harness.fleet.pull import PULL_TIMEOUT_S
 
 _NOW = datetime(2026, 12, 20, tzinfo=UTC)
 _ACCOUNT = "managed"

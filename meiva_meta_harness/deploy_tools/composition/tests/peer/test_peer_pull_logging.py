@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
-from meiva_meta_harness.fleet.pull import pull
+from meiva_meta_harness.fleet.ask import ask_all
 
 _BEARER = "test-bearer-secret"
 
@@ -40,8 +40,8 @@ async def test_every_unanswered_peer_is_warned_with_its_name_elapsed_time_and_re
         exchange = AgentMessagePeerExchange(
             client, lambda node: httpx.URL(f"http://{node}"), bearer_token=_BEARER
         )
-        with caplog.at_level(logging.DEBUG, logger="meiva_meta_harness.fleet.pull"):
-            read = await pull(
+        with caplog.at_level(logging.DEBUG, logger="meiva_meta_harness.fleet.ask"):
+            read = await ask_all(
                 exchange, nodes, "/peer/roster", b"{}", _decode, limit=1024, timeout=0.5
             )
 

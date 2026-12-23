@@ -43,7 +43,6 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
     RosterFacts,
     birth_displays,
-    labelled_agent,
     no_alias,
     roster_facts,
 )
@@ -217,7 +216,6 @@ class LocalRoutes(UserRouteActions):
     attention_focus: Callable[[AttentionFocusIn], Awaitable[JSONAnswer]] | None = None
     notifications: HostNotifications | None = None
     _roster: RosterCache[tuple[UUID, RosterFacts]] = field(default_factory=RosterCache, init=False)
-    _archived: RosterCache[tuple[UUID, str | None]] = field(default_factory=RosterCache, init=False)
 
     def __post_init__(self) -> None:
         access = self.user_access
@@ -541,14 +539,6 @@ class LocalRoutes(UserRouteActions):
     async def read_roster(self) -> LocalRoster:
         def snapshot() -> LocalRoster:
             agents: list[dict[str, object]] = []
-            archived = [
-                str(agent)
-                for agent, _ in self.writes.read_roster_snapshots(
-                    sorted(self.inactive_agents - self.agents.keys()),
-                    labelled_agent(self.labels.birth),
-                    cache=self._archived,
-                )
-            ]
             for agent, facts in self.writes.read_roster_snapshots(
                 sorted(self.agents),
                 roster_facts(self.labels.birth, self.birth_displays),
@@ -569,15 +559,12 @@ class LocalRoutes(UserRouteActions):
                         **({"host_model": model.model_dump()} if model else {}),
                     }
                 )
-            return [
-                (row, agents[index]) for index, row in read_roster_rows(agents, _log.warning)
-            ], archived
+            return [(row, agents[index]) for index, row in read_roster_rows(agents, _log.warning)]
 
         return await asyncio.to_thread(snapshot)
 
     async def read_agent_rows(self) -> tuple[RosterAgent, ...]:
-        agents, _ = await self.read_roster()
-        return tuple(row for row, _ in agents)
+        return tuple(row for row, _ in await self.read_roster())
 
     async def read_notifications(self, body: bytes) -> JSONAnswer:
         _ = UserEmpty.model_validate_json(body)

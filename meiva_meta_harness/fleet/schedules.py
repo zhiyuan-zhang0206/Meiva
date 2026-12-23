@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, replace
 from typing import Self
@@ -19,8 +18,14 @@ from meiva_meta_harness.agent_host.invocation.host_schedules.contracts import (
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules.service import HostSchedulesService
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
-from meiva_meta_harness.fleet.pull import pull
-from meiva_meta_harness.host.net.peer_exchange import PeerErrorReply, PeerHTTPStatusError
+from meiva_meta_harness.fleet.ask import ask_all, ask_owner
+from meiva_meta_harness.host.net.peer_exchange import (
+    PeerErrorReply,
+    PeerHTTPStatusError,
+    PeerRefusedError,
+    PeerUnconfirmedError,
+    PeerUnreachableError,
+)
 from meiva_meta_harness.host.net.read_snapshot import PeerRead
 
 _PEER_REQUEST_LIMIT = 16_384
@@ -42,6 +47,15 @@ class PeerSchedulesSnapshot(HostSchedulesSnapshot):
         return self
 
 
+def _peer_error(host: str, error: PeerHTTPStatusError) -> RouteAnswer:
+    """The peer's own error reply; without a valid one the peer counts as unreachable."""
+    try:
+        _ = PeerErrorReply.model_validate_json(error.body)
+    except ValueError:
+        return error_reply(503, f"host {host!r} is unreachable")
+    return error.status, error.body, JSON_MEDIA
+
+
 @dataclass(frozen=True, slots=True)
 class HostSchedulesPeer:
     node: str
@@ -60,7 +74,7 @@ class HostSchedulesPeer:
             .model_dump_json()
             .encode()
         )
-        snapshot = await pull(
+        snapshot = await ask_all(
             self.exchange,
             nodes,
             HOST_SCHEDULES_PEER_PATH,
@@ -85,17 +99,23 @@ class HostSchedulesPeer:
             .encode()
         )
         try:
-            async with asyncio.timeout(PEER_QUERY_TIMEOUT_S):
-                raw = await self.exchange.post_peer(
-                    node, HOST_SCHEDULES_PEER_PATH, payload, limit=_PEER_REPLY_LIMIT
-                )
-        except PeerHTTPStatusError as exc:
-            try:
-                _ = PeerErrorReply.model_validate_json(exc.body)
-            except ValueError:
-                return error_reply(503, f"host {node!r} is unreachable")
-            return exc.status, exc.body, JSON_MEDIA
-        except (OSError, ValueError, TimeoutError):
+            raw = await ask_owner(
+                self.exchange,
+                node,
+                HOST_SCHEDULES_PEER_PATH,
+                payload,
+                limit=_PEER_REPLY_LIMIT,
+                timeout=PEER_QUERY_TIMEOUT_S,
+            )
+        except PeerRefusedError as exc:
+            return _peer_error(node, exc)
+        except PeerUnconfirmedError as exc:
+            if isinstance(exc.error, PeerHTTPStatusError):
+                return _peer_error(node, exc.error)
+            return error_reply(
+                503, f"host {node!r} did not answer; the request may have taken effect"
+            )
+        except PeerUnreachableError:
             return error_reply(503, f"host {node!r} is unreachable")
         try:
             body = validate_peer_reply(request.action, raw, node=node)
