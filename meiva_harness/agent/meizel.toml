@@ -9,7 +9,7 @@ exports = ["checkpoint.py", "execution", "graph", "hooks", "llm", "messages", "p
 "runtime" = ["checkpoint.py"]
 "runtime/meiva_harness" = ["checkpoint.py"]
 "state.py" = ["state_channels.py"]
-"tests" = ["execution", "graph", "hooks", "llm", "messages", "nodes.py", "process_boot.py", "runtime", "state.py"]
+"tests" = ["execution", "graph", "hooks", "llm", "messages", "nodes.py", "runtime", "state.py"]
 "turn" = ["runtime", "runtime/meiva_harness"]
 
 [dynamic-attrs]

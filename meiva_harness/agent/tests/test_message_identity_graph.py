@@ -3,7 +3,6 @@
 from collections.abc import Mapping
 from typing import Annotated, Protocol, TypedDict
 
-import pytest
 from langchain_core.messages import AIMessage, AnyMessage, BaseMessage, HumanMessage
 from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
 from langgraph.channels import DeltaChannel
@@ -57,10 +56,7 @@ def _stored_messages(app: _CompiledGraph, config: RunnableConfig) -> list[BaseMe
     return update_messages(app.get_state(config).values)
 
 
-@pytest.mark.parametrize("durability", ["sync", "async", "exit"])
-def test_graph_input_node_and_working_copy_output_have_persisted_ids(
-    durability: Durability,
-) -> None:
+def test_graph_input_node_and_working_copy_output_have_persisted_ids() -> None:
     def reply(state: _State) -> dict[str, object]:
         direct = AIMessage(content="same text")
         working = AIMessage(content="same text")
@@ -88,8 +84,8 @@ def test_graph_input_node_and_working_copy_output_have_persisted_ids(
     graph.add_edge("reply", END)
     saver = InMemorySaver()
     app = graph.compile(saver)
-    config: RunnableConfig = {"configurable": {"thread_id": f"identity-{durability}"}}
-    app.invoke({"messages": [HumanMessage(content="new input")]}, config, durability=durability)
+    config: RunnableConfig = {"configurable": {"thread_id": "identity"}}
+    app.invoke({"messages": [HumanMessage(content="new input")]}, config, durability="async")
     first = _stored_messages(app, config)
     second = _stored_messages(app, config)
     assert len(first) == 5

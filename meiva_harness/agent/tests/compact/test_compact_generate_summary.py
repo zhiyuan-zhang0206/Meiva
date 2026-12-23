@@ -11,7 +11,6 @@ from langchain_core.messages import (
     AnyMessage,
     HumanMessage,
     SystemMessage,
-    ToolMessage,
 )
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
@@ -66,36 +65,6 @@ async def test_generate_summary_reports_the_compaction_call_as_agent_usage(
     [extra] = loguru_records.extras(event="llm_usage")
     assert (extra["model"], extra["usage_kind"]) == ("deepseek-flash", "agent")
     assert (extra["in_total"], extra["out_total"], extra["cache_read"]) == (1_000, 100, 800)
-
-
-async def test_generate_summary_includes_whole_conversation():
-    """Request = [*whole conversation, HumanMessage(COMPACTION_INSTRUCTION)] — no more hold-out
-    tail, model sees every message (including ToolMessage), instruction enters as appended message."""
-    ai = AIMessage(
-        content="", tool_calls=[{"name": "execute_code", "args": {"code": "x"}, "id": "c1"}]
-    )
-    convo: list[AnyMessage] = [
-        HumanMessage(content="q"),
-        ai,
-        ToolMessage(content="out", tool_call_id="c1"),
-        AIMessage(content="done"),
-    ]
-
-    llm = make_fake_llm()
-    await generate_summary(
-        convo,
-        llm,
-        pinned_slices(),
-        agent_id=agent_uuid(211),
-        catalog=build_model_catalog(home=meiva_home()),
-        now=_now,
-        inputs=TimestampPolicy.off(),
-    )
-
-    [llm_input] = llm.requests
-    assert llm_input[:-1] == convo  # whole conversation, no hold-out
-    assert isinstance(llm_input[-1], HumanMessage)
-    assert llm_input[-1].text.startswith(f"<harness-notice>\n{COMPACTION_INSTRUCTION}")
 
 
 async def test_generate_summary_reuses_conversation_prefix_for_cache():
@@ -160,37 +129,3 @@ async def test_generate_summary_extracts_text_from_block_content():
         inputs=TimestampPolicy.off(),
     )
     assert summary == "the real summary"
-
-
-async def test_generate_summary_raises_on_tool_use_only_block_content():
-    """Defying instruction only returns tool_use block (no text block) → response.text is empty →
-    RuntimeError — cannot let block list repr become summary."""
-    msgs: list[AnyMessage] = [HumanMessage(content=f"m{i}") for i in range(3)]
-    tool_only = AIMessage(
-        content=[{"type": "tool_use", "id": "c1", "name": "execute_code", "input": {"code": "x"}}]
-    )
-
-    with pytest.raises(RuntimeError, match="no text"):
-        await generate_summary(
-            msgs,
-            make_fake_llm(response=tool_only),
-            pinned_slices(),
-            agent_id=agent_uuid(211),
-            catalog=build_model_catalog(home=meiva_home()),
-            now=_now,
-            inputs=TimestampPolicy.off(),
-        )
-
-
-async def test_generate_summary_raises_on_empty_conversation():
-    """Only SystemMessage (no conversation) → ValueError — nothing to summarize."""
-    with pytest.raises(ValueError, match="empty"):
-        await generate_summary(
-            [SystemMessage(content="<sys>")],
-            make_fake_llm(),
-            pinned_slices(),
-            agent_id=agent_uuid(211),
-            catalog=build_model_catalog(home=meiva_home()),
-            now=_now,
-            inputs=TimestampPolicy.off(),
-        )

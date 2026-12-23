@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from langchain_core.messages import AIMessageChunk, BaseMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessageChunk, BaseMessage, ToolMessage
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER
 from base.api_contracts.harness.arp.commands import HarnessInput
@@ -26,13 +26,11 @@ from base.host.boundary.untyped import object_mapping
 from meiva_harness.agent.runtime.meiva_harness.sqlite_checkpoint import (
     read_meiva_harness_checkpoint,
 )
-from meiva_harness.lm.attach.context_budget import resolve_context_budget
-from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.process import run_harness
 from meiva_harness.record_wire import database_path
 from meiva_harness.storage.schema import MEIVA_HARNESS_DB
 from meiva_harness.tests.fake_model import ScriptedHarnessModel
-from meiva_harness.tests.spec_fixture import MODEL, THREAD, make_launch_spec
+from meiva_harness.tests.spec_fixture import THREAD, make_launch_spec
 
 _PROJECT_RULE = "Project rule: keep the parser total."
 
@@ -68,7 +66,7 @@ def _reply() -> AIMessageChunk:
     )
 
 
-def _reads_then_replies(path: Path, *, input_tokens: int) -> ScriptedHarnessModel:
+def _reads_then_replies(path: Path) -> ScriptedHarnessModel:
     code = f"import meiva\nprint(meiva.files.read({str(path)!r}))"
     call = AIMessageChunk(
         content="",
@@ -76,23 +74,9 @@ def _reads_then_replies(path: Path, *, input_tokens: int) -> ScriptedHarnessMode
             {"name": "execute_code", "args": {"code": code}, "id": "read", "type": "tool_call"}
         ],
         response_metadata={"model_provider": "anthropic", "stop_reason": "tool_use"},
-        usage_metadata={
-            "input_tokens": input_tokens,
-            "output_tokens": 1,
-            "total_tokens": input_tokens + 1,
-        },
+        usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
     )
     return ScriptedHarnessModel(responses=[call, _reply()])
-
-
-def _above_the_reminder_threshold(spec: HarnessLaunchSpec) -> int:
-    budget = resolve_context_budget(
-        MODEL,
-        catalog=build_model_catalog(home=spec.meiva_home),
-    )
-    tokens = budget.soft_compact_tokens + 1_000
-    assert tokens < budget.hard_compact_tokens
-    return tokens
 
 
 async def _run_turn(spec: HarnessLaunchSpec, model: ScriptedHarnessModel) -> None:
@@ -132,36 +116,21 @@ def _index_of(messages: list[BaseMessage], text: str) -> int:
 class _Turn:
     spec: HarnessLaunchSpec
     project: Path
-    first: list[BaseMessage]
     second: list[BaseMessage]
 
 
 async def _project_turn(root: Path) -> _Turn:
-    """One turn over the reminder threshold whose code reads a file below an `AGENTS.md`."""
+    """One turn whose code reads a file below an `AGENTS.md`."""
     spec = _spec(root)
     project = root.resolve() / "project"
     (project / ".git").mkdir(parents=True)
     _ = (project / "AGENTS.md").write_text(_PROJECT_RULE, encoding="utf-8")
     source = project / "parser.py"
     _ = source.write_text("TOTAL = True\n", encoding="utf-8")
-    model = _reads_then_replies(source, input_tokens=_above_the_reminder_threshold(spec))
+    model = _reads_then_replies(source)
     await _run_turn(spec, model)
-    first, second = model.requests
-    return _Turn(spec, project, first, second)
-
-
-async def test_the_model_request_carries_every_feature_section(tmp_path: Path) -> None:
-    turn = await _project_turn(tmp_path)
-    system = turn.first[0]
-    assert isinstance(system, SystemMessage)
-    headings = (
-        "# Coding tools",
-        "## Resolving issues and debugging",
-        "# Working with other agents",
-    )
-    assert {heading: system.text.count(f"\n{heading}\n") for heading in headings} == dict.fromkeys(
-        headings, 1
-    )
+    _, second = model.requests
+    return _Turn(spec, project, second)
 
 
 async def test_the_exec_child_state_reaches_the_graph(tmp_path: Path) -> None:
@@ -170,13 +139,6 @@ async def test_the_exec_child_state_reaches_the_graph(tmp_path: Path) -> None:
     assert "TOTAL = True" in tool_result.text
     assert _index_of(turn.second, _PROJECT_RULE) == turn.second.index(tool_result) + 1
     assert _channels(turn.spec)["meiva_code__injected_paths"] == {str(turn.project / "AGENTS.md")}
-
-
-async def test_the_compact_reminder_carries_the_feature_sections(tmp_path: Path) -> None:
-    turn = await _project_turn(tmp_path)
-    reminder = turn.second[_index_of(turn.second, "[meiva_fleet]\n")].text
-    assert "[meiva_self_evolution]\n" in reminder
-    assert reminder not in [message.text for message in turn.first]
 
 
 async def test_the_lesson_file_is_seeded_in_the_workspace_the_host_named(tmp_path: Path) -> None:

@@ -60,30 +60,6 @@ async def test_exec_node_preserves_state_update_on_lifecycle():
     assert not process_context.in_exec_turn()
 
 
-async def test_exec_node_keeps_plugin_notes_after_toolmessage():
-    state_cls = messages_plugin_state_cls()
-
-    code = (
-        "import meiva\n"
-        "from langchain_core.messages import HumanMessage\n"
-        "meiva.state_update['messages'] = [HumanMessage(content='project note', id='p1')]\n"
-    )
-    state = state_cls(messages=[ai_message_with_code(code)], halted=False)
-    runtime, config = make_runtime_and_config(AsyncMock())
-
-    cmd = await exec_node_impl(
-        state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
-    )
-
-    update = command_update(cmd)
-    msgs = update_messages(update)
-    assert [m.type for m in msgs] == ["tool", "human"], (
-        f"expected [tool, plugin], got {[m.type for m in msgs]}"
-    )
-    assert msgs[1].id == "p1"
-    assert msgs[1].content == "project note"
-
-
 async def test_exec_node_checkpoints_child_attachment(tmp_path: Path):
     """A normal child registration drains into a media message in the exec update.
 

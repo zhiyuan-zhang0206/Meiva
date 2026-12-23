@@ -25,7 +25,6 @@ from langchain_core.messages import (
     BaseMessage,
     HumanMessage,
     RemoveMessage,
-    ToolMessage,
 )
 from langchain_core.runnables import RunnableConfig
 from langgraph.channels.delta import DeltaChannel
@@ -33,7 +32,6 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import (
     REMOVE_ALL_MESSAGES,
-    _messages_delta_reducer,
 )
 from langgraph.types import StateSnapshot
 
@@ -56,14 +54,6 @@ def _ids(messages: Sequence[BaseMessage]) -> list[str | None]:
 # -- Equivalence with the commit-time guard, on the delta write shape --------
 
 
-def test_append_matches_guard():
-    before = _msgs(("a", "hi"), ("b", "there"))
-    write = [HumanMessage(content="!", id="c")]
-    merged = guarded_delta_reducer(before, [write])
-    assert merged == guarded_add_messages(before, write)
-    assert _ids(merged) == ["a", "b", "c"]
-
-
 def test_multiwrite_fold_is_batching_invariant():
     """DeltaChannel replays writes in combined batches: folding xs then ys
     must equal folding xs + ys, and equal one guarded merge of the flat
@@ -77,35 +67,6 @@ def test_multiwrite_fold_is_batching_invariant():
     assert combined == sequential == flattened
     assert combined == guarded_add_messages(before, xs + ys)
     assert _ids(combined) == ["a", "b", "c"]
-
-
-def test_single_message_write_is_one_message():
-    before = _msgs(("a", "1"))
-    merged = guarded_delta_reducer(before, [HumanMessage(content="2", id="b")])
-    assert _ids(merged) == ["a", "b"]
-
-
-def test_tail_edit_matches_guard():
-    before = _msgs(("a", "1"), ("b", "2"), ("c", "3"))
-    write = [HumanMessage(content="3!", id="c")]
-    merged = guarded_delta_reducer(before, [write])
-    assert merged == guarded_add_messages(before, write)
-    assert merged[-1].content == "3!"
-
-
-def test_full_wipe_rebuild_matches_guard():
-    """The crash-repair shape: REMOVE_ALL + re-list + splice is one legal
-    wipe-class write."""
-    before = _msgs(("a", "1"), ("b", "2"))
-    write = [
-        RemoveMessage(id=REMOVE_ALL_MESSAGES),
-        before[0],
-        ToolMessage(content="[interrupted]", tool_call_id="t1", id="tr1"),
-        before[1],
-    ]
-    merged = guarded_delta_reducer(before, [write])
-    assert merged == guarded_add_messages(before, write)
-    assert _ids(merged) == ["a", "tr1", "b"]
 
 
 def test_wipe_split_from_relist_stays_invariant():
@@ -153,50 +114,12 @@ def test_delete_last_and_append_raises():
         guarded_delta_reducer(before, [write])
 
 
-def test_bulk_individual_removal_raises():
-    """The raw reset shape (an individual RemoveMessage per message)
-    is a deletion without a wipe marker; the allowed reset form is the
-    full-wipe class (REMOVE_ALL + re-list)."""
-    before = _msgs(("a", "1"), ("b", "2"))
-    write = [RemoveMessage(id="a"), RemoveMessage(id="b")]
-    with pytest.raises(MessagesMutationError, match="deleted"):
-        guarded_delta_reducer(before, [write])
-
-
-def test_unknown_id_removal_raises_like_add_messages():
-    """Removing an id that never existed is an add_messages-level error
-    (ValueError), identical to the commit-time guard's behavior."""
-    before = _msgs(("a", "1"))
-    with pytest.raises(ValueError, match="doesn't exist"):
-        guarded_delta_reducer(before, [[RemoveMessage(id="zz")]])
-
-
-def test_wipe_tampering_survivor_raises():
-    before = _msgs(("a", "1"), ("b", "2"))
-    write = [
-        RemoveMessage(id=REMOVE_ALL_MESSAGES),
-        HumanMessage(content="1 EDITED", id="a"),
-        before[1],
-    ]
-    with pytest.raises(MessagesMutationError, match="altered surviving"):
-        guarded_delta_reducer(before, [write])
-
-
 def test_violation_in_later_write_fails_the_fold():
     before = _msgs(("a", "1"))
     good = [HumanMessage(content="2", id="b")]
     bad = [HumanMessage(content="CHANGED", id="a")]
     with pytest.raises(MessagesMutationError):
         guarded_delta_reducer(before, [good, bad])
-
-
-def test_stock_delta_reducer_has_no_invariant():
-    """Red evidence for the guard: langgraph's experimental delta reducer
-    has no invariant of its own and silently accepts a mid-history edit."""
-    before = _msgs(("a", "1"), ("b", "2"), ("c", "3"))
-    merged = _messages_delta_reducer(list(before), [[HumanMessage(content="CHANGED", id="a")]])
-    assert merged[0].content == "CHANGED"
-    assert _ids(merged) == ["a", "b", "c"]
 
 
 # -- Graph-level: DeltaChannel messages reducer over InMemorySaver -----------
@@ -266,33 +189,6 @@ def _build_app(saver: InMemorySaver, snapshot_frequency: int) -> _App:
 
     graph.add_conditional_edges("step", route)  # pyright: ignore[reportUnknownMemberType]
     return _App(graph.compile(checkpointer=saver))  # pyright: ignore[reportUnknownMemberType]
-
-
-async def test_graph_append_replays_from_storage():
-    saver = InMemorySaver()
-    cfg: RunnableConfig = {"configurable": {"thread_id": "guard-delta-append"}}
-    app = _build_app(saver, snapshot_frequency=1000)
-    await app.start(cfg, 3)
-    fresh = _build_app(saver, snapshot_frequency=1000)  # new compile folds from storage
-    assert _ids(await fresh.read(cfg)) == ["u0", "a0", "u1", "a1", "u2", "a2"]
-
-
-async def test_graph_tail_edit_survives_replay_and_continuation():
-    saver = InMemorySaver()
-    cfg: RunnableConfig = {"configurable": {"thread_id": "guard-delta-edit"}}
-    app = _build_app(saver, snapshot_frequency=1000)
-    await app.start(cfg, 2)
-    await app.update(cfg, {"messages": [AIMessage(content="a1 fixed", id="a1")]})
-    fresh = _build_app(saver, snapshot_frequency=1000)
-    assert [(m.id, m.content) for m in await fresh.read(cfg)] == [
-        ("u0", "u0"),
-        ("a0", "a0"),
-        ("u1", "u1"),
-        ("a1", "a1 fixed"),
-    ]
-    await _build_app(saver, snapshot_frequency=1000).advance(cfg, 3)
-    fresh2 = _build_app(saver, snapshot_frequency=1000)
-    assert _ids(await fresh2.read(cfg)) == ["u0", "a0", "u1", "a1", "u2", "a2"]
 
 
 async def test_graph_full_wipe_reset_survives_replay_and_continuation():

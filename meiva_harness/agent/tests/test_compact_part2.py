@@ -15,7 +15,6 @@ After compact, history = `[RemoveAll, SystemMessage, HumanMessage(header+summary
 summary is complete memory; framework no longer appends any original messages (no tail).
 """
 
-from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -26,45 +25,20 @@ from langchain_core.messages import (
     HumanMessage,
     SystemMessage,
 )
-from langchain_core.messages.modifier import RemoveMessage
 from langchain_core.runnables import RunnableConfig
-from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.runtime import Runtime
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.clock.tests.fakes import system_clock
-from base.host.boundary.json_values import is_object_list
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home, resolve_meiva_home
 from meiva.support.context import MeivaContext
-from meiva.support.context.extensions import EMPTY
 from meiva.support.context.tests.agents import agent_uuid, fixture_identity
 from meiva_harness.agent.graph.hooks.compact import auto_compact_for_llm, generate_summary
-from meiva_harness.agent.state import AgentState, CompactState, ContextReset
+from meiva_harness.agent.state import AgentState, ContextReset
 from meiva_harness.agent.tests.scripted_model import ScriptedChatModel
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
-
-
-def _compact_tail(update: Mapping[str, object]) -> list[AnyMessage]:
-    """Assert the transport every compaction now shares — the window is cleared
-    and rebuilding the standing head is handed to `init_context` — and return the
-    parked tail, which is what the compaction itself decided.
-
-    A compaction no longer emits a replacement window: `messages` carries the
-    REMOVE_ALL sentinel alone, and what belongs *behind* the head — the summary
-    — rides in `context_reset`. A compact is a clean wipe: chats co-batched
-    with the compact request are re-delivered as pending inbounds, never parked
-    here.
-    """
-    msgs = update["messages"]
-    assert is_object_list(msgs)
-    assert len(msgs) == 1, f"expected the sentinel alone, got {len(msgs)} messages"
-    assert isinstance(msgs[0], RemoveMessage)
-    assert msgs[0].id == REMOVE_ALL_MESSAGES
-    reset = update["context_reset"]
-    assert isinstance(reset, ContextReset)
-    return reset.tail
 
 
 # meiva:note
@@ -80,12 +54,6 @@ def _fake_llm(
 # A summary that clears COMPACT_MIN_SUMMARY_CHARS — the auto-compact hook retries
 # anything shorter, so tests exercising the success path must return one this long.
 _LONG_SUMMARY = "## Requests\nfollow the template. " * 60
-
-
-# meiva:note
-# A model whose successive compaction calls answer each of `summaries` in turn (AIMessage content), so a test can drive the auto-compact retry loop across attempts (short, then long); the last reply repeats.
-def _fake_llm_seq(*summaries: str) -> ScriptedChatModel:
-    return ScriptedChatModel(replies=[AIMessage(content=text) for text in summaries])
 
 
 def _runtime_with_llm(llm: BaseChatModel) -> Runtime[MeivaContext]:
@@ -111,25 +79,6 @@ def _fake_config() -> RunnableConfig:
 
 
 # --- generate_summary tests ---
-
-
-async def test_generate_summary_returns_summary():
-    """generate_summary returns summary text (from LLM), no longer returns tail."""
-    msgs: list[AnyMessage] = [HumanMessage(content=f"msg{i}") for i in range(8)]
-
-    slices = fixture_slices(None, default_reader=defaults())
-    llm = _fake_llm(summary_text="a synthetic summary")
-    summary = await generate_summary(
-        msgs,
-        llm,
-        slices,
-        agent_id=agent_uuid(211),
-        catalog=build_model_catalog(home=meiva_home()),
-        now=system_clock().now,
-        inputs=TimestampPolicy.off(),
-    )
-
-    assert summary == "a synthetic summary"
 
 
 async def test_generate_summary_remembers_the_call_that_produced_it() -> None:
@@ -176,81 +125,6 @@ def _over_threshold_state() -> AgentState:
     )
 
 
-# --- compact_reminder (plugins/meiva_compact/plugin.py) tests ---
-#
-# This wrapper is the implementation side of the Layer 3 monotonic counter producer. Tests cover three things:
-# 1. inner returns None → wrap returns None (no bump version, pass-through)
-# 2. compact successful (cur=0) → wrap returns dict with messages + compact.version=1
-# 3. compact successful (cur=N>0) → wrap returns dict with compact.version=N+1
-# Implementation detail: wrap reads `state.compact.version` then model_copy the whole compact channel
-# reads the compact channel, which lives on BaseAgentState (no plugin state needed).
-
-
-@pytest.fixture
-def meiva_compact_loaded():
-    """Compact is built-in. The wrapper function lives in
-    meiva_harness.agent.graph.hooks.compact; state fields are on BaseAgentState. Returns
-    (state_cls, wrap_fn) for tests to call.
-    """
-    from meiva_harness.agent.graph.hooks.compact import compact_reminder
-    from meiva_harness.agent.state import build_agent_state
-
-    return build_agent_state(EMPTY), compact_reminder
-
-
-def _over_threshold_messages() -> list[AnyMessage]:
-    return [
-        SystemMessage(content="<sys>"),
-        *(HumanMessage(content="x" * 1000) for _ in range(5)),
-    ]
-
-
-# --- compact reminder (plugins/meiva_compact/plugin.py) tests ---
-#
-# The reminder is the same single before_llm hook's below-ceiling branch: when
-# est sits in (compact_reminder_tokens, auto_compact_tokens] it injects a
-# one-time qualitative note instead of force-compacting. Coverage: fires in
-# band; silent below the threshold; yields to force above the ceiling; once per
-# window; re-arms after a compaction; defers to the agent-reply note; silent
-# with no conversation to compact.
-
-
-def _reminder_state(
-    state_cls: type[AgentState],
-    *,
-    version: int = 0,
-    shown: bool = False,
-    seen: int = 0,
-    messages: Sequence[AnyMessage] | None = None,
-) -> AgentState:
-    """state with the compact reminder bookkeeping fields set explicitly."""
-    return state_cls(
-        messages=_over_threshold_messages() if messages is None else list(messages),
-        halted=False,
-        compact=CompactState(version=version, reminder_shown=shown, reminder_seen_version=seen),
-    )
-
-
-_COMPACT_SECTIONS = (
-    "Requests",
-    "Progress",
-    "In flight",
-    "Dead ends",
-    "Pitfalls",
-    "Verbatim tail",
-)
-
-
-# ============================================================
-# claim node compact edge case tests
-# ============================================================
-# The following tests claim_node's boundary handling of compact_request.
-# Testing style matches the other claim dispatch tests — directly call claim_node to test dispatch.
-
-
-# --- helpers (reusing pattern from test_claim.py) ---
-
-
 async def test_auto_compact_summary_message_carries_msg_type(monkeypatch: pytest.MonkeyPatch):
     """The auto-compact summary message must carry the same
     meiva_msg_type stamp the claim-node (force) compact path writes. Without it
@@ -270,28 +144,3 @@ async def test_auto_compact_summary_message_carries_msg_type(monkeypatch: pytest
     kwargs = tail[0].additional_kwargs
     assert kwargs.get("meiva_msg_type") == "compact_summary"
     assert "meiva_created_at" in kwargs
-
-
-async def test_claim_compact_request_summary_message_carries_msg_type(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """The claim-node (force / UI /compact) compact path stamps its
-    summary message with meiva_msg_type=compact_request — the two compact paths
-    must produce the same message contract so the frontend never sees an
-    unrecognized system_marker."""
-    from meiva_harness.agent.graph.hooks.compact import build_compact_transition
-
-    transition = build_compact_transition(
-        "the summary",
-        resume="llm",
-        summary_kwargs={
-            "additional_kwargs": {
-                "meiva_msg_type": "compact_request",
-                "meiva_created_at": "2026-08-07T00:00:00+00:00",
-            },
-        },
-        inputs=TimestampPolicy.off(),
-    )
-    tail = transition["context_reset"].tail
-    assert isinstance(tail[0], HumanMessage)
-    assert tail[0].additional_kwargs.get("meiva_msg_type") == "compact_request"

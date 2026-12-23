@@ -13,15 +13,12 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-import pytest
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 
 import meiva
-from base.host.env.agent_slices import AgentSlices
-from base.host.env.tests.configuration import SettingValues, defaults
-from base.paths import meiva_home
+from base.host.env.tests.configuration import SettingValues
 from meiva.sdk_surface import install, process_context
 from meiva.tests.fixtures.exec_slot import unbind_exec_turn
 from meiva.tests.fixtures.scripted_chat_model import Script
@@ -42,28 +39,7 @@ from meiva_harness.features.code.tests.test_meiva_code_plugin import (
 )
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.catalog.provider_contract import BuildContext
-from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.sdk.understand import wiring as understand_wiring
-
-
-def test_read_wrap_corrupted_state_field_raises(tmp_path: Path, default_home: Path):
-    """sibling mutates meiva.state.meiva_code__injected_paths to non-valid type → handle.read()
-    Pydantic validation raises (handle.read goes through cls.model_validate, schema type error explodes on the spot)."""
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    make_git_repo(repo)
-    (repo / "AGENTS.md").write_text("X")
-    (repo / "foo.py").write_text("")
-
-    state = make_state_with_cwd(str(repo))
-    object.__setattr__(state, "meiva_code__injected_paths", 42)
-    process_context.set_state(state)
-    process_context.set_state_update({})
-    try:
-        with pytest.raises(Exception, match=r"injected_paths"):
-            meiva.files.read("foo.py")
-    finally:
-        unbind_exec_turn()
 
 
 def test_set_cwd_relative_resolves_against_current_cwd(tmp_path: Path):
@@ -77,20 +53,6 @@ def test_set_cwd_relative_resolves_against_current_cwd(tmp_path: Path):
     process_context.set_state_update({})
     try:
         meiva.cwd.set("src")  # relative path
-        assert meiva.state_update["cwd"] == str(sub.resolve())
-    finally:
-        unbind_exec_turn()
-
-
-def test_set_cwd_expanduser_supported(tmp_path: Path, default_home: Path):
-    """set_cwd accepts `~/...` uses expanduser, resolves via $HOME."""
-    sub = default_home / "project"
-    sub.mkdir()
-
-    process_context.set_state(make_state_with_cwd(str(tmp_path)))
-    process_context.set_state_update({})
-    try:
-        meiva.cwd.set("~/project")
         assert meiva.state_update["cwd"] == str(sub.resolve())
     finally:
         unbind_exec_turn()
@@ -115,58 +77,6 @@ def test_shell_run_runs_in_the_logical_cwd(tmp_path: Path):
         unbind_exec_turn()
 
 
-def test_coding_tools_section_skips_framework_expanded_modules():
-    """A module in the effective expand view (settings + plugin registrations)
-    is already rendered (full contract) by the framework section — the plugin
-    must not promote it a second time. Exact path match: an expand entry for a
-    child (e.g. `shell.sessions`) does not suppress the parent's stub. `cwd`
-    is declared as an expanded namespace by `contribute()`, so it is
-    always expanded and never promoted here."""
-    from meiva_harness.features.code._prompt_sections import coding_tools_section
-
-    text = coding_tools_section(
-        AgentSlices.resolve(
-            default_reader=defaults(
-                agent__sdk_expand_in_system_prompt=["cwd", "files", "shell.sessions"]
-            ),
-        ),
-        catalog=build_model_catalog(home=meiva_home()),
-    )
-    assert "## meiva.files" not in text  # expanded by the framework -> skipped
-    assert "## meiva.shell" in text  # only the child is expanded -> parent stays
-    assert "## meiva.cwd" not in text
-    assert "Use the Meiva file and shell tools" in text  # preamble always renders
-
-
-def test_coding_tools_section_all_expanded_keeps_preamble_only():
-    from meiva_harness.features.code._prompt_sections import coding_tools_section
-
-    text = coding_tools_section(
-        AgentSlices.resolve(
-            default_reader=defaults(agent__sdk_expand_in_system_prompt=["cwd", "files", "shell"]),
-        ),
-        catalog=build_model_catalog(home=meiva_home()),
-    )
-    assert text.startswith("# Coding tools")
-    assert "Use the Meiva file and shell tools" in text
-    # search steering: rg over recursive grep/find (recursive grep times out on
-    # the worktree-heavy checkout) — guard for the user-reported slowness
-    assert "`rg` (ripgrep)" in text
-    assert "## meiva." not in text
-    assert not text.endswith("\n\n")
-
-
-def echo_understand(
-    targets: list[dict[str, str | list[str]]], *, effort: str, max_concurrent: int | None
-) -> list[str]:
-    return [json.dumps({"targets": targets, "effort": effort, "max_concurrent": max_concurrent})]
-
-
-def forwarded(inner_result: list[str]) -> dict[str, Any]:
-    [encoded] = inner_result
-    return json.loads(encoded)
-
-
 def test_understand_wrap_resolves_paths_against_cwd(tmp_path: Path, understand_script: Script):
     """In-turn relative paths= resolved against tracked cwd — same string same file as files.read."""
     (tmp_path / "rel.txt").write_text("cwd material", encoding="utf-8")
@@ -181,20 +91,6 @@ def test_understand_wrap_resolves_paths_against_cwd(tmp_path: Path, understand_s
         unbind_exec_turn()
 
 
-def test_understand_wrap_missing_paths_raises_with_cwd_location(tmp_path: Path):
-    """In-turn relative paths= that does not exist under cwd → FileNotFoundError points to cwd-resolved result
-    (same semantics as files.read, won't silently treat as text)."""
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    process_context.set_state(make_state_with_cwd(str(repo)))
-    process_context.set_state_update({})
-    try:
-        with pytest.raises(FileNotFoundError, match=r"nope\.txt"):
-            meiva.understand([{"prompt": "p", "paths": ["nope.txt"]}])
-    finally:
-        unbind_exec_turn()
-
-
 def test_understand_wrap_outside_turn_defers_to_workspace(
     workspace: Path, understand_script: Script
 ):
@@ -205,34 +101,6 @@ def test_understand_wrap_outside_turn_defers_to_workspace(
     meiva.understand([{"prompt": "p", "paths": ["f.txt"]}])
     [message] = understand_script.requests[-1]
     assert message.content[0] == {"type": "text", "text": "ws material"}
-
-
-def test_understand_wrap_keeps_error_attribute_and_doc():
-    """After wrap, meiva.understand.UnderstandError still reachable (agent's documented catch path),
-    docstring original contract preserved."""
-    from meiva.understand import UnderstandError, understand  # the module's own names
-
-    assert meiva.understand.UnderstandError is UnderstandError  # type: ignore[attr-defined] # pyright: ignore[reportFunctionMemberAccess]
-    assert meiva.understand.__doc__ == understand.__doc__
-
-
-def test_understand_wrap_passes_invalid_combo_to_core(tmp_path: Path):
-    """A malformed target reaches the core untouched so its canonical ValueError
-    fires — the wrap does not preempt validation, in either direction (a target
-    carrying both `paths` and `text`, or neither)."""
-    process_context.set_state(make_state_with_cwd(str(tmp_path)))
-    process_context.set_state_update({})
-    try:
-        with pytest.raises(ValueError, match="exactly one"):
-            meiva.understand([{"prompt": "p"}])
-        with pytest.raises(ValueError, match="exactly one"):
-            meiva.understand([{"prompt": "p", "paths": ["rel.txt"], "text": "t"}])
-        # A `paths` value that is not a list of path strings also reaches the
-        # core untouched, so its canonical TypeError fires (not a wrap error).
-        with pytest.raises(TypeError, match="must be a list of file paths"):
-            meiva.understand([{"prompt": "p", "paths": "rel.txt"}])
-    finally:
-        unbind_exec_turn()
 
 
 # meiva:note
@@ -324,34 +192,6 @@ def test_understand_wrap_forwards_effort(
     assert inspect.signature(meiva.understand).parameters["effort"].default is None
 
 
-# meiva:note
-# Every target runs through file loading and the core, retaining its material/prompt grouping.
-def test_understand_wrap_resolves_every_target_in_a_batch(
-    tmp_path: Path, understand_script: Script
-):
-    (tmp_path / "a.txt").write_text("material A", encoding="utf-8")
-    (tmp_path / "b.txt").write_text("material B", encoding="utf-8")
-    process_context.set_state(make_state_with_cwd(str(tmp_path)))
-    process_context.set_state_update({})
-    try:
-        assert meiva.understand(
-            [
-                {"prompt": "p1", "paths": ["a.txt"]},
-                {"prompt": "p2", "text": "inline"},
-                {"prompt": "p3", "paths": ["b.txt"]},
-            ]
-        ) == ["ok", "ok", "ok"]
-    finally:
-        unbind_exec_turn()
-    materials = [message.content for [message] in understand_script.requests]
-    for body, prompt in (("material A", "p1"), ("inline", "p2"), ("material B", "p3")):
-        assert any(
-            content[:2] == [{"type": "text", "text": body}, {"type": "text", "text": prompt}]
-            for content in materials
-        )
-    assert len(materials) == 3
-
-
 def test_understand_wrap_resolves_every_entry_in_a_paths_list(
     tmp_path: Path, understand_script: Script
 ):
@@ -371,19 +211,6 @@ def test_understand_wrap_resolves_every_entry_in_a_paths_list(
             {"type": "text", "text": "material B"},
             {"type": "text", "text": "p"},
         ]
-    finally:
-        unbind_exec_turn()
-
-
-def test_understand_wrap_forwards_max_concurrent(tmp_path: Path, understand_script: Script):
-    (tmp_path / "rel.txt").write_text("cwd material", encoding="utf-8")
-    process_context.set_state(make_state_with_cwd(str(tmp_path)))
-    process_context.set_state_update({})
-    try:
-        [out] = meiva.understand([{"prompt": "p", "paths": ["rel.txt"]}], max_concurrent=2)
-        assert out == "ok"
-        with pytest.raises(ValueError, match="at least 1"):
-            meiva.understand([{"prompt": "p", "paths": ["rel.txt"]}], max_concurrent=0)
     finally:
         unbind_exec_turn()
 

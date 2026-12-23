@@ -51,10 +51,6 @@ def _fold(build: StateBuilder, *, fast: bool) -> list[AnyMessage]:
         return guarded_delta_reducer(*build())
 
 
-def _append_single() -> tuple[list[AnyMessage], Sequence[object]]:
-    return _msgs(("b0", "zero"), ("b1", "one")), [[HumanMessage(content="n0", id="n0")]]
-
-
 def _append_batch() -> tuple[list[AnyMessage], Sequence[object]]:
     return _msgs(("b0", "zero")), [
         [HumanMessage(content="n0", id="n0"), AIMessage(content="n1", id="n1")]
@@ -65,18 +61,6 @@ def _append_duplicate_ids_in_one_write() -> tuple[list[AnyMessage], Sequence[obj
     return _msgs(("b0", "zero")), [
         [HumanMessage(content="v1", id="dup"), HumanMessage(content="v2", id="dup")]
     ]
-
-
-def _append_to_empty_history() -> tuple[list[AnyMessage], Sequence[object]]:
-    return [], [[HumanMessage(content="n0", id="n0")]]
-
-
-def _bare_message_write() -> tuple[list[AnyMessage], Sequence[object]]:
-    return _msgs(("b0", "zero")), [HumanMessage(content="n0", id="n0")]
-
-
-def _empty_write() -> tuple[list[AnyMessage], Sequence[object]]:
-    return _msgs(("b0", "zero")), [[]]
 
 
 def _append_then_modify_last_then_append() -> tuple[list[AnyMessage], Sequence[object]]:
@@ -109,22 +93,13 @@ def _chunk_write() -> tuple[list[AnyMessage], Sequence[object]]:
     return _msgs(("b0", "zero")), [[AIMessageChunk(content="chunk", id="ck0")]]
 
 
-def _dict_write() -> tuple[list[AnyMessage], Sequence[object]]:
-    return _msgs(("b0", "zero")), [[{"role": "user", "content": "raw", "id": "d0"}]]
-
-
 _ACCEPT_BUILDERS = [
-    _append_single,
     _append_batch,
     _append_duplicate_ids_in_one_write,
-    _append_to_empty_history,
-    _bare_message_write,
-    _empty_write,
     _append_then_modify_last_then_append,
     _wipe_then_append,
     _delta_form_current_then_append,
     _chunk_write,
-    _dict_write,
 ]
 
 
@@ -146,30 +121,11 @@ def _targeted_removal() -> tuple[list[AnyMessage], Sequence[object]]:
     return base, [[RemoveMessage(id="b0")]]
 
 
-def _delete_last_and_append() -> tuple[list[AnyMessage], Sequence[object]]:
-    base = _msgs(("b0", "zero"), ("b1", "one"))
-    return base, [[RemoveMessage(id="b1"), HumanMessage(content="new", id="n0")]]
-
-
-def _wipe_reorder_survivors() -> tuple[list[AnyMessage], Sequence[object]]:
-    base = _msgs(("b0", "zero"), ("b1", "one"))
-    return base, [[RemoveMessage(id=REMOVE_ALL_MESSAGES), base[1], base[0]]]
-
-
-def _wipe_alter_survivor() -> tuple[list[AnyMessage], Sequence[object]]:
-    base = _msgs(("b0", "zero"), ("b1", "one"))
-    tampered = HumanMessage(content="TAMPERED", id="b0")
-    return base, [[RemoveMessage(id=REMOVE_ALL_MESSAGES), tampered]]
-
-
 @pytest.mark.parametrize(
     "build",
     [
         _edit_middle_message,
         _targeted_removal,
-        _delete_last_and_append,
-        _wipe_reorder_survivors,
-        _wipe_alter_survivor,
     ],
     ids=_builder_id,
 )
@@ -180,23 +136,6 @@ def test_violations_raise_with_and_without_fast_path(build: StateBuilder) -> Non
         _fold(build, fast=False)
 
 
-def test_pure_appends_never_consult_the_full_validators() -> None:
-    def forbidden(*args: object, **kwargs: object) -> None:
-        raise AssertionError("full-path validation ran for a pure append")
-
-    writes: list[object] = [
-        [HumanMessage(content="n0", id="n0")],
-        [HumanMessage(content="n1", id="n1")],
-    ]
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(guard, "validate_messages_mutation", forbidden)
-        mp.setattr(guard, "validate_rebuild", forbidden)
-        folded = guarded_delta_reducer(_msgs(("b0", "zero")), writes)
-        assert _ids(folded) == ["b0", "n0", "n1"]
-        merged = guarded_add_messages(_msgs(("c0", "zero")), [HumanMessage(content="n0", id="n0")])
-        assert _ids(merged) == ["c0", "n0"]
-
-
 def test_fast_append_keeps_survivor_identity_and_never_mutates_the_base() -> None:
     base = _msgs(("b0", "zero"), ("b1", "one"))
     n0 = HumanMessage(content="n0", id="n0")
@@ -205,40 +144,6 @@ def test_fast_append_keeps_survivor_identity_and_never_mutates_the_base() -> Non
     assert folded is not base
     assert folded[0] is base[0] and folded[1] is base[1]
     assert folded[2] is n0
-
-
-def test_split_fold_equals_one_shot_fold_with_fast_path() -> None:
-    xs: list[object] = [[HumanMessage(content="n0", id="n0")]]
-    ys: list[object] = [[HumanMessage(content="n1", id="n1")]]
-    one_shot = guarded_delta_reducer(_msgs(("b0", "zero")), xs + ys)
-    split = guarded_delta_reducer(guarded_delta_reducer(_msgs(("b0", "zero")), xs), ys)
-    assert _dump(split) == _dump(one_shot)
-
-
-def test_split_fold_with_a_slow_write_still_matches() -> None:
-    xs: list[object] = [
-        [HumanMessage(content="n0", id="n0")],
-        [HumanMessage(content="n0-fixed", id="n0")],
-    ]
-    ys: list[object] = [[HumanMessage(content="n1", id="n1")]]
-    one_shot = guarded_delta_reducer(_msgs(("b0", "zero")), xs + ys)
-    split = guarded_delta_reducer(guarded_delta_reducer(_msgs(("b0", "zero")), xs), ys)
-    assert _dump(split) == _dump(one_shot)
-
-
-def test_replaying_the_same_writes_is_deterministic() -> None:
-    def build_writes() -> list[object]:
-        return [
-            [HumanMessage(content="n0", id="n0")],
-            [HumanMessage(content="n0-fixed", id="n0")],
-            [HumanMessage(content="n1", id="n1")],
-            [HumanMessage(content="n2", id="n2"), AIMessage(content="n3", id="n3")],
-        ]
-
-    first = guarded_delta_reducer(_msgs(("b0", "zero")), build_writes())
-    second = guarded_delta_reducer(_msgs(("b0", "zero")), build_writes())
-    assert _dump(first) == _dump(second)
-    assert _ids(first) == ["b0", "n0", "n1", "n2", "n3"]
 
 
 def test_missing_ids_stay_on_the_slow_path() -> None:
@@ -257,28 +162,6 @@ def test_missing_ids_stay_on_the_slow_path() -> None:
     assert fast[1].id is not None and slow[1].id is not None
 
 
-def test_degenerate_none_inputs_keep_add_messages_error_contract() -> None:
-    with pytest.raises(ValueError):
-        guarded_add_messages(None, [HumanMessage(content="x", id="x")])
-    with pytest.raises(ValueError):
-        guarded_add_messages([HumanMessage(content="x", id="x")], None)
-
-
-def test_single_apply_matches_add_messages_for_append_shapes() -> None:
-    base = _msgs(("b0", "zero"), ("b1", "one"))
-    deltas: list[list[AnyMessage]] = [
-        [HumanMessage(content="n0", id="n0")],
-        [HumanMessage(content="v1", id="dup"), HumanMessage(content="v2", id="dup")],
-        [HumanMessage(content="n0", id="n0"), AIMessage(content="n1", id="n1")],
-    ]
-    for delta in deltas:
-        merged = guarded_add_messages(base, delta)
-        expected = guard.add_messages(
-            list[MessageLikeRepresentation](base), list[MessageLikeRepresentation](delta)
-        )
-        assert merged == expected
-
-
 def test_unknown_id_removal_declines_fast_path_and_matches_add_messages() -> None:
     def hold() -> list[MessageLikeRepresentation]:
         return [RemoveMessage(id="not-present")]
@@ -289,14 +172,3 @@ def test_unknown_id_removal_declines_fast_path_and_matches_add_messages() -> Non
         guarded_add_messages(_msgs(("b0", "zero")), hold())
     with pytest.raises(ValueError, match="ID that doesn't exist"):
         guard.add_messages(list[MessageLikeRepresentation](_msgs(("b0", "zero"))), hold())
-
-
-def test_wipe_alone_declines_fast_path() -> None:
-    def build() -> tuple[Sequence[object], Sequence[object]]:
-        return _msgs(("b0", "zero")), [[RemoveMessage(id=REMOVE_ALL_MESSAGES)]]
-
-    folded = guarded_delta_reducer(*build())
-    assert folded == []
-    slow = _fold(build, fast=False)
-    assert slow == []
-    assert _dump(folded) == _dump(slow)

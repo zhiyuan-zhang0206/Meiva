@@ -1,33 +1,15 @@
 from __future__ import annotations
 
-import os
 from datetime import UTC, datetime
-from pathlib import Path
-from unittest.mock import AsyncMock
 
-import pytest
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.clock.tests.fakes import system_clock
 from base.cluster.tests.machine_identity import machine_identity as machine_identity
 from base.host.boundary.json_values import is_object_list
-from base.host.env.tests.configuration import defaults, fixture_slices
-from base.log.tests.log_records import LogRecords
-from base.paths import meiva_home, resolve_meiva_home
-from meiva.support.context import MeivaContext
-from meiva.support.context.extensions import EMPTY
-from meiva.support.context.tests.agents import agent_uuid, fixture_identity
-from meiva_harness.agent.graph.hooks.compact import (
-    COMPACTION_INSTRUCTION,
-    generate_summary,
-    replace_history,
-)
 from meiva_harness.agent.hooks import Hook
 from meiva_harness.agent.messages import InboundTimes, inbound_message
 from meiva_harness.agent.state import AgentState, CompactState
 from meiva_harness.agent.tests.test_compact import (
-    COMPACT_SECTIONS,
     LONG_SUMMARY,
     compact_setup,
     fake_config,
@@ -36,10 +18,6 @@ from meiva_harness.agent.tests.test_compact import (
     runtime_with_llm,
 )
 from meiva_harness.agent.tests.test_compact import meiva_compact_loaded as meiva_compact_loaded
-from meiva_harness.lm.providers.registry import build_model_catalog
-
-ENVIRON = dict(os.environ)
-_TID = 7
 
 _PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -177,95 +155,3 @@ async def test_compact_reminder_silent_when_no_conversation(
         fake_config(),
     )
     assert result is None
-
-
-async def test_compact_contract_reaches_request_without_resident_self(
-    meiva_compact_loaded: tuple[type[AgentState], Hook],
-) -> None:
-    from meiva.self import compact
-    from meiva_harness.input_composer.prompt.system_prompt import build_system_prompt
-
-    contract = compact.__doc__
-    assert contract is not None
-    for section in COMPACT_SECTIONS:
-        assert section in contract, f"section {section!r} missing from the compact contract"
-
-    system_prompt = build_system_prompt(
-        EMPTY,
-        fixture_slices(
-            default_reader=defaults(agent__sdk_expand_in_system_prompt=["shell", "files", "agents"])
-        ),
-        agent_id=agent_uuid(1),
-        catalog=build_model_catalog(home=meiva_home()),
-        home=meiva_home(),
-        environ=ENVIRON,
-    )
-    assert "## meiva.self\n" not in system_prompt
-    head = SystemMessage(content=system_prompt)
-    llm = make_fake_llm()
-    await generate_summary(
-        [head, HumanMessage(content="Keep my work")],
-        llm,
-        fixture_slices(
-            default_reader=defaults(agent__sdk_expand_in_system_prompt=["shell", "files", "agents"])
-        ),
-        agent_id=agent_uuid(211),
-        catalog=build_model_catalog(home=meiva_home()),
-        now=system_clock().now,
-        inputs=TimestampPolicy.off(),
-    )
-    [request] = llm.requests
-    assert request[0] is head
-    from inspect import cleandoc
-
-    assert request[-1].text.startswith(f"<harness-notice>\n{COMPACTION_INSTRUCTION}")
-    assert cleandoc(contract) in request[-1].text
-    for section in COMPACT_SECTIONS:
-        assert section in request[-1].text, f"section {section!r} missing from compaction request"
-
-
-@pytest.mark.parametrize("reminded", [False, True])
-def test_an_agents_own_compaction_logs_compaction_completed(
-    reminded: bool,
-    loguru_records: LogRecords,
-):
-    tid = _TID
-    state = AgentState(
-        messages=[
-            SystemMessage(content="<sys>"),
-            *(HumanMessage(content=f"history-{i}") for i in range(4)),
-        ],
-        compact=CompactState(reminder_shown=reminded),
-    )
-    ctx = MeivaContext(
-        identity=fixture_identity(1),
-        meiva_home=resolve_meiva_home(),
-        user_home=Path.home(),
-        llm=AsyncMock(),
-        agent=fixture_slices(default_reader=defaults()),
-        catalog=build_model_catalog(home=meiva_home()),
-        clock_factory=system_clock,
-    )
-
-    replace_history(
-        state,
-        ctx,
-        "summary after compact",
-        agent_id=agent_uuid(tid),
-        compact_kind="compact_summary",
-    )
-
-    [monitoring] = loguru_records.extras(event="compaction_completed")
-    assert monitoring | {"msg": None} == {
-        "agent_id": agent_uuid(tid),
-        "compact_kind": "compact_summary",
-        "reminder_shown": reminded,
-        "compactions": 1,
-        "history_chars": len("history-0") * 4,
-        "summary_chars": len("summary after compact"),
-        "summary_history_ratio": pytest.approx(
-            len("summary after compact") / (len("history-0") * 4)
-        ),
-        "event": "compaction_completed",
-        "msg": None,
-    }

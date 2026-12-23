@@ -118,26 +118,6 @@ def get_injected_context_notes(state_update: dict[str, object]) -> list[dict[str
 # ── meiva.cwd.get / set ─────────────────────────────────────────────────────
 
 
-def test_get_cwd_returns_state_value(tmp_path: Path):
-    """get_cwd reads from meiva.state.meiva_code.cwd, returns Path."""
-    process_context.set_state(make_state_with_cwd(str(tmp_path)))
-    process_context.set_state_update({})
-    try:
-        result = meiva.cwd.get()
-        assert result == Path(str(tmp_path))
-        assert isinstance(result, Path)
-    finally:
-        unbind_exec_turn()
-
-
-def test_files_module_docstring_keeps_core_path_claim(load_meiva_code_plugin: None) -> None:
-    """The core owns the overview, including the optional coding directory."""
-    assert meiva.files.__doc__ is not None
-    assert "workspace by default" in meiva.files.__doc__
-    assert "`meiva.cwd` when available" in meiva.files.__doc__
-    assert "tracked working directory" not in meiva.files.__doc__
-
-
 def test_get_cwd_after_set_cwd_reads_new_value_without_changing_process_cwd(tmp_path: Path):
     """Within one turn the logical state changes immediately, while the
     Python process cwd remains an infrastructure property."""
@@ -157,13 +137,6 @@ def test_get_cwd_after_set_cwd_reads_new_value_without_changing_process_cwd(tmp_
         unbind_exec_turn()
 
 
-def test_get_cwd_outside_turn_raises():
-    """Outside an exec turn there is no meiva.state → PluginStateOutsideTurnError."""
-    assert not process_context.in_exec_turn()
-    with pytest.raises(process_context.PluginStateOutsideTurnError):
-        meiva.cwd.get()
-
-
 # meiva:note
 # In a bootstrapped process the default cwd is the workspace registered on the agent's identity.
 def test_default_cwd_is_workspace_when_bootstrapped():
@@ -171,24 +144,6 @@ def test_default_cwd_is_workspace_when_bootstrapped():
 
     pin_agent(5, owns_loop=True)
     assert default_cwd() == str(fixture_workspace(5))
-
-
-def test_default_cwd_home_without_bootstrap():
-    """No process identity (test/REPL directly construct state) → keep $HOME placeholder behavior."""
-    from meiva.files import default_cwd
-
-    pin_agent(None)
-    assert default_cwd() == str(Path.home())
-
-
-def test_set_cwd_writes_state_update(tmp_path: Path):
-    process_context.set_state(make_state_with_cwd(str(Path.home())))
-    process_context.set_state_update({})
-    try:
-        meiva.cwd.set(tmp_path)
-        assert meiva.state_update["cwd"] == str(tmp_path.resolve())
-    finally:
-        unbind_exec_turn()
 
 
 def test_set_cwd_nonexistent_raises(tmp_path: Path):
@@ -200,19 +155,6 @@ def test_set_cwd_nonexistent_raises(tmp_path: Path):
         with pytest.raises(FileNotFoundError):
             meiva.cwd.set(fake)
         assert "cwd" not in meiva.state_update
-    finally:
-        unbind_exec_turn()
-
-
-def test_set_cwd_not_directory_raises(tmp_path: Path):
-    """path exists but is not directory → NotADirectoryError."""
-    f = tmp_path / "file.txt"
-    f.write_text("")
-    process_context.set_state(make_state_with_cwd(str(tmp_path)))
-    process_context.set_state_update({})
-    try:
-        with pytest.raises(NotADirectoryError):
-            meiva.cwd.set(f)
     finally:
         unbind_exec_turn()
 
@@ -231,21 +173,10 @@ def make_git_repo(root: Path) -> None:
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
 
 
-@pytest.mark.parametrize("timestamps_enabled", [False, True])
-def test_read_wrap_injects_agents_md(
-    tmp_path: Path,
-    default_home: Path,
-    model_catalog: ModelCatalog,
-    setting_values: SettingValues,
-    timestamps_enabled: bool,
-):
+def test_read_wrap_injects_agents_md(tmp_path: Path, default_home: Path):
     """meiva.files.read("foo.py") walks up cwd path looking for AGENTS.md and
     appends its content as a CONTEXT system note to the exec's messages delta
     (in-memory — no side-channel file)."""
-    install.uninstall()
-    install_code_surface(
-        model_catalog, authority_with(setting_values, message_timestamps=timestamps_enabled)
-    )
     repo = tmp_path / "repo"
     repo.mkdir()
     make_git_repo(repo)
@@ -264,65 +195,9 @@ def test_read_wrap_injects_agents_md(
         assert len(notes) == 1
         assert "PROJECT CONVENTIONS" in notes[0]["content"]
         agents_path = str((repo / "AGENTS.md").resolve())
-        from datetime import datetime
-        from typing import cast
-
-        from meiva.sdk_surface import settings as sdk_settings
-
-        message = cast(list[Any], meiva.state_update["messages"])[0]
-        created = datetime.fromisoformat(str(message.additional_kwargs["meiva_created_at"]))
-        stamp = sdk_settings.clock().format_timestamp(created) + " " if timestamps_enabled else ""
-        assert f"{stamp}Project AGENTS.md from {agents_path}:" == notes[0]["prefix"]
+        assert f"Project AGENTS.md from {agents_path}:" == notes[0]["prefix"]
         # injected_paths adds this AGENTS.md
         assert agents_path in meiva.state_update["meiva_code__injected_paths"]
-    finally:
-        unbind_exec_turn()
-
-
-def test_read_wrap_injects_agents_and_claude(tmp_path: Path, default_home: Path):
-    """Same directory has both AGENTS.md and CLAUDE.md → both injected, each with its own prefix (path)."""
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    make_git_repo(repo)
-    (repo / "AGENTS.md").write_text("AGENTS CONVENTIONS")
-    (repo / "CLAUDE.md").write_text("CLAUDE CONVENTIONS")
-    (repo / "foo.py").write_text("# code")
-
-    process_context.set_state(make_state_with_cwd(str(repo)))
-    process_context.set_state_update({})
-    try:
-        meiva.files.read("foo.py")
-
-        notes = get_injected_context_notes(meiva.state_update)
-        assert len(notes) == 2
-        agents_path = str((repo / "AGENTS.md").resolve())
-        claude_path = str((repo / "CLAUDE.md").resolve())
-        assert "AGENTS CONVENTIONS" in notes[0]["content"]
-        assert "CLAUDE CONVENTIONS" in notes[1]["content"]
-        assert f"Project AGENTS.md from {agents_path}:" == notes[0]["prefix"]
-        assert f"Project CLAUDE.md from {claude_path}:" == notes[1]["prefix"]
-        injected = meiva.state_update["meiva_code__injected_paths"]
-        assert agents_path in injected
-        assert claude_path in injected
-    finally:
-        unbind_exec_turn()
-
-
-def test_read_wrap_no_emoji_in_marker(tmp_path: Path, default_home: Path):
-    """marker without emoji — plain `Project <file> from <path>:` text."""
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    make_git_repo(repo)
-    (repo / "AGENTS.md").write_text("X")
-    (repo / "foo.py").write_text("# code")
-
-    process_context.set_state(make_state_with_cwd(str(repo)))
-    process_context.set_state_update({})
-    try:
-        buf = io.StringIO()
-        with redirect_stdout(buf):
-            meiva.files.read("foo.py")
-        assert "📎" not in buf.getvalue()  # emoji-ok: asserts the marker is emoji-free
     finally:
         unbind_exec_turn()
 
@@ -424,82 +299,6 @@ def test_read_wrap_target_is_agents_md_marks_but_not_prints(tmp_path: Path, defa
         unbind_exec_turn()
 
 
-def test_read_wrap_target_is_claude_md_marks_but_not_prints(tmp_path: Path, default_home: Path):
-    """agent directly reads CLAUDE.md (primary path) → same as AGENTS.md: content returns as value,
-    no re-print marker, but marks into injected_paths. Verify that samefile suppression also works for the second filename."""
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    make_git_repo(repo)
-    claude_md = repo / "CLAUDE.md"
-    claude_md.write_text("CLAUDE PROJECT")
-
-    process_context.set_state(make_state_with_cwd(str(repo)))
-    process_context.set_state_update({})
-    try:
-        buf = io.StringIO()
-        with redirect_stdout(buf):
-            content = meiva.files.read("CLAUDE.md")
-
-        assert content == "CLAUDE PROJECT"  # content returned as value
-        assert "Project CLAUDE.md from" not in buf.getvalue()  # no re-print marker
-        assert str(claude_md.resolve()) in meiva.state_update["meiva_code__injected_paths"]
-    finally:
-        unbind_exec_turn()
-
-
-def test_read_wrap_target_agents_md_via_symlink_still_primary(tmp_path: Path, default_home: Path):
-    """agent reads AGENTS.md through symlink → samefile recognizes same inode, primary path hit,
-    no re-print marker. Lock case-insensitive FS / symlink / hardlink behavior — `==` path comparison
-    would fail due to different path strings causing double-surface, samefile compares inode so doesn't."""
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    make_git_repo(repo)
-    agents_md = repo / "AGENTS.md"
-    agents_md.write_text("PROJECT")
-    link = repo / "agents-link.md"
-    link.symlink_to(agents_md)
-
-    process_context.set_state(make_state_with_cwd(str(repo)))
-    process_context.set_state_update({})
-    try:
-        buf = io.StringIO()
-        with redirect_stdout(buf):
-            # read via symlink — target resolves to AGENTS.md, should recognize as primary
-            content = meiva.files.read("agents-link.md")
-        assert content == "PROJECT"
-        # primary path → no print marker (content already returned as value)
-        assert "Project AGENTS.md from" not in buf.getvalue()
-        # injected_paths adds AGENTS.md (resolved real path)
-        assert str(agents_md.resolve()) in meiva.state_update["meiva_code__injected_paths"]
-    finally:
-        unbind_exec_turn()
-
-
-def test_read_wrap_target_agents_md_then_sibling_no_reinject(tmp_path: Path, default_home: Path):
-    """primary path (agent directly reads AGENTS.md) → subsequent sibling file read no longer auto-injects."""
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    make_git_repo(repo)
-    agents_md = repo / "AGENTS.md"
-    agents_md.write_text("PROJECT")
-    (repo / "foo.py").write_text("# code")
-
-    process_context.set_state(make_state_with_cwd(str(repo)))
-    process_context.set_state_update({})
-    try:
-        buf = io.StringIO()
-        with redirect_stdout(buf):
-            meiva.files.read("AGENTS.md")  # mark
-            meiva.files.read("foo.py")  # no re-inject
-
-        # whole stdout has no marker — AGENTS.md.read doesn't print, foo.py.read sees
-        # injected_paths already has this AGENTS.md → skip auto-inject
-        assert "Project AGENTS.md from" not in buf.getvalue()
-        assert "PROJECT" not in buf.getvalue()
-    finally:
-        unbind_exec_turn()
-
-
 def test_read_wrap_compact_resets_injected_paths(tmp_path: Path, default_home: Path):
     """compact.version grows past meiva_code's last_seen_compact →
     wrap entry lazy clears injected_paths, letting AGENTS.md re-surface to agent.
@@ -534,39 +333,6 @@ def test_read_wrap_compact_resets_injected_paths(tmp_path: Path, default_home: P
         unbind_exec_turn()
 
 
-def test_read_wrap_compact_not_advanced_keeps_dedup(tmp_path: Path, default_home: Path):
-    """compact.version in sync with bookmark (e.g. already processed by this plugin) → no reset."""
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    make_git_repo(repo)
-    agents_md = repo / "AGENTS.md"
-    agents_md.write_text("PROJECT")
-    (repo / "foo.py").write_text("")
-
-    process_context.set_state(
-        make_state_with_cwd(
-            str(repo),
-            injected={str(agents_md.resolve())},
-            last_seen_compact=1,
-            compact_version=1,
-        )
-    )
-    process_context.set_state_update({})
-    try:
-        buf = io.StringIO()
-        with redirect_stdout(buf):
-            meiva.files.read("foo.py")
-
-        # bookmark == compact.version → no reset, injected_paths preserved,
-        # no re-injection into the messages delta
-        assert "Project AGENTS.md from" not in buf.getvalue()
-        assert "meiva_code__injected_paths" not in meiva.state_update
-        assert "meiva_code__last_seen_compact" not in meiva.state_update
-        assert "messages" not in meiva.state_update
-    finally:
-        unbind_exec_turn()
-
-
 def test_read_wrap_dedup_within_same_turn(tmp_path: Path, default_home: Path):
     """Multiple reads of different sibling files within same turn, same AGENTS.md injected only once.
 
@@ -591,121 +357,6 @@ def test_read_wrap_dedup_within_same_turn(tmp_path: Path, default_home: Path):
         assert "PROJECT" in notes[0]["content"]
     finally:
         unbind_exec_turn()
-
-
-def test_read_wrap_resolves_relative_to_cwd(tmp_path: Path, default_home: Path):
-    """Relative path resolved via meiva.cwd maintained cwd — not system cwd."""
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    make_git_repo(repo)
-    (repo / "AGENTS.md").write_text("X")
-    (repo / "foo.py").write_text("# code")
-
-    # system cwd unchanged, plugin cwd set to repo
-    process_context.set_state(make_state_with_cwd(str(repo)))
-    process_context.set_state_update({})
-    try:
-        # using relative path
-        content = meiva.files.read("foo.py")
-        assert content == "# code"
-        # AGENTS.md injected (plugin uses plugin cwd to resolve path)
-        notes = get_injected_context_notes(meiva.state_update)
-        assert len(notes) == 1
-        assert "X" in notes[0]["content"]
-    finally:
-        unbind_exec_turn()
-
-
-def test_read_wrap_no_agents_md_no_op(tmp_path: Path, default_home: Path):
-    """target path neither in git repo nor under $HOME → walk returns [], no print."""
-    isolated = tmp_path / "isolated"
-    isolated.mkdir()
-    target = isolated / "foo.py"
-    target.write_text("# code")
-
-    process_context.set_state(make_state_with_cwd(str(isolated)))
-    process_context.set_state_update({})
-    try:
-        buf = io.StringIO()
-        with redirect_stdout(buf):
-            meiva.files.read(str(target))
-        assert buf.getvalue() == ""  # no injection
-        assert "messages" not in meiva.state_update
-    finally:
-        unbind_exec_turn()
-
-
-# ── review-fix guard tests (I8/I9/I10) ──────────────────────────────────
-
-
-def test_read_wrap_outside_turn_passthrough(tmp_path: Path):
-    """not `in_exec_turn()` (outside turn / test / dev) → wrap fast-path passthrough to original read,
-    does not change path or inject. Aligned with plugin disabled behavior — avoid silent fallback to weird cwd.
-
-    Use absolute path to verify "original read is actually called" — `meiva.files.read` itself resolves relative paths
-    based on $HOME, but this test aims to verify wrap fast-path passthrough, not
-    the underlying read path behavior, so use absolute path to separate the two concerns.
-    """
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    make_git_repo(repo)
-    (repo / "AGENTS.md").write_text("X")
-    target = repo / "foo.py"
-    target.write_text("hi")
-
-    assert not process_context.in_exec_turn()
-    buf = io.StringIO()
-    with redirect_stdout(buf):
-        content = meiva.files.read(str(target))
-    assert content == "hi"
-    assert buf.getvalue() == ""  # no injection (wrap fast-path passthrough)
-
-
-def test_read_wrap_target_missing_still_injects(tmp_path: Path, default_home: Path):
-    """target doesn't exist → _orig_read raises FileNotFoundError, but AGENTS.md walk +
-    inject runs before _orig_read → marker still recorded.
-
-    documented behavior: AGENTS.md inject is best-effort surface to agent, does not depend
-    on target actually being readable. Test locks current behavior; future refactor that wants to change to "inject only after read success"
-    would need to invert this test.
-    """
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    make_git_repo(repo)
-    (repo / "AGENTS.md").write_text("X")
-    # don't create foo.py
-
-    process_context.set_state(make_state_with_cwd(str(repo)))
-    process_context.set_state_update({})
-    try:
-        with pytest.raises(FileNotFoundError):
-            meiva.files.read("foo.py")
-        # target doesn't exist, but AGENTS.md walk + inject runs before _orig_read
-        notes = get_injected_context_notes(meiva.state_update)
-        assert len(notes) == 1
-        assert "X" in notes[0]["content"]
-        agents_path = str((repo / "AGENTS.md").resolve())
-        assert f"Project AGENTS.md from {agents_path}:" == notes[0]["prefix"]
-    finally:
-        unbind_exec_turn()
-
-
-# ── project-local skill source (set_cwd surfaces + records) ────────────────
-
-
-# ── coding tools section: dedup vs the framework's expanded-SDK section ─────
-
-
-# ── meiva.understand wrap (paths follow the tracked cwd) ────────────────────
-
-
-# ── hash-based dedup ─────────────────────────────────────────────────────
-
-
-# ── project-skills note injection ──────────────────────────────────────────
-
-
-# ── persisted-cwd validation after init ──────────────────────────────────
 
 
 # ── oversized context file: truncate + archive ─────

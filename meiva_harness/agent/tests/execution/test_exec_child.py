@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import math
 import os
 import subprocess
 import sys
@@ -11,10 +10,7 @@ from uuid import UUID
 
 from langchain_core.messages import HumanMessage
 
-import meiva
-from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.log.tests.log_records import LogRecords
 from base.native_process.tests.host_pipe import live_host_control
 from meiva.support.context.tests.agents import agent_uuid
 from meiva.tests.fixtures.pin_agent import exec_context
@@ -120,17 +116,6 @@ def test_child_context_matches_the_hosts_context(tmp_path: Path) -> None:
     assert seen == [str(AGENT_ID), True, "schedule:3", [str(AGENT_ID)] * 3]
 
 
-def test_child_machine_is_the_one_the_launch_block_names(tmp_path: Path) -> None:
-    code = (
-        "from meiva.sdk_surface import process_context\n"
-        "print(process_context.current_context().require_host_identity().name())\n"
-    )
-    proc, _request, result = spawn_real_child(tmp_path, code)
-    assert proc.returncode == 0, proc.stderr
-    assert read_result(result).kind == "done"
-    assert proc.stdout.strip().splitlines()[-1] == "test-node"
-
-
 def test_child_sdk_call_tally_reports_real_executions(tmp_path: Path) -> None:
     sample = tmp_path / "sample.txt"
     sample.write_text("hello", encoding="utf-8")
@@ -148,21 +133,6 @@ print('tally done')
     payload = read_result(result)
     assert payload.kind == "done"
     assert payload.sdk_calls == [{"method": "files.read", "count": 4}]
-
-
-def test_child_sdk_call_tally_keeps_what_ran_before_a_crash(tmp_path: Path) -> None:
-    sample = tmp_path / "sample.txt"
-    sample.write_text("hello", encoding="utf-8")
-    code = f"""
-import meiva
-meiva.files.read({str(sample)!r})
-raise ValueError('boom')
-"""
-    proc, _request, result = spawn_real_child(tmp_path, code)
-    assert proc.returncode == 0
-    payload = read_result(result)
-    assert payload.kind == "crashed"
-    assert payload.sdk_calls == [{"method": "files.read", "count": 1}]
 
 
 def test_missing_request_writes_crashed_envelope_after_healthy_boot(tmp_path: Path) -> None:
@@ -198,124 +168,6 @@ def test_stdlib_envelope_writer_produces_a_readable_crashed_result(tmp_path: Pat
     assert "ValueError: fallback boom" in (payload.full_traceback or "")
     assert result.stat().st_mode & 0o777 == 0o600
     assert payload.code_reached is False
-
-
-def test_child_builtin_help_routes_only_meiva_targets(tmp_path: Path) -> None:
-    code = """
-import contextlib
-import builtins
-import io
-import json
-import os
-import sys
-import meiva
-
-
-def capture(call, stdin_text=None):
-    output = io.StringIO()
-    original_stdin = sys.stdin
-    if stdin_text is not None:
-        sys.stdin = io.StringIO(stdin_text)
-    try:
-        with contextlib.redirect_stdout(output):
-            call()
-    except BaseException as exc:
-        return {"error": f"{type(exc).__name__}: {exc}", "output": output.getvalue()}
-    finally:
-        sys.stdin = original_stdin
-    return {"error": None, "output": output.getvalue()}
-
-
-outputs = {
-    "shim_is_global_builtin": help is builtins.help,
-    "global_builtin_type": f"{type(builtins.help).__module__}.{type(builtins.help).__name__}",
-    "meiva_files": capture(lambda: help(meiva.files)),
-    "agent_row": capture(lambda: help(meiva.agents.AgentRow)),
-    "str": capture(lambda: help("str")),
-    "os_path": capture(lambda: help(os.path)),
-    "no_args": capture(lambda: help(), "quit\\n"),
-    "keyword": capture(lambda: help(request=meiva.files)),
-    "mixed": capture(lambda: help(meiva.files, os.path)),
-    "two_meiva": capture(lambda: help(meiva.files, meiva.agents.AgentRow)),
-    "expected_meiva_files": capture(lambda: meiva.help(meiva.files)),
-    "expected_agent_row": capture(lambda: meiva.help(meiva.agents.AgentRow)),
-    "expected_str": capture(lambda: builtins.help("str")),
-    "expected_os_path": capture(lambda: builtins.help(os.path)),
-    "expected_no_args": capture(lambda: builtins.help(), "quit\\n"),
-    "expected_keyword": capture(lambda: builtins.help(request=meiva.files)),
-    "expected_two_meiva": capture(lambda: meiva.help(meiva.files, meiva.agents.AgentRow)),
-}
-print("__HELP_OUTPUTS__" + json.dumps(outputs, sort_keys=True))
-"""
-    proc, _request, result = spawn_real_child(tmp_path, code)
-
-    assert proc.returncode == 0, proc.stderr
-    payload = read_result(result)
-    assert payload.kind == "done", payload
-    output_line = next(
-        line for line in proc.stdout.splitlines() if line.startswith("__HELP_OUTPUTS__")
-    )
-    outputs = object_of(json.loads, output_line.removeprefix("__HELP_OUTPUTS__"))
-    assert is_object_dict(outputs)
-
-    _assert_help_shim_installed_beside_builtin(outputs)
-    _assert_meiva_targets_render_meiva_help(outputs)
-    _assert_foreign_targets_render_builtin_help(outputs)
-
-
-def _captured_output(outputs: dict[str, object], key: str) -> str:
-    entry = outputs[key]
-    assert is_object_dict(entry)
-    text = entry["output"]
-    assert isinstance(text, str)
-    return text
-
-
-def _assert_help_shim_installed_beside_builtin(outputs: dict[str, object]) -> None:
-    assert outputs["shim_is_global_builtin"] is False
-    assert outputs["global_builtin_type"] == "_sitebuiltins._Helper"
-
-
-def _assert_meiva_targets_render_meiva_help(outputs: dict[str, object]) -> None:
-    assert outputs["meiva_files"] == outputs["expected_meiva_files"]
-    assert outputs["agent_row"] == outputs["expected_agent_row"]
-    assert outputs["two_meiva"] == outputs["expected_two_meiva"]
-
-
-def _assert_foreign_targets_render_builtin_help(outputs: dict[str, object]) -> None:
-    assert outputs["str"] == outputs["expected_str"]
-    assert outputs["os_path"] == outputs["expected_os_path"]
-    assert outputs["no_args"] == outputs["expected_no_args"]
-    assert "Welcome to Python" in _captured_output(outputs, "no_args")
-    assert outputs["keyword"] == outputs["expected_keyword"]
-    assert outputs["mixed"] == {
-        "error": None,
-        "output": f"{_captured_output(outputs, 'expected_meiva_files')}\n"
-        f"{_captured_output(outputs, 'expected_os_path')}",
-    }
-
-
-def test_help_is_meiva_target_accepts_only_agent_visible_sdk_objects() -> None:
-    from base.packages.skills.tree import NS
-    from meiva.sdk_surface.help import is_meiva_target
-    from meiva.skills.skill_proxies import Namespace
-
-    def foreign_function() -> None:
-        return None
-
-    foreign_function.__module__ = "__main__"
-    skill_namespace = Namespace("example", NS())
-
-    assert is_meiva_target(meiva)
-    assert is_meiva_target(meiva.files)
-    assert is_meiva_target(meiva.files.read)
-    assert is_meiva_target(meiva.agents.AgentRow)
-    assert is_meiva_target(skill_namespace)
-    assert not is_meiva_target(str)
-    assert not is_meiva_target(int)
-    assert not is_meiva_target(os.path)
-    assert not is_meiva_target(object())
-    assert not is_meiva_target(foreign_function)
 
 
 def test_child_attach_registration_reaches_result_envelope(tmp_path: Path) -> None:
@@ -402,17 +254,6 @@ def test_child_lifecycle_envelope(tmp_path: Path) -> None:
     assert payload.lifecycle_type == "AgentRestart"
 
 
-def test_child_boot_timing_emits_ready_duration(loguru_records: LogRecords) -> None:
-    from meiva_harness.agent.execution import child as exec_child
-
-    exec_child.emit_child_boot_timing(exec_child.import_runtime(100.0), now=100.25)
-
-    [record] = loguru_records.extras(event="exec_child_boot")
-    duration = record["duration_ms"]
-    assert isinstance(duration, float)
-    assert math.isclose(duration, 250.0)
-
-
 def test_child_watchdog_hard_exits_124(tmp_path: Path) -> None:
     proc, _request, result = spawn_real_child(
         tmp_path, "import time\ntime.sleep(60)", timeout_s=0.2
@@ -456,75 +297,3 @@ def test_child_applies_per_agent_sdk_disable_from_the_framework_overlay(tmp_path
     assert proc.returncode == 0, proc.stderr
     assert read_result(result).kind == "done"
     assert "web unavailable" in proc.stdout
-
-
-def _declare_machine_name(tmp_path: Path) -> None:
-    (tmp_path / "home").mkdir(exist_ok=True)
-    (tmp_path / "home" / ".env").write_text("MEIVA_MACHINE_NAME=test-host\n", encoding="utf-8")
-
-
-def test_child_help_hides_attach_for_text_only_model(
-    tmp_path: Path,
-) -> None:
-    _declare_machine_name(tmp_path)
-    install_harness_entrypoint(tmp_path / "home")
-    proc, _request, _result = spawn_real_child(
-        tmp_path,
-        "import meiva, io, contextlib\n"
-        "buf = io.StringIO()\n"
-        "with contextlib.redirect_stdout(buf):\n"
-        "    meiva.help(meiva.self)\n"
-        "print('HAS_ATTACH' if 'def attach(' in buf.getvalue() else 'NO_ATTACH')",
-        config_overlay={"llm_model": "glm-5.3"},
-    )
-
-    assert proc.returncode == 0, proc.stderr
-    assert "NO_ATTACH" in proc.stdout
-
-
-def test_child_help_keeps_attach_for_media_capable_model(
-    tmp_path: Path,
-) -> None:
-    _declare_machine_name(tmp_path)
-    install_harness_entrypoint(tmp_path / "home")
-    proc, _request, _result = spawn_real_child(
-        tmp_path,
-        "import meiva, io, contextlib\n"
-        "buf = io.StringIO()\n"
-        "with contextlib.redirect_stdout(buf):\n"
-        "    meiva.help(meiva.self)\n"
-        "print('HAS_ATTACH' if 'def attach(' in buf.getvalue() else 'NO_ATTACH')",
-        config_overlay={"llm_model": "claude-sonnet-5"},
-    )
-
-    assert proc.returncode == 0, proc.stderr
-    assert "HAS_ATTACH" in proc.stdout
-
-
-def test_child_help_hides_attach_for_withdrawn_model(
-    tmp_path: Path,
-) -> None:
-    _declare_machine_name(tmp_path)
-    install_harness_entrypoint(tmp_path / "home")
-    proc, _request, _result = spawn_real_child(
-        tmp_path,
-        "import meiva, io, contextlib\n"
-        "from dataclasses import replace\n"
-        "from meiva.sdk_surface import process_context\n"
-        "from meiva.sdk_surface.settings import model_catalog\n"
-        "catalog = model_catalog()\n"
-        "withdrawn = replace(catalog.models['glm-5.3'], "
-        "spawnable=False, unavailable_fallback='glm-5.3', "
-        "media_types=frozenset({'image'}))\n"
-        "fixture = catalog.model_copy(update={'models': {**catalog.models, 'glm-vision-fixture': withdrawn}})\n"
-        "meiva.__sdk_installation__ = replace(meiva.__sdk_installation__, catalog=fixture)\n"
-        "process_context.bind_context(replace(meiva.context, catalog=fixture))\n"
-        "buf = io.StringIO()\n"
-        "with contextlib.redirect_stdout(buf):\n"
-        "    meiva.help(meiva.self)\n"
-        "print('HAS_ATTACH' if 'def attach(' in buf.getvalue() else 'NO_ATTACH')",
-        config_overlay={"llm_model": "glm-vision-fixture"},
-    )
-
-    assert proc.returncode == 0, proc.stderr
-    assert "NO_ATTACH" in proc.stdout

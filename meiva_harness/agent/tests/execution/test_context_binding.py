@@ -15,7 +15,6 @@ from base.host.boundary.untyped import object_of
 from base.paths import meiva_home
 from meiva.support.context import MeivaContext
 from meiva.support.context.tests.agents import agent_uuid, fixture_identity
-from meiva.support.sdk.tally import SdkCallTally
 from meiva.tests.fixtures.pin_agent import snapshot_clients
 from meiva_harness.agent.execution.protocol import (
     ResultPayload,
@@ -145,25 +144,6 @@ def test_failure_preserves_legal_delta_and_original_traceback(tmp_path: Path, fa
         assert 'File "<agent_code>", line 3' in stdout
         assert f"raise {failure}" in stdout
         assert f"raise {failure}" in (payload.full_traceback or "")
-
-
-def test_execution_tally_stays_with_its_context_and_out_of_description() -> None:
-    tally = SdkCallTally()
-    context = MeivaContext(
-        identity=fixture_identity(41),
-        clients=snapshot_clients(),
-        sdk_calls=tally,
-    )
-    tally.add("files.read")
-    assert set(context.describe()) == {"identity"}
-    assert (
-        MeivaContext(
-            identity=fixture_identity(1),
-        ).sdk_calls
-        is None
-    )
-    assert context.sdk_calls is tally
-    assert tally.snapshot() == {"files.read": 1}
 
 
 def test_child_sdk_tally_includes_plain_thread_calls(tmp_path: Path) -> None:

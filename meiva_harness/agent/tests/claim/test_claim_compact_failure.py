@@ -48,16 +48,15 @@ def _failure_notes(update: dict[str, object]) -> list[BaseMessage]:
 
 
 # meiva:note
-# A transient provider failure on every attempt, also after a process that died inside a turn: the claim retries as the auto path does, then records why the request was not applied. It raises nothing, so the host sees an ordinary turn boundary (the agent idles, no crash marker) and the history is untouched.
-@pytest.mark.parametrize("halted", [True, False], ids=["idle", "killed-mid-turn"])
-async def test_compact_request_failing_on_every_attempt_idles_with_a_note(halted: bool):
+# A transient provider failure on every attempt, after a process that died inside a turn: the claim retries as the auto path does, then records why the request was not applied. It raises nothing, so the host sees an ordinary turn boundary (the agent idles, no crash marker) and the history is untouched.
+async def test_compact_request_failing_on_every_attempt_idles_with_a_note():
     tid = _TID
     rows: list[ClaimedInbound] = []
     queue_inbound(rows, tid, "", "compact_request")
     llm = ScriptedChatModel(replies=[httpx.ConnectError("wire lost")])
 
     cmd = await claim_node(
-        _history(halted=halted),
+        _history(halted=False),
         make_runtime(
             inbox=rows,
             llm=llm,

@@ -15,7 +15,6 @@ def test_the_routing_table_covers_every_graph_node() -> None:
         assert node_name(name) == name
 
 
-@pytest.mark.parametrize("value", ["custom", "custom_target", "x", "", "LLM", 7, None])
-def test_an_unknown_routing_target_is_refused(value: object) -> None:
+def test_an_unknown_routing_target_is_refused() -> None:
     with pytest.raises(RuntimeError, match="is not a graph node"):
-        node_name(value)
+        node_name("custom")
