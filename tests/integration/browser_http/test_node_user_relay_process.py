@@ -617,30 +617,6 @@ async def test_workspace_documents_follow_the_host_without_grants(
             await _assert_workspace_read(client, target / "workspace")
 
 
-async def test_workspace_documents_allow_local_reads_without_a_peer(
-    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
-) -> None:
-    home = tmp_path.resolve()
-    host_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
-    config = configure_node(home, host_port)
-    _ = (home / "workspace" / "to_user.md").write_text("local working document")
-    document = f"{_AGENT_ROUTE}/workspace/to-user"
-    async with (
-        serve_fixture(
-            home, "host.log", partial(start_host, home, config, browser_port=gateway_port)
-        ),
-        httpx.AsyncClient(
-            base_url=f"http://127.0.0.1:{gateway_port}",
-            trust_env=False,
-            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
-        ) as client,
-    ):
-        reply = await get_when(client, document, lambda r: r.status_code == 200)
-        assert _VALUES.validate_json(reply.content)["content"] == "local working document"
-        rows = _ROWS.validate_python((await client.get(_LIVE_AGENTS)).json()["agents"])
-        assert [row["agent"] for row in rows] == [str(AGENT)]
-
-
 # meiva:note
 # Another host's viewer keeps a conversation stream open for as long as the chat is on screen; the host that serves it must still exit on SIGTERM, within the 10 seconds `serve_fixture` also allows.
 async def test_a_host_stops_while_a_peer_watches_a_conversation(

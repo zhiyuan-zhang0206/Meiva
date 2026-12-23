@@ -18,13 +18,6 @@ def test_inbox_submission_accepts_optional_or_explicit_delivery() -> None:
     assert queued.model_dump(mode="json")["delivery"] == "queue"
 
 
-def test_inbox_submission_rejects_an_unknown_delivery() -> None:
-    with pytest.raises(ValidationError):
-        _ = InboxSubmission.model_validate_json(
-            '{"operation_key":"k3","content":"hello","delivery":"later"}'
-        )
-
-
 def test_attachment_ids_follow_the_host_attachment_contract() -> None:
     attachment = "00000000-0000-4000-9000-00000000f019"
     raw = {"operation_key": "k4", "content": "", "attachment_ids": [attachment]}

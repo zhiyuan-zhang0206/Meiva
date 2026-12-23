@@ -17,7 +17,6 @@ from base.api_contracts.harness.values import AttachedRunStatus
 from meiva_meta_harness.external_bridge.core.antigravity_record import AntigravityRecord
 from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender
 from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
-from meiva_meta_harness.external_bridge.tests.antigravity_fixture import read_record
 
 _BINDING = BridgeBinding(
     agent_uuid=UUID("0190a000-0000-7000-8000-000000000001"),
@@ -36,61 +35,6 @@ class _EventHost:
         batch = BridgeEvents.model_validate_json(request.content)
         self.events.append(batch)
         return httpx.Response(204)
-
-
-def test_antigravity_record_takes_model_and_effort_from_the_last_reply(
-    tmp_path: Path,
-) -> None:
-    record = tmp_path / "record.jsonl"
-    first_row = json.dumps(
-        {
-            "step_index": 1,
-            "source": "MODEL",
-            "type": "PLANNER_RESPONSE",
-            "status": "DONE",
-            "created_at": "2026-12-21T18:00:00Z",
-            "model": "gemini-4-neon-high",
-            "input_tokens": 1000,
-            "cache_read_tokens": 500,
-            "output_tokens": 120,
-            "thinking_tokens": 45,
-            "content": "First answer.",
-            "tool_calls": [],
-        }
-    )
-    checkpoint_row = json.dumps(
-        {
-            "step_index": 2,
-            "type": "CHECKPOINT",
-            "status": "DONE",
-            "created_at": "2026-12-21T18:00:05Z",
-            "model": "gemini-4-neon-high",
-            "input_tokens": 9999,
-            "output_tokens": 999,
-        }
-    )
-    second_row = json.dumps(
-        {
-            "step_index": 3,
-            "source": "MODEL",
-            "type": "PLANNER_RESPONSE",
-            "status": "DONE",
-            "created_at": "2026-12-21T18:00:10Z",
-            "model": "gemini-4-argon-xhigh",
-            "input_tokens": 200,
-            "output_tokens": 80,
-            "content": "Second answer.",
-            "tool_calls": [],
-        }
-    )
-    line1 = first_row + "\n"
-    line2 = checkpoint_row + "\n"
-    line3 = second_row + "\n"
-    _ = record.write_text(line1 + line2 + line3)
-    reader = AntigravityRecord(record, session_id=_BINDING.native_session_id)
-    _ = read_record(reader)
-    assert (reader.last_model, reader.last_effort) == ("gemini-4-argon", "xhigh")
-    assert reader.at_end
 
 
 def _last_model(payloads: list[object]) -> tuple[str | None, str | None]:

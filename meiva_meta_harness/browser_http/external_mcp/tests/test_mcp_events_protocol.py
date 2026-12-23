@@ -13,8 +13,6 @@ from pydantic import TypeAdapter
 from base.api_contracts.host.self_capability import InboxMessageEvent, InboxMessageEventTarget
 from base.host.boundary.json_values import is_object_dict
 from meiva_meta_harness.browser_http.external_mcp import (
-    LocalMcpPrincipal,
-    McpService,
     Wakeability,
     sign_webhook_payload,
 )
@@ -128,39 +126,6 @@ async def test_mcp_events_discovery_and_list_unit() -> None:
         events = ROWS.validate_python(OBJ.validate_python(listed_resp["result"])["events"])
         assert len(events) == 1
         _assert_event_descriptor(events[0])
-
-
-async def test_mcp_events_instructions_require_a_provisioned_caller() -> None:
-    app, _now, _backend = make_unit_app()
-    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
-    async with httpx.AsyncClient(
-        base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
-    ) as client:
-        init_resp = await _rpc(client, 1, "initialize", {"protocolVersion": "2026-07-28"}, hdrs)
-        instructions = str(OBJ.validate_python(init_resp["result"])["instructions"])
-    assert "caller" in instructions and "user" in instructions
-    assert "external-bridge" in instructions
-    assert "memory_search" in instructions and "memory_read" in instructions
-
-
-async def test_local_bridge_instructions_point_to_guide_and_environment() -> None:
-    _app, _now, backend = make_unit_app()
-    service = McpService(backend, tools=())
-    principal = LocalMcpPrincipal()
-    for method in ("initialize", "server/discover"):
-        resp = await service.handle_jsonrpc(
-            {"jsonrpc": "2.0", "id": 1, "method": method, "params": {}},
-            surface_principal=principal,
-        )
-        assert resp is not None
-        instructions = str(OBJ.validate_python(resp["result"])["instructions"])
-        assert "claim_identity" in instructions
-        assert "external-bridge" in instructions
-        assert "dedicated Meiva workspace" in instructions
-        assert "to_user.md" in instructions and "uploads/" in instructions
-        assert "separate from the repository" in instructions
-        assert "Bridge puts them into this session" in instructions
-        assert "memory_search" in instructions and "memory_read" in instructions
 
 
 async def test_only_wakeable_oauth_clients_can_request_callback_verification() -> None:

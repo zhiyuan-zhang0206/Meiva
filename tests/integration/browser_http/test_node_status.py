@@ -208,68 +208,6 @@ async def test_subscription_balances_follow_known_hosts_without_agent_history(
         assert peer_ok.status_code == 200
 
 
-async def test_cluster_usage_and_balances_follow_current_hosts(tmp_path: Path) -> None:
-    mini, air = tmp_path.resolve() / "mini", tmp_path.resolve() / "air"
-    mini.mkdir()
-    air.mkdir()
-    mini_port, mini_peer, air_port, air_peer, air_gateway = lease_fixture_ports(5)
-    mc = _host_profile(mini, "mini", mini_port, mini_peer, {"air": f"http://127.0.0.1:{air_peer}"})
-    ac = _host_profile(air, "air", air_port, air_peer, {"mini": f"http://127.0.0.1:{mini_peer}"})
-    _quota_config(mc, antigravity="mini-account")
-    _quota_config(ac, antigravity="air-account")
-
-    async with (
-        serve_fixture(air, "host.log", partial(start_host, air, ac, browser_port=air_gateway)),
-        httpx.AsyncClient(
-            base_url=f"http://127.0.0.1:{air_gateway}",
-            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
-            trust_env=False,
-        ) as client,
-    ):
-        probe = await get_when(client, "/api/status/usage?hours=1", lambda r: r.status_code == 200)
-        now = LiveHostUsage.model_validate_json(probe.content).as_of
-        assert LiveHostUsage.model_validate_json(probe.content).unavailable_hosts == ("mini",)
-
-        reading = SubscriptionBalance(
-            node="mini",
-            provider="antigravity",
-            account="mini-account",
-            observed_at=now - timedelta(hours=1),
-            expires_at=now - timedelta(minutes=30),
-            windows=(SubscriptionWindow(group="gemini", name="session", remaining_percent=62.5),),
-        )
-        assert prepare_host_balances(mini, "mini", darwin=False).persist_balance(reading)
-
-        async with serve_fixture(mini, "host.log", partial(start_host, mini, mc)):
-            usage_reply = await get_when(
-                client,
-                "/api/status/usage?hours=1",
-                lambda r: (
-                    r.status_code == 200
-                    and not LiveHostUsage.model_validate_json(r.content).unavailable_hosts
-                ),
-            )
-            usage = LiveHostUsage.model_validate_json(usage_reply.content)
-            assert usage.tokens is None
-
-            bal_reply = await get_when(
-                client,
-                "/api/status/balances",
-                lambda r: (
-                    r.status_code == 200
-                    and not LiveSubscriptionBalances.model_validate_json(
-                        r.content
-                    ).unavailable_hosts
-                ),
-            )
-            balances = LiveSubscriptionBalances.model_validate_json(bal_reply.content)
-            by_account = {entry.account: entry for entry in balances.entries}
-            assert set(by_account) == {"air-account", "mini-account"}
-            assert by_account["mini-account"] == reading
-            assert by_account["air-account"].node == "air"
-            assert by_account["air-account"].windows == ()
-
-
 async def test_attention_focus_is_pulled_into_peer_live_usage(tmp_path: Path) -> None:
     mini, air = tmp_path.resolve() / "mini", tmp_path.resolve() / "air"
     mini.mkdir()

@@ -75,10 +75,7 @@ async def _send(client: httpx.AsyncClient, ingress: str, prompt: str) -> None:
     assert response.status_code == 200, response.text
 
 
-async def _live_transition(
-    client: httpx.AsyncClient, ingress: str, target: Path, *, long_work: bool
-) -> None:
-    del long_work
+async def _live_transition(client: httpx.AsyncClient, ingress: str, target: Path) -> None:
     async with client.stream("GET", f"{ingress}{_AGENT}/stream?after_rev=0") as stream:
         assert stream.status_code == 200
         lines = stream.aiter_lines()
@@ -227,9 +224,7 @@ async def _agy_transition(
         await _wait_agy_terminal(client, ingress, lines)
 
 
-@pytest.mark.parametrize(
-    "provider", ["claude", "claude-long", "agy-record-first", "agy-notification-first"]
-)
+@pytest.mark.parametrize("provider", ["claude", "agy-record-first", "agy-notification-first"])
 async def test_work_steps_use_scoped_sse_and_survive_host_restart(
     tmp_path: Path, provider: str
 ) -> None:
@@ -270,9 +265,7 @@ async def test_work_steps_use_scoped_sse_and_survive_host_restart(
             )
             async with asyncio.timeout(15):
                 if agy_home is None:
-                    await _live_transition(
-                        client, ingress, target, long_work=provider == "claude-long"
-                    )
+                    await _live_transition(client, ingress, target)
                 else:
                     await _agy_transition(client, ingress, agy_home, record_delayed=delayed)
             if provider == "claude":

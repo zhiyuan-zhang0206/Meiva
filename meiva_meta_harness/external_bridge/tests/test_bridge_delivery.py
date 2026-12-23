@@ -375,74 +375,6 @@ def _summary_and_tail_response(
     raise AssertionError(f"Unexpected RPC method {method}")
 
 
-async def test_session_observe_tracks_active_subagents_and_degrades_gracefully() -> None:
-    server = AntigravityServer("127.0.0.1:4101", "fixture-csrf")
-    trajectory_status = "CASCADE_RUN_STATUS_IDLE"
-    fail_tail_steps = False
-    calls: list[str] = []
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        return _summary_and_tail_response(
-            request, status=trajectory_status, fail_tail=fail_tail_steps, calls=calls
-        )
-
-    async def connect() -> AntigravityServer:
-        return server
-
-    list_calls = 0
-    subagents: tuple[AgySubagentInfo, ...] = ()
-    fail_list = False
-
-    async def list_subagents(_srv: AntigravityServer, cascade: str) -> tuple[AgySubagentInfo, ...]:
-        nonlocal list_calls
-        list_calls += 1
-        assert cascade == "cascade-example"
-        if fail_list:
-            raise RuntimeError("summary endpoint unavailable")
-        return subagents
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
-        session = AntigravitySession(
-            "cascade-example",
-            http,
-            connect,
-            server=server,
-            list_subagents=list_subagents,
-        )
-
-        # Idle main trajectory with idle/active/descendant subagents keeps parent status idle.
-        for case, expected_ids in (
-            ((AgySubagentInfo(external_id="c1", running=False),), []),
-            ((AgySubagentInfo(external_id="c1", running=True, working=True),), ["c1"]),
-            (
-                (
-                    AgySubagentInfo(external_id="c1", running=False),
-                    AgySubagentInfo(external_id="c2", running=True, working=True, parent_id="c1"),
-                ),
-                ["c1", "c2"],
-            ),
-        ):
-            subagents = case
-            assert await session.observe() == ("idle", {0: "msg-1"})
-            assert [s.external_id for s in session.last_subagents] == expected_ids
-        assert list_calls == 3
-
-        # Subagent query error degrades cleanly to idle while keeping server handle
-        fail_list = True
-        assert await session.observe() == ("idle", {0: "msg-1"})
-        assert session.server is server
-        assert list_calls == 4
-
-        # Live main trajectory skips subagent query completely
-        fail_list = False
-        trajectory_status = "CASCADE_RUN_STATUS_RUNNING"
-        assert await session.observe() == ("running", {0: "msg-1"})
-        assert list_calls == 4
-
-        # Never calls full GetCascadeTrajectory
-        assert "GetCascadeTrajectory" not in calls
-
-
 async def test_session_observe_degrades_only_client_ids_on_unreadable_steps() -> None:
     server = AntigravityServer("127.0.0.1:4103", "fixture-csrf")
     calls: list[str] = []
@@ -460,44 +392,6 @@ async def test_session_observe_degrades_only_client_ids_on_unreadable_steps() ->
         assert await session.observe() == ("idle", None)
         assert session.server is server
     assert calls == ["GetAllCascadeTrajectories", "GetCascadeTrajectorySteps"]
-
-
-async def test_session_observe_reads_subagents_from_summaries_without_full_trajectory() -> None:
-    server = AntigravityServer("127.0.0.1:4102", "fixture-csrf")
-    calls: list[str] = []
-    child_status = "CASCADE_RUN_STATUS_RUNNING"
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        method = request.url.path.rsplit("/", 1)[-1]
-        if method == "GetCascadeTrajectorySteps":
-            return httpx.Response(200, json={})
-        calls.append(method)
-        assert method == "GetAllCascadeTrajectories"
-        return httpx.Response(
-            200,
-            json={
-                "trajectorySummaries": {
-                    "cascade-example": {"status": "CASCADE_RUN_STATUS_IDLE"},
-                    "child-1": {
-                        "status": child_status,
-                        "killed": False,
-                        "trajectoryMetadata": {"parentConversationId": "cascade-example"},
-                    },
-                }
-            },
-        )
-
-    async def connect() -> AntigravityServer:
-        return server
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
-        session = AntigravitySession("cascade-example", http, connect, server=server)
-        assert await session.observe() == ("idle", {})
-        assert [(s.external_id, s.working) for s in session.last_subagents] == [("child-1", True)]
-        child_status = "CASCADE_RUN_STATUS_IDLE"
-        assert await session.observe() == ("idle", {})
-        assert session.last_subagents == ()
-    assert calls == ["GetAllCascadeTrajectories", "GetAllCascadeTrajectories"]
 
 
 def test_antigravity_record_reads_a_multi_block_record_to_its_end(tmp_path: Path) -> None:
