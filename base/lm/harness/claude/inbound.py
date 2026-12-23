@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from base.api_contracts.harness.arp.events import ArpEvent, AssistantText, SessionStarted, ToolUse
@@ -165,6 +165,7 @@ AFTER_DUE_MARGIN_SECONDS = 180.0
 _SCHEDULING_TOOLS = frozenset({"CronCreate", "CronDelete", "CronList", "ScheduleWakeup"})
 _CRON_ID = re.compile(r"Scheduled (?:recurring job|one-shot task) (\w+)")
 _WAKEUP_DELAY = re.compile(r"\(in (\d+)s\)")
+_CRON_LIFETIME = re.compile(r"Auto-expires after (\d+) days")
 _PROMPT_LIMIT = 80
 
 
@@ -172,13 +173,15 @@ _PROMPT_LIMIT = 80
 class ScheduledWork:
     calls: tuple[tuple[str, str, Mapping[str, object]], ...] = ()
     jobs: tuple[tuple[str, BackgroundItem], ...] = ()
+    # The expression of each recurring cron, by job id.
+    recurring: tuple[tuple[str, str], ...] = ()
 
     def tool_used(
         self, tool_use_id: str, name: str, tool_input: Mapping[str, object]
     ) -> ScheduledWork:
         if name not in _SCHEDULING_TOOLS:
             return self
-        return ScheduledWork((*self.calls, (tool_use_id, name, tool_input)), self.jobs)
+        return replace(self, calls=(*self.calls, (tool_use_id, name, tool_input)))
 
     def tool_returned(
         self,
@@ -194,7 +197,7 @@ class ScheduledWork:
         if call is None:
             return self
         _, name, tool_input = call
-        rest = ScheduledWork(tuple(c for c in self.calls if c[0] != tool_use_id), self.jobs)
+        rest = replace(self, calls=tuple(c for c in self.calls if c[0] != tool_use_id))
         if is_error:
             return rest
         result = structured or {}
@@ -216,6 +219,19 @@ class ScheduledWork:
     def pending_at(self, now: float) -> tuple[BackgroundItem, ...]:
         return tuple(item for _, item in self.jobs if item.pending_at(now))
 
+    def reported_at(
+        self, now: float, next_fire: Callable[[str, float], float | None]
+    ) -> tuple[BackgroundItem, ...]:
+        """`pending_at`, with each recurring cron's next fire as `next_fire` computes it."""
+        expressions = dict(self.recurring)
+        return tuple(
+            replace(item, scheduled_at=next_fire(expressions[key], now))
+            if key in expressions
+            else item
+            for key, item in self.jobs
+            if item.pending_at(now)
+        )
+
     def fired(self, now: float) -> tuple[ScheduledWork, bool]:
         gone = tuple(job for job in self.jobs if _is_due(job[1], now))
         recurring = any(
@@ -225,21 +241,18 @@ class ScheduledWork:
         )
         if not gone:
             return self, recurring
-        return ScheduledWork(self.calls, tuple(j for j in self.jobs if j not in gone)), True
+        return replace(self, jobs=tuple(j for j in self.jobs if j not in gone)), True
 
     def _without(self, job_id: str) -> ScheduledWork:
-        return ScheduledWork(self.calls, tuple(job for job in self.jobs if job[0] != job_id))
+        return replace(self, jobs=tuple(job for job in self.jobs if job[0] != job_id))
 
     def _without_wakeups(self) -> ScheduledWork:
-        return ScheduledWork(
-            self.calls,
-            tuple(job for job in self.jobs if job[1].kind is not BackgroundKind.WAKEUP),
+        return replace(
+            self, jobs=tuple(job for job in self.jobs if job[1].kind is not BackgroundKind.WAKEUP)
         )
 
     def _with(self, key: str, item: BackgroundItem) -> ScheduledWork:
-        return ScheduledWork(
-            self.calls, (*(job for job in self.jobs if job[0] != key), (key, item))
-        )
+        return replace(self, jobs=(*(job for job in self.jobs if job[0] != key), (key, item)))
 
     def _created(
         self,
@@ -259,20 +272,23 @@ class ScheduledWork:
         if fires is None and not recurring:
             fires = fire_fallback
         until = (
-            now + CRON_EXPIRY_SECONDS
+            now + _cron_lifetime(content, result)
             if recurring or fires is None
             else fires + AFTER_DUE_MARGIN_SECONDS
         )
-        return self._with(
-            job_id,
-            _cron_item(
-                tool_input,
-                recurring=recurring,
-                until=until,
-                item_id=job_id,
-                started_at=now,
-            ),
+        item = _cron_item(
+            tool_input,
+            recurring=recurring,
+            until=until,
+            item_id=job_id,
+            started_at=now,
+            scheduled_at=None if recurring else fires,
         )
+        created = self._with(job_id, item)
+        cron = tool_input.get("cron")
+        if not recurring or not isinstance(cron, str):
+            return created
+        return replace(created, recurring=(*created.recurring, (job_id, cron)))
 
     def _woken(
         self,
@@ -300,8 +316,10 @@ class ScheduledWork:
             until=due + AFTER_DUE_MARGIN_SECONDS,
             item_id=wakeup_id,
             started_at=now,
+            scheduled_at=due,
         )
-        return self._with(wakeup_id, item)
+        # A new wakeup takes the place of the pending one.
+        return self._without_wakeups()._with(wakeup_id, item)
 
     def _listed(self, result: Mapping[str, object], now: float) -> ScheduledWork:
         listed = result.get("jobs")
@@ -315,13 +333,14 @@ class ScheduledWork:
             job_id = str(entry["id"])
             item = known.get(job_id) or _cron_item(
                 entry,
-                recurring=entry.get("recurring", True) is not False,
+                # A one-shot job is listed without the field.
+                recurring=entry.get("recurring") is True,
                 until=now + CRON_EXPIRY_SECONDS,
                 item_id=job_id,
             )
             crons.append((job_id, item))
         others = tuple(job for job in self.jobs if job[1].kind is not BackgroundKind.CRON)
-        return ScheduledWork(self.calls, (*others, *crons))
+        return replace(self, jobs=(*others, *crons))
 
 
 def _is_due(item: BackgroundItem, now: float) -> bool:
@@ -336,6 +355,7 @@ def _cron_item(
     until: float,
     item_id: str | None = None,
     started_at: float | None = None,
+    scheduled_at: float | None = None,
 ) -> BackgroundItem:
     prompt = fields.get("prompt")
     text = describe(prompt if isinstance(prompt, str) else "", limit=_PROMPT_LIMIT)
@@ -346,7 +366,17 @@ def _cron_item(
         until=until,
         item_id=item_id,
         started_at=started_at,
+        scheduled_at=scheduled_at,
     )
+
+
+def _cron_lifetime(content: str, result: Mapping[str, object]) -> float:
+    """How long a recurring job lives, as this CLI version states it."""
+    stated = _seconds(result.get("maxAgeMs"))
+    if stated is not None:
+        return stated
+    days = _CRON_LIFETIME.search(content)
+    return CRON_EXPIRY_SECONDS if days is None else float(days.group(1)) * 24 * 3600.0
 
 
 def _seconds(value: object) -> float | None:

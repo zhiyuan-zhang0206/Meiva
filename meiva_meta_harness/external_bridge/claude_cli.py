@@ -6,6 +6,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from base.lm.harness.wiring import cli_timezone
+
 from .core.attached_sender import sender_lock
 from .core.bridge_client import BridgeClient
 from .core.claude.runner import ClaudeResumeOptions, resolve_claude_binary
@@ -42,4 +44,5 @@ async def run_claude(bridge: BridgeClient, endpoint: ClaudeEndpoint, state_dir: 
             resume_options,
             endpoint.pid,
             clock=endpoint.clock,
+            cron_zone=cli_timezone(endpoint.environ),
         ).run()

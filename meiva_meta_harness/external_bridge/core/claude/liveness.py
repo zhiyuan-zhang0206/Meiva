@@ -1,4 +1,4 @@
-"""Track live background commands and recursive subagents for Claude Code sessions."""
+"""Track live background work and session timers for Claude Code sessions."""
 
 from __future__ import annotations
 
@@ -7,15 +7,18 @@ import re
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import tzinfo
 from pathlib import Path
 
 from base.api_contracts.external_bridge.wire import (
     MAX_BRIDGE_BACKGROUND_ITEMS,
     BridgeBackgroundItem,
 )
+from base.clock.recurring import cron_fire_after
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
-from base.lm.harness.session import describe
+from base.lm.harness.claude.inbound import ScheduledWork
+from base.lm.harness.session import BackgroundKind, describe
 
 _LABEL_LIMIT = 120
 _MAX_COMPLETED_TASKS = 4096
@@ -24,6 +27,10 @@ _TERMINAL_TASK_STATUSES = frozenset(
 )
 _NOTIFICATION = re.compile(r"<task-notification>(.*?)</task-notification>", re.DOTALL)
 _NOTIFICATION_TAG = re.compile(r"<(task-id|tool-use-id|status)>(.*?)</\1>", re.DOTALL)
+
+
+def _before(started_at: float | None, since: float | None) -> bool:
+    return since is not None and started_at is not None and started_at < since
 
 
 def _opt_str(value: object) -> str | None:
@@ -45,6 +52,12 @@ class _TrackedTask:
     call_id: str
     description: str
     started_at: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class _Monitor:
+    task: _TrackedTask
+    until: float | None  # None for a persistent monitor
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,32 +179,35 @@ def _finished_ids(text: str) -> list[str]:
     return found
 
 
-def _result_call_id(raw: Mapping[str, object]) -> str:
+def _result_block(raw: Mapping[str, object]) -> Mapping[str, object]:
     message = raw.get("message")
     content = message.get("content") if is_object_dict(message) else None
     if is_object_list(content):
         for block in content:
             if is_object_dict(block) and block.get("type") == "tool_result":
-                found = _opt_str(block.get("tool_use_id"))
-                if found is not None:
-                    return found
-    return _opt_str(raw.get("sourceToolUseID")) or ""
+                return block
+    return {}
 
 
 @dataclass(slots=True)
 class ClaudeLivenessTracker:
-    """Incrementally observe background shells, async subagents, and completions."""
+    """Incrementally observe background shells, monitors, async subagents, timers, and ends."""
 
+    cron_zone: tzinfo | None = None  # the zone the CLI evaluates cron expressions in
     _call_labels: dict[str, str] = field(default_factory=dict, init=False)
     _bg_commands: dict[str, _TrackedTask] = field(default_factory=dict, init=False)
     _bg_agents: dict[str, _TrackedTask] = field(default_factory=dict, init=False)
     _completed_tasks: dict[str, None] = field(default_factory=dict, init=False)
+    _monitors: dict[str, _Monitor] = field(default_factory=dict, init=False)
+    _schedules: ScheduledWork = field(default_factory=ScheduledWork, init=False)
 
     def clear(self) -> None:
         self._call_labels.clear()
         self._bg_commands.clear()
         self._bg_agents.clear()
         self._completed_tasks.clear()
+        self._monitors.clear()
+        self._schedules = ScheduledWork()
 
     def _mark_completed(self, task_id: str) -> None:
         self._completed_tasks[task_id] = None
@@ -220,20 +236,66 @@ class ClaudeLivenessTracker:
             call_id = _opt_str(block.get("id"))
             name = _opt_str(block.get("name"))
             if call_id is not None and name is not None:
-                self._call_labels[call_id] = _call_description(name, block.get("input"))
+                raw_input = block.get("input")
+                self._call_labels[call_id] = _call_description(name, raw_input)
+                if is_object_dict(raw_input):
+                    self._schedules = self._schedules.tool_used(call_id, name, raw_input)
 
-    def _finish_agents(self, finished: list[str]) -> None:
+    def _finish(self, finished: list[str]) -> None:
         for ident in finished:
             self._mark_completed(ident)
         for agent_id, task in list(self._bg_agents.items()):
             if agent_id in finished or task.call_id in finished:
                 del self._bg_agents[agent_id]
+        for task_id, monitor in list(self._monitors.items()):
+            if task_id in finished or monitor.task.call_id in finished:
+                del self._monitors[task_id]
+
+    def _schedule_result(
+        self, call: str, block: Mapping[str, object], result: object, *, now: float
+    ) -> None:
+        fields = self._schedules.call_input(call, "CronCreate")
+        cron = None if fields is None else fields.get("cron")
+        fire = (
+            cron_fire_after(cron, now, self.cron_zone)
+            if isinstance(cron, str) and self.cron_zone is not None
+            else None
+        )
+        self._schedules = self._schedules.tool_returned(
+            call,
+            content=_content_text(block.get("content")),
+            is_error=block.get("is_error") is True,
+            structured=result if is_object_dict(result) else None,
+            now=now,
+            fire_fallback=fire,
+        )
+
+    def _observe_monitor(
+        self, result: Mapping[str, object], call: str, *, ts: float | None
+    ) -> None:
+        task_id = _opt_str(result.get("taskId"))
+        timeout = result.get("timeoutMs")
+        if task_id is None or not isinstance(timeout, int | float):
+            return
+        until = None
+        if result.get("persistent") is not True and ts is not None:
+            until = ts + timeout / 1000
+        task = self._task(task_id, call, fallback_label=f"monitor ({task_id})", ts=ts)
+        self._monitors[task_id] = _Monitor(task, until)
 
     def _observe_tool_result(self, raw: Mapping[str, object], *, ts: float | None) -> None:
         result = raw.get("toolUseResult")
+        block = _result_block(raw)
+        call = _opt_str(block.get("tool_use_id")) or _opt_str(raw.get("sourceToolUseID")) or ""
+        if ts is not None:
+            self._schedule_result(call, block, result, now=ts)
         if not is_object_dict(result):
             return
-        call = _result_call_id(raw)
+        # A stopped task (`TaskStop`) may get no completion notice.
+        stopped = _opt_str(result.get("task_id"))
+        if stopped is not None:
+            _ = self._monitors.pop(stopped, None)
+        self._observe_monitor(result, call, ts=ts)
         command = _opt_str(result.get("backgroundTaskId"))
         if command is not None:
             self._bg_commands[command] = self._task(
@@ -254,10 +316,15 @@ class ClaudeLivenessTracker:
     def observe_row(self, raw: Mapping[str, object], *, ts: float | None) -> None:
         text = _notification_text(raw)
         if text:
-            self._finish_agents(_finished_ids(text))
+            self._finish(_finished_ids(text))
         elif raw.get("type") == "assistant":
             self._observe_assistant(raw)
         elif raw.get("type") == "user":
+            # A timer that fired opens its own turn with this row.
+            if raw.get("isMeta") is True and raw.get("turnOrigin") == "scheduled":
+                if ts is not None:
+                    self._schedules, _ = self._schedules.fired(ts)
+                return
             self._observe_tool_result(raw, ts=ts)
 
     def has_commands(self) -> bool:
@@ -270,22 +337,58 @@ class ClaudeLivenessTracker:
         session_active: bool,
         running_commands: frozenset[str],
         agents_since: float | None,
+        now: float,
     ) -> tuple[BridgeBackgroundItem, ...]:
-        """Return currently active background commands and subagents.
+        """Return currently active background commands, subagents, and session timers.
 
-        CLI-hosted background shells and async subagents cannot outlive the session
-        process, so an unowned session on disk always reports no live background items.
-        A command runs while `running_commands` holds its id. A sub-agent lives inside the
-        session process, so the record decides, and one started before `agents_since`, when
-        the oldest owning process began, ended with an earlier process.
+        Nothing runs or fires without the session process, so an unowned session on disk
+        reports no items. A command runs while `running_commands` holds its id. Sub-agents,
+        monitors and wakeups live inside the session process, so the record decides, and one
+        started before `agents_since`, when the oldest owning process began, ended with an
+        earlier process. A resume restores session crons, so only their own end removes them.
         """
-        if not session_active or (not self._bg_commands and not self._bg_agents):
+        if not session_active:
             return ()
         items = [
             *self._command_items(running_commands),
             *self._agent_items(subagents_dir, agents_since),
+            *self._monitor_items(now, agents_since),
+            *self._schedule_items(now, agents_since),
         ]
         return tuple(items[:MAX_BRIDGE_BACKGROUND_ITEMS])
+
+    def _monitor_items(self, now: float, since: float | None) -> list[BridgeBackgroundItem]:
+        return [
+            BridgeBackgroundItem(
+                kind="command",
+                item_id=task.item_id,
+                description=task.description,
+                started_at=task.started_at,
+                until=monitor.until,
+                has_live_background=True,
+            )
+            for monitor in self._monitors.values()
+            if not _before((task := monitor.task).started_at, since)
+            and (monitor.until is None or monitor.until > now)
+        ]
+
+    def _next_fire(self, cron: str, after: float) -> float | None:
+        return None if self.cron_zone is None else cron_fire_after(cron, after, self.cron_zone)
+
+    def _schedule_items(self, now: float, since: float | None) -> list[BridgeBackgroundItem]:
+        return [
+            BridgeBackgroundItem(
+                kind="wakeup" if item.kind is BackgroundKind.WAKEUP else "cron",
+                item_id=item.item_id,
+                description=item.description,
+                started_at=item.started_at,
+                until=item.until,
+                scheduled_at=item.scheduled_at,
+                has_live_schedule=True,
+            )
+            for item in self._schedules.reported_at(now, self._next_fire)
+            if not (item.kind is BackgroundKind.WAKEUP and _before(item.started_at, since))
+        ]
 
     def _command_items(self, running: frozenset[str]) -> list[BridgeBackgroundItem]:
         return [
@@ -312,8 +415,9 @@ class ClaudeLivenessTracker:
         items: list[BridgeBackgroundItem] = []
         for agent_id, task in self._bg_agents.items():
             meta = metas.get(agent_id)
-            earlier = since is not None and task.started_at is not None and task.started_at < since
-            if earlier or (meta is not None and (meta.finished or meta.stopped_by_user)):
+            if _before(task.started_at, since) or (
+                meta is not None and (meta.finished or meta.stopped_by_user)
+            ):
                 continue
             descendants = _count_active_descendants(agent_id, children_by_parent, metas, completed)
             items.append(

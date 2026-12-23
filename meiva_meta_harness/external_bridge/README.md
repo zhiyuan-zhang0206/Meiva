@@ -248,3 +248,12 @@ and only while a live owner or resumed turn process holds the session:
   session process, so its `task-notification` ends it, in any of the three row
   forms that Claude Code writes. Descendant counts come from
   `subagents/agent-*.meta.json`.
+- A monitor (`Monitor`, whose result carries `taskId` and `timeoutMs`) counts as a background
+  command until its terminal notice, a `TaskStop`, its timeout (none when `persistent`), or the
+  end of the process that started it.
+- Session timers (`CronCreate`, `CronList`, `CronDelete`, `ScheduleWakeup`) are reported as
+  schedules, with the bookkeeping that Meiva's own Claude sessions use. A one-shot timer ends when
+  it fires or comes due, and a recurring job when it expires. A new wakeup replaces the pending
+  one. `--resume` restores session crons, so they outlast a process restart; a wakeup does not
+  count once its process ended
+  ([Claude Code limitations](https://code.claude.com/docs/en/scheduled-tasks#limitations)).
