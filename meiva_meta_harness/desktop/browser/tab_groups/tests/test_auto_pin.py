@@ -1,13 +1,14 @@
 # meiva:link meiva_meta_harness/desktop/browser/docs/tab-groups.md
 from __future__ import annotations
 
-import socket
+import random
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 import pytest
 
 from base.clock import SYSTEM_TIMERS
+from base.host.env.tests import port_lease
 from meiva_meta_harness.desktop.browser.tab_groups.auto_pin import (
     AUTO_PIN_PREF,
     SETTINGS_URL,
@@ -152,9 +153,7 @@ async def test_a_failure_warns_once_and_still_closes_the_settings_tab(
 async def test_an_unreachable_chrome_warns_and_never_raises(
     loguru_records: list[dict[str, Any]],
 ) -> None:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+    port = port_lease.lease_ports(1, rng=random.SystemRandom())[0]
 
     await stop_pinning_new_tab_groups(port, timers=SYSTEM_TIMERS, timeout_s=2.0)
 

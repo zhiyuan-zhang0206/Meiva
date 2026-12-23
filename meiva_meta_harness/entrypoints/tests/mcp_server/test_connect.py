@@ -3,8 +3,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import random
 import signal
-import socket
 import sys
 import time
 from dataclasses import replace
@@ -19,6 +19,7 @@ from mcp.types import TextContent
 import meiva.mcps.browser as browser_mod
 import meiva.mcps.computer as computer_mod
 import meiva_meta_harness.entrypoints.mcp_server as daemon_mod
+from base.host.env.tests import port_lease
 from base.paths import chrome_mcp_socket, computer_mcp_socket
 from meiva.mcps.config import MCPError
 from meiva.mcps.oauth import FileTokenStorage
@@ -376,9 +377,7 @@ async def test_an_oauth_connect_is_not_bounded_by_the_connect_timeout(unit_home:
 # meiva:note
 # A dead endpoint raises (no retry here) and leaves no HTTP client behind.
 async def test_a_dead_endpoint_fails_fast(unit_home: Path, config: DaemonConfig) -> None:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+    port = port_lease.lease_ports(1, rng=random.SystemRandom())[0]
     write_servers(unit_home, {"remote": {"url": f"http://127.0.0.1:{port}/mcp"}})
     with pytest.raises(ExceptionGroup) as error:
         await daemon_mod.connect_server("remote", replace(config, connect_timeout_seconds=5.0), {})

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import socket
 import sys
 import threading
@@ -25,6 +26,7 @@ import meiva_meta_harness.desktop.browser.daemon as bd
 from base.clock import Clock, ClockConfig
 from base.clock.tests.fakes import system_clock
 from base.host.env.processes import ProcessHomes
+from base.host.env.tests import port_lease
 from base.host.system.hostport import Host
 from base.paths import chrome_mcp_socket
 from meiva_meta_harness.desktop.browser.macos_readiness import StartupReadiness
@@ -97,9 +99,7 @@ def _serve_200_once() -> Generator[int]:
 
 
 def _closed_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+    return port_lease.lease_ports(1, rng=random.SystemRandom())[0]
 
 
 def _capable_host(_chrome_path: Path) -> Host:

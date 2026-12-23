@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import random
 import socket
 import threading
 import time
@@ -21,6 +22,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import uvicorn
 from starlette.types import ASGIApp
+
+from base.host.env.tests import port_lease
 
 __all__ = [
     "RecordedRequest",
@@ -130,11 +133,9 @@ def serve_hangup() -> Generator[str]:
 
 
 # meiva:note
-# A loopback URL whose port was free a moment ago: a dial of it is refused.
+# A loopback URL whose port this session leases and nothing listens on: a dial of it is refused.
 def closed_port_url() -> str:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+    port = port_lease.lease_ports(1, rng=random.SystemRandom())[0]
     return f"http://127.0.0.1:{port}"
 
 
