@@ -1,3 +1,4 @@
+import { ATTACHMENT_PART_BYTES } from "@/lib/contracts/constants-generated";
 import type { WorkspaceDirListing, WorkspaceFileResponse } from "@/lib/contracts/types";
 
 import { HOST_FILE_LIMIT } from "./inbox-wire";
@@ -8,7 +9,6 @@ import {
   validateWorkspaceFileResponse,
 } from "./wire-validators-generated.cjs";
 
-const CHUNK = 24 * 1024;
 
 export type FileRequest = (path: string, signal?: AbortSignal, body?: unknown) => Promise<unknown>;
 
@@ -61,7 +61,7 @@ export async function stageHostAttachment(
   const id = uploadId(identity);
   let offset = 0;
   while (offset < data.length) {
-    const end = Math.min(offset + CHUNK, data.length);
+    const end = Math.min(offset + ATTACHMENT_PART_BYTES, data.length);
     const result = await requestPart(id, {
       name: file.name, size: file.size, sha256, offset, data: base64(data.subarray(offset, end)),
     }, signal);

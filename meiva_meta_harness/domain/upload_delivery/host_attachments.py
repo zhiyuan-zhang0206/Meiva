@@ -27,7 +27,11 @@ from meiva_meta_harness.domain.upload_delivery.naming import clean_filename
 # limit away.
 MAX_AGENT_UPLOAD_BYTES = 500 * 1024 * 1024
 MAX_AGENT_UPLOAD_FILES = 1000
-CHUNK_BYTES = 24 << 10
+# The part an upload is sent in, one after another; the browser takes it from the generated
+# constants. Its base64 has to fit one user call between Hosts.
+# meiva:link ui/web/src/docs/frontend-data-flow/optimistic-send.md
+CHUNK_BYTES = 256 << 10
+CHUNK_BASE64_CHARS = (CHUNK_BYTES + 2) // 3 * 4
 READ_BYTES = 3 << 20
 
 type Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -43,7 +47,7 @@ class AttachmentChunk(_Wire):
     sha256: Digest
     size: Annotated[int, Field(gt=0, le=MAX_UPLOAD_BYTES)]
     offset: Annotated[int, Field(ge=0, le=MAX_UPLOAD_BYTES)]
-    data: Annotated[str, Field(min_length=1, max_length=CHUNK_BYTES * 4 // 3)]
+    data: Annotated[str, Field(min_length=1, max_length=CHUNK_BASE64_CHARS)]
 
 
 class AttachmentPart(AttachmentChunk):
@@ -138,14 +142,16 @@ def stage_attachment(conn: Connection, part: AttachmentPart) -> int:
         raise ValueError("Invalid attachment window")
     rowid, _, digest, size, reached, _ = _reserve(conn, part, name)
     with conn.blobopen("host_chat_attachments", "data", rowid) as blob:
-        blob.seek(part.offset)
-        if part.offset < reached:
-            if end > reached or blob.read(len(block)) != block:
-                raise AttachmentConflictError("Upload window differs from received bytes")
-            return reached
-        if part.offset != reached:
+        if part.offset > reached:
             raise AttachmentConflictError("Upload window does not follow received bytes")
-        blob.write(block)
+        # A resumed upload repeats bytes already here, and need not cut them as they were cut.
+        repeated = min(end, reached) - part.offset
+        blob.seek(part.offset)
+        if blob.read(repeated) != block[:repeated]:
+            raise AttachmentConflictError("Upload window differs from received bytes")
+        if end <= reached:
+            return reached
+        blob.write(block[repeated:])
         if end == size and _digest(blob) != digest:
             raise AttachmentConflictError("Attachment digest is incorrect")
     _ = conn.execute("UPDATE host_chat_attachments SET received = ? WHERE rowid = ?", (end, rowid))
