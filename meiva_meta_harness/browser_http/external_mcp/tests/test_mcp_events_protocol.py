@@ -129,10 +129,10 @@ async def test_mcp_events_discovery_and_list_unit() -> None:
 
 
 async def test_only_wakeable_oauth_clients_can_request_callback_verification() -> None:
-    verified: list[str] = []
+    verified: list[tuple[str, str]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        verified.append(str(request.url))
+        verified.append((request.headers["host"], request.url.path))
         body = OBJ.validate_json(request.content)
         return httpx.Response(200, json={"challenge": body["challenge"]})
 
@@ -157,7 +157,7 @@ async def test_only_wakeable_oauth_clients_can_request_callback_verification() -
         headers = backend.oauth_headers(agent, Wakeability.WAKEABLE)
         result = await _rpc(client, 2, "events/subscribe", params, headers)
         assert "id" in OBJ.validate_python(result["result"])
-    assert verified == ["https://hooks.example.com/cb"]
+    assert verified == [("hooks.example.com", "/cb")]
     assert len(backend.subs) == 1
 
 
@@ -552,7 +552,10 @@ def test_webhook_encoder_rejects_incomplete_event_payloads_without_coercion() ->
 async def test_mcp_events_fake_ip_ergonomics_and_sanitized_logs_unit(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    sent: set[tuple[str, str]] = set()
+
     def handler(req: httpx.Request) -> httpx.Response:
+        sent.add((req.url.host, req.headers["host"]))
         body = OBJ.validate_python(json.loads(req.content.decode("utf-8")))
         if is_object_dict(body) and body.get("type") == "verification":
             return httpx.Response(200, json={"challenge": body["challenge"]})
@@ -633,6 +636,8 @@ async def test_mcp_events_fake_ip_ergonomics_and_sanitized_logs_unit(
         )
         assert OBJ.validate_python(literal_rejected["error"])["code"] == -32602
 
+    # The local proxy knows the real target by the fake address it handed out.
+    assert sent == {("198.18.0.48", "chatgpt.com")}
     joined_logs = "\n".join(rec.getMessage() for rec in caplog.records)
     assert "host=chatgpt.com" in joined_logs
     assert "Webhook delivery ok" in joined_logs

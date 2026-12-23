@@ -547,7 +547,7 @@ def _assert_token_only_consent_html(
     assert f'name="resource" value="{resource_uri}"' in response.text
     assert (
         response.headers["content-security-policy"]
-        == "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://claude.ai"
+        == "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://claude.ai; frame-ancestors 'none'"
     )
 
 
@@ -655,6 +655,19 @@ async def test_oauth_pkce_dcr_claude_duet_resource_and_rotation_unit() -> None:
 
         now_box[0] = now_box[0] + timedelta(minutes=5)
         await _assert_refresh_token_rotation(client, client_id, refresh, access, resource_uri)
+
+
+async def test_registration_is_refused_while_too_many_clients_wait() -> None:
+    app, _now_box, backend = make_unit_app()
+    backend.oauth.full = True
+    async with httpx.AsyncClient(
+        base_url="https://net.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        refused = await client.post(
+            "/oauth/register",
+            json={"client_name": "x", "redirect_uris": ["https://claude.ai/callback"]},
+        )
+    assert refused.status_code == 503
 
 
 async def _assert_refresh_token_rotation(

@@ -62,15 +62,18 @@ def _require_thread() -> None:
 
 class MemoryOAuthStore:
     def __init__(self) -> None:
+        self.full = False
         self.clients: dict[str, OAuthClientInfo] = {}
         self.codes: dict[str, tuple[str, str, str, str, str, float, bool]] = {}
         self.tokens: dict[str, tuple[str, str, str, float, bool]] = {}
 
     def register_client(
         self, client_id: str, client_name: str, redirect_uris: tuple[str, ...], now: str
-    ) -> OAuthClientInfo:
+    ) -> OAuthClientInfo | None:
         _require_thread()
         del now
+        if self.full:
+            return None
         info = OAuthClientInfo(
             client_id=client_id, client_name=client_name, redirect_uris=redirect_uris
         )

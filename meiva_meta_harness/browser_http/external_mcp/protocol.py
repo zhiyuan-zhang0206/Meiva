@@ -20,7 +20,8 @@ from base.host.boundary.json_values import is_object_dict
 from ._tool_schemas import IDENTITY_INSTRUCTIONS, LOCAL_BRIDGE_INSTRUCTIONS, MCP_EVENTS
 from ._validation import McpArgs, McpEventParams
 from .principals import CloudMcpPrincipal, LocalMcpPrincipal, SurfacePrincipal, Wakeability
-from .webhooks import CallbackEndpointError, EventHub, safe_url_host, validate_webhook_url
+from .webhook_target import validate_webhook_url
+from .webhooks import CallbackEndpointError, EventHub, safe_url_host
 
 _log = logging.getLogger(__name__)
 _PROTOCOL_VERSION: Final[str] = "2025-03-26"

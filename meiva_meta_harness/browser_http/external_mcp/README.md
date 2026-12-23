@@ -16,6 +16,11 @@ remains at `/.well-known/oauth-protected-resource`,
 `/.well-known/oauth-authorization-server`. Trusted operators can continue to
 use their Host bearer on `/mcp`.
 
+Registration needs no login, so the Host keeps at most 100 clients that nobody
+approved yet; while that many wait, `/oauth/register` answers 503. Each
+registration first removes the ones that have waited for a day. Approved clients
+are neither counted nor removed.
+
 Pass the authorized UUID as `caller` for tools that act as the Agent.
 `get_inbox` reads pending messages and `ack_inbox` marks them consumed.
 `GET /mcp` streams coalesced Inbox hints, including a hint at the start of
@@ -30,6 +35,14 @@ provisioned Agent can register `events/subscribe` callbacks for its own Agent.
 verifies a public HTTPS endpoint with the Standard Webhooks challenge and
 supports secret rotation. `events/unsubscribe` removes the client's
 subscription.
+
+The Host resolves a callback host before each verification and delivery, refuses
+it when any address is not public, and connects only to the addresses it just
+checked. `Host`, the TLS name and the certificate check keep the callback's own
+name. `external_mcp_allow_fake_ip_webhooks` is for a Host behind a local proxy
+that answers DNS with fake addresses from `198.18.0.0/15`. The Host then
+sees only the fake address, and the proxy picks the real one: **with this
+option, a domain that points into a private network is not filtered.**
 
 A consumption ACK writes to the Agent's Inbox. A successful webhook or pull
 leaves the item pending for ACK.
