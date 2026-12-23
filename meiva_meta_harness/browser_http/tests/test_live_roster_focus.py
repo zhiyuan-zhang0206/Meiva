@@ -5,7 +5,7 @@ import httpx
 import pytest
 from fastapi import Response
 
-from meiva_meta_harness.browser_http.app import create_browser_app
+from meiva_meta_harness.browser_http.app import build_browser_fastapi_app
 
 _BEARER = "node-fixture-browser-bearer-live-roster"
 _UUID = "0190a000-0000-7000-8000-00000000f00d"
@@ -18,7 +18,7 @@ async def _roster(query: str, session_db: Path) -> tuple[int, list[tuple[str, di
         calls.append((action, payload))
         return Response(b'{"agents":[]}', media_type="application/json")
 
-    app = create_browser_app(
+    app = build_browser_fastapi_app(
         call_host,
         gateway_token_digest=sha256(_BEARER.encode()).hexdigest(),
         monotonic=lambda: 0.0,

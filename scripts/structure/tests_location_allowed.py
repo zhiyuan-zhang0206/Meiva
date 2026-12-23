@@ -87,10 +87,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "integration",
         "exercises the SDK session backend against the MMH PTY service",
     ),
-    "tests/components/meiva/sdk/tests/bootstrap/test_external_caller_meiva.py": (
-        "integration",
-        "starts an external SDK caller and checks the installed surface against its process identity",
-    ),
     "tests/components/meiva/sdk/tests/bootstrap/test_lazy_lm_import.py": (
         "contract",
         "inspects a fresh SDK process for imports of the independent harness model stack",

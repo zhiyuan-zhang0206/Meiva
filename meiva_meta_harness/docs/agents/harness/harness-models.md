@@ -52,11 +52,9 @@ through the same rule (`normalizeModelId`, see
 
 If a signed-in external CLI fails its model probe or returns zero models, its
 probe row degrades to `status="unknown"` with the failure reason and
-`launchable=False`. A spawn or switch onto an external harness is not checked
-against a probe: `validate_model_config` admits any non-blank `llm_model` and a
-string `reasoning_effort` there, refusing only internal decision models. A birth or a
-model switch must name the effort of a model whose probe lists effort options, and must name none
-for a model that lists none; `reasoning_effort_default` only preselects the picker and is how
+`launchable=False`. Creation, `configure` and self restart check the model and effort
+against the options this host offers (`ProviderSettings.check_model`); no effort means the model's
+own default. `reasoning_effort_default` only preselects the picker and is how
 transfer and stored legacy rows resolve an effort they never pinned (see
 `docs/decisions/runtime/config/2026-11-24-explicit-reasoning-effort-no-cluster-default.md`).
 

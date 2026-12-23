@@ -38,7 +38,7 @@ from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture impor
     drop_hosted,
     record_hosted,
 )
-from meiva_meta_harness.browser_http.app import create_browser_app
+from meiva_meta_harness.browser_http.app import build_browser_fastapi_app
 from meiva_meta_harness.browser_http.server import local_route_caller
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
@@ -179,7 +179,7 @@ async def _cluster(tmp_path: Path) -> AsyncGenerator[_Cluster]:
         )
         exchange = AgentMessagePeerExchange(client, lambda _node: httpx.URL("https://mini.local"))
         ingress_relay = _relay(ingress, ingress_routes, [], exchange, frozenset({"mini"}))
-        app = create_browser_app(
+        app = build_browser_fastapi_app(
             local_route_caller(local_user_routes(ingress_routes, None, ingress_relay)),
             gateway_token_digest=hashlib.sha256(_GATEWAY.encode("ascii")).hexdigest(),
             monotonic=lambda: 100.0,

@@ -1,18 +1,15 @@
-"""Checkpoint msgpack allowlist — `meiva_harness.agent.state.checkpoint_msgpack_allowlist`.
+"""Checkpoint msgpack allowlist — `STATIC_CHECKPOINT_MSGPACK_TYPES`.
 
 LangGraph's `JsonPlusSerializer` deserializes pydantic-v2 channel values through
 an explicit type allowlist. Without one it runs permissive and warns on **every**
 checkpoint load for each unregistered type ("Deserializing unregistered type
 meiva_harness.agent.state.* from checkpoint... This will be blocked in a future version") —
 one line per type per process start. The framework's saver (`services/agent_runner/agent_host/daemon.py`)
-now passes `allowed_msgpack_modules=checkpoint_msgpack_allowlist()`.
+passes `allowed_msgpack_modules=STATIC_CHECKPOINT_MSGPACK_TYPES`.
 
 Guards:
 - the five nested sub-states round-trip silently under the allowlist serde
   (and warn under the default permissive serde — the regression this fixes);
-- plugin classes a caller passes in (the classes a registry declares) enter the
-  allowlist (a plugin field holding a BaseModel instance crosses the
-  checkpointer as that class);
 - unknown types degrade to their raw dict under the allowlist (documented
   behavior — the permissive default is a future break, the allowlist is not);
 - safe types (builtins.set, langchain messages) stay untouched.
@@ -20,10 +17,9 @@ Guards:
 
 import logging
 
-import ormsgpack
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
-from langgraph.checkpoint.serde.jsonplus import EXT_PYDANTIC_V2, JsonPlusSerializer
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from pydantic import BaseModel
 
 from base.host.boundary.json_values import is_object_list
@@ -34,15 +30,14 @@ from meiva_harness.agent.state import (
     CapabilitiesState,
     CompactState,
     ContextReset,
-    build_checkpoint_serde,
-    checkpoint_msgpack_allowlist,
 )
+from meiva_harness.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 
 _SERDE_LOGGER = "langgraph.checkpoint.serde.jsonplus"
 
 
 def _allowlist_serde() -> JsonPlusSerializer:
-    return JsonPlusSerializer(allowed_msgpack_modules=checkpoint_msgpack_allowlist())
+    return JsonPlusSerializer(allowed_msgpack_modules=STATIC_CHECKPOINT_MSGPACK_TYPES)
 
 
 def _warning_messages(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -112,35 +107,7 @@ def test_default_permissive_serde_warns_for_same_types(caplog: pytest.LogCapture
         assert any(f"meiva_harness.agent.state_channels.{name}" in m for m in msgs)
 
 
-# ── plugin classes enter the allowlist automatically ──────────────────────
-
-
-def test_allowlist_covers_declared_plugin_state_classes() -> None:
-    class MyPluginState(BaseModel):
-        counter: int = 0
-
-    allow = checkpoint_msgpack_allowlist((MyPluginState,))
-    assert (MyPluginState.__module__, MyPluginState.__name__) in allow
-
-
-def test_allowlist_omits_plugin_state_classes_not_passed() -> None:
-    class MyPluginState(BaseModel):
-        counter: int = 0
-
-    allow = checkpoint_msgpack_allowlist()
-    assert (MyPluginState.__module__, MyPluginState.__name__) not in allow
-
-
-def test_allowlist_static_entries_always_present() -> None:
-    allow = checkpoint_msgpack_allowlist()
-    for name in (
-        "CompactState",
-        "AttachState",
-        "AttachEntry",
-        "ContextReset",
-        "CapabilitiesState",
-    ):
-        assert ("meiva_harness.agent.state_channels", name) in allow
+# ── every nested sub-state is registered ──────────────────────────────────
 
 
 def test_static_allowlist_covers_all_nested_substates() -> None:
@@ -158,7 +125,6 @@ def test_static_allowlist_covers_all_nested_substates() -> None:
     from pydantic import BaseModel as PydanticBaseModel
 
     from meiva_harness.agent.state import BaseAgentState
-    from meiva_harness.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 
     nested: list[tuple[str, str]] = []
     for field in BaseAgentState.model_fields.values():
@@ -187,52 +153,6 @@ def test_allowlist_blocks_unregistered_type_to_dict(caplog: pytest.LogCaptureFix
     # blocked → the raw kwargs dict, plus a "Blocked deserialization" warning
     assert restored == {"x": 5}
     assert any("Blocked deserialization" in m for m in _warning_messages(caplog))
-
-
-def test_build_checkpoint_serde_warns_on_retired_native_work_target(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    import langgraph.checkpoint.serde.jsonplus as _jsonplus
-
-    _jsonplus._warned_blocked_types.clear()
-    retired_blob = ormsgpack.packb(
-        ormsgpack.Ext(
-            EXT_PYDANTIC_V2,
-            ormsgpack.packb(
-                (
-                    "meiva_meta_harness.domain.incarnation.native_work_models",
-                    "NativeWorkTarget",
-                    {"value": 1},
-                    "model_validate_json",
-                )
-            ),
-        )
-    )
-    unknown_blob = ormsgpack.packb(
-        ormsgpack.Ext(
-            EXT_PYDANTIC_V2,
-            ormsgpack.packb(
-                ("unregistered.module", "MissingType", {"x": 7}, "model_validate_json")
-            ),
-        )
-    )
-
-    serde = build_checkpoint_serde()
-    with caplog.at_level(logging.WARNING, logger=_SERDE_LOGGER):
-        assert serde.loads_typed(("msgpack", retired_blob)) == {"value": 1}
-    assert any(
-        "Blocked deserialization of meiva_meta_harness.domain.incarnation.native_work_models.NativeWorkTarget"
-        in m
-        for m in _warning_messages(caplog)
-    )
-
-    caplog.clear()
-    with caplog.at_level(logging.WARNING, logger=_SERDE_LOGGER):
-        assert serde.loads_typed(("msgpack", unknown_blob)) == {"x": 7}
-    assert any(
-        "Blocked deserialization of unregistered.module.MissingType" in m
-        for m in _warning_messages(caplog)
-    )
 
 
 # ── safe types are untouched by the allowlist ─────────────────────────────

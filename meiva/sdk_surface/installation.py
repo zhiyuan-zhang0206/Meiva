@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import TypedDict
 
 from base.api_contracts.harness.arp.jsonl import ModelEndpoint, ModelFacts
-from base.api_contracts.host.caller_identity import CallerIdentity
 from base.clock import Clock
 from base.host.env.credential_contract import CredentialSource
 from base.lm.provider_keys import ProviderKeys
@@ -79,7 +78,6 @@ class InstallOptions(TypedDict, total=False):
     credentials: CredentialSource | None
     authority: object | None
     clock: Clock | None
-    external_caller: CallerIdentity | None
     disabled_entries: Sequence[str]
 
 
@@ -104,7 +102,6 @@ class Installation:
     credentials: CredentialSource | None = None
     authority: object | None = None
     clock: Clock | None = None
-    external_caller: CallerIdentity | None = None
 
     # meiva:note
     # An installation that holds no wrap or skill root: only the root values it is given.

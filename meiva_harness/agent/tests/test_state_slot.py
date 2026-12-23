@@ -1,6 +1,6 @@
 """`meiva.state` / `meiva.state_update` / `meiva.state.<plugin>` namespace view behavior guard.
 
-Plugin <-> framework IPC channel — `meiva_harness/agent/graph/exec/node.py:_exec_node_impl` runs the
+Plugin <-> framework IPC channel — `meiva_harness/agent/graph/exec/node.py:exec_node_impl` runs the
 exec in one disposable subprocess: the child rebuilds `meiva.state` from the
 request-envelope snapshot. Inside the exec the plugin reads
 meiva.state and writes meiva.state_update through the SDK; at the end of the turn
@@ -16,7 +16,7 @@ Test coverage:
 - Unit: state.<plugin> namespace view auto strips prefix; unregistered plugin name → AttributeError;
   base fields (messages/halted) do not enter namespace.
 - Unit: deepcopy isolation — mutating meiva.state.field (list/dict/set/nested) does not affect the original state.
-- Integration: runs the real _exec_node_impl path ——
+- Integration: runs the real exec_node_impl path ——
   * happy path: state_update fields go into Command.update
   * cancel path: state_update still merges (load-bearing, T1)
   * lifecycle (terminate): state_update still merges (T3)
@@ -63,6 +63,7 @@ from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import ExtensionRegistry, FeatureContributions
 from meiva.support.context.tests.agents import fixture_identity
 from meiva.support.turn_resources import HostedTurnResources
+from meiva.tests.fixtures.exec_slot import unbind_exec_turn
 from meiva.tests.fixtures.pin_agent import snapshot_clients
 from meiva_harness.agent.graph.exec.node import exec_node_impl
 from meiva_harness.agent.graph.exec.process import SubprocessExecProcess
@@ -92,9 +93,9 @@ def _rng() -> random.Random:
 def reset_state_slot():
     """Before/after each test, force reset slots back to None — do not restore previous (would mask test
     leaks). Module-level slots should default to None; any leftover value is a bug."""
-    process_context.unbind_exec_turn()
+    unbind_exec_turn()
     yield
-    process_context.unbind_exec_turn()
+    unbind_exec_turn()
 
 
 def _registry(**plugins: type[BaseModel]) -> ExtensionRegistry:
@@ -712,7 +713,7 @@ async def test_state_update_non_dict_raises_type_error():
 # load-bearing invariant——the state delta a plugin writes during a cancel / terminate / restart
 # turn (e.g. meiva_code__cwd halfway set to another location) MUST still be merged into
 # Command.update, must not be lost just because it's not the happy path.
-# Currently _exec_node_impl implements capture plugin_state_update **after subscribe_interrupt
+# Currently exec_node_impl implements capture plugin_state_update **after subscribe_interrupt
 # exits**, shared with all _ExecResult branches through the common return Command entry, so these
 # paths are all covered——but if untested, a future refactor that moves capture into the cancel case
 # would cause a silent regression. The following three tests nail down this invariant.

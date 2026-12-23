@@ -11,13 +11,13 @@ from meiva_harness.lm.factory import build_chat_model
 
 class TestReasoningEffortDispatch:
     def test_validation_rejects_unknown_effort(self) -> None:
-        from meiva_harness.lm.factory import validate_effort
+        from base.api_contracts.harness.model.reasoning_effort import validate_effort
 
         with pytest.raises(ValueError, match="unknown reasoning effort"):
             validate_effort("higth", ("low", "high"), target="test")
 
     def test_validation_never_remaps_a_known_effort(self) -> None:
-        from meiva_harness.lm.factory import validate_effort
+        from base.api_contracts.harness.model.reasoning_effort import validate_effort
 
         for effort, levels in [
             ("medium", ("low", "high", "max")),

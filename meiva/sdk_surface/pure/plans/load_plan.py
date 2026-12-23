@@ -28,7 +28,6 @@ class IdentityFacts:
 
 @dataclass(frozen=True, slots=True)
 class LaunchFacts:
-    host: bool
     context_bound: bool
     identity: IdentityFacts | None
     env_has_agent_id: bool
@@ -52,8 +51,6 @@ class LoadPlan:
 
 
 def launched_process(facts: LaunchFacts) -> bool:
-    if facts.host:
-        return False
     if facts.context_bound:
         identity = facts.identity
         return bool(

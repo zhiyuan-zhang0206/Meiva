@@ -6,14 +6,9 @@ from pydantic import TypeAdapter, ValidationError
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.timeline_note_registry import (
     CORE_NOTE_DESCRIPTORS,
-    DEFAULT_SYSTEM_NOTE_DESCRIPTOR,
     HARNESS_NOTE_DESCRIPTORS,
-    TIMELINE_NOTE_REGISTRY,
     HarnessNoteDescriptor,
     export_note_registry,
-    is_registered_note_type,
-    lookup_note_descriptor,
-    validate_note_registry,
 )
 from base.api_contracts.conversation.timeline_v4 import (
     MAX_ITEM_DELTA_BYTES,
@@ -76,8 +71,6 @@ def test_status_transition_state_machine() -> None:
 
 
 def test_two_layer_note_registry_layers() -> None:
-    validated = validate_note_registry(CORE_NOTE_DESCRIPTORS, HARNESS_NOTE_DESCRIPTORS)
-    assert validated == TIMELINE_NOTE_REGISTRY
     assert {d.note_type for d in CORE_NOTE_DESCRIPTORS} == {
         "peer_message",
         "question_answer",
@@ -85,43 +78,21 @@ def test_two_layer_note_registry_layers() -> None:
         "background_task",
         "scheduled_wake",
     }
-    assert lookup_note_descriptor("peer_message").layer == "meta_harness"
-    assert lookup_note_descriptor("question_answer").icon == "message-circle-check"
-    assert lookup_note_descriptor("platform_notice").icon == "info"
     meiva_notes = {d.note_type for d in HARNESS_NOTE_DESCRIPTORS if d.harness is Harness.MEIVA}
     assert meiva_notes == {"attach", "compact_summary", "compact_request"}
-    assert lookup_note_descriptor("attach", Harness.MEIVA).icon == "paperclip"
-    # Every harness renders the core note the same way.
-    assert lookup_note_descriptor("background_task", Harness.CLAUDE_CODE).layer == "meta_harness"
 
 
 def test_antigravity_note_registry_entries() -> None:
     agy_notes = {d.note_type for d in HARNESS_NOTE_DESCRIPTORS if d.harness is Harness.ANTIGRAVITY}
     assert agy_notes == {"compact_summary", "subagent_message"}
-    assert lookup_note_descriptor("subagent_message", Harness.ANTIGRAVITY).icon == "messages-square"
-    assert lookup_note_descriptor("scheduled_wake", Harness.ANTIGRAVITY).icon == "clock"
 
 
-def test_note_registry_lookup_fallback_and_export() -> None:
-    assert lookup_note_descriptor("compact_summary", Harness.CODEX).harness is Harness.CODEX
-    assert (
-        lookup_note_descriptor("compact_summary", Harness.ANTIGRAVITY).harness
-        is Harness.ANTIGRAVITY
-    )
-    assert lookup_note_descriptor("attach") is DEFAULT_SYSTEM_NOTE_DESCRIPTOR
-    assert lookup_note_descriptor("attach", Harness.CODEX) is DEFAULT_SYSTEM_NOTE_DESCRIPTOR
-    assert (
-        lookup_note_descriptor("future_unknown_note", Harness.MEIVA)
-        is DEFAULT_SYSTEM_NOTE_DESCRIPTOR
-    )
-    assert lookup_note_descriptor(None) is DEFAULT_SYSTEM_NOTE_DESCRIPTOR
-    assert not is_registered_note_type("future_unknown_note", Harness.MEIVA)
-    assert is_registered_note_type("compact_summary", "codex")
+def test_note_registry_export() -> None:
     exported = export_note_registry()
     assert set(exported) == {"default", "core", "harnesses"}
 
 
-def test_note_registry_rejects_shadowing_duplicates_and_layer_mismatch() -> None:
+def test_note_descriptor_rejects_layer_mismatch() -> None:
     with pytest.raises(ValidationError):
         HarnessNoteDescriptor(
             layer="meta_harness",
@@ -137,20 +108,6 @@ def test_note_registry_rejects_shadowing_duplicates_and_layer_mismatch() -> None
             note_type="attach",
             label="Bad",
             icon="paperclip",
-        )
-    shadow = HarnessNoteDescriptor(
-        layer="harness",
-        harness=Harness.CODEX,
-        note_type="peer_message",
-        label="Shadow",
-        icon="info",
-    )
-    with pytest.raises(ValueError, match="cannot shadow core"):
-        validate_note_registry(CORE_NOTE_DESCRIPTORS, (shadow,))
-    with pytest.raises(ValueError, match="Duplicate harness note"):
-        validate_note_registry(
-            CORE_NOTE_DESCRIPTORS,
-            (HARNESS_NOTE_DESCRIPTORS[0], HARNESS_NOTE_DESCRIPTORS[0]),
         )
 
 

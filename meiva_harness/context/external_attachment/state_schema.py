@@ -1,11 +1,10 @@
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Annotated, TypeGuard
 
 from langchain_core.messages import AnyMessage
 from langgraph.channels.delta import DeltaChannel
-from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph.message import add_messages
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.fields import FieldInfo
@@ -24,7 +23,6 @@ from meiva_harness.context.external_attachment.state_channels import (
     CompactState,
     ContextReset,
 )
-from meiva_harness.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 from meiva_harness.messages.guard import guarded_add_messages, guarded_delta_reducer
 
 MESSAGES_DELTA_SNAPSHOT_FREQUENCY = 1000
@@ -277,25 +275,6 @@ def build_agent_state(extensions: ExtensionRegistry) -> type[BaseAgentState]:
 AgentState = BaseAgentState
 
 
-# meiva:link meiva_harness/agent/docs/state.md
-def checkpoint_msgpack_allowlist(
-    plugin_state_classes: Iterable[type[BaseModel]] = (),
-) -> frozenset[tuple[str, str]]:
-    entries: set[tuple[str, str]] = set(STATIC_CHECKPOINT_MSGPACK_TYPES)
-    for cls in plugin_state_classes:
-        entries.add((cls.__module__, cls.__name__))
-    return frozenset(entries)
-
-
-# meiva:link meiva_harness/agent/docs/state.md
-def build_checkpoint_serde(
-    plugin_state_classes: Iterable[type[BaseModel]] = (),
-) -> JsonPlusSerializer:
-    return JsonPlusSerializer(
-        allowed_msgpack_modules=checkpoint_msgpack_allowlist(plugin_state_classes)
-    )
-
-
 __all__ = [
     "MESSAGES_DELTA_CHANNEL",
     "MESSAGES_DELTA_SNAPSHOT_FREQUENCY",
@@ -309,8 +288,6 @@ __all__ = [
     "PluginStateSchema",
     "accumulate_delta",
     "build_agent_state",
-    "build_checkpoint_serde",
-    "checkpoint_msgpack_allowlist",
     "default_cwd",
     "guarded_add_messages",
     "guarded_delta_reducer",

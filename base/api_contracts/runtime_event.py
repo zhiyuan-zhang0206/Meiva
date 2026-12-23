@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from enum import StrEnum
 from typing import Annotated
 
 from pydantic import (
@@ -16,11 +15,7 @@ MAX_SEQ = 2**63 - 1
 # A numeric Agent alias is a JSON number that the browser and the app's JavaScript read as one
 # IEEE-754 double, so the wire contract keeps it inside the exactly representable range.
 MAX_SAFE_INTEGER = 2**53 - 1
-AgentId = Annotated[int, Field(strict=True, gt=0, le=MAX_SEQ)]
 type AgentAlias = Annotated[int, Field(gt=0, le=MAX_SAFE_INTEGER)]
-Epoch = Annotated[int, Field(strict=True, ge=0, le=2**31 - 1)]
-OpaqueId = Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9_-]{1,128}$")]
-SourceKey = Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")]
 
 
 def _ordered_hosts(hosts: tuple[str, ...]) -> tuple[str, ...]:
@@ -64,17 +59,6 @@ def require_integer_version(value: object) -> int:
     if type(value) is not int:
         raise ValueError("A wire version must be an integer")
     return value
-
-
-class RuntimeBodyState(StrEnum):
-    AVAILABLE = "available"
-    NO_BODY = "no_body"
-    OFFLINE = "offline"
-    TIMEOUT = "timeout"
-    BUDGET_EXHAUSTED = "budget_exhausted"
-    REVISION_PENDING = "revision_pending"
-    WITHDRAWN = "withdrawn"
-    EXPIRED = "expired"
 
 
 def _omitted_when_none(value: object) -> bool:
@@ -125,10 +109,3 @@ class SdkCall(BaseModel):
 
     method: str
     count: int
-
-
-class BodyIdentity(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    seq: ConfirmedSeq
-    source_key: SourceKey

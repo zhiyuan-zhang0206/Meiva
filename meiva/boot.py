@@ -20,13 +20,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import assert_never
 
-from base.agents.messages.external_caller import external_caller
 from base.api_contracts.agent_contract import (
     DEFAULT_HARNESS,
     HarnessAdapterKind,
     harness_adapter_facts,
 )
-from base.api_contracts.host.caller_identity import CallerIdentity
 from base.api_contracts.machine_identity import MachineFacts, MachineIdentityReader
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.system_zone import system_clock
@@ -156,7 +154,6 @@ def _identity_facts(context: MeivaContext | None) -> IdentityFacts | None:
 
 def _launch_facts(context: MeivaContext | None, env: Mapping[str, str]) -> LaunchFacts:
     return LaunchFacts(
-        host=process_context.is_host_process(),
         context_bound=context is not None,
         identity=_identity_facts(context),
         env_has_agent_id=AGENT_ID_ENV in env,
@@ -258,13 +255,12 @@ def ensure_sdk_surface_installed(
     try:
         inputs = _load_inputs(
             sdk=sdk,
-            resolve_properties=not (external or process_context.is_host_process()),
+            resolve_properties=not external,
             disabled=disabled,
             launched=launched,
             host_identity=host_identity,
             context=context,
             clients=clients,
-            caller=external_caller(env=env),
             home=home,
             credentials=credentials,
         )
@@ -314,7 +310,6 @@ def process_disable_entries() -> tuple[str, ...]:
 # entries applied before any wrap. `authority` (the agent settings) and `machine` are the owners
 # the installation retains, `clients` the set its model catalog is built with, `clock` is the root clock it serves timestamped operations
 # with, `home` the MEIVA_HOME and `catalog` the model facts it hands to model consumers.
-# `caller` is the external tool profile the process opted into, parsed once by the facade.
 @dataclass(frozen=True, slots=True)
 class LoadInputs:
     sdk: SdkSurface
@@ -323,7 +318,6 @@ class LoadInputs:
     authority: FieldReader
     host_identity: MachineIdentityReader
     clients: ClientSet
-    caller: CallerIdentity | None
     clock: Clock
     home: Path
     model_endpoint: ModelEndpoint
@@ -355,7 +349,6 @@ def _load_inputs(
     host_identity: MachineIdentityReader | None,
     context: MeivaContext | None,
     clients: ClientSet | None,
-    caller: CallerIdentity | None,
     home: Path,
     credentials: HostCredentials | None = None,
 ) -> LoadInputs:
@@ -386,7 +379,6 @@ def _load_inputs(
         authority=authority,
         host_identity=host_identity,
         clients=clients,
-        caller=caller,
         clock=clock,
         home=home,
         model_endpoint=endpoint,
@@ -434,7 +426,6 @@ def load_surface(inputs: LoadInputs) -> None:
             credentials=inputs.credentials,
             authority=inputs.authority,
             clock=inputs.clock,
-            external_caller=inputs.caller,
             disabled_entries=inputs.disabled,
         )
     except BaseException as exc:

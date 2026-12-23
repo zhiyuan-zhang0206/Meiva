@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 import meiva_harness.agent.execution.child as exec_child
 from meiva.sdk_surface import process_context
 from meiva.support.context.extensions import ExtensionRegistry, FeatureContributions
+from meiva.tests.fixtures.exec_slot import unbind_exec_turn
 from meiva_harness.agent.state import (
     BaseAgentState,
     CompactState,
@@ -18,9 +19,9 @@ from meiva_harness.agent.state import (
 
 @pytest.fixture(autouse=True)
 def _unbound():
-    process_context.unbind_exec_turn()
+    unbind_exec_turn()
     yield
-    process_context.unbind_exec_turn()
+    unbind_exec_turn()
 
 
 def _set_union(current: set[str], new: set[str]) -> set[str]:
@@ -31,7 +32,7 @@ def test_in_exec_turn_follows_the_bound_slot():
     assert process_context.in_exec_turn() is False
     process_context.set_state(BaseAgentState())
     assert process_context.in_exec_turn() is True
-    process_context.unbind_exec_turn()
+    unbind_exec_turn()
     assert process_context.in_exec_turn() is False
 
 
@@ -52,7 +53,7 @@ def test_state_slots_are_readable_once_bound_and_gone_after_unbind():
     process_context.set_state_update({})
     sdk = exec_child.import_runtime(0.0).meiva
     assert sdk.state_update == {}
-    process_context.unbind_exec_turn()
+    unbind_exec_turn()
     with pytest.raises(process_context.PluginStateOutsideTurnError):
         _ = sdk.state
     with pytest.raises(process_context.PluginStateOutsideTurnError):
@@ -60,7 +61,7 @@ def test_state_slots_are_readable_once_bound_and_gone_after_unbind():
 
 
 def test_state_cannot_be_assigned_none():
-    with pytest.raises(TypeError, match="unbind_exec_turn"):
+    with pytest.raises(TypeError, match="cannot be None"):
         process_context.set_state(None)
 
 

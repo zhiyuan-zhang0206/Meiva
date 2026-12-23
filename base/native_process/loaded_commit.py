@@ -49,8 +49,7 @@ def release_id_of(commit: str) -> str:
 
 # meiva:note
 # The identity of one release tree: the commit it was archived from, that commit's first-parent
-# count (computed where the full history exists, so a tree without history still orders against
-# the code-version gate) and its commit time in UTC. Construction validates every field, so a
+# count (computed where the full history exists) and its commit time in UTC. Construction validates every field, so a
 # record that exists is one a reader can trust as far as its shape goes.
 @dataclass(frozen=True)
 class ReleaseRecord:
@@ -153,18 +152,6 @@ def capture_commit(
     return result.stdout.strip() or None
 
 
-# meiva:note
-# The first-parent count a release record carries, read at the same entry as `capture_commit`.
-# None for a Git checkout, whose count is asked of Git when first needed, and for a record that
-# cannot be read, whose commit is unknown as well.
-def capture_code_version(source_root: Path) -> int | None:
-    try:
-        record = read_release_record(source_root)
-    except (OSError, ReleaseRecordError):
-        return None
-    return None if record is None else record.code_version
-
-
 @dataclass(frozen=True)
 class LoadedCommit:
     """One process entry's captured source image, including an honest unknown.
@@ -175,14 +162,10 @@ class LoadedCommit:
 
     source_root: Path
     sha: str | None
-    # meiva:note
-    # The first-parent count a release record carried, captured with the commit; None for a Git
-    # checkout, whose count `code_version.CodeVersion` asks Git for.
-    code_version: int | None = None
 
     # meiva:note
-    # Capturing is bookkeeping and must not take a process down: an unknown commit is refused
-    # loudly by the code-version gate at its first dial.
+    # Capturing is bookkeeping and must not take a process down: a commit that cannot be read is
+    # reported as unknown.
     @classmethod
     def capture(
         cls,
@@ -194,5 +177,4 @@ class LoadedCommit:
         return cls(
             source_root=source_root,
             sha=capture_commit(source_root, git_executable=git_executable, timeout_s=timeout_s),
-            code_version=capture_code_version(source_root),
         )

@@ -4,7 +4,7 @@ How `BaseAgentState` and dynamically merged `AgentState` channels cross the Meiv
 
 ## Entry Points
 
-- `meiva_harness/agent/state.py:checkpoint_msgpack_allowlist()` — checkpoint serde allowlist (framework saver + eval driver)
+- `meiva_harness/history/checkpoint_serde.py:STATIC_CHECKPOINT_MSGPACK_TYPES` — checkpoint serde allowlist
 - `meiva_harness/agent/runtime/meiva_harness/checkpoint_messages.py` — delta message materialization for plain Meiva Harness checkpoint readers
 - `meiva_harness/agent/runtime/meiva_harness/sqlite_checkpoint.py` / `sqlite_saver.py` — Meiva Harness checkpoint store and saver
 
@@ -19,6 +19,6 @@ How `BaseAgentState` and dynamically merged `AgentState` channels cross the Meiv
   write time, not in this read-side materialization. LangGraph resumes the graph with the
   saver's own `get_delta_channel_history` path, and the strict reader rejects a missing
   checkpoint blob.
-- **Checkpoint msgpack allowlist**: nested sub-states (`AttachState` / `AttachEntry` / `CompactState` / `ContextReset` / `CapabilitiesState`) serialize into checkpoints as pydantic-v2 ext objects carrying `(module, name)`. LangGraph's `JsonPlusSerializer` only deserializes types on its explicit allowlist; without one it warns on **every** checkpoint load ("Deserializing unregistered type meiva_harness.agent.state.*" — once per type per process start), and a future langgraph blocks them outright. The Meiva Harness savers pass `STATIC_CHECKPOINT_MSGPACK_TYPES` (`meiva_harness/history/checkpoint_serde.py`); `build_checkpoint_serde` adds each declared feature state class (a feature field holding a BaseModel instance crosses the checkpointer as that class). New nested sub-states must be added to the allowlist or they degrade to raw dicts on load.
+- **Checkpoint msgpack allowlist**: nested sub-states (`AttachState` / `AttachEntry` / `CompactState` / `ContextReset` / `CapabilitiesState`) serialize into checkpoints as pydantic-v2 ext objects carrying `(module, name)`. LangGraph's `JsonPlusSerializer` only deserializes types on its explicit allowlist; without one it warns on **every** checkpoint load ("Deserializing unregistered type meiva_harness.agent.state.*" — once per type per process start), and a future langgraph blocks them outright. The Meiva Harness savers pass `STATIC_CHECKPOINT_MSGPACK_TYPES` (`meiva_harness/history/checkpoint_serde.py`). New nested sub-states must be added to the allowlist or they degrade to raw dicts on load.
 
 Parent: [Agent](agent.md).

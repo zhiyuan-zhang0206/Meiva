@@ -5,9 +5,8 @@
 # the user looks at an agent (meiva_meta_harness/domain/inbox/attention/model.py), the browser route vocabulary
 # (meiva_meta_harness/browser_http/contracts/routes.py), the usage windows (base/api_contracts/web/statistics.py and
 # base/api_contracts/host/status.py), the subscription account key prefixes
-# (base/api_contracts/host/status.py), the user operation-key prefix
-# (base/api_contracts/idempotency.py) and the live timeline cursor pattern
-# (base/api_contracts/conversation/live_cursor.py).
+# (base/api_contracts/host/status.py) and the user operation-key prefix
+# (base/api_contracts/idempotency.py).
 # The frontend imports the generated file, so the two sides cannot drift apart. Run it after
 # changing a source, or let pre-commit's `constants-codegen-fresh` hook fail on drift.
 # meiva:link base/agents/messages/docs/metadata-contracts.md
@@ -34,7 +33,6 @@ from base.agents.messages.reply_intent import (
     HIDE_FROM_USER,
 )
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.live_cursor import LIVE_CURSOR_PATTERN
 from base.api_contracts.conversation.timeline_note_registry import export_note_registry
 from base.api_contracts.harness.values import NoteTag
 from base.api_contracts.host.status import HOST_USAGE_WINDOWS, SUBSCRIPTION_ACCOUNT_KEY_PREFIXES
@@ -88,9 +86,6 @@ export const USER_SEND_OPERATION_PREFIX = {operation_prefix};
 export const BROWSER_SEND_PREFIX = {browser_send_prefix};
 export const BROWSER_SEND_PATTERN = {browser_send_pattern};
 
-// meiva:link base/api_contracts/conversation/live_cursor.py
-export const LIVE_CURSOR_PATTERN = {live_cursor_pattern};
-
 // meiva:link base/api_contracts/conversation/timeline_note_registry.py
 export const TIMELINE_NOTE_REGISTRY = {timeline_note_registry} as const;
 
@@ -126,7 +121,6 @@ def main(out_dir: str | None = None) -> None:
             operation_prefix=json.dumps(USER_SEND_OPERATION_PREFIX),
             browser_send_prefix=json.dumps(BROWSER_SEND_PREFIX),
             browser_send_pattern=json.dumps(BROWSER_SEND_PATTERN),
-            live_cursor_pattern=json.dumps(LIVE_CURSOR_PATTERN),
             timeline_note_registry=json.dumps(export_note_registry(), indent=2),
             display_to_user=json.dumps(DISPLAY_TO_USER),
             hide_from_user=json.dumps(HIDE_FROM_USER),

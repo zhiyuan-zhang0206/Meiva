@@ -5,17 +5,14 @@ The projection logic stays in `meiva_harness/history/timeline.py`.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
 from hashlib import sha256
-from typing import Literal, Self
+from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 
 from base.api_contracts.runtime_event import (
-    BodyIdentity,
     ImageDimensions,
     Quote,
-    RuntimeBodyState,
     SdkCall,
     TimelineUploadFile,
 )
@@ -118,37 +115,3 @@ class TimelineItem(BaseModel):
     # interruption. None on other kinds, and while the outcome is unknown (still running,
     # moved to the background, never run, or written by a source that did not record it).
     tool_is_error: bool | None = Field(default=None, exclude_if=_omitted_when_none)
-
-
-class ResolvedTimelineBody(BodyIdentity):
-    body_state: RuntimeBodyState
-    item: TimelineItem | None = None
-    measured_duration_ms: int | None = Field(default=None, exclude_if=_omitted_when_none)
-
-    @model_validator(mode="after")
-    def check_body(self) -> Self:
-        if (self.body_state is RuntimeBodyState.AVAILABLE) != (self.item is not None):
-            raise ValueError("Only available results carry timeline items")
-        return self
-
-    @classmethod
-    def for_locators(
-        cls,
-        locators: Sequence[BodyIdentity],
-        missing: RuntimeBodyState,
-        items: Mapping[str, TimelineItem] | None = None,
-    ) -> tuple[Self, ...]:
-        found = items or {}
-        bodies: list[Self] = []
-        for locator in locators:
-            item = found.get(locator.seq)
-            bodies.append(
-                cls(
-                    seq=locator.seq,
-                    source_key=locator.source_key,
-                    body_state=missing if item is None else RuntimeBodyState.AVAILABLE,
-                    item=item,
-                    measured_duration_ms=None if item is None else item.measured_duration_ms,
-                )
-            )
-        return tuple(bodies)

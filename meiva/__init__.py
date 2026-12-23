@@ -4,7 +4,6 @@ from types import ModuleType as _ModuleType
 from typing import Any
 
 from base.native_process.loaded_commit import LoadedCommit as _LoadedCommit
-from base.native_process.loaded_commit import capture_code_version as _capture_code_version
 from base.native_process.loaded_commit import capture_commit as _capture_commit
 
 # This immutable value belongs to the SDK module's first code load, before any
@@ -15,7 +14,6 @@ if "_LOADED_IMAGE" not in globals():
     _LOADED_IMAGE = _LoadedCommit(
         source_root=_source_root,
         sha=_capture_commit(_source_root),
-        code_version=_capture_code_version(_source_root),
     )
 
 
@@ -66,7 +64,7 @@ context: MeivaContext
 # What `meiva.context` answers: the bound context, binding a launched process's own on first read.
 def _bound_context() -> MeivaContext:
     _guard_default_logging()
-    if process_context.bound_context() is None and not process_context.is_host_process():
+    if process_context.bound_context() is None:
         # meiva:note
         # A launched script whose environment carries the agent id builds and binds its own
         # context on first read (`import meiva` already did, for the normal launch order).
@@ -118,8 +116,8 @@ _sys.modules[__name__].__class__ = _SdkModule
 
 # Plugin-load state lives in the SDK installation slot (`meiva.sdk_surface.install`):
 # an `Installation` once loaded (`.faces` = the agent-runtime faces — state fields /
-# hooks / prompt sections), `load_attempted()` true while a load is in
-# flight; after a failure it re-raises the original error. The agent process does NOT go through this path (it calls
+# hooks / prompt sections), the slot holds a `Loading` value while a load
+# is in flight; after a failure it re-raises the original error. The agent process does NOT go through this path (it calls
 # `meiva.sdk_surface.extensions.load_extensions` directly from build_graph / host boot and
 # re-registers built-in hooks after), so a genuinely-unknown `meiva.X` keeps failing fast
 # in `__getattr__` there; nothing to latch in this module.
@@ -143,7 +141,7 @@ _init_complete = False
 # script. A persistent-shell child completes the same composition before its first parent import
 # returns; `__getattr__` remains the backstop for a deferred load. The load runs at most once per
 # process; its state is the installation slot (`meiva.sdk_surface.install`): `installed()`
-# answers "loaded", `load_attempted()` "in flight, or attempted and failed (no retry)"; the failed
+# answers "loaded", a `Loading` slot means "in flight, or attempted and failed (no retry)"; the failed
 # state preserves the original exception and a later call re-raises it.
 #
 # A supplied context binds before loading and receives the installed catalog. A launched

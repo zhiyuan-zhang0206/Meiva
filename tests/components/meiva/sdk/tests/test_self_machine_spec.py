@@ -11,7 +11,6 @@ import meiva.self as self_mod
 from base.api_contracts.machine_identity import MachineFacts, MachineNameMissing
 from base.cluster.configured_machine import ConfiguredMachineIdentity
 from base.cluster.tests.machine_identity import TestMachineConfig
-from meiva.sdk_surface import install as sdk_install
 from meiva.sdk_surface import process_context
 from meiva.sdk_surface.installation import installed
 from meiva.support.context import MeivaContext
@@ -74,7 +73,6 @@ def test_partial_context_has_no_machine_fallback() -> None:
 @pytest.mark.usefixtures("restore_context")
 def test_no_agent_machine_owner_stays_lazy_and_independent() -> None:
     installation_before = installed()
-    load_attempted_before = sdk_install.load_attempted()
 
     config = TestMachineConfig()
     config.set_field("machine_name", "")
@@ -92,7 +90,6 @@ def test_no_agent_machine_owner_stays_lazy_and_independent() -> None:
     assert self_mod.MACHINE_SPEC == ("other", "")
     assert host_identity.name() == "explicit"
     assert installed() is installation_before
-    assert sdk_install.load_attempted() is load_attempted_before
 
 
 @pytest.mark.usefixtures("restore_context")

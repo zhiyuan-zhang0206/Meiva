@@ -335,7 +335,7 @@ async def _run_with_fakes(
 
     from mcp import ClientSession, types
 
-    from meiva_meta_harness.desktop.browser.mcp_daemon import serve_with_upstream
+    from meiva_meta_harness.desktop.browser.tests.fake_browser import serve_with_upstream
 
     class FakeSession:
         async def send_ping(self) -> None:

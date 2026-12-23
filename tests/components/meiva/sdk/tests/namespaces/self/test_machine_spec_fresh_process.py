@@ -43,7 +43,6 @@ def test_a_machine_read_in_a_fresh_process_loads_no_plugins_and_no_database_stac
 
     assert report == {
         "spec": ["explicit", "owned"],
-        "load_attempted": False,
         "installed": False,
         "db_stack_loaded": False,
     }

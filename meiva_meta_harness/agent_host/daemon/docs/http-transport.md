@@ -82,10 +82,6 @@ ordinary daemon configuration. The transport does not validate a release,
 prove process closure or grant startup permission; callers establish their own
 admission before binding.
 
-`base.native_process.evidence` owns strict digest/model values and the exact
-native process identity. Service health imports them without loading rollout
-leases. This evidence grants no startup or mutation authority.
-
 The generic transport mounts only routes explicitly supplied by a caller.
 
 The health wrapper requires the process entry's immutable `LoadedCommit`. Its

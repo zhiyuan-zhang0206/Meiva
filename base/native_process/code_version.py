@@ -1,24 +1,14 @@
-"""Code version — the integer that orders this process's code against the cluster's minimum.
+"""Code version: the integer that orders one commit of this repository against another.
 
-The version is the number of first-parent commits reachable from the commit the
-process loaded (`git rev-list --count --first-parent <sha>`). On `main`, whose
-history is linear through squash merges, every merge raises it by exactly one,
-so a larger number is always newer code. It needs no release process and no
-bump discipline, and it orders commits inside one day.
-
-An entry passes its immutable `LoadedCommit` to `CodeVersion`. It computes and
-caches the count for that captured SHA, never for whatever the checkout became
-since. Database factories share the same owner throughout their entry lifetime.
+The version is the number of first-parent commits reachable from a commit
+(`git rev-list --count --first-parent <sha>`). On `main`, whose history is
+linear through squash merges, every merge raises it by exactly one, so a larger
+number is always newer code. It needs no release process and no bump
+discipline, and it orders commits inside one day.
 
 It fails fast. A tree that is not a git checkout (a wheel, a tarball) has no
-version, and a missing version is not `0`: substituting one would make every
-process look older than every minimum, or newer than none. A shallow clone
-counts only the commits it holds; that under-reports and can only make the
-process look older, which the gate then refuses loudly.
-
-The database gate's admission posture belongs to its entry-owned `ProcessDbGate`.
-User factories are explicitly exempt; this module holds no mutable process
-posture or cached process-global version.
+version, and a missing version is not `0`. A shallow clone counts only the
+commits it holds, which under-reports.
 """
 
 from __future__ import annotations
@@ -27,13 +17,11 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
-from base.native_process import loaded_commit
-
 _GIT_TIMEOUT_S = 10
 
 
 class CodeVersionError(RuntimeError):
-    """This process's code version cannot be determined."""
+    """A code version cannot be determined."""
 
 
 def first_parent_count(
@@ -75,28 +63,3 @@ def _run_git(repo: Path, argv: list[str]) -> subprocess.CompletedProcess[str]:
         check=False,
         timeout=_GIT_TIMEOUT_S,
     )
-
-
-class CodeVersion:
-    """The lazy integer version of one explicitly captured process image."""
-
-    def __init__(self, loaded: loaded_commit.LoadedCommit) -> None:
-        self.loaded = loaded
-        self._version: int | None = None
-
-    def get(self) -> int:
-        """Resolve only the captured SHA, without consulting the current HEAD."""
-        if self._version is None:
-            if self.loaded.sha is None:
-                raise CodeVersionError(
-                    f"cannot resolve the loaded commit of {self.loaded.source_root}: "
-                    "the process must capture its code version at startup"
-                )
-            # meiva:note
-            # A release tree has no history to count; its record carried the count, captured
-            # with the commit, and is the only answer for that tree.
-            if self.loaded.code_version is not None:
-                self._version = self.loaded.code_version
-            else:
-                self._version = first_parent_count(self.loaded.source_root, self.loaded.sha)
-        return self._version

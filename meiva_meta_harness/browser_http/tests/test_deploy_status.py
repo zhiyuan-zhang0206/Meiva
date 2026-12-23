@@ -10,7 +10,7 @@ import httpx
 from fastapi import Response
 from starlette.types import Message
 
-from meiva_meta_harness.browser_http.app import create_browser_app
+from meiva_meta_harness.browser_http.app import build_browser_fastapi_app, with_release_header
 
 _BEARER = "test-browser-deploy-bearer"
 _COMMIT = "a" * 40
@@ -23,14 +23,17 @@ async def test_api_responses_identify_the_serving_release(tmp_path: Path) -> Non
             return Response(b"[]", media_type="application/json")
         raise RuntimeError("unexpected error")
 
-    app = create_browser_app(
-        call_host,
-        gateway_token_digest=sha256(_BEARER.encode()).hexdigest(),
-        monotonic=lambda: 0.0,
-        wall_clock=lambda: 0.0,
-        mint_session=lambda: "unused",
-        session_db_path=tmp_path / "sessions.sqlite3",
-        commit_sha=_COMMIT,
+    app = with_release_header(
+        build_browser_fastapi_app(
+            call_host,
+            gateway_token_digest=sha256(_BEARER.encode()).hexdigest(),
+            monotonic=lambda: 0.0,
+            wall_clock=lambda: 0.0,
+            mint_session=lambda: "unused",
+            session_db_path=tmp_path / "sessions.sqlite3",
+            commit_sha=_COMMIT,
+        ),
+        f"rel-{_COMMIT}",
     )
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -69,16 +72,19 @@ async def test_quiesce_closes_the_chat_stream_while_a_read_is_pending(tmp_path: 
         finally:
             closed.set()
 
-    app = create_browser_app(
-        call_host,
-        gateway_token_digest=sha256(_BEARER.encode()).hexdigest(),
-        monotonic=lambda: 0.0,
-        wall_clock=lambda: 0.0,
-        mint_session=lambda: "unused",
-        session_db_path=tmp_path / "sessions.sqlite3",
-        commit_sha=_COMMIT,
-        updating=updating,
-        open_conversation=open_conversation,
+    app = with_release_header(
+        build_browser_fastapi_app(
+            call_host,
+            gateway_token_digest=sha256(_BEARER.encode()).hexdigest(),
+            monotonic=lambda: 0.0,
+            wall_clock=lambda: 0.0,
+            mint_session=lambda: "unused",
+            session_db_path=tmp_path / "sessions.sqlite3",
+            commit_sha=_COMMIT,
+            updating=updating,
+            open_conversation=open_conversation,
+        ),
+        f"rel-{_COMMIT}",
     )
 
     async def receive() -> Message:

@@ -42,7 +42,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view 
     write_chat_view,
 )
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
-from meiva_meta_harness.browser_http.app import create_browser_app
+from meiva_meta_harness.browser_http.app import build_browser_fastapi_app
 from meiva_meta_harness.browser_http.notification_wire import (
     Notification,
     NotificationSnapshot,
@@ -361,7 +361,7 @@ def _entry_routes(host: _Host) -> LocalRoutes:
 @asynccontextmanager
 async def _entry_browser(host: _Host) -> AsyncGenerator[httpx.AsyncClient, None]:
     handlers = local_user_routes(_entry_routes(host), None, host.relay)
-    app = create_browser_app(
+    app = build_browser_fastapi_app(
         local_route_caller(handlers),
         gateway_token_digest=hashlib.sha256(_BEARER.encode()).hexdigest(),
         monotonic=lambda: 100.0,

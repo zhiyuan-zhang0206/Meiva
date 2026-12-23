@@ -18,7 +18,7 @@ Each module holds one cohesive slice of the entry-point machinery:
   and undoes it, producing one `Installation` — a change builds a new value and
   swaps the holder;
 - `process_context` — the process-local SDK entry: the context and exec-turn state slots behind
-  `meiva.context` / `meiva.state` / `meiva.state_update`, the shared-host posture and the loaded code
+  `meiva.context` / `meiva.state` / `meiva.state_update`, and the loaded code
   image (`meiva/boot.py` builds the contexts and clients and loads plugins above it);
 - `extensions` — `load_extensions`: installs the SDK surface the built-in features declare
   (`SdkSurface`: project-context reader and skill roots) through `install`;
@@ -45,7 +45,6 @@ framework module such as this package.
 """
 
 import sys as _sys
-from enum import StrEnum
 from types import ModuleType
 
 
@@ -53,10 +52,6 @@ def meiva_module() -> ModuleType:
     """The `meiva` package module itself — reached through `sys.modules` so
     these private modules never create an import cycle during `import meiva`."""
     return _sys.modules["meiva"]
-
-
-class SdkProcessPurpose(StrEnum):
-    SHARED_HOST = "shared_host"
 
 
 class ContextOutsideProcessError(AttributeError):

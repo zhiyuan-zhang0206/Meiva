@@ -10,7 +10,7 @@ from base.lm.decision.catalog import DecisionCatalog
 from base.lm.decision.tests.support import MODEL, FakeBinding, decision_prices, provider
 from base.lm.decision_types import DecisionModelSpec
 from meiva_harness.lm.catalog import CatalogBuilder, ModelCatalog
-from meiva_harness.lm.factory import build_chat_model, validate_model_config
+from meiva_harness.lm.factory import build_chat_model
 from meiva_harness.lm.provider_api import (
     ProviderBinding,
     ProviderContribution,
@@ -43,8 +43,6 @@ def test_the_chat_path_rejects_every_decision_id(model_catalog: ModelCatalog) ->
     assert not model_catalog.decisions.models.keys() & model_catalog.models.keys()
     for model in model_catalog.decisions.models:
         assert model not in str(model_catalog.supported_models)
-        with pytest.raises(ValueError, match="decision model"):
-            validate_model_config(model=model, catalog=model_catalog)
         with pytest.raises(ValueError, match="decision model"):
             _ = build_chat_model(
                 model,

@@ -1,14 +1,13 @@
-"""Immutable entry images and lazy versions retain the actually loaded generation.
+"""Immutable entry images retain the actually loaded generation.
 
 Image reads never resolve Git. Independent entries capture independently; an
-entry keeps its captured SHA when the checkout moves. Integer versions use and
-cache that same captured SHA, with honest unknowns and bounded Git failures.
+entry keeps its captured SHA when the checkout moves. Integer versions count the
+first-parent line, with honest unknowns and bounded Git failures.
 """
 
 from __future__ import annotations
 
 import json
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -166,65 +165,6 @@ def test_an_unresolvable_revision_fails_fast(tmp_path: Path) -> None:
         code_version.first_parent_count(repo, "no-such-revision")
 
 
-def test_image_counts_from_the_frozen_commit_and_caches(tmp_path: Path) -> None:
-    """The version answers for the commit the process loaded (`capture()`), asked of
-    this module's own tree, and one version owner asks Git once."""
-    repo = _repo_with_commits(tmp_path / "repo", 3)
-    image = loaded_commit.LoadedCommit.capture(repo)
-    version = code_version.CodeVersion(image)
-    _git(repo, "commit", "--allow-empty", "-m", "fourth after capture")
-
-    assert version.get() == 3
-    shutil.rmtree(repo / ".git")
-    assert version.get() == 3
-
-
-def test_image_without_a_git_checkout_fails_fast_and_is_not_zero() -> None:
-    image = loaded_commit.LoadedCommit(Path.cwd(), None)
-    with pytest.raises(code_version.CodeVersionError, match="loaded commit"):
-        code_version.CodeVersion(image).get()
-
-
-def test_image_matches_git_for_this_checkout() -> None:
-    """End to end against the checkout under test (shallow in CI, so only the
-    agreement with git is asserted, never a magnitude)."""
-    image = loaded_commit.LoadedCommit.capture()
-    assert image.sha is not None
-    expected = _git(image.source_root, "rev-list", "--count", "--first-parent", image.sha)
-    version = code_version.CodeVersion(image)
-    assert version.get() == int(expected)
-    assert version.get() >= 1
-
-
-def test_explicit_loaded_image_survives_checkout_move_before_lazy_version(
-    tmp_path: Path,
-) -> None:
-    repo = _repo_with_commits(tmp_path / "explicit-image", 2)
-    loaded = loaded_commit.LoadedCommit.capture(repo)
-    sha = loaded.sha
-    version = code_version.CodeVersion(loaded)
-    _git(repo, "commit", "--allow-empty", "-m", "replacement image")
-    assert _git(repo, "rev-parse", "HEAD") != sha
-    assert loaded.sha == sha
-    assert version.get() == 2
-    _git(repo, "commit", "--allow-empty", "-m", "another replacement")
-    assert version.get() == 2
-
-
-def test_unknown_loaded_image_cannot_be_replaced_by_a_later_git_checkout(
-    tmp_path: Path,
-) -> None:
-    source = tmp_path / "initially-unknown"
-    source.mkdir()
-    loaded = loaded_commit.LoadedCommit.capture(source)
-    assert loaded.sha is None
-    _git(source, "init", "--initial-branch=main")
-    _git(source, "commit", "--allow-empty", "-m", "late checkout")
-    with pytest.raises(code_version.CodeVersionError, match="loaded commit"):
-        code_version.CodeVersion(loaded).get()
-    assert loaded.sha is None
-
-
 _COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
 
@@ -242,14 +182,13 @@ def _release(path: Path, **overrides: object) -> Path:
 
 
 # meiva:note
-# A sealed release has no `.git`; its record is the whole answer, and the version comes from the
-# record without asking Git, which would fail in that tree.
+# A sealed release has no `.git`; its record is the whole answer, without asking Git, which would
+# fail in that tree.
 def test_a_release_tree_is_captured_from_its_record_without_git(tmp_path: Path) -> None:
     image = loaded_commit.LoadedCommit.capture(
         _release(tmp_path / "release"), git_executable=str(tmp_path / "no-such-git")
     )
-    assert (image.sha, image.code_version) == (_COMMIT, 4821)
-    assert code_version.CodeVersion(image).get() == 4821
+    assert image.sha == _COMMIT
 
 
 def test_a_record_wins_over_a_git_checkout_in_the_same_tree(tmp_path: Path) -> None:
@@ -258,7 +197,7 @@ def test_a_record_wins_over_a_git_checkout_in_the_same_tree(tmp_path: Path) -> N
         loaded_commit.ReleaseRecord(_COMMIT, 7, "2026-11-02T09:21:00+00:00").to_json()
     )
     image = loaded_commit.LoadedCommit.capture(repo)
-    assert (image.sha, code_version.CodeVersion(image).get()) == (_COMMIT, 7)
+    assert image.sha == _COMMIT
 
 
 @pytest.mark.parametrize(
@@ -281,9 +220,7 @@ def test_an_unreadable_record_is_an_unknown_commit_not_a_guess(
     with pytest.raises(loaded_commit.ReleaseRecordError):
         loaded_commit.read_release_record(release)
     image = loaded_commit.LoadedCommit.capture(release)
-    assert (image.sha, image.code_version) == (None, None)
-    with pytest.raises(code_version.CodeVersionError, match="loaded commit"):
-        code_version.CodeVersion(image).get()
+    assert image.sha is None
 
 
 def test_a_record_round_trips_and_a_tree_without_one_is_not_a_release(tmp_path: Path) -> None:

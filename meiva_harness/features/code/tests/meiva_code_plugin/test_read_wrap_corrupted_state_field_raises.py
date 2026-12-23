@@ -23,6 +23,7 @@ from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import SettingValues, defaults
 from base.paths import meiva_home
 from meiva.sdk_surface import install, process_context
+from meiva.tests.fixtures.exec_slot import unbind_exec_turn
 from meiva.tests.fixtures.scripted_chat_model import Script
 from meiva_harness.features.code.tests.surface_support import (
     catalog_answering,
@@ -62,7 +63,7 @@ def test_read_wrap_corrupted_state_field_raises(tmp_path: Path, default_home: Pa
         with pytest.raises(Exception, match=r"injected_paths"):
             meiva.files.read("foo.py")
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_set_cwd_relative_resolves_against_current_cwd(tmp_path: Path):
@@ -78,7 +79,7 @@ def test_set_cwd_relative_resolves_against_current_cwd(tmp_path: Path):
         meiva.cwd.set("src")  # relative path
         assert meiva.state_update["cwd"] == str(sub.resolve())
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_set_cwd_expanduser_supported(tmp_path: Path, default_home: Path):
@@ -92,7 +93,7 @@ def test_set_cwd_expanduser_supported(tmp_path: Path, default_home: Path):
         meiva.cwd.set("~/project")
         assert meiva.state_update["cwd"] == str(sub.resolve())
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 # meiva:note
@@ -111,7 +112,7 @@ def test_shell_run_runs_in_the_logical_cwd(tmp_path: Path):
         stdout, _, _ = meiva.shell.run("pwd", cwd=str(other), timeout=30.0)
         assert Path(stdout.strip()).resolve() == other.resolve()
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_coding_tools_section_skips_framework_expanded_modules():
@@ -177,7 +178,7 @@ def test_understand_wrap_resolves_paths_against_cwd(tmp_path: Path, understand_s
         [message] = understand_script.requests[-1]
         assert message.content[0] == {"type": "text", "text": "cwd material"}
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_understand_wrap_missing_paths_raises_with_cwd_location(tmp_path: Path):
@@ -191,7 +192,7 @@ def test_understand_wrap_missing_paths_raises_with_cwd_location(tmp_path: Path):
         with pytest.raises(FileNotFoundError, match=r"nope\.txt"):
             meiva.understand([{"prompt": "p", "paths": ["nope.txt"]}])
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_understand_wrap_outside_turn_defers_to_workspace(
@@ -231,7 +232,7 @@ def test_understand_wrap_passes_invalid_combo_to_core(tmp_path: Path):
         with pytest.raises(TypeError, match="must be a list of file paths"):
             meiva.understand([{"prompt": "p", "paths": "rel.txt"}])
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 # meiva:note
@@ -341,7 +342,7 @@ def test_understand_wrap_resolves_every_target_in_a_batch(
             ]
         ) == ["ok", "ok", "ok"]
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
     materials = [message.content for [message] in understand_script.requests]
     for body, prompt in (("material A", "p1"), ("inline", "p2"), ("material B", "p3")):
         assert any(
@@ -371,7 +372,7 @@ def test_understand_wrap_resolves_every_entry_in_a_paths_list(
             {"type": "text", "text": "p"},
         ]
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_understand_wrap_forwards_max_concurrent(tmp_path: Path, understand_script: Script):
@@ -384,7 +385,7 @@ def test_understand_wrap_forwards_max_concurrent(tmp_path: Path, understand_scri
         with pytest.raises(ValueError, match="at least 1"):
             meiva.understand([{"prompt": "p", "paths": ["rel.txt"]}], max_concurrent=0)
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_read_wrap_dedup_by_content_hash_across_paths(tmp_path: Path, default_home: Path):
@@ -425,7 +426,7 @@ def test_read_wrap_dedup_by_content_hash_across_paths(tmp_path: Path, default_ho
         assert "meiva_code__injected_hashes" in meiva.state_update
         assert len(meiva.state_update["meiva_code__injected_hashes"]) == 1
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()
 
 
 def test_read_wrap_hash_dedup_respects_different_content(tmp_path: Path, default_home: Path):
@@ -456,4 +457,4 @@ def test_read_wrap_hash_dedup_respects_different_content(tmp_path: Path, default
         assert "WORKTREE CONTENT" in contents
         assert len(meiva.state_update["meiva_code__injected_hashes"]) == 2
     finally:
-        process_context.unbind_exec_turn()
+        unbind_exec_turn()

@@ -30,8 +30,7 @@ class LoadExtensionsOptions(InstallOptions, total=False):
 # ``provider_keys`` and ``authority``; a load supplies none of them for an inventory-only use, and
 # accessing those SDK capabilities then still requires a bound owner. A load that replaces an
 # installation carries that installation's clock over unless the caller names its own.
-# ``external_caller`` is the opt-in external tool profile its root read from the process once;
-# none means the process declared no external caller. ``resolve_properties`` is False for a
+# ``resolve_properties`` is False for a
 # process that must not evaluate a dynamic namespace's property surface while wrapping it.
 def load_extensions(
     surface: SdkSurface = NO_SURFACE, **options: Unpack[LoadExtensionsOptions]
@@ -47,6 +46,5 @@ def load_extensions(
         credentials=options.get("credentials"),
         authority=options.get("authority"),
         clock=clock,
-        external_caller=options.get("external_caller"),
         disabled_entries=options.get("disabled_entries", ()),
     )

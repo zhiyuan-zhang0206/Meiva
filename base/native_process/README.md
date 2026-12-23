@@ -82,17 +82,14 @@ group stays with `ownership`.
 
 `loaded_commit.LoadedCommit.capture()` returns the source image captured at an
 explicit process entry. Its `sha` is also the health response's fact: reading it
-never invokes Git. `code_version.CodeVersion` retains that image and lazily
-counts its first-parent commits, even if the checkout moves before the first
-version read. An unknown capture stays unknown and raises `CodeVersionError`
-when a gated database needs a version; a later checkout cannot stand in for the
-image the process loaded.
+never invokes Git, and an unknown capture stays unknown; a later checkout cannot stand in for the
+image the process loaded. `code_version.first_parent_count` counts a revision's first-parent
+commits when a release is built.
 
 A release tree has no `.git`. Its root carries `.meiva-release.json`
 (`loaded_commit.RELEASE_RECORD`: commit, first-parent count, UTC commit time),
-and `capture()` reads that record instead of running Git, keeping the count on
-the image so `CodeVersion` never counts. A record that does not parse is an
-unknown capture. The stdlib-only `meiva_meta_harness/entrypoints/web_entry.py`
+and `capture()` reads the commit from that record instead of running Git. A record that does not
+parse is an unknown capture. The stdlib-only `meiva_meta_harness/entrypoints/web_entry.py`
 reader validates the same record shape; both readers are pinned by
 `meiva_meta_harness/host/tests/fixtures/release_record_cases.json`.
 

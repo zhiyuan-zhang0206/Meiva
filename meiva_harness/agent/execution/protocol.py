@@ -33,6 +33,7 @@ from base.host.boundary.untyped import object_of
 from base.log import logger
 from meiva.support.context.identity import ContextDescription
 from meiva_harness.agent.execution.result_kind import RESULT_KINDS, ResultKind
+from meiva_harness.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 
 REQUEST_VERSION = 2
 RESULT_VERSION = 2
@@ -53,18 +54,14 @@ _TYPED_BLOB = TypeAdapter(tuple[str, bytes])
 def dumps_typed(obj: object) -> tuple[str, bytes]:
     from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
-    from meiva_harness.agent.state import checkpoint_msgpack_allowlist
-
-    serde = JsonPlusSerializer(allowed_msgpack_modules=checkpoint_msgpack_allowlist())
+    serde = JsonPlusSerializer(allowed_msgpack_modules=STATIC_CHECKPOINT_MSGPACK_TYPES)
     return _TYPED_BLOB.validate_python(object_of(serde.dumps_typed, obj))
 
 
 def loads_typed(data: tuple[str, bytes]) -> object:
     from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
-    from meiva_harness.agent.state import checkpoint_msgpack_allowlist
-
-    serde = JsonPlusSerializer(allowed_msgpack_modules=checkpoint_msgpack_allowlist())
+    serde = JsonPlusSerializer(allowed_msgpack_modules=STATIC_CHECKPOINT_MSGPACK_TYPES)
     return object_of(serde.loads_typed, data)
 
 
