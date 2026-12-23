@@ -265,14 +265,17 @@ describe("UnifiedComposerDock", () => {
     expect(bars.every((bar) => bar.getAttribute("x1") === bar.getAttribute("x2"))).toBe(true);
   });
 
-  it.each([
-    { working: true, still: null },
-    { working: false, still: "true" },
-  ])("turns the in-progress ring only while the agent runs (working=$working)", ({ working, still }) => {
-    renderDock({ steps: makeSteps(), working });
+  it("draws step icons from step status alone, whatever is running", () => {
+    const icons = () => [...screen.getByTestId("agent-steps-list").querySelectorAll("[data-step-status]")]
+      .map((row) => [row.getAttribute("data-step-status"), row.firstElementChild?.outerHTML]);
+    renderDock({ steps: makeSteps() });
     fireEvent.click(screen.getByTestId("dock-tab-steps"));
-    const row = screen.getByTestId("agent-steps-list").querySelector('[data-step-status="in_progress"]');
-    expect(row?.querySelector("[data-testid=working-ring]")?.getAttribute("data-still")).toBe(still);
+    const idle = icons();
+    expect(screen.getAllByTestId("working-ring")).toHaveLength(1);
+    cleanup();
+    renderDock({ steps: makeSteps(), shells: [makeShell(1)], descendants: [makeDescendant()] });
+    fireEvent.click(screen.getByTestId("dock-tab-steps"));
+    expect(icons()).toEqual(idle);
   });
 
   it("scrolls Steps inside the shared ScrollArea without native overflow classes", () => {

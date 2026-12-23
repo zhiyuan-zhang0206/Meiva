@@ -36,12 +36,12 @@ export function userPending(items: readonly PendingChatMessage[]): PendingChatMe
   return items.filter((it) => it.sender === "user" || Boolean(it.files?.length));
 }
 
-function StepStatusIcon({ status, working }: { status: StepItem["status"]; working: boolean }) {
+function StepStatusIcon({ status }: { status: StepItem["status"] }) {
   switch (status) {
     case "done":
       return <CheckCircle2 aria-hidden className="size-3.5 shrink-0 text-muted-foreground/70" />;
     case "in_progress":
-      return <WorkingRing still={!working} className="text-muted-foreground" />;
+      return <WorkingRing className="text-muted-foreground" />;
     case "skipped":
       return <MinusCircle aria-hidden className="size-3.5 shrink-0 text-muted-foreground/50" />;
     case "pending":
@@ -52,11 +52,9 @@ function StepStatusIcon({ status, working }: { status: StepItem["status"]; worki
 export function StepsDockPanel({
   snapshot,
   expanded,
-  working,
 }: {
   snapshot: AgentStepsSnapshot;
   expanded: boolean;
-  working: boolean;
 }) {
   const activeRowRef = useRef<HTMLLIElement>(null);
   const steps = snapshot.steps;
@@ -89,7 +87,7 @@ export function StepsDockPanel({
           data-step-status={step.status}
           className={cn("min-h-7 items-center gap-2 py-1 text-[13px] leading-[18px]", FLEX)}
         >
-          <StepStatusIcon status={step.status} working={working} />
+          <StepStatusIcon status={step.status} />
           <span
             className={cn(
               "truncate",
