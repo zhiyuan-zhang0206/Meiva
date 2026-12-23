@@ -36,7 +36,11 @@ from meiva_meta_harness.agent_host.moving.contracts import (
     MoveLine,
     TransferId,
 )
-from meiva_meta_harness.agent_host.moving.source import MoveRefusedError, SourceHost
+from meiva_meta_harness.agent_host.moving.source import (
+    MoveRefusedError,
+    MoveUnfinishedError,
+    SourceHost,
+)
 from meiva_meta_harness.agent_host.moving.target import TargetHost
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
 from meiva_meta_harness.fleet.ask import ask_owner, stream_owner
@@ -307,13 +311,14 @@ class HostMoves:
             return _refused(400)
         lines: queue.SimpleQueue[str] = queue.SimpleQueue()
 
-        async def run() -> str | None:
+        async def run() -> MoveLine:
             try:
                 await self._command(request, lines.put)
             except Exception as error:
                 _log.warning("The move command for %s failed: %s", request.agent, error)
-                return str(error)
-            return None
+                target = error.target if isinstance(error, MoveUnfinishedError) else None
+                return MoveLine(error=str(error), unfinished=target)
+            return MoveLine(done=True)
 
         job = self.source.workers.tasks.create_task(run())
         return 200, IteratorBody(_progress(job, lines), _nothing), _NDJSON
@@ -396,6 +401,8 @@ class HostMoves:
                     continue
                 said = MoveLine.model_validate_json(text)
                 if said.error is not None:
+                    if said.unfinished is not None:
+                        raise MoveUnfinishedError(said.error, said.unfinished)
                     raise MoveRefusedError(said.error)
                 if said.done:
                     return
@@ -414,7 +421,7 @@ def _line(said: MoveLine) -> bytes:
 
 
 async def _progress(
-    job: asyncio.Task[str | None], lines: "queue.SimpleQueue[str]"
+    job: asyncio.Task[MoveLine], lines: "queue.SimpleQueue[str]"
 ) -> AsyncIterator[bytes]:
     quiet = 0.0
     done = False
@@ -431,5 +438,4 @@ async def _progress(
         if quiet >= _HEARTBEAT_S:
             yield b"\n"
             quiet = 0.0
-    error = job.result()
-    yield _line(MoveLine(done=True) if error is None else MoveLine(error=error))
+    yield _line(job.result())

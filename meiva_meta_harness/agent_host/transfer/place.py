@@ -1,8 +1,10 @@
-"""Move a staged bundle to its destinations, so that running it again finishes the job."""
+"""Move a staged bundle to its destinations, so that running it again finishes the job, or take
+back what was moved."""
 
 import os
 import stat
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from enum import Enum, auto
 from pathlib import Path
 
 from base.host.atomic_io import fsync_parent
@@ -39,19 +41,52 @@ def _holds(target: Path, entries: tuple[Entry, ...]) -> bool:
     return not expected
 
 
-def _pending(staged: Path, target: Path, entries: tuple[Entry, ...]) -> bool:
-    """Whether this item still has to be placed; refuses a destination that is not its own."""
+class _State(Enum):
+    """Where an item is, told by its staged copy and its destination."""
+
+    UNPLACED = auto()
+    LINKED = auto()
+    """A file is placed by a link and an unlink, and a killed Host can stop between them."""
+    PLACED = auto()
+    FOREIGN = auto()
+    """Still staged, and something else is at the destination."""
+    CHANGED = auto()
+    """No longer staged, and the destination does not hold what was sent."""
+    MISSING = auto()
+
+
+def _state(staged: Path, target: Path, entries: tuple[Entry, ...]) -> _State:
     here, there = os.path.lexists(staged), os.path.lexists(target)
     if here:
-        # A file is placed by a link and an unlink, and a killed Host can stop between them.
-        if not there or staged.samefile(target):
-            return True
-        raise ForeignDestinationError(str(target))
+        if not there:
+            return _State.UNPLACED
+        return _State.LINKED if staged.samefile(target) else _State.FOREIGN
     if not there:
-        raise MissingItemError(str(target))
-    if not _holds(target, entries):
-        raise ForeignDestinationError(str(target))
-    return False
+        return _State.MISSING
+    return _State.PLACED if _holds(target, entries) else _State.CHANGED
+
+
+def _items(
+    manifest: Manifest, roots: Mapping[Root, Path]
+) -> Iterator[tuple[Path, Path, tuple[Entry, ...]]]:
+    """Each item's staged path, destination and content."""
+    for index, destination in enumerate(manifest.header.items):
+        target = destination_path(destination, roots)
+        staged = staged_path(target, manifest.header.transfer_id, index)
+        yield staged, target, manifest.entries[index]
+
+
+def _pending(staged: Path, target: Path, entries: tuple[Entry, ...]) -> bool:
+    """Whether this item still has to be placed; refuses a destination that is not its own."""
+    match _state(staged, target, entries):
+        case _State.UNPLACED | _State.LINKED:
+            return True
+        case _State.PLACED:
+            return False
+        case _State.FOREIGN | _State.CHANGED:
+            raise ForeignDestinationError(str(target))
+        case _State.MISSING:
+            raise MissingItemError(str(target))
 
 
 def _move(staged: Path, target: Path) -> None:
@@ -67,11 +102,30 @@ def _move(staged: Path, target: Path) -> None:
 
 def place(manifest: Manifest, roots: Mapping[Root, Path]) -> None:
     """Every item is checked before the first one moves, so a refusal changes nothing."""
-    pending: list[tuple[Path, Path]] = []
-    for index, destination in enumerate(manifest.header.items):
-        target = destination_path(destination, roots)
-        staged = staged_path(target, manifest.header.transfer_id, index)
-        if _pending(staged, target, manifest.entries[index]):
-            pending.append((staged, target))
+    pending = [
+        (staged, target)
+        for staged, target, entries in _items(manifest, roots)
+        if _pending(staged, target, entries)
+    ]
     for staged, target in pending:
         _move(staged, target)
+
+
+def withdraw(manifest: Manifest, roots: Mapping[Root, Path]) -> list[Path]:
+    """Take what `place` moved back off its destinations, for `discard` to remove; safe to run
+    again after a killed Host. A destination that changed since is left, and returned."""
+    left: list[Path] = []
+    for staged, target, entries in _items(manifest, roots):
+        match _state(staged, target, entries):
+            case _State.LINKED:
+                target.unlink()
+                fsync_parent(target)
+            case _State.PLACED:
+                # One rename: a half removed directory would no longer be known as sent.
+                _ = target.rename(staged)
+                fsync_parent(target)
+            case _State.CHANGED:
+                left.append(target)
+            case _State.UNPLACED | _State.FOREIGN | _State.MISSING:
+                pass
+    return left

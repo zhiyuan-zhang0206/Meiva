@@ -176,8 +176,7 @@ async def test_after_the_commit_the_same_request_finishes_the_move(
                 Direct(beta.target, fail=call, after=after),
                 lambda _: None,
             )
-        command = f"meiva agents transfer {AGENT} --to beta --message 'why now'"
-        assert command in str(unfinished.value)
+        assert unfinished.value.target == "beta"
         with pytest.raises(NotCurrentHostError):
             _ = alpha.accept("sent in between")
         with pytest.raises(MoveUnfinishedError):

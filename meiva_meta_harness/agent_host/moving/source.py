@@ -40,7 +40,7 @@ from .contracts import (
     Holders,
     Target,
 )
-from .decide import moved_notice, rerun_command, source_refusal
+from .decide import moved_notice, source_refusal
 from .host_task import run_to_end
 from .records import Roots, archive, originals, pack_items, used_sessions
 
@@ -53,14 +53,15 @@ class MoveRefusedError(ValueError):
 
 
 class MoveUnfinishedError(RuntimeError):
-    """The move is committed; the same request has to be run again."""
+    """The move to `target` is committed; it has to be run again."""
+
+    def __init__(self, message: str, target: str) -> None:
+        super().__init__(message)
+        self.target = target
 
 
-def _unfinished(agent: UUID, move: Move, why: str) -> MoveUnfinishedError:
-    return MoveUnfinishedError(
-        f"The move is committed but not finished ({why}). Run the same command again: "
-        f"{rerun_command(agent, move.target, move.message)}"
-    )
+def _unfinished(move: Move, why: str) -> MoveUnfinishedError:
+    return MoveUnfinishedError(f"The move is committed but not finished ({why}).", move.target)
 
 
 def _require_nowhere(holders: Mapping[str, bool | None]) -> None:
@@ -132,7 +133,9 @@ class SourceHost:
             if entry.moving is not None:
                 self.workers.writes.pause(entry.agent)
                 self.workers.active.discard(entry.agent)
-                _log.warning("%s", _unfinished(entry.agent, entry.moving, "found at Host start"))
+                _log.warning(
+                    "Agent %s: %s", entry.agent, _unfinished(entry.moving, "found at Host start")
+                )
 
     async def move(
         self,
@@ -170,7 +173,7 @@ class SourceHost:
             if move is None:
                 move = await self._send(entry, target_node, message, target, report)
             elif (move.target, move.message) != (target_node, message):
-                raise _unfinished(agent, move, "it was committed with another target or message")
+                raise _unfinished(move, "it was committed with another target or message")
             await self._finish(entry, move, target, report)
         finally:
             self._busy.discard(agent)
@@ -198,6 +201,8 @@ class SourceHost:
                 raise MoveRefusedError(
                     f"{move.target} has the Agent: run the move again to finish it"
                 )
+            if reply.left:
+                report(f"left on {move.target}, changed since: {', '.join(reply.left)}")
             # Asked only now: a target that moved the Agent on removed its row after the next
             # Host had it, and it takes no more from this move, so no Host is missed.
             _require_nowhere(await others())
@@ -354,9 +359,9 @@ class SourceHost:
             if reply.outcome is Activation.ACTIVATED:
                 await asyncio.to_thread(self._archive, entry, move)
         except Exception as error:
-            raise _unfinished(agent, move, str(error)) from error
+            raise _unfinished(move, str(error)) from error
         if reply.outcome is Activation.UNKNOWN:
-            raise _unfinished(agent, move, f"{move.target} has neither the Agent nor the transfer")
+            raise _unfinished(move, f"{move.target} has neither the Agent nor the transfer")
         if reply.outcome is Activation.REFUSED:
             await asyncio.to_thread(self.registry.set_moving, agent, None)
             await self._keep(agent, run=entry.activate)

@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import logging
 import shutil
 import threading
 from collections.abc import Iterator
@@ -23,9 +24,10 @@ from meiva_meta_harness.agent_host.transfer.place import (
     ForeignDestinationError,
     MissingItemError,
     place,
+    withdraw,
 )
 from meiva_meta_harness.agent_host.transfer.receive import receive
-from meiva_meta_harness.agent_host.transfer.staging import discard, read_manifest
+from meiva_meta_harness.agent_host.transfer.staging import MANIFEST_FILE, discard, read_manifest
 
 from .contracts import (
     AbandonReply,
@@ -39,6 +41,8 @@ from .contracts import (
 from .decide import target_refusal
 from .host_task import run_to_end
 from .records import Roots
+
+_log = logging.getLogger(__name__)
 
 
 class _Chunks(io.RawIOBase):
@@ -156,8 +160,26 @@ class TargetHost:
         async with self._activating.setdefault(request.agent, asyncio.Lock()):
             if await asyncio.to_thread(self.registry.entry, request.agent) is not None:
                 return AbandonReply(present=True)
-            await asyncio.to_thread(discard, self._record(request.transfer_id), self.roots)
-            return AbandonReply(present=False)
+            left = await asyncio.to_thread(self._undo, request.agent, request.transfer_id)
+            return AbandonReply(present=False, left=left)
+
+    def _undo(self, agent: UUID, transfer_id: str) -> tuple[str, ...]:
+        """Take back all a transfer left of an Agent this Host never registered: the files it
+        placed or staged, and the state `_register` writes ahead of the row. Returns what
+        stays because it was changed since."""
+        record = self._record(transfer_id)
+        manifest = read_manifest(record)
+        left: tuple[str, ...] = ()
+        if manifest is not None:
+            left = tuple(map(str, withdraw(manifest, self.roots)))
+            for path in left:
+                _log.warning("Left in place, changed since a move put it there: %s", path)
+            # Gone first, so that a run cut short from here on takes nothing back twice.
+            (record / MANIFEST_FILE).unlink()
+        self.workers.harness.store.forget(agent)
+        self.shells.forget(agent)
+        discard(record, self.roots)
+        return left
 
     async def _take(self, request: ActivateRequest) -> ActivateReply | None:
         """Place the files and register the Agent; the reply when that cannot be done."""
@@ -175,8 +197,9 @@ class TargetHost:
         try:
             await asyncio.to_thread(place, manifest, self.roots)
         except (ForeignDestinationError, MissingItemError) as error:
-            await asyncio.to_thread(discard, record, self.roots)
-            return ActivateReply(outcome=Activation.REFUSED, reason=str(error))
+            left = await asyncio.to_thread(self._undo, request.entry.agent, request.transfer_id)
+            stays = f"; left there, changed since: {', '.join(left)}" if left else ""
+            return ActivateReply(outcome=Activation.REFUSED, reason=f"{error}{stays}")
         await asyncio.to_thread(self._register, request)
         return None
 

@@ -1,1 +1,4 @@
 exports = ["mmh_services"]
+
+[uses]
+"test_agent_move_process.py" = ["browser_http"]

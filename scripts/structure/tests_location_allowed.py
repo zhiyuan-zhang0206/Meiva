@@ -51,6 +51,10 @@ BY_DESIGN: dict[str, str] = {
 }
 
 ALLOWED: dict[str, tuple[Category, str]] = {
+    "tests/integration/test_agent_move_process.py": (
+        "integration",
+        "kills two real Host processes mid-move and reads the MMH schedule and registry state",
+    ),
     "tests/components/meiva/sdk/tests/namespaces/agents/test_schedule_process_refusals.py": (
         "integration",
         "exercises schedule-process SDK calls with the MH model owner and the Host socket fixture",

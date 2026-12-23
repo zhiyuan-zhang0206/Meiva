@@ -23,6 +23,7 @@ from meiva_meta_harness.agent_host.transfer.place import (
     ForeignDestinationError,
     MissingItemError,
     place,
+    withdraw,
 )
 from meiva_meta_harness.agent_host.transfer.receive import (
     BundleError,
@@ -179,6 +180,25 @@ def test_something_else_at_a_destination_is_never_overwritten(tmp_path: Path, it
     discard(record, roots)
     assert foreign.exists()
     assert not record.exists()
+    assert not list((tmp_path / "target").rglob(".meiva-transfer-*"))
+
+
+def test_taking_back_a_bundle_keeps_what_changed_at_its_destination(tmp_path: Path) -> None:
+    items = _source(tmp_path / "source")
+    roots, record = _roots(tmp_path / "target"), tmp_path / "record"
+    manifest = receive(
+        _stream(pack(TRANSFER, items)), transfer_id=TRANSFER, roots=roots, record=record
+    )
+    place(manifest, roots)
+    workspace = roots[Root.HOST_HOME] / "workspaces" / "agent"
+    session = roots[Root.CLAUDE_HOME] / "projects" / "new" / "session.jsonl"
+    _ = session.write_text("written since")
+
+    assert withdraw(manifest, roots) == [session]
+    discard(record, roots)
+
+    assert session.read_text() == "written since"
+    assert not workspace.exists()
     assert not list((tmp_path / "target").rglob(".meiva-transfer-*"))
 
 
