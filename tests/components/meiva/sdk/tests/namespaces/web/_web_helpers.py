@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import dataclasses
-import random
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
@@ -20,7 +19,6 @@ from pydantic import SecretStr
 
 from base.clock import SYSTEM_TIMERS, Timers
 from base.clock.tests.seeded_rng import seeded_rng
-from base.host.env.tests import port_lease
 from base.lm.provider_keys import ProviderKeys
 from meiva.sdk_surface.pure.plans.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
 from meiva.tests.fixtures.scripted_chat_model import OVERRIDE, ScriptedModels
@@ -99,10 +97,6 @@ class Loopback:
 
     def respond(self, handler: Handler) -> None:
         self._handler = handler
-
-    def refused_url(self) -> str:
-        port = port_lease.lease_ports(1, rng=random.SystemRandom())[0]
-        return f"http://127.0.0.1:{port}"
 
     def close(self) -> None:
         self._server.shutdown()

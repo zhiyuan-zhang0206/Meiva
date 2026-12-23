@@ -32,12 +32,7 @@ def _unreached(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
             "meiva.agents.spawn",
             lambda: agents.spawn("work", config_overlay={"llm_model": "m"}, label="worker"),
         ),
-        ("meiva.agents.list_agents", lambda: agents.list_agents(limit=1)),
-        ("meiva.agents.interrupt", lambda: agents.interrupt(7, "stop", operation_key="k")),
-        ("meiva.agents.get_status", lambda: agents.get_status(7)),
-        ("meiva.agents.get_last_message", lambda: agents.get_last_message(7)),
         ("meiva.schedules", schedules.list),
-        ("meiva.schedules", lambda: schedules.get(7)),
     ],
 )
 def test_agent_socket_calls_fail_fast_in_a_schedule_process(

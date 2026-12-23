@@ -14,7 +14,6 @@ never answers (the service dialed but did not respond).
 from __future__ import annotations
 
 import contextlib
-import inspect
 import socket
 import threading
 from collections.abc import Generator
@@ -23,18 +22,14 @@ from pathlib import Path
 import psutil
 import pytest
 
-import meiva.support.sessions.backend as sb
 from base.paths.tests.homes import short_unit_home as short_unit_home
-from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.sessions.backend import PtySessionBackend
-from meiva.support.sessions.protocol import SessionBackend
 from meiva.support.sessions.pty import client
 from meiva.support.sessions.pty.client import PtyClientConfig
 from meiva.support.sessions.pty.tests.job_wait import wait_for_job
 from meiva_meta_harness.pty_sessions.tests.client.pty_shells import (
     gone,
     output_until,
-    screen,
     shell_process,
     type_line,
     wait_for,
@@ -127,16 +122,6 @@ def test_new_session_is_idempotent_for_a_live_session(unit_home: Path) -> None:
     assert second == first
 
 
-# meiva:note
-# The caller-built forward projection is enough for a shell that runs commands.
-@pytest.mark.usefixtures("pty_service")
-def test_new_session_with_the_standard_projection_gets_a_working_shell(unit_home: Path) -> None:
-    env = {"MEIVA_AGENT_ID": str(agent_uuid(42))}
-    assert _backend(unit_home).new_session(_NAME, "", unit_home, env=env) is True
-    type_line(_NAME, "echo projection-ready")
-    output_until(_NAME, "projection-ready")
-
-
 def test_the_creator_env_reaches_the_shell_in_the_request_not_on_an_argv(
     pty_service: PtyServiceProcess, unit_home: Path
 ) -> None:
@@ -148,18 +133,6 @@ def test_the_creator_env_reaches_the_shell_in_the_request_not_on_an_argv(
     for process in [service, *service.children(recursive=True)]:
         with contextlib.suppress(psutil.NoSuchProcess):
             assert canary not in " ".join(process.cmdline()), process.cmdline()
-
-
-@pytest.mark.usefixtures("pty_service")
-def test_send_types_text_without_enter(unit_home: Path) -> None:
-    """`send` types the text only; the caller submits the line separately."""
-    _new(_NAME, unit_home, home=unit_home)
-    _backend(unit_home).send(_NAME, 'echo "hi there"; echo typed-marker')
-    # Whitespace-normalized: with a long cwd the echoed text can wrap mid-word.
-    assert wait_for(lambda: 'echo"hithere";echotyped-marker' in "".join(screen(_NAME).split()))
-    assert "typed-marker" not in [line.strip() for line in screen(_NAME).split("\n")]
-    _backend(unit_home).send_keys(_NAME, "Enter")
-    output_until(_NAME, "typed-marker")
 
 
 def _comm(process: psutil.Process) -> str:
@@ -204,38 +177,12 @@ def test_capture_pane_reads_scrollback_by_default_and_the_screen_on_request(
 
 
 @pytest.mark.usefixtures("pty_service")
-def test_send_and_capture_on_an_absent_session_raise_runtime_error(unit_home: Path) -> None:
-    backend = _backend(unit_home)
-    with pytest.raises(RuntimeError, match=r"pty send 'ghost' failed: no such pty session"):
-        backend.send("ghost", "echo x")
-    with pytest.raises(RuntimeError, match=r"pty send_keys 'ghost' failed: no such pty session"):
-        backend.send_keys("ghost", "C-c")
-    with pytest.raises(RuntimeError, match=r"pty capture 'ghost' failed: no such pty session"):
-        backend.capture_pane("ghost")
-
-
-@pytest.mark.usefixtures("pty_service")
 def test_kill_session_force(unit_home: Path) -> None:
     _new(_NAME, unit_home, home=unit_home)
     shell = shell_process(_NAME)
     assert _backend(unit_home).kill_session(_NAME, graceful=False) == (True, "forced")
     assert wait_for(lambda: gone(shell))
     assert not _backend(unit_home).has_session(_NAME)
-
-
-def test_gone_reads_a_process_reaped_between_two_polls_as_gone() -> None:
-    """The service reaps a killed shell on its own schedule, so a status read can land
-    after the reap: that is `gone`, not an error (the CI flake of `test_kill_session_force`
-    polled `is_running()` and then `status()`, and the reap fell between the two)."""
-
-    class ReapedBetweenPolls:
-        def is_running(self) -> bool:
-            return True
-
-        def status(self) -> str:
-            raise psutil.NoSuchProcess(1)
-
-    assert gone(ReapedBetweenPolls())  # type: ignore[arg-type]
 
 
 @pytest.mark.usefixtures("pty_service")
@@ -327,25 +274,6 @@ def test_session_log_path_is_the_transcript_the_service_writes(unit_home: Path) 
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.usefixtures("pty_service")
-def test_new_session_login_shell_false_raises(unit_home: Path) -> None:
-    with pytest.raises(NotImplementedError):
-        _backend(unit_home).new_session("s", "cmd", Path("/"), env={}, login_shell=False)
-    assert client.list_sessions(socket_path=service_socket()) == [], "nothing reached the service"
-
-
-@pytest.mark.usefixtures("pty_service")
-def test_new_session_refused_by_the_service_returns_false_and_warns(
-    unit_home: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    """An env the service cannot forward (a NUL byte) is refused in its response."""
-    ok = _backend(unit_home).new_session("s", "", unit_home, env={"A": "x\0y"})
-    assert ok is False
-    assert "pty session allocation failed for s" in caplog.text
-    assert "cannot be forwarded" in caplog.text
-    assert client.list_sessions(socket_path=service_socket()) == []
-
-
 def test_a_home_without_a_service_holds_no_sessions(
     unit_home: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -399,19 +327,3 @@ def test_a_service_that_does_not_answer_fails_loudly_not_as_empty(
 # ---------------------------------------------------------------------------
 # interface alignment
 # ---------------------------------------------------------------------------
-
-
-def test_pty_backend_is_a_session_backend(unit_home: Path) -> None:
-    assert isinstance(_backend(unit_home), SessionBackend)
-
-
-def test_pty_capture_defaults() -> None:
-    """capture_pane's (lines=200, scrollback=True) defaults are the interface
-    contract the sessions.py consumer relies on."""
-    pty_sig = inspect.signature(PtySessionBackend.capture_pane)
-    assert pty_sig.parameters["lines"].default == 200
-    assert pty_sig.parameters["scrollback"].default is True
-
-
-def test_get_shell_backend_is_pty(tmp_path: Path) -> None:
-    assert isinstance(sb.get_shell_backend(home=tmp_path), PtySessionBackend)

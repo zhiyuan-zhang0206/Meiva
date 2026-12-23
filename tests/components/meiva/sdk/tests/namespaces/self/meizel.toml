@@ -1,2 +1,0 @@
-[uses]
-"test_machine_spec_fresh_process.py" = ["machine_probe.py"]

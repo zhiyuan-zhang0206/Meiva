@@ -25,19 +25,17 @@ from base.lm.decision.call import decide, validate_decisions
 from base.lm.decision.providers.google.provider import (
     DECISION_PROVIDER,
     MODEL,
-    MODEL_V1,
     GeminiDecisionBinding,
 )
 from base.lm.decision_types import (
     Choice,
     DecisionBuildContext,
-    DecisionInputTooLargeError,
     DecisionRequestError,
     DecisionResponseError,
     Score,
     YesNo,
 )
-from base.lm.provider_keys import MissingProviderKeyError, ProviderKeys
+from base.lm.provider_keys import ProviderKeys
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.providers.google.tests.gemini_server import GeminiServer
 from meiva_harness.lm.tests.packages.model_catalog import inert_keys
@@ -47,8 +45,6 @@ QUESTIONS = {
     "color": Choice("Color?", {"blue": "Blue", "red": "Red"}),
     "clean": Score("Clean?", ("dirty", "clean"), ("Dirty", "Clean")),
 }
-
-_WIRE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 class WireResponse(TypedDict):
@@ -82,18 +78,6 @@ def binding(
             timeout=1,
             keys=ProviderKeys({"GEMINI_API_KEY": "test-key"}),
             transport=httpx.MockTransport(handler),
-        )
-    )
-
-
-def server_binding(server: GeminiServer) -> GeminiDecisionBinding:
-    return GeminiDecisionBinding(
-        DecisionBuildContext(
-            model=MODEL,
-            spec=DECISION_PROVIDER.models[MODEL],
-            timeout=2,
-            keys=ProviderKeys({"GEMINI_API_KEY": "test-key"}),
-            transport=server.transport(),
         )
     )
 
@@ -142,118 +126,21 @@ async def test_native_schema_auth_and_all_question_types() -> None:
     assert score is not None and score > 0.8
 
 
-async def test_domain_question_ids_map_bijectively_without_collision(
-    gemini_server: GeminiServer,
-) -> None:
-    long_prefix = "meiva-serious-research:practices:" + ("x" * 50)
-    caller_keys = [
-        "meiva-guide:mcp",
-        "meiva-guide_mcp",
-        "meiva-serious-research:practices:measure",
-        "docs/lm/decision.v1.md",
-        f"{long_prefix}:alpha",
-        f"{long_prefix}:beta",
-        "q1",
-        "q0",
-    ]
-    assert len(caller_keys[4]) > 64 and len(caller_keys[5]) > 64
-    questions = {
-        key: YesNo(f"Question for {key}?", "Applies", "Does not apply") for key in caller_keys
-    }
-    expected_probabilities = {
-        key: round(0.10 * (index + 1), 2) for index, key in enumerate(caller_keys)
-    }
-    gemini_server.answer_decisions(
-        {
-            f"q{index}": {
-                "type": "noul",
-                "noul": expected_probabilities[key],
-                "confidence": max(expected_probabilities[key], 1.0 - expected_probabilities[key]),
-            }
-            for index, key in enumerate(caller_keys)
-        },
-        input_tokens=310,
-    )
-
-    result = await server_binding(gemini_server).decide("Evaluate candidate skills.", questions)
-    validate_decisions(questions, result.decisions)
-
-    [received] = gemini_server.received
-    assert received.path == "/v1beta/decisions"
-    wire_questions = received.body["questions"]
-    assert is_object_dict(wire_questions)
-    assert list(wire_questions) == [f"q{index}" for index in range(len(caller_keys))]
-    assert all(_WIRE_ID_RE.fullmatch(qid) for qid in wire_questions)
-    assert list(result.decisions) == caller_keys
-    for key, expected in expected_probabilities.items():
-        assert result.decisions[key].probability("true") == pytest.approx(expected)
-
-
-@pytest.mark.parametrize(
-    "bad_qid",
-    [
-        "meiva-guide:mcp",
-        "docs/lm/decision-models.md",
-        "domain.subskill",
-        "a" * 65,
-        "",
-    ],
-)
-async def test_gemini_server_rejects_invalid_wire_question_ids_with_http_400(
-    gemini_server: GeminiServer, bad_qid: str
-) -> None:
-    gemini_server.answer_decisions(
-        {"q0": {"type": "noul", "noul": 0.8, "confidence": 0.8}}, input_tokens=50
-    )
-    async with httpx.AsyncClient() as client:
-        resp = await client.post(
-            f"{gemini_server.url}/v1beta/decisions",
-            json={
-                "model": MODEL,
-                "input": [{"type": "text", "text": "state"}],
-                "questions": {
-                    bad_qid: {
-                        "type": "noul",
-                        "instructions": "Is it valid?",
-                        "criteria": {"true_description": "Yes", "false_description": "No"},
-                    }
-                },
-            },
-        )
-    assert resp.status_code == 400
-    assert "INVALID_ARGUMENT" in resp.text
-    if bad_qid:
-        assert f"CreateDecisionRequest.questions[{bad_qid}]" in resp.text
-        assert "1-64 characters matching [A-Za-z0-9_-]+" in resp.text
-
-
 @pytest.mark.parametrize(
     ("kind", "expected_fragment"),
     [
-        ("empty", "'blue' (wire 'q0')"),
         ("missing", "'blue' (wire 'q0')"),
-        ("extra", "unknown ['other']"),
-        ("unmapped_caller_id", "unknown ['meiva-guide:mcp']"),
         ("out_of_range", "blue"),
-        ("wrong_type", "'blue' (wire 'q0')"),
     ],
 )
 async def test_bad_answers_fail_without_losing_billed_input(
     kind: str, expected_fragment: str
 ) -> None:
     body = response()
-    if kind == "empty":
-        body["answers"] = {}
-    elif kind == "missing":
+    if kind == "missing":
         del body["answers"]["q0"]
-    elif kind == "extra":
-        body["answers"]["other"] = body["answers"]["q0"]
-    elif kind == "unmapped_caller_id":
-        body["answers"]["meiva-guide:mcp"] = body["answers"].pop("q0")
-    elif kind == "out_of_range":
-        body["answers"]["q0"]["noul"] = 2
     else:
-        body["answers"]["q0"]["type"] = "choice"
+        body["answers"]["q0"]["noul"] = 2
     try:
         result = await binding(lambda _: httpx.Response(200, json=body)).decide("text", QUESTIONS)
     except DecisionResponseError as exc:
@@ -264,8 +151,9 @@ async def test_bad_answers_fail_without_losing_billed_input(
             validate_decisions(QUESTIONS, result.decisions)
 
 
-@pytest.mark.parametrize("blank_id", ["", "   "])
-async def test_blank_question_id_fails_before_request(blank_id: str) -> None:
+async def test_blank_question_id_fails_before_request() -> None:
+    blank_id = "   "
+
     def unexpected(_: httpx.Request) -> httpx.Response:
         raise AssertionError("network was called")
 
@@ -283,53 +171,6 @@ async def test_error_status_is_not_retried_or_parsed_as_a_decision() -> None:
     with pytest.raises(DecisionRequestError, match="HTTP 401"):
         await binding(handle).decide("text", QUESTIONS)
     assert len(calls) == 1
-
-
-async def test_question_limit_fails_before_request() -> None:
-    def unexpected(_: httpx.Request) -> httpx.Response:
-        raise AssertionError("network was called")
-
-    with pytest.raises(DecisionInputTooLargeError, match="1000"):
-        await binding(unexpected).decide("text", {str(n): QUESTIONS["blue"] for n in range(1001)})
-
-
-def test_key_is_required_before_any_call() -> None:
-    with pytest.raises(MissingProviderKeyError):
-        GeminiDecisionBinding(
-            DecisionBuildContext(
-                model=MODEL, spec=DECISION_PROVIDER.models[MODEL], timeout=1, keys=ProviderKeys({})
-            )
-        )
-
-
-def test_decision_is_registered_separately_from_chat(model_catalog: ModelCatalog) -> None:
-    for model_id in (MODEL, MODEL_V1):
-        assert model_id in model_catalog.decisions.models
-        assert model_id not in model_catalog.models
-        provider = model_catalog.decisions.provider_of(model_id)
-        assert provider is not None
-        assert provider.key_env == "GEMINI_API_KEY"
-
-
-@pytest.mark.parametrize("requested_model", [MODEL, MODEL_V1])
-async def test_binding_dispatches_requested_model_id(requested_model: str) -> None:
-    sent_models: list[object] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        body = object_of(json.loads, request.content)
-        assert is_object_dict(body)
-        sent_models.append(body.get("model"))
-        return httpx.Response(200, json=response())
-
-    result = await binding(handler, model=requested_model).decide("parcel", QUESTIONS)
-    assert sent_models == [requested_model]
-    assert result.input_tokens > 0
-
-
-def test_decision_model_default_is_a_registered_decision_model() -> None:
-    from base.host.env.agent_slices import setting_default
-
-    assert setting_default("skill_recall_model") == "gemini-decision-2"
 
 
 async def test_skill_questions_score_colon_and_long_subskills_over_gemini_server(

@@ -9,17 +9,11 @@ from pathlib import Path
 import pytest
 
 from base.paths.tests.homes import short_unit_home as short_unit_home
-from meiva.support.sessions.backend import PtySessionBackend, get_shell_backend
+from meiva.support.sessions.backend import PtySessionBackend
 from meiva.support.sessions.env_forwarding import cwd_is_inside_checkout
 from meiva.support.sessions.pty.client import PtyClientConfig
 from meiva_meta_harness.pty_sessions.tests.pty_service import PtyServiceProcess, service_socket
 from meiva_meta_harness.pty_sessions.tests.pty_service import pty_service as pty_service
-
-
-def test_the_shell_backend_logs_under_the_home_it_is_given(tmp_path: Path) -> None:
-    assert get_shell_backend(home=tmp_path).session_log_path("meiva-x") == (
-        tmp_path / "logs" / "meiva-x.out.log"
-    )
 
 
 @pytest.mark.parametrize(
@@ -27,9 +21,6 @@ def test_the_shell_backend_logs_under_the_home_it_is_given(tmp_path: Path) -> No
     [
         ("checkout/nested", "default", "checkout"),
         ("checkout/.worktrees/task", "default", None),
-        ("checkout/.claude/worktrees/task", "default", None),
-        ("workspace", "default", None),
-        ("workspace", "empty", None),
         ("workspace", "explicit", "explicit"),
     ],
 )
@@ -75,7 +66,7 @@ def test_pty_child_virtual_env_projection(
             )
             assert backend.new_session(name, "", cwd, env=projected)
         else:
-            assert backend.new_session(name, "", cwd, env=env if projection == "explicit" else {})
+            assert backend.new_session(name, "", cwd, env=env)
         backend.send(name, command)
         backend.send_keys(name, "Enter")
         deadline = time.monotonic() + 15

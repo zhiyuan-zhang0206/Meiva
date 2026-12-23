@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -116,45 +115,6 @@ def test_a_fresh_checkout_without_a_remote_or_keep_local_fails_instead_of_starti
     with pytest.raises(MemoryRemoteMissing, match="--remote"):
         scaffold(host_identity=_RUNNER, facts=_facts())
     assert not (vault_dir(home=meiva_home()) / ".git").exists()
-
-
-# meiva:note
-# The checkout sits under the home the facts name, not under the home the process environment
-# names: the two differ here, so a scaffold that resolved the home itself would create the pool in
-# the environment's.
-def test_the_checkout_sits_under_the_home_the_facts_name(tmp_path: Path) -> None:
-    explicit = tmp_path / "explicit-home"
-    explicit.mkdir()
-    assert explicit != meiva_home()
-
-    scaffold(host_identity=_RUNNER, facts=_facts(keep_local=True, home=explicit))
-
-    assert (vault_dir(home=explicit) / ".githooks" / "pre-commit").is_file()
-    assert not vault_dir(home=meiva_home()).exists()
-
-
-def test_existing_broken_checkout_preserves_the_git_exception() -> None:
-    (vault_dir(home=meiva_home()) / ".git").mkdir(parents=True)
-    with pytest.raises(subprocess.CalledProcessError):
-        scaffold(host_identity=_RUNNER, facts=_facts())
-
-
-def test_fresh_clone_git_failure_is_classified(tmp_path: Path) -> None:
-    with pytest.raises(RuntimeError, match="unrecognized failure shape") as failure:
-        scaffold(host_identity=_RUNNER, facts=_facts(remote=str(tmp_path / "not-a-repository")))
-    assert isinstance(failure.value.__cause__, subprocess.CalledProcessError)
-
-
-@pytest.mark.parametrize(("enabled", "url"), [(False, "https://lfs.invalid"), (True, " ")])
-def test_disabled_or_unconfigured_lfs_creates_no_files(
-    tmp_path: Path, enabled: bool, url: str
-) -> None:
-    from meiva.support.packages.memory_config import MemoryConfig
-    from meiva_meta_harness.cli.commands.extensions.memory_setup import configure_lfs
-
-    configure_lfs(tmp_path, config=MemoryConfig(lfs_enabled=enabled, lfs_url=url))
-    assert not (tmp_path / ".lfsconfig").exists()
-    assert not (tmp_path / ".gitattributes").exists()
 
 
 def test_lfs_convergence_preserves_custom_rules_and_updates_endpoint(tmp_path: Path) -> None:

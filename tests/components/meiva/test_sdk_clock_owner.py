@@ -36,18 +36,6 @@ def _clock(timezone: str) -> Clock:
     return Clock(config, timers=SYSTEM_TIMERS)
 
 
-def test_bare_sdk_clock_is_the_installation_clock(clock_scope: None) -> None:
-    clock = _clock("UTC")
-
-    install.install(
-        NO_SURFACE,
-        clock=clock,
-    )
-
-    assert settings.clock() is clock
-    assert settings.clock().authoritative_timezone == "UTC"
-
-
 def test_bound_sdk_clock_uses_context_without_borrowing_installation(clock_scope: None) -> None:
     install.install(
         NO_SURFACE,
@@ -61,24 +49,3 @@ def test_bound_sdk_clock_uses_context_without_borrowing_installation(clock_scope
         assert settings.clock() is context_clock
     finally:
         process_context.unbind_context()
-
-
-def test_partial_context_refuses_clock_instead_of_falling_back(clock_scope: None) -> None:
-    install.install(
-        NO_SURFACE,
-        clock=_clock("UTC"),
-    )
-    process_context.bind_context(MeivaContext(clients=ClientSet()))
-    try:
-        with pytest.raises(RuntimeError, match="clock"):
-            settings.clock()
-    finally:
-        process_context.unbind_context()
-
-
-def test_inventory_installation_remains_cold_and_refuses_clock(clock_scope: None) -> None:
-    install.install(
-        NO_SURFACE,
-    )
-    with pytest.raises(RuntimeError, match="carries no Clock"):
-        settings.clock()

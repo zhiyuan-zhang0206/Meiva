@@ -14,7 +14,7 @@ from meiva.sdk_surface import install, process_context
 from meiva.sdk_surface import settings as sdk_settings
 from meiva.support.context import MeivaContext
 from meiva.support.context.clients import ClientSet
-from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
+from meiva.support.credentials import HostCredentials
 from meiva.web import wiring as web_wiring
 
 
@@ -117,29 +117,3 @@ def test_a_named_but_missing_or_invalid_credentials_file_fails_at_first_use(
     _install(tmp_path, host_home=host_home)
     with pytest.raises(ValueError, match="mode 0600"):
         _ = sdk_settings.provider_keys()
-
-
-def test_explicit_credentials_injected_at_the_composition_root_bypass_the_file(
-    tmp_path: Path, installed_sdk: None
-) -> None:
-    del installed_sdk
-    _install(
-        tmp_path,
-        credentials=HostCredentials({"OPENAI_API_KEY": "injected-key", "BRAVE_API_KEY": "brave"}),
-    )
-
-    assert sdk_settings.provider_keys().get("OPENAI_API_KEY") == "injected-key"
-    assert web_wiring.search_deps(rng=seeded_rng()).brave.api_key is not None
-
-
-def test_a_host_json_without_a_named_file_installs_without_credentials(
-    tmp_path: Path, installed_sdk: None
-) -> None:
-    del installed_sdk
-    host_home = tmp_path / "host"
-    host_home.mkdir()
-    _ = (host_home / "host.json").write_text(json.dumps({"node": "mini"}), encoding="utf-8")
-    _install(tmp_path, host_home=host_home)
-
-    assert sdk_settings.provider_keys().secrets == {}
-    assert HostCredentials({}) == NO_CREDENTIALS

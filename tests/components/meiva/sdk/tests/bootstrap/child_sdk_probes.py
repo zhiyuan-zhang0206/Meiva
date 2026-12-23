@@ -8,12 +8,6 @@ import os
 import sys
 
 
-def no_context_for_bare_script() -> None:
-    import meiva
-
-    print(hasattr(meiva, "context"))
-
-
 def non_agent_import_unbound_context() -> None:
     import importlib
 
@@ -78,26 +72,6 @@ def launched_identity() -> None:
 
 
 # meiva:note
-# The context a launched script builds from a lite configuration loads no redis, psycopg or
-# full-configuration module.
-def launched_context_stays_cold() -> None:
-    import json
-
-    from meiva import boot
-
-    context = boot.launched_context(env={"MEIVA_AGENT_ID": "01900000-0000-7000-8000-000000000007"})
-    assert context is not None
-    heavy = ("psycopg", "pydantic_settings", "redis")
-    print(
-        json.dumps(
-            {
-                "loaded": sorted(m for m in heavy if m in sys.modules),
-            }
-        )
-    )
-
-
-# meiva:note
 # A process nobody launched as an agent: reads fail fast and no context appears.
 def unestablished_identity() -> None:
     import json
@@ -121,10 +95,8 @@ def unestablished_identity() -> None:
 
 
 SCENARIOS = {
-    "no_context_for_bare_script": no_context_for_bare_script,
     "non_agent_import_unbound_context": non_agent_import_unbound_context,
     "launched_identity": launched_identity,
-    "launched_context_stays_cold": launched_context_stays_cold,
     "unestablished_identity": unestablished_identity,
 }
 

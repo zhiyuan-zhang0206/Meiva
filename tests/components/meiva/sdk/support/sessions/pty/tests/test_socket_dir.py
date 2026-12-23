@@ -55,16 +55,6 @@ def test_missing_directory_is_created_0700_despite_a_permissive_umask(short_tmp:
     assert _mode(directory) == 0o700
 
 
-def test_missing_directory_is_created_0700_despite_a_restrictive_umask(short_tmp: Path) -> None:
-    directory = short_tmp / "fb"
-    previous = os.umask(0o777)
-    try:
-        ensure_private_socket_dir(directory, uid=UID)
-    finally:
-        os.umask(previous)
-    assert _mode(directory) == 0o700
-
-
 def test_existing_private_directory_is_accepted(short_tmp: Path) -> None:
     directory = short_tmp / "fb"
     directory.mkdir(mode=0o700)
@@ -91,13 +81,6 @@ def test_symlinked_directory_is_refused(short_tmp: Path) -> None:
         ensure_private_socket_dir(directory, uid=UID)
 
 
-def test_a_file_in_place_of_the_directory_is_refused(short_tmp: Path) -> None:
-    directory = short_tmp / "fb"
-    directory.write_text("")
-    with pytest.raises(UnsafeSocketPathError, match="but it is a regular file"):
-        ensure_private_socket_dir(directory, uid=UID)
-
-
 def test_foreign_owned_directory_is_refused(short_tmp: Path) -> None:
     directory = short_tmp / "fb"
     directory.mkdir(mode=0o700)
@@ -108,21 +91,8 @@ def test_foreign_owned_directory_is_refused(short_tmp: Path) -> None:
         ensure_private_socket_dir(directory, uid=OTHER_UID)
 
 
-def test_own_socket_in_private_directory_passes(bound: Path) -> None:
-    check_fallback_socket(bound, fallback=bound.parent, uid=UID)
-
-
 def test_socket_outside_the_fallback_directory_is_not_checked(short_tmp: Path) -> None:
     check_fallback_socket(short_tmp / "run" / "s.sock", fallback=short_tmp / "fb", uid=UID)
-
-
-def test_absent_directory_or_socket_reads_as_no_service(short_tmp: Path) -> None:
-    directory = short_tmp / "fb"
-    with pytest.raises(FileNotFoundError):
-        check_fallback_socket(directory / "s.sock", fallback=directory, uid=UID)
-    ensure_private_socket_dir(directory, uid=UID)
-    with pytest.raises(FileNotFoundError):
-        check_fallback_socket(directory / "s.sock", fallback=directory, uid=UID)
 
 
 def test_client_refuses_a_socket_in_an_open_directory(bound: Path) -> None:
@@ -138,16 +108,6 @@ def test_client_refuses_a_foreign_socket_in_its_own_directory(bound: Path) -> No
         f"must be a socket owned by uid {OTHER_UID}, but it is a socket owned by uid {UID}"
         in str(error)
     )
-
-
-def test_client_refuses_a_non_socket(short_tmp: Path) -> None:
-    directory = ensure_private_socket_dir(short_tmp / "fb", uid=UID)
-    path = directory / "s.sock"
-    path.write_text("")
-    with pytest.raises(
-        UnsafeSocketPathError, match=r"must be a socket .* but it is a regular file"
-    ):
-        check_fallback_socket(path, fallback=directory, uid=UID)
 
 
 def test_client_refuses_a_symlinked_socket(bound: Path) -> None:

@@ -20,11 +20,6 @@ def builtin_identifiers() -> frozenset[str]:
     return frozenset(identifier(s) for s in flatten(tree))
 
 
-def builtin_top_level() -> list[str]:
-    """The top-level `meiva.skills` names the built-ins give, sorted."""
-    return sorted(scan_tree(builtin_skill_dirs(repo_root()), _NO_USER_SKILLS, ()))
-
-
 def installed_names(skills: Iterable[Skill]) -> list[str]:
     """The names of `skills` minus the built-ins, in order."""
     builtins = builtin_identifiers()

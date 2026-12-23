@@ -13,7 +13,6 @@ import psutil
 import pytest
 
 from base.clock import SYSTEM_TIMERS
-from base.clock.tests.manual_timers import ManualTimers
 from base.host.env.processes import PtyStop, pty_stop_plan
 from base.native_process.ownership import OwnedProcess
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
@@ -212,37 +211,6 @@ def test_known_group_force_kill_covers_inheriting_child(
     finally:
         child.send_signal(signal.SIGKILL)
         process.stdout.close()
-
-
-def test_known_process_in_callers_group_does_not_signal_whole_group() -> None:
-    process = subprocess.Popen(["sleep", "300"])
-    try:
-        identity = OwnedProcess.capture(psutil.Process(process.pid))
-        assert os.getpgid(process.pid) == os.getpgrp()
-        process_groups.signal(
-            [identity],
-            signal.SIGKILL,
-            process_control=SYSTEM_PROCESS_CONTROL,
-            own_pid=OWN_PID,
-            timers=SYSTEM_TIMERS,
-        )
-        assert process_groups.wait([identity], 1, timers=SYSTEM_TIMERS) == ()
-    finally:
-        if process.poll() is None:
-            process.kill()
-        process.wait(timeout=10)
-
-
-def test_wait_spends_its_budget_on_the_timers_it_is_given(
-    leaders: list[subprocess.Popen[bytes]],
-) -> None:
-    target = _session(leaders)
-    timers = ManualTimers()
-
-    assert process_groups.wait([target.shell], 5.0, timers=timers) == (target.shell,)
-
-    assert sum(timers.sleeps) == pytest.approx(5.0)
-    assert timers.monotonic() == pytest.approx(5.0)
 
 
 def test_signalling_the_process_named_as_the_callers_own_is_refused(

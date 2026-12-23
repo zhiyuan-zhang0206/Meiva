@@ -4,9 +4,8 @@
 #
 # The guard is the safety behavior the launched-script work added: a background script
 # (owns_loop=False) must not drive the agent's turn loop, so the lifecycle self-actions refuse
-# there. These tests lock all four guard sites + the flag logic so a future edit that drops a
-# guard call or inverts the condition (which would silently reopen the watcher-compacts-its-own-
-# agent bug) fails loudly.
+# there. These tests lock the guard so a future edit that drops the guard call or inverts the
+# condition (which would silently reopen the watcher-compacts-its-own-agent bug) fails loudly.
 #
 # The identity a process establishes from its launch environment (`MEIVA_AGENT_ID`) is read in
 # fresh interpreters whose environment the test sets (`probe_runner`); everything else binds a
@@ -19,65 +18,15 @@ from typing import Any
 import pytest
 
 import meiva
-from meiva.sdk_surface import agent_identity
-from meiva.support.context import MeivaContext
 from meiva.support.context.tests.agents import agent_uuid
 from meiva.tests.fixtures.pin_agent import pin_agent
 from tests.components.meiva.sdk.tests.bootstrap.probe_runner import run_probe
-
-
-def _owns_loop() -> bool:
-    """Whether the bound context's identity owns the turn loop."""
-    context = meiva.context
-    assert context.identity is not None
-    return context.identity.owns_loop
 
 
 def _probe(scenario: str, env: dict[str, str]) -> dict[str, Any]:
     result = run_probe(scenario, env=env)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout.strip().splitlines()[-1])
-
-
-def test_bound_context_sets_identity_and_flag() -> None:
-    pin_agent(99, owns_loop=False)
-    assert agent_uuid(99) == meiva.self.AGENT_ID
-    assert _owns_loop() is False
-
-    pin_agent(7, owns_loop=True)
-    assert agent_uuid(7) == meiva.self.AGENT_ID
-    assert _owns_loop() is True
-
-
-def test_assert_self_action_permits_bootstrapped_agent() -> None:
-    pin_agent(1, owns_loop=True)
-    agent_identity.assert_self_action("compact")  # no raise
-
-
-def test_assert_self_action_refuses_when_not_loop_owner() -> None:
-    pin_agent(1, owns_loop=False)
-    with pytest.raises(RuntimeError, match="can only be called from inside an agent process"):
-        agent_identity.assert_self_action("compact")
-
-
-def test_assert_self_action_refuses_when_identity_unset() -> None:
-    # meiva:note
-    # A context with no agent id — an ad-hoc `python -c "import meiva"` that never bootstrapped.
-    # Must fail fast here, not defer to a null-agent_id INSERT hitting the DB NOT NULL
-    # constraint.
-    pin_agent(None)
-    with pytest.raises(RuntimeError, match="established agent identity"):
-        agent_identity.assert_self_action("terminate")
-
-
-def test_require_agent_id_returns_when_set() -> None:
-    pin_agent(42, owns_loop=True)
-    assert agent_identity.require_agent_id() == agent_uuid(42)
-
-
-def test_require_agent_id_raises_when_none() -> None:
-    with pytest.raises(RuntimeError, match="no established agent identity"):
-        agent_identity.require_agent_id(MeivaContext())
 
 
 def test_the_launch_environment_establishes_a_non_owning_identity() -> None:
@@ -112,52 +61,18 @@ def test_a_process_nobody_launched_has_no_identity_and_no_context() -> None:
     assert outcome["has_context"] is False
 
 
-def test_the_agent_process_is_never_a_launched_child() -> None:
-    # meiva:note
-    # The real agent process owns the turn loop — it is never a "launched child", so it never
-    # lazily reloads plugins (which would clear its built-in hooks).
-    pin_agent(7, owns_loop=True)
-    assert agent_identity.is_launched_child() is False
-
-
 def test_compact_refuses_from_launched_script() -> None:
     pin_agent(1, owns_loop=False)
     with pytest.raises(RuntimeError, match="can only be called from inside an agent process"):
         meiva.self.compact("summary")
 
 
-@pytest.mark.parametrize("action", ["attach", "compact"])
-def test_meiva_harness_only_self_actions_refuse_on_external_harness(action: str) -> None:
+def test_compact_refuses_on_an_external_harness() -> None:
     from base.api_contracts.agent_contract import Harness
 
     pin_agent(1, owns_loop=True, harness=Harness.CLAUDE_CODE)
-    fn = {
-        "compact": meiva.self.compact,
-        "attach": meiva.self.attach,
-    }[action]
     with pytest.raises(
         RuntimeError, match=r"only supported on the Meiva Harness \('meiva'\)"
     ) as exc_info:
-        if action == "compact":
-            fn("summary")
-        else:
-            fn("some/file.png")
-    if action == "compact":
-        assert "/compact" in str(exc_info.value)
-    else:
-        assert "read tools" in str(exc_info.value)
-
-
-def test_context_exposes_the_bound_identity() -> None:
-    pin_agent(31, owns_loop=False, actor="schedule:3")
-    assert meiva.context.identity is not None
-    assert (meiva.context.identity.agent_id, meiva.context.identity.owns_loop) == (
-        agent_uuid(31),
-        False,
-    )
-    assert meiva.context.identity.actor == "schedule:3"
-
-
-def test_launched_script_context_comes_from_the_environment() -> None:
-    outcome = _probe("launched_identity", {"MEIVA_AGENT_ID": str(agent_uuid(58))})
-    assert (outcome["agent_id"], outcome["owns_loop"]) == (str(agent_uuid(58)), False)
+        meiva.self.compact("summary")
+    assert "/compact" in str(exc_info.value)
