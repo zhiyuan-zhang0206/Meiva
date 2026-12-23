@@ -1,7 +1,7 @@
 import asyncio
 import re
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -104,7 +104,7 @@ class UserActivity:
     schedule_work: LiveScheduleWork
     models: Mapping[UUID, LiveHostModel]
     workers: Mapping[UUID, WorkerIdentity]
-    shell_counts: Callable[[UUID], int] | None = None
+    shell_counts: Callable[[Iterable[UUID]], Mapping[UUID, int]] | None = None
     shell_rows: Callable[[UUID], tuple[ShellSessionRow, ...]] | None = None
     birth_labels: Callable[[UUID], str | None] | None = None
     birth_displays: Callable[[UUID], bool] | None = None
@@ -226,9 +226,11 @@ class UserActivity:
             return ()
         state_dir = self.writes.node.agent_state_dir
         hits, misses = self._partition_cached_workers(agents, state_dir)
+        # One read for all of them: a Host can have thousands of hidden workers.
+        shells = self._running_shells(agents)
         if misses:
-            hits.update(self._populate_worker_cache(misses, identities, state_dir))
-        return self._collect_worker_results(agents, hits, identities)
+            hits.update(self._populate_worker_cache(misses, identities, state_dir, shells))
+        return self._collect_worker_results(agents, hits, identities, shells)
 
     def _partition_cached_workers(
         self, agents: list[UUID], state_dir: Path
@@ -254,8 +256,9 @@ class UserActivity:
         misses: Mapping[UUID, _WorkerStamp],
         identities: Mapping[UUID, WorkerIdentity],
         state_dir: Path,
+        shells: Mapping[UUID, int],
     ) -> dict[UUID, tuple[_CachedWorker, AttachedRunStatus | None]]:
-        loaded = self._load_uncached_workers(tuple(misses), identities)
+        loaded = self._load_uncached_workers(tuple(misses), identities, shells)
         with self._cache_lock:
             for agent, (entry, attached) in loaded.items():
                 stamp = _worker_db_stamp(state_dir, agent) or misses[agent]
@@ -267,16 +270,24 @@ class UserActivity:
         agents: list[UUID],
         hits: Mapping[UUID, tuple[_CachedWorker, AttachedRunStatus | None]],
         identities: Mapping[UUID, WorkerIdentity],
+        shells: Mapping[UUID, int],
     ) -> tuple[LiveSubagent, ...]:
         results: list[LiveSubagent] = []
         for agent in agents:
-            entry = hits.get(agent)
-            if entry is not None and entry[0] is not None:
-                results.append(self._refresh_worker_identity(entry[0], identities[agent], entry[1]))
+            worker, attached = hits.get(agent, (None, None))
+            if worker is not None:
+                results.append(
+                    self._refresh_worker_identity(
+                        worker, identities[agent], attached, shells=shells.get(agent, 0)
+                    )
+                )
         return tuple(results)
 
     def _load_uncached_workers(
-        self, agents: tuple[UUID, ...], identities: Mapping[UUID, WorkerIdentity]
+        self,
+        agents: tuple[UUID, ...],
+        identities: Mapping[UUID, WorkerIdentity],
+        shells: Mapping[UUID, int],
     ) -> dict[UUID, tuple[_CachedWorker, AttachedRunStatus | None]]:
         loaded: dict[UUID, tuple[_CachedWorker, AttachedRunStatus | None]] = {}
 
@@ -285,7 +296,7 @@ class UserActivity:
         ) -> tuple[UUID, tuple[_CachedWorker, AttachedRunStatus | None]]:
             if not state.writable:
                 return agent, (None, None)
-            return agent, self._worker(agent, identities[agent], conn)
+            return agent, self._worker(agent, identities[agent], conn, shells=shells.get(agent, 0))
 
         try:
             for agent, entry in self.writes.read_roster_snapshots(agents, project):
@@ -294,12 +305,8 @@ class UserActivity:
             return loaded
         return loaded
 
-    def _platform_shell_count(self, agent: UUID) -> int:
-        if self.shell_counts is not None:
-            return self.shell_counts(agent)
-        if self.shell_rows is not None:
-            return len(self.shell_rows(agent))
-        return 0
+    def _running_shells(self, agents: Iterable[UUID]) -> Mapping[UUID, int]:
+        return {} if self.shell_counts is None else self.shell_counts(agents)
 
     def _foreground_state(
         self, agent: UUID, attached: AttachedRunStatus | None
@@ -318,10 +325,11 @@ class UserActivity:
         worker: LiveSubagent,
         identity: WorkerIdentity,
         attached: AttachedRunStatus | None,
+        *,
+        shells: int,
     ) -> LiveSubagent:
         if worker.agent is None:
             return worker
-        shells = self._platform_shell_count(worker.agent)
         reachable, working = self._foreground_state(worker.agent, attached)
         status = "running" if working else "idling"
         is_active = working or shells > 0 or worker.active_schedules_count > 0
@@ -349,7 +357,7 @@ class UserActivity:
         )
 
     def _worker(
-        self, agent: UUID, identity: WorkerIdentity, conn: Connection
+        self, agent: UUID, identity: WorkerIdentity, conn: Connection, *, shells: int
     ) -> tuple[LiveSubagent, AttachedRunStatus | None]:
         alias = self.alias_for(agent)
         node = self.writes.node.local_node
@@ -358,7 +366,6 @@ class UserActivity:
             None if self.read_attached_in_conn is None else self.read_attached_in_conn(agent, conn)
         )
         reachable, working = self._foreground_state(agent, attached)
-        shells = self._platform_shell_count(agent)
         schedules = len(platform or ())
         is_active = working or shells > 0 or schedules > 0
         return (
@@ -420,7 +427,7 @@ class UserActivity:
         if include_shells and self.shell_rows is not None:
             platform_shells = tuple(_platform_shell(item) for item in self.shell_rows(agent))
             return platform_shells, len(platform_shells)
-        return (), self._platform_shell_count(agent)
+        return (), self._running_shells((agent,)).get(agent, 0)
 
     def _parent(self, agent: UUID) -> LiveAgentParent | None:
         identity = self.workers.get(agent)

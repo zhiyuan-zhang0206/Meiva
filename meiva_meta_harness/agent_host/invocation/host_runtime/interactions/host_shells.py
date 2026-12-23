@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -429,25 +430,29 @@ class HostShells:
             return ()
         return tuple(_decode_row(item).to_wire() for item in rows)
 
-    def active_count(self, agent: UUID) -> int:
+    def active_counts(self, agents: Iterable[UUID]) -> dict[UUID, int]:
+        """How many shells each of these Agents runs now, in one read; only those that run any."""
         now_iso = self._now().astimezone(UTC).isoformat()
         try:
             with self._read_tx() as conn:
-                cursor = conn.execute(
-                    """
-                    SELECT COUNT(*) FROM agent_shells
-                    WHERE agent_uuid = ?
-                      AND released_at IS NULL
-                      AND reaped_at IS NULL
-                      AND completed_at IS NULL
-                      AND expires_at > ?
-                    """,
-                    (str(agent), now_iso),
+                rows = object_sequence(
+                    conn.execute(
+                        """
+                        SELECT agent_uuid, COUNT(*) FROM agent_shells
+                        WHERE agent_uuid IN (SELECT value FROM json_each(?))
+                          AND released_at IS NULL
+                          AND reaped_at IS NULL
+                          AND completed_at IS NULL
+                          AND expires_at > ?
+                        GROUP BY agent_uuid
+                        """,
+                        (json.dumps([str(agent) for agent in agents]), now_iso),
+                    ).fetchall()
                 )
-                raw = object_of(cursor.fetchone)
         except (OSError, SQLiteError):
-            return 0
-        return 0 if raw is None else int(str(_row_tuple(raw)[0]))
+            return {}
+        counted = (_row_tuple(row) for row in rows)
+        return {UUID(str(agent)): int(str(count)) for agent, count in counted}
 
     def complete_background(
         self,

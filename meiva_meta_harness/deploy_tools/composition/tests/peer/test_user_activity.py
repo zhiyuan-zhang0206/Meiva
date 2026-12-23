@@ -816,7 +816,7 @@ async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
         background(lambda agent: work.get(agent, ())),
         {},
         identities,
-        shells.active_count,
+        shells.active_counts,
         shells.active_rows,
         running_turn_id=lambda _agent: None,
     )

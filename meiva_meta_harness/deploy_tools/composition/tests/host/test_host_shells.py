@@ -273,7 +273,7 @@ async def test_codeact_shells_lifecycle_and_active_counts(short_tmp: Path) -> No
                 model="claude",
             )
         },
-        shells.active_count,
+        shells.active_counts,
         running_turn_id=lambda _agent: None,
     )
 
@@ -291,7 +291,7 @@ async def test_codeact_shells_lifecycle_and_active_counts(short_tmp: Path) -> No
         _wire_shell_capabilities(sdk, writes, home, clock, shells)
         _ = await stack.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
 
-        assert shells.active_count(AGENT) == 0
+        assert shells.active_counts((AGENT,)) == {}
         await _assert_activity_shell_count(activity, 0)
 
         res = await _run_codeact(sdk, workspace, "lifecycle-create")
@@ -300,13 +300,14 @@ async def test_codeact_shells_lifecycle_and_active_counts(short_tmp: Path) -> No
         assert res["sid"] == 0
         assert "HELLO_HOST_SHELL" in str(res["cap"])
         assert res["listed"] == {"0": "dev-box"}
-        assert shells.active_count(AGENT) == 1
+        assert shells.active_counts((OTHER_AGENT, AGENT)) == {AGENT: 1}
+        assert shells.active_counts((OTHER_AGENT,)) == {}
         assert (shells.db_path.stat().st_mode & 0o777) == 0o600
         await _assert_activity_shell_count(activity, 1)
 
         killed = await _run_codeact(sdk, workspace, "lifecycle-kill")
         assert killed["listed"] == {}
-        assert shells.active_count(AGENT) == 0
+        assert shells.active_counts((AGENT,)) == {}
         assert backend.list_sessions() == []
         await _assert_activity_shell_count(activity, 0)
 
@@ -337,13 +338,13 @@ async def test_ttl_reaper_kills_expired_pty_session(short_tmp: Path) -> None:
 
         res = await _run_codeact(sdk, workspace, "ttl-create")
         assert res["sid"] == 0
-        assert shells.active_count(AGENT) == 1
+        assert shells.active_counts((AGENT,)) == {AGENT: 1}
         assert len(backend.list_sessions()) == 1
 
         clock.advance(15)
         reaped = await asyncio.to_thread(shells.sweep_once)
         assert reaped == 1
-        assert shells.active_count(AGENT) == 0
+        assert shells.active_counts((AGENT,)) == {}
         assert backend.list_sessions() == []
 
 

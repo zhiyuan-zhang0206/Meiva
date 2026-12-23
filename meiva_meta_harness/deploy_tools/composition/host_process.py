@@ -517,7 +517,7 @@ async def _run_live_services(
             schedule_work,
             harness.models,
             worker_identities,
-            shells.active_count,
+            shells.active_counts,
             shells.active_rows,
             birth_labels=birth_labels(entries),
             birth_displays=displays,
