@@ -525,7 +525,7 @@ async def test_startup_books_a_call_the_last_host_did_not_see(tmp_path: Path) ->
         _ = stream.write(re.sub(r'"id": "msg-[^"]*"', '"id": "msg-late"', row) + "\n")
 
     async with _process(rig) as second:
-        _ = await second.driver.startup(AGENT)
+        await second.driver.startup(AGENT)
     assert len(_booked_calls(rig.writes)) == booked + 1
 
 

@@ -8,6 +8,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
+from typing import override
 from uuid import UUID, uuid5
 
 import pytest
@@ -19,6 +20,9 @@ from base.api_contracts.conversation.timeline_v4 import TimelineItemKind
 from base.clock.tests.fakes import system_clock
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
+from base.lm.harness.protocol import HarnessSession
+from base.lm.harness.registry import FileSessionRegistry, SessionRecord
+from base.paths import harness_sessions_dir
 from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
@@ -26,8 +30,23 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     read_discovery_key_scope,
     startup_external_scan,
 )
-from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_local import (
+    HarnessTurn,
+    HostLocalNode,
+    HostLocalWrites,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_driver import HostDrivers
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_session import RecordDrain
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import external_driver
+from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.session_fixture import (
+    ScriptedDriver,
+    ScriptedSession,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.stop_fixture import (
+    not_rerun,
+    undecided,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
     read_chat_view,
 )
@@ -60,6 +79,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     record_input_keys,
     write_projected_turn,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.settled_input import is_settled
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
@@ -224,12 +244,16 @@ def _startup_observations(
     return startup_observations
 
 
-async def _recover(writes: HostLocalWrites, config: HostHarnessConfig) -> tuple[int, ...]:
+def _driver(writes: HostLocalWrites, config: HostHarnessConfig) -> HostDrivers:
     clock = system_clock()
     adapter = HostHarnessAdapter(
         {AGENT: config}, writes, clock=clock, input_context=input_context(writes, clock)
     )
-    return await external_driver(writes, clock, adapter, config).startup(AGENT)
+    return external_driver(writes, clock, adapter, config)
+
+
+async def _recover(writes: HostLocalWrites, config: HostHarnessConfig) -> frozenset[int]:
+    return await _driver(writes, config).startup(AGENT)
 
 
 def _config(home: Path) -> HostHarnessConfig:
@@ -315,7 +339,7 @@ async def test_the_next_host_reads_the_real_record_of_a_killed_turn(
         record_open_turn(conn, OpenTurn("claude_code", None, "live", at, at, (inbox_id,)))
     _write_turn(_record_path(config), key, "Killed mid-turn", closed=completed)
 
-    assert await _recover(writes, config) == ()
+    await _recover(writes, config)
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert read_open_turn(conn) is None
         later = read_inbound_facts(conn, AGENT, after_id=inbox_id, limit=8)
@@ -337,6 +361,102 @@ def _deliver(
         _write_turn(_record_path(config), key, " / ".join(texts))
         delivered.append(inbox_ids)
     return delivered
+
+
+@pytest.mark.parametrize("bound", [_SESSION, "00000000-0000-4000-b000-00000000f029", None])
+async def test_only_the_unreadable_record_of_the_bound_session_holds_the_last_inputs(
+    tmp_path: Path, bound: str | None
+) -> None:
+    """An older session keeps its unreadable record for good; no later input was handed to it."""
+    home = tmp_path.resolve()
+    writes, config = _host(home, _Wake()), _config(home)
+    _ = _deliver(writes, config, ("Answered in the first session",))
+    await _recover(writes, config)
+    # A directory in its place fails to read for every user, root included.
+    _record_path(config).unlink()
+    _record_path(config).mkdir()
+    at = _now().isoformat()
+    if bound is not None:
+        FileSessionRegistry(harness_sessions_dir(home=writes.node.host_db.parent)).save(
+            SessionRecord(AGENT.int, bound, str(config.workspace), "", at, at, "claude_code")
+        )
+    inbox_id = writes.accept(_inbound("Handed over, never read")).receipt.inbox_id
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        key = combined_input_key(AGENT, [inbox_id])
+        record_delivery_batch(conn, key, [inbox_id], agent=AGENT, created_at=at)
+    waiting = await _recover(writes, config)
+    assert waiting == (frozenset({inbox_id}) if bound == _SESSION else frozenset())
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert not is_settled(conn, inbox_id)
+
+
+class _RecordReadingDriver(ScriptedDriver):
+    """Scripted sessions, and the real reading of the record before each of them."""
+
+    def __init__(self, reader: HostDrivers) -> None:
+        super().__init__(ScriptedSession())
+        self.reader = reader
+        self.offered: list[tuple[int, ...]] = []
+
+    @override
+    async def startup(self, agent: UUID) -> frozenset[int]:
+        return await self.reader.startup(agent)
+
+    @override
+    async def decide(self, agent: UUID, undecided: frozenset[int]) -> RecordDrain:
+        return await self.reader.decide(agent, undecided)
+
+    @override
+    async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
+        assert first is not None
+        self.session = ScriptedSession()
+        self.offered.append(tuple(fact.receipt.inbox_id for fact in first.members))
+        return self.session
+
+
+@pytest.mark.parametrize("found", ["absent", "answered", "never readable"])
+async def test_an_input_waits_until_the_record_can_be_read(tmp_path: Path, found: str) -> None:
+    """A record that cannot be read tells nothing of the last input. A newer one does not wait."""
+    home = tmp_path.resolve()
+    writes, config = _host(home, _Wake()), _config(home)
+    record = _record_path(config)
+    record.mkdir(parents=True)
+    at = _now().isoformat()
+    FileSessionRegistry(harness_sessions_dir(home=writes.node.host_db.parent)).save(
+        SessionRecord(AGENT.int, _SESSION, str(config.workspace), "", at, at, "claude_code")
+    )
+    last = writes.accept(_inbound("Handed over before the stop")).receipt.inbox_id
+    key = combined_input_key(AGENT, [last])
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        record_delivery_batch(conn, key, [last], agent=AGENT, created_at=at)
+    driver = _RecordReadingDriver(_driver(writes, config))
+    service = DeliveryService(writes, system_clock(), driver, mint_selection=lambda: "selection")
+    wake, stop = asyncio.Event(), asyncio.Event()
+    worker = asyncio.create_task(service.run_inbox(AGENT, wake, stop))
+    async with asyncio.timeout(10):
+        while not undecided(writes):
+            await asyncio.sleep(0.01)
+        [waits] = undecided(writes)
+        assert f"inbox #{last}: Handed over before the stop" in waits
+        assert driver.offered == []
+        if found != "never readable":
+            record.rmdir()
+            _write_turn(record, "another input", "Earlier")
+        if found == "answered":
+            _write_turn(record, key, "Handed over before the stop")
+        newer = writes.accept(_inbound("Newer")).receipt.inbox_id
+        wake.set()
+        while newer not in service.running_inputs(AGENT):
+            await asyncio.sleep(0.01)
+        first = (last, newer) if found == "absent" else (newer,)
+        assert driver.offered == [first]
+        stop.set()
+        wake.set()
+        await worker
+    assert [item for batch in driver.offered for item in batch].count(last) == (found == "absent")
+    assert undecided(writes) == [waits] and not_rerun(writes) == []
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert is_settled(conn, last) is (found == "answered")
 
 
 def _observe(writes: HostLocalWrites, config: HostHarnessConfig) -> tuple[TurnObservation, ...]:

@@ -37,7 +37,7 @@ consumes events on stdout, and projects committed evidence into its own database
   turn, final flag, row verdicts, first stop and stop receipts. The `--records` command reads one versioned request and
   returns one complete batch. The session and record command use the same committed evidence
   encoder. A batch identifies committed turns, consumed inputs whose final seal is unavailable,
-  and missing inputs or references, and carries the model calls made for the requested inputs. Host reads reply bodies and work items from its projection.
+  turns whose checkpoint cannot be decoded with the requested inputs they took, and missing inputs or references, and carries the model calls made for the requested inputs. Damaged usage data is reported apart and hides no turn. Host reads reply bodies and work items from its projection.
 - **Model calls.** Each finished call is written to `model_calls.db` beside the record and sent as
   `ModelCallFinished`, so the Host books it whether or not the turn ends ([LLM usage](lm/usage/README.md)).
 - **One-shot model operations.** `--models` returns provider-free metadata. `--sdk-model` answers SDK understand and web

@@ -83,7 +83,10 @@ class _Driver(ScriptedDriver):
         if not writer_alive:
             self.known.remove(session)
         # The harness left no record that says how far the turn came.
-        return RecordDrain(frozenset(), ambiguous=not writer_alive)
+        if writer_alive:
+            return RecordDrain(frozenset())
+        members = frozenset(fact.receipt.inbox_id for batch in submitted for fact in batch.members)
+        return RecordDrain(frozenset(), uncertain=members)
 
 
 @dataclass

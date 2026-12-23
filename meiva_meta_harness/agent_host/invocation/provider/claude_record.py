@@ -346,6 +346,7 @@ def scan_claude_context(
                     f"claude:turn:{turn.turn}",
                     f"{type(error).__name__}: {error}",
                     now,
+                    input_keys=tuple(turn.inputs),
                 )
             )
     return RecordScan(tuple(turns), tuple(gaps))
@@ -364,7 +365,12 @@ def scan_claude_record(
         context = load_claude_context(home, workspace, session_id, input_keys)
     except (ClaudeHostRecordError, OSError, TypeError, ValueError) as error:
         gap = projection_gap(
-            "claude_code", session_id, "claude:record", f"{type(error).__name__}: {error}", now
+            "claude_code",
+            session_id,
+            "claude:record",
+            f"{type(error).__name__}: {error}",
+            now,
+            input_keys=None,
         )
         return None, RecordScan((), (gap,))
     if context is None:

@@ -71,9 +71,10 @@ from meiva_harness.agent.runtime.meiva_harness.sqlite_checkpoint import (
 from meiva_harness.lm.hosted_model import bind_harness_model
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.process import run_harness
-from meiva_harness.record_wire import database_path, read_records
+from meiva_harness.record_wire import call_journal_path, database_path, read_records
 from meiva_harness.runtime import build_slices, harness_environment
-from meiva_harness.storage.schema import MEIVA_HARNESS_DB
+from meiva_harness.storage.record import ConsumedInput, record_consumed_inputs
+from meiva_harness.storage.schema import CALL_JOURNAL_DB, MEIVA_HARNESS_DB
 from meiva_harness.tests.consumed_inputs import consumed_input_keys
 from meiva_harness.tests.fake_model import make_slow_model
 from meiva_harness.tests.spec_fixture import MODEL, THREAD, make_launch_spec
@@ -872,3 +873,90 @@ async def test_real_session_seals_work_after_its_host_is_killed(tmp_path: Path) 
                 child.kill()
             except psutil.NoSuchProcess:
                 assert not child.is_running()
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "meiva_harness_checkpoints SET checkpoint = '{'",
+        "meiva_harness_checkpoints SET metadata = 'null'",
+        "consumed_inputs SET input_key = 'x' WHERE inbox_id != 2",
+        "consumed_inputs SET checkpoint_id = '' WHERE inbox_id != 2",
+    ],
+)
+async def test_a_damaged_row_hides_only_the_inputs_of_its_turn(tmp_path: Path, damage: str) -> None:
+    spec, key, killed, absent = make_launch_spec(tmp_path), "a" * 64, "b" * 64, "c" * 64
+    await _run_one_turn(spec, key)
+    at = datetime(2026, 1, 1, tzinfo=UTC)
+    database = database_path(spec.meiva_home, spec.agent)
+    with MEIVA_HARNESS_DB.write(database, darwin=False, timeout_s=1) as conn:
+        record_consumed_inputs(conn, (ConsumedInput(2, killed, at, "never-sealed", at),))
+        changed = conn.execute(f"UPDATE {damage}")
+        assert changed.rowcount > 0
+    batch = _read_records(spec, key, killed, absent)
+    [damaged] = batch.unreadable
+    assert damaged.input_keys == (key,) and damaged.detail
+    assert batch.turns == ()
+    assert batch.consumed_without_final == (killed,)
+    assert batch.missing_input_keys == (absent,)
+
+
+@pytest.mark.parametrize("damage", ["one row", "the file"])
+async def test_a_damaged_call_journal_hides_no_turn(tmp_path: Path, damage: str) -> None:
+    spec, key, absent = make_launch_spec(tmp_path), "a" * 64, "c" * 64
+    await _run_one_turn(spec, key)
+    journal = call_journal_path(spec.meiva_home, spec.agent)
+    whole = _read_records(spec, key, absent)
+    assert whole.unreadable_calls is None
+    if damage == "the file":
+        for file in journal.parent.glob(f"{journal.name}-*"):
+            file.unlink()
+        _ = journal.write_bytes(b"not a database" * 100)
+    else:
+        with CALL_JOURNAL_DB.write(journal, darwin=False, timeout_s=1) as conn:
+            _ = conn.execute(
+                "INSERT INTO model_calls (call_id, input_key, call) VALUES ('damaged', ?, '{}')",
+                (key,),
+            )
+    batch = _read_records(spec, key, absent)
+    assert batch.unreadable_calls
+    assert batch.calls == (() if damage == "the file" else whole.calls)
+    assert [turn.input_keys for turn in batch.turns] == [(key,)]
+    assert batch.unreadable == () and batch.missing_input_keys == (absent,)
+
+
+async def _run_one_turn(spec: HarnessLaunchSpec, key: str) -> None:
+    reader = _reader(dump_command(_input_frame(key)), eof=False)
+    code = await run_harness(
+        spec,
+        executable=Path(sys.executable),
+        clock=_clock(),
+        rng=seeded_rng(),
+        reader=reader,
+        output=_SessionOutput(reader),
+        bind_model=_binder,
+    )
+    assert code == 0
+
+
+def _read_records(spec: HarnessLaunchSpec, *keys: str) -> RecordBatch:
+    """What the real `--records` command says of `keys`."""
+    checked = run_bounded(
+        ProcessKind.MEIVA_HARNESS,
+        [sys.executable, "-I", "-m", "meiva_harness.cli", "--records"],
+        15,
+        input=dump_frame(
+            RecordRequest(
+                version=3,
+                type="read_records",
+                agent=spec.agent,
+                thread_id=spec.thread_id,
+                meiva_home=spec.meiva_home,
+                input_keys=keys,
+                turn_refs=(),
+            )
+        ),
+        capture_output=True,
+    )
+    assert checked.returncode == 0, checked.stderr
+    return RecordBatch.model_validate_json(checked.stdout)

@@ -216,9 +216,13 @@ class GapDriver:
         self.projected = False
         self.withdrawn: list[str] = []
 
-    async def startup(self, agent: UUID) -> tuple[int, ...]:
+    async def startup(self, agent: UUID) -> frozenset[int]:
         del agent
-        return ()
+        return frozenset()
+
+    async def decide(self, agent: UUID, undecided: frozenset[int]) -> RecordDrain:
+        del agent
+        return RecordDrain(frozenset(), undecided=undecided)
 
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
         del agent, first
@@ -247,11 +251,12 @@ class GapDriver:
         terminal: Terminal | None,
         submitted: tuple[HarnessTurn, ...],
     ) -> RecordDrain:
-        del agent, session, terminal, submitted
+        del agent, session, terminal
         self.projected = True
         if writer_alive:
             raise ValueError("unreadable record")
-        return RecordDrain(frozenset(), ambiguous=True)
+        members = frozenset(fact.receipt.inbox_id for batch in submitted for fact in batch.members)
+        return RecordDrain(frozenset(), uncertain=members)
 
     async def record_unread(
         self, agent: UUID, session: HarnessSession, keys: tuple[str, ...]
@@ -275,4 +280,4 @@ class OrderDriver(GapDriver):
     ) -> RecordDrain:
         del agent, session, writer_alive, terminal, submitted
         self.projected = True
-        return RecordDrain(frozenset(), ambiguous=False)
+        return RecordDrain(frozenset())

@@ -6,7 +6,7 @@ import json
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
-from sqlite3 import Connection
+from sqlite3 import Connection, DatabaseError
 from uuid import UUID
 
 from langchain_core.messages import AIMessage, BaseMessage
@@ -20,6 +20,7 @@ from base.api_contracts.harness.arp.jsonl import (
     RecordBatch,
     RecordRequest,
     TurnRef,
+    UnreadableTurn,
     input_uuid,
 )
 from base.api_contracts.harness.values import TimelineItem
@@ -143,33 +144,88 @@ def _timeline_evidence(
     return tuple(selected), reply
 
 
-def _record_rows(conn: Connection, keys: tuple[str, ...]) -> Iterator[tuple[str, str]]:
+def _record_rows(conn: Connection, keys: tuple[str, ...]) -> Iterator[tuple[str, str | None]]:
+    """Each of `keys` that a turn took, with its checkpoint, or None when its row is damaged."""
+    requested = {input_uuid(key): key for key in keys}
     rows = object_sequence(
         conn.execute(
             "SELECT input_uuid, input_key, checkpoint_id FROM consumed_inputs "
             "WHERE input_uuid IN (SELECT value FROM json_each(?))",
-            (json.dumps(tuple(input_uuid(key) for key in keys)),),
+            (json.dumps(tuple(requested)),),
         ).fetchall()
     )
     for row in rows:
         match row:
-            case (str() as derived, str() as key, str() as checkpoint):
-                if key not in keys or input_uuid(key) != derived:
-                    raise ValueError("Consumed input row contradicts its deterministic identity")
-                yield key, checkpoint
+            case (str() as derived, object() as stored, object() as checkpoint) if (
+                derived in requested
+            ):
+                key = requested[derived]
+                intact = stored == key and checkpoint != ""
+                yield key, checkpoint if intact and isinstance(checkpoint, str) else None
             case _:
                 raise ValueError("Malformed consumed input row")
 
 
-def _batch(conn: Connection, request: RecordRequest, calls: tuple[CallUsage, ...]) -> RecordBatch:
-    consumed = dict(_record_rows(conn, request.input_keys))
-    checkpoints = sorted({*consumed.values(), *(ref.checkpoint_id for ref in request.turn_refs)})
-    turns = {
-        checkpoint: turn
-        for checkpoint in checkpoints
-        if (turn := read_committed_turn(conn, request.thread_id, checkpoint)) is not None
-    }
-    _verify_membership(consumed, turns, request.turn_refs)
+def _turn_that_took(
+    conn: Connection, thread_id: str, checkpoint: str, keys: tuple[str, ...]
+) -> CommittedTurn | None:
+    turn = read_committed_turn(conn, thread_id, checkpoint)
+    if turn is not None and not set(keys) <= set(turn.input_keys):
+        raise ValueError("Consumed input belongs to a different checkpoint")
+    return turn
+
+
+def _requested_turns(
+    conn: Connection, request: RecordRequest, consumed: dict[str, str]
+) -> tuple[dict[str, CommittedTurn], dict[str, UnreadableTurn]]:
+    """The committed and the unreadable turns behind the request, by checkpoint."""
+    referenced = {ref.checkpoint_id for ref in request.turn_refs}
+    turns: dict[str, CommittedTurn] = {}
+    unreadable: dict[str, UnreadableTurn] = {}
+    for checkpoint in sorted({*consumed.values(), *referenced}):
+        keys = tuple(key for key in request.input_keys if consumed.get(key) == checkpoint)
+        try:
+            turn = _turn_that_took(conn, request.thread_id, checkpoint, keys)
+        except DatabaseError:
+            # The file itself is damaged, so what it says of the other inputs proves nothing.
+            raise
+        except Exception as error:
+            # Damaged content can fail in any part of its decoding. The rows of `consumed_inputs`
+            # still tell which inputs this turn took, and that it took no other.
+            if checkpoint in referenced:
+                raise
+            unreadable[checkpoint] = UnreadableTurn(
+                checkpoint_id=checkpoint,
+                input_keys=keys,
+                # Its text can quote the conversation.
+                detail=f"The checkpoint cannot be decoded ({type(error).__name__})",
+            )
+        else:
+            if turn is not None:
+                turns[checkpoint] = turn
+    return turns, unreadable
+
+
+def _batch(
+    conn: Connection,
+    request: RecordRequest,
+    calls: tuple[CallUsage, ...],
+    unreadable_calls: str | None,
+) -> RecordBatch:
+    rows = dict(_record_rows(conn, request.input_keys))
+    consumed = {key: checkpoint for key, checkpoint in rows.items() if checkpoint is not None}
+    turns, unreadable = _requested_turns(conn, request, consumed)
+    _verify_refs(turns, request.turn_refs)
+    found = turns.keys() | unreadable.keys()
+    damaged_rows = tuple(
+        UnreadableTurn(
+            checkpoint_id=None,
+            input_keys=(key,),
+            detail="The row that names the turn of this input is damaged",
+        )
+        for key in request.input_keys
+        if key in rows and key not in consumed
+    )
     return RecordBatch(
         version=3,
         type="record_batch",
@@ -177,20 +233,17 @@ def _batch(conn: Connection, request: RecordRequest, calls: tuple[CallUsage, ...
         thread_id=request.thread_id,
         turns=tuple(turns.values()),
         calls=calls,
+        unreadable_calls=unreadable_calls,
         consumed_without_final=tuple(
-            key for key in request.input_keys if key in consumed and consumed[key] not in turns
+            key for key in request.input_keys if key in consumed and consumed[key] not in found
         ),
-        missing_input_keys=tuple(key for key in request.input_keys if key not in consumed),
+        unreadable=(*unreadable.values(), *damaged_rows),
+        missing_input_keys=tuple(key for key in request.input_keys if key not in rows),
         missing_turn_refs=tuple(ref for ref in request.turn_refs if ref.checkpoint_id not in turns),
     )
 
 
-def _verify_membership(
-    consumed: dict[str, str], turns: dict[str, CommittedTurn], refs: tuple[TurnRef, ...]
-) -> None:
-    for key, checkpoint in consumed.items():
-        if checkpoint in turns and key not in turns[checkpoint].input_keys:
-            raise ValueError("Consumed input belongs to a different checkpoint")
+def _verify_refs(turns: dict[str, CommittedTurn], refs: tuple[TurnRef, ...]) -> None:
     for ref in refs:
         if (turn := turns.get(ref.checkpoint_id)) is not None and turn.ref != ref:
             raise ValueError("Checkpoint belongs to a different turn")
@@ -198,7 +251,7 @@ def _verify_membership(
 
 def read_records(request: RecordRequest) -> RecordBatch:
     database = database_path(request.meiva_home, request.agent)
-    calls = journaled_calls(
+    calls, unreadable_calls = journaled_calls(
         call_journal_path(request.meiva_home, request.agent), request.input_keys
     )
     with MEIVA_HARNESS_DB.read_if_installed(database, timeout_s=5) as conn:
@@ -210,10 +263,12 @@ def read_records(request: RecordRequest) -> RecordBatch:
                 thread_id=request.thread_id,
                 turns=(),
                 calls=calls,
+                unreadable_calls=unreadable_calls,
                 consumed_without_final=(),
+                unreadable=(),
                 missing_input_keys=request.input_keys,
                 missing_turn_refs=request.turn_refs,
             )
-        batch = _batch(conn, request, calls)
+        batch = _batch(conn, request, calls, unreadable_calls)
     batch.check_request(request)
     return batch

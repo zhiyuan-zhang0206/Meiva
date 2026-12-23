@@ -120,6 +120,7 @@ def _observation_gap(observation: TurnObservation, detail: str, now: datetime) -
         f"record:{observation.turn_key}",
         detail,
         now,
+        input_keys=observation.input_keys,
     )
 
 

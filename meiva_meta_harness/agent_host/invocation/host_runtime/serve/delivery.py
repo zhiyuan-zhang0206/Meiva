@@ -171,7 +171,7 @@ class DeliveryService:
         it offers nothing, and its next wake tries again."""
         if state.settled:
             return
-        state.parked.update(await self._driver.startup(agent))
+        state.undecided.update(await self._driver.startup(agent))
         await self.close_left_open(agent)
         state.settled = True
 
@@ -203,8 +203,6 @@ class DeliveryService:
 
     def _stage(self, agent: UUID, state: AgentLane, fact: HostInboundFact) -> None:
         inbox_id = fact.receipt.inbox_id
-        if inbox_id in state.parked:
-            return
         if fact.kind is InboxKind.HARNESS_HANDOFF:
             handoff = (None, False) if self._active_handoff is None else self._active_handoff(agent)
             if handoff[0] == inbox_id:
@@ -522,21 +520,21 @@ class DeliveryService:
                     terminal=terminal,
                     submitted=tuple(state.offered.values()),
                 )
-                state.apply_record(record)
+                state.drop_settled(record.consumed)
                 if terminal is not None:
                     await self.close_left_open(agent)
-                if record.ambiguous:
-                    affected = set(lost)
-                    if terminal is not None:
-                        affected.update(terminal.keys)
-                    for key in affected:
-                        if (batch := state.offered.get(key)) is not None:
-                            state.parked.update(fact.receipt.inbox_id for fact in batch.members)
-                else:
-                    for key in lost:
+                # The session may still be working on the other inputs it holds.
+                over = lost if terminal is None else lost | terminal.keys
+                uncertain = record.uncertain & state.members_of(over)
+                undecided = record.undecided & state.members_of(over)
+                if uncertain or undecided:
+                    await self._records.settle_uncertain(agent, uncertain, undecided=undecided)
+                state.undecided |= undecided
+                for key in over:
+                    if key in lost or undecided & state.members_of((key,)):
                         state.release(key)
-                    # A failed turn owns its lost inputs; they are not offered again.
-                    state.apply_record(record)
+                # A failed turn owns its lost inputs; they are not offered again.
+                state.drop_settled(record.consumed | uncertain)
                 state.wake.set()
                 self.notify_timeline(agent)
         except Exception:
@@ -690,8 +688,13 @@ class DeliveryService:
             if not close.recorded:
                 await self._end_session(agent, state, session, close)
             await self._records.settle_stop(
-                agent, close.stop, parked=frozenset(state.parked), lost=close.lost or ()
+                agent,
+                close.stop,
+                uncertain=close.uncertain,
+                undecided=close.undecided,
+                lost=close.lost or (),
             )
+            state.undecided |= close.undecided
             close.lost = ()
             await self._driver.record_unread(agent, session, close.unread)
             state.session = state.reader = state.projection = None
@@ -731,13 +734,10 @@ class DeliveryService:
             submitted=tuple(state.offered.values()),
         )
         close.recorded = True
-        state.apply_record(record)
-        if record.ambiguous:
-            state.parked.update(
-                fact.receipt.inbox_id for batch in state.offered.values() for fact in batch.members
-            )
+        close.uncertain, close.undecided = record.uncertain, record.undecided
+        state.drop_settled(record.consumed)
         if close.failed:
-            close.unread = state.count_unread()
+            close.unread = state.count_unread(close.uncertain | close.undecided)
 
     async def _close_or_leave(
         self,
@@ -800,7 +800,7 @@ class DeliveryService:
             return False
         through = state.controls[0].through
         return not any(
-            fact.receipt.inbox_id <= through and fact.receipt.inbox_id not in state.parked
+            fact.receipt.inbox_id <= through
             for batch in state.offered.values()
             for fact in batch.members
         )
@@ -844,6 +844,24 @@ class DeliveryService:
             return True
         return False
 
+    async def _decide(self, agent: UUID, state: AgentLane) -> None:
+        """Read the record again for the inputs it could not decide about, once after each session
+        and before a newer input opens the next one. A session that is open writes to its record,
+        so the reading waits for its end. Whatever goes wrong delays only these inputs."""
+        if not state.undecided or state.session is not None:
+            return
+        if state.decided_in == state.epoch and not state.eligible():
+            return
+        state.decided_in = state.epoch
+        try:
+            record = await self._driver.decide(agent, frozenset(state.undecided))
+        except Exception:
+            logger.opt(exception=True).warning("Could not read the record of agent {}", agent)
+            return
+        state.undecided &= record.undecided
+        state.drop_settled(record.consumed)
+        self.notify_timeline(agent)
+
     async def _advance(self, agent: UUID, state: AgentLane) -> bool:
         if not await self._ready(agent, state):
             return False
@@ -852,6 +870,7 @@ class DeliveryService:
             return False
         if state.interrupt_target is not None or state.opening is not None:
             return False
+        await self._decide(agent, state)
         facts = state.eligible()
         restart = self._pending_restart is not None and self._pending_restart(agent)
         if state.active is None:

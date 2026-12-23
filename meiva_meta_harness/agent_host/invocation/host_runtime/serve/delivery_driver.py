@@ -43,7 +43,6 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedHarness,
     ProjectedTurn,
     ProjectedTurnStatus,
-    ProjectionGap,
     RecordScan,
     TurnObservation,
     observe_faulted_turn,
@@ -76,10 +75,13 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     read_projected_turn_for_inbox,
     record_input_keys,
 )
-from meiva_meta_harness.agent_host.invocation.settlement.settled_input import is_settled
+from meiva_meta_harness.agent_host.invocation.settlement.settled_input import (
+    is_settled,
+    note_undecided_inputs,
+    settle_uncertain_inputs,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.stop_note import (
     MAX_STOP_NOTES_IN_A_ROW,
-    explains_inputs,
     settle_stop,
 )
 from meiva_meta_harness.domain.birth.harness_cli_login import cli_login
@@ -287,7 +289,7 @@ class HostDrivers:
         scan = await adapter.scan(agent, identity, writer_alive=writer_alive, analyses=analyses)
         return identity, scan
 
-    def _consumed(self, agent: UUID, members: set[int]) -> frozenset[int]:
+    def _consumed(self, agent: UUID, members: frozenset[int]) -> frozenset[int]:
         if not members:
             return frozenset()
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
@@ -330,46 +332,51 @@ class HostDrivers:
         terminal: Terminal | None,
         submitted: tuple[HarnessTurn, ...],
     ) -> RecordDrain:
-        ambiguous = await self._project_record(
+        unread = await self._project_record(
             agent, session, writer_alive=writer_alive, terminal=terminal
         )
-        members = {fact.receipt.inbox_id for batch in submitted for fact in batch.members}
+        members = frozenset(fact.receipt.inbox_id for batch in submitted for fact in batch.members)
         consumed = await asyncio.to_thread(self._consumed, agent, members)
+        uncertain, undecided = await asyncio.to_thread(
+            self._left_open, agent, unread, members - consumed
+        )
         if not writer_alive:
             if session.harness == "meiva":
                 self.meiva.forget_session(session)
             else:
                 self.harness.sessions.pop(session).forget_session(session)
-        return RecordDrain(consumed, ambiguous)
+        return RecordDrain(consumed, uncertain, undecided)
 
     async def _project_record(
         self, agent: UUID, session: HarnessSession, *, writer_alive: bool, terminal: Terminal | None
-    ) -> bool:
+    ) -> RecordScan:
+        """Project the record; what it leaves open comes back as `gaps` and `unfinished`."""
         session_id, scan, projected = await self._scan_and_commit(
             agent, session, writer_alive=writer_alive, terminal=terminal
         )
         if terminal is not None:
             await self._record_fault(agent, session, session_id, terminal)
         if terminal is None or not _expects_record(terminal):
-            return bool(projected.gaps)
+            return replace(scan, gaps=projected.gaps)
         for delay in _TAIL_VISIBILITY_WAIT:
             if _matching_terminal(terminal, scan, projected):
-                return bool(projected.gaps)
+                return replace(scan, gaps=projected.gaps)
             await self.harness.clock.asleep(delay)
             session_id, scan, projected = await self._scan_and_commit(
                 agent, session, writer_alive=writer_alive, terminal=terminal
             )
         if _matching_terminal(terminal, scan, projected):
-            return bool(projected.gaps)
+            return replace(scan, gaps=projected.gaps)
         gap = projection_gap(
             _projected_harness(session.harness),
             session_id,
             f"turn:{terminal.event.turn_id}",
             "Terminal event has no verified closed record",
             self.harness.clock.now(),
+            input_keys=tuple(sorted(terminal.keys)),
         )
         _ = await self._commit(agent, RecordScan(gaps=(gap,)))
-        return True
+        return replace(scan, gaps=(*projected.gaps, gap))
 
     async def _record_fault(
         self, agent: UUID, session: HarnessSession, session_id: str | None, terminal: Terminal
@@ -439,14 +446,10 @@ class HostDrivers:
             agent, session, writer_alive=writer_alive, analyses=analyses
         )
         scan = _live_origin(scan, terminal)
-        # An unfinished input is not shown yet: the stop note may explain it, and the next start
-        # shows the ones without a note.
-        unfinished = tuple(gap for gap in scan.gaps if gap.unfinished_input is not None)
-        shown = tuple(gap for gap in scan.gaps if gap.unfinished_input is None)
-        projected = await self._commit(agent, replace(scan, gaps=shown), analyses)
+        projected = await self._commit(agent, scan, analyses)
         if session_id is not None:
             await self._book_recorded_calls(agent, session.harness, (session_id,))
-        return session_id, scan, replace(projected, gaps=(*projected.gaps, *unfinished))
+        return session_id, scan, projected
 
     def _startup_scan(
         self, agent: UUID, keys: tuple[str, ...], analyses: RecordAnalysisBatch
@@ -458,7 +461,7 @@ class HostDrivers:
             return RecordScan()
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
             scoped_keys = read_discovery_key_scope(conn, agent)
-        return startup_external_scan(
+        scan = startup_external_scan(
             source,
             keys,
             self._known_sessions(agent, source),
@@ -467,6 +470,17 @@ class HostDrivers:
             agent=agent,
             scoped_keys=scoped_keys,
         )
+        # A session is bound before it gets its first input, so the previous Host handed its last
+        # inputs to the bound one. Any other is older: when its record cannot be read, that says
+        # nothing of these inputs.
+        bound = self.harness.initial.bound_sessions(agent, source)
+        gaps = tuple(
+            replace(gap, input_keys=())
+            if gap.input_keys is None and gap.session_id not in bound
+            else gap
+            for gap in scan.gaps
+        )
+        return replace(scan, gaps=gaps)
 
     def _current_source(self, agent: UUID) -> ExternalRecordSource | None:
         profile = self.harness.settings.get(agent)
@@ -493,23 +507,39 @@ class HostDrivers:
         known = await asyncio.to_thread(self._known_sessions, agent, source)
         await self._book_recorded_calls(agent, source.harness, dict.fromkeys(known))
 
-    async def startup(self, agent: UUID) -> tuple[int, ...]:
+    async def startup(self, agent: UUID) -> frozenset[int]:
         """Settle what the previous Host left; only an Agent with an unsettled turn needs its
         record read for that."""
         async with self._settling:
             return await self._startup(agent)
 
-    async def _startup(self, agent: UUID) -> tuple[int, ...]:
+    async def _startup(self, agent: UUID) -> frozenset[int]:
         keys = await asyncio.to_thread(startup_keys, self.writes, agent)
         if keys is None:
-            return ()
-        parked: tuple[int, ...] = ()
+            return frozenset()
+        undecided: frozenset[int] = frozenset()
         if await asyncio.to_thread(self._unsettled, agent):
             analyses = RecordAnalysisBatch(load_record_analysis)
             scan = await asyncio.to_thread(self._startup_scan, agent, keys, analyses)
-            parked = await self.recover(agent, scan, analyses)
+            undecided = await self.recover(agent, scan, analyses)
         await self._book_known_sessions(agent)
-        return parked
+        return undecided
+
+    async def decide(self, agent: UUID, undecided: frozenset[int]) -> RecordDrain:
+        """Read the record again for inputs that it could not decide about. No session is open."""
+        async with self._settling:
+            keys = await asyncio.to_thread(startup_keys, self.writes, agent)
+            if keys is None:
+                return RecordDrain(frozenset(), undecided=undecided)
+            analyses = RecordAnalysisBatch(load_record_analysis)
+            scan = await asyncio.to_thread(self._startup_scan, agent, keys, analyses)
+            committed = await self._commit(agent, scan, analyses)
+            unread = replace(scan, gaps=committed.gaps)
+            left = await asyncio.to_thread(
+                self._settle, agent, None, unread, undecided, noted=undecided
+            )
+            consumed = await asyncio.to_thread(self._consumed, agent, undecided)
+            return RecordDrain(consumed, undecided=left - consumed)
 
     def _unsettled(self, agent: UUID) -> bool:
         """Whether a turn is still open, or an offered input is not settled."""
@@ -520,20 +550,15 @@ class HostDrivers:
 
     async def recover(
         self, agent: UUID, scan: RecordScan, analyses: RecordAnalysisBatch | None = None
-    ) -> tuple[int, ...]:
-        """Settle what the previous Host left, from the record it left, and return the read inputs
-        whose turn has no readable record."""
+    ) -> frozenset[int]:
+        """Settle what the previous Host left, from the record it left; the inputs that wait
+        because that record cannot be read."""
         # Before the commit: projecting the record closes the turn an unclean stop left open.
         stop = await asyncio.to_thread(self._mark_crashed, agent)
-        committed = await self._commit(agent, replace(scan, gaps=()), analyses)
-        unread = bool(scan.gaps or committed.gaps)
-        parked = await asyncio.to_thread(self._unsettled_batches, agent) if unread else ()
-        if stop is not None:
-            await asyncio.to_thread(self._settle_stop, agent, stop, parked)
-        # After the note: it already explains the inputs of the turn it is about.
-        unexplained = await asyncio.to_thread(self._unexplained, agent, scan.gaps)
-        _ = await self._commit(agent, RecordScan(gaps=unexplained))
-        return parked
+        committed = await self._commit(agent, scan, analyses)
+        unread = replace(scan, gaps=committed.gaps)
+        offered = await asyncio.to_thread(self._unsettled_batches, agent)
+        return await asyncio.to_thread(self._settle, agent, stop, unread, frozenset(offered))
 
     def _mark_crashed(self, agent: UUID) -> TurnStop | None:
         """The stop of the turn the previous Host left open, when it did not settle it."""
@@ -546,28 +571,45 @@ class HostDrivers:
             stop_open_turn(conn, stop)
             return stop
 
-    def _settle_stop(self, agent: UUID, stop: TurnStop, parked: tuple[int, ...]) -> None:
+    def _settle(
+        self,
+        agent: UUID,
+        stop: TurnStop | None,
+        unread: RecordScan,
+        offered: frozenset[int],
+        *,
+        noted: frozenset[int] = frozenset(),
+    ) -> frozenset[int]:
+        """Settle what `unread` leaves open of `offered`, on the timeline too; the inputs that
+        wait. The timeline names the `noted` ones already."""
+        uncertain, undecided = self._left_open(agent, unread, offered)
+        now = self.harness.clock.now()
         with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
-            settle_stop(conn, agent, stop, parked=parked)
+            told = (
+                ()
+                if stop is None
+                else settle_stop(conn, agent, stop, uncertain=uncertain, undecided=undecided)
+            )
+            settle_uncertain_inputs(conn, agent, uncertain, now, told=told)
+            note_undecided_inputs(conn, agent, undecided - noted, now)
+        return undecided
 
-    def _unexplained(
-        self, agent: UUID, gaps: tuple[ProjectionGap, ...]
-    ) -> tuple[ProjectionGap, ...]:
+    def _left_open(
+        self, agent: UUID, unread: RecordScan, offered: frozenset[int]
+    ) -> tuple[frozenset[int], frozenset[int]]:
+        """The `offered` inputs that a turn took without a known outcome, and those that nothing
+        can be said of yet, from `unread`, the part of a record that tells no outcome.
+
+        A record that cannot be read at all is no evidence about any input, and an open turn is
+        none that it was read: a harness reports the start of a turn before it reads the input."""
+        keys = {*unread.unfinished, *(key for gap in unread.gaps for key in gap.input_keys or ())}
+        whole = any(gap.input_keys is None for gap in unread.gaps)
+        if not offered or not (keys or whole):
+            return frozenset(), frozenset()
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
             batches = read_delivery_batches(conn)
-
-            def settled(inbox_ids: tuple[int, ...]) -> bool:
-                if not inbox_ids:
-                    return False
-                unsettled = [item for item in inbox_ids if not is_settled(conn, item)]
-                # A note names the first input it is about, which is not always the first one here.
-                return not unsettled or explains_inputs(conn, unsettled)
-
-            return tuple(
-                gap
-                for gap in gaps
-                if (key := gap.unfinished_input) is None or not settled(batches.get(key, ()))
-            )
+        uncertain = offered.intersection(item for key in keys for item in batches.get(key, ()))
+        return uncertain, offered - uncertain if whole else frozenset()
 
     def _unsettled_batches(self, agent: UUID) -> tuple[int, ...]:
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
@@ -613,16 +655,13 @@ def _live_origin(scan: RecordScan, terminal: Terminal | None) -> RecordScan:
     native = started.provider_turn_id
     if native is None:
         return scan
-    return RecordScan(
-        tuple(
-            replace(turn, origin="harness")
-            if turn.result.harness == "codex" and turn.result.provider_turn_id == native
-            else turn
-            for turn in scan.turns
-        ),
-        scan.gaps,
-        scan.calls,
+    turns = tuple(
+        replace(turn, origin="harness")
+        if turn.result.harness == "codex" and turn.result.provider_turn_id == native
+        else turn
+        for turn in scan.turns
     )
+    return replace(scan, turns=turns)
 
 
 def _projected_harness(value: str) -> ProjectedHarness:

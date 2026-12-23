@@ -105,9 +105,13 @@ class _Driver:
         self.open_error = open_error
         self.open_attempted = asyncio.Event()
 
-    async def startup(self, agent: UUID) -> tuple[int, ...]:
+    async def startup(self, agent: UUID) -> frozenset[int]:
         del agent
-        return ()
+        return frozenset()
+
+    async def decide(self, agent: UUID, undecided: frozenset[int]) -> RecordDrain:
+        del agent
+        return RecordDrain(frozenset(), undecided=undecided)
 
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
         del agent, first
@@ -223,14 +227,14 @@ class _SettlingDriver(_Driver):
         self.order: list[str] = []
 
     @override
-    async def startup(self, agent: UUID) -> tuple[int, ...]:
+    async def startup(self, agent: UUID) -> frozenset[int]:
         self.order.append("settle")
         self.settling.set()
         if self.failures:
             self.failures -= 1
             raise OSError("the record could not be read")
         _ = await self.release.wait()
-        return ()
+        return frozenset()
 
     @override
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
