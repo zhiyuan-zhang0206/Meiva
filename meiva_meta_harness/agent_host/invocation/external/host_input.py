@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 from collections.abc import Sequence
+from typing import Protocol
 
 from base.agents.messages.timestamp_policy import TimestampPolicy, TimestampSource
 from base.agents.prompt.compose import inbox_text
@@ -43,6 +44,10 @@ from .host_commands import SkillLoader
 from .host_commands import expand_external_slash_input as _expand_slash
 
 
+class ImageDimensions(Protocol):
+    def __call__(self, data: bytes, *, expected_mime: str | None) -> tuple[int, int] | None: ...
+
+
 class ExternalInputComposer:
     def __init__(
         self,
@@ -50,11 +55,13 @@ class ExternalInputComposer:
         clock: Clock,
         timestamps: TimestampSource | None,
         load_skills: SkillLoader | None,
+        image_dimensions: ImageDimensions = verified_image_dimensions,
     ) -> None:
         self._writes = writes
         self._clock = clock
         self._timestamps = timestamps
         self._load_skills = load_skills
+        self._image_dimensions = image_dimensions
 
     async def _member_prompt(
         self,
@@ -138,9 +145,9 @@ class ExternalInputComposer:
         )
         if not eligible:
             return ()
-        return await asyncio.to_thread(self._read_claim_images, request, fact, eligible, harness)
+        return await asyncio.to_thread(self._claimed_images, request, fact, eligible, harness)
 
-    def _read_claim_images(
+    def _claimed_images(
         self,
         request: HarnessTurn,
         fact: HostInboundFact,
@@ -150,21 +157,28 @@ class ExternalInputComposer:
         remaining = min(MAX_INPUT_IMAGE_BYTES, MAX_BLOCK_BYTES * 3 // 8)
         if harness is Harness.ANTIGRAVITY:
             remaining = min(remaining, MAX_SCAN_BYTES // 2)
+        blocks: list[ImageBlock] = []
+        for file in files:
+            if file.size > remaining:
+                continue
+            data = self._read_claimed(request, fact, file)
+            # Outside the transaction, which holds up every other database read of the Host: the
+            # first check in a process loads the image library, and that has taken seconds.
+            if self._image_dimensions(data, expected_mime=file.content_type) is not None:
+                blocks.append(ImageBlock(file.content_type, base64.b64encode(data).decode()))
+                remaining -= file.size
+        return tuple(blocks)
+
+    def _read_claimed(
+        self, request: HarnessTurn, fact: HostInboundFact, file: AttachmentInfo
+    ) -> bytes:
         with self._writes.local_turn_transaction(request.agent, write=False) as (conn, state):
             if not state.writable:
                 raise ValueError("The attachment claim changed before delivery")
             current = read_inbound_fact(conn, request.agent, fact.receipt.inbox_id)
             if current is None or current != fact:
                 raise ValueError("The inbox input changed before delivery")
-            blocks: list[ImageBlock] = []
-            for file in files:
-                if file.size > remaining:
-                    continue
-                data = read_claimed_attachment(conn, file)
-                if verified_image_dimensions(data, expected_mime=file.content_type) is not None:
-                    blocks.append(ImageBlock(file.content_type, base64.b64encode(data).decode()))
-                    remaining -= file.size
-        return tuple(blocks)
+            return read_claimed_attachment(conn, file)
 
 
 def led_input(key: str, lead: str, blocks: Sequence[InputBlock]) -> HarnessInput:
