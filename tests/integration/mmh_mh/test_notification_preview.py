@@ -44,14 +44,12 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection import (
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
 )
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.notifications.snapshot import (
     HostNotifications,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.startup import record_observations
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.agent_host.invocation.projected_turn import observe_meiva_turn
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
     RecordProfile,
@@ -104,7 +102,7 @@ def _writes(root: Path, agent: UUID = _AGENT) -> HostLocalWrites:
     )
     writes = HostLocalWrites(node, lambda _principal, target: target == agent, _NoWake())
     writes.activate(agent)
-    record_local(writes.node.host_db, writes.node.local_node, agent)
+    record_hosted(writes.node.host_db, agent)
     return writes
 
 
@@ -415,10 +413,7 @@ async def test_preview_resolves_a_meiva_harness_checkpoint_reply(tmp_path: Path)
             reply_mode="naive",
         )
     projection = ProjectionReader(writes, now=_fixed_now)
-    assert (
-        await projection.read_latest_reply(_AGENT, authorize=lambda _state: None)
-        == "Meiva **preview**"
-    )
+    assert await projection.read_latest_reply(_AGENT) == "Meiva **preview**"
     (unread,) = (await _snapshot(writes, projection)).notifications
     assert unread.body == "Meiva preview"
 

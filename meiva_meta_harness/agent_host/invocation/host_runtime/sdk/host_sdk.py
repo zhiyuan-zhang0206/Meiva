@@ -261,9 +261,7 @@ class HostSDKServer:
         if isinstance(launch, ScheduleProcess):
             self._require_schedule_slot(launch)
             return
-        with self._writes.local_turn_transaction(launch.agent, write=False) as (_, state):
-            if not state.writable:
-                raise NotCurrentHostError("Provider tools require the active local host")
+        _ = self._writes.require_active(launch.agent)
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:

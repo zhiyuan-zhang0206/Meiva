@@ -32,6 +32,8 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity
     prepare_host_balances,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import submit_chat
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import set_runner
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurn,
     ProjectedTurnFailure,
@@ -632,8 +634,7 @@ async def test_attached_home_boot_and_restart_keep_managed_runtime_disabled(
     writes = birth_writer(request, config)
     (writes.node.agent_state_dir / str(entry.agent)).mkdir()
     writes.activate(entry.agent)
-    with writes.local_turn_transaction(entry.agent, write=True) as (conn, _):
-        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+    set_runner(writes.node.host_db, entry.agent, Runner.BRIDGE)
     _ = writes.accept(
         InboundRequest(
             entry.agent,

@@ -13,7 +13,7 @@ from base.api_contracts.harness.values import (
     agent_run_status_from_attached,
 )
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
-from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
+from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_call_contracts import (
     Interrupt,
     InterruptResult,
@@ -32,16 +32,14 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roste
 )
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
-    NotCurrentHostError,
     OperationKey,
     OriginPrincipal,
     PrincipalNotAuthorizedError,
 )
-from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
 
 type AgentOperation = Snapshot | ReadStatus | LastMessage | Interrupt
 type AgentOperationResult = TurnSnapshot | StatusResult | LastMessageResult | InterruptResult
-type ReadAttachedStatus = Callable[[UUID, HostScopeCheck], Awaitable[AttachedRunStatus | None]]
+type ReadAttachedStatus = Callable[[UUID], Awaitable[AttachedRunStatus | None]]
 
 
 type ReadLiveness = Callable[[UUID], Awaitable[ClusterLiveness]]
@@ -104,44 +102,36 @@ class LocalAgentCalls:
     read_liveness: ReadLiveness | None = None
     last_contact: Callable[[UUID], datetime | None] | None = None
 
-    def _target_scope(self, target: UUID, principal: OriginPrincipal) -> HostScopeCheck:
-        def authorize(state: AuthorityState) -> None:
-            if not state.writable:
-                raise NotCurrentHostError("Agent operation target is not writable on this host")
-            if not self.writes.admit_inbound(principal, target):
-                raise PrincipalNotAuthorizedError(principal.value)
-
-        return authorize
-
     async def execute(
         self, target: UUID, operation: AgentOperation, principal: OriginPrincipal
     ) -> AgentOperationResult:
-        authorize = self._target_scope(target, principal)
+        _ = await asyncio.to_thread(self.writes.require_active, target)
+        if not self.writes.admit_inbound(principal, target):
+            raise PrincipalNotAuthorizedError(principal.value)
         if isinstance(operation, Snapshot):
-            return await asyncio.to_thread(self._snapshot, target, authorize)
+            return await asyncio.to_thread(self._snapshot, target)
         if isinstance(operation, ReadStatus):
-            return await self._read_target_status(target, authorize)
+            return await self._read_target_status(target)
         if isinstance(operation, LastMessage):
             if self.projection is None:
                 raise RuntimeError("Agent peer last message requires the Host projection reader")
-            text = await self.projection.read_latest_output(target, authorize=authorize)
+            text = await self.projection.read_latest_output(target)
             return LastMessageResult(text=text)
-        return await self._interrupt_selected(target, operation, principal, authorize)
+        return await self._interrupt_selected(target, operation, principal)
 
     async def _interrupt_selected(
         self,
         target: UUID,
         operation: Interrupt,
         principal: OriginPrincipal,
-        authorize: HostScopeCheck,
     ) -> InterruptResult:
         turn_id = operation.turn_id
         if operation.message is None:
             if turn_id is None:
-                _ = await asyncio.to_thread(self._snapshot, target, authorize)
+                _ = await asyncio.to_thread(self._snapshot, target)
                 return InterruptResult(interrupted=False, inbox_id=None)
             inbox_id = self.turns.running_inbox(target)
-            stopped = await self.turns.request_cancel(target, turn_id=turn_id, authorize=authorize)
+            stopped = await self.turns.request_cancel(target, turn_id=turn_id)
             return InterruptResult(interrupted=stopped, inbox_id=inbox_id if stopped else None)
         key = sha256(operation.operation_key.encode()).hexdigest()
         request = InboundRequest(
@@ -151,31 +141,25 @@ class LocalAgentCalls:
             InboxKind.PEER,
             operation.message,
         )
-        interrupted, inbox_id = await self.turns.interrupt_with_reason(
-            request, selected=turn_id, authorize=authorize
-        )
+        interrupted, inbox_id = await self.turns.interrupt_with_reason(request, selected=turn_id)
         return InterruptResult(interrupted=interrupted, inbox_id=inbox_id)
 
-    async def _read_target_status(self, target: UUID, authorize: HostScopeCheck) -> StatusResult:
+    async def _read_target_status(self, target: UUID) -> StatusResult:
         async def running() -> bool:
-            return await asyncio.to_thread(self._turn_status, target, authorize) == "running"
+            return await asyncio.to_thread(self._turn_status, target) == "running"
 
         return await read_local_status(
             target,
-            read_attached=lambda agent: self.read_attached_status(agent, authorize),
+            read_attached=self.read_attached_status,
             read_running=running,
             read_liveness=self.read_liveness,
             last_contact=self.last_contact,
         )
 
-    def _turn_status(self, target: UUID, authorize: HostScopeCheck) -> AgentRunStatus:
-        snapshot = self._snapshot(target, authorize)
+    def _turn_status(self, target: UUID) -> AgentRunStatus:
+        snapshot = self._snapshot(target)
         return "running" if snapshot.turn_id is not None else "idling"
 
-    def _snapshot(self, target: UUID, authorize: HostScopeCheck) -> TurnSnapshot:
-        with self.writes.local_turn_transaction(target, write=False, authorize=authorize) as (
-            _conn,
-            _,
-        ):
-            pass
+    def _snapshot(self, target: UUID) -> TurnSnapshot:
+        _ = self.writes.require_active(target)
         return TurnSnapshot(turn_id=self.turns.running_turn_id(target))

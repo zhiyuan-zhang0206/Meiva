@@ -49,7 +49,6 @@ from meiva_meta_harness.domain.birth.spawn_refusal import SpawnRefusedError
 from meiva_meta_harness.domain.inbox.host_write import (
     EXTERNAL_MCP_PRINCIPAL,
     NotCurrentHostError,
-    NotHomeError,
     OperationKey,
     OperationKeyConflictError,
     OriginPrincipal,
@@ -69,12 +68,7 @@ from meiva_meta_harness.fleet.agents.agent_call_wire import (
     RemoteSpawnCall,
     RemoteSpawnReply,
 )
-from meiva_meta_harness.host.net.peer_exchange import (
-    NOT_HOME_STATUS,
-    PeerHTTPStatusError,
-    PeerNotHomeReply,
-    PeerUnreachableError,
-)
+from meiva_meta_harness.host.net.peer_exchange import PeerHTTPStatusError, PeerUnreachableError
 
 
 class RemoteBirthHandler(Protocol):
@@ -168,29 +162,15 @@ class AgentPeerCalls:
         return reply
 
     def _require_source(self, source: UUID) -> None:
-        with self.writes.local_turn_transaction(source, write=False) as (_, state):
-            if not state.writable:
-                raise NotCurrentHostError("Agent operation requires its active source")
+        _ = self.writes.require_active(source)
 
-    # meiva:note
-    # A route can be stale: the directory remembered a node that is no longer the Agent's host,
-    # which answers `not_home`. Nothing was applied there, so the caller refreshes the directory
-    # once and asks again; a second `not_home` reaches the caller.
     async def _call(
         self,
         source: CallSource,
         target: UUID,
         operation: AgentOperation,
     ) -> AgentOperationResult:
-        try:
-            return await self._call_home(source, target, await self._home(target), operation)
-        except NotHomeError:
-            if self.delivery is None:
-                raise
-            home = await self.delivery.home_of(target)
-            if home is None:
-                raise
-        return await self._call_home(source, target, home, operation)
+        return await self._call_home(source, target, await self._home(target), operation)
 
     async def _call_home(
         self,
@@ -230,14 +210,6 @@ class AgentPeerCalls:
                 raise OperationKeyConflictError(
                     "Agent interruption operation key identifies another reason"
                 ) from exc
-            if exc.status == NOT_HOME_STATUS:
-                try:
-                    not_home = PeerNotHomeReply.model_validate_json(exc.body)
-                except ValueError as error:
-                    raise PeerContractError(
-                        "Agent operation not_home reply has no valid body"
-                    ) from error
-                raise NotHomeError(target, not_home.host) from exc
             raise
         if (reply.action, reply.sender, reply.audience, reply.agent) != (
             AGENT_CALL_REPLY,
@@ -259,16 +231,11 @@ class AgentPeerCalls:
             else await delivery.home_of(target)
         )
         if home is None:
-            raise NotCurrentHostError("Agent operation requires a known target host")
+            raise NotCurrentHostError(f"no machine hosts agent {target}")
         return home
 
     def _local_home(self, target: UUID) -> AgentHome | None:
-        try:
-            route = self.writes.read_route_snapshot(target)
-        except NotCurrentHostError:
-            return None
-        local = self.writes.node.local_node
-        return AgentHome(local) if route.host_node == local else None
+        return AgentHome(self.writes.node.local_node) if self.writes.hosts(target) else None
 
     async def spawn_remote(
         self,

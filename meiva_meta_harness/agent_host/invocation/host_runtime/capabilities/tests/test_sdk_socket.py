@@ -536,7 +536,7 @@ async def test_a_call_reported_twice_is_booked_once_for_the_caller(tmp_path: Pat
     for _ in range(2):
         answer = await sdk_routes.dispatch(host.service, caller, RecordModelCall(call=_CALL))
         assert answer == ModelCallRecorded()
-    with host.writes.local_turn_transaction(ROOT, write=False) as (conn, _authority):
+    with host.writes.local_turn_transaction(ROOT, write=False) as (conn, _):
         booked = conn.execute(
             "SELECT call_id, model, tokens_in, cost_usd FROM host_llm_usage_ledger"
         ).fetchall()

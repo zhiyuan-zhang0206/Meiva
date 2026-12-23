@@ -22,10 +22,9 @@ from base.api_contracts.harness.values import TimelineItem
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalWrites,
-    HostScopeCheck,
-    client_owned_home,
-    require_managed,
+    require_host_runner,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     read_delivery_interrupt,
     record_delivery_batch,
@@ -125,20 +124,29 @@ class LaneRecords:
     async def _run[T](self, step: Callable[[], T]) -> T:
         return await asyncio.get_running_loop().run_in_executor(self._thread, step)
 
-    async def _write[T](self, agent: UUID, step: Callable[[Connection], T]) -> T | None:
-        """`step` in one write transaction, or None where this Host may not write the Agent."""
+    async def _write[T](self, agent: UUID, step: Callable[[Connection], T]) -> T:
+        """`step` in one write transaction."""
+
+        def write() -> T:
+            with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
+                return step(conn)
+
+        return await self._run(write)
+
+    async def _write_own[T](self, agent: UUID, step: Callable[[Connection], T]) -> T | None:
+        """`step` in one write transaction, or None where a client runs the Agent."""
 
         def write() -> T | None:
-            with self.writes.local_turn_transaction(agent, write=True) as (conn, authority):
-                return step(conn) if authority.writable else None
+            with self.writes.local_turn_transaction(agent, write=True) as (conn, hosted):
+                return step(conn) if hosted.runner is Runner.HOST else None
 
         return await self._run(write)
 
     async def new_inputs(self, agent: UUID, after: int) -> NewInputs:
         def read() -> NewInputs:
             cursor, found = after, list[HostInboundFact]()
-            with self.writes.local_turn_transaction(agent, write=False) as (conn, authority):
-                if not authority.writable or client_owned_home(conn):
+            with self.writes.local_turn_transaction(agent, write=False) as (conn, hosted):
+                if hosted.runner is not Runner.HOST:
                     return NewInputs(after, ())
                 while rows := read_inbound_facts(conn, agent, after_id=cursor, limit=_PAGE):
                     cursor = rows[-1].receipt.inbox_id
@@ -151,8 +159,8 @@ class LaneRecords:
 
     async def newest_input(self, agent: UUID) -> int:
         def read() -> int:
-            with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
-                require_managed(conn)
+            with self.writes.local_turn_transaction(agent, write=False) as (conn, hosted):
+                require_host_runner(hosted)
                 return newest_inbox_id(conn)
 
         return await self._run(read)
@@ -163,12 +171,10 @@ class LaneRecords:
         at = self.now().isoformat()
 
         def record(conn: Connection) -> bool:
-            if client_owned_home(conn):
-                return False
             record_delivery_batch(conn, batch.key, ids, agent=agent, created_at=at)
             return True
 
-        return await self._write(agent, record) or False
+        return await self._write_own(agent, record) or False
 
     async def mark_delivered(
         self, agent: UUID, inbox_ids: Sequence[int]
@@ -176,8 +182,6 @@ class LaneRecords:
         ids, at = tuple(dict.fromkeys(inbox_ids)), normalize_utc_iso(self.now().isoformat())
 
         def mark(conn: Connection) -> tuple[TimelineItemV4, ...]:
-            if client_owned_home(conn):
-                return ()
             store = TimelineStoreV4()
             marked = (
                 store.mark_inbox_completed(conn, inbox_id, ended_at=at, promote_to_tail=True)
@@ -185,7 +189,7 @@ class LaneRecords:
             )
             return tuple(item for item in marked if item is not None)
 
-        return (await self._write(agent, mark) or ()) if ids else ()
+        return (await self._write_own(agent, mark) or ()) if ids else ()
 
     async def open_turn(self, agent: UUID, turn: OpenTurn) -> None:
         await self._write(agent, lambda conn: self._record_open(conn, agent, turn))
@@ -224,10 +228,9 @@ class LaneRecords:
         at = self.now()
 
         def publish(conn: Connection) -> None:
-            if not client_owned_home(conn):
-                _ = append_inline_publication(conn, key, message, created_at=at)
+            _ = append_inline_publication(conn, key, message, created_at=at)
 
-        await self._write(agent, publish)
+        await self._write_own(agent, publish)
 
     async def close_steps(
         self, agent: UUID, running_turn: str | None
@@ -235,11 +238,9 @@ class LaneRecords:
         """Close the steps that a turn other than `running_turn` left open."""
 
         def close(conn: Connection) -> tuple[TimelineItemV4, ...]:
-            if client_owned_home(conn):
-                return ()
             return tuple(TimelineStoreV4().interrupt_streaming(conn, running_turn=running_turn))
 
-        return await self._write(agent, close) or ()
+        return await self._write_own(agent, close) or ()
 
     async def save_step(
         self,
@@ -298,13 +299,10 @@ class LaneRecords:
 
         return await self._write(agent, save)
 
-    async def check_managed(self, agent: UUID, authorize: HostScopeCheck | None) -> None:
+    async def check_host_runner(self, agent: UUID) -> None:
         def check() -> None:
-            with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
-                conn,
-                _,
-            ):
-                require_managed(conn)
+            with self.writes.local_turn_transaction(agent, write=False) as (_conn, hosted):
+                require_host_runner(hosted)
 
         await self._run(check)
 
@@ -312,8 +310,6 @@ class LaneRecords:
         self,
         request: InboundRequest,
         running: Callable[[], StoppedTurn | None],
-        *,
-        authorize: HostScopeCheck,
     ) -> tuple[str | None, int | None]:
         """Take a message that stops the turn `running` names, once. A crash from then on does not
         resume that turn.
@@ -324,11 +320,8 @@ class LaneRecords:
 
         def accept() -> tuple[str | None, int | None]:
             agent = request.agent
-            with self.writes.local_turn_transaction(agent, write=True, authorize=authorize) as (
-                conn,
-                _,
-            ):
-                require_managed(conn)
+            with self.writes.local_turn_transaction(agent, write=True) as (conn, hosted):
+                require_host_runner(hosted)
                 accepted = self.writes.stage_inbound(conn, request, target=agent)
                 inbox_id = accepted.receipt.inbox_id
                 if not accepted.inserted:

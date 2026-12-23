@@ -29,6 +29,7 @@ from base.api_contracts.host.status import (
 from base.api_contracts.identity import parse_agent_uuid
 from base.api_contracts.runtime_event import MAX_SEQ
 from meiva.support.credentials import relative_credentials_path
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.host_deploy import LocalDeployConfig
 
 from .host_json import host_json_document
@@ -61,11 +62,6 @@ class StrictJSON(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
-class RouteConfig(StrictJSON):
-    agent: UUID
-    host_node: HostName
-
-
 class MeivaHarnessProfile(StrictJSON):
     thread_id: InboxID | None = None
     """Only for an Agent born with a number-keyed thread; unset keys the thread by UUID."""
@@ -89,19 +85,17 @@ class ChatBirthConfig(StrictJSON):
         return self
 
 
-class _ConfiguredRoute(RouteConfig):
-    workspace: Path
-    activate: bool
-
-
-class AgentConfig(_ConfiguredRoute):
-    """One local Agent. `parent` is the caller that created it, on any host; `label` and
+class AgentConfig(StrictJSON):
+    """One Agent on this host. `parent` is the caller that created it, on any host; `label` and
     `display_to_user` are what it was born with, and the user's own label or view overrides them."""
 
+    agent: UUID
+    workspace: Path
+    activate: bool
     harness: Literal[Harness.MEIVA, Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY] = (
         Harness.CLAUDE_CODE
     )
-    record_free: bool = False
+    runner: Runner = Runner.HOST
     parent: UUID7 | None = None
     label: str | None = None
     display_to_user: bool = True
@@ -224,17 +218,12 @@ class HostConfig(NodeConfig):
     """The runtime configuration: the `host.json` bootstrap plus the host.db Agent registry."""
 
     agents: list[AgentConfig] = Field(default_factory=list)
-    routes: list[RouteConfig] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_roster(self) -> Self:
-        ids = [parse_agent_uuid(entry.agent) for entry in (*self.agents, *self.routes)]
+        ids = [parse_agent_uuid(entry.agent) for entry in self.agents]
         if len(set(ids)) != len(ids):
-            raise ValueError("agent IDs in agents and routes must be unique")
-        if any(entry.host_node != self.node for entry in self.agents):
-            raise ValueError("a configured agent must be hosted on this node")
-        if any(route.host_node == self.node for route in self.routes):
-            raise ValueError("a route must name another node")
+            raise ValueError("agent IDs must be unique")
         return self
 
     @model_validator(mode="after")
@@ -253,7 +242,7 @@ class HostConfig(NodeConfig):
         for agent in self.agents:
             if (
                 agent.activate
-                and (agent.harness is Harness.MEIVA or not agent.record_free)
+                and (agent.harness is Harness.MEIVA or agent.runner is not Runner.CLOUD)
                 and self.executable_for(agent.harness) is None
             ):
                 raise ValueError(f"{agent.harness.value} requires an executable")
@@ -293,11 +282,8 @@ def load_registry_config(bootstrap: NodeConfig, *, home: Path) -> HostConfig:
 
 def compose_node_json(bootstrap: NodeConfig, stored: StoredRegistry) -> str:
     head = bootstrap.model_dump_json(exclude_unset=True)[1:-1]
-    parts = [
-        f'"agents":[{",".join(stored.entries["configured"])}]',
-        f'"routes":[{",".join(stored.entries["route"])}]',
-    ]
-    return "{" + ",".join(part for part in (head, *parts) if part) + "}"
+    agents = f'"agents":[{",".join(stored.entries)}]'
+    return "{" + ",".join(part for part in (head, agents) if part) + "}"
 
 
 def read_host_json(path: Path, *, home: Path) -> bytes:

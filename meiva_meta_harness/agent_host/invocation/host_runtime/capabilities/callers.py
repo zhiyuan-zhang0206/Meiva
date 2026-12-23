@@ -12,8 +12,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
-from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
-
 
 @dataclass(frozen=True, slots=True)
 class CapabilityRouting:
@@ -53,6 +51,3 @@ class DetachedShellCaller:
 @dataclass(frozen=True, slots=True)
 class UserCaller:
     node: str
-
-
-type UserAuthorize = Callable[[AuthorityState], None]

@@ -3,13 +3,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
-from typing import Annotated, Final, Literal, Self
+from typing import Annotated, Final
 
 import httpx
 from httpx import USE_CLIENT_DEFAULT
 from pydantic import BaseModel, ConfigDict, Field
 
-NOT_HOME_STATUS: Final[int] = 421
 HOST_QUIESCE_PATH: Final[str] = "/host-local/quiesce"
 # Claiming and copying fleet aliases between hosts (peer listener).
 FLEET_ALIASES_PEER_PATH: Final[str] = "/host-local/fleet-aliases"
@@ -23,19 +22,6 @@ class PeerErrorReply(_Wire):
     """The error body every host-local peer route returns on a refusal."""
 
     error: Annotated[str, Field(min_length=1)]
-
-
-class PeerNotHomeReply(_Wire):
-    """`not_home`: the addressed Agent's host is another node (when known)."""
-
-    model_config = ConfigDict(serialize_by_alias=True)
-
-    code: Literal["not_home"]
-    host: str | None = Field(alias="host_node")
-
-    @classmethod
-    def for_host(cls, host: str | None) -> Self:
-        return cls(code="not_home", host_node=host)
 
 
 class HostQuiesceRequest(_Wire):

@@ -6,13 +6,7 @@ from pathlib import Path
 import httpx
 from pydantic import TypeAdapter
 
-from meiva_meta_harness.agent_host.invocation.host_authority.authority_store import (
-    AgentAuthorityStore,
-)
-from meiva_meta_harness.domain.peer_contract.tests.ids import (
-    AGENT,
-    CLUSTER,
-)
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 from tests.integration.browser_http.node_fixture import (
@@ -36,8 +30,6 @@ async def test_the_roster_lists_an_archived_agent_without_touching_its_database(
     directory.mkdir(parents=True)
     database = directory / "agent.db"
     AGENT_DB.ensure(database, darwin=False, timeout_s=3)
-    with AGENT_DB.write(database, darwin=False, timeout_s=3) as conn:
-        AgentAuthorityStore(CLUSTER, AGENT, "mini").initialize(conn)
     before = sha256(database.read_bytes()).digest()
     config = configure_node(home, host_port, activate=False)
     async with (
@@ -68,7 +60,7 @@ async def test_the_roster_lists_an_archived_agent_without_touching_its_database(
         finally:
             _ = saved.rename(database)
 
-        _move_to_another_host(home)
+        _take_off_this_host(home)
         roster = await web.get("/api/agents")
         assert roster.status_code == 200
         assert _RECEIPT.validate_json(roster.content) == {"agents": [], "unavailable_hosts": []}
@@ -76,10 +68,7 @@ async def test_the_roster_lists_an_archived_agent_without_touching_its_database(
     assert not (home / ".claude" / "launches").exists()
 
 
-def _move_to_another_host(home: Path) -> None:
+def _take_off_this_host(home: Path) -> None:
     with HOST_DB.write(home / "state" / "host.db", darwin=False, timeout_s=3) as conn:
-        moved = conn.execute(
-            "UPDATE host_agent_registry SET host_node = 'air' WHERE agent_uuid = ?",
-            (str(AGENT),),
-        )
+        moved = conn.execute("DELETE FROM host_agent_registry WHERE agent_uuid = ?", (str(AGENT),))
     assert moved.rowcount == 1

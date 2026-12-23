@@ -3,7 +3,7 @@
 Cloud Personal Agents such as Claude Duet and ChatGPT use the public `/mcp`
 OAuth surface. Browser consent authenticates with the Meiva token without
 requiring an Agent UUID; API callers may optionally bind an OAuth client to an
-operator-selected record-free Agent. Agent databases hold Inbox items, replies,
+operator-selected cloud Agent. Agent databases hold Inbox items, replies,
 questions, steps and consumption acknowledgements. The Host database holds OAuth
 credentials, wakeability, webhook subscriptions and separate delivery and
 pull observations.

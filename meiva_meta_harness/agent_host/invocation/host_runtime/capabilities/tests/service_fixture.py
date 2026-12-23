@@ -34,13 +34,9 @@ from meiva.support.host_sdk import (
     ReadAgentStatus,
     SpawnAgent,
 )
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_hosts,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
-    HostScopeCheck,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.callers import (
     CapabilityRouting,
@@ -84,6 +80,7 @@ from meiva_meta_harness.agent_host.invocation.host_schedules import (
     HostScheduleEngine,
     ScriptLaunch,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest, OperationKey
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_visibility
@@ -210,17 +207,14 @@ class RecordedTurns:
     stopped_inbox: int | None = None
     canceled: list[tuple[UUID, str]] = field(default_factory=list[tuple[UUID, str]])
 
-    async def read_latest_reply(self, agent: UUID, *, authorize: HostScopeCheck) -> str | None:
-        del authorize
+    async def read_latest_reply(self, agent: UUID) -> str | None:
         return self.replies.get(agent)
 
     async def queue_compact(self, agent: UUID, operation_key: str) -> None:
         raise AssertionError(f"Unexpected compact request for {agent}: {operation_key}")
 
-    async def read_reply(
-        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
-    ) -> str | None:
-        del inbox_id, authorize
+    async def read_reply(self, agent: UUID, inbox_id: int) -> str | None:
+        del inbox_id
         return self.replies.get(agent)
 
     def running_inbox(self, agent: UUID) -> int | None:
@@ -230,16 +224,15 @@ class RecordedTurns:
         return self.active_turns.get(agent)
 
     async def interrupt_with_reason(
-        self, request: InboundRequest, *, selected: str | None, authorize: HostScopeCheck
+        self,
+        request: InboundRequest,
+        *,
+        selected: str | None,
     ) -> tuple[bool, int | None]:
-        del authorize
         self.interrupts.append((request, selected))
         return selected is not None, self.stopped_inbox
 
-    async def request_cancel(
-        self, agent: UUID, *, turn_id: str, authorize: HostScopeCheck | None = None
-    ) -> bool:
-        del authorize
+    async def request_cancel(self, agent: UUID, *, turn_id: str) -> bool:
         self.canceled.append((agent, turn_id))
         return turn_id == self.running_turn_id(agent)
 
@@ -316,7 +309,6 @@ class RecordedCalls:
 def _born(agent: UUID, parent: UUID, label: str | None) -> AgentConfig:
     return AgentConfig(
         agent=agent,
-        host_node="mini",
         workspace=Path("/workspaces") / str(agent),
         activate=True,
         parent=parent,
@@ -496,12 +488,12 @@ def capability_host(
     for agent in (ROOT, CHILD):
         (agents_dir / str(agent)).mkdir(parents=True, exist_ok=True)
         writes.activate(agent)
-    record_hosts(db, "mini", (ROOT, "mini"), (CHILD, "mini"), (GRANDCHILD, "air"))
+    record_hosted(db, ROOT, CHILD)
     peer = RecordedPeer() if peer is None else peer
 
-    async def latest_reply(agent: UUID, authorize: HostScopeCheck) -> str | None:
+    async def latest_reply(agent: UUID) -> str | None:
         def inline() -> str | None:
-            with writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
+            with writes.local_turn_transaction(agent, write=False) as (
                 conn,
                 _,
             ):
@@ -517,7 +509,7 @@ def capability_host(
         found = await asyncio.to_thread(inline)
         if found is not None:
             return found
-        return await peer.turns.read_latest_reply(agent, authorize=authorize)
+        return await peer.turns.read_latest_reply(agent)
 
     access = PeerAccess(
         writes=writes,
@@ -568,13 +560,7 @@ def capability_host(
         roster_facts=lambda agents: {agent: RosterFacts(None, True, None) for agent in agents},
         peer=access,
         send_schedule_message=sink.from_node if with_sender else None,
-        self_access=SelfAccess(
-            writes=writes,
-            inbox=None,
-            questions=None,
-            steps=None,
-            record_free_check=lambda _conn: None,
-        ),
+        self_access=SelfAccess(writes=writes, inbox=None, questions=None, steps=None),
         lifecycle=lifecycle,
         user=UserAccess(),
     )

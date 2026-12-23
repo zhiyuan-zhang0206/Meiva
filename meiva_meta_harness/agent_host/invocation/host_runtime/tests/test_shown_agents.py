@@ -16,13 +16,11 @@ from base.api_contracts.conversation.live_chat import (
     LiveUserAgent,
     SetChatVisibility,
 )
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     background,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
 
@@ -58,7 +56,7 @@ class _Host:
         for agent in agents:
             (root / str(agent)).mkdir()
             self.writes.activate(agent)
-            record_local(node.host_db, node.local_node, agent)
+            record_hosted(node.host_db, agent)
         activity = UserActivity(
             self.writes,
             dict.fromkeys(agents, Harness.MEIVA),

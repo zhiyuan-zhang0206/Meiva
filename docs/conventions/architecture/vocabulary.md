@@ -199,7 +199,6 @@ change. The stations are those of the
 | Retired name | What it is | Replacement | Owner |
 |---|---|---|---|
 | `node_entry.py` (`node_entry_script`) | the launchd shim that every host plist runs | `host_entry.py` | Station 1 (S3) |
-| `host_node` (`ensure_host_node_column`, `HostNode*`) | agent registry column: the host an agent lives on | `host` | Station 2 |
 | `machines` table | `host.db` table of the cluster's hosts | `hosts` | Station 2 |
 | `list_machines` | external MCP tool | `list_hosts` | Station 3/5 |
 | `machine` in `meiva.agents.spawn(machine=...)` and in roster rows | SDK, HTTP and MCP fields | `host` | Station 3/5 |
@@ -240,7 +239,7 @@ it, with no owner and no shim:
 | `operator`, `Operator*`, `operator_*`, `OPERATOR_*` | `user`, `User*`, `user_*`, `USER_*` |
 
 A name in the second table that mirrors a persisted or wire name in the first, such as a
-variable that holds the `host_node` column, follows that name's owner.
+variable that holds rows of the `machines` table, follows that name's owner.
 
 ## The vocabulary lint
 

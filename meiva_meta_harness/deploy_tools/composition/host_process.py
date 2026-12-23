@@ -237,7 +237,7 @@ def _combined_schedule_work(
 ) -> Callable[[UUID], Awaitable[tuple[BackgroundItem, ...]]]:
     async def schedule_work(agent: UUID) -> tuple[BackgroundItem, ...]:
         managed = delivery_service.schedule_work(agent)
-        if agent not in clients.signals.bridged_agents:
+        if agent not in clients.signals.bridge_agents:
             return managed
         now = now_epoch()
         attached = await asyncio.to_thread(clients.status.background_work, agent)
@@ -252,7 +252,7 @@ def _attached_displays(
 ) -> Callable[[UUID], bool]:
     def displays(agent: UUID) -> bool:
         return base_displays(agent) and (
-            agent not in clients.signals.bridged_agents
+            agent not in clients.signals.bridge_agents
             or clients.identity.active_binding(agent) is not None
         )
 
@@ -266,7 +266,7 @@ def _initial_workspaces(
     return {
         entry.agent: provisioned.workspaces.get(entry.agent, entry.workspace)
         for entry in agents
-        if entry.agent not in provisioned.record_free_agents
+        if entry.agent not in provisioned.cloud_agents
     }
 
 
@@ -329,7 +329,7 @@ async def serve_host(
     )
     home, process, writes = instance.home, local.process, local.writes
     config, provisioned = process.config, local.provisioned
-    client_owned = provisioned.attached_agents | provisioned.record_free_agents
+    client_run = provisioned.bridge_agents | provisioned.cloud_agents
     async with AsyncExitStack() as serving:
         peer = await start_peer_worker(
             serving,
@@ -378,14 +378,14 @@ async def serve_host(
             writes,
             process,
             home,
-            local.active - client_owned,
+            local.active - client_run,
             harness,
             sdk,
             watch,
             usage,
         )
         provider_roster.update(
-            {entry.agent: entry.harness for entry in config.agents if entry.agent in client_owned}
+            {entry.agent: entry.harness for entry in config.agents if entry.agent in client_run}
         )
         await _run_live_services(
             home,
@@ -498,7 +498,7 @@ async def _run_live_services(
             provider_roster,
             worker_identities,
             _initial_workspaces(config.agents, provisioned),
-            clients.signals.bridged_agents,
+            clients.signals.bridge_agents,
         )
         alias_sync, birth_service = await start_births(
             managed,
@@ -794,7 +794,7 @@ def _start_host_background(
     alias_sync: FleetAliasSync,
     stop: asyncio.Event,
 ) -> None:
-    workers.start_active(provisioned.attached_agents | provisioned.record_free_agents)
+    workers.start_active(provisioned.bridge_agents | provisioned.cloud_agents)
     _ = tasks.create_task(shells.sweep_loop(stop))
     _ = tasks.create_task(live_status.sync_loop(stop))
     _ = tasks.create_task(hub.run_webhook_worker(stop))

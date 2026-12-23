@@ -8,13 +8,11 @@ from uuid import UUID
 from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus
 from base.api_contracts.external_bridge.wire import BridgeBinding, BridgeProjection
 from base.api_contracts.harness.values import TimelineItem
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
     apply_events,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 
@@ -63,7 +61,7 @@ def test_bridge_projection_preserves_started_at_and_clamps_negative_spans(
     (tmp_path / str(AGENT)).mkdir()
     writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, _NoWake())
     writes.activate(AGENT)
-    record_local(node.host_db, node.local_node, AGENT)
+    record_hosted(node.host_db, AGENT)
 
     events = [
         _work_proj(

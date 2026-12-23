@@ -17,14 +17,12 @@ from base.lm.harness import HarnessSession
 from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.external.host_projection import ExternalRecordSource
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalNode,
     HostLocalWrites,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnStatus,
 )
@@ -55,7 +53,7 @@ def _activate(home: Path) -> HostLocalWrites:
     )
     writes = HostLocalWrites(node, lambda _, target: target == AGENT, _Wake())
     writes.activate(AGENT)
-    record_local(writes.node.host_db, writes.node.local_node, AGENT)
+    record_hosted(writes.node.host_db, AGENT)
     return writes
 
 

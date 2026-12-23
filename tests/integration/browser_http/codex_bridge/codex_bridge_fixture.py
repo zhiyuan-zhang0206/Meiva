@@ -53,6 +53,8 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.
     bridge_credentials,
     bridge_routes,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import set_runner
 from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 from meiva_meta_harness.browser_http.contracts.routes import BRIDGE_ADMIN_REVOKE
 from meiva_meta_harness.browser_http.external_mcp import EventHub
@@ -241,8 +243,7 @@ def host_fixture(tmp_path: Path) -> HostFixture:
         host.writes.node.commit_gate,
         lambda: _LOCAL_TOKEN,
     )
-    with host.writes.local_turn_transaction(ROOT, write=True) as (conn, _):
-        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+    set_runner(host.writes.node.host_db, ROOT, Runner.BRIDGE)
     hub = EventHub(clock=lambda: _NOW)
     service = HostBridgeProtocol(
         host.writes,

@@ -53,7 +53,6 @@ def _numberless_agent(home: Path, agent: UUID) -> JsonValue:
     workspace.mkdir()
     return {
         "agent": str(agent),
-        "host_node": "mini",
         "workspace": str(workspace),
         "activate": True,
         "display_to_user": False,

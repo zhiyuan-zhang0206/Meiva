@@ -18,7 +18,7 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.open_question import OpenQuestionsFeed, QuestionsChanged
 from meiva_meta_harness.agent_host.invocation.external.host_commands import HostCommands
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
-from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
+from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
     ChatViewSubmission,
 )
@@ -53,9 +53,7 @@ class UserDelivery(Protocol):
 
     async def queue_compact(self, agent: UUID, operation_key: str) -> None: ...
 
-    async def request_cancel(
-        self, agent: UUID, *, turn_id: str, authorize: HostScopeCheck | None = None
-    ) -> bool: ...
+    async def request_cancel(self, agent: UUID, *, turn_id: str) -> bool: ...
 
 
 class UserRouteActions:
@@ -78,34 +76,22 @@ class UserRouteActions:
 
     def require_agent(self, raw: UUID) -> UUID: ...
     def _timeline_changed(self, agent: UUID) -> None: ...
-    async def _query_timeline(
-        self, query: UserTimelinePage, *, authorize: HostScopeCheck | None = None
-    ) -> JSONAnswer: ...
-    async def _commit_message(
-        self, message: UserSubmit, *, authorize: HostScopeCheck | None = None
-    ) -> JSONAnswer: ...
-    def _write_chat_view(
-        self, request: ChatViewSubmission, authorize: HostScopeCheck
-    ) -> JSONAnswer: ...
+    async def _query_timeline(self, query: UserTimelinePage) -> JSONAnswer: ...
+    async def _commit_message(self, message: UserSubmit) -> JSONAnswer: ...
+    def _write_chat_view(self, request: ChatViewSubmission) -> JSONAnswer: ...
 
-    async def _user_timeline(
-        self, request: UserTimelinePage, authorize: HostScopeCheck | None
-    ) -> JSONAnswer:
-        return await self._query_timeline(request, authorize=authorize)
+    async def _user_timeline(self, request: UserTimelinePage) -> JSONAnswer:
+        return await self._query_timeline(request)
 
-    async def _user_send_message(
-        self, request: UserSubmit, authorize: HostScopeCheck | None
-    ) -> JSONAnswer:
-        return await self._commit_message(request, authorize=authorize)
+    async def _user_send_message(self, request: UserSubmit) -> JSONAnswer:
+        return await self._commit_message(request)
 
-    async def _user_activity(
-        self, query: UserActivityQuery, authorize: HostScopeCheck | None
-    ) -> JSONAnswer:
+    async def _user_activity(self, query: UserActivityQuery) -> JSONAnswer:
         agent = self.require_agent(query.agent)
         if self.usage_activity is None:
             return _json(404, {"error": "agent activity usage is unavailable"})
         hours = None if query.hours is None else int(query.hours)
-        activity = await asyncio.to_thread(self.usage_activity, agent, hours, authorize)
+        activity = await asyncio.to_thread(self.usage_activity, agent, hours)
         return _json(200, activity.model_dump(mode="json"))
 
     async def _user_questions(
@@ -113,7 +99,6 @@ class UserRouteActions:
         _action: str,
         query: UserAgentTarget | UserAnswerQuestions,
         agent: UUID,
-        authorize: HostScopeCheck,
     ) -> JSONAnswer:
         if self.questions is None:
             return _json(404, {"error": "questions are unavailable"})
@@ -125,7 +110,6 @@ class UserRouteActions:
                 query.answers,
                 OperationKey(query.operation_key),
                 self.local_principal,
-                authorize,
             )
             if isinstance(answer, ResolvedQuestions):
                 if answer.inserted:
@@ -142,16 +126,14 @@ class UserRouteActions:
                 409,
                 QuestionsChanged(code="questions_changed", open=answer).model_dump(mode="json"),
             )
-        open_questions = await asyncio.to_thread(self.questions.read, agent, authorize)
+        open_questions = await asyncio.to_thread(self.questions.read, agent)
         return _json(200, OpenQuestionsFeed(open=open_questions).model_dump(mode="json"))
 
-    async def _user_steps(
-        self, _query: UserAgentTarget, agent: UUID, authorize: HostScopeCheck
-    ) -> JSONAnswer:
+    async def _user_steps(self, _query: UserAgentTarget, agent: UUID) -> JSONAnswer:
         if self.steps is None:
             return _json(404, {"error": "steps are unavailable"})
         _ = self.require_agent(agent)
-        snapshot = await asyncio.to_thread(self.steps.read, agent, authorize)
+        snapshot = await asyncio.to_thread(self.steps.read, agent)
         return _json(200, snapshot.model_dump(mode="json"))
 
     async def _user_slash_commands(
@@ -166,16 +148,13 @@ class UserRouteActions:
             return _json(200, CommandsResponse(commands=[]).model_dump(mode="json"))
         return await asyncio.to_thread(self.commands.agent_response, harness=self.agents[agent])
 
-    async def _user_files(
-        self, action: FilesAction, query: BaseModel, agent: UUID, authorize: HostScopeCheck
-    ) -> JSONAnswer:
+    async def _user_files(self, action: FilesAction, query: BaseModel, agent: UUID) -> JSONAnswer:
         _ = self.require_agent(agent)
         files = UserFiles(
             self.writes,
             self.local_principal,
             agent,
             self.workspaces.get(agent),
-            authorize,
             self.linked_files,
             self.alias_for(agent),
             partial(self._timeline_changed, agent),
@@ -183,10 +162,13 @@ class UserRouteActions:
         return await files.respond(action, user_payload(query))
 
     async def _user_write_view(
-        self, _action: str, request: ChatViewSubmission, agent: UUID, authorize: HostScopeCheck
+        self,
+        _action: str,
+        request: ChatViewSubmission,
+        agent: UUID,
     ) -> JSONAnswer:
         _ = agent
-        return await asyncio.to_thread(self._write_chat_view, request, authorize)
+        return await asyncio.to_thread(self._write_chat_view, request)
 
     async def _user_local_send(self, _request: AgentSend) -> JSONAnswer:
         raise RuntimeError("User local send requires an Agent message delivery")

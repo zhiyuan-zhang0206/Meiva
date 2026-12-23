@@ -29,9 +29,9 @@ with `.venv/bin/python scripts/codegen/dump_capability_reference.py`; the
 User operations are rows in the same table with an `user` binding: the
 strict request contract in `user/contracts.py`, the wire action (for an
 `user-scoped` or peer call), the host-local route path, the placement rule
-(`local`, `current`, `routed` or `scoped`) and the `HostCapabilityService`
+(`local`, `routed` or `scoped`) and the `HostCapabilityService`
 method. `user/bindings.py` owns the rows; `routes.py` mounts the local routes
-from the table, `CurrentPlacement` routes the current-placement rows and the
+from the table and the
 `user-scoped` handler dispatches by action from the same map. Browser HTTP
 and the CLI keep their paths, wire shapes and CLI output; they are the edge.
 
@@ -51,8 +51,8 @@ Any JSON-equivalent body, such as whitespace-padded `{ }`, is accepted. Status,
 usage, balances, attention and schedule routes keep no separate raw-body
 validation or per-route error strings.
 
-`cancel` and `configure` remain on their existing routes. `user_routing/current_placement.py`
-applies the table row's action and request model.
+`cancel` and `configure` remain on their existing routes; `routes.py` relays both to the
+Agent's host.
 `user_routing/route_actions.py` holds the LocalRoutes callback mixin that binds the host
 state to the rows.
 
@@ -105,7 +105,7 @@ state to the rows.
   callbacks.
 - `callers.py` holds the caller principals (`AgentCaller`,
   `ScheduleProcessCaller`, `DetachedShellCaller`, `ExternalCaller`,
-  `UserCaller`), the `UserAuthorize` scope type and routing facts shared
+  `UserCaller`) and routing facts shared
   by the table, routes and handlers.
 - `handlers.py` holds the transport adapters that shape one row's SDK socket or
   `/mcp` request into a service call and its strict wire result. `bindings.py`
@@ -236,7 +236,7 @@ state to the rows.
   UUID. Over `/mcp`, every self/UI tool requires a
   verified `caller` (known agent UUID plus `X-Meiva-Agent-UUID` agreement when
   supplied), and an ordinary cluster agent is refused its own runtime's tools
-  unless its home is record-free or it presents the current paired client
+  unless it is a cloud Agent or it presents the current paired client
   binding. The user provisions each cloud conversation's identity, and
   returning conversations reuse their UUID. Over the socket,
   `identity` honors `self.AGENT_ID` and `self.ALIAS` (both); `ask_user`,
@@ -256,12 +256,10 @@ state to the rows.
   `unauthorized` without a restart hook; `self_timeline` honors `self.timeline`,
   answers `unavailable` without a reader.
 - User HTTP operations keep their existing paths, wire shapes, CLI and
-  alias routing. The table row owns the strict request contract, placement and
-  authority rule: `current` rows resolve the Agent's current placement through
-  `CurrentPlacement` and authorize the local host scope; `routed` rows relay to
-  the Agent's host and fall back to the local effect (the commands row forwards
-  an Agent-scoped query and falls back to the local command list on a remote
-  `503`; a query with no Agent stays local); `scoped` rows are reached only
+  alias routing. The table row owns the strict request contract and placement:
+  `routed` rows relay to the Agent's host and fall back to the local effect (the
+  commands row forwards an Agent-scoped query and falls back to the local command
+  list on a remote `503`; a query with no Agent stays local); `scoped` rows are reached only
   through `user-scoped` (and a peer relay) with the expected Agent checked
   centrally; `local` rows are host-only user reads. The Agent's number is
   resolved in the host before the row runs; hidden workers resolve like any
@@ -298,7 +296,7 @@ the real `HostShells` error, completion-token and PTY-backed shell cases run in
 `meiva_meta_harness/deploy_tools/composition/tests/host/test_host_shells.py`. The peer
 socket, bridge and direct service tests cover the strict contracts, remote status/spawn/interrupt calls and exact result keys.
 The external-MCP bridge and interactions tests cover the self/UI family through
-authenticated `/mcp`: record-free and paired-client success, strict output
+authenticated `/mcp`: cloud and paired-client success, strict output
 schemas, header disagreement, unknown caller and ordinary-agent refusal, plus
 the SDK agent/schedule-process refusals. `tests/test_user_bindings.py`
 covers the user rows' strict contracts, unique action/route composition and

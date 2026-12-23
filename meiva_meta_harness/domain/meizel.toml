@@ -3,6 +3,6 @@ exports = ["birth", "inbox", "model", "peer_contract", "timeline", "to_user", "u
 
 [uses]
 "birth" = ["model"]
-"inbox" = ["peer_contract", "timeline"]
+"inbox" = ["timeline"]
 "to_user" = ["timeline"]
 "upload_delivery" = ["to_user"]

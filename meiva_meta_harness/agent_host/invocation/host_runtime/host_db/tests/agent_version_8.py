@@ -3,6 +3,7 @@
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from uuid import UUID
 
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_9 import (
     downgrade_to_version_9,
@@ -82,6 +83,26 @@ DROP TABLE current_bindings;
 PRAGMA user_version = 8;
 """
 
+# The registry as versions 8 to 10 kept it, with its ownership columns.
+_V8_REGISTRY = """
+ALTER TABLE host_agent_registry RENAME TO current_registry;
+CREATE TABLE host_agent_registry (
+    agent_uuid TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('configured', 'managed', 'route')),
+    status TEXT NOT NULL CHECK (status IN ('active', 'inactive', 'remote')),
+    entry_json TEXT NOT NULL,
+    position INTEGER NOT NULL UNIQUE,
+    host_node TEXT
+) STRICT;
+INSERT INTO host_agent_registry (agent_uuid, kind, status, entry_json, position)
+SELECT agent_uuid, 'configured',
+    iif(json_extract(entry_json, '$.activate') = 0, 'inactive', 'active'),
+    iif(runner = 'cloud', json_set(entry_json, '$.record_free', json('true')), entry_json), position
+FROM current_registry;
+DROP TABLE current_registry;
+CREATE INDEX idx_host_agent_registry_kind ON host_agent_registry(kind, position);
+"""
+
 # The Agent numbers every release before the fleet aliases kept.
 _V8_NUMBERS = """
 CREATE TABLE host_agent_number_head (
@@ -99,14 +120,34 @@ DROP TABLE fleet_aliases;
 """
 
 
+def downgrade_host_to_version_10(database: Path) -> None:
+    """Turn a current host.db back into a version 10 one, whose registry had no `runner`."""
+    with closing(sqlite3.connect(database)) as conn:
+        _ = conn.executescript(_V8_REGISTRY + "PRAGMA user_version = 10;")
+
+
 def downgrade_to_version_8(database: Path) -> None:
     """Turn a current agent.db, with its delivery receipts, back into a version 8 one."""
     downgrade_to_version_9(database)
     with closing(sqlite3.connect(database)) as conn:
         _ = conn.executescript(_AGENT_DOWNGRADE)
+        # That release named the Agent in the database it kept under the Agent's directory.
+        if _is_uuid(database.parent.name):
+            with conn:
+                _ = conn.execute(
+                    "INSERT INTO host_authority VALUES (1, 'c', ?)", (database.parent.name,)
+                )
+
+
+def _is_uuid(name: str) -> bool:
+    try:
+        _ = UUID(name)
+    except ValueError:
+        return False
+    return True
 
 
 def downgrade_host_to_version_8(database: Path) -> None:
     """Turn a current host.db, with its bindings, back into a version 8 one."""
     with closing(sqlite3.connect(database)) as conn:
-        _ = conn.executescript(_V8_NUMBERS + _HOST_DOWNGRADE)
+        _ = conn.executescript(_V8_REGISTRY + _V8_NUMBERS + _HOST_DOWNGRADE)

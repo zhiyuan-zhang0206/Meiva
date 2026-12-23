@@ -44,7 +44,7 @@ _SELF_WRITES = {
     "HostRegistry": {"self.write"},
     "HarnessRuntime": {"self._write"},
     "RuntimeStore": {"self._write"},
-    "HostLocalWrites": {"self._local_agent_transaction", "self._transaction"},
+    "HostLocalWrites": {"self._transaction"},
     "HostScheduleEngine": {"self._transaction"},
 }
 _WRITE_SWITCHES = {

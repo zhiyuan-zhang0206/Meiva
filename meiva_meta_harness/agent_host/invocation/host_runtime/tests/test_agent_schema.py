@@ -11,11 +11,6 @@ from base.host.boundary.untyped import object_sequence
 from base.host.env.harness.owned_tree import OwnedTree
 from meiva_meta_harness.agent_host.invocation.directory_activity import read_last_activity
 from meiva_meta_harness.agent_host.invocation.harness_process_store import read_harness_process
-from meiva_meta_harness.agent_host.invocation.host_local import (
-    bridge_home,
-    client_owned_home,
-    record_free_home,
-)
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_5 import (
     downgrade_to_version_5,
 )
@@ -40,7 +35,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     record_delivery_batch,
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
-from meiva_meta_harness.storage.schemas.agent import AGENT_DB
+from meiva_meta_harness.storage.schemas.agent import AGENT_DB, AGENT_DB_VERSION
 
 from .host_fixture import fixture_host, submit_chat
 
@@ -49,9 +44,7 @@ _TABLES = frozenset(
         "timeline_items",
         "timeline_meta",
         "host_agent_steps",
-        "host_authority",
         "host_chat_attachments",
-        "host_bridge_home",
         "host_bridge_status",
         "host_client_inbox_ack",
         "host_delivery_batch",
@@ -64,7 +57,6 @@ _TABLES = frozenset(
         "host_projected_turns",
         "host_question_operations",
         "host_questions",
-        "host_record_free_client",
         "host_stopped_input",
         "publication_read_state",
         "schedules",
@@ -122,32 +114,16 @@ def test_activation_installs_exact_schema_and_operations_run_without_ddl(tmp_pat
         assert read_delivery_batches(conn) == {key: members}
 
 
-@pytest.mark.parametrize("kind", ("ordinary", "attached", "record_free"))
-def test_client_ownership_is_selected_by_rows(tmp_path: Path, kind: str) -> None:
-    writes = fixture_host(tmp_path.resolve())
-    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        if kind == "attached":
-            _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
-        if kind == "record_free":
-            _ = conn.execute("INSERT INTO host_record_free_client VALUES (1)")
-
-    writes.activate(AGENT)
-    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        assert bridge_home(conn) is (kind == "attached")
-        assert record_free_home(conn) == (kind == "record_free")
-        assert client_owned_home(conn) == (kind != "ordinary")
-
-
 def test_activation_and_local_opens_reject_an_unstamped_database(tmp_path: Path) -> None:
     writes = fixture_host(tmp_path.resolve())
     database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
     with closing(sqlite3.connect(database)) as conn:
         _ = conn.execute("PRAGMA user_version = 0")
-    with pytest.raises(SchemaVersionError, match="version 0, expected 12"):
+    with pytest.raises(SchemaVersionError, match=f"version 0, expected {AGENT_DB_VERSION}"):
         writes.activate(AGENT)
     for write in (False, True):
         with (
-            pytest.raises(SchemaVersionError, match="version 0, expected 12"),
+            pytest.raises(SchemaVersionError, match=f"version 0, expected {AGENT_DB_VERSION}"),
             writes.local_turn_transaction(AGENT, write=write),
         ):
             pytest.fail("An unstamped database reached the caller")
@@ -176,7 +152,7 @@ def test_an_earlier_database_migrates_to_the_fresh_schema(
 
     assert AGENT_DB.migrate_existing(database, darwin=False, timeout_s=0)
     with AGENT_DB.read(database, timeout_s=0) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone() == (12,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (AGENT_DB_VERSION,)
         assert _objects(conn) == fresh
         assert conn.execute("PRAGMA table_info(host_open_turn)").fetchall() == columns
 

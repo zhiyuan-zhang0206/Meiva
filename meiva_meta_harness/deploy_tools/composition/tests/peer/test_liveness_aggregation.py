@@ -25,9 +25,6 @@ from base.api_contracts.external_bridge.wire import (
 )
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer import (
     read_peer_liveness,
@@ -68,6 +65,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roster import (
     visible_roster,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import (
+    record_hosted,
+    set_runner,
+)
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
@@ -93,7 +95,7 @@ def _writes(home: Path, agents: tuple[UUID, ...]) -> HostLocalWrites:
     for agent in agents:
         (home / str(agent)).mkdir()
         writes.activate(agent)
-        record_local(writes.node.host_db, writes.node.local_node, agent)
+        record_hosted(writes.node.host_db, agent)
     return writes
 
 
@@ -198,8 +200,7 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
     tmp_path: Path,
 ) -> None:
     writes = _writes(tmp_path.resolve(), (_ROOT_211,))
-    with writes.local_turn_transaction(_ROOT_211, write=True) as (conn, _):
-        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+    set_runner(writes.node.host_db, _ROOT_211, Runner.BRIDGE)
     binding = BridgeBinding(
         agent_uuid=_ROOT_211,
         binding_id="d" * 32,
@@ -355,8 +356,7 @@ async def test_a_stopped_main_loop_with_background_work_is_active_not_working(
     tmp_path: Path,
 ) -> None:
     writes = _writes(tmp_path.resolve(), (_ROOT_211,))
-    with writes.local_turn_transaction(_ROOT_211, write=True) as (conn, _):
-        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+    set_runner(writes.node.host_db, _ROOT_211, Runner.BRIDGE)
     binding = BridgeBinding(
         agent_uuid=_ROOT_211,
         binding_id="d" * 32,
@@ -423,10 +423,8 @@ async def test_a_stopped_main_loop_with_background_work_is_active_not_working(
 
 async def test_roster_gives_the_last_contact_of_a_cloud_agent_only(tmp_path: Path) -> None:
     writes = _writes(tmp_path.resolve(), (_ROOT_211, _CHILD_2101))
-    with writes.local_turn_transaction(_ROOT_211, write=True) as (conn, _):
-        _ = conn.execute("INSERT INTO host_record_free_client VALUES (1)")
-    with writes.local_turn_transaction(_CHILD_2101, write=True) as (conn, _):
-        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+    set_runner(writes.node.host_db, _ROOT_211, Runner.CLOUD)
+    set_runner(writes.node.host_db, _CHILD_2101, Runner.BRIDGE)
     with host_db_connection(writes.node.host_db) as conn:
         record_agent_contact(conn, str(_ROOT_211), _NOW.isoformat())
     activity = UserActivity(
@@ -487,7 +485,6 @@ async def test_harness_schedule_preserves_description_until_scheduled_at_and_fal
     row = await activity.read(
         _ROOT_211,
         LiveOperations(stop=True),
-        lambda _state: None,
         include_schedules=True,
         include_workers=True,
     )

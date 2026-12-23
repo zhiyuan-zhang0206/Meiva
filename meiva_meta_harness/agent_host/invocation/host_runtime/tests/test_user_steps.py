@@ -23,9 +23,6 @@ from base.daemon.health import RouteHandler
 from base.db.sqlite.schema import ensure_database
 from base.host.env.processes import ProcessHomes
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
@@ -43,6 +40,7 @@ from meiva_meta_harness.agent_host.invocation.host_schedules import (
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules.contracts import HostSchedulesSnapshot
 from meiva_meta_harness.agent_host.invocation.host_schedules.plan import ScheduleTrigger
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 from meiva_meta_harness.storage.schemas.host import HOST_DB
@@ -162,7 +160,7 @@ def _writes(home: Path) -> HostLocalWrites:
     writes = HostLocalWrites(node, lambda _p, _a: True, _NoWake())
     (home / str(_AGENT)).mkdir(parents=True, exist_ok=True)
     writes.activate(_AGENT)
-    record_local(writes.node.host_db, writes.node.local_node, _AGENT)
+    record_hosted(writes.node.host_db, _AGENT)
     return writes
 
 
@@ -209,7 +207,6 @@ async def test_user_steps_route_refuses_other_agent_and_missing_store(tmp_path: 
         "steps",
         _AGENT,
         json.dumps({"agent": str(_OTHER)}).encode(),
-        lambda _state: None,
     )
     assert status == 400
     missing_status, _, _ = await _read_steps(_routes(writes, None))

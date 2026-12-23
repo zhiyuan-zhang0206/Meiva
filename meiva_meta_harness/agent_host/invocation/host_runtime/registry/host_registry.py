@@ -1,5 +1,5 @@
 # meiva:link meiva_meta_harness/agent_host/lifecycle/docs/host-registry.md
-"""Typed access to the host.db Agent registry: Agent rows and routes."""
+"""Typed access to the host.db Agent registry."""
 
 from __future__ import annotations
 
@@ -8,21 +8,15 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
-from typing import Literal
 from uuid import UUID
 
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
-from ..config import (
-    AgentConfig,
-    RouteConfig,
-)
+from ..config import AgentConfig
 from ..host_db import ensure_host_db
 from ..registry_store import (
     RegistryConflictError,
-    RegistryKind,
     RegistryRow,
-    entries_of_kind,
     import_marker,
     mark_imported,
     registry_database,
@@ -30,26 +24,12 @@ from ..registry_store import (
     upsert_rows,
 )
 
-type AgentKind = Literal["configured", "managed"]
 
-
-def agent_row(entry: AgentConfig, kind: AgentKind) -> RegistryRow:
+def agent_row(entry: AgentConfig) -> RegistryRow:
     return RegistryRow(
         agent=str(entry.agent),
-        kind=kind,
-        status="active" if entry.activate else "inactive",
-        entry_json=entry.model_dump_json(exclude_unset=True),
-        host_node=entry.host_node,
-    )
-
-
-def route_row(route: RouteConfig) -> RegistryRow:
-    return RegistryRow(
-        agent=str(route.agent),
-        kind="route",
-        status="remote",
-        entry_json=route.model_dump_json(exclude_unset=True),
-        host_node=route.host_node,
+        runner=entry.runner,
+        entry_json=entry.model_dump_json(exclude_unset=True, exclude={"runner"}),
     )
 
 
@@ -83,13 +63,7 @@ class HostRegistry:
         with HOST_DB.write(self.database, darwin=self.darwin, timeout_s=self.timeout_s) as conn:
             yield conn
 
-    def seed(
-        self,
-        *,
-        source_sha256: str,
-        agents: Sequence[AgentConfig] = (),
-        routes: Sequence[RouteConfig] = (),
-    ) -> None:
+    def seed(self, *, source_sha256: str, agents: Sequence[AgentConfig] = ()) -> None:
         """Create this home's Agent registry once, for a fresh node.
 
         Existing hosts already carry the registry and its marker, so a second seed fails fast.
@@ -98,44 +72,26 @@ class HostRegistry:
             if import_marker(conn) is not None:
                 raise RegistryConflictError("the Agent registry is already seeded")
             recorded_at = self.recorded_at()
-            rows = [
-                *(agent_row(entry, "configured") for entry in agents),
-                *(route_row(route) for route in routes),
-            ]
-            if rows:
-                _ = upsert_rows(conn, rows)
+            if agents:
+                _ = upsert_rows(conn, [agent_row(entry) for entry in agents])
             mark_imported(conn, source_sha256, recorded_at=recorded_at)
 
-    def entry(self, agent: UUID) -> tuple[AgentKind, AgentConfig] | None:
+    def entry(self, agent: UUID) -> AgentConfig | None:
         if not self.database.is_file():
             return None
         with self.write() as conn:
-            found = stored_entry(conn, str(agent))
-        if found is None:
-            return None
-        kind, body = found
-        return _agent_kind(kind), AgentConfig.model_validate_json(body)
+            body = stored_entry(conn, str(agent))
+        return None if body is None else AgentConfig.model_validate_json(body)
 
-    def register(self, entry: AgentConfig, kind: AgentKind) -> None:
+    def register(self, entry: AgentConfig) -> None:
         with self.write() as conn:
-            self.register_in(conn, entry, kind)
+            self.register_in(conn, entry)
 
-    def register_in(self, conn: Connection, entry: AgentConfig, kind: AgentKind) -> None:
+    def register_in(self, conn: Connection, entry: AgentConfig) -> None:
         prior = stored_entry(conn, str(entry.agent))
-        if prior is not None:
-            prior_kind, prior_body = prior
-            if prior_kind == "route":
-                raise RegistryConflictError("the birth identity is registered as a remote route")
-            if AgentConfig.model_validate_json(prior_body) != entry:
-                raise RegistryConflictError("birth identity is already configured differently")
-        _ = upsert_rows(conn, (agent_row(entry, kind),))
-
-    def managed_children(self) -> tuple[AgentConfig, ...]:
-        if not self.database.is_file():
-            return ()
-        with self.write() as conn:
-            bodies = entries_of_kind(conn, "managed")
-        return tuple(AgentConfig.model_validate_json(body) for body in bodies)
+        if prior is not None and AgentConfig.model_validate_json(prior) != entry:
+            raise RegistryConflictError("birth identity is already configured differently")
+        _ = upsert_rows(conn, (agent_row(entry),))
 
     def update_model(
         self,
@@ -146,19 +102,16 @@ class HostRegistry:
     ) -> tuple[bool, str | None, str | None] | None:
         """Persist observed model and effort onto a local Agent registry row.
 
-        Returns `(persisted, effective_model, effective_effort)`, or `None` when no
-        local (`configured` or `managed`) registry row exists for `agent`.
+        Returns `(persisted, effective_model, effective_effort)`, or `None` when `agent`
+        is not on this host.
         """
         if model is None and reasoning_effort is None:
             return None
         if not self.database.is_file():
             return None
         with self.write() as conn:
-            found = stored_entry(conn, str(agent))
-            if found is None:
-                return None
-            kind, body = found
-            if kind == "route":
+            body = stored_entry(conn, str(agent))
+            if body is None:
                 return None
             entry = AgentConfig.model_validate_json(body)
             target_model = model if model is not None else entry.model
@@ -172,11 +125,5 @@ class HostRegistry:
                     "reasoning_effort": target_effort,
                 }
             )
-            _ = upsert_rows(conn, (agent_row(updated, kind),))
+            _ = upsert_rows(conn, (agent_row(updated),))
             return True, updated.model, updated.reasoning_effort
-
-
-def _agent_kind(kind: RegistryKind) -> AgentKind:
-    if kind == "route":
-        raise RegistryConflictError("the birth identity is registered as a remote route")
-    return kind

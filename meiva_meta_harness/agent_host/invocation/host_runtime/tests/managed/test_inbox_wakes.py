@@ -88,9 +88,7 @@ def _send(writes: HostLocalWrites) -> None:
 
 
 def _receive_from_another_host(writes: HostLocalWrites) -> None:
-    result = writes.peer_inbound_receipt(
-        _request("user:fixture", InboxKind.USER), commit=True, authorize=lambda _state: None
-    )
+    result = writes.peer_inbound_receipt(_request("user:fixture", InboxKind.USER), commit=True)
     assert result is not None and result.inserted
 
 
@@ -102,9 +100,7 @@ def _answer_a_question(writes: HostLocalWrites) -> None:
     answer = AnswerQuestions.model_validate(
         {"expected_ids": [asked], "results": [{"id": asked, "reply": "This one"}]}
     )
-    _ = questions.answer(
-        AGENT, answer, OperationKey("answer"), OriginPrincipal("user:fixture"), lambda _state: None
-    )
+    _ = questions.answer(AGENT, answer, OperationKey("answer"), OriginPrincipal("user:fixture"))
 
 
 def _hand_over_to_another_harness(writes: HostLocalWrites) -> None:
@@ -122,7 +118,7 @@ async def _stop_a_session(writes: HostLocalWrites) -> None:
 
 async def _interrupt_with_a_message(writes: HostLocalWrites) -> None:
     _ = await LaneRecords(writes, fixed_now).accept_interrupt(
-        _request("agent:peer", InboxKind.PEER), lambda: None, authorize=lambda _state: None
+        _request("agent:peer", InboxKind.PEER), lambda: None
     )
 
 

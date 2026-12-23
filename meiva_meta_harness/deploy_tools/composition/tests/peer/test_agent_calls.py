@@ -32,7 +32,6 @@ from meiva.support.host_sdk import (
     ReadAgentStatus,
     SpawnAgent,
 )
-from meiva_meta_harness.agent_host.invocation import host_local
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import (
     AgentHome,
     AgentMessageDelivery,
@@ -40,10 +39,6 @@ from meiva_meta_harness.agent_host.invocation.agent_message_delivery import (
 )
 from meiva_meta_harness.agent_host.invocation.agent_message_wire import AgentMessagePacket
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_host,
-    record_hosts,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
@@ -76,6 +71,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_call
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.turn_calls import (
     NODE_CALLER,
     TurnCancelPort,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import (
+    drop_hosted,
+    record_hosted,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     read_delivery_interrupt,
@@ -114,7 +113,6 @@ from meiva_meta_harness.fleet.agents.agent_message_http import (
     agent_message_peer_route,
 )
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
-from meiva_meta_harness.host.net.peer_exchange import PeerHTTPStatusError
 
 
 class _AirHostsTarget:
@@ -133,7 +131,7 @@ class _Wake:
         assert agent == OTHER_AGENT
 
 
-async def _no_attached_status(_agent: UUID, _authorize: object) -> AttachedRunStatus | None:
+async def _no_attached_status(_agent: UUID) -> AttachedRunStatus | None:
     return None
 
 
@@ -180,7 +178,7 @@ def _node(path: Path, name: str, target_host: str) -> HostLocalWrites:
         (path / str(agent)).mkdir()
         if host == name:
             writes.activate(agent)
-        record_hosts(path / "host.db", name, (agent, host))
+        record_hosted(path / "host.db", *((agent,) if host == name else ()))
     return writes
 
 
@@ -200,7 +198,7 @@ async def _wire(
     *,
     lose_ack: bool,
     read_attached_status: Callable[
-        [UUID, host_local.HostScopeCheck], Awaitable[AttachedRunStatus | None]
+        [UUID], Awaitable[AttachedRunStatus | None]
     ] = _no_attached_status,
     http_timeout: float = 3.0,
 ) -> AsyncGenerator[tuple[PeerMessageExchange, DaemonServer]]:
@@ -600,21 +598,6 @@ def _raw(packet: AgentMessagePacket) -> bytes:
     ).encode()
 
 
-class _MovingLocator:
-    """The directory's answer is stale until a refresh: first `laptop-air`, then `air`."""
-
-    def __init__(self) -> None:
-        self.homes = ["laptop-air", "air"]
-        self.refreshed = 0
-
-    async def locate(self, agent: UUID) -> AgentHome | None:
-        if agent != OTHER_AGENT:
-            return None
-        home = self.homes[self.refreshed]
-        self.refreshed += 1
-        return AgentHome(home)
-
-
 async def test_agent_call_names_its_home(
     tmp_path: Path,
 ) -> None:
@@ -640,35 +623,5 @@ async def test_agent_call_names_its_home(
 
     snapshot = {"action": "snapshot"}
     assert (await post(operation=snapshot))[0] == 200
-    record_host(tmp_path / "air" / "host.db", OTHER_AGENT, "laptop-air", local_node="air")
-    assert await post(operation=snapshot) == (421, b'{"code":"not_home","host_node":"laptop-air"}')
-
-
-async def test_a_not_home_answer_refreshes_the_directory_once(tmp_path: Path) -> None:
-    ingress = _node(tmp_path / "mini", "mini", "air")
-    host = _node(tmp_path / "air", "air", "air")
-    turns = RecordedTurns()
-    locator = _MovingLocator()
-    addressed: list[str] = []
-    async with _wire(host, turns, lose_ack=False) as (forward, _server):
-
-        async def exchange(packet: AgentMessagePacket) -> AgentMessagePacket:
-            addressed.append(packet.audience)
-            if packet.audience == "laptop-air":
-                raise PeerHTTPStatusError(421, b'{"code":"not_home","host_node":"laptop-air"}')
-            return await forward(packet)
-
-        calls = AgentPeerCalls(
-            ingress,
-            RecordedTurns(),
-            _nonce_factory(),
-            AgentMessageDelivery(ingress, locator=locator),
-            exchange,
-            projection=ProjectionReader(ingress, now=_now),
-            read_attached_status=_no_attached_status,
-        )
-        status = ReadAgentStatus(target=42)
-        assert await calls.call(AGENT, OTHER_AGENT, status) == AgentStatusRead(
-            status="idling", working=False, active=False, liveness="idle"
-        )
-    assert (addressed, locator.refreshed) == (["laptop-air", "air"], 2)
+    drop_hosted(tmp_path / "air" / "host.db", OTHER_AGENT)
+    assert (await post(operation=snapshot))[0] == 503

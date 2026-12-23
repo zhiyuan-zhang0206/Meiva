@@ -39,14 +39,12 @@ from meiva_meta_harness.agent_host.invocation.composer.tests.recall_fixture impo
     write_credentials,
     write_skill,
 )
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalNode,
     HostLocalWrites,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory, RecallSearch
 from meiva_meta_harness.agent_host.invocation.provider.context_window import ContextWindow
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
@@ -113,7 +111,7 @@ class _Host:
         )
         self.writes = HostLocalWrites(node, lambda _, target: target == AGENT, _Wake())
         self.writes.activate(AGENT)
-        record_local(node.host_db, node.local_node, AGENT)
+        record_hosted(node.host_db, AGENT)
         self.credentials = write_credentials(root)
         for name in ("review", "deploy"):
             write_skill(root / "meiva-home", name)

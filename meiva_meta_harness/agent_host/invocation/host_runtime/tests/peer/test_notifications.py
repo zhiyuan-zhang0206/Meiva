@@ -24,14 +24,9 @@ from base.api_contracts.conversation.live_chat import (
 from base.api_contracts.host.self_capability import AskQuery, CloseQuestionQuery, DisplayToUserQuery
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_host,
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
-    HostScopeCheck,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.callers import (
     ExternalCaller,
@@ -58,6 +53,12 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_labe
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
     read_chat_view,
     write_chat_view,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import (
+    drop_hosted,
+    record_hosted,
+    set_runner,
 )
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnResult,
@@ -134,7 +135,7 @@ class _World:
     def _activate(self, agent: UUID, spec: _AgentSpec) -> None:
         (self.agent_dir / str(agent)).mkdir()
         self.writes.activate(agent)
-        record_local(self.writes.node.host_db, self.writes.node.local_node, agent)
+        record_hosted(self.writes.node.host_db, agent)
         self.displays[agent] = spec.born_display
         self.labels[agent] = spec.label
         self.aliases[agent] = spec.alias
@@ -167,16 +168,12 @@ class _NoDelivery:
     async def queue_compact(self, agent: UUID, operation_key: str) -> None:
         raise AssertionError("notification routes do not queue compaction")
 
-    async def request_cancel(
-        self, agent: UUID, *, turn_id: str, authorize: HostScopeCheck | None = None
-    ) -> bool:
-        del agent, turn_id, authorize
+    async def request_cancel(self, agent: UUID, *, turn_id: str) -> bool:
+        del agent, turn_id
         raise AssertionError("notification routes do not cancel turns")
 
-    async def read_reply(
-        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
-    ) -> str | None:
-        del agent, inbox_id, authorize
+    async def read_reply(self, agent: UUID, inbox_id: int) -> str | None:
+        del agent, inbox_id
         raise AssertionError("notification routes do not read replies")
 
 
@@ -272,12 +269,12 @@ def _self_capability(world: _World, *, alias_for: Callable[[UUID], int | None]) 
         def open(self, agent: UUID, *, write: bool):
             return open_inbox(agent, write=write)
 
+    set_runner(world.writes.node.host_db, AGENT, Runner.CLOUD)
     access = SelfAccess(
         writes=world.writes,
         inbox=_Inbox(),  # pyright: ignore[reportArgumentType]
         questions=HostQuestions(world.writes, fixed_now),
         steps=None,
-        record_free_check=lambda _conn: None,
         bridge_inbox=None,
         require_claimed=lambda _agent: None,
     )
@@ -470,7 +467,6 @@ async def test_questions_open_replay_withdraw_answer_and_close(tmp_path: Path) -
         AnswerQuestions.model_validate({"expected_ids": [second], "results": [{"id": second}]}),
         OperationKey("answer-1"),
         _USER,
-        lambda _state: None,
     )
     assert resolved is not None
     assert await _snapshot(world) == NotificationSnapshot(unavailable_hosts=(), notifications=())
@@ -502,7 +498,6 @@ def test_a_question_shows_a_born_hidden_agent_and_answering_keeps_it_shown(
         AnswerQuestions.model_validate({"expected_ids": [asked], "results": [{"id": asked}]}),
         OperationKey("answer-1"),
         _USER,
-        lambda _state: None,
     )
     assert hidden() is False
 
@@ -529,7 +524,6 @@ async def test_hiding_an_agent_with_an_open_question_is_refused_with_the_reason(
                 "command": {"action": "set_chat_visibility", "hidden": True},
             }
         ).encode(),
-        lambda _state: None,
     )
 
     assert status == 409, body
@@ -569,7 +563,6 @@ def test_an_open_question_outlasts_reading_until_answered_or_closed(tmp_path: Pa
         AnswerQuestions.model_validate({"expected_ids": [second], "results": [{"id": second}]}),
         OperationKey("answer-1"),
         _USER,
-        lambda _state: None,
     )
     assert _attention(world, AGENT) == (False, False)
 
@@ -653,7 +646,7 @@ async def test_eligibility_uses_live_visibility_birth_and_active_sets(
         item.tag for item in (await _snapshot(world)).notifications
     }
 
-    record_host(world.writes.node.host_db, AGENT, "air", local_node="mini")
+    drop_hosted(world.writes.node.host_db, AGENT)
     with caplog.at_level(logging.WARNING):
         snapshot = await _snapshot(world)
     assert unread_tag(AGENT) not in {item.tag for item in snapshot.notifications}

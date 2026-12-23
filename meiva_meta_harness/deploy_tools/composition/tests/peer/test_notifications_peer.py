@@ -21,13 +21,9 @@ from base.api_contracts.harness.values import QuestionType, TextQuestion
 from base.daemon.health import start_health_server, stop_health_server
 from base.native_process.loaded_commit import LoadedCommit
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
-    HostScopeCheck,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import HostLocalAPI
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.questions import (
@@ -45,6 +41,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture im
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
     write_chat_view,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.browser_http.app import create_browser_app
 from meiva_meta_harness.browser_http.notification_wire import (
     Notification,
@@ -100,21 +97,18 @@ class _NoWake:
         del agent
 
 
-async def _unused_apply(
-    _action: object, _agent: UUID, _raw: bytes, _authorize: object
-) -> tuple[int, bytes, str]:
+async def _unused_apply(_action: object, _agent: UUID, _raw: bytes) -> tuple[int, bytes, str]:
     raise AssertionError("notification relay never applies a user action")
 
 
 async def _unused_activity(
     agent: UUID,
     capabilities: LiveOperations,
-    authorize: HostScopeCheck,
     *,
     include_schedules: bool,
     include_workers: bool = False,
 ) -> LiveUserAgent | None:
-    del agent, capabilities, authorize, include_schedules, include_workers
+    del agent, capabilities, include_schedules, include_workers
     raise AssertionError("notification relay never reads live activity")
 
 
@@ -184,7 +178,7 @@ class _Host:
     def _activate(self, agent: UUID, spec: _AgentSpec) -> None:
         (self.agent_dir / str(agent)).mkdir()
         self.writes.activate(agent)
-        record_local(self.writes.node.host_db, self.writes.node.local_node, agent)
+        record_hosted(self.writes.node.host_db, agent)
         self.displays[agent] = spec.born_display
         self.labels[agent] = spec.label
         self.aliases[agent] = spec.alias
@@ -344,16 +338,12 @@ class _NoDelivery:
         del agent, operation_key
         raise AssertionError("This route fixture does not compact")
 
-    async def request_cancel(
-        self, agent: UUID, *, turn_id: str, authorize: HostScopeCheck | None = None
-    ) -> bool:
-        del agent, turn_id, authorize
+    async def request_cancel(self, agent: UUID, *, turn_id: str) -> bool:
+        del agent, turn_id
         raise AssertionError("notification routes do not cancel turns")
 
-    async def read_reply(
-        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
-    ) -> str | None:
-        del agent, inbox_id, authorize
+    async def read_reply(self, agent: UUID, inbox_id: int) -> str | None:
+        del agent, inbox_id
         raise AssertionError("notification routes do not read replies")
 
 
@@ -445,7 +435,6 @@ def _answer_question(host: _Host, agent: UUID, question_id: int, key: str) -> No
         ),
         OperationKey(key),
         _USER,
-        lambda _state: None,
     )
     assert resolved is not None
 

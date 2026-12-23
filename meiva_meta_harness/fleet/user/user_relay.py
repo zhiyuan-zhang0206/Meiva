@@ -6,7 +6,7 @@ from datetime import datetime
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
-from pydantic import JsonValue, TypeAdapter, ValidationError
+from pydantic import JsonValue, TypeAdapter
 
 from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.host.host_capability_wire import RESTART_REQUEST_LIMIT
@@ -64,7 +64,6 @@ from meiva_meta_harness.host.net.peer_exchange import (
     CATALOGUE_CHECK_TIMEOUT_S,
     PeerErrorReply,
     PeerHTTPStatusError,
-    PeerNotHomeReply,
     PeerTimeoutError,
     PeerUnreachableError,
 )
@@ -231,6 +230,8 @@ class UserRelay:
             return _unavailable() if self._remote_hosts() else None
         try:
             return await self._forward_remote(action, agent, raw)
+        except DirectoryUnavailableError as exc:
+            return _error_answer(503, str(exc))
         except NotCurrentHostError:
             if action == "workspace_files":
                 return 409, b'{"code":"file_generation_changed"}', _JSON_CONTENT
@@ -252,16 +253,10 @@ class UserRelay:
             return None
         home = await self.directory.locate(agent)
         if home is None:
-            return None
+            # The slash-command list has a local answer that needs no Agent.
+            return None if action == "commands" else _not_found()
         values = _JSON_OBJECT.validate_json(raw)
         answer = await self._remote(AgentRoute(agent, home.node), action, values)
-        if _stale_route(answer):
-            if self.local.hosted_here(agent):
-                return await self.local.apply_here(action, agent, raw)
-            current = await self.directory.locate(agent)
-            if current is None:
-                return _not_found()
-            answer = await self._remote(AgentRoute(agent, current.node), action, values)
         return answer.status, canonical_json(dict[str, object](answer.values)), _JSON_CONTENT
 
     async def live_roster(self, raw: bytes) -> JSONAnswer:
@@ -436,16 +431,16 @@ class UserRelay:
         if call.ingress == local or not self._is_known_host(call.ingress):
             return _peer_refused()
         try:
-            target = await asyncio.to_thread(self.local.writes.read_route_snapshot, call.agent)
-        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-            return _not_home(None)
-        if target.host_node != local:
-            return _not_home(target.host_node)
+            hosted = await asyncio.to_thread(self.local.writes.hosts, call.agent)
+        except (OSError, SQLiteError, ValueError):
+            return _unavailable()
+        if not hosted:
+            values: dict[str, JsonValue] = {"error": "agent is not hosted on this node"}
+            return 200, UserReply(status=404, values=values).wire(), _JSON_CONTENT
         status, body, _ = await self.local.apply(
             call.action,
             call.agent,
             canonical_json(dict[str, object](call.values)),
-            self.local.scope(),
         )
         try:
             values = _JSON_OBJECT.validate_json(body)
@@ -455,25 +450,6 @@ class UserRelay:
         if len(response) > MAX_USER_REPLY:
             return _unavailable()
         return 200, response, _JSON_CONTENT
-
-
-# meiva:note
-# The peer's answer says the directory's route was stale and nothing was applied: the peer is not
-# the Agent's host (`not_home`). It refuses before it applies the action, so the relay refreshes the
-# directory and asks once more.
-def _stale_route(answer: UserReply) -> bool:
-    if answer.status != 404:
-        return False
-    try:
-        _ = PeerNotHomeReply.model_validate(answer.values)
-    except ValidationError:
-        return False
-    return True
-
-
-def _not_home(host_name: str | None) -> JSONAnswer:
-    values = PeerNotHomeReply.for_host(host_name).model_dump(mode="json")
-    return 200, UserReply(status=404, values=values).wire(), _JSON_CONTENT
 
 
 def _peer_refusal(exc: PeerHTTPStatusError, action: UserAction) -> JSONAnswer:

@@ -210,9 +210,7 @@ async def _ask_to_stop(service: DeliveryService, selected: str, message: str | N
     request = InboundRequest(
         AGENT, OriginPrincipal("agent:peer"), OperationKey("stop"), InboxKind.PEER, message
     )
-    stopped, member = await service.interrupt_with_reason(
-        request, selected=selected, authorize=lambda _state: None
-    )
+    stopped, member = await service.interrupt_with_reason(request, selected=selected)
     assert (member is not None) is stopped
     return stopped
 
@@ -443,7 +441,7 @@ async def test_a_repeated_stop_gets_the_first_answer(tmp_path: Path, stop_first:
     request = inbound_request("Do something else", InboxDelivery.QUEUE)
 
     async def ask() -> tuple[str | None, int | None]:
-        return await records.accept_interrupt(request, lambda: turn, authorize=lambda _state: None)
+        return await records.accept_interrupt(request, lambda: turn)
 
     if stop_first:
         answer = await ask()
@@ -463,9 +461,7 @@ async def test_a_late_stop_of_another_turn_leaves_this_one_alone(tmp_path: Path)
     other = StoppedTurn("other", (inbox_id,), "other", closing=True)
     assert not await records.cancel_turn(AGENT, other)
     request = inbound_request("Do something else", InboxDelivery.QUEUE)
-    assert await records.accept_interrupt(
-        request, lambda: other, authorize=lambda _state: None
-    ) == (None, None)
+    assert await records.accept_interrupt(request, lambda: other) == (None, None)
     row = _open_turn(writes)
     assert row is not None and row.inbox_ids == (inbox_id,)
     offered = await records.new_inputs(AGENT, 0)

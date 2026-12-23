@@ -70,7 +70,7 @@ class _Node:
                 "endpoints": {p.name: f"http://127.0.0.1:{p.peer_port}" for p in peers},
             },
             # Each Host runs its own seeded Agents; only `mini` has any.
-            agents=[] if self.name == "air" else [a | {"host_node": "mini"} for a in agents],
+            agents=[] if self.name == "air" else agents,
         )
         save_node_config(self.home, self.config, document)
 

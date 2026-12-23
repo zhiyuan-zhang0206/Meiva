@@ -6,12 +6,11 @@ import secrets
 import stat
 import sys
 import tempfile
-from collections.abc import Awaitable, Callable, Mapping, Set
+from collections.abc import Awaitable, Callable, Set
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
-from typing import Literal
 from uuid import UUID
 
 from base.api_contracts.agent_contract import DEFAULT_HARNESS, Harness
@@ -24,6 +23,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
     FleetAliasStore,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -38,7 +38,6 @@ from .config import (
     ChatBirthConfig,
     HostConfig,
     MeivaHarnessProfile,
-    RouteConfig,
     StrictJSON,
     read_bootstrap_config,
     read_config,
@@ -61,7 +60,7 @@ _log = logging.getLogger(__name__)
 
 class BirthReceipt(StrictJSON):
     workspace: Path
-    route: RouteConfig
+    agent: UUID
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,7 +76,6 @@ class PreparedBirth:
     agent: UUID
     workspace: Path
     entry: AgentConfig
-    kind: Literal["configured", "managed"]
 
 
 def configure_birth(
@@ -96,26 +94,22 @@ def configure_birth(
             raw = read_host_json(request.config, home=locked)
             _ = read_bootstrap_config(request.config, home=locked)
             registry.seed(source_sha256=hashlib.sha256(raw).hexdigest())
-        config = read_config(request.config, home=locked)
+        _ = read_config(request.config, home=locked)
         workspace_root = require_external_directory(request.workspace_root, home=locked)
         agent = parse_agent_uuid(allocate_agent())
         prepared = _prepare_configured_birth(
             agent=agent,
             workspace_root=workspace_root,
             model=request.model,
-            node=config.node,
         )
         try:
-            registry.register(prepared.entry, prepared.kind)
+            registry.register(prepared.entry)
         except BaseException:
             _discard_birth_workspace(prepared.workspace)
             raise
     finally:
         lock.close()
-    return BirthReceipt(
-        workspace=prepared.workspace,
-        route=RouteConfig(agent=prepared.agent, host_node=config.node),
-    )
+    return BirthReceipt(workspace=prepared.workspace, agent=prepared.agent)
 
 
 def _prepare_configured_birth(
@@ -123,21 +117,14 @@ def _prepare_configured_birth(
     agent: UUID,
     workspace_root: Path,
     model: str | None,
-    node: str,
 ) -> PreparedBirth:
     workspace = _create_workspace(workspace_root, agent, managed=False)
     try:
-        entry = AgentConfig(
-            agent=agent,
-            workspace=workspace,
-            activate=True,
-            model=model,
-            host_node=node,
-        )
+        entry = AgentConfig(agent=agent, workspace=workspace, activate=True, model=model)
     except BaseException:
         _discard_birth_workspace(workspace)
         raise
-    return PreparedBirth(agent, workspace, entry, "configured")
+    return PreparedBirth(agent, workspace, entry)
 
 
 def _managed_entry(
@@ -147,15 +134,16 @@ def _managed_entry(
     profile: ChatBirthConfig,
     model: str | None,
     reasoning_effort: str | None,
-    node: str,
     parent: UUID | None,
     label: str | None,
     display_to_user: bool,
+    runner: Runner,
 ) -> AgentConfig:
     return AgentConfig(
         agent=agent,
         workspace=workspace,
         activate=True,
+        runner=runner,
         harness=profile.harness,
         parent=parent,
         label=label,
@@ -165,7 +153,6 @@ def _managed_entry(
         reasoning_effort=(
             profile.reasoning_effort if reasoning_effort is None else reasoning_effort
         ),
-        host_node=node,
     )
 
 
@@ -224,26 +211,6 @@ def fresh_agent(clock: Clock) -> UUID:
     )
 
 
-def _managed_child_can_start(
-    config: HostConfig,
-    profiles: Mapping[Harness, ChatBirthConfig],
-    entry: AgentConfig,
-) -> bool:
-    profile = profiles.get(entry.harness)
-    if profile is None:
-        raise PeerContractError("Managed child harness is not configured on this node")
-    if not entry.activate or entry.host_node != config.node:
-        raise PeerContractError("Managed birth differs from its configured profile")
-    try:
-        _ = _canonical_workspace(entry.workspace, root=profile.workspace_root)
-    except (OSError, RuntimeError, ValueError) as exc:
-        _log.error(
-            "Agent %s stays inactive because its workspace could not open: %s", entry.agent, exc
-        )
-        return False
-    return True
-
-
 @dataclass(frozen=True, slots=True)
 class ManagedBirthState:
     config: HostConfig
@@ -267,16 +234,7 @@ def prepare_managed_birth(
     profiles = build_local_birth_profiles(config, home=home, meiva_home=meiva_home)
     if not profiles:
         return None
-    by_harness = {profile.harness: profile for profile in profiles}
-    children = [
-        entry
-        for entry in registry.managed_children()
-        if _managed_child_can_start(config, by_harness, entry)
-    ]
-    combined = HostConfig.model_validate(
-        {**config.model_dump(exclude_unset=True), "agents": [*config.agents, *children]}
-    )
-    return ManagedBirthState(combined, profiles, registry)
+    return ManagedBirthState(config, profiles, registry)
 
 
 type BindSession = Callable[[Connection, UUID], None]
@@ -394,6 +352,7 @@ class ManagedBirthService:
         reasoning_effort: str | None,
         label: str | None,
         display_to_user: bool,
+        runner: Runner = Runner.HOST,
     ) -> PreparedBirth:
         _ = require_executable(profile.executable)
         agent = parse_agent_uuid(self._allocate())
@@ -406,15 +365,15 @@ class ManagedBirthService:
                 profile=profile,
                 model=model,
                 reasoning_effort=reasoning_effort,
-                node=self._state.config.node,
                 parent=parent,
                 label=label,
                 display_to_user=display_to_user,
+                runner=runner,
             )
         except BaseException:
             _discard_birth_workspace(workspace)
             raise
-        return PreparedBirth(agent, workspace, entry, "managed")
+        return PreparedBirth(agent, workspace, entry)
 
     def _prepare_child(self, parent: UUID, request: SpawnAgent, *, remote: bool) -> PreparedBirth:
         profile = self._select_profile(parent, request, remote=remote)
@@ -460,17 +419,14 @@ class ManagedBirthService:
             reasoning_effort=None,
             label=label,
             display_to_user=True,
+            runner=Runner.BRIDGE,
         )
 
     def _commit_prepared(
         self, prepared: PreparedBirth, bind: BindSession | None = None
     ) -> AgentConfig:
-        if bind is not None:
-            # The marked database exists before the Agent does, so no crash can leave a bound
-            # Agent that the next boot would launch as a managed one.
-            self._writes.create_bridge_home(prepared.agent)
         with self._state.registry.write() as conn:
-            self._state.registry.register_in(conn, prepared.entry, prepared.kind)
+            self._state.registry.register_in(conn, prepared.entry)
             if bind is not None:
                 bind(conn, prepared.agent)
         return prepared.entry

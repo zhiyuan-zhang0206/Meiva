@@ -100,14 +100,14 @@ async def test_bridge_self_rows_refuse_disagreed_unknown_and_ordinary_callers(
                 {"caller": str(AGENT), **arguments},
             )
             assert ordinary["isError"] is True, name
-            error = "record-free home" if name in {"get_inbox", "ack_inbox"} else "own runtime"
+            error = "not a cloud Agent" if name in {"get_inbox", "ack_inbox"} else "own runtime"
             assert error in str(ordinary["content"]), name
         assert state() == before
 
 
-def _record_free_self_app(tmp_path: Path) -> tuple[HostExternalMcpBridge, FastAPI, str]:
+def _cloud_self_app(tmp_path: Path) -> tuple[HostExternalMcpBridge, FastAPI, str]:
     now = datetime(2026, 12, 19, tzinfo=UTC)
-    bridge, app = make_bridge(tmp_path, node="mini", now=now, record_free=True)
+    bridge, app = make_bridge(tmp_path, node="mini", now=now, cloud=True)
     token = oauth_token(bridge)
     return bridge, app, token
 
@@ -120,8 +120,8 @@ def _self_mcp_client(app: FastAPI, token: str) -> httpx.AsyncClient:
     )
 
 
-async def test_record_free_self_rows_label_inbox_and_publication(tmp_path: Path) -> None:
-    bridge, app, token = _record_free_self_app(tmp_path)
+async def test_cloud_self_rows_label_inbox_and_publication(tmp_path: Path) -> None:
+    bridge, app, token = _cloud_self_app(tmp_path)
     async with _self_mcp_client(app, token) as mcp:
         relabeled = await client_call(mcp, "set_label", {"label": " Renamed "})
         assert relabeled["isError"] is False
@@ -164,8 +164,8 @@ async def test_record_free_self_rows_label_inbox_and_publication(tmp_path: Path)
         assert replayed["structuredContent"] == published["structuredContent"]
 
 
-async def test_record_free_self_rows_questions_and_steps(tmp_path: Path) -> None:
-    _bridge, app, token = _record_free_self_app(tmp_path)
+async def test_cloud_self_rows_questions_and_steps(tmp_path: Path) -> None:
+    _bridge, app, token = _cloud_self_app(tmp_path)
     async with _self_mcp_client(app, token) as mcp:
         asked = await client_call(
             mcp,
@@ -217,7 +217,7 @@ async def test_record_free_self_rows_questions_and_steps(tmp_path: Path) -> None
 
 
 async def test_status_of_a_cloud_agent_gives_its_last_contact(tmp_path: Path) -> None:
-    _bridge, app, token = _record_free_self_app(tmp_path)
+    _bridge, app, token = _cloud_self_app(tmp_path)
     unobserved = {
         "uuid": str(AGENT),
         "alias": 305,

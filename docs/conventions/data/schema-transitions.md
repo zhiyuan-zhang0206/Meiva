@@ -32,10 +32,9 @@ steps and stamp the new version in one transaction. A starting Host migrates
 opens that Agent. There are no compatibility readers or `IF NOT EXISTS` shims.
 
 The host initializes `state/agents/<uuid>/agent.db` with `AGENT_DB` at agent activation. The
-schema, version, and authority row commit together. Provisioning treats an existing
-version-checked file as initialized and checks singleton rows for client ownership. An
-`agent.db` that a killed Host left without a committed schema holds nothing: the next start
-deletes it with a warning and activation creates it again.
+schema and version commit together. Provisioning treats an existing version-checked file as
+initialized. An `agent.db` that a killed Host left without a committed schema holds nothing: the
+next start deletes it with a warning and activation creates it again.
 
 The host initializes `turn-activity.sqlite3` at activity startup. The host also
 initializes `state/shells.sqlite3` and `state/runtime-overrides.sqlite3`

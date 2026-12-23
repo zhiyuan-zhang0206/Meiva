@@ -27,11 +27,11 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     PreviousTurn,
     SenderLookup,
     TurnResultLike,
-    client_owned_home,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     WorkerIdentity,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
 from meiva_meta_harness.agent_host.invocation.provider.context_window import ContextUsageStore
 from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import HostToolLaunch
@@ -179,10 +179,8 @@ class RuntimeStore:
     def check_idle(self, agent: UUID) -> None:
         if self.running is not None and self.running(agent):
             raise RuntimeConflictError("Agent has a running or unresolved turn")
-        with self.writes.local_turn_transaction(agent, write=False) as (conn, state):
-            if not state.writable:
-                raise NotCurrentHostError("Agent has no writable local placement")
-            if client_owned_home(conn):
+        with self.writes.local_turn_transaction(agent, write=False) as (_conn, hosted):
+            if hosted.runner is not Runner.HOST:
                 raise RuntimeConflictError("The current session is owned by the attached client")
 
     def pin(self, agent: UUID) -> StoredRuntimePin | None:
@@ -608,7 +606,7 @@ def open_runtime_harnesses(
 
 
 # meiva:note
-# `meiva agents configure` on the host that runs the Agent: `CurrentPlacement` brings the call
+# `meiva agents configure` on the host that runs the Agent: the user relay brings the call
 # here, and an Agent's number is already its UUID (`with_agent_refs`).
 def runtime_route(
     harness: RuntimeHarnesses, roster: dict[UUID, Harness], workers: dict[UUID, WorkerIdentity]

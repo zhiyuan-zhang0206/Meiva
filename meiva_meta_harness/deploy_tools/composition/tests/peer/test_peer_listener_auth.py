@@ -19,9 +19,6 @@ from base.api_contracts.host.status import HostUsageRequest
 from base.daemon.health import RouteHandler
 from base.native_process.loaded_commit import LoadedCommit
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalBoot,
     HostLocalNode,
@@ -44,6 +41,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.routes import (
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.host_status import (
     HostStatusService,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
@@ -172,7 +170,7 @@ def _compat_writes(directory: Path) -> HostLocalWrites:
     )
     writes = HostLocalWrites(node, lambda _principal, agent: agent == AGENT, _CompatWake())
     writes.activate(AGENT)
-    record_local(writes.node.host_db, writes.node.local_node, AGENT)
+    record_hosted(writes.node.host_db, AGENT)
     return writes
 
 

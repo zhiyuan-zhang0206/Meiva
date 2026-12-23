@@ -25,11 +25,9 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     read_discovery_key_scope,
     startup_external_scan,
 )
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import external_driver
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurn,
     ProjectedTurnStatus,
@@ -95,7 +93,7 @@ def _host(path: Path, wake: _Wake) -> HostLocalWrites:
     )
     writes = HostLocalWrites(node, lambda _, target: target == AGENT, wake)
     writes.activate(AGENT)
-    record_local(writes.node.host_db, writes.node.local_node, AGENT)
+    record_hosted(writes.node.host_db, AGENT)
     return writes
 
 

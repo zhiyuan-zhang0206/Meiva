@@ -15,9 +15,6 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.live_chat import SetChatVisibility
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from meiva.support.host_sdk import AllocateShellSession, SpawnAgent
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
@@ -53,6 +50,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     WorkerIdentity,
     worker_identity,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     alone_alias_at_birth,
     birth_fixture,
@@ -121,7 +119,7 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
         assert worker is not None
         _ = ensure_placement_directory(writes, entry.agent)
         writes.activate(entry.agent)
-        record_local(writes.node.host_db, writes.node.local_node, entry.agent)
+        record_hosted(writes.node.host_db, entry.agent)
         roster[entry.agent] = entry.harness
         identities[entry.agent] = worker
 
@@ -581,11 +579,7 @@ async def test_birth_selection_allows_all_configured_harnesses_without_permits(
     assert born == (child.agent, None)
     assert (child.harness, child.model, child.reasoning_effort) == expected
 
-    reloaded = prepare_managed_birth(
-        config, registry=fixture_registry(request.home), meiva_home=request.home
-    )
-    assert reloaded is not None
-    assert reloaded.config.agents[-1] == child
+    assert fixture_registry(request.home).entry(child.agent) == child
     assert birth.permits_spawn(child.agent, SpawnAgent(model="gemini-4-hydrogen", label="worker"))
 
 
@@ -765,7 +759,7 @@ async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
         assert worker is not None
         _ = ensure_placement_directory(writes, entry.agent)
         writes.activate(entry.agent)
-        record_local(writes.node.host_db, writes.node.local_node, entry.agent)
+        record_hosted(writes.node.host_db, entry.agent)
         roster[entry.agent] = entry.harness
         identities[entry.agent] = worker
 

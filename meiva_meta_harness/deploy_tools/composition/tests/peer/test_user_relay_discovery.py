@@ -17,10 +17,6 @@ from base.api_contracts.conversation.user_delivery import StepItemIn
 from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_host,
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
@@ -38,6 +34,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_dire
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     UserActivity,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import (
+    drop_hosted,
+    record_hosted,
+)
 from meiva_meta_harness.browser_http.app import create_browser_app
 from meiva_meta_harness.browser_http.server import local_route_caller
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
@@ -52,7 +52,7 @@ from meiva_meta_harness.fleet.user.user_wire import (
     USER_ROSTER_PATH,
     UserReply,
 )
-from meiva_meta_harness.host.net.peer_exchange import PeerErrorReply, PeerNotHomeReply
+from meiva_meta_harness.host.net.peer_exchange import PeerErrorReply
 
 _NOW = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
 _SPAWNED = UUID("0190a000-0000-7000-8000-000000011614")
@@ -137,7 +137,7 @@ class _Cluster:
     def spawn(self, agent: UUID) -> None:
         (self.home / str(agent)).mkdir()
         self.host.activate(agent)
-        record_local(self.host.node.host_db, self.host.node.local_node, agent)
+        record_hosted(self.host.node.host_db, agent)
         self.harnesses[agent] = Harness.CLAUDE_CODE
         with self.host.local_turn_transaction(agent, write=True) as (conn, _):
             _ = write_agent_steps(
@@ -255,13 +255,13 @@ async def test_host_refuses_non_members_and_answers_only_for_its_own_agents(
         status, body, _ = await relay.receive(call("air", _SPAWNED))
         assert status == 200 and _JSON.validate_json(body)["status"] == 200
         node = relay.local.writes.node
-        record_host(node.host_db, _SPAWNED, "laptop-air", local_node=node.local_node)
+        drop_hosted(node.host_db, _SPAWNED)
         status, body, _ = await relay.receive(call("air", _SPAWNED))
         assert (status, _JSON.validate_json(body)) == (
             200,
             {
                 "status": 404,
-                "values": {"code": "not_home", "host_node": "laptop-air"},
+                "values": {"error": "agent is not hosted on this node"},
             },
         )
 
@@ -270,7 +270,7 @@ async def test_user_peer_preserves_every_wrapped_handler_status(tmp_path: Path) 
     host = _node(tmp_path / "mini", "mini")
     (tmp_path / "mini" / str(_SPAWNED)).mkdir()
     host.activate(_SPAWNED)
-    record_local(host.node.host_db, host.node.local_node, _SPAWNED)
+    record_hosted(host.node.host_db, _SPAWNED)
     routes = _routes(host, {_SPAWNED: Harness.CLAUDE_CODE})
     base_relay = _relay(host, routes, [_SPAWNED], None)
     call = canonical_json(
@@ -282,7 +282,6 @@ async def test_user_peer_preserves_every_wrapped_handler_status(tmp_path: Path) 
             _action: object,
             _agent: object,
             _raw: bytes,
-            _authorize: object,
             status: int = handler_status,
         ) -> tuple[int, bytes, str]:
             return status, canonical_json({"handler_status": status}), "application/json"
@@ -299,10 +298,9 @@ async def test_user_peer_preserves_every_wrapped_handler_status(tmp_path: Path) 
 @dataclass
 class _Scenario:
     kind: str = ""
-    peer_calls: int = 0
 
 
-async def test_user_relay_forward_preserves_statuses_and_only_new_not_home_refreshes(
+async def test_user_relay_forward_preserves_statuses_and_sends_once(
     tmp_path: Path,
 ) -> None:
     writes = _node(tmp_path / "air", "air")
@@ -332,7 +330,6 @@ async def test_user_relay_forward_preserves_statuses_and_only_new_not_home_refre
             return httpx.Response(200, stream=httpx.ByteStream(reply.wire()))
         assert request.url.path == USER_PEER_PATH
         peer_requests += 1
-        scenario.peer_calls += 1
         kind = scenario.kind
         if kind == "wrapped":
             reply = UserReply(status=413, values={"error": "too big"})
@@ -340,17 +337,8 @@ async def test_user_relay_forward_preserves_statuses_and_only_new_not_home_refre
         if kind == "http":
             body = PeerErrorReply(error="peer too big").model_dump_json().encode()
             return httpx.Response(413, stream=httpx.ByteStream(body))
-        if kind == "old_not_home":
+        if kind == "not_here":
             reply = UserReply(status=404, values={"error": "agent is not hosted on this node"})
-            return httpx.Response(200, stream=httpx.ByteStream(reply.wire()))
-        if kind == "new_not_home":
-            if scenario.peer_calls == 1:
-                reply = UserReply(
-                    status=404,
-                    values=PeerNotHomeReply.for_host("mini").model_dump(mode="json"),
-                )
-            else:
-                reply = UserReply(status=200, values={"ok": True})
             return httpx.Response(200, stream=httpx.ByteStream(reply.wire()))
         raise AssertionError(f"unexpected scenario {kind!r}")
 
@@ -360,7 +348,7 @@ async def test_user_relay_forward_preserves_statuses_and_only_new_not_home_refre
         relay = _relay(writes, routes, [], exchange, frozenset({"mini"}))
 
         async def run(kind: str) -> tuple[int, dict[str, object], int, int]:
-            scenario.kind, scenario.peer_calls = kind, 0
+            scenario.kind = kind
             directory_before, peer_before = directory_requests, peer_requests
             answer = await relay.forward("steps", _SPAWNED, b"{}")
             assert answer is not None
@@ -374,10 +362,9 @@ async def test_user_relay_forward_preserves_statuses_and_only_new_not_home_refre
 
         assert await run("wrapped") == (413, {"error": "too big"}, 1, 1)
         assert await run("http") == (413, {"error": "peer too big"}, 1, 1)
-        assert await run("old_not_home") == (
+        assert await run("not_here") == (
             404,
             {"error": "agent is not hosted on this node"},
             1,
             1,
         )
-        assert await run("new_not_home") == (200, {"ok": True}, 2, 2)

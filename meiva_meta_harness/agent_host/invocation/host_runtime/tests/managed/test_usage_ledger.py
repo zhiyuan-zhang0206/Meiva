@@ -34,9 +34,6 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
     scan_external_record,
 )
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import (
     HostAttentionService,
@@ -59,6 +56,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.startup import 
     ProjectedCommit,
     record_observations,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
     RecordAnalysis,
     RecordAnalysisBatch,
@@ -104,7 +102,7 @@ def _build_node(home: Path) -> HostLocalWrites:
     writes = HostLocalWrites(node, lambda _principal, _agent: True, _NoWake())
     (home / str(_AGENT)).mkdir(parents=True, exist_ok=True)
     writes.activate(_AGENT)
-    record_local(writes.node.host_db, writes.node.local_node, _AGENT)
+    record_hosted(writes.node.host_db, _AGENT)
     return writes
 
 

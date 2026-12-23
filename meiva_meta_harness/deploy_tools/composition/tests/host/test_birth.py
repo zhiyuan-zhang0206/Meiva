@@ -36,7 +36,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     HostConfig,
     MeivaHarnessProfile,
-    RouteConfig,
     read_config,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.runtime_overrides import (
@@ -53,11 +52,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.provider_settings imp
 from meiva_meta_harness.agent_host.invocation.host_runtime.provision import provision
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
-    route_row,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import (
     RegistryConflictError,
-    upsert_rows,
+    read_stored_registry,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.routes import LocalRoutes
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.birth_workers import BirthWorkers
@@ -265,22 +263,23 @@ def test_meiva_harness_profile_has_no_per_agent_credential_source(tmp_path: Path
         )
 
 
-def _fail_birth_once_on_a_remote_route(
+def _fail_birth_once_on_a_taken_identity(
     request: BirthRequest,
     old_agent: AgentConfig,
     registry: HostRegistry,
     allocate: Callable[[], UUID],
 ) -> None:
-    """Make the first birth fail on a conflicting route, then clear it."""
-    blocker = route_row(RouteConfig(agent=_BIRTH_AGENT, host_node="air"))
-    with registry.write() as conn:
-        _ = upsert_rows(conn, (blocker,))
-    with pytest.raises(RegistryConflictError, match="registered as a remote route"):
+    """Make the first birth fail on an identity that is already configured, then clear it."""
+    blocker = AgentConfig(agent=_BIRTH_AGENT, workspace=old_agent.workspace, activate=False)
+    registry.register(blocker)
+    with pytest.raises(RegistryConflictError, match="already configured differently"):
         _ = configure_birth(request, allocate_agent=allocate, registry=registry)
-    assert read_config(request.config, home=request.home).agents == [old_agent]
+    assert read_config(request.config, home=request.home).agents == [old_agent, blocker]
     assert set(request.workspace_root.iterdir()) == {old_agent.workspace}
     with registry.write() as conn:
-        _ = conn.execute("DELETE FROM host_agent_registry WHERE agent_uuid = ?", (blocker.agent,))
+        _ = conn.execute(
+            "DELETE FROM host_agent_registry WHERE agent_uuid = ?", (str(_BIRTH_AGENT),)
+        )
 
 
 def test_failed_birth_discards_its_workspace_and_retry_creates_a_new_agent(
@@ -297,16 +296,15 @@ def test_failed_birth_discards_its_workspace_and_retry_creates_a_new_agent(
 
     registry = fixture_registry(request.home)
     config_before = request.config.read_bytes()
-    _fail_birth_once_on_a_remote_route(request, old_agent, registry, allocate)
+    _fail_birth_once_on_a_taken_identity(request, old_agent, registry, allocate)
     result = configure_birth(request, allocate_agent=allocate, registry=registry)
     assert result.workspace != old_agent.workspace
-    assert result.route.agent == _RETRY_AGENT
+    assert result.agent == _RETRY_AGENT
     assert allocated == [_BIRTH_AGENT, _RETRY_AGENT]
 
     config = read_config(request.config, home=request.home)
     assert config.agents[0] == old_agent
     assert len(config.agents) == 2
-    assert config.routes == []
     assert set(request.workspace_root.iterdir()) == {result.workspace, old_agent.workspace}
     assert request.config.read_bytes() == config_before
     assert not (request.home / "state" / "births").exists()
@@ -335,8 +333,7 @@ def test_birth_starts_and_reopens_under_normal_provisioning(tmp_path: Path) -> N
         user_home=request.home,
     ).local_agents
     assert active == active_restarted == {old_agent.agent, _BIRTH_AGENT}
-    place = writes.read_route_snapshot(_BIRTH_AGENT)
-    assert place.host_node == result.route.host_node
+    assert result.agent == _BIRTH_AGENT and writes.hosts(_BIRTH_AGENT)
 
 
 def test_birth_rejects_an_identity_already_configured_with_different_settings(
@@ -486,27 +483,21 @@ class _IdleDelivery:
 
 async def _assert_child_workspace_reads(routes: LocalRoutes, agent: UUID, workspace: Path) -> None:
     doc_body = json.dumps({"agent": str(agent), "kind": "to-user"}).encode()
-    status_code, raw, _ = await routes.apply_user(
-        "workspace_document", agent, doc_body, lambda _state: None
-    )
+    status_code, raw, _ = await routes.apply_user("workspace_document", agent, doc_body)
     assert status_code == 200
     assert json.loads(raw) == {"content": None, "modified_at": None}
 
     _ = (workspace / "to_user.md").write_text("# Fresh child", encoding="utf-8")
     _ = (workspace / "STATUS.md").write_text("ready", encoding="utf-8")
 
-    status_code, raw, _ = await routes.apply_user(
-        "workspace_document", agent, doc_body, lambda _state: None
-    )
+    status_code, raw, _ = await routes.apply_user("workspace_document", agent, doc_body)
     assert status_code == 200
     doc_payload = cast(dict[str, object], json.loads(raw))
     assert doc_payload["content"] == "# Fresh child"
     assert doc_payload["modified_at"] is not None
 
     list_body = HostWorkspaceRead(agent=agent, mode="list").model_dump_json().encode()
-    status_code, raw, _ = await routes.apply_user(
-        "workspace_files", agent, list_body, lambda _state: None
-    )
+    status_code, raw, _ = await routes.apply_user("workspace_files", agent, list_body)
     assert status_code == 200
     listing = cast(dict[str, list[dict[str, object]]], json.loads(raw))
     assert [item["name"] for item in listing["entries"]] == ["STATUS.md", "to_user.md"]
@@ -514,9 +505,7 @@ async def _assert_child_workspace_reads(routes: LocalRoutes, agent: UUID, worksp
     content_body = (
         HostWorkspaceRead(agent=agent, mode="content", path="STATUS.md").model_dump_json().encode()
     )
-    status_code, raw, _ = await routes.apply_user(
-        "workspace_files", agent, content_body, lambda _state: None
-    )
+    status_code, raw, _ = await routes.apply_user("workspace_files", agent, content_body)
     assert status_code == 200
     assert cast(dict[str, object], json.loads(raw))["content"] == "ready"
 
@@ -562,7 +551,7 @@ async def test_birth_workers_register_workspace_for_live_document_and_file_reads
             roster=roster,
             workers=worker_identities,
             workspaces=workspaces,
-            bridged=set(),
+            bridge_agents=set(),
         )
         service = ManagedBirthService(
             state,
@@ -650,7 +639,7 @@ async def test_user_created_meiva_agent_runs_live_and_reopens_after_restart(
             roster=roster,
             workers={},
             workspaces={parent.agent: parent.workspace},
-            bridged=set(),
+            bridge_agents=set(),
         )
         service = ManagedBirthService(
             state,
@@ -691,11 +680,7 @@ async def test_user_created_meiva_agent_runs_live_and_reopens_after_restart(
         ).configured(_BIRTH_AGENT)
         stop.set()
 
-    restarted = prepare_managed_birth(
-        state.config, registry=state.registry, meiva_home=request.home
-    )
-    assert restarted is not None
-    assert [agent for agent in restarted.config.agents if agent.agent == _BIRTH_AGENT] == [entry]
+    assert state.registry.entry(_BIRTH_AGENT) == entry
 
 
 async def test_sdk_child_birth_on_the_meiva_harness_threads_by_its_uuid(
@@ -711,8 +696,8 @@ async def test_sdk_child_birth_on_the_meiva_harness_threads_by_its_uuid(
         spawner=parent.agent,
     )
 
-    (child,) = state.registry.managed_children()
-    assert child.agent == agent
+    child = state.registry.entry(agent)
+    assert child is not None
     assert child.harness is Harness.MEIVA
     assert child.meiva_harness == MeivaHarnessProfile(delivery="prefix")
     assert child.meiva_thread_id == str(agent)
@@ -748,9 +733,10 @@ async def test_a_spawn_without_a_harness_runs_on_its_parents_current_one(
     spawn = SpawnAgent(model="gpt-6.3-astra", label="child")
     assert birth.authorize_remote_spawn(parent.agent, spawn).harness is parent_harness
 
-    _ = await birth.create_child(parent.agent, spawn)
+    born, _alias = await birth.create_child(parent.agent, spawn)
 
-    (child,) = state.registry.managed_children()
+    child = state.registry.entry(born)
+    assert child is not None
     assert (child.harness, child.model) == (parent_harness, "canonical-model")
     assert checked == [(parent_harness, "gpt-6.3-astra", None)]
 
@@ -762,6 +748,7 @@ async def test_a_refused_model_creates_no_child(tmp_path: Path) -> None:
         raise ValueError(f"{harness.value} does not offer {model} at {effort}")
 
     birth = _make_birth_service(request, state, check_model=refuse)
+    before = read_stored_registry(state.registry.database)
     with pytest.raises(ValueError, match="claude_code does not offer typo at None"):
         _ = await birth.create_child(parent.agent, SpawnAgent(model="typo", label="child"))
     with pytest.raises(ValueError, match="codex does not offer typo at high"):
@@ -772,4 +759,4 @@ async def test_a_refused_model_creates_no_child(tmp_path: Path) -> None:
         _ = await birth.create_child(
             parent.agent, SpawnAgent(harness=Harness.ANTIGRAVITY, model="m", label="child")
         )
-    assert state.registry.managed_children() == ()
+    assert read_stored_registry(state.registry.database) == before

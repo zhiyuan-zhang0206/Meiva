@@ -34,9 +34,6 @@ from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from base.lm.pricing.archive import load_price_book
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
     apply_events,
@@ -46,6 +43,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_d
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.service import (
     HostBridgeProtocol,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError, bridge_hint_key
 from meiva_meta_harness.browser_http.bridge.router import create_bridge_router
@@ -104,7 +102,7 @@ def _fixture(path: Path) -> tuple[httpx.AsyncClient, HostLocalWrites, EventHub, 
     (path / str(AGENT)).mkdir()
     writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, _NoWake())
     writes.activate(AGENT)
-    record_local(node.host_db, node.local_node, AGENT)
+    record_hosted(node.host_db, AGENT)
     grant = _Grant(asyncio.get_running_loop())
     hub = EventHub(clock=lambda: datetime(2026, 12, 20, tzinfo=UTC))
     app = FastAPI()
@@ -767,7 +765,7 @@ async def test_claude_code_records_the_uuid_derived_from_the_input_id(tmp_path: 
     (tmp_path / str(AGENT)).mkdir()
     writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, _NoWake())
     writes.activate(AGENT)
-    record_local(node.host_db, node.local_node, AGENT)
+    record_hosted(node.host_db, AGENT)
     inbox_id = _accept(writes, "op-claude", content="hello")
     scope = _SCOPE.model_copy(update={"provider": "claude_code"})
     recorded = _user_projection(

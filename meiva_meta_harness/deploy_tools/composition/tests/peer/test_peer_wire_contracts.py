@@ -6,32 +6,18 @@ from meiva_meta_harness.fleet.user.user_wire import (
     PeerNotificationsRequest,
 )
 from meiva_meta_harness.host.net.peer_exchange import (
-    NOT_HOME_STATUS,
     HostQuiesceReply,
     HostQuiesceRequest,
     PeerErrorReply,
-    PeerNotHomeReply,
 )
 
 
-def test_peer_error_and_not_home_bodies_are_strict() -> None:
-    assert NOT_HOME_STATUS == 421
+def test_peer_error_bodies_are_strict() -> None:
     assert PeerErrorReply(error="refused").model_dump_json() == '{"error":"refused"}'
-    assert (
-        PeerNotHomeReply.for_host("laptop-air").model_dump_json()
-        == '{"code":"not_home","host_node":"laptop-air"}'
-    )
-    assert PeerNotHomeReply.for_host(None).model_dump(mode="json") == {
-        "code": "not_home",
-        "host_node": None,
-    }
     with pytest.raises(ValidationError):
         _ = PeerErrorReply.model_validate_json("{}")
     with pytest.raises(ValidationError):
-        _ = PeerErrorReply.model_validate_json('{"error":"x","code":"not_home"}')
-    for malformed in ('{"code":"other"}', '{"code":"not_home"}', "{}"):
-        with pytest.raises(ValidationError):
-            _ = PeerNotHomeReply.model_validate_json(malformed)
+        _ = PeerErrorReply.model_validate_json('{"error":"x","code":"refused"}')
 
 
 def test_quiesce_request_and_reply_are_strict() -> None:

@@ -56,7 +56,7 @@ def _row(call: CallUsage) -> HostUsageRow:
 def book_model_calls(writes: HostLocalWrites, agent: UUID, calls: Sequence[CallUsage]) -> None:
     if not calls:
         return
-    with writes.local_turn_transaction(agent, write=True) as (conn, _authority):
+    with writes.local_turn_transaction(agent, write=True) as (conn, _):
         _ = upsert_usage_rows(conn, tuple(map(_row, calls)))
 
 

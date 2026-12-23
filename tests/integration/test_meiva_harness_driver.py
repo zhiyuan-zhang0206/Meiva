@@ -65,9 +65,6 @@ from meiva_meta_harness.agent_host.invocation.external.meiva_harness import (
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness_config import (
     MeivaHarnessConfig,
 )
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalNode,
@@ -81,6 +78,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.meiva_harness import (
     meiva_harness_configs,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import combined_input_key
@@ -144,7 +142,7 @@ def _host(home: Path) -> HostLocalWrites:
     )
     writes = HostLocalWrites(node, lambda _origin, target: target == AGENT, _Wake())
     writes.activate(AGENT)
-    record_local(writes.node.host_db, writes.node.local_node, AGENT)
+    record_hosted(writes.node.host_db, AGENT)
     return writes
 
 
@@ -158,7 +156,6 @@ def _node_config(home: Path, *, thread_id: int | None = 42, enable_sdk: bool = F
         agents=[
             AgentConfig(
                 agent=AGENT,
-                host_node="mini",
                 workspace=workspace,
                 activate=True,
                 harness=Harness.MEIVA,

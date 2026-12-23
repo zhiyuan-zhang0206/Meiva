@@ -32,15 +32,13 @@ from meiva_meta_harness.agent_host.invocation.external.host_input import (
     ExternalInputComposer,
     led_input,
 )
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalNode,
     HostLocalWrites,
     is_compact_composer_command,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from meiva_meta_harness.domain.inbox.host_write import (
@@ -96,7 +94,7 @@ def _build_node(home: Path, agent: UUID) -> HostLocalWrites:
     writes = HostLocalWrites(node, lambda _principal, _agent: True, _NoWake())
     (home / str(agent)).mkdir(parents=True, exist_ok=True)
     writes.activate(agent)
-    record_local(writes.node.host_db, writes.node.local_node, agent)
+    record_hosted(writes.node.host_db, agent)
     return writes
 
 

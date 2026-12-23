@@ -7,7 +7,7 @@ from uuid import UUID
 
 from base.api_contracts.conversation.quote import HostChatQuote
 from base.api_contracts.conversation.timeline_v4 import TimelineBodyState, TimelineItemKind
-from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
+from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_visibility
@@ -20,12 +20,11 @@ async def valid_host_quote(
     user: OriginPrincipal,
     agent: UUID,
     quote: HostChatQuote,
-    authorize: HostScopeCheck,
 ) -> bool:
     _ = user
 
     def check() -> bool:
-        with writes.local_turn_transaction(agent, write=False, authorize=authorize) as (conn, _):
+        with writes.local_turn_transaction(agent, write=False) as (conn, _):
             item = _STORE.get_item(conn, quote.source_item_id)
             if item is None or item.body_state is TimelineBodyState.UNAVAILABLE:
                 return False

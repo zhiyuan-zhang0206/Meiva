@@ -39,6 +39,8 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.version
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import agent_row
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import upsert_rows
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import set_runner
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     birth_writer,
     fixture_registry,
@@ -59,10 +61,7 @@ _MCP = TypeAdapter(dict[str, object])
 def _upsert_agents(home: Path, entries: list[AgentConfig]) -> None:
     registry = fixture_registry(home)
     with registry.write() as conn:
-        _ = upsert_rows(
-            conn,
-            [agent_row(entry, "configured") for entry in entries],
-        )
+        _ = upsert_rows(conn, [agent_row(entry) for entry in entries])
 
 
 async def _roster(client: httpx.AsyncClient) -> dict[str, JsonValue]:
@@ -75,7 +74,7 @@ async def _roster(client: httpx.AsyncClient) -> dict[str, JsonValue]:
 async def test_seeded_home_boots_with_the_roster_and_aliases_from_host_db(
     tmp_path: Path, unused_tcp_port: int
 ) -> None:
-    request, legacy = seeded_home(tmp_path, agents=200, routes=200, active=20)
+    request, legacy = seeded_home(tmp_path, agents=200, active=20)
     _ = meiva_token_file(request.home).write_text(TOKEN)
     meiva_token_file(request.home).chmod(0o600)
     config = legacy.model_copy(update={"port": unused_tcp_port})
@@ -98,7 +97,7 @@ async def test_seeded_home_boots_with_the_roster_and_aliases_from_host_db(
 async def test_a_host_updated_from_an_earlier_release_keeps_every_parent_and_drops_old_numbers(
     tmp_path: Path, unused_tcp_port: int
 ) -> None:
-    request, seeded = seeded_home(tmp_path, agents=2, routes=1, active=2)
+    request, seeded = seeded_home(tmp_path, agents=2, active=2)
     parent, child, other = (entry.agent for entry in seeded.agents)
     _ = meiva_token_file(request.home).write_text(TOKEN)
     meiva_token_file(request.home).chmod(0o600)
@@ -146,7 +145,7 @@ async def test_a_host_updated_from_an_earlier_release_keeps_every_parent_and_dro
 async def test_bad_external_agent_stays_offline_while_host_serves(
     tmp_path: Path, unused_tcp_port: int, failure: str, sdk: bool, diagnostic: str
 ) -> None:
-    request, legacy = seeded_home(tmp_path, agents=1, routes=0, active=1)
+    request, legacy = seeded_home(tmp_path, agents=1, active=1)
     home = request.home.resolve()
     healthy, broken = legacy.agents
     executable = home / "missing-codex" if failure == "binary" else legacy.claude
@@ -213,8 +212,7 @@ async def _timeline_run_status(client: httpx.AsyncClient, agent: UUID) -> Attach
 
 
 def _stage_bridge(writes: HostLocalWrites, agent: UUID) -> BridgeBinding:
-    with writes.local_turn_transaction(agent, write=True) as (conn, _):
-        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+    set_runner(writes.node.host_db, agent, Runner.BRIDGE)
     store = BridgeIdentityStore(
         writes.node.host_db, False, lambda: "fixture", writes.node.commit_gate, lambda: "token"
     )
@@ -259,7 +257,7 @@ async def test_attached_home_serves_bridge_status_projection(
     tmp_path: Path,
     unused_tcp_port_factory: Callable[[], int],
 ) -> None:
-    request, legacy = seeded_home(tmp_path.resolve(), agents=0, routes=0)
+    request, legacy = seeded_home(tmp_path.resolve(), agents=0)
     home = request.home
     (original,) = legacy.agents
     attached = original.model_copy(update={"harness": Harness.ANTIGRAVITY})
@@ -301,7 +299,7 @@ async def test_a_host_updated_from_version_5_agent_databases_boots_and_records_t
     tmp_path: Path,
     unused_tcp_port_factory: Callable[[], int],
 ) -> None:
-    request, legacy = seeded_home(tmp_path.resolve(), agents=0, routes=0)
+    request, legacy = seeded_home(tmp_path.resolve(), agents=0)
     home = request.home
     (original,) = legacy.agents
     attached = original.model_copy(update={"harness": Harness.ANTIGRAVITY})
@@ -346,7 +344,7 @@ def _user_cli_files(account: Path) -> dict[str, tuple[int, bytes | None]]:
 async def test_a_host_outside_the_default_home_changes_no_user_skill(
     tmp_path: Path, unused_tcp_port: int
 ) -> None:
-    request, seeded = seeded_home(tmp_path, agents=1, routes=0, active=1)
+    request, seeded = seeded_home(tmp_path, agents=1, active=1)
     _ = meiva_token_file(request.home).write_text(TOKEN)
     meiva_token_file(request.home).chmod(0o600)
     config = seeded.model_copy(update={"port": unused_tcp_port})

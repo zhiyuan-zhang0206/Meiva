@@ -18,9 +18,6 @@ from base.api_contracts.external_bridge.wire import (
 )
 from base.lm.harness.antigravity.transcript import app_record_root, record_paths
 from base.lm.pricing.archive import load_price_book
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.service import (
     HostBridgeProtocol,
@@ -28,6 +25,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_d
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.usage_ledger import (
     HostUsageLedgerService,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
 from meiva_meta_harness.browser_http.bridge.router import create_bridge_router
@@ -75,7 +73,7 @@ def _fixture(
     (path / str(AGENT)).mkdir()
     writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, _NoWake())
     writes.activate(AGENT)
-    record_local(node.host_db, node.local_node, AGENT)
+    record_hosted(node.host_db, AGENT)
     hub = EventHub(clock=lambda: _NOW)
     app = FastAPI()
     app.include_router(

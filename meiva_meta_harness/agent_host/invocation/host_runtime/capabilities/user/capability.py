@@ -43,7 +43,7 @@ from meiva_meta_harness.domain.upload_delivery.host_attachments import (
     AttachmentRequest,
 )
 
-from ..callers import UserAuthorize, UserCaller
+from ..callers import UserCaller
 from .contracts import (
     AgentSend,
     JSONAnswer,
@@ -110,28 +110,20 @@ class UserAccess:
         ]
         | None
     ) = None
-    timeline: Callable[[UserTimelinePage, UserAuthorize | None], Awaitable[JSONAnswer]] | None = (
-        None
-    )
-    send_message: Callable[[UserSubmit, UserAuthorize | None], Awaitable[JSONAnswer]] | None = None
-    activity: Callable[[UserActivityQuery, UserAuthorize | None], Awaitable[JSONAnswer]] | None = (
-        None
-    )
+    timeline: Callable[[UserTimelinePage], Awaitable[JSONAnswer]] | None = None
+    send_message: Callable[[UserSubmit], Awaitable[JSONAnswer]] | None = None
+    activity: Callable[[UserActivityQuery], Awaitable[JSONAnswer]] | None = None
     questions: (
         Callable[
-            [str, UserAgentTarget | UserAnswerQuestions, UUID, UserAuthorize],
+            [str, UserAgentTarget | UserAnswerQuestions, UUID],
             Awaitable[JSONAnswer],
         ]
         | None
     ) = None
-    steps: Callable[[UserAgentTarget, UUID, UserAuthorize], Awaitable[JSONAnswer]] | None = None
+    steps: Callable[[UserAgentTarget, UUID], Awaitable[JSONAnswer]] | None = None
     commands: Callable[[UserCommandsQuery, UUID | None], Awaitable[JSONAnswer]] | None = None
-    files: Callable[[FilesAction, BaseModel, UUID, UserAuthorize], Awaitable[JSONAnswer]] | None = (
-        None
-    )
-    write_view: (
-        Callable[[str, ChatViewSubmission, UUID, UserAuthorize], Awaitable[JSONAnswer]] | None
-    ) = None
+    files: Callable[[FilesAction, BaseModel, UUID], Awaitable[JSONAnswer]] | None = None
+    write_view: Callable[[str, ChatViewSubmission, UUID], Awaitable[JSONAnswer]] | None = None
     local_send: Callable[[AgentSend], Awaitable[JSONAnswer]] | None = None
     live_roster: Callable[[UserLiveRosterQuery], Awaitable[JSONAnswer]] | None = None
     attention_focus: Callable[[AttentionFocusIn], Awaitable[JSONAnswer]] | None = None
@@ -163,11 +155,6 @@ class UserCapability:
     def __init__(self, access: UserAccess) -> None:
         self._access = access
 
-    def _require_authorize(self, authorize: UserAuthorize | None) -> UserAuthorize:
-        if authorize is None:
-            raise PermissionError("A user operation on an Agent requires its host scope")
-        return authorize
-
     def _require_agent(self, agent: UUID) -> UUID:
         require = self._access.require_agent
         if require is None:
@@ -180,31 +167,22 @@ class UserCapability:
             raise _missing("writes")
         return writes
 
-    async def create_agent_options(
-        self, caller: UserCaller, _request: UserEmpty, authorize: UserAuthorize | None
-    ) -> JSONAnswer:
-        del caller, authorize
+    async def create_agent_options(self, caller: UserCaller, _request: UserEmpty) -> JSONAnswer:
+        del caller
         read = self._access.create_agent_options
         if read is None:
             raise _missing("create-agent-options")
         return await read()
 
-    async def create_agent(
-        self,
-        caller: UserCaller,
-        request: CreateAgentSubmission,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
-        del caller, authorize
+    async def create_agent(self, caller: UserCaller, request: CreateAgentSubmission) -> JSONAnswer:
+        del caller
         create = self._access.create_agent
         if create is None:
             raise _missing("create-agent")
         return await create(request)
 
-    async def roster(
-        self, caller: UserCaller, _request: UserEmpty, authorize: UserAuthorize | None
-    ) -> JSONAnswer:
-        del caller, authorize
+    async def roster(self, caller: UserCaller, _request: UserEmpty) -> JSONAnswer:
+        del caller
         read = self._access.roster
         if read is None:
             raise _missing("roster")
@@ -221,96 +199,60 @@ class UserCapability:
             payload["archived_agents"] = archived
         return user_json(200, payload)
 
-    async def timeline(
-        self,
-        caller: UserCaller,
-        request: UserTimelinePage,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
+    async def timeline(self, caller: UserCaller, request: UserTimelinePage) -> JSONAnswer:
         del caller
         timeline = self._access.timeline
         if timeline is None:
             raise _missing("timeline")
-        return await timeline(request, authorize)
+        return await timeline(request)
 
-    async def send_message(
-        self,
-        caller: UserCaller,
-        request: UserSubmit,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
+    async def send_message(self, caller: UserCaller, request: UserSubmit) -> JSONAnswer:
         del caller
         send = self._access.send_message
         if send is None:
             raise _missing("send")
-        return await send(request, authorize)
+        return await send(request)
 
-    async def activity(
-        self,
-        caller: UserCaller,
-        request: UserActivityQuery,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
+    async def activity(self, caller: UserCaller, request: UserActivityQuery) -> JSONAnswer:
         del caller
         activity = self._access.activity
         if activity is None:
             raise _missing("activity")
-        return await activity(request, authorize)
+        return await activity(request)
 
-    async def questions(
-        self,
-        caller: UserCaller,
-        request: UserAgentTarget,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
+    async def questions(self, caller: UserCaller, request: UserAgentTarget) -> JSONAnswer:
         del caller
         questions = self._access.questions
         if questions is None:
             raise _missing("questions")
-        return await questions(
-            "questions", request, request.agent, self._require_authorize(authorize)
-        )
+        return await questions("questions", request, request.agent)
 
     async def answer_questions(
         self,
         caller: UserCaller,
         request: UserAnswerQuestions,
-        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         del caller
         questions = self._access.questions
         if questions is None:
             raise _missing("answer_questions")
-        return await questions(
-            "answer_questions", request, request.agent, self._require_authorize(authorize)
-        )
+        return await questions("answer_questions", request, request.agent)
 
-    async def steps(
-        self,
-        caller: UserCaller,
-        request: UserAgentTarget,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
+    async def steps(self, caller: UserCaller, request: UserAgentTarget) -> JSONAnswer:
         del caller
         steps = self._access.steps
         if steps is None:
             raise _missing("steps")
-        return await steps(request, request.agent, self._require_authorize(authorize))
+        return await steps(request, request.agent)
 
-    async def label(
-        self,
-        caller: UserCaller,
-        request: UserLabel,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
+    async def label(self, caller: UserCaller, request: UserLabel) -> JSONAnswer:
         del caller
         writes = self._writes()
         labels = self._access.labels or UserLabels()
         agent = self._require_agent(request.agent)
-        authorize = self._require_authorize(authorize)
 
         def write() -> str | None:
-            with writes.local_turn_transaction(agent, write=True, authorize=authorize) as (conn, _):
+            with writes.local_turn_transaction(agent, write=True) as (conn, _):
                 _ = write_label(conn, request.label)
                 return effective_label(conn, labels.birth(agent))
 
@@ -325,13 +267,8 @@ class UserCapability:
         )
         return user_json(200, LabelResult(agent=agent, label=label).model_dump(mode="json"))
 
-    async def commands(
-        self,
-        caller: UserCaller,
-        request: UserCommandsQuery,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
-        del caller, authorize
+    async def commands(self, caller: UserCaller, request: UserCommandsQuery) -> JSONAnswer:
+        del caller
         commands = self._access.commands
         if commands is None:
             raise _missing("commands")
@@ -342,7 +279,6 @@ class UserCapability:
         action: FilesAction,
         caller: UserCaller,
         request: BaseModel,
-        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         del caller
         files = self._access.files
@@ -351,38 +287,22 @@ class UserCapability:
         agent = user_request_agent(request)
         if agent is None:
             raise ValueError(f"user {action} names no Agent")
-        return await files(action, request, agent, self._require_authorize(authorize))
+        return await files(action, request, agent)
 
-    async def workspace_document(
-        self,
-        caller: UserCaller,
-        request: BaseModel,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
-        return await self.files("workspace_document", caller, request, authorize)
+    async def workspace_document(self, caller: UserCaller, request: BaseModel) -> JSONAnswer:
+        return await self.files("workspace_document", caller, request)
 
-    async def workspace_files(
-        self,
-        caller: UserCaller,
-        request: BaseModel,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
-        return await self.files("workspace_files", caller, request, authorize)
+    async def workspace_files(self, caller: UserCaller, request: BaseModel) -> JSONAnswer:
+        return await self.files("workspace_files", caller, request)
 
-    async def attachment(
-        self,
-        caller: UserCaller,
-        request: BaseModel,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
-        return await self.files("attachment", caller, request, authorize)
+    async def attachment(self, caller: UserCaller, request: BaseModel) -> JSONAnswer:
+        return await self.files("attachment", caller, request)
 
     async def write_view(
         self,
         action: str,
         caller: UserCaller,
         request: ChatViewSubmission,
-        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         del caller
         write = self._access.write_view
@@ -390,45 +310,31 @@ class UserCapability:
             raise _missing(action)
         if request.command.action != action:
             raise ValueError("user view change differs from its scoped action")
-        return await write(action, request, request.agent, self._require_authorize(authorize))
+        return await write(action, request, request.agent)
 
-    async def local_send(
-        self, caller: UserCaller, request: AgentSend, authorize: UserAuthorize | None
-    ) -> JSONAnswer:
-        del caller, authorize
+    async def local_send(self, caller: UserCaller, request: AgentSend) -> JSONAnswer:
+        del caller
         send = self._access.local_send
         if send is None:
             raise _missing("send")
         return await send(request)
 
-    async def live_roster(
-        self,
-        caller: UserCaller,
-        request: UserLiveRosterQuery,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
-        del caller, authorize
+    async def live_roster(self, caller: UserCaller, request: UserLiveRosterQuery) -> JSONAnswer:
+        del caller
         live = self._access.live_roster
         if live is None:
             raise _missing("user-live-agents")
         return await live(request)
 
-    async def attention_focus(
-        self,
-        caller: UserCaller,
-        request: AttentionFocusIn,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
-        del caller, authorize
+    async def attention_focus(self, caller: UserCaller, request: AttentionFocusIn) -> JSONAnswer:
+        del caller
         focus = self._access.attention_focus
         if focus is None:
             raise _missing("attention-focus")
         return await focus(request)
 
-    async def host_schedule_list(
-        self, caller: UserCaller, _request: UserEmpty, authorize: UserAuthorize | None
-    ) -> JSONAnswer:
-        del caller, authorize
+    async def host_schedule_list(self, caller: UserCaller, _request: UserEmpty) -> JSONAnswer:
+        del caller
         schedules = self._access.host_schedules
         if schedules is None:
             raise _missing("host-schedules")
@@ -439,9 +345,8 @@ class UserCapability:
         action: ScheduleAction,
         caller: UserCaller,
         request: HostScheduleTarget,
-        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        del caller, authorize
+        del caller
         schedules = self._access.host_schedules
         if schedules is None:
             raise _missing("host-schedules")
@@ -451,9 +356,8 @@ class UserCapability:
         self,
         caller: UserCaller,
         request: HostScheduleRunsQuery,
-        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        del caller, authorize
+        del caller
         schedules = self._access.host_schedules
         if schedules is None:
             raise _missing("host-schedules")
@@ -463,39 +367,29 @@ class UserCapability:
         self,
         caller: UserCaller,
         request: HostScheduleLogsQuery,
-        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        del caller, authorize
+        del caller
         schedules = self._access.host_schedules
         if schedules is None:
             raise _missing("host-schedules")
         return await schedules.read_logs(request)
 
-    async def status(
-        self, caller: UserCaller, _request: UserEmpty, authorize: UserAuthorize | None
-    ) -> JSONAnswer:
-        del caller, authorize
+    async def status(self, caller: UserCaller, _request: UserEmpty) -> JSONAnswer:
+        del caller
         status = self._access.status
         if status is None:
             raise _missing("status")
         return await status()
 
-    async def balances(
-        self, caller: UserCaller, _request: UserEmpty, authorize: UserAuthorize | None
-    ) -> JSONAnswer:
-        del caller, authorize
+    async def balances(self, caller: UserCaller, _request: UserEmpty) -> JSONAnswer:
+        del caller
         balances = self._access.balances
         if balances is None:
             raise _missing("balances")
         return await balances()
 
-    async def usage(
-        self,
-        caller: UserCaller,
-        request: HostUsageRequest,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
-        del caller, authorize
+    async def usage(self, caller: UserCaller, request: HostUsageRequest) -> JSONAnswer:
+        del caller
         usage = self._access.usage
         if usage is None:
             raise _missing("usage")
@@ -505,192 +399,114 @@ class UserCapability:
 class UserOperations:
     _user: UserCapability
 
-    async def user_create_agent_options(
-        self, caller: UserCaller, request: UserEmpty, authorize: UserAuthorize | None
-    ) -> JSONAnswer:
-        return await self._user.create_agent_options(caller, request, authorize)
+    async def user_create_agent_options(self, caller: UserCaller, request: UserEmpty) -> JSONAnswer:
+        return await self._user.create_agent_options(caller, request)
 
     async def user_create_agent(
         self,
         caller: UserCaller,
         request: CreateAgentSubmission,
-        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._user.create_agent(caller, request, authorize)
+        return await self._user.create_agent(caller, request)
 
-    async def user_roster(
-        self, caller: UserCaller, request: UserEmpty, authorize: UserAuthorize | None
-    ) -> JSONAnswer:
-        return await self._user.roster(caller, request, authorize)
+    async def user_roster(self, caller: UserCaller, request: UserEmpty) -> JSONAnswer:
+        return await self._user.roster(caller, request)
 
-    async def user_timeline(
-        self,
-        caller: UserCaller,
-        request: UserTimelinePage,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
-        return await self._user.timeline(caller, request, authorize)
+    async def user_timeline(self, caller: UserCaller, request: UserTimelinePage) -> JSONAnswer:
+        return await self._user.timeline(caller, request)
 
-    async def user_send_message(
-        self,
-        caller: UserCaller,
-        request: UserSubmit,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
-        return await self._user.send_message(caller, request, authorize)
+    async def user_send_message(self, caller: UserCaller, request: UserSubmit) -> JSONAnswer:
+        return await self._user.send_message(caller, request)
 
-    async def user_activity(
-        self,
-        caller: UserCaller,
-        request: UserActivityQuery,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
-        return await self._user.activity(caller, request, authorize)
+    async def user_activity(self, caller: UserCaller, request: UserActivityQuery) -> JSONAnswer:
+        return await self._user.activity(caller, request)
 
-    async def user_questions(
-        self,
-        caller: UserCaller,
-        request: UserAgentTarget,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
-        return await self._user.questions(caller, request, authorize)
+    async def user_questions(self, caller: UserCaller, request: UserAgentTarget) -> JSONAnswer:
+        return await self._user.questions(caller, request)
 
     async def user_answer_questions(
         self,
         caller: UserCaller,
         request: UserAnswerQuestions,
-        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._user.answer_questions(caller, request, authorize)
+        return await self._user.answer_questions(caller, request)
 
-    async def user_steps(
-        self,
-        caller: UserCaller,
-        request: UserAgentTarget,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
-        return await self._user.steps(caller, request, authorize)
+    async def user_steps(self, caller: UserCaller, request: UserAgentTarget) -> JSONAnswer:
+        return await self._user.steps(caller, request)
 
-    async def user_label(
-        self,
-        caller: UserCaller,
-        request: UserLabel,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
-        return await self._user.label(caller, request, authorize)
+    async def user_label(self, caller: UserCaller, request: UserLabel) -> JSONAnswer:
+        return await self._user.label(caller, request)
 
     async def user_slash_commands(
         self,
         caller: UserCaller,
         request: UserCommandsQuery,
-        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._user.commands(caller, request, authorize)
+        return await self._user.commands(caller, request)
 
-    async def user_workspace_document(
-        self,
-        caller: UserCaller,
-        request: BaseModel,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
-        return await self._user.workspace_document(caller, request, authorize)
+    async def user_workspace_document(self, caller: UserCaller, request: BaseModel) -> JSONAnswer:
+        return await self._user.workspace_document(caller, request)
 
-    async def user_workspace_files(
-        self,
-        caller: UserCaller,
-        request: BaseModel,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
-        return await self._user.workspace_files(caller, request, authorize)
+    async def user_workspace_files(self, caller: UserCaller, request: BaseModel) -> JSONAnswer:
+        return await self._user.workspace_files(caller, request)
 
-    async def user_attachment(
-        self,
-        caller: UserCaller,
-        request: BaseModel,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
-        return await self._user.attachment(caller, request, authorize)
+    async def user_attachment(self, caller: UserCaller, request: BaseModel) -> JSONAnswer:
+        return await self._user.attachment(caller, request)
 
-    async def user_write_view(
-        self,
-        caller: UserCaller,
-        request: ChatViewSubmission,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
+    async def user_write_view(self, caller: UserCaller, request: ChatViewSubmission) -> JSONAnswer:
         action = request.command.action
-        return await self._user.write_view(action, caller, request, authorize)
+        return await self._user.write_view(action, caller, request)
 
-    async def user_local_send(
-        self,
-        caller: UserCaller,
-        request: AgentSend,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
-        return await self._user.local_send(caller, request, authorize)
+    async def user_local_send(self, caller: UserCaller, request: AgentSend) -> JSONAnswer:
+        return await self._user.local_send(caller, request)
 
     async def user_live_roster(
         self,
         caller: UserCaller,
         request: UserLiveRosterQuery,
-        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._user.live_roster(caller, request, authorize)
+        return await self._user.live_roster(caller, request)
 
     async def user_attention_focus(
         self,
         caller: UserCaller,
         request: AttentionFocusIn,
-        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._user.attention_focus(caller, request, authorize)
+        return await self._user.attention_focus(caller, request)
 
-    async def user_host_schedule_list(
-        self, caller: UserCaller, request: UserEmpty, authorize: UserAuthorize | None
-    ) -> JSONAnswer:
-        return await self._user.host_schedule_list(caller, request, authorize)
+    async def user_host_schedule_list(self, caller: UserCaller, request: UserEmpty) -> JSONAnswer:
+        return await self._user.host_schedule_list(caller, request)
 
     async def user_host_schedule_target(
         self,
         action: ScheduleAction,
         caller: UserCaller,
         request: HostScheduleTarget,
-        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._user.host_schedule_target(action, caller, request, authorize)
+        return await self._user.host_schedule_target(action, caller, request)
 
     async def user_host_schedule_runs(
         self,
         caller: UserCaller,
         request: HostScheduleRunsQuery,
-        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._user.host_schedule_runs(caller, request, authorize)
+        return await self._user.host_schedule_runs(caller, request)
 
     async def user_host_schedule_logs(
         self,
         caller: UserCaller,
         request: HostScheduleLogsQuery,
-        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._user.host_schedule_logs(caller, request, authorize)
+        return await self._user.host_schedule_logs(caller, request)
 
-    async def user_status(
-        self, caller: UserCaller, request: UserEmpty, authorize: UserAuthorize | None
-    ) -> JSONAnswer:
-        return await self._user.status(caller, request, authorize)
+    async def user_status(self, caller: UserCaller, request: UserEmpty) -> JSONAnswer:
+        return await self._user.status(caller, request)
 
-    async def user_balances(
-        self, caller: UserCaller, request: UserEmpty, authorize: UserAuthorize | None
-    ) -> JSONAnswer:
-        return await self._user.balances(caller, request, authorize)
+    async def user_balances(self, caller: UserCaller, request: UserEmpty) -> JSONAnswer:
+        return await self._user.balances(caller, request)
 
-    async def user_usage(
-        self,
-        caller: UserCaller,
-        request: HostUsageRequest,
-        authorize: UserAuthorize | None,
-    ) -> JSONAnswer:
-        return await self._user.usage(caller, request, authorize)
+    async def user_usage(self, caller: UserCaller, request: HostUsageRequest) -> JSONAnswer:
+        return await self._user.usage(caller, request)
 
 
 def user_endpoint(access: UserAccess) -> UserOperations:
@@ -711,11 +527,10 @@ async def invoke_user(
     binding_action: str | None,
     binding_request: type[BaseModel],
     binding_call: Callable[
-        [UserOperations, UserCaller, BaseModel, UserAuthorize | None],
+        [UserOperations, UserCaller, BaseModel],
         Awaitable[JSONAnswer],
     ],
     raw: bytes,
-    authorize: UserAuthorize | None,
     *,
     expected_agent: UUID | None = None,
 ) -> JSONAnswer:
@@ -728,7 +543,7 @@ async def invoke_user(
     target = user_request_agent(request)
     if expected_agent is not None and (target is None or target != expected_agent):
         raise ValueError(f"user {binding_action or 'request'} targets a different Agent")
-    return await binding_call(service, caller, request, authorize)
+    return await binding_call(service, caller, request)
 
 
 def user_request_agent(request: BaseModel) -> UUID | None:

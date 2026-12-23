@@ -25,6 +25,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import (
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
     FleetAliasStore,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_8 import (
+    downgrade_host_to_version_10,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.version_4 import (
     downgrade_to_version_4,
     downgrade_to_version_6,
@@ -61,7 +64,6 @@ EXPECTED_HOST_TABLES = frozenset(
 EXPECTED_HOST_INDEXES = frozenset(
     {
         "idx_user_attention_started",
-        "idx_host_agent_registry_kind",
         "bridge_bindings_current",
         "bridge_native_current",
     }
@@ -380,13 +382,11 @@ def test_version_4_agents_keep_their_parent_label_and_visibility(tmp_path: Path)
             )
             == []
         )
-    here = {"host_node": "mini"}
     assert [(agent, json.loads(entry)) for agent, entry in rows] == [
-        (_ROOT, here | _named(_ROOT, None, None, shown=True)),
-        (_IMPORTED, here | _named(_IMPORTED, _ROOT, "Output", shown=False)),
-        (_BORN, here | _named(_BORN, _IMPORTED, "born", shown=True)),
-        (_ADOPTED, here | _named(_ADOPTED, _ROOT, None, shown=False)),
-        (_REMOTE, {"agent": _REMOTE, "host_node": "air"}),
+        (_ROOT, _named(_ROOT, None, None, shown=True)),
+        (_IMPORTED, _named(_IMPORTED, _ROOT, "Output", shown=False)),
+        (_BORN, _named(_BORN, _IMPORTED, "born", shown=True)),
+        (_ADOPTED, _named(_ADOPTED, _ROOT, None, shown=False)),
     ]
     assert _schema_sql(host_db) == _schema_sql(ensure_host_db(tmp_path / "fresh"))
 
@@ -420,6 +420,55 @@ def test_version_4_numbers_that_disagree_stop_the_migration(
 def _dump(host_db: Path) -> list[str]:
     with closing(sqlite3.connect(host_db)) as conn:
         return [*conn.iterdump(), str(object_of(conn.execute("PRAGMA user_version").fetchone))]
+
+
+_VERSION_10_ROWS: list[tuple[str, str, str, dict[str, JsonValue]]] = [
+    (_ROOT, "configured", "active", {"agent": _ROOT, "host_node": "mini"}),
+    (_REMOTE, "route", "remote", {"agent": _REMOTE, "host_node": "air"}),
+    (_BORN, "managed", "active", {"agent": _BORN, "host_node": "mini"}),
+    (_ADOPTED, "managed", "active", {"agent": _ADOPTED, "host_node": "mini"}),
+    (_IMPORTED, "configured", "active", {"agent": _IMPORTED, "record_free": True}),
+]
+
+
+def test_a_version_10_registry_keeps_the_agents_it_has_and_says_who_runs_each(
+    tmp_path: Path,
+) -> None:
+    state_dir = tmp_path / "state"
+    host_db = ensure_host_db(state_dir)
+    downgrade_host_to_version_10(host_db)
+    with closing(sqlite3.connect(host_db)) as conn, conn:
+        _ = conn.executemany(
+            "INSERT INTO host_agent_registry (agent_uuid, kind, status, entry_json, position) "
+            "VALUES (?, ?, ?, ?, ?)",
+            [
+                (agent, kind, status, json.dumps(entry), seat)
+                for seat, (agent, kind, status, entry) in enumerate(_VERSION_10_ROWS)
+            ],
+        )
+        _ = conn.executemany(
+            "INSERT INTO bridge_bindings VALUES (?, ?, 'codex', ?, ?)",
+            [("a" * 32, _BORN, "one", "active"), ("b" * 32, _ADOPTED, "two", "revoked")],
+        )
+
+    assert ensure_host_db(state_dir) == host_db
+
+    with host_db_connection(host_db, read_only=True) as conn:
+        rows = object_sequence(
+            conn.execute(
+                "SELECT agent_uuid, runner, entry_json FROM host_agent_registry ORDER BY position"
+            ).fetchall()
+        )
+    assert rows == [
+        (agent, runner, json.dumps({"agent": agent}, separators=(",", ":")))
+        for agent, runner in [
+            (_ROOT, "host"),
+            (_BORN, "bridge"),
+            (_ADOPTED, "bridge"),
+            (_IMPORTED, "cloud"),
+        ]
+    ]
+    assert _schema_sql(host_db) == _schema_sql(ensure_host_db(tmp_path / "fresh"))
 
 
 def test_a_version_6_host_opens_with_no_alias(

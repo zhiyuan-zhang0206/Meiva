@@ -1,6 +1,5 @@
 {
   "local_node": {
-    "meiva_meta_harness/domain/peer_contract/authority.py": 3,
     "meiva_meta_harness/domain/peer_contract/authority_store.py": 3,
     "meiva_meta_harness/cli/commands/agents/parsers.py": 1,
     "scripts/structure/imports/bindings.py": 3,
@@ -17,7 +16,6 @@
     "meiva_meta_harness/agent_host/invocation/host_runtime/interactions/activity.py": 11,
     "meiva_meta_harness/agent_host/invocation/host_runtime/interactions/mcp_ops/external_host_state.py": 6,
     "meiva_meta_harness/agent_host/invocation/host_runtime/interactions/external_mcp_bridge.py": 6,
-    "meiva_meta_harness/agent_host/invocation/host_runtime/interactions/user_routing/current_placement.py": 1,
     "meiva_meta_harness/fleet/agents/agent_calls.py": 5,
     "meiva_meta_harness/fleet/user/directory.py": 3,
     "meiva_meta_harness/fleet/agents/host_deliver.py": 13,
@@ -31,8 +29,6 @@
   },
   "host_node": {
     "meiva_meta_harness/domain/inbox/host_write.py": 6,
-    "meiva_meta_harness/agent_host/invocation/host_authority/hosting.py": 4,
-    "meiva_meta_harness/domain/peer_contract/authority.py": 4,
     "meiva_meta_harness/cli/commands/agents/node_client.py": 1,
     "meiva_meta_harness/cli/database/host_node.py": 7,
     "meiva_meta_harness/cli/database/runtime.py": 4,
@@ -44,7 +40,6 @@
     "meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/schedule_engine.py": 2,
     "meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/service.py": 6,
     "meiva_meta_harness/agent_host/invocation/host_runtime/config.py": 3,
-    "meiva_meta_harness/agent_host/invocation/host_runtime/interactions/user_routing/current_placement.py": 1,
     "meiva_meta_harness/agent_host/invocation/host_runtime/interactions/sdk_contracts.py": 1,
     "meiva_meta_harness/fleet/agents/agent_calls.py": 1,
     "meiva_meta_harness/fleet/agents/host_deliver.py": 1,
@@ -254,7 +249,6 @@
     "meiva/shell/sessions.py": 2,
     "meiva/ui.py": 3,
     "meiva_meta_harness/agent_host/invocation/agent_message_delivery.py": 1,
-    "meiva_meta_harness/agent_host/invocation/host_runtime/interactions/user_routing/current_placement.py": 1,
     "meiva_meta_harness/fleet/agents/host_deliver.py": 1,
     "meiva_meta_harness/browser_http/status.py": 1
   },

@@ -58,9 +58,7 @@ async def _send(writes: HostLocalWrites, workspace: Path) -> AttachedReceipt:
     async def no_quote(_quote: object) -> bool:
         return False
 
-    sender = UserAttachments(
-        writes, OriginPrincipal("user"), AGENT, workspace, authorize=lambda _state: None
-    )
+    sender = UserAttachments(writes, OriginPrincipal("user"), AGENT, workspace)
     body = {
         "agent": str(AGENT),
         "mode": "send",

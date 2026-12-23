@@ -1,33 +1,37 @@
 # meiva:link meiva_meta_harness/agent_host/lifecycle/docs/host-registry.md
 """The local Agent registry rows in `state/host.db`.
 
-`host.json` is the node bootstrap; the Agent roster (configured Agents, managed children and
-remote routes) lives here. Rows hold the validated JSON of each
-entry beside the columns the Host selects rows by.
+`host.json` is the node bootstrap; the Agents this host has live here, one row each holding
+who runs it and the validated JSON of its entry. An Agent with no row is not on this host.
 """
 
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final
 
 from pydantic import TypeAdapter
 
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
-type RegistryKind = Literal["configured", "managed", "route"]
-type RegistryStatus = Literal["active", "inactive", "remote"]
-
-REGISTRY_KINDS: Final[tuple[RegistryKind, ...]] = ("configured", "managed", "route")
 # Existing host databases carry this internal document from the legacy host.json roster import;
 # a fresh node writes it when its registry is seeded. Its presence marks a seeded registry.
 _IMPORT_MARKER: Final[str] = "registry_import"
 
 _ROWS = TypeAdapter(list[tuple[str, str, str]])
+_ENTRIES = TypeAdapter(list[tuple[str, str]])
+# An entry is read as its stored JSON with the row's `runner`.
+_SELECT_ENTRIES: Final[str] = (
+    "SELECT agent_uuid, json_set(entry_json, '$.runner', runner) FROM host_agent_registry "
+    "ORDER BY position"
+)
+_SELECT_ENTRY: Final[str] = (
+    "SELECT json_set(entry_json, '$.runner', runner) FROM host_agent_registry WHERE agent_uuid = ?"
+)
 _TEXT = TypeAdapter(tuple[str])
 
 
@@ -38,15 +42,13 @@ class RegistryConflictError(ValueError):
 @dataclass(frozen=True, slots=True)
 class RegistryRow:
     agent: str
-    kind: RegistryKind
-    status: RegistryStatus
+    runner: str
     entry_json: str
-    host_node: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class StoredRegistry:
-    entries: Mapping[RegistryKind, tuple[str, ...]]
+    entries: tuple[str, ...]
     source_sha256: str
 
 
@@ -66,18 +68,8 @@ def read_registry(conn: sqlite3.Connection) -> StoredRegistry | None:
     marker = import_marker(conn)
     if marker is None:
         return None
-    rows = _ROWS.validate_python(
-        object_of(
-            conn.execute(
-                "SELECT agent_uuid, kind, entry_json FROM host_agent_registry ORDER BY position"
-            ).fetchall
-        ),
-        strict=True,
-    )
-    entries: dict[RegistryKind, list[str]] = {kind: [] for kind in REGISTRY_KINDS}
-    for _agent, kind, entry_json in rows:
-        entries[_kind(kind)].append(entry_json)
-    return StoredRegistry({kind: tuple(items) for kind, items in entries.items()}, marker)
+    entries = tuple(stored_entries(conn).values())
+    return StoredRegistry(entries, marker)
 
 
 def import_marker(conn: sqlite3.Connection) -> str | None:
@@ -93,69 +85,50 @@ def mark_imported(conn: sqlite3.Connection, source_sha256: str, *, recorded_at: 
     _put_document(conn, _IMPORT_MARKER, source_sha256, recorded_at)
 
 
-def stored_entries(conn: sqlite3.Connection) -> dict[str, tuple[RegistryKind, str]]:
-    rows = _ROWS.validate_python(
-        object_of(
-            conn.execute("SELECT agent_uuid, kind, entry_json FROM host_agent_registry").fetchall
-        ),
+def stored_entries(conn: sqlite3.Connection) -> dict[str, str]:
+    """Every registered Agent's entry, in registration order."""
+    rows = _ENTRIES.validate_python(
+        object_of(conn.execute(_SELECT_ENTRIES).fetchall),
         strict=True,
     )
-    return {agent: (_kind(kind), entry_json) for agent, kind, entry_json in rows}
+    return dict(rows)
 
 
-def entries_of_kind(conn: sqlite3.Connection, kind: RegistryKind) -> tuple[str, ...]:
-    rows = TypeAdapter(list[tuple[str]]).validate_python(
-        object_of(
-            conn.execute(
-                "SELECT entry_json FROM host_agent_registry WHERE kind = ? ORDER BY position",
-                (kind,),
-            ).fetchall
-        ),
-        strict=True,
-    )
-    return tuple(body for (body,) in rows)
-
-
-def stored_entry(conn: sqlite3.Connection, agent: str) -> tuple[RegistryKind, str] | None:
-    row = object_of(
-        conn.execute(
-            "SELECT kind, entry_json FROM host_agent_registry WHERE agent_uuid = ?", (agent,)
-        ).fetchone
-    )
-    if row is None:
-        return None
-    kind, entry_json = TypeAdapter(tuple[str, str]).validate_python(row, strict=True)
-    return _kind(kind), entry_json
+def stored_entry(conn: sqlite3.Connection, agent: str) -> str | None:
+    row = object_of(conn.execute(_SELECT_ENTRY, (agent,)).fetchone)
+    return None if row is None else _TEXT.validate_python(row, strict=True)[0]
 
 
 def upsert_rows(conn: sqlite3.Connection, rows: Iterable[RegistryRow]) -> int:
     """Insert new rows after the existing ones and refresh changed rows; returns rows written."""
-    existing = stored_entries(conn)
+    stored = _ROWS.validate_python(
+        object_of(
+            conn.execute("SELECT agent_uuid, runner, entry_json FROM host_agent_registry").fetchall
+        ),
+        strict=True,
+    )
+    existing = {agent: RegistryRow(agent, runner, body) for agent, runner, body in stored}
     head = object_of(conn.execute("SELECT MAX(position) FROM host_agent_registry").fetchone)
     position = TypeAdapter(tuple[int | None]).validate_python(head, strict=True)[0]
     following = 0 if position is None else position + 1
     written = 0
     for row in rows:
         prior = existing.get(row.agent)
-        if prior is not None and prior[0] != row.kind:
-            raise RegistryConflictError(f"Agent {row.agent} is already registered as {prior[0]}")
-        if prior is not None and prior[1] == row.entry_json:
+        if prior == row:
             continue
-        values = (row.kind, row.status, row.entry_json, row.host_node)
         if prior is None:
             _ = conn.execute(
-                "INSERT INTO host_agent_registry (kind, status, entry_json, host_node, "
-                "agent_uuid, position) VALUES (?, ?, ?, ?, ?, ?)",
-                (*values, row.agent, following),
+                "INSERT INTO host_agent_registry (runner, entry_json, agent_uuid, position) "
+                "VALUES (?, ?, ?, ?)",
+                (row.runner, row.entry_json, row.agent, following),
             )
             following += 1
         else:
             _ = conn.execute(
-                "UPDATE host_agent_registry SET kind = ?, status = ?, entry_json = ?, "
-                "host_node = COALESCE(?, host_node) WHERE agent_uuid = ?",
-                (*values, row.agent),
+                "UPDATE host_agent_registry SET runner = ?, entry_json = ? WHERE agent_uuid = ?",
+                (row.runner, row.entry_json, row.agent),
             )
-        existing[row.agent] = (row.kind, row.entry_json)
+        existing[row.agent] = row
         written += 1
     return written
 
@@ -167,10 +140,3 @@ def _put_document(conn: sqlite3.Connection, name: str, body: str, recorded_at: s
         "updated_at = excluded.updated_at",
         (name, body, recorded_at),
     )
-
-
-def _kind(value: str) -> RegistryKind:
-    for kind in REGISTRY_KINDS:
-        if kind == value:
-            return kind
-    raise ValueError(f"Unknown registry kind: {value}")

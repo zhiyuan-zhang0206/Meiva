@@ -13,9 +13,8 @@ from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.quote import HostChatQuote, host_chat_payload
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
-    HostScopeCheck,
-    bridge_home,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.domain.inbox.host_write import (
     DeliveryResult,
     InboundRequest,
@@ -71,7 +70,6 @@ class UserAttachments:
     principal: OriginPrincipal
     agent: UUID
     workspace: Path | None
-    authorize: HostScopeCheck
 
     async def apply(
         self, raw: bytes, *, check_quote: Callable[[HostChatQuote], Awaitable[bool]]
@@ -91,9 +89,10 @@ class UserAttachments:
     ) -> AttachmentWindow | AttachmentStaged | AttachmentDiscarded:
         if query.agent != self.agent:
             raise ValueError("user attachment targets a different Agent")
-        with self.writes.local_turn_transaction(
-            self.agent, write=query.mode != "read", authorize=self.authorize
-        ) as (conn, _):
+        with self.writes.local_turn_transaction(self.agent, write=query.mode != "read") as (
+            conn,
+            _,
+        ):
             if isinstance(query, AttachmentPart):
                 return AttachmentStaged(received=stage_attachment(conn, query))
             if query.mode == "discard":
@@ -123,9 +122,7 @@ class UserAttachments:
             payload,
             **delivery_argument(message.delivery),
         )
-        original = await asyncio.to_thread(
-            self.writes.peer_inbound_receipt, request, commit=False, authorize=self.authorize
-        )
+        original = await asyncio.to_thread(self.writes.peer_inbound_receipt, request, commit=False)
         if original is not None:
             return AttachedReceipt(original, payload)
         if message.quote is not None and not await check_quote(message.quote):
@@ -134,31 +131,26 @@ class UserAttachments:
             await asyncio.to_thread(copy_to_workspace, workspace, files, self._read)
 
         def assign(conn: Connection) -> None:
-            if workspace is None and not bridge_home(conn):
+            if (
+                workspace is None
+                and self.writes.require_active(self.agent).runner is not Runner.BRIDGE
+            ):
                 raise OSError("workspace is unavailable")
             claim_chat_attachments(conn, files)
 
         result = await asyncio.to_thread(
-            self.writes.peer_inbound_receipt,
-            request,
-            commit=True,
-            authorize=self.authorize,
-            before_commit=assign,
+            self.writes.peer_inbound_receipt, request, commit=True, before_commit=assign
         )
         if result is None:
             raise NotCurrentHostError("user send returned no committed receipt")
         return AttachedReceipt(result, payload)
 
     def _files(self, ids: AttachmentIds) -> tuple[StoredFile, ...]:
-        with self.writes.local_turn_transaction(
-            self.agent, write=False, authorize=self.authorize
-        ) as (conn, _):
-            if self.workspace is None and not bridge_home(conn):
+        with self.writes.local_turn_transaction(self.agent, write=False) as (conn, hosted):
+            if self.workspace is None and hosted.runner is not Runner.BRIDGE:
                 raise OSError("workspace is unavailable")
             return tuple(stored_file(conn, file_id) for file_id in ids)
 
     def _read(self, file: StoredFile, offset: int) -> bytes:
-        with self.writes.local_turn_transaction(
-            self.agent, write=False, authorize=self.authorize
-        ) as (conn, _):
+        with self.writes.local_turn_transaction(self.agent, write=False) as (conn, _):
             return read_stored(conn, file, offset)

@@ -30,14 +30,12 @@ from meiva_meta_harness.agent_host.invocation.external.host_input import (
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness_config import (
     MeivaHarnessConfig,
 )
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalNode,
     HostLocalWrites,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
 from meiva_meta_harness.agent_host.invocation.provider.context_window import ContextWindow
 from meiva_meta_harness.agent_host.invocation.provider.prompt_settings import AgentProfile
@@ -84,7 +82,7 @@ def _setup_writes(home: Path) -> HostLocalWrites:
     )
     writes = HostLocalWrites(node, lambda _p, a: a == AGENT, _Wake())
     writes.activate(AGENT)
-    record_local(writes.node.host_db, writes.node.local_node, AGENT)
+    record_hosted(writes.node.host_db, AGENT)
     return writes
 
 

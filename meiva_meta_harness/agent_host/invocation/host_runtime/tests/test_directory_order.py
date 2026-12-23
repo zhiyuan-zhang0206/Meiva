@@ -12,10 +12,8 @@ from pydantic import ValidationError
 from base.api_contracts.conversation.live_chat import SetChatVisibility
 from base.api_contracts.host.agent_roster import AgentDirectoryQuery, RosterAgent
 from base.api_contracts.identity import birth_time, build_agent_uuid
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurn,
     ProjectedTurnResult,
@@ -122,7 +120,7 @@ def _writes(root: Path, agent: UUID) -> HostLocalWrites:
     writes = HostLocalWrites(node, lambda _principal, _agent: False, _NoWake())
     (root / str(agent)).mkdir()
     writes.activate(agent)
-    record_local(node.host_db, node.local_node, agent)
+    record_hosted(node.host_db, agent)
     return writes
 
 

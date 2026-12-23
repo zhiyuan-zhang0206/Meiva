@@ -22,7 +22,6 @@ from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
 from base.host.env.tests.port_lease import lease_ports
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
-    RouteConfig,
     load_registry_config,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
@@ -32,7 +31,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_json import HOST
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
     agent_row,
-    route_row,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import (
     RegistryRow,
@@ -99,7 +97,6 @@ def configure_node(
     agents_raw: list[dict[str, object]] = [
         {
             "agent": str(AGENT),
-            "host_node": "mini",
             "workspace": str(workspace),
             "activate": activate,
         },
@@ -152,33 +149,16 @@ def _seed_node_registry(registry: HostRegistry, raw: bytes, document: Mapping[st
         AgentConfig.model_validate_json(json.dumps(entry))
         for entry in _object_list(document.get("agents", []))
     ]
-    routes = [
-        RouteConfig.model_validate_json(json.dumps(entry))
-        for entry in _object_list(document.get("routes", []))
-    ]
-    registry.seed(
-        source_sha256=hashlib.sha256(raw).hexdigest(),
-        agents=agents,
-        routes=routes,
-    )
+    registry.seed(source_sha256=hashlib.sha256(raw).hexdigest(), agents=agents)
 
 
 def _sync_node_registry(registry: HostRegistry, document: Mapping[str, object]) -> None:
     with registry.write() as conn:
         rows: list[RegistryRow] = []
         if "agents" in document:
-            _ = conn.execute("DELETE FROM host_agent_registry WHERE kind = 'configured'")
+            _ = conn.execute("DELETE FROM host_agent_registry")
             for entry in _object_list(document["agents"]):
-                rows.append(
-                    agent_row(
-                        AgentConfig.model_validate_json(json.dumps(entry)),
-                        "configured",
-                    )
-                )
-        if "routes" in document:
-            _ = conn.execute("DELETE FROM host_agent_registry WHERE kind = 'route'")
-            for entry in _object_list(document["routes"]):
-                rows.append(route_row(RouteConfig.model_validate_json(json.dumps(entry))))
+                rows.append(agent_row(AgentConfig.model_validate_json(json.dumps(entry))))
         if rows:
             _ = upsert_rows(conn, rows)
 
@@ -220,7 +200,6 @@ def _sdk_config(home: Path, port: int | None) -> tuple[dict[str, object], list[d
     }
     target: dict[str, object] = {
         "agent": str(OTHER_AGENT),
-        "host_node": "mini",
         "workspace": str(workspace),
         "activate": True,
     }

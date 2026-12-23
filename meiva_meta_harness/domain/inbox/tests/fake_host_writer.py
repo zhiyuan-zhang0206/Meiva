@@ -12,7 +12,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     decide_inbound,
     require_inbound_authority,
 )
-from meiva_meta_harness.domain.peer_contract.authority import AuthorityStatus
 
 __all__ = ["FakeHostInboxWriter"]
 
@@ -20,7 +19,6 @@ __all__ = ["FakeHostInboxWriter"]
 @dataclass(slots=True)
 class FakeHostInboxWriter:
     agent: uuid.UUID = field(default_factory=lambda: uuid.UUID(int=0))
-    status: AuthorityStatus | None = AuthorityStatus.ACTIVE
     authorized: bool = True
     log: list[str] = field(default_factory=list)
     receipts: dict[tuple[str, str], DeliveryReceipt] = field(default_factory=dict)
@@ -28,7 +26,7 @@ class FakeHostInboxWriter:
 
     def accept(self, request: InboundRequest) -> DeliveryResult:
         slot = (request.principal.value, request.operation_key.value)
-        facts = HostFacts(self.agent, self.status, self.authorized)
+        facts = HostFacts(self.agent, self.authorized)
         require_inbound_authority(request, facts=facts)
         decision = decide_inbound(self.receipts.get(slot), request)
         if not isinstance(decision, Insert):

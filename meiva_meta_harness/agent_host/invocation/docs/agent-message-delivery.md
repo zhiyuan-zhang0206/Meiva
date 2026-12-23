@@ -19,10 +19,9 @@ schedule script's `send_message`, keyed by the schedule slot and carrying
 `last_error`; the next trigger sends as usual and the failed message is not sent again.
 
 A target this node hosts and runs as active is written in process. For any other target the
-sender asks the peer directory (`AgentLocator`), which asks every peer which Agents it hosts
-and remembers the answers, then sends one peer request and waits for its receipt within the
-peer exchange's time limit. A `not_home` answer means the target just moved: the sender looks
-it up once more and sends once more. Nothing else is retried.
+sender asks the peer directory (`AgentLocator`), which asks every peer which Agents it hosts,
+then sends one peer request and waits for its receipt within the
+peer exchange's time limit. Nothing is retried.
 
 A failed send raises `MessageNotDeliveredError`:
 
@@ -41,9 +40,7 @@ No node keeps a signed record for another node's Agent, and no request carries o
 
 A peer request is an unsigned `AgentMessagePacket` naming the sending node, the
 addressed node, the source Agent, the action and the body. Its wire models
-live in `agent_message_wire.py`; errors use the shared `PeerErrorReply`, and a
-target this node does not host answers HTTP 421 with the shared `PeerNotHomeReply`
-`{"code":"not_home","host_node":...}`. The peer listener
+live in `agent_message_wire.py`; errors use the shared `PeerErrorReply`. The peer listener
 requires the cluster token; `agent_message_peer_route` refuses with `403` a
 packet whose sender is not another known cluster host (`{node} ∪
 peer.endpoints` from `host.json`) or that is addressed to another node. The receiver accepts the message only for an

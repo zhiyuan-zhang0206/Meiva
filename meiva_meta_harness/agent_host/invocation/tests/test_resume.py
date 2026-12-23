@@ -89,7 +89,6 @@ def _entry(
     workspace.mkdir(exist_ok=True)
     return AgentConfig(
         agent=AGENT,
-        host_node="mini",
         workspace=workspace,
         activate=True,
         harness=harness,

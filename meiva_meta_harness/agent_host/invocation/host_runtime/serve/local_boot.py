@@ -76,12 +76,12 @@ _SQLITE_TIMEOUT_S = 5.0
 class ClientInboxSignals:
     hub: EventHub
     loop: asyncio.AbstractEventLoop
-    bridged_agents: set[UUID] = field(default_factory=set[UUID])
+    bridge_agents: set[UUID] = field(default_factory=set[UUID])
     cloud_agents: frozenset[UUID] = frozenset()
     cloud_delivery: Callable[[UUID, int], None] | None = None
 
     def committed(self, agent: UUID, inbox_id: int) -> None:
-        if agent in self.bridged_agents:
+        if agent in self.bridge_agents:
             _ = self.loop.call_soon_threadsafe(self.hub.nudge, bridge_hint_key(agent))
         if agent in self.cloud_agents and self.cloud_delivery is not None:
             try:
@@ -134,8 +134,6 @@ async def prepare_host(
         registry=HostRegistry(home, darwin=process.darwin, now=process.clock.now),
         meiva_home=process.homes.meiva_home,
     )
-    if managed is not None:
-        process = replace(process, config=managed.config)
     config = process.config
     active: set[UUID] = set()
     loop = asyncio.get_running_loop()
@@ -166,7 +164,9 @@ async def prepare_host(
         boot.open_writer(instance, local_node=config.node, darwin=process.darwin),
         notify_delivery=signals.committed,
     )
-    await asyncio.to_thread(ensure_existing_agent_dbs, writes)
+    await asyncio.to_thread(
+        ensure_existing_agent_dbs, writes, tuple(entry.agent for entry in config.agents)
+    )
     runtime = await asyncio.to_thread(RuntimeStore, writes, config)
     resume_config = await asyncio.to_thread(runtime.load)
     balance_db = await asyncio.to_thread(
@@ -205,8 +205,8 @@ async def prepare_host(
         home,
     )
     active.update(provisioned.local_agents)
-    signals.bridged_agents.update(provisioned.attached_agents)
-    signals.cloud_agents = provisioned.record_free_agents
+    signals.bridge_agents.update(provisioned.bridge_agents)
+    signals.cloud_agents = provisioned.cloud_agents
     identity = BridgeIdentityStore(
         await asyncio.to_thread(ensure_host_db, home / "state", darwin=process.darwin),
         process.darwin,

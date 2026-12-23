@@ -21,7 +21,7 @@ from meiva.support.host_sdk import RestartSelf
 from meiva_meta_harness.agent_host.invocation.completion import to_its_end
 from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
-from meiva_meta_harness.agent_host.invocation.host_local import AuthorityState, HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.contracts import (
     HarnessRestartTarget,
     PendingHarnessRestart,
@@ -158,9 +158,7 @@ async def test_a_stop_whose_caller_went_away_still_stops_the_turn_once(tmp_path:
     async with _running_turn(tmp_path) as host:
 
         async def interrupt() -> tuple[bool, int | None]:
-            return await host.delivery.interrupt_with_reason(
-                _STOP, selected="selection-0", authorize=lambda _state: None
-            )
+            return await host.delivery.interrupt_with_reason(_STOP, selected="selection-0")
 
         await _abandon(interrupt(), host.gate)
         assert await asyncio.wait_for(host.session.interrupted.get(), 5) == "input"
@@ -177,9 +175,7 @@ async def test_a_stop_does_not_wait_for_an_input_the_provider_is_slow_to_take(
         try:
             _ = await asyncio.wait_for(host.session.writing.wait(), 5)
             await _abandon(
-                host.delivery.interrupt_with_reason(
-                    _STOP, selected="selection-0", authorize=lambda _state: None
-                ),
+                host.delivery.interrupt_with_reason(_STOP, selected="selection-0"),
                 host.gate,
             )
             assert await asyncio.wait_for(host.session.interrupted.get(), 5) == "input"
@@ -196,9 +192,7 @@ async def test_a_message_the_turn_read_after_the_stop_is_not_stopped_with_it(
             _ = await asyncio.wait_for(host.session.writing.wait(), 5)
             host.gate.armed = True
             asking = asyncio.create_task(
-                host.delivery.interrupt_with_reason(
-                    _STOP, selected="selection-0", authorize=lambda _state: None
-                )
+                host.delivery.interrupt_with_reason(_STOP, selected="selection-0")
             )
             assert await asyncio.to_thread(host.gate.reached.wait, 5)
             # The stop is committed, and the lane has not heard of it.
@@ -222,9 +216,7 @@ async def test_a_message_whose_sender_went_away_reaches_the_timeline(tmp_path: P
         # It stops nothing, so no event of the turn announces it instead.
         await _abandon(
             host.delivery.interrupt_with_reason(
-                inbound_request("Later", InboxDelivery.QUEUE),
-                selected=None,
-                authorize=lambda _state: None,
+                inbound_request("Later", InboxDelivery.QUEUE), selected=None
             ),
             host.gate,
         )
@@ -235,9 +227,7 @@ async def test_a_message_and_the_stop_it_asks_for_are_one_commit(tmp_path: Path)
     async with _running_turn(tmp_path) as host:
         host.gate.armed = True
         asking = asyncio.create_task(
-            host.delivery.interrupt_with_reason(
-                _STOP, selected="selection-0", authorize=lambda _state: None
-            )
+            host.delivery.interrupt_with_reason(_STOP, selected="selection-0")
         )
         assert await asyncio.to_thread(host.gate.reached.wait, 5)
         # A Host that dies here leaves this to the next one.
@@ -253,9 +243,7 @@ async def test_a_step_asked_before_a_stop_does_not_bring_its_inputs_back(tmp_pat
     records = LaneRecords(writes, system_clock().now)
     running = OpenTurn("codex", None, "turn", None, None, inbox_ids=(1,))
     await records.open_turn(AGENT, running)
-    _ = await records.accept_interrupt(
-        _STOP, lambda: StoppedTurn("selection", (1,), "turn"), authorize=lambda _state: None
-    )
+    _ = await records.accept_interrupt(_STOP, lambda: StoppedTurn("selection", (1,), "turn"))
     await records.open_turn(AGENT, running)
     assert _open_inputs(writes) == ()
 
@@ -290,14 +278,10 @@ async def test_a_stop_does_not_reopen_a_turn_that_ends_at_the_same_time(tmp_path
                 host.session.stream.put_nowait(TurnFaulted("input", "Done"))
             return asyncio.Task(work, loop=loop, **options)  # pyright: ignore[reportArgumentType]
 
-        def authorize(_state: AuthorityState) -> None:
-            ending.set()
-
         loop.set_task_factory(task)
         try:
-            _ = await host.delivery.request_cancel(
-                AGENT, turn_id="selection-0", authorize=authorize
-            )
+            ending.set()
+            _ = await host.delivery.request_cancel(AGENT, turn_id="selection-0")
         finally:
             loop.set_task_factory(None)
         async with asyncio.timeout(5):
@@ -337,7 +321,6 @@ def _claude_agent(tmp_path: Path, gate: _Gate) -> RuntimeHarnesses:
     executable = tmp_path / "never-launched"
     entry = AgentConfig(
         agent=AGENT,
-        host_node=writes.node.local_node,
         workspace=tmp_path,
         activate=True,
         harness=Harness.CLAUDE_CODE,

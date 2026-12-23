@@ -326,10 +326,7 @@ async def test_codex_delivery_batches_pending_rows(tmp_path: Path) -> None:
                 first,
                 second,
             )
-        assert (
-            await reader.read_latest_reply(AGENT, authorize=lambda _: None)
-            == "codex batched answer"
-        )
+        assert await reader.read_latest_reply(AGENT) == "codex batched answer"
     finally:
         stop.set()
         wake.set()
@@ -494,10 +491,7 @@ async def test_codex_terminal_waits_for_durable_record(tmp_path: Path) -> None:
         server.record_completed(native_turn, "recorded after notification")
         projected = await wait_turn(writes, inbox_id)
         assert projected.reply_item_id is not None
-        assert (
-            await reader.read_latest_reply(AGENT, authorize=lambda _: None)
-            == "recorded after notification"
-        )
+        assert await reader.read_latest_reply(AGENT) == "recorded after notification"
     finally:
         stop.set()
         wake.set()

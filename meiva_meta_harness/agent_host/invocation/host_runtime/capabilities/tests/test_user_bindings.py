@@ -93,7 +93,6 @@ def test_user_table_rejects_duplicate_action_and_route() -> None:
         _service: UserOperations,
         _caller: UserCaller,
         _request: UserEmpty,
-        _authorize: object | None,
     ) -> tuple[int, bytes, str]:
         raise AssertionError("drifted")
 
@@ -190,7 +189,6 @@ async def test_user_binding_admits_only_an_user_principal() -> None:
             binding.request,
             binding.call,
             b'{"agent":"not-a-uuid"}',
-            None,
         )
         assert status == 403
         assert json.loads(body) == {"error": "user principal required"}
@@ -204,7 +202,6 @@ async def test_user_binding_admits_only_an_user_principal() -> None:
         roster_binding.request,
         roster_binding.call,
         b"{}",
-        None,
     )
     assert status == 200
     assert json.loads(body) == {"agents": [], "unavailable_hosts": []}

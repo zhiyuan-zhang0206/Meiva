@@ -15,10 +15,9 @@ from base.api_contracts.harness.values import (
     validate_answer,
 )
 from base.host.boundary.untyped import object_of
-from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
+from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
-    NotCurrentHostError,
     OperationKey,
     OperationKeyConflictError,
     OriginPrincipal,
@@ -87,17 +86,11 @@ class HostQuestions:
     def read(
         self,
         agent: UUID,
-        authorize: HostScopeCheck | None = None,
         *,
         claim: QuestionClaimCheck | None = None,
     ) -> list[PendingQuestion]:
-        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
-            conn,
-            state,
-        ):
+        with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
             if claim is not None:
-                if not state.writable:
-                    raise NotCurrentHostError("Questions require the current writable Home")
                 claim(conn)
             return read_open_questions(conn)
 
@@ -105,9 +98,7 @@ class HostQuestions:
         self, agent: UUID, body: AskBatch, key: OperationKey, authorize: QuestionClaimCheck
     ) -> AskResult:
         digest = body_digest(canonical_json(body.model_dump(mode="json")))
-        with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
-            if not state.writable:
-                raise NotCurrentHostError("Questions require the current writable Host")
+        with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
             authorize(conn)
             previous = _receipt(conn, "ask", key, digest)
             if previous is not None:
@@ -138,9 +129,7 @@ class HostQuestions:
             return AskResult(ids=ids)
 
     def close(self, agent: UUID, question_id: int, authorize: QuestionClaimCheck) -> None:
-        with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
-            if not state.writable:
-                raise NotCurrentHostError("Questions require the current writable Host")
+        with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
             authorize(conn)
             if not any(item.id == question_id for item in read_open_questions(conn)):
                 row = object_of(
@@ -163,18 +152,12 @@ class HostQuestions:
         body: AnswerQuestions,
         key: OperationKey,
         principal: OriginPrincipal,
-        authorize: HostScopeCheck,
     ) -> ResolvedQuestions | list[PendingQuestion]:
         ordered = sorted(body.results, key=lambda item: item.id)
         digest = body_digest(
             canonical_json({"results": [item.model_dump(mode="json") for item in ordered]})
         )
-        with self.writes.local_turn_transaction(agent, write=True, authorize=authorize) as (
-            conn,
-            state,
-        ):
-            if not state.writable:
-                raise NotCurrentHostError("Question answers require the current writable Host")
+        with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
             previous = _receipt(conn, "answer", key, digest)
             if previous is not None:
                 inbox_id = _INBOX_ID.validate_json(previous)

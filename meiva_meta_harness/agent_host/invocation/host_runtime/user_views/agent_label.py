@@ -26,7 +26,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view 
     read_user_choice,
     shown_to_user,
 )
-from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Hosted
 
 _log = logging.getLogger(__name__)
 
@@ -110,11 +110,11 @@ def _activity(agent: UUID, conn: Connection) -> datetime | None:
 
 def roster_facts(
     birth_labels: Callable[[UUID], str | None], born_displayed: Callable[[UUID], bool]
-) -> Callable[[UUID, Connection, AuthorityState], tuple[UUID, RosterFacts]]:
+) -> Callable[[UUID, Connection, Hosted], tuple[UUID, RosterFacts]]:
     """A roster projection: one open of an agent.db answers everything the roster shows about the
     Agent (the birth values are fixed, so a roster may cache the row until the database changes)."""
 
-    def project(agent: UUID, conn: Connection, _state: AuthorityState) -> tuple[UUID, RosterFacts]:
+    def project(agent: UUID, conn: Connection, _hosted: Hosted) -> tuple[UUID, RosterFacts]:
         return agent, RosterFacts(
             label=effective_label(conn, birth_labels(agent)),
             shown=shown_to_user(
@@ -128,10 +128,10 @@ def roster_facts(
 
 def labelled_agent(
     birth: Callable[[UUID], str | None],
-) -> Callable[[UUID, Connection, AuthorityState], tuple[UUID, str | None]]:
+) -> Callable[[UUID, Connection, Hosted], tuple[UUID, str | None]]:
     """A roster projection that reads only the label, for an entry that shows nothing else."""
 
-    def project(agent: UUID, conn: Connection, _state: AuthorityState) -> tuple[UUID, str | None]:
+    def project(agent: UUID, conn: Connection, _hosted: Hosted) -> tuple[UUID, str | None]:
         return agent, effective_label(conn, birth(agent))
 
     return project

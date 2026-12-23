@@ -330,10 +330,20 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         if peer is None:
             if known is None:
                 raise UnknownAgentError(f"Unknown agent: {target}")
+            await self._require_still_named(target, known, unavailable)
             return known, None, unavailable
         if known is not None and isinstance(reference, int) and peer.agent != known:
             raise AmbiguousAgentAliasError(reference, [str(known), str(peer.agent)])
         return peer.agent, peer, unavailable
+
+    async def _require_still_named(
+        self, target: int | str | UUID, known: UUID, unavailable: tuple[str, ...]
+    ) -> None:
+        """For a number this Host knows, whose Agent no answering host has: it names nothing once
+        this Host forgot it too and no peer is silent."""
+        here = await asyncio.to_thread(self._routing.resolve_target, str(known))
+        if here is None and not unavailable:
+            raise UnknownAgentError(f"Unknown agent: {target}")
 
     async def _peer_details(self, target: int | str | UUID) -> tuple[UUID, AgentDirectoryRow, str]:
         agent, peer, unavailable = await self._find(target)
@@ -563,7 +573,6 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             return result.interrupted
         resolved, row, peer_host = await self._peer_details(target)
         result = await interrupt_external_agent(
-            writes=self._peer.writes,
             turns=self._peer.turns,
             cluster_uuid=resolved,
             host_node=peer_host,

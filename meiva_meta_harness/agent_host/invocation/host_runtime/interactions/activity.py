@@ -22,7 +22,7 @@ from base.db.sqlite.write import WriteConnectionRejectedError
 from base.host.boundary.untyped import object_sequence
 from base.lm.pricing import PriceBook
 from base.log import logger
-from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
+from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import iso_utc
 from meiva_meta_harness.domain.inbox.attention.model import UserSend
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
@@ -213,9 +213,7 @@ class LocalHostActivity:
         turns: dict[datetime, TurnActivity] = {}
         for agent in self.agents():
             try:
-                with self.writes.local_turn_transaction(agent, write=False) as (conn, authority):
-                    if authority.host_node != self.node:
-                        continue
+                with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
                     if (first := earliest_activity_time(conn)) is not None:
                         recording_since = min(recording_since, first)
                     _read_usage(conn, start, now, self.prices, usage)
@@ -400,10 +398,8 @@ class HostUsageServices:
         if (alias := self.alias_for(agent)) is not None:
             self.activity.attention.record_user_send(alias)
 
-    def query_activity(
-        self, agent: UUID, hours: int | None, authorize: HostScopeCheck | None = None
-    ) -> AgentInspectStatistics:
-        return self.usage_ledger.query_activity(agent, hours=hours, authorize=authorize)
+    def query_activity(self, agent: UUID, hours: int | None) -> AgentInspectStatistics:
+        return self.usage_ledger.query_activity(agent, hours=hours)
 
 
 def prepare_host_balances(home: Path, local_node: str, *, darwin: bool) -> HostBalanceHandles:

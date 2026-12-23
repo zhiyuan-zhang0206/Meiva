@@ -4,8 +4,8 @@ Every piece of Agent Host data belongs to one of two places:
 
 - **SQLite (`state/host.db` or `state/agents/<uuid>/agent.db`)** holds data the running host
   writes. That covers anything that grows with use, anything that must commit in one
-  transaction with other state, and anything that is queried. The Agent registry, aliases,
-  registry documents and host authority belong here. The running host is the only writer of
+  transaction with other state, and anything that is queried. The Agent registry, aliases
+  and registry documents belong here. The running host is the only writer of
   both databases; other processes ask it through its capability service. A repair by hand stops
   the host first, or restarts it afterwards: a running host does not look for rows it did not
   write, so an input added behind it stays undelivered.

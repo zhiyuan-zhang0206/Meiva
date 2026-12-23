@@ -211,9 +211,7 @@ class HostHarnessAdapter:
         config: HostHarnessConfig,
         binding: SessionRecord | None,
     ) -> str | None:
-        with self._writes.local_turn_transaction(agent, write=False) as (conn, authority):
-            if not authority.writable:
-                raise ValueError("Agent is not active on this host")
+        with self._writes.local_turn_transaction(agent, write=False) as (conn, _):
             if first is None:
                 if binding is not None:
                     return binding.session_id
@@ -239,9 +237,7 @@ class HostHarnessAdapter:
         now = self._clock.now().isoformat()
         if previous is not None and previous.session_id != identity:
             previous = None
-        with self._writes.local_turn_transaction(agent, write=False) as (_conn, authority):
-            if not authority.writable:
-                raise ValueError("Agent is not active on this host")
+        with self._writes.local_turn_transaction(agent, write=False) as (_conn, _):
             self._registry.save(
                 SessionRecord(
                     agent_id=agent.int,

@@ -59,12 +59,11 @@ def test_node_config_is_only_the_closed_host_bootstrap() -> None:
     assert set(NodeConfig.model_fields) | {"peer"} == set(HOST_BOOTSTRAP_FIELDS)
     assert set(HostConfig.model_fields) - set(NodeConfig.model_fields) == {
         "agents",
-        "routes",
     }
 
 
 def test_unknown_and_roster_keys_of_a_bootstrap_fail_fast(tmp_path: Path) -> None:
-    request, fixture = seeded_home(tmp_path, agents=1, routes=1)
+    request, fixture = seeded_home(tmp_path, agents=1)
     config = request.config
     bootstrap = config.read_text(encoding="utf-8")
     assert read_config(config, home=request.home) == fixture
@@ -82,7 +81,7 @@ def test_unknown_and_roster_keys_of_a_bootstrap_fail_fast(tmp_path: Path) -> Non
 
 
 def test_deploy_bootstrap_reader_is_strict_and_does_not_carry_the_roster(tmp_path: Path) -> None:
-    request, _expected = seeded_home(tmp_path, agents=1, routes=1)
+    request, _expected = seeded_home(tmp_path, agents=1)
     home, path = request.home, request.config
     node = read_bootstrap_config(path, home=home)
     assert node.node == "mini"

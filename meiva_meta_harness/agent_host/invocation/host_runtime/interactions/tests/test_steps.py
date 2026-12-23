@@ -10,12 +10,12 @@ from pydantic import ValidationError
 
 from base.api_contracts.conversation.user_delivery import StepItemIn
 from meiva.support.host_sdk import SetSteps
-from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
-    record_host,
-    record_local,
-)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.steps import HostSteps
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import (
+    drop_hosted,
+    record_hosted,
+)
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 
@@ -38,7 +38,7 @@ def _writes(home: Path) -> HostLocalWrites:
     writes = HostLocalWrites(node, lambda _p, _a: True, _NoWake())
     (home / str(_AGENT)).mkdir(parents=True, exist_ok=True)
     writes.activate(_AGENT)
-    record_local(writes.node.host_db, writes.node.local_node, _AGENT)
+    record_hosted(writes.node.host_db, _AGENT)
     return writes
 
 
@@ -112,7 +112,7 @@ def test_set_steps_wire_clearing_rejects_any_supplied_goal(goal: str) -> None:
 
 def test_host_steps_rejects_an_agent_moved_to_another_host(tmp_path: Path) -> None:
     writes = _writes(tmp_path.resolve())
-    record_host(writes.node.host_db, _AGENT, "air", local_node=writes.node.local_node)
+    drop_hosted(writes.node.host_db, _AGENT)
     steps = HostSteps(writes, lambda: _T0)
     with pytest.raises(NotCurrentHostError):
         _ = steps.set(

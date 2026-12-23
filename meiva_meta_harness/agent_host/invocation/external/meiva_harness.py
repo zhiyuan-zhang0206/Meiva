@@ -201,9 +201,7 @@ class MeivaHarnessSessions:
     def _materialize(
         self, agent: UUID, config: MeivaHarnessConfig
     ) -> tuple[Path, HarnessLaunchSpec]:
-        with self._writes.local_turn_transaction(agent, write=False) as (_conn, authority):
-            if not authority.writable:
-                raise SessionClosedError("Agent is not active on this host")
+        _ = self._writes.require_active(agent)
         spec_path = config.host_home / "run" / "meiva_harness" / f"{config.agent}.json"
         socket = None if self._sdk is None else self._sdk.path
         spec = config.launch_spec(host_sdk_socket=socket)

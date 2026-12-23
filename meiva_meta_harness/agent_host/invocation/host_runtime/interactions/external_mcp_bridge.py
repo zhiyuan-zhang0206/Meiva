@@ -23,7 +23,7 @@ from base.api_contracts.identity import try_parse_agent_alias
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_price_book
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
-from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
+from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer import PeerDelivery
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_calls import (
     ReadLiveness,
@@ -40,6 +40,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.turn_calls
     TurnCancelPort,
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules import HostScheduleEngine
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 from meiva_meta_harness.browser_http.external_mcp import (
     AuthConfig,
@@ -69,9 +70,9 @@ from ..host_db.mcp_subscriptions import read_last_contact
 from .bridge_daemon.service import HostBridgeProtocol
 from .mcp_ops.attached_status import AttachedRunStatusReader
 from .mcp_ops.bridge_routes import bridge_credentials, bridge_routes, session_claims
+from .mcp_ops.client_inbox import ClientInbox
 from .mcp_ops.external_host_state import HostScheduleSubscriptionMixin
 from .mcp_ops.external_oauth import HostOAuthMixin
-from .mcp_ops.record_free import ClientInbox, require_bridge, require_record_free
 from .questions import HostQuestions
 from .steps import HostSteps
 
@@ -139,8 +140,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             inbox=self._mailbox(),
             questions=HostQuestions(self.writes, self.clock),
             steps=HostSteps(self.writes, self.clock),
-            record_free_check=require_record_free,
-            bridge_inbox=ClientInbox(self.writes, self._sender, require_bridge),
+            bridge_inbox=ClientInbox(self.writes, self._sender, Runner.BRIDGE),
             require_claimed=None
             if self.bridge_identity is None
             else self.bridge_identity.require_active,
@@ -172,10 +172,10 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             user=self.user,
         )
 
-    async def _latest_reply(self, agent: UUID, *, authorize: HostScopeCheck) -> str | None:
+    async def _latest_reply(self, agent: UUID) -> str | None:
         if self.projection is None:
             raise RuntimeError("External MCP last message requires the Host projection reader")
-        return await self.projection.read_latest_output(agent, authorize=authorize)
+        return await self.projection.read_latest_output(agent)
 
     def now_iso(self) -> str:
         return self.clock().astimezone(UTC).isoformat()
@@ -192,7 +192,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
         _ = await self.hub.publish("agent_reply", agent_uuid, payload, targets)
 
     def _mailbox(self) -> ClientInbox:
-        return ClientInbox(self.writes, self._sender, require_record_free)
+        return ClientInbox(self.writes, self._sender, Runner.CLOUD)
 
     def _sender(self, agent: UUID) -> tuple[str | None, int | None]:
         row = peer_row(
@@ -214,10 +214,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     def _hosted_here(self, agent: UUID) -> UUID | None:
         if agent in self.provider_roster:
             return agent
-        with suppress(NotCurrentHostError):
-            if self.writes.read_route_snapshot(agent).host_node == self.local_node:
-                return agent
-        return None
+        return agent if self.writes.hosts(agent) else None
 
     async def resolve_alias(self, alias: int) -> UUID | None:
         try:
