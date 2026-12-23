@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from io import BytesIO
 from pathlib import Path
 from uuid import UUID
 
 import pytest
+from PIL import Image
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
@@ -18,6 +20,7 @@ from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts impo
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
+    HostLocalWrites,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import external_driver
@@ -31,6 +34,7 @@ from meiva_meta_harness.agent_host.invocation.tests.delivery_fixture import (
     GapSession,
     OrderDriver,
     accept,
+    accept_with_files,
     delivery_writes,
     wait_for,
     wait_turn,
@@ -42,18 +46,20 @@ from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 _AGY_CLI = Path(__file__).parents[1] / "provider" / "tests" / "host_agy_cli.py"
 
 
-@pytest.mark.parametrize("harness", [Harness.ANTIGRAVITY, Harness.CODEX, Harness.CLAUDE_CODE])
-async def test_a_harness_that_cannot_start_says_so_and_keeps_the_messages(
-    tmp_path: Path, harness: Harness
-) -> None:
-    root = tmp_path.resolve()
-    wake = asyncio.Event()
-    writes = delivery_writes(root, wake)
+def _cli(root: Path, text: str) -> Path:
     executable = root / "cli"
-    _ = executable.write_text(
-        f"#!/bin/sh\necho launch >> {root}/dead-launches\nexit 3\n", encoding="utf-8"
-    )
+    _ = executable.write_text(text, encoding="utf-8")
     executable.chmod(0o700)
+    return executable
+
+
+def _working_agy() -> str:
+    return f"#!{sys.executable}\n{_AGY_CLI.read_text(encoding='utf-8')}"
+
+
+def _service(
+    writes: HostLocalWrites, root: Path, harness: Harness, executable: Path
+) -> DeliveryService:
     config = HostHarnessConfig(
         harness,
         root,
@@ -68,13 +74,24 @@ async def test_a_harness_that_cannot_start_says_so_and_keeps_the_messages(
         {AGENT: config}, writes, clock=clock, input_context=input_context(writes, clock)
     )
     driver = external_driver(writes, clock, adapter, config)
-    delivery = DeliveryService(
+    return DeliveryService(
         writes,
         clock,
         driver,
         mint_selection=lambda: UUID(int=123).hex,
         sender_lookup=lambda _agent: lambda _uuid: (None, None),
     )
+
+
+@pytest.mark.parametrize("harness", [Harness.ANTIGRAVITY, Harness.CODEX, Harness.CLAUDE_CODE])
+async def test_a_harness_that_cannot_start_says_so_and_keeps_the_messages(
+    tmp_path: Path, harness: Harness
+) -> None:
+    root = tmp_path.resolve()
+    wake = asyncio.Event()
+    writes = delivery_writes(root, wake)
+    executable = _cli(root, f"#!/bin/sh\necho launch >> {root}/dead-launches\nexit 3\n")
+    delivery = _service(writes, root, harness, executable)
     db = writes.node.agent_state_dir / str(AGENT) / "agent.db"
 
     def notes() -> list[object]:
@@ -100,8 +117,7 @@ async def test_a_harness_that_cannot_start_says_so_and_keeps_the_messages(
         with AGENT_DB.read(db, timeout_s=2) as conn:
             assert read_projected_turn_for_inbox(conn, first) is None
         if harness is Harness.ANTIGRAVITY:
-            cli = _AGY_CLI.read_text(encoding="utf-8")
-            _ = executable.write_text(f"#!{sys.executable}\n{cli}", encoding="utf-8")
+            _ = _cli(root, _working_agy())
             second = accept(writes, "second", InboxDelivery.QUEUE)
             turns = [await wait_turn(writes, inbox_id) for inbox_id in (first, second)]
             assert turns[0].turn_key == turns[1].turn_key
@@ -165,6 +181,28 @@ async def test_a_message_the_host_cannot_prepare_has_four_tries_and_then_waits(
         _ = accept(writes, "third", InboxDelivery.QUEUE)
         assert len(await sweep()) == 2
         assert driver.tries == 9
+    finally:
+        stop.set()
+        wake.set()
+        delivery.wake_all()
+        await asyncio.wait_for(worker, 5)
+
+
+async def test_a_broken_image_does_not_hold_up_the_messages_after_it(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    wake = asyncio.Event()
+    writes = delivery_writes(root, wake)
+    delivery = _service(writes, root, Harness.ANTIGRAVITY, _cli(root, _working_agy()))
+    broken = BytesIO()
+    Image.new("RGB", (2, 2)).save(broken, "PNG", exif=b"Exif\0\0not a TIFF header")
+    image = accept_with_files(writes, {"photo.png": broken.getvalue()})
+    stop = asyncio.Event()
+    worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
+    try:
+        turn = await wait_turn(writes, image, status=ProjectedTurnStatus.COMPLETED)
+        text = accept(writes, "after the image", InboxDelivery.QUEUE)
+        later = await wait_turn(writes, text, status=ProjectedTurnStatus.COMPLETED)
+        assert later.turn_key != turn.turn_key
     finally:
         stop.set()
         wake.set()
