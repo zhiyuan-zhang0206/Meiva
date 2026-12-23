@@ -434,8 +434,6 @@
     "scripts/host_ops/onboarding/hostfs.py": 2,
     "scripts/host_ops/onboarding/transport.py": 1,
     "scripts/host_ops/tcc/helper-signing.py": 1,
-    "scripts/host_ops/worktree_gc/act.py": 3,
-    "scripts/host_ops/worktree_gc/cli.py": 1,
     "scripts/lint/agent_docstrings.py": 4,
     "scripts/lint/code_structure.py": 2,
     "scripts/lint/locks/python_lock.py": 1,
