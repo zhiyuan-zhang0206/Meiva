@@ -58,7 +58,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact
 
-from .delivery_session import MAX_RETRY_S, AgentLane, Compact, LiveTurn, SessionDriver
+from .delivery_session import MAX_RETRY_S, AgentLane, Compact, LiveTurn, SessionClose, SessionDriver
 from .lane_records import LaneRecords
 
 _PAGE = 128
@@ -286,7 +286,7 @@ class DeliveryService:
             return (
                 state.session is session
                 and state.active is target
-                and not (state.interrupt_target or state.closing or state.exited)
+                and not (state.interrupt_target or state.close or state.exited)
             )
 
         if not takes_input() or self._blocked():
@@ -428,7 +428,7 @@ class DeliveryService:
         active: LiveTurn | None,
     ) -> None:
         if isinstance(event, TurnFaulted):
-            if state.exited or state.closing:
+            if state.exited or state.close is not None:
                 # The session ended under the turn. Closing it settles the turn as a stop.
                 return
             state.exited = state.opening is not None
@@ -622,7 +622,7 @@ class DeliveryService:
                     _ = await active.finished.wait()
         except (TimeoutError, RuntimeError, OSError):
             if state.session is session and state.active is active:
-                await self._close(agent, state, reason="interrupt drain timed out")
+                await self._close_or_leave(agent, state, reason="interrupt drain timed out")
         finally:
             if state.interrupt_target == active.selection:
                 state.interrupt_target = None
@@ -686,58 +686,76 @@ class DeliveryService:
             session = state.session
             if session is None:
                 return
-            state.closing = True
-            stop = self._stop(cause)
-            await self._mark_stopped(agent, state, stop)
-            lost = tuple(item.description for item in self.schedule_work(agent))
+            close = state.close
+            if close is None:
+                close = state.close = SessionClose(reason, self._stop(cause), failed)
+            await self._mark_stopped(agent, state, close.stop)
+            if not close.recorded:
+                await self._end_session(agent, state, session, close)
+            await self._records.settle_stop(
+                agent, close.stop, parked=frozenset(state.parked), lost=close.lost or ()
+            )
+            close.lost = ()
+            await self._driver.record_unread(agent, session, close.unread)
+            state.session = state.reader = state.projection = None
+            state.pending.clear()
+            state.offered.clear()
+            state.terminals.clear()
+            state.lost.clear()
+            state.handoff, state.handoff_wake = None, False
+            state.opening = None
+            state.reread_inbox()
+            state.exited = state.tail_dirty = False
+            state.close = state.ending = None
             try:
-                await self._driver.close_session(agent, session, reason=reason)
-                if state.reader is not None:
-                    await state.reader
-                if state.active is not None and state.active.steps is not None:
-                    await state.active.steps.finish()
-                if state.projection is not None:
-                    await state.projection
-                record = await self._driver.project(
-                    agent,
-                    session,
-                    writer_alive=False,
-                    terminal=None,
-                    submitted=tuple(state.offered.values()),
-                )
-                state.apply_record(record)
-                if record.ambiguous:
-                    state.parked.update(
-                        fact.receipt.inbox_id
-                        for batch in state.offered.values()
-                        for fact in batch.members
-                    )
-                await self._records.settle_stop(
-                    agent, stop, parked=frozenset(state.parked), lost=lost
-                )
-                await self._driver.record_unread(
-                    agent, session, state.count_unread() if failed else ()
-                )
-            except Exception:
-                state.unreaped = True
-                raise
-            else:
-                state.session = state.reader = state.projection = None
-                state.pending.clear()
-                state.offered.clear()
-                state.terminals.clear()
-                state.lost.clear()
-                state.handoff, state.handoff_wake = None, False
-                state.opening = None
-                state.reread_inbox()
-                state.exited = state.tail_dirty = False
-                state.unreaped = False
-                state.ending = None
                 await self._finished(agent, state)
                 await self.close_left_open(agent)
             finally:
-                state.closing = False
                 state.wake.set()
+
+    async def _end_session(
+        self, agent: UUID, state: AgentLane, session: HarnessSession, close: SessionClose
+    ) -> None:
+        """End the harness and read its record for the last time."""
+        if close.lost is None:
+            close.lost = tuple(item.description for item in self.schedule_work(agent))
+        await self._driver.close_session(agent, session, reason=close.reason)
+        if state.reader is not None:
+            await state.reader
+        if state.active is not None and state.active.steps is not None:
+            await state.active.steps.finish()
+        if state.projection is not None:
+            await state.projection
+        record = await self._driver.project(
+            agent,
+            session,
+            writer_alive=False,
+            terminal=None,
+            submitted=tuple(state.offered.values()),
+        )
+        close.recorded = True
+        state.apply_record(record)
+        if record.ambiguous:
+            state.parked.update(
+                fact.receipt.inbox_id for batch in state.offered.values() for fact in batch.members
+            )
+        if close.failed:
+            close.unread = state.count_unread()
+
+    async def _close_or_leave(
+        self,
+        agent: UUID,
+        state: AgentLane,
+        *,
+        reason: str,
+        cause: StopCause = StopCause.SESSION,
+        failed: bool = False,
+    ) -> None:
+        """Close the session for a caller that cannot try again: the lane does, or the next Host."""
+        try:
+            await self._close(agent, state, reason=reason, cause=cause, failed=failed)
+        except Exception:
+            logger.opt(exception=True).warning("Could not close the session of agent {}", agent)
 
     async def _mark_stopped(self, agent: UUID, state: AgentLane, stop: TurnStop) -> None:
         """The Host ends the turn in progress. The first turn and the first cause stand."""
@@ -753,7 +771,12 @@ class DeliveryService:
         state = self._lane(agent)
         # A switch reads the records of the harness it leaves for the last time here.
         await self._settle_previous_host(agent, state)
-        await self._close(agent, state, reason="host quiesce")
+        try:
+            await self._close(agent, state, reason="host quiesce")
+        except Exception:
+            # The caller may be outside the lane, which then has to finish the close.
+            state.wake.set()
+            raise
         # A queued handoff may already be behind the cursor when the new pin activates it.
         state.handoff, state.handoff_wake = None, False
         state.reread_inbox()
@@ -763,9 +786,10 @@ class DeliveryService:
             state.wake.set()
 
     async def _ready(self, agent: UUID, state: AgentLane) -> bool:
-        if state.unreaped or state.closing:
+        if state.close_lock.locked():
+            # Whoever closes the session wakes the lane at the end.
             return False
-        if state.exited:
+        if state.exited or state.close is not None:
             await self._close(agent, state, reason="harness exited", failed=True)
             return False
         if self._blocked():
@@ -798,7 +822,7 @@ class DeliveryService:
             return False
         # Admission may switch the runtime and stage its handoff before the next offer.
         await self._drain(agent, state)
-        return not (state.exited or state.closing)
+        return not (state.exited or state.close)
 
     async def _advance_idle(
         self,
@@ -827,7 +851,7 @@ class DeliveryService:
         if not await self._ready(agent, state):
             return False
         await self._drain(agent, state)
-        if state.exited or state.closing or state.unreaped:
+        if state.exited or state.close is not None:
             return False
         if state.interrupt_target is not None or state.opening is not None:
             return False
@@ -863,7 +887,7 @@ class DeliveryService:
         this process: a refused start that would now work, a CLI the user signed in to."""
         if state.busy:
             state.retries = 0
-        if state.busy or state.closing or state.unreaped or self._blocked():
+        if state.busy or state.close is not None or self._blocked():
             return None
         restart = self._pending_restart is not None and self._pending_restart(agent)
         if state.controls or restart or (state.eligible() and not state.held):
@@ -893,23 +917,31 @@ class DeliveryService:
             except Exception:
                 recheck = state.next_retry()
                 logger.opt(exception=True).warning("Harness command failed for agent {}", agent)
-                if state.session is not None and not state.unreaped:
-                    try:
-                        await self._close(
-                            agent, state, reason="harness command failed", failed=True
-                        )
-                    except Exception:
-                        logger.opt(exception=True).warning(
-                            "Harness close failed after command failure for agent {}", agent
-                        )
+                if state.session is not None and state.close is None:
+                    await self._close_or_leave(
+                        agent, state, reason="harness command failed", failed=True
+                    )
 
     async def _stop_lane(self, agent: UUID, state: AgentLane) -> None:
-        if state.unreaped:
-            return
         deploying = self._deploying is not None and self._deploying()
         cause = StopCause.DEPLOY if deploying else StopCause.RESTART
+        if state.close is None:
+            await self._end_turn_first(agent, state, cause)
+        await self._close_or_leave(agent, state, reason="host shutdown", cause=cause)
+        if state.session is not None:
+            # The next Host settles this session as one whose Host was killed. Raising here would
+            # cut off the other lanes, which are still closing theirs.
+            for task in (state.reader, state.projection):
+                if task is not None:
+                    _ = task.cancel()
+
+    async def _end_turn_first(self, agent: UUID, state: AgentLane, cause: StopCause) -> None:
         # Before the interrupt: the turn reports its end while the session still closes.
-        await self._mark_stopped(agent, state, self._stop(cause))
+        try:
+            await self._mark_stopped(agent, state, self._stop(cause))
+        except Exception:
+            logger.opt(exception=True).warning("Could not record a stop for agent {}", agent)
+            return
         interrupt = state.interrupt
         if interrupt is not None and not interrupt.done():
             with suppress(asyncio.CancelledError):
@@ -918,5 +950,3 @@ class DeliveryService:
             session = state.session
             if session.harness != Harness.MEIVA.value:
                 await self._interrupt(agent, state, session, state.active)
-        if not state.unreaped:
-            await self._close(agent, state, reason="host shutdown", cause=cause)

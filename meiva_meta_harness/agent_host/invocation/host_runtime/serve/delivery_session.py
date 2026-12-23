@@ -15,7 +15,7 @@ from base.lm.harness.protocol import HarnessSession
 from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn
 from meiva_meta_harness.agent_host.invocation.provider.reply_stream import ProviderReplyDrafts
 from meiva_meta_harness.agent_host.invocation.provider.work_steps import ProviderWorkSteps
-from meiva_meta_harness.agent_host.invocation.settlement.open_turn import OpenTurn
+from meiva_meta_harness.agent_host.invocation.settlement.open_turn import OpenTurn, TurnStop
 from meiva_meta_harness.agent_host.invocation.settlement.stop_note import (
     MAX_STOP_NOTES_IN_A_ROW,
     is_stop_note,
@@ -122,6 +122,24 @@ class Compact:
 
 
 @dataclass(slots=True)
+class SessionClose:
+    """A close of the session that has begun.
+
+    It stays on the lane until all of it is done. When a step fails, the lane begins again at the
+    first one that is not done, for the cause and with the time of the first try."""
+
+    reason: str
+    stop: TurnStop
+    failed: bool
+    # The background work that ends with the session, until the Agent is told.
+    lost: tuple[str, ...] | None = None
+    # The harness is gone and its record was read for the last time. Neither can be done twice.
+    recorded: bool = False
+    # The batches that no session read in all their tries.
+    unread: tuple[str, ...] = ()
+
+
+@dataclass(slots=True)
 class AgentLane:
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     tasks: asyncio.TaskGroup | None = None
@@ -154,9 +172,9 @@ class AgentLane:
     interrupt_target: str | None = None
     flush: bool = False
     exited: bool = False
-    closing: bool = False
     compacting: bool = False
-    unreaped: bool = False
+    # Until it is done the session gets nothing, and no other session opens.
+    close: SessionClose | None = None
     # What the previous Host left is settled. Nothing is offered or switched before that.
     settled: bool = False
     handoff: HostInboundFact | None = None
@@ -182,7 +200,7 @@ class AgentLane:
                     turn.selection,
                     tuple(turn.members),
                     turn.provider_turn_id,
-                    closing=self.closing or turn is self.ending,
+                    closing=self.close is not None or turn is self.ending,
                 )
         return None
 

@@ -62,6 +62,12 @@ even when the turn left no record.
 After three such notes with no completed turn between them the Agent stays idle, and its timeline
 says so. See [the decision](../../decisions/runtime/processes/2026-12-23-every-stop-leaves-one-note.md).
 
+A close can fail halfway, for example when the database refuses a write. While the Host runs, the
+Agent gets no input and no other session until the close is done; its lane tries again with the delay
+it uses for every failed step, or at the next message. A Host that is stopping tries once more and
+then leaves the turn to the next Host, which settles it as after a crash (below). It never holds up
+or ends the other Agents.
+
 Cold Meiva Harness admission consumes the saved checkpoints.
 Idle agents remain idle; pending work can continue; terminated agents remain
 terminated. A graceful exit preserves completed tool results. No lifecycle

@@ -60,10 +60,10 @@ class _FailingSession:
 
     async def close(self, *, reason: str = "closed") -> None:
         self.close_reasons.append(reason)
-        self.stream.put_nowait(None)
         self.closed.set()
         if self.close_error is not None:
             raise self.close_error
+        self.stream.put_nowait(None)
 
     async def events(self) -> AsyncGenerator[ArpEvent, None]:
         while (event := await self.stream.get()) is not None:
@@ -200,12 +200,13 @@ async def test_run_lane_isolates_custom_exception_from_deliver_and_closes_sessio
         async with asyncio.timeout(5):
             _ = await session.delivered.wait()
             _ = await session.closed.wait()
-            if close_error is None:
-                _ = await session.recovered.wait()
-            else:
+            if close_error is not None:
                 await asyncio.sleep(0.05)
+                assert not session.recovered.is_set(), "no new session while the old one may run"
+                session.close_error = None
+            _ = await session.recovered.wait()
             assert not worker.done()
-            assert session.close_reasons == ["harness command failed"]
+            assert set(session.close_reasons) == {"harness command failed"}
     finally:
         stop.set()
         wake.set()
