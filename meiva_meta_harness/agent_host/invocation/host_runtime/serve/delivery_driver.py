@@ -467,12 +467,13 @@ class HostDrivers:
             agent=agent,
             scoped_keys=scoped_keys,
         )
-        # The previous Host handed its last inputs to the session it had bound. A record of an older
-        # session that cannot be read holds none of them.
+        # A session is bound before it gets its first input, so the previous Host handed its last
+        # inputs to the bound one. Any other is older: when its record cannot be read, that says
+        # nothing of these inputs.
         bound = self.harness.initial.bound_sessions(agent, source)
         gaps = tuple(
             replace(gap, input_keys=())
-            if gap.input_keys is None and bound and gap.session_id not in bound
+            if gap.input_keys is None and gap.session_id not in bound
             else gap
             for gap in scan.gaps
         )

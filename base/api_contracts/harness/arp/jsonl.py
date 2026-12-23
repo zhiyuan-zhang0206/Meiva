@@ -26,6 +26,7 @@ from base.api_contracts.harness.notes import OpeningNote
 from base.api_contracts.harness.records import RECORD_BATCH_LIMIT as RECORD_BATCH_LIMIT
 from base.api_contracts.harness.records import RecordBatch as RecordBatch
 from base.api_contracts.harness.records import RecordRequest as RecordRequest
+from base.api_contracts.harness.records import UnreadableTurn as UnreadableTurn
 from base.api_contracts.harness.results import CallUsage as CallUsage
 from base.api_contracts.harness.results import CommittedInput as CommittedInput
 from base.api_contracts.harness.results import CommittedTurn as CommittedTurn
@@ -95,6 +96,7 @@ __all__ = [
     "TurnRef",
     "UnderstandRequest",
     "UnderstandTarget",
+    "UnreadableTurn",
     "WebReadRequest",
     "dump_command",
     "dump_event",

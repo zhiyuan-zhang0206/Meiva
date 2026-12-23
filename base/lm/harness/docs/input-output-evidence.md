@@ -13,4 +13,5 @@ Meiva Harness uses consumed inbox membership in a final checkpoint seal.
 
 Record scans use the same canonical identity for live and startup projection. A closed turn
 replayed under its identity retains its original publication and position. An unreadable or
-ambiguous span records a gap and leaves the unresolved input pending for inspection.
+ambiguous span records a gap that names the inputs it covers
+([decision](../../../../docs/decisions/runtime/processes/2026-12-23-a-gap-holds-only-the-inputs-it-names.md)).

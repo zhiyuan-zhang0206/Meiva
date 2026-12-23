@@ -15,19 +15,24 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 
 from ..host_fixture import fixture_host
 
-# Answers as `meiva-harness --records`: it cannot read a batch with the key `broken`, and the turn
-# of the key `killed` has no final checkpoint.
+# Answers as `meiva-harness --records`: the checkpoint of the key `broken` is damaged, the turn of the
+# key `killed` has no final checkpoint, and a request with the key `no-database` fails.
 _HARNESS = """#!{python}
 import json, sys
 request = json.loads(sys.stdin.buffer.readline())
 keys = request["input_keys"]
-if "broken" in keys:
-    sys.exit("damaged checkpoint")
+if "no-database" in keys:
+    sys.exit("unreadable database")
+broken = [key for key in keys if key == "broken"]
 print(json.dumps({{
     "version": 3, "type": "record_batch", "agent": request["agent"],
     "thread_id": request["thread_id"], "turns": [], "calls": [],
     "consumed_without_final": [key for key in keys if key == "killed"],
-    "missing_input_keys": [key for key in keys if key != "killed"], "missing_turn_refs": [],
+    "unreadable": [
+        {{"checkpoint_id": "7", "input_keys": broken, "detail": "damaged checkpoint"}}
+    ] if broken else [],
+    "missing_input_keys": [key for key in keys if key not in ("killed", "broken")],
+    "missing_turn_refs": [],
 }}))
 """
 
@@ -55,13 +60,14 @@ def test_a_scan_names_the_inputs_it_cannot_tell_the_outcome_of(tmp_path: Path) -
     sessions = MeivaHarnessSessions(
         lambda _agent: config, writes, clock=clock, input_context=input_context(writes, clock)
     )
-    first = ("killed", *(f"unread-{n}" for n in range(RECORD_BATCH_LIMIT - 1)))
-    second = ("broken", "beside-it")
+    first = ("killed", "broken", *(f"unread-{n}" for n in range(RECORD_BATCH_LIMIT - 2)))
+    second = ("no-database", "beside-it")
 
     scan = sessions.scan_record(AGENT, (*first, *second))
     assert scan.unfinished == ("killed",)
-    [gap] = scan.gaps
-    assert gap.input_keys == second and "damaged checkpoint" in gap.detail
+    damaged, unread = scan.gaps
+    assert damaged.input_keys == ("broken",) and "damaged checkpoint" in damaged.detail
+    assert unread.input_keys == second and "unreadable database" in unread.detail
 
     live = sessions.scan_record(AGENT, first, writer_alive=True)
-    assert live.unfinished == () and live.gaps == ()
+    assert live.unfinished == () and [gap.input_keys for gap in live.gaps] == [("broken",)]

@@ -2,10 +2,10 @@
 
 from collections import Counter
 from pathlib import Path
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 
 from base.api_contracts.harness.results import CallUsage, CommittedTurn, InputKey, TurnRef
 from base.api_contracts.harness.version import HarnessVersion, HarnessWire, Nonempty
@@ -37,9 +37,17 @@ class RecordRequest(HarnessWire):
         return self
 
 
+class UnreadableTurn(HarnessWire):
+    """A checkpoint that cannot be decoded, and the requested inputs it took."""
+
+    checkpoint_id: Nonempty
+    input_keys: Annotated[tuple[InputKey, ...], Field(min_length=1)]
+    detail: str
+
+
 class RecordBatch(HarnessWire):
-    """The committed turns behind the requested items, and every model call made while the
-    requested inputs were worked on, whether or not their turn was committed."""
+    """The committed turns behind the requested items, those that cannot be read, and every model
+    call made while the requested inputs were worked on, whether or not their turn was committed."""
 
     version: HarnessVersion
     type: Literal["record_batch"]
@@ -48,6 +56,7 @@ class RecordBatch(HarnessWire):
     turns: tuple[CommittedTurn, ...]
     calls: tuple[CallUsage, ...]
     consumed_without_final: tuple[InputKey, ...]
+    unreadable: tuple[UnreadableTurn, ...]
     missing_input_keys: tuple[InputKey, ...]
     missing_turn_refs: tuple[TurnRef, ...]
 
@@ -63,10 +72,15 @@ class RecordBatch(HarnessWire):
             for turn in self.turns
         ):
             raise ValueError("Record response contains an unexpected committed turn")
-        matched_keys = [key for turn in self.turns for key in turn.input_keys if key in keys]
-        accounted_keys = [*matched_keys, *self.consumed_without_final, *self.missing_input_keys]
         accounted_refs = [*(refs & refs_requested), *self.missing_turn_refs]
-        if Counter(accounted_keys) != Counter(request.input_keys):
+        if self._accounted_keys(keys) != Counter(request.input_keys):
             raise ValueError("Record response does not partition the requested input keys")
         if Counter(accounted_refs) != Counter(request.turn_refs):
             raise ValueError("Record response does not partition the requested turn references")
+
+    def _accounted_keys(self, requested: set[str]) -> Counter[str]:
+        committed = (key for turn in self.turns for key in turn.input_keys if key in requested)
+        unreadable = (key for turn in self.unreadable for key in turn.input_keys)
+        return Counter(
+            (*committed, *unreadable, *self.consumed_without_final, *self.missing_input_keys)
+        )

@@ -143,6 +143,17 @@ class MeivaHarnessSessions:
                 )
                 continue
             calls.extend(batch.calls)
+            gaps.extend(
+                projection_gap(
+                    "meiva",
+                    session_id,
+                    f"checkpoint:{turn.checkpoint_id}",
+                    turn.detail,
+                    now,
+                    input_keys=turn.input_keys,
+                )
+                for turn in batch.unreadable
+            )
             for committed in batch.turns:
                 observation = observe_meiva_turn(committed)
                 observations[observation.turn_key] = observation

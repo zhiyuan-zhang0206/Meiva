@@ -342,9 +342,9 @@ def _deliver(
     return delivered
 
 
-@pytest.mark.parametrize("bound", [_SESSION, "00000000-0000-4000-b000-00000000f029"])
+@pytest.mark.parametrize("bound", [_SESSION, "00000000-0000-4000-b000-00000000f029", None])
 async def test_only_the_unreadable_record_of_the_bound_session_holds_the_last_inputs(
-    tmp_path: Path, bound: str
+    tmp_path: Path, bound: str | None
 ) -> None:
     """An older session keeps its unreadable record for good; no later input was handed to it."""
     home = tmp_path.resolve()
@@ -355,9 +355,10 @@ async def test_only_the_unreadable_record_of_the_bound_session_holds_the_last_in
     _record_path(config).unlink()
     _record_path(config).mkdir()
     at = _now().isoformat()
-    FileSessionRegistry(harness_sessions_dir(home=writes.node.host_db.parent)).save(
-        SessionRecord(AGENT.int, bound, str(config.workspace), "", at, at, "claude_code")
-    )
+    if bound is not None:
+        FileSessionRegistry(harness_sessions_dir(home=writes.node.host_db.parent)).save(
+            SessionRecord(AGENT.int, bound, str(config.workspace), "", at, at, "claude_code")
+        )
     inbox_id = writes.accept(_inbound("Handed over, never read")).receipt.inbox_id
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         key = combined_input_key(AGENT, [inbox_id])

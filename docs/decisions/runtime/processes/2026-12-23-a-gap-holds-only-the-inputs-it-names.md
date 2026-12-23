@@ -14,7 +14,8 @@ Agent. The user saw a message that never got an answer.
 ## Decision
 
 1. **A gap says which inputs it covers.** A gap in one turn names the inputs of that turn. A record
-   that cannot be read at all covers every input its session may hold.
+   that cannot be read at all covers every input its session may hold. One damaged checkpoint of the
+   Meiva Harness is a gap in one turn: the database still tells which inputs that turn took.
 2. **Only a covered input is uncertain.** An offered input that the record neither closes nor covers
    was never read, and the next session gets it.
 3. **An uncertain input is settled at once, and the timeline names it**, in one transaction. The stop
@@ -22,7 +23,8 @@ Agent. The user saw a message that never got an answer.
    the first words of each message. The user decides whether to send it again. A record that is
    readable later still closes the input, as after a user's stop.
 4. **An old gap finds nothing to hold.** The inputs it names are settled, and later ones are not named.
-   A whole record counts at startup only for the session the previous Host had bound.
+   A whole record counts at startup only for the session the previous Host had bound. A session is
+   bound before its first input, so without a binding no record counts as a whole.
 
 ## Rejected
 
