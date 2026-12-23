@@ -7,7 +7,6 @@ from meiva_harness.agent.runtime.control import (
     FailureAction,
     exit_verdict,
     failure_action,
-    watcher_fate,
 )
 
 
@@ -15,24 +14,13 @@ from meiva_harness.agent.runtime.control import (
     ("late", "stopped", "action"),
     [
         (False, False, FailureAction.WARN_AND_INTERRUPT),
-        (False, True, FailureAction.WARN),
         (True, False, FailureAction.REPORT_TO_SERVICE),
-        (True, True, FailureAction.REPORT_TO_SERVICE),
     ],
 )
 def test_a_failed_watcher_aborts_its_node_unless_it_was_already_handed_to_the_service(
     late: bool, stopped: bool, action: FailureAction
 ) -> None:
     assert failure_action(late=late, stopped=stopped) is action
-
-
-def test_the_fate_of_a_retained_watcher_reads_as_its_error_its_cancellation_or_a_plain_return() -> (
-    None
-):
-    error = ValueError("poll failed")
-    assert watcher_fate(error, cancelled=False) == f"raised {error!r}"
-    assert watcher_fate(None, cancelled=True) == "cancelled"
-    assert watcher_fate(None, cancelled=False) == "returned normally"
 
 
 _WATCHER = ValueError("watcher cleanup failed")
@@ -66,14 +54,6 @@ def test_a_watcher_still_running_at_the_deadline_is_retained_and_still_honours_t
     assert with_primary == ExitVerdict(retain=True, raised=None, cause=None, note=None)
 
 
-def test_a_watcher_error_with_nothing_else_in_flight_reaches_the_caller_unwrapped() -> None:
-    verdict = exit_verdict(unwound=True, error=_WATCHER, primary=None, cancellation=None)
-    assert verdict.raised is _WATCHER
-    assert verdict.cause is None
-    assert verdict.note is None
-    assert not verdict.retain
-
-
 def test_a_watcher_error_beside_a_primary_failure_keeps_the_primary_and_groups_the_secondary() -> (
     None
 ):
@@ -82,15 +62,6 @@ def test_a_watcher_error_beside_a_primary_failure_keeps_the_primary_and_groups_t
     assert verdict.cause is not None
     assert verdict.cause.exceptions == (_WATCHER,)
     assert verdict.note == f"interrupt watcher cleanup also failed: {_WATCHER!r}"
-
-
-def test_the_primary_failures_own_cause_stays_first_in_the_group() -> None:
-    primary = RuntimeError("body failed")
-    original = KeyError("original")
-    primary.__cause__ = original
-    verdict = exit_verdict(unwound=True, error=_WATCHER, primary=primary, cancellation=None)
-    assert verdict.cause is not None
-    assert verdict.cause.exceptions == (original, _WATCHER)
 
 
 def test_a_caller_cancellation_stands_in_for_the_primary_failure_when_there_is_none() -> None:

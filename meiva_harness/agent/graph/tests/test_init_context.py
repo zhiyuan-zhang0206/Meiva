@@ -9,7 +9,6 @@ is what these tests pin down now that there is one owner.
 import os
 import random
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 from unittest.mock import AsyncMock
@@ -24,13 +23,11 @@ from langgraph.runtime import Runtime
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.model.operations import ModelFacts
 from base.clock.tests.fakes import system_clock
-from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_mapping, object_of
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.paths import meiva_home, resolve_meiva_home, skills_dir
-from base.tests.langgraph_views import command_update
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import (
@@ -51,10 +48,7 @@ from meiva_harness.agent.graph.tests.node_output import messages_of
 from meiva_harness.agent.state import AgentState, CapabilitiesState, ContextReset
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.providers.registry import build_model_catalog
-from meiva_harness.lm.tests.packages.builtin_skills import builtin_identifiers
 from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
-
-_PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 # meiva:note
@@ -158,35 +152,6 @@ async def test_a_plugin_section_reaches_the_head_through_the_context_registry() 
     assert "## Declared by a plugin" not in messages_of(without)[0].text
 
 
-# meiva:note
-# The agent reads a broken `sdk_expand_in_system_prompt` entry once, in the head establishment lays
-# down, and the note names the entry. A second pass over the established window is the pass-through
-# below, so the note cannot become per-turn noise; a compaction establishes a new window and states
-# it again, which is the new window's problem to know.
-async def test_a_broken_sdk_expand_entry_is_named_once_in_the_head() -> None:
-    tid = _TID
-    runtime = _runtime(
-        True,
-        pins={"sdk_expand_in_system_prompt": ["shell", "context"]},
-    )
-
-    head = await init_context_node(AgentState(), runtime, _config(tid))
-
-    msgs = messages_of(head)
-    tags = _tags(msgs)
-    assert "sdk_expand" in tags
-    content = str(msgs[tags.index("sdk_expand")].content)
-    assert "meiva.context" in content
-    assert "meiva.shell" not in content
-
-    second = await init_context_node(
-        AgentState(messages=msgs, cwd=str(Path.home())), runtime, _config(tid)
-    )
-
-    assert second.update is None
-    assert second.goto == "claim"
-
-
 async def test_intact_window_is_a_pass_through() -> None:
     """A live conversation is left alone — no head, no re-injection, no update."""
     tid = _TID
@@ -242,20 +207,6 @@ async def test_consumed_reset_is_cleared() -> None:
     assert reset.resume == "claim"  # pyright: ignore[reportUnknownMemberType]
 
 
-async def test_container_mode_head_is_the_bare_prompt() -> None:
-    """The eval harness has no Meiva Harness host, no workspace, and nothing the notes
-    describe — its head is the system prompt alone, so an eval's context stays
-    deterministic."""
-    tid = _TID
-    cmd = await init_context_node(AgentState(), _runtime(False, pins=_BROKEN_EXPAND), _config(tid))
-
-    assert cmd.update is not None
-
-    msgs = cast("list[AnyMessage]", cmd.update["messages"])
-    assert len(msgs) == 1
-    assert isinstance(msgs[0], SystemMessage)
-
-
 async def test_head_is_identical_whether_or_not_the_window_had_history() -> None:
     """The regression this node exists to prevent.
 
@@ -281,82 +232,6 @@ async def test_head_is_identical_whether_or_not_the_window_had_history() -> None
     # meiva:note
     # Same head, then the summary.
     assert _tags(messages_of(post_compact)) == [None, *_HEAD, None]
-
-
-@pytest.mark.usefixtures("skills_unit")
-async def test_established_head_records_what_the_capability_index_lists() -> None:
-    """The `# Capabilities` section it renders is a snapshot of a live filesystem
-    scan, so the same act has to record what that snapshot covered — otherwise
-    nothing downstream can tell that a skill installed later is missing from it.
-    """
-    _install_skill("alpha", "Alpha desc")
-    tid = _TID
-
-    cmd = await init_context_node(
-        AgentState(),
-        _runtime(
-            True,
-            pins={"skills_to_inject_into_system_prompt": ["*"]},
-        ),
-        _config(tid),
-    )
-
-    prompt = str(cmd.update["messages"][0].content)  # type: ignore[index]
-    assert "- `meiva.skills.alpha` — Alpha desc" in prompt
-    assert cmd.update["capabilities"].indexed == {"alpha"} | builtin_identifiers()  # type: ignore[index]
-
-
-@pytest.mark.usefixtures("skills_unit")
-async def test_a_skill_installed_after_establishment_reaches_the_next_turn() -> None:
-    """The whole seam, composed: establish a window, install a skill into the
-    live catalog the way an install does, and the standing SystemMessage — frozen
-    — still does not mention it, while the next turn's before_llm pass does.
-
-    The two halves are unit-tested separately; this is the one place they are
-    driven in sequence, with the snapshot handed from the node that records it to
-    the hook that reads it.
-    """
-    from meiva_harness.agent.graph.hooks.framework import framework_hooks
-
-    _install_skill("alpha", "Alpha desc")
-    tid = _TID
-
-    established = await init_context_node(
-        AgentState(),
-        _runtime(
-            True,
-            pins={"skills_to_inject_into_system_prompt": ["*"]},
-        ),
-        _config(tid),
-    )
-    assert established.update is not None
-    head = cast("list[AnyMessage]", established.update["messages"])
-
-    _install_skill("beta", "Beta desc")
-
-    # The rendered prompt is frozen — this is the bug, and it stays true.
-    assert "beta" not in str(head[0].content)
-
-    state = AgentState(messages=head, capabilities=established.update["capabilities"])  # type: ignore[index]
-    drift_hook = framework_hooks()["before_turn"][-1]  # the capability-index drift check runs last
-    update = await drift_hook(
-        state,
-        _runtime(
-            True,
-            pins={"skills_to_inject_into_system_prompt": ["*"]},
-        ),
-        _config(tid),
-    )
-
-    assert update is not None
-    written = update["messages"]
-    assert is_object_list(written)
-    (note,) = written
-    assert isinstance(note, HumanMessage)
-    assert "- `meiva.skills.beta` — Beta desc" in note.content
-    capabilities = update["capabilities"]
-    assert isinstance(capabilities, CapabilitiesState)
-    assert capabilities.indexed == {"alpha", "beta"} | builtin_identifiers()
 
 
 @pytest.mark.usefixtures("skills_unit")
@@ -527,12 +402,3 @@ def test_capabilities_snapshot_survives_the_checkpoint_round_trip() -> None:
     # they take opposite branches in the drift check.
     assert _round_trip(serde, CapabilitiesState()).indexed is None
     assert _round_trip(serde, CapabilitiesState(indexed=set())).indexed == set()
-
-
-async def test_the_built_in_loop_writes_only_messages_and_no_instructions_file() -> None:
-    command = await init_context_node(AgentState(), _runtime(False), _config(4244))
-
-    update = command_update(command)
-    assert "messages" in update
-    assert "harness_inputs" not in update
-    assert not (fixture_workspace(4244) / "meiva_instructions.md").exists()

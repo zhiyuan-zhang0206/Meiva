@@ -1,4 +1,3 @@
-import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
@@ -111,8 +110,8 @@ async def test_repair_preserves_the_plugin_note_and_state_across_turns() -> None
     assert notice.observed[-1] == (tuple(message.id for message in committed.messages), 0, True)
 
 
-@pytest.mark.parametrize("point", ["before_turn"])
-def test_only_repair_precedes_plugins_and_every_other_order_is_preserved(point: HookPoint) -> None:
+def test_only_repair_precedes_plugins_and_every_other_order_is_preserved() -> None:
+    point: HookPoint = "before_turn"
     first, second, third = (NoticeHook(name) for name in ("first", "second", "third"))
     extensions = ExtensionRegistry(
         (

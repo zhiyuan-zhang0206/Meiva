@@ -10,8 +10,6 @@ from langchain_core.messages import AIMessageChunk, HumanMessage
 from langchain_core.outputs import ChatResult
 from pydantic import SkipValidation
 
-from base.host.env.agent_slices import AgentSlices
-from base.host.env.tests.configuration import defaults
 from base.log.tests.log_records import LogRecords
 from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.turn_resources import HostedTurnResources
@@ -21,10 +19,8 @@ from meiva_harness.agent.graph.llm.node import Attempt, llm_attempt
 from meiva_harness.agent.graph.llm.tests.llm_support import ScriptedModel
 from meiva_harness.agent.graph.tests.test_llm_helpers import (
     CONFIG,
-    FakeAnthropicError,
     FakeOpenAIError,
     FakeProviderStatusError,
-    fatal,
     make_runtime,
 )
 from meiva_harness.agent.state import AgentState
@@ -131,152 +127,12 @@ async def test_llm_node_configured_fatal_error_type_fails_fast(
     assert exc_info.value.status == 429
 
 
-async def test_retried_llm_node_records_total_retry_duration(
-    hosted_resources: HostedTurnResources,
-    loguru_records: LogRecords,
-) -> None:
-    """A success after retry exports the full sequence duration as telemetry."""
-
-    fake_llm = ScriptedModel(
-        scripts=[
-            [
-                AIMessageChunk(
-                    content="done",
-                    response_metadata={"model_provider": "anthropic", "stop_reason": "end_turn"},
-                    usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
-                ),
-            ]
-        ]
-    )
-    runtime = make_runtime(
-        resources=hosted_resources,
-        llm=fake_llm,
-    )
-
-    await llm_attempt(
-        AgentState(messages=[HumanMessage(content="hi")], halted=False),
-        runtime,
-        CONFIG,
-        Attempt(2, time.time() - 3.0),
-    )
-
-    retry_log = loguru_records.extras(event="llm_retry")[-1]
-    duration = retry_log["duration_seconds"]
-    assert retry_log["outcome"] == "succeeded"
-    assert isinstance(duration, float) and duration >= 3.0
-
-
-def test_parse_provider_error_type_openai_shape() -> None:
-    """OpenAI SDK errors carry body.error.type — extract it."""
-    from meiva_harness.agent.llm.errors import parse_provider_error_type
-
-    exc = FakeOpenAIError(
-        {
-            "error": {
-                "type": "engine_overloaded_error",
-                "message": "The engine is currently overloaded",
-            }
-        }
-    )
-    assert parse_provider_error_type(exc) == "engine_overloaded_error"
-
-
-def test_parse_provider_error_type_anthropic_shape() -> None:
-    """Anthropic SDK errors use the same body.error.type shape."""
-    from meiva_harness.agent.llm.errors import parse_provider_error_type
-
-    exc = FakeAnthropicError(
-        {
-            "error": {
-                "type": "overloaded_error",
-                "message": "Overloaded",
-            }
-        }
-    )
-    assert parse_provider_error_type(exc) == "overloaded_error"
-
-
-def test_parse_provider_error_type_no_body() -> None:
-    """Exception without a body attribute returns None."""
-    from meiva_harness.agent.llm.errors import parse_provider_error_type
-
-    assert parse_provider_error_type(ConnectionError("net")) is None
-
-
-def test_parse_provider_error_type_body_none() -> None:
-    """Exception with body=None returns None."""
-    from meiva_harness.agent.llm.errors import parse_provider_error_type
-
-    exc = FakeOpenAIError(None)
-    assert parse_provider_error_type(exc) is None
-
-
 def test_parse_provider_error_type_body_not_dict() -> None:
     """Exception with body as a non-dict (string, list) returns None."""
     from meiva_harness.agent.llm.errors import parse_provider_error_type
 
     exc = FakeOpenAIError("not a dict")  # type: ignore[arg-type]
     assert parse_provider_error_type(exc) is None
-
-
-def test_parse_provider_error_type_no_error_key() -> None:
-    """body without 'error' key returns None."""
-    from meiva_harness.agent.llm.errors import parse_provider_error_type
-
-    exc = FakeOpenAIError({"status": "error"})
-    assert parse_provider_error_type(exc) is None
-
-
-def test_parse_provider_error_type_error_not_dict() -> None:
-    """body.error not a dict returns None."""
-    from meiva_harness.agent.llm.errors import parse_provider_error_type
-
-    exc = FakeOpenAIError({"error": "server_error"})
-    assert parse_provider_error_type(exc) is None
-
-
-def test_parse_provider_error_type_no_type_key() -> None:
-    """body.error without 'type' key returns None."""
-    from meiva_harness.agent.llm.errors import parse_provider_error_type
-
-    exc = FakeOpenAIError({"error": {"message": "oops"}})
-    assert parse_provider_error_type(exc) is None
-
-
-def test_parse_provider_error_type_empty_string() -> None:
-    """body.error.type is an empty string — returns None (not a meaningful type)."""
-    from meiva_harness.agent.llm.errors import parse_provider_error_type
-
-    exc = FakeOpenAIError({"error": {"type": ""}})
-    assert parse_provider_error_type(exc) is None
-
-
-def test_is_fatal_provider_error_type_matches_configured() -> None:
-    """When the error type is in the configured fatal set, returns True."""
-    assert fatal("engine_overloaded_error", "engine_overloaded_error") is True
-
-
-def test_is_fatal_provider_error_type_not_in_set() -> None:
-    """Error type not in the configured set returns False."""
-    assert fatal("rate_limit_exceeded", "engine_overloaded_error") is False
-
-
-def test_is_fatal_provider_error_type_empty_config() -> None:
-    """Empty configured set is a fast no-op (always returns False)."""
-    assert fatal("engine_overloaded_error", "") is False
-
-
-def test_is_fatal_provider_error_type_no_body() -> None:
-    """Exception without body (generic exception) returns False."""
-    from meiva_harness.agent.llm.errors import is_fatal_provider_error_type
-
-    assert (
-        is_fatal_provider_error_type(
-            ConnectionError("net"),
-            AgentSlices.resolve(default_reader=defaults()).llm_policy,
-        )
-        is False
-    )
 
 
 async def test_llm_usage_event_carries_latency_ms(

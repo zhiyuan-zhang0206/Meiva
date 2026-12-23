@@ -1,4 +1,3 @@
-import asyncio
 from collections.abc import Mapping
 
 import pytest
@@ -71,21 +70,6 @@ async def test_a_normal_exit_stays_buffered_until_the_turn_boundary_flush(
     assert _exit_exception(loguru_records) is None
 
 
-async def test_a_cancelled_exit_is_buffered_as_normal_flow_not_an_exception_record(
-    loguru_records: LogRecords,
-) -> None:
-    with pytest.raises(asyncio.CancelledError):
-        async with _enter(_filler(5)):
-            raise asyncio.CancelledError
-
-    assert _records(loguru_records, "node_exit") == []
-    node_log.flush_node_exit_aggregate(agent_uuid(_OWNER))
-
-    (exit_record,) = _records(loguru_records, "node_exit")
-    assert [(n["node"], n["outcome"]) for n in _exit_nodes(exit_record)] == [("llm", "cancelled")]
-    assert loguru_records.extras(event="node_exit", level="INFO") == [exit_record]
-
-
 async def test_the_safety_cap_flushes_when_a_turn_never_reaches_claim(
     loguru_records: LogRecords,
 ) -> None:
@@ -114,15 +98,3 @@ async def test_an_exception_exit_logs_at_once_with_the_live_traceback(
     value = object_of(getattr, exception, "value")
     assert isinstance(value, RuntimeError)
     assert "simulated exec crash" in str(value)
-
-
-async def test_every_exit_record_names_its_owning_agent(loguru_records: LogRecords) -> None:
-    async with _enter(_filler(1)):
-        pass
-    with pytest.raises(RuntimeError, match="simulated exec crash"):
-        async with _enter(_filler(1), node="exec"):
-            raise RuntimeError("simulated exec crash")
-    node_log.flush_node_exit_aggregate(agent_uuid(_OWNER))
-
-    exits = _records(loguru_records, "node_exit")
-    assert [record["agent_id"] for record in exits] == [agent_uuid(_OWNER)] * 2

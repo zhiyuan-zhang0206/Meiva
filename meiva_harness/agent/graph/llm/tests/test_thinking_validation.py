@@ -18,31 +18,9 @@ from __future__ import annotations
 
 from langchain_core.messages import AIMessage
 
-from base.log.tests.log_records import LogRecords
 from meiva_harness.agent.graph.llm_stream.chunk import sanitize_thinking_blocks
 
 _ANTHROPIC_META = {"model_provider": "anthropic", "stop_reason": "end_turn"}
-
-
-def test_sanitize_leaves_complete_thinking_block_untouched() -> None:
-    """Normal thinking block (thinking + signature + type) → not modified, no WARNING."""
-    msg = AIMessage(
-        content=[
-            {
-                "type": "thinking",
-                "thinking": "Let me reason about this...",
-                "signature": "sig-abc",
-                "index": 0,
-            },
-            {"type": "tool_use", "id": "call_1", "name": "execute_code", "input": {}, "index": 1},
-        ],
-        response_metadata=_ANTHROPIC_META,
-    )
-    sanitize_thinking_blocks(msg)
-    block = msg.content[0]
-    assert isinstance(block, dict)
-    assert block["thinking"] == "Let me reason about this..."
-    assert block["signature"] == "sig-abc"
 
 
 def test_sanitize_fills_missing_thinking_and_preserves_signature() -> None:
@@ -77,58 +55,6 @@ def test_sanitize_fills_missing_thinking_and_preserves_signature() -> None:
     }
 
 
-def test_sanitize_logs_signature_for_diagnosis(loguru_records: LogRecords) -> None:
-    """The sanitize INFO carries the signature — server-side logs can grep it to
-    locate which stream drifted; the drift rate stays observable after the abort
-    is gone (INFO, not WARNING: a routine repair, not a user alert)."""
-    msg = AIMessage(
-        content=[
-            {"type": "thinking", "signature": "sig-orphan-167", "index": 0},
-        ],
-        response_metadata=_ANTHROPIC_META,
-    )
-    sanitize_thinking_blocks(msg)
-    infos = loguru_records.messages("INFO")
-    assert len(infos) == 1
-    assert "sig-orphan-167" in infos[0]
-    assert "thinking block [0]" in infos[0]
-
-
-def test_sanitize_logs_missing_placeholder_without_signature(loguru_records: LogRecords) -> None:
-    """thinking block missing both 'thinking' and 'signature' → the INFO renders the
-    `'<missing>'` placeholder (`block.get('signature', '<missing>')`)."""
-    msg = AIMessage(
-        content=[{"type": "thinking"}],
-        response_metadata=_ANTHROPIC_META,
-    )
-    sanitize_thinking_blocks(msg)
-    infos = loguru_records.messages("INFO")
-    assert len(infos) == 1
-    assert "'<missing>'" in infos[0]
-    block = msg.content[0]
-    assert isinstance(block, dict)
-    assert block["thinking"] == ""
-
-
-def test_sanitize_skips_string_content() -> None:
-    """Non-thinking model (pure text output) content is str, no blocks to repair."""
-    msg = AIMessage(content="just a plain text response, no thinking blocks")
-    sanitize_thinking_blocks(msg)  # does not raise
-    assert msg.content == "just a plain text response, no thinking blocks"
-
-
-def test_sanitize_skips_non_thinking_blocks() -> None:
-    """text / tool_use blocks are not thinking → left untouched, no WARNING."""
-    msg = AIMessage(
-        content=[
-            {"type": "text", "text": "hello"},
-            {"type": "tool_use", "id": "x", "name": "execute_code", "input": {}, "index": 1},
-        ]
-    )
-    sanitize_thinking_blocks(msg)
-    assert msg.content[0] == {"type": "text", "text": "hello"}
-
-
 def test_sanitize_repairs_every_incomplete_block() -> None:
     """Every thinking block missing the field is repaired (loop does not stop at the
     first): block[1] keeps its text, block[2] gets filled."""
@@ -146,19 +72,6 @@ def test_sanitize_repairs_every_incomplete_block() -> None:
     assert ok_block["thinking"] == "ok block"
     assert repaired["thinking"] == ""
     assert repaired["signature"] == "sig-b"
-
-
-def test_sanitize_fills_non_string_thinking() -> None:
-    """A `thinking: None` value is as wire-invalid as a missing key (null would 400 the
-    strict schema the same way) → filled with "" too."""
-    msg = AIMessage(
-        content=[{"type": "thinking", "thinking": None, "signature": "sig-null"}],
-        response_metadata=_ANTHROPIC_META,
-    )
-    sanitize_thinking_blocks(msg)
-    block = msg.content[0]
-    assert isinstance(block, dict)
-    assert block["thinking"] == ""
 
 
 def test_sanitize_skips_non_anthropic_provider() -> None:

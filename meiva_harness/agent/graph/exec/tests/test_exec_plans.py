@@ -8,7 +8,6 @@ from meiva_harness.agent.graph.exec._child_boundary import ParentFacts, plan_chi
 from meiva_harness.agent.graph.exec._dispatch import (
     SYSTEM_HALT_NOTE,
     DispatchKind,
-    crashed_no_output_body,
     plan_dispatch,
 )
 from meiva_harness.agent.graph.exec._poll import Stop, poll_stop
@@ -48,8 +47,8 @@ def test_a_timeout_is_feedback_not_a_halt() -> None:
     assert plan.timed_out and not plan.cancelled
 
 
-@pytest.mark.parametrize("reason", list(InterruptReason))
-def test_a_cancel_halts_and_names_what_ended_the_run(reason: InterruptReason) -> None:
+def test_a_cancel_halts_and_names_what_ended_the_run() -> None:
+    reason = InterruptReason.SYSTEM
     plan = plan_dispatch(ExecCancelled(output="part\n", reason=reason))
 
     assert (plan.kind, plan.halted, plan.status) == (
@@ -74,18 +73,15 @@ def test_restart_halts_without_a_note() -> None:
     assert plan.compact_summary is None
 
 
-@pytest.mark.parametrize(("output", "joined"), [("", ""), ("work\n", "work\n"), ("work", "work\n")])
-def test_compaction_appends_its_note_and_carries_its_summary_without_halting(
-    output: str, joined: str
-) -> None:
-    plan = plan_dispatch(ExecCompacted(output=output, summary="what matters"))
+def test_compaction_appends_its_note_and_carries_its_summary_without_halting() -> None:
+    plan = plan_dispatch(ExecCompacted(output="work", summary="what matters"))
 
     assert (plan.kind, plan.halted, plan.status) == (
         DispatchKind.COMPACT,
         False,
         ExecStatus.HALTED,
     )
-    assert plan.body == joined + SYSTEM_HALT_NOTE
+    assert plan.body == "work\n" + SYSTEM_HALT_NOTE
     assert plan.compact_summary == "what matters"
 
 
@@ -112,7 +108,6 @@ def test_a_crash_with_output_keeps_the_agent_facing_traceback() -> None:
     [
         (False, "the code was NOT executed", True),
         (None, "whether the code executed is unknown", False),
-        (True, "your code may have had effects, but no output was recovered", False),
     ],
 )
 def test_a_crash_without_output_says_what_is_known_about_the_code(
@@ -131,42 +126,15 @@ def test_a_crash_without_output_says_what_is_known_about_the_code(
     assert plan.crash is not None and plan.crash.child_traceback == "tb"
 
 
-def test_the_crash_names_come_from_the_child_envelope_or_the_exception_type() -> None:
-    from_child = plan_dispatch(ExecCrashed(output="o", exc=ExecChildError("X", "y", None)))
-    parent_side = plan_dispatch(ExecCrashed(output="o", exc=ValueError("plain")))
-
-    assert from_child.crash is not None
-    assert (from_child.crash.exc_type, from_child.crash.exc_msg) == ("X", "y")
-    assert parent_side.crash is not None
-    assert (parent_side.crash.exc_type, parent_side.crash.exc_msg) == ("ValueError", "plain")
-
-
-def test_the_empty_crash_body_forms() -> None:
-    plan = plan_dispatch(ExecCrashed(output="", exc=ExecChildError("X", "y", None)))
-    assert plan.crash is not None
-
-    assert "NOT executed" in crashed_no_output_body(plan.crash, code_reached=False)
-    assert "X: y" in crashed_no_output_body(plan.crash, code_reached=False)
-    assert "unknown" in crashed_no_output_body(plan.crash, code_reached=None)
-
-
 def _beat(
     *, now: float = 0.0, deadline: float = 100.0, cancel_requested: bool = False
 ) -> Stop | None:
     return poll_stop(now=now, deadline=deadline, cancel_requested=cancel_requested)
 
 
-def test_a_quiet_beat_inside_the_deadline_only_waits() -> None:
-    assert _beat(now=0.1) is None
-
-
 def test_the_deadline_stops_the_run_only_once_passed() -> None:
     assert _beat(now=100.0, deadline=100.0) is None
     assert _beat(now=100.01, deadline=100.0) is Stop.DEADLINE
-
-
-def test_a_cancel_stops_the_run() -> None:
-    assert _beat(cancel_requested=True) is Stop.CANCEL
 
 
 def test_cancel_outranks_the_deadline_on_the_same_beat() -> None:

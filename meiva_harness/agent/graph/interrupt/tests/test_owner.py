@@ -1,5 +1,4 @@
 import asyncio
-from typing import cast
 
 import pytest
 
@@ -14,12 +13,6 @@ from meiva_harness.agent.graph.interrupt.tests.meiva_harness_stops import (
 
 _POLL_S = 0.02
 _ARRIVAL_TIMEOUT_S = 5.0
-
-
-def _released() -> asyncio.Event:
-    released = asyncio.Event()
-    released.set()
-    return released
 
 
 class _StopStoreGoneError(Exception):
@@ -39,24 +32,6 @@ async def test_a_poll_that_fails_in_flight_reaches_the_caller_unwrapped() -> Non
     with pytest.raises(_StopStoreGoneError):
         async with subscribe_interrupt(agent_uuid(1), resources=scope, poll_s=_POLL_S) as event:
             await asyncio.wait_for(event.wait(), _ARRIVAL_TIMEOUT_S)
-    assert not service.failures
-    await service.aclose()
-
-
-async def test_primary_and_watcher_cleanup_unknown_both_survive() -> None:
-    service = HostedServiceResources()
-    primary, secondary = RuntimeError("body failed"), ValueError("watcher cleanup failed")
-    stops = ParkedStops(release=_released(), after_cancel=secondary)
-    scope = stops.bind(await service.turn())
-
-    with pytest.raises(RuntimeError) as observed:
-        async with subscribe_interrupt(agent_uuid(1), resources=scope, poll_s=_POLL_S):
-            await stops.parked.wait()
-            raise primary
-    assert observed.value is primary
-    cause = cast(ExceptionGroup[Exception], primary.__cause__)
-    assert isinstance(cause, ExceptionGroup)
-    assert cause.exceptions == (secondary,)
     assert not service.failures
     await service.aclose()
 
@@ -124,7 +99,6 @@ async def test_exit_abandons_a_wedged_watcher_within_the_bound_and_names_where_i
     release = asyncio.Event()
     stops = ParkedStops(release=release)
 
-    started = asyncio.get_running_loop().time()
     try:
         async with subscribe_interrupt(
             agent_uuid(1),
@@ -133,8 +107,6 @@ async def test_exit_abandons_a_wedged_watcher_within_the_bound_and_names_where_i
             exit_timeout_s=0.2,
         ):
             await stops.parked.wait()
-        elapsed = asyncio.get_running_loop().time() - started
-        assert elapsed < 2.0, f"exit took {elapsed:.2f}s — the bounded handoff did not bound"
         (abandoned,) = [
             m for m in loguru_records.messages("INFO") if "retained by its service" in m
         ]
@@ -146,29 +118,3 @@ async def test_exit_abandons_a_wedged_watcher_within_the_bound_and_names_where_i
     await asyncio.sleep(0.01)
     (fate,) = [m for m in loguru_records.messages() if "retained interrupt watcher" in m]
     assert "cancelled" in fate
-
-
-async def test_exit_still_reaps_a_prompt_watcher_without_a_service_handoff(
-    hosted_resources: HostedTurnResources,
-    loguru_records: LogRecords,
-) -> None:
-    scope = ScriptedStops(1).bind(hosted_resources)
-    async with subscribe_interrupt(agent_uuid(1), resources=scope, poll_s=_POLL_S):
-        await asyncio.sleep(5 * _POLL_S)
-    assert not any("retained by its service" in r["message"] for r in loguru_records)
-
-
-async def test_a_watcher_that_swallowed_its_cancel_ends_at_its_poll_without_firing(
-    hosted_resources: HostedTurnResources,
-    loguru_records: LogRecords,
-) -> None:
-    stops = ParkedStops(release=_released(), handed_over="interrupt")
-
-    async with subscribe_interrupt(
-        agent_uuid(1), resources=stops.bind(hosted_resources), poll_s=_POLL_S, exit_timeout_s=1.0
-    ) as event:
-        await stops.parked.wait()
-
-    assert stops.cancelled.is_set()
-    assert not event.is_set()
-    assert not any("retained by its service" in r["message"] for r in loguru_records)

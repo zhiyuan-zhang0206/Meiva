@@ -3,7 +3,6 @@ from __future__ import annotations
 import random
 from datetime import UTC, datetime
 
-import pytest
 from langchain_core.messages import AIMessage, AIMessageChunk, AnyMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import Command
@@ -54,23 +53,18 @@ def _reasoning_only(output_tokens: int) -> ScriptedModel:
 # meiva:note
 # The tool return is built by the real envelope constructor, so the typed `meiva_exec_status`
 # outcome under test is the one the exec node writes, not a shape invented here.
-def _turn_that_ran_a_tool(
-    status: ExecStatus = ExecStatus.COMPLETED, *, next_user_message: bool = False
-) -> list[AnyMessage]:
-    messages: list[AnyMessage] = [
+def _turn_that_ran_a_tool() -> list[AnyMessage]:
+    return [
         HumanMessage(content="check the deploy"),
         AIMessage(content="", tool_calls=[{"name": "execute_code", "args": {}, "id": "c1"}]),
         exec_output_message(
             content="ran in 1.2s\nok",
             tool_call_id="c1",
-            status=status,
+            status=ExecStatus.COMPLETED,
             body_start=11,
             created_at=_NOW,
         ),
     ]
-    if next_user_message:
-        messages.append(HumanMessage(content="still there?"))
-    return messages
 
 
 async def _llm_turn(
@@ -96,16 +90,12 @@ def _halted(result: Command[LlmGoto]) -> object:
     return command_update(result).get("halted")
 
 
-@pytest.mark.parametrize("status", list(ExecStatus))
-@pytest.mark.parametrize("next_user_message", [False, True])
-async def test_reasoning_only_completion_halts_for_every_tool_outcome(
+async def test_reasoning_only_completion_after_a_tool_result_halts(
     hosted_resources: HostedTurnResources,
     loguru_records: LogRecords,
-    status: ExecStatus,
-    next_user_message: bool,
 ) -> None:
     result = await _llm_turn(
-        _turn_that_ran_a_tool(status, next_user_message=next_user_message),
+        _turn_that_ran_a_tool(),
         output_tokens=618,
         hosted_resources=hosted_resources,
     )

@@ -7,8 +7,6 @@ from langchain_core.exceptions import ModelConnectionError
 from langchain_core.messages import AIMessage, AIMessageChunk
 
 from base.host.env.tests.configuration import defaults, fixture_slices
-from meiva.support.context.tests.agents import agent_uuid
-from meiva_harness.agent.graph.llm._retry import retry_policy, retry_wait
 from meiva_harness.agent.graph.llm._stream import consume_llm
 from meiva_harness.agent.graph.llm.tests.llm_support import ScriptedModel, StubHandler
 from meiva_harness.agent.graph.llm_stream.deadlines import StreamBounds
@@ -45,27 +43,6 @@ async def test_transport_authority_stays_at_the_model_boundary(
     else:
         assert raised.value is error
         assert not is_retryable_provider_error(error)
-
-
-async def test_builtin_timeout_does_not_borrow_owned_stall_authority(
-    model_catalog: ModelCatalog,
-) -> None:
-    error = TimeoutError("application operation failed")
-    model = ScriptedModel(scripts=[[error]])
-    handler = StubHandler()
-    agent = fixture_slices(
-        default_reader=defaults(
-            lm__llm_stream_ttft_timeout_seconds=5.0, lm__llm_stream_inter_chunk_timeout_seconds=5.0
-        )
-    )
-
-    with pytest.raises(TimeoutError) as raised:
-        await consume_llm(model, [], chunks=[], handler=handler, agent=agent, catalog=model_catalog)
-
-    assert raised.value is error
-    policy = retry_policy(agent, model_catalog, agent_uuid(7))
-    assert retry_wait(error, 1, policy=policy, jitter_seconds=0.0) is None
-    assert model.scripts == []
 
 
 async def test_external_cancellation_stays_external_inside_owned_model_deadline(

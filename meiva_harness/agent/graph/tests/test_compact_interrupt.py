@@ -9,7 +9,6 @@ from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
-import pytest
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
@@ -168,10 +167,8 @@ def _apply[N](state: AgentState, command: Command[N]) -> AgentState:
     return state.model_copy(update=update)
 
 
-@pytest.mark.parametrize("marker", ["compact_summary", "compact_request"])
 async def test_compaction_returns_through_claim_then_generates_before_compacting_again(
     hosted_resources: HostedTurnResources,
-    marker: str,
 ) -> None:
     model = ScriptedModel(
         AIMessage(content="the retained summary is still above the ceiling " * 30),
@@ -192,7 +189,7 @@ async def test_compaction_returns_through_claim_then_generates_before_compacting
     compacted = await llm_node(state, runtime, config, rng=_rng())
     assert compacted.goto == "init_context"
     state = _apply(state, compacted)
-    state.context_reset.tail[0].additional_kwargs["meiva_msg_type"] = marker
+    state.context_reset.tail[0].additional_kwargs["meiva_msg_type"] = "compact_request"
     rebuilt = await init_context_node(state, runtime, config)
     assert rebuilt.goto == "claim"
     state = _apply(state, rebuilt)

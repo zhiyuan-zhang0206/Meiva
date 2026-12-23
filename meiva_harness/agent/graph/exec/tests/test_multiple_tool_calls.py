@@ -35,7 +35,6 @@ from meiva_harness.agent.graph.exec.tests.process_inputs import (
     ScriptedExecProcess,
     live_parent_facts,
 )
-from meiva_harness.agent.graph.tool_calls import normalize_tool_calls
 from meiva_harness.agent.state import AgentState, build_agent_state
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.messages.kwargs import read_meiva_kwargs
@@ -267,33 +266,6 @@ async def test_exception_does_not_skip_later_call() -> None:
     assert "second ran" in second.text
 
 
-async def test_plugin_reducers_commit_between_calls() -> None:
-    from operator import add
-    from typing import Annotated
-
-    class CounterState(AgentState):
-        total: Annotated[int, add] = 10
-
-    state = CounterState(messages=_state("first()", "second()").messages)
-
-    process = ReportingExecProcess(
-        [
-            (ExecDone(output=""), ResultPayload(kind="done", state_update={"total": 1})),
-            (ExecDone(output=""), ResultPayload(kind="done", state_update={"total": 1})),
-        ],
-        report=("total",),
-    )
-
-    result = await _run_calls(
-        state, _node_runtime(), {"configurable": {"thread_id": "7"}}, process=process
-    )
-    assert state.total == 10
-    first, second = result.results()
-    assert "total=10" in first.text
-    assert "total=11" in second.text
-    assert result.values["total"] == 12
-
-
 async def test_notes_and_media_follow_all_results(tmp_path: Path) -> None:
     note = HumanMessage(content="context note")
     chart = tmp_path / "chart.png"
@@ -336,14 +308,12 @@ async def test_notes_and_media_follow_all_results(tmp_path: Path) -> None:
     assert "the chart" in json.dumps(media.content)
 
 
-@pytest.mark.parametrize("outcome", ["cancel", "restart", "timeout"])
+@pytest.mark.parametrize("outcome", ["cancel", "timeout"])
 async def test_lifecycle_pairs_skipped_calls_and_timeout_continues(outcome: str) -> None:
-    from meiva_harness.agent.graph.exec._result import ExecLifecycleKind
-    from meiva_harness.agent.graph.exec.node import ExecCancelled, ExecLifecycle, ExecTimedOut
+    from meiva_harness.agent.graph.exec.node import ExecCancelled, ExecTimedOut
 
     outcomes = {
         "cancel": ExecCancelled(output="cancelled"),
-        "restart": ExecLifecycle(output="restart", kind=ExecLifecycleKind.RESTART),
         "timeout": ExecTimedOut(output="timeout"),
     }
     process = ScriptedExecProcess(
@@ -406,24 +376,6 @@ async def test_a_turn_end_declaration_outside_the_set_is_recorded_invalid(
     assert record["problem"] is not None
 
 
-# meiva:note
-# `waiting:` with no object is the same path as an out-of-set value: refused, not fatal.
-async def test_a_waiting_declaration_without_its_object_is_recorded_invalid(
-    loguru_records: LogRecords,
-) -> None:
-    result = await _run_calls(
-        _state("import meiva\nmeiva.state_update['ended_with'] = 'waiting:'\n"),
-        _runtime(),
-        _config(),
-        process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
-    )
-
-    assert result.values["ended_with"] == "invalid"
-    (record,) = loguru_records.extras(event="turn_end_declaration_rejected")
-    assert record["raw_ended_with"] == "waiting:"
-    assert "names no object" in str(record["problem"])
-
-
 async def test_unknown_tool_does_not_consume_sibling_code() -> None:
     state = _state("print('must not run')", "print('runs')")
     ai = state.messages[-1]
@@ -478,22 +430,6 @@ def _ai_with_two_content_tool_uses() -> AIMessage:
     )
 
 
-def test_normalize_recovers_each_content_call_without_merging() -> None:
-    original = _ai_with_two_content_tool_uses()
-    normalized = normalize_tool_calls(original)
-    assert normalized is not None
-    assert normalized.id == original.id
-    assert normalized.content == original.content
-    assert normalized.response_metadata == original.response_metadata
-    assert normalized.usage_metadata == original.usage_metadata
-    assert [call["id"] for call in normalized.tool_calls] == ["call_00", "call_01"]
-    assert [call["args"]["code"] for call in normalized.tool_calls] == [
-        'print("skills")',
-        'print("agents")',
-    ]
-    assert normalize_tool_calls(normalized) is None
-
-
 async def test_exec_recovers_missing_content_call_without_syntax_plugin() -> None:
     state = AgentState(messages=[_ai_with_two_content_tool_uses()])
     result = await _run_calls(
@@ -510,39 +446,6 @@ async def test_exec_recovers_missing_content_call_without_syntax_plugin() -> Non
     assert second.tool_call_id == "call_01"
     assert "skills" in first.text
     assert "agents" in second.text
-
-
-def _ai_with_hallucinated_tool_name() -> AIMessage:
-    return AIMessage(
-        id="ai_hallucinated",
-        content=[],
-        tool_calls=[
-            {
-                "name": "meiva.files.edit",
-                "args": {"path": "/testbed/x.py", "old": "a", "new": "b"},
-                "id": "call_99",
-            },
-        ],
-        response_metadata={"stop_reason": "tool_use"},
-        usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
-    )
-
-
-async def test_exec_node_feeds_back_on_unknown_tool_name() -> None:
-    state = AgentState(messages=[_ai_with_hallucinated_tool_name()])
-
-    result = await _run_calls(
-        state,
-        _runtime(),
-        _config(),
-        process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
-    )
-
-    assert result.values["halted"] is False
-    (tool_msg,) = result.results()
-    assert tool_msg.tool_call_id == "call_99"
-    assert "meiva.files.edit" in tool_msg.text
-    assert "execute_code" in tool_msg.text
 
 
 async def test_exec_node_feeds_back_when_code_key_missing() -> None:

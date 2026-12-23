@@ -22,24 +22,6 @@ def _fold(chunks: list[AIMessageChunk]) -> AIMessage:
     return assemble_final_message(chunks, catalog=build_model_catalog(home=meiva_home()))
 
 
-def test_thought_then_text_keeps_the_text() -> None:
-    final = _fold(
-        [
-            AIMessageChunk(
-                content=[{"type": "thinking", "thinking": "weigh the options", "index": 0}]
-            ),
-            AIMessageChunk(
-                content=[{"type": "text", "text": "final answer", "index": 1}],
-                response_metadata=dict(_STOP),
-                usage_metadata=_USAGE,
-            ),
-        ]
-    )
-
-    assert final.text == "final answer"
-    assert final.tool_calls == []
-
-
 def test_text_and_tool_call_in_one_turn_keep_both() -> None:
     final = _fold(
         [

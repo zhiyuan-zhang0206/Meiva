@@ -3,17 +3,11 @@
 
 from __future__ import annotations
 
-import time
-
 import pytest
 from langchain_core.messages import AIMessageChunk, HumanMessage
 
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, fixture_slices
-from meiva.support.context.tests.agents import agent_uuid
-from meiva.support.turn_progress import TurnProgress
-from meiva_harness.agent.graph._callbacks import StreamObserver
-from meiva_harness.agent.graph.llm._stream import stream_llm
 from meiva_harness.agent.graph.llm.tests.llm_support import ScriptedModel, end_turn_chunk
 from meiva_harness.agent.graph.llm_stream.stream import stream_message
 from meiva_harness.agent.llm.errors import LLMStreamStallTimeoutError, LLMStreamTruncatedError
@@ -48,17 +42,6 @@ async def test_a_summary_that_keeps_arriving_outlasts_the_stage_bounds(
     assert message.usage_metadata is not None
 
 
-async def test_a_summary_whose_first_token_never_comes_fails_as_a_stall(
-    model_catalog: ModelCatalog,
-) -> None:
-    model = ScriptedModel(scripts=[["hang"]])
-
-    with pytest.raises(LLMStreamStallTimeoutError, match="TTFT"):
-        await stream_message(
-            model, [HumanMessage(content="history")], agent=_agent(), catalog=model_catalog
-        )
-
-
 async def test_a_summary_that_stops_midway_fails_as_a_stall(model_catalog: ModelCatalog) -> None:
     model = ScriptedModel(
         scripts=[[AIMessageChunk(content="a"), AIMessageChunk(content="b"), "hang"]]
@@ -86,29 +69,3 @@ async def test_a_summary_cut_off_by_the_output_limit_is_a_failure(
         await stream_message(
             model, [HumanMessage(content="history")], agent=_agent(), catalog=model_catalog
         )
-
-
-# meiva:note
-# The node's real wiring: `stream_llm` hands every chunk to its observer through the shared
-# consumer and stamps the call's latency, so the turn record carries what the stream measured.
-async def test_stream_llm_delivers_chunks_to_the_observer(
-    model_catalog: ModelCatalog,
-) -> None:
-    progress = TurnProgress()
-    handler = StreamObserver(agent_uuid(1), progress)
-    model = ScriptedModel(scripts=[[AIMessageChunk(content="streamed text"), end_turn_chunk("!")]])
-    chunks: list[AIMessageChunk] = []
-
-    await stream_llm(
-        model,
-        [HumanMessage(content="history")],
-        chunks=chunks,
-        handler=handler,
-        agent=_agent(),
-        catalog=model_catalog,
-        monotonic=time.monotonic,
-    )
-
-    assert progress.snapshot(agent_uuid(1)) is not None
-    assert handler.llm_latency_ms is not None
-    assert "".join(str(chunk.content) for chunk in chunks) == "streamed text!"

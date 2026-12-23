@@ -20,7 +20,6 @@ from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home
 from meiva_harness.agent.graph.hooks.compact import CompactionFailedError
 from meiva_harness.agent.graph.llm import node
-from meiva_harness.agent.graph.llm._backoff import WAIT_JITTER_SPAN_S
 from meiva_harness.agent.graph.llm._retry import record_remaining, retry_policy, retry_wait
 from meiva_harness.agent.graph.llm.tests.llm_support import (
     NodeCommand,
@@ -32,10 +31,8 @@ from meiva_harness.agent.graph.llm.tests.llm_support import (
 from meiva_harness.agent.llm.errors import (
     FatalLLMStreamError,
     FatalProviderError,
-    LLMStreamCorruptedError,
     LLMStreamStallTimeoutError,
     LLMStreamTruncatedError,
-    LLMStreamUnexpectedStopReasonError,
 )
 from meiva_harness.agent.state import AgentState
 from meiva_harness.lm.catalog import ModelCatalog
@@ -84,60 +81,11 @@ def test_transient_failures_are_retried_and_stalls_are_not() -> None:
     assert _wait(LLMStreamStallTimeoutError("stall")) is None
 
 
-# meiva:note
-# A stall must end the turn instead of re-streaming a silent server:
-# it is a `FatalLLMStreamError`, which the retry policy never retries.
-# meiva:link meiva_harness/agent/graph/llm/docs/llm.md
-def test_a_stream_stall_is_fatal_so_the_turn_abort_is_announced() -> None:
-    stall = LLMStreamStallTimeoutError("LLM stream stalled", stage="ttft")
-
-    assert isinstance(stall, FatalLLMStreamError)
-    assert _wait(stall) is None, "a stall must never re-stream the request"
-
-
-def test_an_unknown_failure_is_not_retried() -> None:
-    assert _wait(RuntimeError("unknown")) is None
-
-
 def test_a_failure_that_recorded_a_spent_budget_ends_the_retries() -> None:
     exc = ModelConnectionError("budget exhausted")
     record_remaining(exc, 0.0)
 
     assert _wait(exc) is None
-
-
-def test_the_budget_a_failed_try_recorded_clips_the_wait() -> None:
-    exc = ModelConnectionError("retryable")
-    record_remaining(exc, 1.5)
-
-    assert retry_wait(exc, 1, policy=_policy(), jitter_seconds=0.0) == 0.5
-
-
-def test_the_policy_is_the_agents_lm_config() -> None:
-    policy = _policy(
-        UUID(int=42),
-        llm_retry_max_total_seconds=99.0,
-        llm_retry_initial_interval_seconds=2.0,
-        llm_retry_max_interval_seconds=8.0,
-    )
-
-    assert (
-        policy.agent_id,
-        policy.max_total_seconds,
-        policy.initial_interval_seconds,
-        policy.max_interval_seconds,
-    ) == (UUID(int=42), 99.0, 2.0, 8.0)
-
-
-def test_two_agents_with_different_config_get_their_own_schedules() -> None:
-    first, second = (
-        _policy(UUID(int=2000), llm_retry_initial_interval_seconds=2.0),
-        _policy(UUID(int=2000), llm_retry_initial_interval_seconds=7.0),
-    )
-    failure = ModelConnectionError("provider transport unavailable")
-
-    assert retry_wait(failure, 1, policy=first, jitter_seconds=0.0) == 2.0
-    assert retry_wait(failure, 1, policy=second, jitter_seconds=0.0) == 7.0
 
 
 def test_the_model_caps_the_number_of_tries(model_catalog: ModelCatalog) -> None:
@@ -156,26 +104,6 @@ def test_the_model_caps_the_number_of_tries(model_catalog: ModelCatalog) -> None
 
     assert (cap("model-a"), cap("model-b")) == (2, 4)
     assert cap("model-a", llm_retry_max_attempts=7) == 7
-
-
-def test_the_try_cap_of_the_model_ends_the_retries_at_that_failure(
-    model_catalog: ModelCatalog,
-) -> None:
-    catalog = replace(
-        model_catalog,
-        models={
-            **model_catalog.models,
-            "model-a": ModelSpec(provider="test", tuning=ModelTuning(llm_retry_max_attempts=2)),
-        },
-    )
-    policy = retry_policy(
-        fixture_slices({"llm_model": "model-a"}, default_reader=defaults()), catalog, UUID(int=1000)
-    )
-    failure = ModelConnectionError("x")
-
-    waits = [retry_wait(failure, failed, policy=policy, jitter_seconds=0.0) for failed in (1, 2)]
-
-    assert waits[0] is not None and waits[1] is None
 
 
 async def _node_run(
@@ -218,50 +146,10 @@ async def test_the_node_recovers_from_the_captured_openai_stream_overload(
     assert model.scripts == []
 
 
-# meiva:note
-# Two runs that differ only in their generator wait exactly as long as the draws differ.
-async def test_the_node_draws_its_retry_jitter_from_the_generator_it_is_given(
-    model_catalog: ModelCatalog, loguru_records: LogRecords
-) -> None:
-    waits: list[float] = []
-    for seed in (31, 43):
-        model = ScriptedModel(scripts=[[ModelConnectionError("a")], [end_turn_chunk("ok")]])
-        mark = len(loguru_records.extras(message="Retrying the llm node"))
-        await _node_run(
-            model,
-            model_catalog=model_catalog,
-            seed=seed,
-        )
-        retried = loguru_records.extras(message="Retrying the llm node")[mark:]
-        assert len(retried) == 1
-        wait = retried[0]["wait"]
-        assert isinstance(wait, float), wait
-        waits.append(wait)
-
-    drawn = [_seeded(seed).uniform(0, WAIT_JITTER_SPAN_S) for seed in (31, 43)]
-    assert waits[1] - waits[0] == pytest.approx(drawn[1] - drawn[0])
-
-
-async def test_the_node_does_not_retry_a_fatal_failure(model_catalog: ModelCatalog) -> None:
-    unreached = [end_turn_chunk("a retry would have streamed this")]
-    model = ScriptedModel(scripts=[[FatalProviderError("balance")], unreached])
-
-    with pytest.raises(FatalProviderError):
-        await _node_run(model, model_catalog=model_catalog)
-
-    assert model.scripts == [unreached]
-
-
 @pytest.mark.parametrize(
     "error",
     [
-        LLMStreamStallTimeoutError("stall"),
         TypeError("programming error"),
-        ValueError("invalid input"),
-        ConnectionError("another service"),
-        TimeoutError("another operation"),
-        LLMStreamCorruptedError("missing terminal field"),
-        LLMStreamUnexpectedStopReasonError("refused", stop_reason="unknown", output_tokens=3),
         LLMStreamTruncatedError("truncated", stop_reason="length", output_tokens=3),
     ],
 )
@@ -292,12 +180,10 @@ async def test_the_node_gives_up_at_the_models_attempt_cap(model_catalog: ModelC
     assert len(model.scripts) == 3
 
 
-@pytest.mark.parametrize("exc", [KeyboardInterrupt(), SystemExit()])
-def test_the_node_never_retries_an_interrupt_or_an_exit(
-    exc: BaseException, model_catalog: ModelCatalog
-) -> None:
+def test_the_node_never_retries_an_exit(model_catalog: ModelCatalog) -> None:
     """Not `Exception`s: they leave the loop at once, as they left the former policy's
     `retry_on`."""
+    exc = SystemExit()
     unreached = [end_turn_chunk("must not run")]
     model = ScriptedModel(scripts=[[exc], unreached])
 

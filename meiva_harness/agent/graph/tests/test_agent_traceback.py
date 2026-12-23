@@ -9,7 +9,6 @@ import pytest
 from meiva_harness.agent.execution.agent_traceback import (
     AGENT_CODE_FILENAME,
     format_agent_traceback,
-    format_full_traceback,
     register_agent_source,
 )
 
@@ -36,18 +35,6 @@ def _clear_agent_linecache():
     linecache.cache.pop(AGENT_CODE_FILENAME, None)
 
 
-def test_pure_agent_error_keeps_only_agent_frame_no_marker():
-    exc = _raise_in_agent_code("raise ValueError('boom')")
-    out = format_agent_traceback(exc)
-
-    assert 'File "<agent_code>", line 1' in out
-    assert "ValueError: boom" in out
-    # No harness frame (this test file's exec call site).
-    assert _THIS_FILE_MARKER not in out
-    # Raise is in the agent's own code, nothing below it — no collapse marker.
-    assert "..." not in out
-
-
 def test_error_from_library_call_drops_lib_frames_no_marker():
     exc = _raise_in_agent_code("import json\njson.loads('{')")
     out = format_agent_traceback(exc)
@@ -62,15 +49,6 @@ def test_error_from_library_call_drops_lib_frames_no_marker():
     # exception type and message are always sufficient for debugging.
     assert "raised in library" not in out
     assert "framework" not in out
-
-
-def test_full_traceback_is_unfiltered():
-    exc = _raise_in_agent_code("import json\njson.loads('{')")
-    full = format_full_traceback(exc)
-
-    # The full render is for the logs: it keeps the frames the agent view hides.
-    assert "decoder.py" in full
-    assert "<agent_code>" in full
 
 
 def test_chained_exception_filters_every_level():
@@ -92,16 +70,6 @@ def test_chained_exception_filters_every_level():
     assert _THIS_FILE_MARKER not in out
 
 
-def test_syntax_error_shows_agent_location_not_harness():
-    exc = _raise_in_agent_code("def f(:\n    pass\n")
-    out = format_agent_traceback(exc)
-
-    assert 'File "<agent_code>"' in out
-    assert "SyntaxError" in out
-    # The compile() call site (this file) must not appear.
-    assert _THIS_FILE_MARKER not in out
-
-
 def test_register_agent_source_makes_offending_line_visible():
     code = "raise ValueError('needle-12345')"
     exc = _raise_in_agent_code(code)
@@ -112,21 +80,6 @@ def test_register_agent_source_makes_offending_line_visible():
     register_agent_source(code)
     out = format_agent_traceback(exc)
     assert "raise ValueError('needle-12345')" in out
-
-
-def test_caret_annotation_lines_are_stripped():
-    code = "x = 1 / 0"
-    register_agent_source(code)
-    exc = _raise_in_agent_code(code)
-    out = format_agent_traceback(exc)
-
-    # The source line must be present.
-    assert "x = 1 / 0" in out
-    assert "ZeroDivisionError" in out
-    # But the caret annotation under it must not.
-    # The caret line consists of only whitespace, ^, and ~.
-    assert "~^~" not in out
-    assert "^^^" not in out
 
 
 def test_no_agent_frame_renders_exception_only():

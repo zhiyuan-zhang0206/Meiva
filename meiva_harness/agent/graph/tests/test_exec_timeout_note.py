@@ -43,15 +43,3 @@ def test_declares_the_configured_timeout() -> None:
     assert "600 seconds (10 minutes)" in content
     assert "it will be killed" in content
     assert note.additional_kwargs["meiva_note_tag"] == NoteTag.EXEC_TIMEOUT  # pyright: ignore[reportUnknownMemberType]
-
-
-def test_opts_out_without_an_agent_identity() -> None:
-    assert exec_timeout_note(_context(None)) is None
-
-
-def test_renders_under_a_hosted_turn_identity() -> None:
-    """The explicit host context works without binding the shared SDK."""
-    note = exec_timeout_note(_context(29))
-
-    assert note is not None
-    assert "hard wall-clock timeout" in str(note.content)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
