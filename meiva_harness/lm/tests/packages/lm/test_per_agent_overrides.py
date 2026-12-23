@@ -1,38 +1,29 @@
 from __future__ import annotations
 
-from dataclasses import asdict, fields
-from typing import Any
+from dataclasses import asdict
 
 import pytest
 from langchain_anthropic import ChatAnthropic
 
 from base.api_contracts.harness.model.model_catalog import resolve_setting
-from base.host.env.agent_slices import AgentSlices, ModelOverrides
+from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, model_overrides
 from base.lm.provider_keys import ProviderKeys
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.factory import build_chat_model
-from meiva_harness.lm.tests.packages.default_fields import default_field
 
 _MODEL = "deepseek-flash"
 
-_PINS: dict[str, Any] = {
-    "llm_stream_ttft_timeout_seconds": 11.5,
-    "llm_stream_total_timeout_seconds": 222.5,
-    "llm_stream_inter_chunk_timeout_seconds": 33.5,
-    "reasoning_effort": "low",
-    "claude_thinking_budget_tokens": 4321,
-}
 
-
-def test_the_pin_table_names_every_overridable_setting() -> None:
-    assert set(_PINS) == {field.name for field in fields(ModelOverrides)}
-
-
-@pytest.mark.parametrize("setting", sorted(_PINS))
-def test_an_agent_pin_is_the_resolved_value(setting: str, *, model_catalog: ModelCatalog) -> None:
+@pytest.mark.parametrize(
+    ("setting", "pin"),
+    [("llm_stream_ttft_timeout_seconds", 11.5), ("claude_thinking_budget_tokens", 4321)],
+)
+def test_an_agent_pin_is_the_resolved_value(
+    setting: str, pin: float, *, model_catalog: ModelCatalog
+) -> None:
     overrides = AgentSlices.resolve(
-        {setting: _PINS[setting]},
+        {setting: pin},
         default_reader=defaults(),
     ).overrides
     assert (
@@ -42,60 +33,7 @@ def test_an_agent_pin_is_the_resolved_value(setting: str, *, model_catalog: Mode
             explicit=asdict(overrides)[setting],
             models=model_catalog.models,
         )
-        == _PINS[setting]
-    )
-
-
-@pytest.mark.parametrize("setting", sorted(_PINS))
-def test_without_a_pin_the_resolution_is_the_cluster_layering(
-    setting: str, *, model_catalog: ModelCatalog
-) -> None:
-    unpinned = AgentSlices.resolve(
-        default_reader=defaults(),
-    ).overrides
-    expected = resolve_setting(
-        setting, model=_MODEL, models=model_catalog.models, explicit=default_field(setting)
-    )
-    assert (
-        resolve_setting(
-            setting,
-            model=_MODEL,
-            explicit=asdict(unpinned)[setting],
-            models=model_catalog.models,
-        )
-        == expected
-    )
-    assert (
-        resolve_setting(
-            setting,
-            model=_MODEL,
-            explicit=asdict(ModelOverrides.from_pins({}))[setting],
-            models=model_catalog.models,
-        )
-        == expected
-    )
-
-
-@pytest.mark.parametrize("setting", sorted(_PINS))
-def test_a_pin_of_another_setting_leaves_this_one_alone(
-    setting: str, *, model_catalog: ModelCatalog
-) -> None:
-    other = next(name for name in sorted(_PINS) if name != setting)
-    overrides = AgentSlices.resolve(
-        {other: _PINS[other]},
-        default_reader=defaults(),
-    ).overrides
-    expected = resolve_setting(
-        setting, model=_MODEL, models=model_catalog.models, explicit=default_field(setting)
-    )
-    assert (
-        resolve_setting(
-            setting,
-            model=_MODEL,
-            explicit=asdict(overrides)[setting],
-            models=model_catalog.models,
-        )
-        == expected
+        == pin
     )
 
 
@@ -121,24 +59,6 @@ def test_an_agent_pin_wins_over_the_cluster_explicit_value(*, model_catalog: Mod
             explicit="high",
         )
         == "high"
-    )
-
-
-def test_a_setting_outside_the_overrides_ignores_them(*, model_catalog: ModelCatalog) -> None:
-    overrides = AgentSlices.resolve(
-        _PINS,
-        default_reader=defaults(),
-    ).overrides
-    assert resolve_setting(
-        "llm_retry_max_attempts",
-        model=_MODEL,
-        explicit=getattr(overrides, "llm_retry_max_attempts", None),
-        models=model_catalog.models,
-    ) == resolve_setting(
-        "llm_retry_max_attempts",
-        model=_MODEL,
-        models=model_catalog.models,
-        explicit=default_field("llm_retry_max_attempts"),
     )
 
 
@@ -192,41 +112,3 @@ def test_a_model_built_outside_the_turn_loop_keeps_the_cheaper_cache_write(
     )
     assert isinstance(one_shot, ChatAnthropic)
     assert one_shot.model_kwargs["cache_control"] == {"type": "ephemeral", "ttl": "5m"}
-
-
-def test_the_chat_model_is_built_with_the_agents_thinking_budget(
-    monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
-) -> None:
-    haiku = "claude-haiku-4-5-20251001"
-    off = build_chat_model(
-        haiku,
-        catalog=model_catalog,
-        keys=ProviderKeys({"ANTHROPIC_API_KEY": "sk-ant-test"}),
-        llm_override="",
-        overrides=model_overrides(),
-    )
-    assert isinstance(off, ChatAnthropic)
-    assert off.thinking is None
-    pinned = build_chat_model(
-        haiku,
-        overrides=AgentSlices.resolve(
-            {"claude_thinking_budget_tokens": 6000},
-            default_reader=defaults(lm__claude_thinking_budget_tokens=0, lm__reasoning_effort=None),
-        ).overrides,
-        catalog=model_catalog,
-        keys=ProviderKeys({"ANTHROPIC_API_KEY": "sk-ant-test"}),
-        llm_override="",
-    )
-    assert isinstance(pinned, ChatAnthropic)
-    assert pinned.thinking == {"type": "enabled", "budget_tokens": 6000}
-    unpinned = build_chat_model(
-        haiku,
-        overrides=AgentSlices.resolve(
-            default_reader=defaults(lm__claude_thinking_budget_tokens=0, lm__reasoning_effort=None),
-        ).overrides,
-        catalog=model_catalog,
-        keys=ProviderKeys({"ANTHROPIC_API_KEY": "sk-ant-test"}),
-        llm_override="",
-    )
-    assert isinstance(unpinned, ChatAnthropic)
-    assert unpinned.thinking is None

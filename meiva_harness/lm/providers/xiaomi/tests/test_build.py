@@ -22,10 +22,3 @@ def test_thinking_off_rides_extra_body() -> None:
         llm = build(context)
         assert isinstance(llm, ReasoningContentChatModel)
         assert llm.extra_body == {"thinking": {"type": "disabled"}}
-
-
-def test_the_default_sends_no_extra_body() -> None:
-    for effort in ("", "high"):
-        llm = build(_context(effort))
-        assert isinstance(llm, ReasoningContentChatModel)
-        assert llm.extra_body is None

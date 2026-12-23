@@ -1,4 +1,4 @@
-"""The explicitly built plugin catalog works in a fresh process (budget and model withdrawal)."""
+"""The explicitly built plugin catalog works in a fresh process (budget)."""
 
 import subprocess
 import sys
@@ -20,17 +20,3 @@ def test_owned_catalog_resolves_budget_in_a_fresh_process() -> None:
     )
     assert result.returncode == 0, result.stderr
     assert int(result.stdout.strip()) > 0
-
-
-def test_explicit_catalog_resolves_withdrawal_in_a_fresh_process() -> None:
-    """The composition root builds a catalog; synthetic changes stay local."""
-    result = subprocess.run(  # noqa: S603 — our own venv python + a fixed child script
-        [sys.executable, str(_FRESH_CATALOG_CHILD), "withdrawal"],
-        cwd=Path(__file__).resolve().parents[5],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=180,
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "OK"

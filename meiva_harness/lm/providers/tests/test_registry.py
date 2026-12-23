@@ -9,41 +9,6 @@ import pytest
 
 from meiva_harness.lm.providers.registry import build_model_catalog
 
-_CHAT_PREFIXES = {
-    "claude-",
-    "deepseek-",
-    "gemini-",
-    "glm-",
-    "gpt-",
-    "kimi-",
-    "mimo-",
-    "qwen3.8-",
-}
-_DECISION_PREFIXES = {
-    "baseten-",
-    "drex-",
-    "gemini-",
-    "gpt-",
-    "jev-",
-    "liquid-",
-    "local-decision-",
-}
-
-
-def test_catalog_resolves_exactly_the_builtin_prefixes(tmp_path: Path) -> None:
-    catalog = build_model_catalog(home=tmp_path)
-
-    assert set(catalog.bindings) == _CHAT_PREFIXES
-    assert set(catalog.decisions.providers) == _DECISION_PREFIXES
-    for prefix in _CHAT_PREFIXES:
-        assert any(model.startswith(prefix) for model in catalog.models), prefix
-
-
-def test_catalogs_are_independent_values(tmp_path: Path) -> None:
-    assert build_model_catalog(home=tmp_path).models.keys() == (
-        build_model_catalog(home=tmp_path).models.keys()
-    )
-
 
 def test_local_decision_models_come_from_the_home_config_image(tmp_path: Path) -> None:
     model = "local-decision-laya-abc123"

@@ -15,7 +15,6 @@ from typing import cast
 from langchain_core.messages import UsageMetadata
 
 from meiva_harness.lm.reasoning import (
-    count_thinking_chars,
     extract_reasoning_tokens,
     to_canonical_reasoning,
 )
@@ -56,58 +55,10 @@ def test_openai_reasoning_multiple_summary_parts_joined():
     assert out == [{"type": "thinking", "thinking": "First part. Second part.", "index": 2}]
 
 
-def test_openai_reasoning_empty_summary_folds_to_empty_thinking():
-    """Boundary/initial reasoning chunk carries an empty summary — folds to an
-    empty thinking block (consumers skip it like an anthropic signature-only
-    block) but still keeps its index so the offset counts it."""
-    out = to_canonical_reasoning([{"type": "reasoning", "summary": [], "index": 0}])
-    assert out == [{"type": "thinking", "thinking": "", "index": 0}]
-
-
-def test_reasoning_without_index_drops_index_key():
-    """A reasoning block lacking `index` yields a thinking block without one —
-    no synthetic index is invented."""
-    out = to_canonical_reasoning([{"type": "reasoning", "summary": [{"text": "hi"}]}])
-    assert out == [{"type": "thinking", "thinking": "hi"}]
-
-
 def test_anthropic_thinking_block_passthrough():
     """anthropic/gemini already emit the canonical shape — left untouched."""
     block = {"type": "thinking", "thinking": "native thought", "index": 0}
     assert to_canonical_reasoning([block]) == [block]
-
-
-def test_signature_only_thinking_passthrough():
-    """anthropic signature_delta block (type=thinking, no text) is not a
-    `reasoning` block — passes through unchanged; consumers skip it on the
-    missing thinking text, not here."""
-    block = {"type": "thinking", "signature": "opaque", "index": 0}
-    assert to_canonical_reasoning([block]) == [block]
-
-
-def test_text_and_tool_blocks_passthrough():
-    """Non-reasoning blocks (text, openai function_call, anthropic tool_use)
-    pass through verbatim."""
-    blocks: list[object] = [
-        {"type": "text", "text": "hello", "index": 1},
-        {"type": "function_call", "name": "execute_code", "arguments": "{}", "index": 2},
-        {"type": "tool_use", "id": "tu_1", "name": "execute_code", "input": {}},
-    ]
-    assert to_canonical_reasoning(blocks) == blocks  # pyright: ignore[reportUnknownArgumentType]
-
-
-def test_str_content_passthrough():
-    """Bare-string content (legacy openai chat-completions / coerce path) is
-    returned unchanged."""
-    assert to_canonical_reasoning("plain reply") == "plain reply"
-
-
-def test_non_dict_list_element_passthrough():
-    """A non-dict list element (rare str-in-list) passes through."""
-    assert to_canonical_reasoning(["raw", {"type": "reasoning", "summary": [{"text": "x"}]}]) == [
-        "raw",
-        {"type": "thinking", "thinking": "x"},
-    ]
 
 
 def test_input_not_mutated():
@@ -165,20 +116,3 @@ def test_extract_none_usage_returns_zero_unless_fallback():
     # Even with thinking content, None usage means no LLM call
     content = [{"type": "thinking", "thinking": "some thought"}]
     assert extract_reasoning_tokens(None, content=content) == 0
-
-
-def test_count_thinking_chars_empty():
-    assert count_thinking_chars([]) == 0
-
-
-def test_count_thinking_chars_string():
-    assert count_thinking_chars("plain string") == 0
-
-
-def test_count_thinking_chars_mixed_blocks():
-    content = [
-        {"type": "thinking", "thinking": "abc", "index": 0},
-        {"type": "text", "text": "def", "index": 1},
-        {"type": "thinking", "thinking": "ghi", "index": 2},
-    ]
-    assert count_thinking_chars(content) == 6

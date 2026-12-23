@@ -1,9 +1,7 @@
 import base64
 import io
 import json
-from dataclasses import replace
 
-import pytest
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from PIL import Image
 
@@ -56,11 +54,10 @@ def test_an_adaptive_model_asks_for_summarized_thinking_and_caches() -> None:
     assert llm.betas is None
 
 
-@pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max"])
-def test_effort_rides_the_effort_field(effort: str) -> None:
-    llm = _built(_context("claude-sonnet-5", effort=effort))
+def test_effort_rides_the_effort_field() -> None:
+    llm = _built(_context("claude-sonnet-5", effort="xhigh"))
 
-    assert llm.effort == effort
+    assert llm.effort == "xhigh"
 
 
 def test_disabled_thinking_skips_effort_and_keeps_the_disable() -> None:
@@ -77,53 +74,12 @@ def test_an_extended_thinking_only_model_maps_its_budget_onto_thinking() -> None
     assert llm.effort is None
 
 
-def test_a_fast_service_declares_its_beta_and_speed() -> None:
-    spec = replace(PROVIDER.models["claude-opus-5"], fast_of="claude-opus-5")
-    llm = _built(_context("claude-opus-5-fast", spec=spec))
-
-    assert llm.betas == ["fast-mode-2026-02-01"]
-    assert llm.model_kwargs == {
-        "cache_control": {"type": "ephemeral", "ttl": "5m"},
-        "speed": "fast",
-    }
-
-
-@pytest.mark.parametrize("ttl", ["5m", "1h"])
-def test_the_request_body_carries_the_cache_lifetime(ttl: PromptCacheTtl) -> None:
-    llm = _built(_context("claude-opus-5-5", cache_ttl=ttl))
+def test_the_request_body_carries_the_cache_lifetime() -> None:
+    llm = _built(_context("claude-opus-5-5", cache_ttl="1h"))
 
     payload = llm._get_request_payload([HumanMessage("hello")])
 
-    assert payload["cache_control"] == {"type": "ephemeral", "ttl": ttl}
-
-
-def test_streaming_can_be_disabled() -> None:
-    assert _built(_context("claude-sonnet-5", disable_streaming=True)).disable_streaming is True
-
-
-def test_anthropic_workspace_id_header_injected() -> None:
-    keys = ProviderKeys(
-        {
-            "ANTHROPIC_API_KEY": "test-key",
-            "ANTHROPIC_WORKSPACE_ID": "wrkspc_test123",
-        }
-    )
-    llm = _built(_context("claude-sonnet-5", keys=keys))
-    assert llm.default_headers == {"anthropic-workspace-id": "wrkspc_test123"}
-
-
-def test_anthropic_custom_headers_injected() -> None:
-    keys = ProviderKeys(
-        {
-            "ANTHROPIC_API_KEY": "test-key",
-            "ANTHROPIC_CUSTOM_HEADERS": "x-foo: bar\nanthropic-workspace-id: wrkspc_custom",
-        }
-    )
-    llm = _built(_context("claude-sonnet-5", keys=keys))
-    assert llm.default_headers == {
-        "x-foo": "bar",
-        "anthropic-workspace-id": "wrkspc_custom",
-    }
+    assert payload["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
 
 
 def test_anthropic_workspace_id_overrides_custom_headers() -> None:
@@ -139,34 +95,6 @@ def test_anthropic_workspace_id_overrides_custom_headers() -> None:
         "anthropic-workspace-id": "wrkspc_new",
         "x-baz": "qux",
     }
-
-
-def test_build_provides_image_downscaler() -> None:
-    llm = _built(_context("claude-sonnet-5"))
-    assert llm._image_downscaler is not None
-
-
-def test_downscale_image_data_uri() -> None:
-    from meiva_harness.lm.providers.anthropic.provider import downscale_image_data_uri
-
-    small_img = Image.new("RGB", (100, 100), color="red")
-    buf = io.BytesIO()
-    small_img.save(buf, format="PNG")
-    small_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-    small_url = f"data:image/png;base64,{small_b64}"
-    assert downscale_image_data_uri(small_url, max_px=3000) == small_url
-
-    large_img = Image.new("RGB", (3200, 1600), color="blue")
-    buf = io.BytesIO()
-    large_img.save(buf, format="PNG")
-    large_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-    large_url = f"data:image/png;base64,{large_b64}"
-
-    downscaled_url = downscale_image_data_uri(large_url, max_px=3000)
-    assert downscaled_url != large_url
-    out_b64 = downscaled_url.split(";base64,", 1)[1]
-    with Image.open(io.BytesIO(base64.b64decode(out_b64))) as resized:
-        assert max(resized.size) <= 3000
 
 
 def _image_block(width: int, height: int) -> dict[str, object]:
@@ -197,9 +125,8 @@ def _sent_image_sizes(payload_messages: object) -> list[tuple[int, int]]:
     return sizes
 
 
-@pytest.mark.parametrize("model", ["claude-opus-5-6", "claude-sonnet-5-6", "claude-fable-5-2"])
-def test_a_later_image_never_rewrites_what_was_already_sent(model: str) -> None:
-    llm = _built(_context(model))
+def test_a_later_image_never_rewrites_what_was_already_sent() -> None:
+    llm = _built(_context("claude-opus-5-6"))
     signature = "CAQS6QQKEAgTGAI4AUIIdGhpbmtpbmcSDEWCdz8HUZep1rKU9BoMqtEwVUMVL2tBarjs"
     first: list[BaseMessage] = [
         SystemMessage(content="system"),

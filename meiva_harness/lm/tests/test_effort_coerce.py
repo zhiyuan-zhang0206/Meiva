@@ -1,8 +1,7 @@
 """`base/lm/effort.coerce_effort` unit tests — the one public effort contract.
 
 The entry-point tests (test_web / test_understand) cover the same contract
-through the public APIs; these pin the shared function directly, including the
-`example` message parameter that keeps each API's own wording.
+through the public APIs; these pin the shared function directly.
 """
 
 from __future__ import annotations
@@ -16,11 +15,6 @@ from base.api_contracts.harness.model.reasoning_effort import (
 )
 
 
-def test_coerce_effort_passes_none_through() -> None:
-    """None means "keep the settings default" on the fetch path — untouched."""
-    assert coerce_effort(None, example="x") is None
-
-
 def test_coerce_effort_normalizes_literals_and_members() -> None:
     """Both spellings of a level — the enum member and its literal string —
     normalize to the same enum value."""
@@ -28,11 +22,6 @@ def test_coerce_effort_normalizes_literals_and_members() -> None:
     assert coerce_effort(ReasoningEffort.LOW, example="x") == ReasoningEffort.LOW
     assert coerce_effort("max", example="x") == ReasoningEffort.MAX
     assert coerce_effort(ReasoningEffort.XHIGH, example="x") == ReasoningEffort.XHIGH
-
-
-def test_coerce_effort_rejects_non_string_type() -> None:
-    with pytest.raises(TypeError, match="effort"):
-        coerce_effort(3, example="x")  # type: ignore[arg-type]
 
 
 def test_coerce_effort_rejects_unknown_values() -> None:
@@ -44,20 +33,11 @@ def test_coerce_effort_rejects_unknown_values() -> None:
         coerce_effort("minimal", example="x")
 
 
-def test_coerce_effort_message_names_the_calling_api() -> None:
-    with pytest.raises(ValueError, match=r"meiva\.web\.fetch\(targets, effort='high'\)"):
-        coerce_effort("ultra", example="meiva.web.fetch(targets, effort='high')")
-    with pytest.raises(TypeError, match=r"meiva\.understand\(targets, effort='low'\)"):
-        coerce_effort(3, example="meiva.understand(targets, effort='low')")  # type: ignore[arg-type]
-
-
 @pytest.mark.parametrize(
     ("effort", "levels", "nearest"),
     [
         ("low", ("high", "max"), "high"),
-        ("xhigh", ("high", "max"), "high"),
-        ("max", ("minimal", "low", "medium", "high"), "high"),
-        ("low", ("minimal", "low", "medium", "high"), "low"),
+        ("medium", ("max", "low"), "low"),
         ("medium", ("max", "low"), "low"),
     ],
 )

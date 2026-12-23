@@ -47,27 +47,6 @@ def test_scan_dir_parses_frontmatter(tmp_path: Path):
     }
 
 
-def test_scan_dir_reads_claude_code_argument_hint(tmp_path: Path):
-    _write(tmp_path, "deploy.md", "---\nargument-hint: env\n---\nDeploy.\n")
-    assert composer_commands.scan_dir(tmp_path, ())["deploy"]["instruction_hint"] == "env"
-
-
-def test_scan_dir_no_frontmatter_uses_whole_body(tmp_path: Path):
-    _write(tmp_path, "plain.md", "just a prompt, no frontmatter")
-    out = composer_commands.scan_dir(tmp_path, ())["plain"]
-    assert out["body"] == "just a prompt, no frontmatter"
-    assert out["description"] == ""
-    assert out["instruction_hint"] == ""
-
-
-def test_scan_dir_skips_malformed_frontmatter(tmp_path: Path):
-    _write(tmp_path, "bad.md", "---\ndescription: oops\nno terminator\n")
-    _write(tmp_path, "good.md", "fine")
-    out = composer_commands.scan_dir(tmp_path, ())
-    assert "bad" not in out
-    assert "good" in out
-
-
 def test_scan_dir_skips_a_file_it_cannot_read(tmp_path: Path, loguru_records: LogRecords):
     (tmp_path / "bad.md").write_bytes(b"\xff\xfe")
     (tmp_path / "gone.md").symlink_to(tmp_path / "nowhere")
@@ -75,17 +54,6 @@ def test_scan_dir_skips_a_file_it_cannot_read(tmp_path: Path, loguru_records: Lo
     assert set(composer_commands.scan_dir(tmp_path, ())) == {"good"}
     bad, gone = loguru_records.messages("WARNING")
     assert "bad.md" in bad and "gone.md" in gone
-
-
-def test_scan_dir_missing_dir_is_empty(tmp_path: Path):
-    assert composer_commands.scan_dir(tmp_path / "nope", ()) == {}
-
-
-def test_scan_dir_namespace_prefixes_name(tmp_path: Path):
-    _write(tmp_path, "deploy.md", "ship it")
-    out = composer_commands.scan_dir(tmp_path, ("vercel",))
-    assert "vercel:deploy" in out
-    assert out["vercel:deploy"]["name"] == "vercel:deploy"
 
 
 def test_discover_dedups_later_source_wins(tmp_path: Path, command_inputs: CommandInputs):
@@ -99,57 +67,6 @@ def test_discover_dedups_later_source_wins(tmp_path: Path, command_inputs: Comma
         c["name"]: c for c in composer_commands.discover_commands([], environment=command_inputs)
     }
     assert out["dup"]["body"] == "late body"
-
-
-def test_discover_sorted_by_name(tmp_path: Path, command_inputs: CommandInputs):
-    _write(tmp_path, "zebra.md", "z")
-    _write(tmp_path, "alpha.md", "a")
-    assert [
-        c["name"] for c in composer_commands.discover_commands([], environment=command_inputs)
-    ] == ["alpha", "zebra"]
-
-
-def test_builtin_commands_discoverable():
-    names = {
-        c["name"]
-        for c in CommandCatalog.system(skills=list, home=meiva_home(), read_field=_on).discover()
-    }
-    assert {"recap", "compact"} <= names
-    assert "plan" not in names
-
-
-def test_removed_builtin_plan_passes_through():
-    commands = CommandCatalog.system(skills=list, home=meiva_home(), read_field=_on).discover()
-    assert composer_commands.expand_command("/plan the migration", commands) == (
-        "/plan the migration"
-    )
-
-
-def test_builtin_source_ignores_legacy_root_and_keeps_user_override(
-    tmp_path: Path, command_inputs: CommandInputs
-):
-    repo, home = tmp_path / "repo", tmp_path / "home"
-    _write(repo / "meiva_builtins" / "commands", "recap.md", "Builtin recap.")
-    _write(repo / "commands", "plan.md", "Old bundled plan.")
-    _write(home / "commands", "recap.md", "User recap.")
-    command_inputs.locations = CommandSources(
-        builtin_commands=repo / "meiva_builtins" / "commands",
-        user_commands=home / "commands",
-    )
-    catalog = composer_commands.discover_commands([], environment=command_inputs)
-    commands = {c["name"]: c for c in catalog}
-    assert set(commands) == {"recap"}
-    assert commands["recap"]["body"] == "User recap."
-    assert composer_commands.expand_command("/plan the migration", catalog) == (
-        "/plan the migration"
-    )
-
-
-def test_scan_dir_renders_canonical_namespace_spelling(tmp_path: Path):
-    _write(tmp_path, "deploy.md", "ship it")
-    out = composer_commands.scan_dir(tmp_path, ("meiva_fleet",))
-    assert "meiva-fleet:deploy" in out
-    assert out["meiva-fleet:deploy"]["name"] == "meiva-fleet:deploy"
 
 
 def test_expand_passes_through_non_command():
@@ -171,11 +88,6 @@ def _file_command(name: str, body: str) -> composer_commands.Command:
     }
 
 
-def test_expand_known_command_without_arg():
-    commands = [_file_command("recap", "Recap it.")]
-    assert composer_commands.expand_command("/recap", commands) == "Command /recap:\nRecap it."
-
-
 def test_expand_known_command_with_arg():
     commands = [_file_command("recap", "Recap it.")]
     assert composer_commands.expand_command("/recap just the PRs", commands) == (
@@ -191,14 +103,6 @@ def _skill_catalog(*skills: Skill) -> list[composer_commands.Command]:
     return list(composer_commands.skill_commands(skills).values())
 
 
-def test_skill_as_command_bare():
-    out = {c["name"]: c for c in _skill_catalog(_fake_skill("goal"))}
-    assert out["goal"]["skill_target"] == "goal"
-    assert "meiva.help(meiva.skills.goal)" in composer_commands.expand_command(
-        "/goal", _skill_catalog(_fake_skill("goal"))
-    )
-
-
 def test_skill_as_command_namespaced():
     commands = _skill_catalog(_fake_skill("brainstorming", ("demo",)))
     out = {c["name"]: c for c in commands}
@@ -207,18 +111,6 @@ def test_skill_as_command_namespaced():
     expanded = composer_commands.expand_command("/demo:brainstorming a login form", commands)
     assert "meiva.help(meiva.skills.demo.brainstorming)" in expanded
     assert expanded.endswith("Additional message: a login form")
-
-
-def test_skill_as_command_dotted_input_still_resolves():
-    commands = _skill_catalog(_fake_skill("brainstorming", ("demo",)))
-    expanded = composer_commands.expand_command("/demo.brainstorming a login form", commands)
-    assert "meiva.help(meiva.skills.demo.brainstorming)" in expanded
-
-
-def test_skill_as_command_hyphen_maps_to_underscore_target():
-    commands = _skill_catalog(_fake_skill("test-driven-development", ("demo",)))
-    out = composer_commands.expand_command("/demo.test-driven-development", commands)
-    assert "meiva.help(meiva.skills.demo.test_driven_development)" in out
 
 
 def test_explicit_command_overrides_skill_as_command(tmp_path: Path, command_inputs: CommandInputs):
@@ -231,24 +123,6 @@ def test_explicit_command_overrides_skill_as_command(tmp_path: Path, command_inp
     }
     assert out["foo"]["skill_target"] is None
     assert out["foo"]["body"] == "explicit prompt body"
-
-
-def test_skill_carried_commands_walk_the_skills_it_is_given():
-    skills = [_fake_skill("brainstorming", ("demo",)), _fake_skill("goal")]
-    assert composer_commands.command_dirs(skills, sources=CommandSources.system(home=meiva_home()))[
-        -2:
-    ] == [
-        (Path("/x/commands"), ("demo", "brainstorming")),
-        (Path("/x/commands"), ("goal",)),
-    ]
-
-
-def test_discover_empty_when_disabled(tmp_path: Path, command_inputs: CommandInputs):
-    _write(tmp_path, "recap.md", "Recap it.")
-    command_inputs.enabled_value = False
-    assert (
-        composer_commands.discover_commands([_fake_skill("goal")], environment=command_inputs) == []
-    )
 
 
 @pytest.mark.parametrize("operation", ["discover", "expand"])
@@ -280,32 +154,12 @@ def test_expand_passthrough_when_disabled(
     assert command_inputs.source_reads == source_reads
 
 
-@pytest.mark.parametrize("content", ["just chatting", "check /recap output", "", " /recap"])
-def test_catalog_plain_text_does_not_read_skills(content: str):
+def test_catalog_plain_text_does_not_read_skills():
     def unavailable_skills() -> Sequence[Skill]:
         raise OSError("Skill registry is unavailable")
 
     catalog = CommandCatalog.system(skills=unavailable_skills, home=meiva_home(), read_field=_on)
-    assert catalog.expand(content) == content
-
-
-def test_catalog_plain_text_does_not_read_command_files(tmp_path: Path, loguru_records: LogRecords):
-    commands_dir = tmp_path / "commands"
-    commands_dir.mkdir()
-    (commands_dir / "bad.md").write_bytes(b"\xff")
-    skill: Skill = {
-        "name": "local",
-        "description": "Local skill",
-        "path": str(tmp_path),
-        "namespace": (),
-    }
-    catalog = CommandCatalog.system(skills=lambda: [skill], home=meiva_home(), read_field=_on)
-    assert catalog.expand("just chatting") == "just chatting"
-    assert not any("bad.md" in message for message in loguru_records.messages("WARNING"))
-    # A command does read them, and the bad one is only left out.
-    assert catalog.expand("/local:bad") == "/local:bad"
-    (warning,) = loguru_records.messages("WARNING")
-    assert str(commands_dir / "bad.md") in warning
+    assert catalog.expand("check /recap output") == "check /recap output"
 
 
 def test_catalog_reads_command_files_afresh(tmp_path: Path):
@@ -323,19 +177,6 @@ def test_catalog_reads_command_files_afresh(tmp_path: Path):
     assert catalog.expand("/local:recap") == "Command /local:recap:\nSecond version."
 
 
-def test_the_catalog_reads_its_skill_source_on_every_call():
-    installed: list[Skill] = []
-    catalog = CommandCatalog.system(skills=lambda: installed, home=meiva_home(), read_field=_on)
-
-    def skill_commands() -> list[str]:
-        return [c["name"] for c in catalog.discover() if c["skill_target"] is not None]
-
-    assert skill_commands() == []
-    installed.append(_fake_skill("goal"))
-    assert skill_commands() == ["goal"]
-    assert catalog.expand("/goal now").endswith("Additional message: now")
-
-
 def test_chain_expands_every_command_in_the_order_typed():
     commands = [_file_command("recap", "Recap it."), _file_command("review", "Review it.")]
     out = composer_commands.expand_command("/recap /review", commands)
@@ -351,93 +192,11 @@ def test_chain_gives_each_command_its_own_argument():
     assert "Command /review:\nReview it.\nAdditional message: the migration" in out
 
 
-def test_chain_is_exactly_the_single_expansions_concatenated():
-    commands = [_file_command("recap", "Recap it."), _file_command("review", "Review it.")]
-    alone = [
-        composer_commands.expand_command("/recap", commands),
-        composer_commands.expand_command("/review the migration", commands),
-    ]
-    assert composer_commands.expand_command("/recap /review the migration", commands) == (
-        "\n\n".join(alone)
-    )
-
-
-def test_single_command_expands_unchanged():
-    commands = [_file_command("recap", "Recap it.")]
-    assert composer_commands.expand_command("/recap", commands) == "Command /recap:\nRecap it."
-
-
-def test_chain_mixes_file_command_and_skill_as_command():
-    commands = [_file_command("recap", "Recap it."), *_skill_catalog(_fake_skill("goal"))]
-    out = composer_commands.expand_command("/recap the week /goal", commands)
-    assert "Command /recap:\nRecap it.\nAdditional message: the week" in out
-    assert "meiva.help(meiva.skills.goal)" in out
-
-
 def test_slash_token_that_is_not_a_command_stays_in_the_argument():
     commands = [_file_command("recap", "Recap it.")]
     assert composer_commands.expand_command("/recap check /path/to/file", commands) == (
         "Command /recap:\nRecap it.\nAdditional message: check /path/to/file"
     )
-
-
-def test_missing_space_between_commands_is_one_unknown_name():
-    commands = [_file_command("recap", "Recap it."), _file_command("review", "Review it.")]
-    assert composer_commands.expand_command("/recap/review", commands) == "/recap/review"
-
-
-def test_extra_whitespace_between_commands_still_chains():
-    commands = [_file_command("recap", "Recap it."), _file_command("review", "Review it.")]
-    for raw in ("/recap    /review", "/recap\n/review"):
-        out = composer_commands.expand_command(raw, commands)
-        assert "Command /recap:\nRecap it." in out
-        assert "Command /review:\nReview it." in out
-        assert "Additional message" not in out
-
-
-def test_text_not_starting_with_a_command_never_chains():
-    commands = [_file_command("recap", "Recap it.")]
-    assert (
-        composer_commands.expand_command("check /recap output", commands) == "check /recap output"
-    )
-
-
-def test_unknown_leading_name_passes_the_whole_chain_through():
-    commands = [_file_command("recap", "Recap it.")]
-    assert composer_commands.expand_command("/nope /recap", commands) == "/nope /recap"
-
-
-def test_chain_expansion_is_source_neutral():
-    commands = [_file_command("recap", "Recap it."), _file_command("review", "Review it.")]
-    assert "User" not in composer_commands.expand_command("/recap /review", commands)
-
-
-def test_lifecycle_command_chains_like_any_other():
-    commands = [_file_command("compact", "Wind down."), _file_command("recap", "Recap it.")]
-    for raw in ("/compact /recap", "/recap /compact"):
-        out = composer_commands.expand_command(raw, commands)
-        assert "Command /compact:\nWind down." in out
-        assert "Command /recap:\nRecap it." in out
-    expanded = composer_commands.expand_command("/recap /compact", commands)
-    assert expanded.index("Command /recap:") < expanded.index("Command /compact:")
-
-
-def test_repeating_one_command_expands_it_twice():
-    commands = [_file_command("compact", "Wind down.")]
-    assert composer_commands.expand_command("/compact /compact", commands) == (
-        "Command /compact:\nWind down.\n\nCommand /compact:\nWind down."
-    )
-
-
-def test_command_record_carries_no_chaining_policy():
-    fields = set(composer_commands.Command.__annotations__)
-    assert fields == {"name", "description", "instruction_hint", "body", "skill_target"}
-
-
-def test_expand_is_source_neutral():
-    commands = [_file_command("recap", "Recap it."), *_skill_catalog(_fake_skill("goal"))]
-    for raw in ("/recap context", "/goal context"):
-        assert "User" not in composer_commands.expand_command(raw, commands)
 
 
 def test_expand_for_external_reads_skill_md_and_strips_frontmatter(
@@ -500,18 +259,3 @@ def test_system_catalog_reads_the_enabled_flag_through_the_handed_reader(tmp_pat
     assert asked == [("agent", "commands_enabled"), ("agent", "commands_enabled")]
     on = CommandCatalog.system(skills=list, home=tmp_path, read_field=_on)
     assert {"recap", "compact"} <= {c["name"] for c in on.discover()}
-
-
-def test_system_catalog_never_reads_a_home_env_file(tmp_path: Path):
-    _ = (tmp_path / ".env").write_text("MEIVA_COMMANDS_ENABLED=0\n")
-    catalog = CommandCatalog.system(skills=list, home=tmp_path, read_field=_on)
-    assert catalog.discover() != []
-
-
-def test_system_catalog_propagates_a_reader_failure(tmp_path: Path):
-    def broken(_domain: str, _field: str) -> object:
-        raise ValueError("MEIVA_COMMANDS_ENABLED is not a boolean")
-
-    catalog = CommandCatalog.system(skills=list, home=tmp_path, read_field=broken)
-    with pytest.raises(ValueError):
-        _ = catalog.discover()

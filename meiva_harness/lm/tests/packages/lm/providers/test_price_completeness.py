@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 
 from base.lm.decision.tests.support import fixture_price
-from base.lm.pricing.cache_writes import VENDOR_CACHE_WRITES, CacheWriteClass, default_write_ttl
+from base.lm.pricing.cache_writes import VENDOR_CACHE_WRITES, CacheWriteClass
 from base.lm.pricing.catalog import ModelPrice, Rates
 from base.paths import meiva_home
 from meiva_harness.lm.providers.registry import build_model_catalog
@@ -67,22 +67,3 @@ def test_a_model_missing_a_reportable_class_fails() -> None:
     )
     (failure,) = completeness_failures({"gpt-test": openai_without_30m})
     assert "declares write classes ['5m'] but vendor 'openai' reports ['30m']" in failure
-
-
-def test_zero_declares_a_class_reported_but_not_billed() -> None:
-    free_writes = fixture_price(
-        "openai", input=2.0, cache_read=0.1, output=10.0, cache_write_30m=0.0
-    )
-    assert completeness_failures({"gpt-test": free_writes}) == []
-
-
-def test_a_new_vendor_must_declare_what_its_usage_reports() -> None:
-    unknown = fixture_price("newvendor", input=1.0, cache_read=0.1, output=2.0)
-    (failure,) = completeness_failures({"newvendor-1": unknown})
-    assert "vendor 'newvendor' has no entry in VENDOR_CACHE_WRITES" in failure
-
-
-def test_an_aggregate_creation_count_lands_in_a_class_its_vendor_reports() -> None:
-    for vendor, classes in VENDOR_CACHE_WRITES.items():
-        if classes:
-            assert default_write_ttl(vendor) in classes

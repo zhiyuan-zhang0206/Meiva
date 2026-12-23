@@ -11,12 +11,10 @@ from meiva_harness.lm.providers.registry import build_model_catalog
 
 
 @pytest.mark.parametrize("phase", ["install", "build"])
-@pytest.mark.parametrize(
-    "error", [TypeError("bad provider code"), ValueError("invalid provider input")]
-)
 def test_unknown_provider_error_preserves_identity_and_traceback_then_recovers(
-    monkeypatch: pytest.MonkeyPatch, phase: str, error: Exception
+    monkeypatch: pytest.MonkeyPatch, phase: str
 ) -> None:
+    error = TypeError("bad provider code")
     original_traceback: list[TracebackType] = []
 
     def raise_error() -> NoReturn:

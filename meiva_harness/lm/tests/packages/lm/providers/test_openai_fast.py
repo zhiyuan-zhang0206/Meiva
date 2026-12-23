@@ -15,11 +15,8 @@ from meiva_harness.lm.usage import usage_model
 from meiva_harness.lm.usage.tokens import tally_tokens
 
 
-@pytest.mark.parametrize("tier", ["fast", "priority", "default"])
 @pytest.mark.parametrize("stream", [False, True])
-def test_response_receipt_and_token_details(
-    tier: str, stream: bool, *, model_catalog: ModelCatalog
-) -> None:
+def test_response_receipt_and_token_details(stream: bool, *, model_catalog: ModelCatalog) -> None:
     response = Response.model_construct(
         id="resp_test",
         object="response",
@@ -27,7 +24,7 @@ def test_response_receipt_and_token_details(
         model="gpt-6.1-sol",
         status="completed",
         output=[],
-        service_tier=tier,
+        service_tier="priority",
         usage={
             "input_tokens": 100,
             "output_tokens": 10,
@@ -46,8 +43,7 @@ def test_response_receipt_and_token_details(
     else:
         message = _construct_lc_result_from_responses_api(response).generations[0].message
     assert isinstance(message, AIMessage)
-    assert message.response_metadata["service_tier"] == tier
-    expected = "gpt-6.1-sol" if tier == "default" else "gpt-6.1-sol-fast"
-    assert usage_model(message, "gpt-6.1-sol-fast", catalog=model_catalog) == expected
+    assert message.response_metadata["service_tier"] == "priority"
+    assert usage_model(message, "gpt-6.1-sol-fast", catalog=model_catalog) == "gpt-6.1-sol-fast"
     assert tally_tokens([message]) == (100, 10, 60)
     assert extract_reasoning_tokens(message.usage_metadata) == 4

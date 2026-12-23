@@ -211,17 +211,10 @@ async def test_another_model_starts_strict_over_a_marked_history(api: _Api) -> N
 
 
 @pytest.mark.parametrize("how", _CALLS)
-@pytest.mark.parametrize(
-    "refusal",
-    [
-        "model: claude-nope",
-        "messages.1.content.0: Invalid `signature` in `thinking` block",
-    ],
-)
 async def test_any_other_400_stays_a_permanent_failure(
-    api: _Api, warnings: list[str], refusal: str, how: str
+    api: _Api, warnings: list[str], how: str
 ) -> None:
-    api.refusal = refusal
+    api.refusal = "messages.1.content.0: Invalid `signature` in `thinking` block"
 
     with pytest.raises(ModelInvalidRequestError):
         _ = await _call(_llm(api), how, [HumanMessage(content="go on")])

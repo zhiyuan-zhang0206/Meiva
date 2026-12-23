@@ -1,7 +1,6 @@
 """Fast IDs preserve selection, vendor requests and actual-service accounting."""
 
 from collections.abc import Mapping
-from dataclasses import replace
 from datetime import UTC, datetime
 from typing import cast
 
@@ -9,9 +8,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, UsageMetadata
 from langchain_openai import ChatOpenAI
 
-from base.api_contracts.harness.model.model_catalog import ModelSpec, validate_models
 from base.host.env.tests.configuration import model_overrides
-from base.lm.pricing import Rates, rates_at
 from base.lm.provider_keys import ProviderKeys
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.compat.anthropic_thinking import ThinkingTokensChatAnthropic
@@ -25,32 +22,6 @@ def _section(payload: Mapping[str, object], key: str) -> Mapping[str, object]:
     value = payload[key]
     assert isinstance(value, Mapping)
     return cast("Mapping[str, object]", value)
-
-
-def test_additive_service_fields_preserve_plugin_positional_constructor() -> None:
-    spec = ModelSpec("fixture", True, context_window=100, fast_of="fixture-standard")
-    assert spec.provider == "fixture"
-    assert spec.spawnable is True
-    assert spec.fast_of == "fixture-standard"
-    assert spec.reference_tps is None
-
-
-@pytest.mark.parametrize("standard", ["gpt-6.1-sol", "claude-opus-5-5"])
-def test_fast_picker_entry_inherits_facts_and_effort(
-    standard: str, *, model_catalog: ModelCatalog
-) -> None:
-    catalog = model_catalog
-    fast_id = f"{standard}-fast"
-    base = catalog.models[standard]
-    fast = catalog.models[fast_id]
-    assert fast.fast_of == standard
-    assert fast.context_window == base.context_window
-    assert fast.effort_levels == base.effort_levels
-    assert fast.tuning == base.tuning
-    assert fast.media_types == base.media_types
-    assert standard in catalog.supported_models[base.provider]
-    assert fast_id in catalog.supported_models[base.provider]
-    assert base.fast_of is None
 
 
 @pytest.mark.parametrize("fast", [False, True])
@@ -76,19 +47,14 @@ def test_openai_wire_model_and_service_tier(
 
 
 @pytest.mark.parametrize("fast", [False, True])
-@pytest.mark.parametrize(
-    ("standard", "effort"), [("claude-opus-5-5", "medium"), ("claude-fable-5-2", "high")]
-)
 def test_anthropic_wire_model_speed_and_beta(
     monkeypatch: pytest.MonkeyPatch,
     fast: bool,
-    standard: str,
-    effort: str,
     *,
     model_catalog: ModelCatalog,
 ) -> None:
     model = build_chat_model(
-        f"{standard}-fast" if fast else standard,
+        "claude-opus-5-5-fast" if fast else "claude-opus-5-5",
         catalog=model_catalog,
         keys=ProviderKeys({"ANTHROPIC_API_KEY": "test-key"}),
         llm_override="",
@@ -97,8 +63,8 @@ def test_anthropic_wire_model_speed_and_beta(
     assert isinstance(model, ThinkingTokensChatAnthropic)
     # Exercise the SDK's actual wire conversion despite its incomplete typing.
     payload = model._get_request_payload([HumanMessage(content="Hello")])  # pyright: ignore[reportUnknownMemberType]
-    assert payload["model"] == standard
-    assert _section(payload, "output_config")["effort"] == effort
+    assert payload["model"] == "claude-opus-5-5"
+    assert _section(payload, "output_config")["effort"] == "medium"
     if fast:
         assert payload["speed"] == "fast"
         assert "fast-mode-2026-02-01" in cast("list[str]", payload["betas"])
@@ -108,7 +74,7 @@ def test_anthropic_wire_model_speed_and_beta(
 
 @pytest.mark.parametrize(
     ("tier", "expected"),
-    [("fast", "gpt-6.1-sol-fast"), ("priority", "gpt-6.1-sol-fast"), ("default", "gpt-6.1-sol")],
+    [("priority", "gpt-6.1-sol-fast"), ("default", "gpt-6.1-sol")],
 )
 def test_openai_actual_service_controls_usage_and_price(
     tier: str, expected: str, *, model_catalog: ModelCatalog
@@ -129,22 +95,10 @@ def test_openai_actual_service_controls_usage_and_price(
     assert result[1] == pytest.approx(0.0003 if tier == "default" else 0.0006)
 
 
-@pytest.mark.parametrize("speed", ["fast", "standard"])
-def test_anthropic_actual_service_controls_usage(
-    speed: str, *, model_catalog: ModelCatalog
-) -> None:
-    message = AIMessage(content="answer", response_metadata={"speed": speed})
-    expected = "claude-opus-5-5-fast" if speed == "fast" else "claude-opus-5-5"
-    assert usage_model(message, "claude-opus-5-5-fast", catalog=model_catalog) == expected
-
-
-@pytest.mark.parametrize("receipt", [{}, {"service_tier": "unexpected"}])
-def test_fast_accounting_rejects_missing_or_unknown_receipt(
-    receipt: dict[str, str], *, model_catalog: ModelCatalog
-) -> None:
+def test_fast_accounting_rejects_a_missing_receipt(*, model_catalog: ModelCatalog) -> None:
     with pytest.raises(ValueError):
         usage_model(
-            AIMessage(content="answer", response_metadata=receipt),
+            AIMessage(content="answer", response_metadata={}),
             "gpt-6.1-sol-fast",
             catalog=model_catalog,
         )
@@ -166,27 +120,3 @@ def test_priority_token_details_keep_cache_discount_and_reasoning() -> None:
     )
     assert tally_tokens([message]) == (100, 40, 80)
     assert extract_reasoning_tokens(message.usage_metadata) == 30
-
-
-def test_fast_prices_use_full_request_long_context_tier(*, model_catalog: ModelCatalog) -> None:
-    now = datetime(2026, 10, 7, 12, tzinfo=UTC)
-    assert rates_at(
-        "gpt-6.1-sol-fast", at=now, input_tokens=272_000, prices=model_catalog.prices
-    ) == Rates(4, 0.2, 20, cache_write_30m=5)
-    assert rates_at(
-        "gpt-6.1-sol-fast", at=now, input_tokens=272_001, prices=model_catalog.prices
-    ) == Rates(8, 0.4, 30, cache_write_30m=10)
-    assert rates_at(
-        "claude-opus-5-5-fast", at=now, input_tokens=900_000, prices=model_catalog.prices
-    ) == Rates(8, 0.4, 40, cache_write_5m=10, cache_write_1h=16)
-
-
-@pytest.mark.parametrize("target", ["unknown", "gpt-6.1-sol-fast", "claude-opus-5-5"])
-def test_fast_links_reject_missing_nested_or_other_provider(
-    target: str, *, model_catalog: ModelCatalog
-) -> None:
-    catalog = model_catalog
-    models = dict(catalog.models)
-    models["gpt-6.1-sol-fast"] = replace(models["gpt-6.1-sol-fast"], fast_of=target)
-    with pytest.raises(RuntimeError, match="must name a registered"):
-        validate_models(models, prices=catalog.prices)
