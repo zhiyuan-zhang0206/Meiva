@@ -208,7 +208,6 @@ class TimelineItemMeta(_Wire):
     browser_send_id: BrowserSendId | None = Field(default=None, exclude_if=_omitted)
     delivery: StrictInboxDelivery | None = Field(default=None, exclude_if=_omitted)
     input_origin: str | None = Field(default=None, exclude_if=_omitted)
-    input_sender_label: str | None = Field(default=None, exclude_if=_omitted)
     input_sender_alias: ConfirmedSeq | None = Field(default=None, exclude_if=_omitted)
     suggestions: tuple[str, ...] | None = Field(default=None, exclude_if=_omitted)
     sdk_calls: tuple[SdkCall, ...] | None = Field(default=None, exclude_if=_omitted)

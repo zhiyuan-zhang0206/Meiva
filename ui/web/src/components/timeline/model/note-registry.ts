@@ -13,6 +13,7 @@ import {
 
 import { TIMELINE_NOTE_REGISTRY } from "@/lib/contracts/constants-generated";
 import type { BackendTimelineItem, HarnessNoteDescriptorWire } from "@/lib/contracts/types";
+import { AGENT_PREFIX, agentSenderName, type SenderRoster } from "@/lib/format/inbound-source";
 
 const NOTE_ICONS: Readonly<Record<string, LucideIcon>> = {
   "messages-square": MessagesSquare,
@@ -64,21 +65,18 @@ export function lookupNoteDescriptor(
   return TIMELINE_NOTE_REGISTRY.default;
 }
 
-export function peerSenderBadge(item: BackendTimelineItem): string | null {
+export function peerSenderBadge(item: BackendTimelineItem, roster?: SenderRoster): string | null {
   if (item.note_type !== "peer_message") return null;
-  const trimmed = item.input_sender_label?.trim();
-  const label = trimmed !== undefined && trimmed.length > 0 ? trimmed : null;
-  const alias = item.input_sender_alias ? `#${item.input_sender_alias}` : null;
-  if (label && alias) return `${label} (${alias})`;
-  if (label) return label;
-  if (alias) return `Agent ${alias}`;
+  if (item.source?.startsWith(AGENT_PREFIX)) {
+    return agentSenderName(item.source, roster, item.input_sender_alias);
+  }
   return item.source ?? null;
 }
 
-export function resolveSystemNoteVisual(item: BackendTimelineItem): ResolvedNoteVisual {
+export function resolveSystemNoteVisual(item: BackendTimelineItem, roster?: SenderRoster): ResolvedNoteVisual {
   const descriptor = lookupNoteDescriptor(item.note_type, item.note_harness);
   const icon = NOTE_ICONS[descriptor.icon] ?? StickyNote;
-  const senderBadge = peerSenderBadge(item);
+  const senderBadge = peerSenderBadge(item, roster);
   const title = senderBadge ? `${descriptor.label} · ${senderBadge}` : descriptor.label;
   return { descriptor, icon, title, senderBadge };
 }

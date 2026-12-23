@@ -26,7 +26,7 @@ import { markerVisual } from "./markers";
 import { resolveSystemNoteVisual } from "./model/note-registry";
 import { classifyMarker, isSilentMarker } from "./model/marker-classify";
 import { inboundKind } from "./model/runs";
-import { externalAgentName, inboundAgentSender } from "@/lib/format/inbound-source";
+import { agentSenderName, externalAgentName, type SenderRoster } from "@/lib/format/inbound-source";
 import { isLiveCode, isLiveExecution, isLiveReasoning, LiveClockGate, useNow } from "./model/reasoning-clock";
 import {
   CARD_STICKY_TOP_CLASS,
@@ -63,26 +63,22 @@ export interface CardConfig {
 
 export function inboundChatAuthor(
   item: BackendTimelineItem,
-  roster?: Parameters<typeof inboundAgentSender>[1],
+  roster?: SenderRoster,
 ): string | null {
   if (item.kind === "user_message") return "Human";
   if (item.kind === "system_note" && item.note_type === "peer_message") {
     const kind = inboundKind(item.source);
-    if (kind === "agent") {
-      const { id, label, alias } = inboundAgentSender(item.source ?? "", roster);
-      if (label) return alias ? `${label} (#${alias})` : label;
-      return `Agent ${alias ? `#${alias}` : id}`;
-    }
+    if (kind === "agent") return agentSenderName(item.source ?? "", roster, item.input_sender_alias);
     if (kind === "external_agent") {
       return `External agent ${externalAgentName(item.source ?? "")}`;
     }
-    return item.input_sender_label ?? item.source ?? "Peer";
+    return item.source ?? "Peer";
   }
   return null;
 }
 
 export function messageCardConfig(
-  item: BackendTimelineItem, _roster?: Parameters<typeof inboundAgentSender>[1],
+  item: BackendTimelineItem, roster?: SenderRoster,
 ): CardConfig | null {
   switch (item.kind) {
     case "reasoning":
@@ -132,7 +128,7 @@ export function messageCardConfig(
       };
     case "system_note": {
       if (item.note_type && item.note_type !== "platform_notice") {
-        const visual = resolveSystemNoteVisual(item);
+        const visual = resolveSystemNoteVisual(item, roster);
         return {
           rich: null,
           icon: visual.icon,

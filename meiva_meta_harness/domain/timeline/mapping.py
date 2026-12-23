@@ -84,7 +84,6 @@ def _inbox_meta(
     operation_key: str,
     delivery: InboxDelivery,
     payload: Mapping[str, object],
-    sender_label: str | None = None,
     sender_alias: int | None = None,
 ) -> TimelineItemMeta:
     fields: dict[str, object] = {"delivery": delivery}
@@ -105,8 +104,6 @@ def _inbox_meta(
         )
     if isinstance(raw_origin := payload.get("origin"), str) and raw_origin:
         fields["input_origin"] = raw_origin
-    if sender_label:
-        fields["input_sender_label"] = sender_label
     if sender_alias is not None and sender_alias > 0:
         fields["input_sender_alias"] = str(sender_alias)
     return TimelineItemMeta.model_validate(fields)
@@ -122,7 +119,6 @@ def inbox_item_write(
     payload_json: str | None,
     delivery: InboxDelivery,
     received_at: str | None,
-    sender_label: str | None = None,
     sender_alias: int | None = None,
 ) -> TimelineItemWrite:
     """Convert a newly inserted `host_inbox` row into a `TimelineItemWrite`."""
@@ -144,7 +140,6 @@ def inbox_item_write(
             operation_key=operation_key,
             delivery=delivery,
             payload=payload,
-            sender_label=sender_label,
             sender_alias=sender_alias,
         ),
     )

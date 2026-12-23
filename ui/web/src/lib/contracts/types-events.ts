@@ -52,7 +52,6 @@ export interface BackendTimelineItem {
   readonly reply_mode?: "naive" | "prefix" | "bridge" | null;
   readonly non_human_wake?: boolean | null;
   readonly explicit_visibility?: boolean | null;
-  readonly input_sender_label?: string | null;
   readonly input_sender_alias?: string | null;
   readonly tool_name?: string | null;
   readonly tool_use_id?: string | null;
@@ -76,5 +75,4 @@ export interface BackendTimelineItem {
   readonly interrupted?: boolean;
   readonly execPending?: true;
   readonly rawChatPayload?: string;
-  readonly nonHumanWake?: boolean;
 }

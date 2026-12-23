@@ -36,6 +36,7 @@ import { cn } from "@/lib/format/utils";
 import { TimelineItemImageBatch } from "./model/image-loading";
 import { ErrorMarkerBody, harnessSwitchBody, MarkerBody } from "./markers";
 import { peerSenderBadge, resolveSystemNoteVisual } from "./model/note-registry";
+import { useSenderRoster } from "./sender-roster";
 import { classifyMarker, isSilentMarker, stripStatusPrefix } from "./model/marker-classify";
 import { isLiveReasoning } from "./model/reasoning-clock";
 import { displayPayloadFor } from "./model/visibility";
@@ -238,6 +239,18 @@ function EnvelopeContent({
   );
 }
 
+function PeerSender({ item }: { item: BackendTimelineItem }) {
+  const badge = peerSenderBadge(item, useSenderRoster());
+  return badge ? (
+    <div
+      data-testid="peer-sender-badge"
+      className="inline-flex items-center rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
+    >
+      {badge}
+    </div>
+  ) : null;
+}
+
 export const ItemView = memo(function ItemView({
   item,
 }: {
@@ -357,18 +370,10 @@ export const ItemView = memo(function ItemView({
         );
       }
       if (item.note_type === "peer_message") {
-        const badge = peerSenderBadge(item);
         return (
           <TimelineItemImageBatch>
             <div className="space-y-1.5">
-              {badge ? (
-                <div
-                  data-testid="peer-sender-badge"
-                  className="inline-flex items-center rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
-                >
-                  {badge}
-                </div>
-              ) : null}
+              <PeerSender item={item} />
               <EnvelopeContent
                 payload={item.payload}
                 images={item.images}

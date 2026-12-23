@@ -590,7 +590,6 @@ export interface components {
             browser_send_id?: string | null;
             delivery?: components["schemas"]["InboxDelivery"] | null;
             input_origin?: string | null;
-            input_sender_label?: string | null;
             input_sender_alias?: string | null;
             suggestions?: string[] | null;
             sdk_calls?: components["schemas"]["SdkCall"][] | null;

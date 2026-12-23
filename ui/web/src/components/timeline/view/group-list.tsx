@@ -2,9 +2,9 @@ import { useMemo, useState, type RefObject } from "react";
 
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { TIMELINE_TURN_ROW_GAP_PX } from "@/lib/layout/layout";
-import { useLiveChatView } from "@/lib/transport/transport-context";
 
 import { messageCardConfig } from "../card";
+import { useSenderRoster } from "../sender-roster";
 import { LiveClockGate, parseServerTimestampMs } from "../model/reasoning-clock";
 import { classifyItem, type MarkdownMetadataClassifier } from "../model/runs";
 import { groupTimelineSegments, isHumanMessageGroup, renderKeyOf, type RankedTimelineGroup } from "../model/segments";
@@ -274,8 +274,7 @@ export function TimelineGroupList({
   virtualRange: { start: number; end: number; before: number; after: number };
   rowRange: (index: number) => { start: number; end: number; before: number; after: number };
 }) {
-  const roster = useLiveChatView()?.agents;
-  const senderRoster = useMemo(() => roster && new Map(roster.map((agent) => [agent.agent, agent])), [roster]);
+  const senderRoster = useSenderRoster();
   const renderRow = (item: BackendTimelineItem, rank: number) => {
     const renderKey = renderKeyOf(item);
     const config = senderRoster && item.kind === "system_note" && item.note_type === "peer_message"
