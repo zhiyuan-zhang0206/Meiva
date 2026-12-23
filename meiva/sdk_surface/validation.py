@@ -19,6 +19,13 @@ validates its own arguments instead:
 from __future__ import annotations
 
 from typing import Literal, TypeGuard, overload
+from uuid import UUID
+
+from base.api_contracts.identity import (
+    InvalidAgentIdentityError,
+    parse_agent_uuid,
+    try_parse_agent_alias,
+)
 
 from . import STATE_KEY, UPDATE_KEY, meiva_module
 
@@ -164,3 +171,16 @@ def coerce_typed[T](
     if isinstance(value, expected):
         return value
     raise TypeError(f"{name} must be {_type_names(expected)}, got {type(value).__name__}")
+
+
+# meiva:note
+# The agent an SDK argument names: a UUID (object or text) or an alias (number or its text).
+def peer_target(value: object, name: str) -> int | UUID:
+    if isinstance(value, str | UUID):
+        try:
+            return parse_agent_uuid(value)
+        except InvalidAgentIdentityError:
+            if isinstance(value, str) and (alias := try_parse_agent_alias(value)) is not None:
+                return alias
+            raise
+    return coerce_typed(value, name, int)

@@ -20,14 +20,14 @@ from base.api_contracts.host.schedule_capability import (
 
 # meiva:note
 # One schedule a capability caller asks for, whichever transport carried it. `target` is an agent
-# number or UUID text as the caller named it, `None` for "the creator itself"; `run_at` is
+# alias or UUID as the caller named it, `None` for "the creator itself"; `run_at` is
 # ISO-8601 text with an offset.
 @dataclass(frozen=True, slots=True)
 class ScheduleSpec:
     name: str
     trigger_kind: ScheduleTriggerKind
     message: str
-    target: int | str | None = None
+    target: int | str | UUID | None = None
     run_at: str | None = None
     cron_expr: str | None = None
     interval_seconds: int | None = None
@@ -56,7 +56,7 @@ def schedule_spec(request: CreateSchedule) -> ScheduleSpec:
 # meiva:note
 # The agent a schedule's message is delivered to: the one the caller named, else the creating
 # agent itself. A caller with no agent identity (an external MCP client) must name one.
-def schedule_target(spec: ScheduleSpec, creator: UUID | None) -> int | str:
+def schedule_target(spec: ScheduleSpec, creator: UUID | None) -> int | str | UUID:
     if spec.target is not None:
         return spec.target
     if creator is None:
@@ -71,8 +71,6 @@ def sdk_schedule_row(row: Mapping[str, object]) -> Schedule:
         exclude={
             "creator_alias",
             "creator_agent_uuid",
-            "target_alias",
-            "target_agent_uuid",
             "source",
             "read_only",
         },
@@ -83,7 +81,6 @@ def sdk_schedule_row(row: Mapping[str, object]) -> Schedule:
                 **fields,
                 "created_by_agent_uuid": host.creator_agent_uuid,
                 "created_by_alias": host.creator_alias,
-                "target_agent_id": host.target_alias,
             }
         )
     )

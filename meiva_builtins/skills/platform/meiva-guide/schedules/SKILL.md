@@ -18,8 +18,10 @@ event delivery before creating another monitor.
   to your host's system timezone.
 - `every(60, ...)`: fixed interval of at least 30 seconds.
 - `message` is required. It wakes `target_agent_id`, which defaults to the
-  agent that creates the schedule. That agent owns the schedule. The target must be an
-  agent this host runs.
+  agent that creates the schedule. That agent owns the schedule. Name any Agent of the
+  fleet by UUID or alias; a hidden Agent may have no alias yet, so use its UUID. A
+  returned schedule carries `target_agent_uuid` and `target_alias`, which is None for
+  an Agent without an alias.
 
 ```python
 from datetime import datetime, timedelta, timezone

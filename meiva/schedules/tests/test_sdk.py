@@ -8,6 +8,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
@@ -37,7 +38,8 @@ def _row() -> schedules.Schedule:
         machine="mini",
         created_by_agent_uuid="0190a000-0000-7000-8000-000000000001",
         created_by_alias=42,
-        target_agent_id=42,
+        target_agent_uuid="0190a000-0000-7000-8000-000000000001",
+        target_alias=42,
         trigger_kind="every",
         run_at=None,
         cron_expr=None,
@@ -69,12 +71,20 @@ def test_create_and_lifecycle_calls_are_host_requests() -> None:
     with host_sdk_stub(_answer) as stub:
         done = _run(stub.environ)
     assert done.returncode == 0, done.stderr
-    create, once, *actions = stub.requests
+    create, once, by_text, by_uuid, by_alias_text, *actions = stub.requests
     assert create == CreateSchedule(
         name="nightly", trigger_kind="every", message="Check CI.", interval_seconds=60
     )
     assert isinstance(once, CreateSchedule)
     assert (once.run_at, once.target) == (datetime(2026, 12, 18, 9, tzinfo=UTC), 9)
+    named = UUID("0190a000-0000-7000-8000-000000000009")
+    assert [
+        r.target for r in (by_text, by_uuid, by_alias_text) if isinstance(r, CreateSchedule)
+    ] == [
+        named,
+        named,
+        9,
+    ]
     assert [(a.schedule_id, a.operation) for a in actions if isinstance(a, ManageSchedule)] == [
         (7, "disable"),
         (7, "enable"),

@@ -152,7 +152,8 @@ class Schedule(BaseModel):
     machine: str
     created_by_agent_uuid: str | None
     created_by_alias: AgentAlias | None
-    target_agent_id: int | None
+    target_agent_uuid: str | None
+    target_alias: AgentAlias | None
     trigger_kind: ScheduleTriggerKind
     run_at: datetime | None
     cron_expr: str | None
