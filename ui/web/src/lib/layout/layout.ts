@@ -1,17 +1,10 @@
 // Shared layout contract for the Meiva frontend — the single source of
-// truth for the persistent-bar geometry AND the named layout invariants
-// (I1–I6) that guard it.
+// truth for the persistent-bar geometry and the layout primitives.
 //
-// Two consumers:
-//   1. Components import the PRIMITIVES (FLEX / MIN_W_0 / …) instead of
-//      writing these classes by hand — eslint-rules/layout-primitive.mjs
-//      forbids raw writes, so a layout redesign becomes "change one
-//      primitive's value" and every consumer follows.
-//   2. Tests import LAYOUT_INVARIANTS so the jsdom class-contract layer
-//      (ui/web/src/app/page.test.tsx) and the real-engine
-//      Playwright layer (tests/e2e/visual/test_layout_invariants.py) share one
-//      named checklist: every invariant has a jsdom contract AND an
-//      engine assertion at the 320 / 390 / 768 viewport tiers.
+// Components import the PRIMITIVES (FLEX / MIN_W_0 / …) instead of writing these
+// classes by hand — eslint-rules/layout-primitive.mjs forbids raw writes, so a
+// layout redesign becomes "change one primitive's value" and every consumer
+// follows.
 //
 // Why these six classes are "contract" material (not ordinary utilities):
 // each one has broken the mobile layout as a real P0 — one (missing
@@ -70,53 +63,3 @@ export const TIMELINE_TURN_ROW_GAP_PX = 4;
 // meiva:link ui/web/src/docs/frontend-state/shared-context/questions.md
 export const QUESTION_REGION_MAX_HEIGHT_CLASS =
   "max-h-[calc(var(--visual-viewport-height,100dvh)*0.45)]";
-
-// ── The named invariants (I1–I6) ───────────────────────────────────────
-// One entry per invariant; `pages` says which page each applies to. Tests
-// iterate this list so the jsdom layer and the Playwright layer can never
-// silently cover different invariant sets.
-export const LAYOUT_VIEWPORT_TIERS = [320, 390, 768] as const;
-
-export interface LayoutInvariant {
-  /** Invariant id, I1/I2/I3/I6. */
-  readonly id: string;
-  /** One-line name. */
-  readonly name: string;
-  /** What the invariant asserts (asserted in a real engine). */
-  readonly assertion: string;
-  /** Pages the invariant applies to. */
-  readonly pages: readonly ("timeline")[];
-}
-
-export const LAYOUT_INVARIANTS: readonly LayoutInvariant[] = [
-  {
-    id: "I1",
-    name: "No horizontal page scroll",
-    assertion:
-      "document.scrollingElement.scrollWidth <= clientWidth + 1 at 320/390/768",
-    pages: ["timeline"],
-  },
-  {
-    id: "I2",
-    name: "Timeline surface not wider than its parent",
-    assertion:
-      "timeline-surface scrollWidth <= parent section clientWidth (the min-w-0 contract)",
-    pages: ["timeline"],
-  },
-  {
-    id: "I3",
-    name: "Composer never overflows the viewport",
-    assertion: "composer textarea bounding box fits inside the viewport width",
-    pages: ["timeline"],
-  },
-  {
-    id: "I6",
-    name: "Single main scroll region",
-    assertion:
-      "the page does not scroll as a whole — the min-h-0 flex chain routes scrolling into the surface",
-    pages: ["timeline"],
-  },
-];
-
-/** ids of every invariant — used by tests to assert full coverage. */
-export const LAYOUT_INVARIANT_IDS = LAYOUT_INVARIANTS.map((i) => i.id);

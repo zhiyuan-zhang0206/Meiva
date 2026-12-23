@@ -1,13 +1,19 @@
 // meiva:note
-// QuestionBatchForm: one form for all of an agent's open questions, each answered or skipped, one
+// The question batch: one form for all of an agent's open questions, each answered or skipped, one
 // submission, and a changed open set merges without losing what the user already filled in.
 
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { QuestionBatchForm } from "./questions-form";
+import {
+  QuestionBatchActions,
+  QuestionBatchBody,
+  useQuestionBatch,
+  type QuestionBatchAnswer,
+} from "./questions-form";
 import { pressEnter } from "@/test-support/enter-key";
-import type { AnswerQuestions, AnswerQuestionsResult, PendingQuestion } from "@/lib/contracts/types";
+import type { AnswerQuestions, PendingQuestion } from "@/lib/contracts/types";
 import { useStore } from "@/lib/state/store";
 import { renderWithProviders } from "@/test-support/render";
 
@@ -25,7 +31,7 @@ const choice = (type: "single_select" | "multi_select") => ({
 
 // meiva:note
 // The agent's answer call, recorded with the agent it was for so a test can tell two agents apart.
-const answerCall = vi.fn<(agentId: number, body: AnswerQuestions, key: string) => Promise<AnswerQuestionsResult>>();
+const answerCall = vi.fn<(agentId: number, body: AnswerQuestions, key: string) => ReturnType<QuestionBatchAnswer<PendingQuestion>>>();
 
 function QuestionsForm({ agentId, questions, onSettled, onChanged }: {
   agentId: number;
@@ -33,14 +39,22 @@ function QuestionsForm({ agentId, questions, onSettled, onChanged }: {
   onSettled: (ids: number[]) => void | Promise<void>;
   onChanged: (open: PendingQuestion[]) => void;
 }) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const batch = useQuestionBatch({
+    agentId,
+    questions,
+    answer: (body, key) => answerCall(agentId, body, key),
+    answerable: true,
+    onSettled,
+    onChanged,
+    rootRef,
+  });
+  if (!batch.question) return null;
   return (
-    <QuestionBatchForm
-      agentId={agentId}
-      questions={questions}
-      onSettled={onSettled}
-      onChanged={onChanged}
-      answer={(body, key) => answerCall(agentId, body, key)}
-    />
+    <div ref={rootRef}>
+      <QuestionBatchBody batch={batch} />
+      <QuestionBatchActions batch={batch} />
+    </div>
   );
 }
 
@@ -61,7 +75,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe("QuestionBatchForm", () => {
+describe("question batch", () => {
   it("shows one question at a time in id order and keeps drafts while navigating", () => {
     renderForm([q(5), q(3)]);
     expect(screen.getAllByRole("article")).toHaveLength(1);

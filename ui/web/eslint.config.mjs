@@ -321,8 +321,8 @@ export default tseslint.config(
 
   // Custom local rule (eslint-rules/layout-primitive.mjs): the six layout-contract
   // classes (flex/flex-1/flex-col/min-w-0/min-h-0/overflow-hidden) must come from
-  // @/lib/layout as constants — the jsdom class-contract layer of invariants I1–I6
-  // asserts these on key containers (R4). Hand-written variants bypass
+  // @/lib/layout as constants — the jsdom class-contract layer
+  // asserts these on key containers. Hand-written variants bypass
   // the primitive and the contract layer silently stops guarding them.
   // ── Sentence case: forbid Title Case in user-facing copy ──
   // Custom local rule (eslint-rules/sentence-case.mjs). Fires on JSX text and

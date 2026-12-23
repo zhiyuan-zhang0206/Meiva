@@ -2,7 +2,7 @@
 // Pure turn-collapse classification, summary aggregation, and grouping for the
 // conversation timeline. classifyItem splits primary user-readable messages from
 // secondary work/context items (including pre-token llmWaiting thinking items
-// and system markers); groupIntoTurns folds maximal runs of adjacent
+// and system markers); segments.ts folds maximal runs of adjacent
 // secondary items into collapsible TurnBlocks.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
 
@@ -309,48 +309,4 @@ export function formatTurnSummary(summary: TurnSummary): string {
     );
   }
   return parts.join(" · ");
-}
-
-export type TimelineGroup =
-  | { readonly kind: "single"; readonly item: BackendTimelineItem; readonly index: number }
-  | {
-      readonly kind: "turn";
-      readonly items: readonly BackendTimelineItem[];
-      readonly startIndex: number;
-      readonly summary: TurnSummary;
-    };
-
-export function groupIntoTurns(
-  items: readonly BackendTimelineItem[],
-  opts: { readonly collapseTurns: boolean; readonly liveIndex: number | null },
-): TimelineGroup[] {
-  if (!opts.collapseTurns) {
-    return items.map((item, index) => ({ kind: "single", item, index }));
-  }
-
-  const groups: TimelineGroup[] = [];
-  let run: BackendTimelineItem[] = [];
-  let runStart = 0;
-
-  const flush = () => {
-    if (run.length === 0) return;
-    groups.push({ kind: "turn", items: run, startIndex: runStart, summary: summarizeTurn(run) });
-    run = [];
-  };
-
-  items.forEach((item, index) => {
-    if (isSilentTimelineItem(item)) return;
-    const cls = classifyItem(item);
-    const groupable = cls === "secondary";
-
-    if (groupable) {
-      if (run.length === 0) runStart = index;
-      run.push(item);
-    } else {
-      flush();
-      groups.push({ kind: "single", item, index });
-    }
-  });
-  flush();
-  return groups;
 }

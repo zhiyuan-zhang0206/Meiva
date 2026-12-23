@@ -51,7 +51,7 @@ and the `Quote` contract. `live-stream.ts` keeps only SSE framing; the transport
 decoders call these validators and keep only semantic reducers such as unique
 keys, lineage, row skipping and endpoint scope rules.
 
-`validateNotification` checks one notification row and `validateNotificationSnapshot` checks
+`validateNotificationSnapshot` checks
 `NotificationSnapshot` including its embedded notifications and the Python owner's unique,
 code-point-sorted tag invariant. The generated JSON schema checks the field bounds, uuid7 format,
 enum values and required fields; the snapshot wrapper adds the uniqueness and ordering checks that

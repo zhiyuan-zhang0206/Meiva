@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 
 import type { NotificationSnapshotWire, NotificationWire } from "@/lib/contracts/types";
 import {
-  validateNotification,
   validateNotificationSnapshot,
 } from "./wire-validators-generated.cjs";
 
@@ -35,19 +34,10 @@ function readSnapshot(value: unknown): NotificationSnapshotWire {
   return value;
 }
 
-function readNotification(value: unknown): NotificationWire {
-  if (!validateNotification(value)) throw new Error("Invalid notification.");
-  return value;
-}
-
 describe("notification wire validators", () => {
-  it("accepts every valid fixture snapshot and each notification row", () => {
+  it("accepts every valid fixture snapshot", () => {
     for (const testCase of fixture.snapshots) {
-      const snapshot = readSnapshot(testCase.snapshot);
-      const rows: readonly NotificationWire[] = snapshot.notifications;
-      for (const row of rows) {
-        expect(readNotification(row), testCase.name).toEqual(row);
-      }
+      expect(validateNotificationSnapshot(testCase.snapshot), testCase.name).toBe(true);
     }
   });
 

@@ -382,7 +382,7 @@ describe("ItemView: attach interleaving + lightbox (user 2026-08-27)", () => {
     expect(img?.className).toContain("object-contain");
   });
   it("locks unknown-dimension thumbnail buttons to a fixed 256x192 box constrained by the pane", () => {
-    renderAttach(makeItem({ kind: "system_note", note_type: "attach", note_harness: "meiva", payload, images: [IMG1], image_captions: [LINE1] }));
+    renderAttach(makeItem({ kind: "system_note", note_type: "attach", note_harness: "meiva", payload, images: ["/api/agents/7/uploads/never-measured.png"], image_captions: [LINE1] }));
     const thumb = screen.getByTestId("attach-thumbnail");
     expect(thumb.className.split(/\s+/)).toContain("h-48");
     expect(thumb.className.split(/\s+/)).toContain("w-64");
