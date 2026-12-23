@@ -8,6 +8,7 @@ from typing import Literal, TypeGuard
 from base.api_contracts.conversation.user_delivery import UserDeliveryMode
 from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness.session.transcript.drafts import DraftKind, TimelineDraft
+from base.lm.harness.session.transcript.entries import ToolStatus
 from meiva.support.sdk.tally import SdkCall
 
 # meiva:note
@@ -63,9 +64,24 @@ def item_of(
                 sdk_calls=[SdkCall(method=name, count=1)],
             )
         case DraftKind.TOOL_CALL_OUTPUT:
-            return _base(draft, "tool_call_output", draft.payload)
+            return _base(
+                draft,
+                "tool_call_output",
+                draft.payload,
+                tool_is_error=_tool_failed(draft.tool_status),
+            )
         case DraftKind.SYSTEM_NOTE:
             return _base(draft, "system_note", _marker_line(draft), source=draft.source)
+
+
+def _tool_failed(status: ToolStatus | None) -> bool | None:
+    match status:
+        case None | ToolStatus.BACKGROUND:
+            return None
+        case ToolStatus.OK:
+            return False
+        case ToolStatus.ERROR | ToolStatus.DENIED | ToolStatus.ABORTED:
+            return True
 
 
 # meiva:note

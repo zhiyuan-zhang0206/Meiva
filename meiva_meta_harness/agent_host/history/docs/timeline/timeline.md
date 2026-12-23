@@ -74,3 +74,17 @@ tool call in an open turn carries `activity_pending=True` on its `agent_code` it
 its result lands in the record (`activity_pending=None`). Running agents retain the record's live activity flags across Claude Code,
 Codex and Antigravity. The reply-suggestion excerpt
 consumes only completed user-facing chat blocks.
+
+## Tool outcome (`tool_is_error`)
+
+A `tool_call_output` says whether its call failed: an error, a refusal or an interruption.
+
+| Source | Read from |
+|---|---|
+| Meiva Harness | the output message's `meiva_exec_status`; `failed`, `timed_out` and `cancelled` are failures, `not_run` and `unknown` say nothing |
+| Claude Code | the result block's `is_error` (also set for a command that exits nonzero) |
+| Codex | the item's `status`, a command's nonzero exit code, an MCP result's `isError` |
+| Antigravity | the result row's `status` and `exit_code`, or the exit-code header of a row without that field |
+
+The value is absent while the outcome is unknown: a call still running or moved to the
+background, and a row stored before the host recorded it.

@@ -35,6 +35,7 @@ from meiva_harness.history.meiva_harness_source import (
 from meiva_harness.history.sdk_calls import sdk_calls_by_tool_call_id
 from meiva_harness.lm.content import message_content
 from meiva_harness.messages.kwargs import (
+    ExecStatus,
     MeivaMessageKwargs,
     MeivaMsgType,
     kwargs_read_time,
@@ -184,7 +185,7 @@ def _message_items(
     if meiva_type == MeivaMsgType.ATTACH:
         return [_attach_item(msg_idx, raw_content, created_at)]
     if meiva_type == MeivaMsgType.EXEC_OUTPUT:
-        return [_exec_output_item(msg_idx, content, created_at, kwargs.get("meiva_exec_ms"))]
+        return [_exec_output_item(msg_idx, content, created_at, kwargs)]
     if meiva_type == MeivaMsgType.SYSTEM_NOTE:
         item = _system_note_item(msg_idx, content, kwargs.get("meiva_note_tag"), created_at)
         return [item]
@@ -350,8 +351,21 @@ def _attach_item(msg_idx: int, raw_content: MessageContent, created_at: str | No
     )
 
 
+def _exec_failed(status: str | None) -> bool | None:
+    """Messages written before `meiva_exec_status` existed say nothing."""
+    if status is None:
+        return None
+    match ExecStatus(status):
+        case ExecStatus.COMPLETED | ExecStatus.HALTED:
+            return False
+        case ExecStatus.FAILED | ExecStatus.TIMED_OUT | ExecStatus.CANCELLED:
+            return True
+        case ExecStatus.NOT_RUN | ExecStatus.UNKNOWN:
+            return None
+
+
 def _exec_output_item(
-    msg_idx: int, content: str, created_at: str | None, exec_ms: int | None
+    msg_idx: int, content: str, created_at: str | None, kwargs: MeivaMessageKwargs
 ) -> TimelineItem:
     return TimelineItem(
         item_id=f"{msg_idx}.0",
@@ -360,7 +374,8 @@ def _exec_output_item(
         payload=content,
         created_at=created_at,
         inbound_id=None,
-        measured_duration_ms=exec_ms,
+        measured_duration_ms=kwargs.get("meiva_exec_ms"),
+        tool_is_error=_exec_failed(kwargs.get("meiva_exec_status")),
     )
 
 
