@@ -12,7 +12,7 @@ import yaml
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _CI_WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "ci.yml"
-_GROUPS = range(1, 9)
+_GROUPS = range(1, 6)
 
 
 def _mapping(value: object, label: str) -> dict[str, object]:

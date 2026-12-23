@@ -110,7 +110,7 @@ def _assert_shard_failure_verdicts(root: Path, script: str) -> None:
         (0, 3, 1, 3, 1),
         (0, 4, 1, 4, 1),
         (0, 1, 1, 1, 1),
-        (0, 1, 8, 1, 1),
+        (0, 1, 3, 1, 1),
         (0, 0, 1, 0, 1),
     ]
     for index, (plan_status, first, group, expected, attempts) in enumerate(cases):

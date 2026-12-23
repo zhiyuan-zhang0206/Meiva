@@ -70,18 +70,6 @@ class Vulnerability:
     dev_only_no_fix: bool = False
 
 
-@dataclass(frozen=True)
-class Binary:
-    name: str
-    pinned: str
-    latest: str
-    source: str
-
-    @property
-    def behind(self) -> bool:
-        return _version_key(self.latest) > _version_key(self.pinned)
-
-
 def _version_key(version: str) -> tuple[int, ...]:
     return tuple(int(part[0]) for part in re.finditer(r"\d+", version.lstrip("v")))
 
@@ -96,15 +84,6 @@ def _fetch_json(url: str, *, open_url: UrlOpener) -> object:
     request = urllib.request.Request(url, headers={"Accept": "application/json"})
     with open_url(request, 30) as response:
         return object_of(json.load, response)
-
-
-def _fetch_text(url: str, *, open_url: UrlOpener) -> str:
-    with open_url(url, 30) as response:
-        return response.read().decode()
-
-
-def _gh_api(path: str, *, run: AuditProcess) -> object:
-    return object_of(json.loads, _gh(["api", path], run=run))
 
 
 def _required_token(record: Mapping[str, object], key: str) -> str:
@@ -431,43 +410,16 @@ def run_json(argv: list[str], cwd: Path, *, run: AuditProcess) -> dict[str, obje
     return parsed
 
 
-# meiva:link scripts/ci/docs/dependency-audit.md
-PINS: tuple[tuple[str, str, str], ...] = ()
-
-
-def pinned_version(path: str, pattern: str, root: Path = _REPO_ROOT) -> str:
-    text = (root / path).read_text(encoding="utf-8")
-    matches = [match[1] for match in re.finditer(pattern, text, re.MULTILINE)]
-    if len(matches) != 1:
-        raise RuntimeError(f"{path}: expected exactly one match for {pattern!r}, found {matches}")
-    return matches[0]
-
-
 # meiva:note
-# The zonky Postgres row compares only within the pinned major: a major bump is an expand step, not what the row reports.
+# A run is actionable when any finding is critical, high or unknown; a dev-only finding with no forward fix is listed but does not make the run actionable.
 # meiva:link scripts/ci/docs/dependency-audit.md
-def zonky_latest(pinned: str, metadata_xml: str) -> str:
-    major = pinned.split(".", 1)[0]
-    versions = [match[1] for match in re.finditer(r"<version>([^<]+)</version>", metadata_xml)]
-    same_major = [v for v in versions if v.split(".", 1)[0] == major and re.fullmatch(r"[\d.]+", v)]
-    return max(same_major, key=_version_key)
-
-
-def latest_binaries(gh_api: Fetch, root: Path = _REPO_ROOT) -> list[Binary]:
-    _ = gh_api, root
-    return []
-
-
-# meiva:note
-# A run is actionable when any finding is critical, high or unknown, or any pinned binary is behind; a dev-only finding with no forward fix is listed but does not make the run actionable.
-# meiva:link scripts/ci/docs/dependency-audit.md
-def is_actionable(vulnerabilities: list[Vulnerability], binaries: list[Binary]) -> bool:
+def is_actionable(vulnerabilities: list[Vulnerability]) -> bool:
     return any(
         v.severity in _ACTIONABLE_SEVERITIES and not v.dev_only_no_fix for v in vulnerabilities
-    ) or any(b.behind for b in binaries)
+    )
 
 
-def render(vulnerabilities: list[Vulnerability], binaries: list[Binary]) -> str:
+def render(vulnerabilities: list[Vulnerability]) -> str:
     lines = [
         "Weekly dependency audit (`scripts/ci/dependency_audit.py`). No pin was changed.",
         "",
@@ -477,16 +429,6 @@ def render(vulnerabilities: list[Vulnerability], binaries: list[Binary]) -> str:
         ("pnpm", "Frontend (pnpm audit)"),
     ):
         lines += _ecosystem_section(ecosystem, heading, vulnerabilities)
-    lines += [
-        "## Pinned binaries",
-        "",
-        "| Binary | Pinned | Latest | Source | Status |",
-        "|---|---|---|---|---|",
-    ]
-    lines += [
-        f"| {b.name} | {b.pinned} | {b.latest} | {b.source} | {'behind' if b.behind else 'current'} |"
-        for b in binaries
-    ]
     lines.append("")
     return "\n".join(lines)
 
@@ -524,12 +466,6 @@ def _cell(text: str) -> str:
     return text.replace("|", "\\|").replace("\r", " ").replace("\n", " ")[:200]
 
 
-def _gh(argv: list[str], *, run: AuditProcess) -> str:
-    result = run(["gh", *argv], capture_output=True, text=True, timeout=60)
-    result.check_returncode()
-    return result.stdout
-
-
 # meiva:note
 # `urlopen` types its answer `Any`; a parameter typed with the real `HTTPResponse` takes it without naming the `Any`.
 def _opened(
@@ -546,7 +482,7 @@ def _system_open(
 
 
 # meiva:note
-# A run renders the marker-prefixed three-section report from `uv audit` and `pnpm audit`.
+# A run renders the marker-prefixed two-section report from `uv audit` and `pnpm audit`.
 # meiva:link scripts/ci/docs/dependency-audit.md
 def main(argv: list[str], *, run: AuditProcess, open_url: UrlOpener) -> int:
     parser = argparse.ArgumentParser(description="Weekly dependency audit report")
@@ -575,14 +511,10 @@ def main(argv: list[str], *, run: AuditProcess, open_url: UrlOpener) -> int:
         *python_vulnerabilities(uv_json, partial(_fetch_json, open_url=open_url)),
         *pnpm_vulnerabilities(pnpm_json, dev_roots),
     ]
-    binaries = latest_binaries(partial(_gh_api, run=run))
-
-    report = render(vulnerabilities, binaries)
+    report = render(vulnerabilities)
     args.out.write_text(report, encoding="utf-8")
-    actionable = is_actionable(vulnerabilities, binaries)
-    print(
-        f"actionable={actionable} vulnerabilities={len(vulnerabilities)} behind={sum(b.behind for b in binaries)}"
-    )
+    actionable = is_actionable(vulnerabilities)
+    print(f"actionable={actionable} vulnerabilities={len(vulnerabilities)}")
     if args.github_output is not None:
         result = "failure" if actionable else "success"
         with args.github_output.open("a") as output:

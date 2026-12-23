@@ -68,7 +68,7 @@ select = [
     "RSE",          # raise statements
     "DTZ",          # datetime timezone
     "S",            # bandit security
-    "TID251", "TID253",  # banned imports; package-relative style has a separate owner
+    "TID251", "TID253",  # banned imports
     "LOG",          # logging
     "PL",           # pylint
     "TRY",          # tryceratops (try/except best practices)

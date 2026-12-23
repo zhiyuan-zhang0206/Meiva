@@ -58,7 +58,7 @@ jobs:
         with:
           version: 11
 
-      - name: Audit dependencies and pinned binaries
+      - name: Audit dependencies
         id: audit
         env:
           GH_TOKEN: ${{ github.token }}

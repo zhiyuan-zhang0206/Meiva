@@ -32,8 +32,7 @@ This process refuses outbound external network socket connections and DNS lookup
 addresses). Private-home, identity, plugin, leak and host-effect guards remain
 active for the entire process.
 
-Required CI runs this lane inside `backend-static-tests` (4 shards on full runs,
-or 1 shard filtered to selected static files on `SELECTED` pull requests) with four xdist
+Required CI runs this lane inside `backend-static-tests` (5 shards) with four xdist
 workers, using `--dist=loadfile` to keep whole test files on a single worker and
 avoid duplicate module fixture calculations across workers, each retaining the
 process-lifetime isolation guards. JUnit validation, executed counts
@@ -41,7 +40,7 @@ and combined coverage include all workers. Unhandled test-thread exceptions are 
 in the actual CI command.
 The job installs Python and Node dependencies (with frontend pnpm dependencies for
 TypeScript compiler contracts) without browser setup. The `backend-static` job checks lint and types alongside the separate structure job.
-The required backend aggregator checks both jobs. Native full, selected and flaky commands use
+The required backend aggregator checks both jobs. Native and flaky commands use
 `--omit-static-tests` from the same `meizel` owner; combined counts and coverage include
 the static artifacts. Local pytest remains native unless explicitly selected.
 

@@ -9,7 +9,7 @@ the verifier fails before dependency installation or coverage processing. A
 non-backend diff with successful structure retains the skipped backend check.
 Draft eligibility and the frontend/backend side selection remain owned by `classify`.
 
-The independent `backend-static-tests` job owns static pytest execution (8 shards
+The independent `backend-static-tests` job owns static pytest execution (5 shards
 of the whole static population) and its
 JUnit, counts and coverage artifacts. It uses the same static population and
 process guards without installing the native toolchain. The required backend
@@ -39,8 +39,8 @@ and canonical runs use the same test verdict.
 
 The same step counts the tests from the JUnit report pytest already wrote
 (`scripts/ci/shard_counts.py`), per `tests/` directory, into the job log and
-summary. The informational `backend test counts (all shards)` job adds the 8
-shards, the flaky bucket and the 8 static shards up and prints the difference against the previous
+summary. The informational `backend test counts (all shards)` job adds the 3
+shards, the flaky bucket and the 5 static shards up and prints the difference against the previous
 full run's total: the newest successful `workflow_dispatch` run of `ci.yml` on
 `main` that carries the `test-count-baseline` artifact (a merge to `main` runs no CI), so a moved
 test that fell out of the suite shows as a changed count.

@@ -15,9 +15,6 @@ retry. There is no shared planner job, discovery cache or artifact dependency, s
 grouping assumes that identical source, dependencies and configuration collect
 identically on every runner.
 
-`--files-from` plans only the listed test files, and `--file-shard-shrink` leaves out
-files whose every test is skipped on this platform.
-
 ## Rules of a plan
 
 The plan starts with the eligible `session.items`, after marker and other

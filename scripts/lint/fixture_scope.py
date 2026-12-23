@@ -95,7 +95,6 @@ from __future__ import annotations
 
 import ast
 import sys
-from collections.abc import Iterator
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -345,71 +344,6 @@ def findings_in_source(src: str, rel_path: str, *, has_package_init: bool) -> li
             )
         )
     return out
-
-
-def _environ_write_key(node: ast.AST) -> ast.expr | None:
-    """The key expression when `node` writes `os.environ` (subscript store/del or mutating call)."""
-    if (
-        isinstance(node, ast.Subscript)
-        and _dotted(node.value) == "os.environ"
-        and isinstance(node.ctx, ast.Store | ast.Del)
-    ):
-        return node.slice
-    if (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and _dotted(node.func.value) == "os.environ"
-        and node.func.attr not in _ENVIRON_READ_ONLY
-        and node.args
-    ):
-        return node.args[0]
-    return None
-
-
-def _setup_environ_keys(node: ast.FunctionDef | ast.AsyncFunctionDef) -> Iterator[ast.expr]:
-    """The key expression of every `os.environ` write before the fixture's first `yield`."""
-    yields = [n.lineno for n in ast.walk(node) if isinstance(n, ast.Yield)]
-    teardown_starts = min(yields) if yields else None
-    for inner in ast.walk(node):
-        lineno = getattr(inner, "lineno", 0)
-        if teardown_starts is not None and lineno > teardown_starts:
-            continue
-        key = _environ_write_key(inner)
-        if key is not None:
-            yield key
-
-
-def setup_env_keys(src: str, fixture_name: str) -> tuple[frozenset[str], frozenset[str]]:
-    """The `os.environ` keys one named fixture writes during SETUP, as
-    (literal_keys, dynamic_exprs).
-
-    Setup only — everything before the `yield`. A generator fixture's writes after
-    the yield are its teardown, and for the fixture this exists to guard those writes
-    ARE the restore (`os.environ[k] = v` over the saved mapping). Counting them as
-    keys-that-need-restoring would report the restore loop's loop variable as an
-    unresolvable key and make the guard vacuous.
-
-    Used by `tests/harness/test_home_isolation.py` to check that
-    `tests/e2e/conftest.py:e2e_process_env`'s save/restore tuple covers every key
-    its body actually assigns, so the tuple cannot drift behind the body. A
-    non-literal key lands in `dynamic_exprs` so the caller fails loudly rather than
-    silently under-reporting.
-    """
-    tree = ast.parse(src)
-    literal: set[str] = set()
-    dynamic: set[str] = set()
-
-    def _record(key: ast.expr) -> None:
-        if isinstance(key, ast.Constant) and isinstance(key.value, str):
-            literal.add(key.value)
-        else:
-            dynamic.add(ast.unparse(key))
-
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name == fixture_name:
-            for key in _setup_environ_keys(node):
-                _record(key)
-    return frozenset(literal), frozenset(dynamic)
 
 
 def _scan_file(path: Path, rel_path: str) -> list[tuple[int, str]]:

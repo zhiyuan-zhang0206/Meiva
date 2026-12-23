@@ -77,48 +77,6 @@ def test_a_non_literal_scope_is_reported() -> None:
     assert "non-literal `scope=`" in _findings(src)[0]
 
 
-def test_setup_env_keys_ignores_the_teardown_restore_loop() -> None:
-    src = (
-        '@pytest.fixture(scope="package")\n'
-        "def _env():\n"
-        "    prev = {k: os.environ.get(k) for k in _env_keys}\n"
-        '    os.environ["MEIVA_HOME"] = "/tmp/x"\n'
-        "    try:\n"
-        "        yield\n"
-        "    finally:\n"
-        "        for k, v in prev.items():\n"
-        "            os.environ[k] = v\n"
-    )
-    literal, dynamic = _lint.setup_env_keys(src, "_env")
-    assert literal == frozenset({"MEIVA_HOME"})
-    assert dynamic == frozenset()
-
-
-def test_setup_env_keys_reports_a_computed_setup_key_as_dynamic() -> None:
-    src = (
-        '@pytest.fixture(scope="package")\n'
-        "def _env():\n"
-        '    os.environ[f"MEIVA_{name.upper()}"] = "1"\n'
-        "    yield\n"
-    )
-    literal, dynamic = _lint.setup_env_keys(src, "_env")
-    assert literal == frozenset()
-    assert dynamic == frozenset({"f'MEIVA_{name.upper()}'"})
-
-
-def test_setup_env_keys_covers_pop_as_well_as_assignment() -> None:
-    src = (
-        '@pytest.fixture(scope="package")\n'
-        "def _env():\n"
-        '    os.environ["A"] = "1"\n'
-        '    os.environ.pop("B", None)\n'
-        '    del os.environ["C"]\n'
-        "    yield\n"
-    )
-    literal, _ = _lint.setup_env_keys(src, "_env")
-    assert literal == frozenset({"A", "B", "C"})
-
-
 def test_explicit_missing_target_is_an_error(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
