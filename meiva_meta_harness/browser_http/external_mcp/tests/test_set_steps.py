@@ -60,7 +60,7 @@ async def test_mcp_set_steps_validation_and_timestamps_unit() -> None:
                     {"title": "Write tests", "status": "pending"},
                     {
                         "title": "Waiting for user sign-off",
-                        "status": "in_progress",
+                        "status": "paused",
                     },
                 ],
             },
@@ -73,7 +73,7 @@ async def test_mcp_set_steps_validation_and_timestamps_unit() -> None:
         assert second_steps[0]["status_changed_at"] != t0_iso
         assert second_steps[1]["status_changed_at"] == t0_iso
         assert second_steps[2]["title"] == "Waiting for user sign-off"
-        assert second_steps[2]["status"] == "in_progress"
+        assert second_steps[2]["status"] == "paused"
 
         await _assert_clears_without_goal(client, session_hdrs)
 
@@ -124,7 +124,7 @@ async def _assert_invalid_step_requests(
             content = ROWS.validate_python(bad["content"])
             text = str(content[0]["text"])
             if rpc_id in {13, 14}:
-                assert "'pending', 'in_progress', 'done' or 'skipped'" in text
+                assert "'pending', 'in_progress', 'paused', 'done' or 'skipped'" in text
             elif rpc_id in {21, 22, 23}:
                 assert "clearing steps takes no goal" in text
                 assert "pass goal with the steps" not in text

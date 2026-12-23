@@ -93,7 +93,9 @@ def test_ui_ask_retry_reuses_the_runtime_operation_key_and_close_reaches_the_hos
 
 @pytest.mark.usefixtures("restore_context")
 async def test_ui_set_steps_validates_requires_host_socket_and_routes_via_host_sdk() -> None:
-    with pytest.raises(ValidationError, match="'pending', 'in_progress', 'done' or 'skipped'"):
+    with pytest.raises(
+        ValidationError, match="'pending', 'in_progress', 'paused', 'done' or 'skipped'"
+    ):
         _ = ui.set_steps([{"title": "Wait CI", "status": "blocked"}], goal="Wait for CI")
     with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
         _ = ui.set_steps(

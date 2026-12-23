@@ -250,19 +250,57 @@ describe("UnifiedComposerDock", () => {
     }
   });
 
-  it("marks pending steps with two vertical pause bars and the in-progress step with the working ring", () => {
+  it.each([
+    ["pending", "lucide-circle", "text-foreground/80"],
+    ["paused", "lucide-circle-pause", "text-foreground"],
+    ["done", "lucide-circle-check", "text-muted-foreground"],
+    ["skipped", "lucide-circle-minus", "line-through"],
+  ] as const)("draws a %s step with %s", (status, icon, titleClass) => {
+    renderDock({ steps: makeSteps({ steps: [makeStep(1, status)] }) });
+    fireEvent.click(screen.getByTestId("dock-tab-steps"));
+    const row = screen.getByTestId("agent-steps-list").querySelector(`[data-step-status="${status}"]`);
+    const drawn = [...(row?.querySelector("svg")?.classList ?? [])].filter((name) => name.startsWith("lucide-"));
+    expect(drawn).toContain(icon);
+    expect(drawn.includes("lucide-circle-pause")).toBe(status === "paused");
+    expect(row?.querySelector("[data-testid=working-ring]")).toBeNull();
+    const title = screen.getByText("Step 1");
+    expect(title.classList.contains(titleClass)).toBe(true);
+    expect(title.classList.contains("font-medium")).toBe(false);
+  });
+
+  it("draws an in-progress step with the working ring and a bold title", () => {
     renderDock({ steps: makeSteps() });
     fireEvent.click(screen.getByTestId("dock-tab-steps"));
-    const list = screen.getByTestId("agent-steps-list");
-    const active = list.querySelector('[data-step-status="in_progress"]');
-    expect(active?.querySelector("[data-testid=working-ring]")?.classList.contains("text-muted-foreground")).toBe(true);
-    expect(active?.querySelector("svg")).toBeNull();
-    const row = list.querySelector('[data-step-status="pending"]');
-    const icon = row?.querySelector("svg");
-    expect(icon?.classList.contains("lucide-circle-pause")).toBe(true);
-    const bars = [...(icon?.querySelectorAll("line") ?? [])];
-    expect(bars).toHaveLength(2);
-    expect(bars.every((bar) => bar.getAttribute("x1") === bar.getAttribute("x2"))).toBe(true);
+    const row = screen.getByTestId("agent-steps-list").querySelector('[data-step-status="in_progress"]');
+    expect(row?.querySelector("[data-testid=working-ring]")?.classList.contains("text-muted-foreground")).toBe(true);
+    expect(row?.querySelector("svg")).toBeNull();
+    expect(screen.getByText("Implement dock").classList.contains("font-medium")).toBe(true);
+  });
+
+  it.each([
+    { name: "the in-progress step", statuses: { 3: "paused", 7: "in_progress" }, shown: "Step 8" },
+    { name: "the paused step when none is in progress", statuses: { 7: "paused" }, shown: "Step 8" },
+  ] as const)("scrolls a long list to $name", ({ statuses, shown }) => {
+    const scrolled: (string | null)[] = [];
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+    Object.defineProperty(Element.prototype, "scrollIntoView", {
+      configurable: true,
+      value(this: Element) { scrolled.push(this.textContent); },
+    });
+    try {
+      const byIndex: Partial<Record<number, StepItem["status"]>> = statuses;
+      renderDock({ steps: makeSteps({ steps: Array.from({ length: 8 }, (_, i) => makeStep(i + 1, byIndex[i])) }) });
+      fireEvent.click(screen.getByTestId("dock-tab-steps"));
+      expect(scrolled).toEqual([shown]);
+    } finally {
+      if (original) Object.defineProperty(Element.prototype, "scrollIntoView", original);
+      else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
+  });
+
+  it("counts only done steps in the tab", () => {
+    renderDock({ steps: makeSteps({ steps: [makeStep(1, "done"), makeStep(2, "paused"), makeStep(3, "skipped")] }) });
+    expect(screen.getByTestId("dock-tab-steps").textContent).toBe("Steps1/3");
   });
 
   it("draws step icons from step status alone, whatever is running", () => {

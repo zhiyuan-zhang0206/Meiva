@@ -70,7 +70,7 @@ def test_host_steps_read_write_and_clear(tmp_path: Path) -> None:
         _AGENT,
         [
             StepItemIn(title="Inspect", status="done"),
-            StepItemIn(title="Waiting for review before verification", status="in_progress"),
+            StepItemIn(title="Waiting for review before verification", status="paused"),
         ],
         lambda _conn: None,
         goal="Inspect the change and verify it",

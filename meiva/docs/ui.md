@@ -47,8 +47,9 @@ questions; it remains an editable overview.
 snapshot. A non-empty list requires a concise, non-empty `goal` sentence stating what
 the steps accomplish; the UI shows the goal as the panel header. Pass an empty list
 with no goal to clear it. Each item has a concise `title` and a `status` of
-`pending`, `in_progress`, `done`, or `skipped`. Describe a wait in the title, for
-example "Waiting for CI to finish".
+`pending` (not started), `in_progress`, `paused`, `done`, or `skipped`. A step that has
+started and waits for a person or an external result is `paused`, not `in_progress`; its
+title says what it waits for.
 
 ## Delivery modes
 
