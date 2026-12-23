@@ -15,7 +15,6 @@ from collections.abc import Mapping
 from pathlib import Path
 
 __all__ = [
-    "home_checkout_error",
     "home_from_env",
     "is_default_home_of",
     "is_prod_install",
@@ -63,31 +62,6 @@ def home_from_env(env: Mapping[str, str], *, user_home: Path) -> Path:
 #     ValueError: `$MEIVA_HOME` is not an absolute path.
 def resolve_meiva_home() -> Path:
     return home_from_env(os.environ, user_home=user_home())
-
-
-# meiva:note
-# Why `repo` may not operate `home`, or None when it may.
-#
-# A home that carries its own `<home>/source` checkout (the production home
-# `~/.meiva`, and every unit started from source) is operated only by that
-# checkout's code: a disposable checkout driving it would bind its daemons to
-# code that disappears with the checkout (the 01:13 worktree accident) or apply un-reviewed
-# migrations to its database. A home with no `source` (a test session's temporary home, a scratch
-# `MEIVA_HOME`) accepts any checkout.
-#
-# Both sides are compared resolved, so a symlinked or `..`-spelled path to
-# the same directory is the same checkout.
-def home_checkout_error(repo: Path, *, home: Path) -> str | None:
-    source = home / "source"
-    if not source.is_dir() or repo.resolve() == source.resolve():
-        return None
-    return (
-        f"this checkout ({repo}) is not the checkout of the home it would act on: "
-        f"{home} carries its own source checkout ({source}), and only that "
-        f"checkout may operate it. Run {source}/.venv/bin/meiva (the bare `meiva` of a "
-        f"production host) instead, or set MEIVA_HOME to a home of your own (a "
-        f"temporary directory, for a test or a tool)."
-    )
 
 
 # meiva:note

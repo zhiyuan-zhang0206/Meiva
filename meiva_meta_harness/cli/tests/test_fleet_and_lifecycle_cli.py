@@ -206,14 +206,15 @@ def test_unified_and_fleet_parser_contracts() -> None:
 
     parser = build_parser()
     parsed = _FleetParsedArgs()
+    target = ["--repo", ".", "--ref", "HEAD"]
     _ = parser.parse_args(
-        ["update", "--hosts", "mini,air", "--hosts", "air", "--json"], namespace=parsed
+        ["update", *target, "--hosts", "mini,air", "--hosts", "air", "--json"], namespace=parsed
     )
     assert parsed.hosts == ["mini,air", "air"]
     assert parsed.all_hosts is False
     assert parsed.as_json is True
     with pytest.raises(SystemExit):
-        _ = parser.parse_args(["update", "--all", "--hosts", "air"])
+        _ = parser.parse_args(["update", *target, "--all", "--hosts", "air"])
 
     for bad in ("0", "-5", "nan", "inf"):
         with pytest.raises(SystemExit) as exited:
@@ -292,13 +293,20 @@ def test_fleet_update_cli_stage_abort_and_remote_before_local(
 
     with httpx.Client(transport=_mock_transport(calls, stage_fail={"air"})) as http:
         client = RootControlClient(client=http)
-        assert cmd_host_update(rt, repo=repo, all_hosts=True, as_json=True, root_client=client) == 1
+        assert (
+            cmd_host_update(
+                rt, repo=repo, ref="HEAD", all_hosts=True, as_json=True, root_client=client
+            )
+            == 1
+        )
         assert all(p == ROOT_STAGE_PATH for _, p, _ in calls)
 
     calls.clear()
     with httpx.Client(transport=_mock_transport(calls)) as http:
         client = RootControlClient(client=http)
-        assert cmd_host_update(rt, repo=repo, hosts=("mini,air",), root_client=client) == 0
+        assert (
+            cmd_host_update(rt, repo=repo, ref="HEAD", hosts=("mini,air",), root_client=client) == 0
+        )
         act_nodes = [n for n, p, _ in calls if p == ROOT_ACTIVATE_PATH]
         assert act_nodes == ["air", "mini"]
 

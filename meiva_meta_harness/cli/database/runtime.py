@@ -16,7 +16,6 @@ from base.cluster.configured_machine import ConfiguredMachineIdentity
 from base.host.boundary.options import attribute
 from base.host.env.port_table import FIXED_PORTS
 from base.host.system.hostport import Host
-from base.paths import repo_root
 from base.paths.home import user_home
 from base.paths.host_home import host_home
 from base.paths.scratch import SYSTEM_SCRATCH, ScratchSpace
@@ -135,10 +134,6 @@ class CommandRuntime:
     # stamps or compares with (`clock.now()`, UTC) and passes that value down; the real one carries
     # the UTC zone because an instant has none to choose.
     clock: Clock
-    # meiva:note
-    # The checkout whose code runs this invocation (`base.paths.repo_root`), chosen here with the
-    # other process facts. The entry's checkout gate has already accepted it for `home`.
-    checkout: Path
     terminal: Terminal
     # meiva:note
     # The temporary space of this invocation: every command that mints a directory for one call
@@ -165,7 +160,7 @@ class CommandRuntime:
     # resolved home the entry settled on; it is neither created nor checked here.
     #
     # This is the one place the real permissions-helper factory, the real host, the real
-    # timers and clock, the real user session, the real random generator, the real checkout and the
+    # timers and clock, the real user session, the real random generator and the
     # real terminal are chosen: the helper (for the host's platform) only builds a client and reads
     # the helper's port when a macOS code path asks for one, and the host only answers when a step
     # asks it to find or run something.
@@ -188,7 +183,6 @@ class CommandRuntime:
             rng=_new_rng(),
             secure_rng=random.SystemRandom(),
             clock=Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS),
-            checkout=repo_root(),
             terminal=Terminal.current(),
             scratch=SYSTEM_SCRATCH,
         )

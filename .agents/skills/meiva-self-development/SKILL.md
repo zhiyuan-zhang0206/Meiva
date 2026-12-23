@@ -49,8 +49,8 @@ protection; the old orchestrator controls the first rollout of a new safeguard.
 ## Deploying
 
 Deploy with one command from a checkout containing the target SHA:
-`meiva update --all --ref <sha>` (`--repo` selects another checkout, `--hosts`
-names Hosts instead of `--all`; the default ref is `HEAD`). It builds one release archive and
+`meiva update --all --repo <checkout> --ref <sha>` (both are required; `--hosts`
+names Hosts instead of `--all`). It builds one release archive and
 sends it to each Host's resident `meiva-root`: every Host stages while serving
 (any stage failure switches nothing), then remote Hosts activate in parallel and
 the local Host last. Without `--all` or `--hosts` only the local Host is updated. A Host that

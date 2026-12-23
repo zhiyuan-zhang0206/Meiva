@@ -39,7 +39,7 @@ the health checks.
 ```bash
 meiva fleet status
               # each Host's health, current and previous release and the commit its root loaded
-meiva update --all --ref <sha>
+meiva update --all --repo <checkout> --ref <sha>
               # stage the ref on every host's meiva-root; nothing switches unless every
               # host stages; remote hosts activate first, then the local host; a host that
               # fails its checks stays where it stopped

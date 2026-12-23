@@ -11,7 +11,7 @@ from base.clock import Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
 from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.configured_machine import ConfiguredMachineIdentity
-from base.paths import meiva_home, repo_root
+from base.paths import meiva_home
 from base.paths.tests.fake_scratch import FakeScratch
 from meiva_meta_harness.cli.database.host_node import HostNodeFields
 from meiva_meta_harness.cli.database.runtime import CommandRuntime, Terminal, UserSession
@@ -64,7 +64,6 @@ def command_runtime(tmp_path: Path) -> CommandRuntime:
             timers=timers,
             now=timers.now,
         ),
-        checkout=repo_root(),
         terminal=inert_terminal(),
         scratch=FakeScratch(tmp_path / "scratch"),
     )

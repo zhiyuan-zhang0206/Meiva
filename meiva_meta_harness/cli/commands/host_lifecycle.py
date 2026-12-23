@@ -95,8 +95,8 @@ def cmd_host_update(
     *,
     hosts: Sequence[str] | None = None,
     all_hosts: bool = False,
-    repo: Path | None = None,
-    ref: str = "HEAD",
+    repo: Path,
+    ref: str,
     stage_only: bool = False,
     force: bool = False,
     skip_bridges: bool = False,
@@ -109,7 +109,7 @@ def cmd_host_update(
         targets = _resolve_targets(runtime, hosts, all_hosts=all_hosts)
         with runtime.scratch.make(prefix="meiva-release-") as scratch_dir:
             archive = build_release_archive(
-                runtime.checkout if repo is None else repo,
+                repo,
                 ref,
                 scratch_dir / "release.tar.gz",
                 run_git=run_git,

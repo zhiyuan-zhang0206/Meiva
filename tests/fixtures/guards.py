@@ -35,26 +35,6 @@ __all__ = [
 ]
 
 
-@pytest.fixture(autouse=True)
-def suite_is_not_inside_an_exec_domain(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Normalize the ambient session to the CI shape.
-
-    A suite launched from a fleet agent's `execute_code` runs inside the call's
-    exec-domain session, so `base.host.proc.hosting_exec_domain` reports it and any
-    unrelated test that reaches an in-process lifecycle leg (`meiva restart`,
-    stop) would refuse — red on an agent box, green
-    in CI. A pty-session or login-shell run (the fleet's test convention) never
-    sees this. The predicate's own membership behaviour is exercised in spawned
-    child processes (`meiva_meta_harness/host/tests/test_proc.py`), whose sessions are built for
-    the case; a lifecycle test that wants the refusal patches this back.
-    """
-    # Imported here, not at module level: this is a session plugin, and the visibility test
-    # needs it to load without pulling base in (`tests/fixtures/unit/tests/test_visibility.py`).
-    from base.host import proc
-
-    monkeypatch.setattr(proc, "hosting_exec_domain", lambda: None)
-
-
 # meiva:note
 # No test starts with an SDK context some earlier test pinned. `pin_agent` writes its context into
 # a process-global slot and nothing cleared it, so a context a test pinned (carrying that test's own

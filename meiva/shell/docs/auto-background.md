@@ -23,8 +23,7 @@ finished command, do not run
 
 The exec child's process group is killed when an execution ends, and a running process cannot be
 moved to a group in another session. So every command without a hard limit leads its own process
-group from the start (`ProcessKind.SHELL_COMMAND`). It stays in the exec child's session, by which
-`hosting_exec_domain` recognises a command that runs inside an execution.
+group from the start (`ProcessKind.SHELL_COMMAND`).
 
 **The lifeline.** Leaving the group also leaves its cleanup, which the lifeline replaces: a FIFO
 in the command's scratch directory. Whoever is responsible for the command holds it open for

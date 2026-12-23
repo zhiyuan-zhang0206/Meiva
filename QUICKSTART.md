@@ -136,12 +136,12 @@ On macOS run these from a Terminal inside the logged-in GUI session, from the ch
 ```bash
 export MEIVA_NODE_HOME="$NODE_HOME"
 .venv/bin/meiva root install --python "$PWD/.venv/bin/python"  # first install only
-.venv/bin/meiva update                                         # stage and activate HEAD
+.venv/bin/meiva update --repo "$PWD" --ref HEAD                 # stage and activate HEAD
 .venv/bin/meiva root install                                   # run the root from the release
 .venv/bin/meiva root status
 ```
 
-`meiva update` stages a release from the checkout's `HEAD`, points `current` at it, starts the
+`meiva update` stages a release from the named commit (`HEAD` here), points `current` at it, starts the
 Host services and waits for their health checks. If a check fails the Host stays where it
 stopped and the command exits nonzero. The last `meiva root install` moves `meiva-root` off the
 checkout's interpreter, so later updates also update the root.
@@ -192,8 +192,8 @@ the CLI is signed in on this machine.
 
 ### How to update
 
-Run `meiva update` (every Host: `meiva update --all`) from a checkout that contains the new
-commit. A failed update stays where it stopped, so repair it by hand; see
+Run `meiva update --repo <checkout> --ref <sha>` (every Host: add `--all`) with a checkout that
+contains the new commit. A failed update stays where it stopped, so repair it by hand; see
 [the runbook](docs/conventions/runbook.md#updating-a-networked-cluster). Never `git pull` by hand
 on a production checkout.
 

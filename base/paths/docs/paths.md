@@ -86,10 +86,7 @@ $MEIVA_NODE_HOME/
   from it). Do not compose `meiva_home() / "workspaces"` elsewhere.
 - The home is `MEIVA_HOME` when set, else `~/.meiva`
   (`base/paths/home.py:resolve_meiva_home`), never from cwd and never from a
-  flag: no pointer file, no checkout claim, no in-process override. A home that
-  carries its own `<home>/source` checkout is operated only by that checkout's code
-  (`base.paths.home.home_checkout_error(repo, home=home)`; `prod_service_checkout_error` applies it to
-  service launches). Cluster identity **is** this path — there is no cluster name;
+  flag: no pointer file, no checkout claim, no in-process override. Cluster identity **is** this path — there is no cluster name;
   see [the base overview](../../../meiva_meta_harness/docs/base/base.md).
 - **`scratch.py` owns the process's temporary space.** `ScratchSpace` is the port a module takes
   when it needs a directory for one call that no caller holds (a per-install staging tree, a

@@ -60,45 +60,6 @@ _REAP_TIMEOUT_S = 5.0
 # drain the new hang — the whole defect one layer down.
 _DRAIN_TIMEOUT_S = 5.0
 
-# meiva:note
-# The entry module an agent exec-domain session leader runs. The exec spawn
-# makes its root the session leader (`start_new_session`) and runs
-# `meiva_harness.agent.execution.child` directly (`meiva_harness/agent/graph/exec/_subprocess.py::spawn_exec_child`).
-# Compared as whole argv elements: the token is one exact argument, never a substring.
-EXEC_DOMAIN_SESSION_ENTRIES = frozenset({"meiva_harness.agent.execution.child"})
-
-
-# meiva:note
-# The agent exec domain this process runs inside — the entry module of this
-# process's session leader (`meiva_harness.agent.execution.child`), or
-# None when this process is not in an exec-domain session.
-#
-# Membership, not ancestry: the exec root calls setsid (its spawn passes
-# `start_new_session`), and `ExecProcessDomain.kill_and_reap()` SIGKILLs its process
-# group as the tool call returns, while `sh -c "nohup meiva … &"` reparents the
-# child out of any covered lineage WITHOUT leaving the session — the
-# stranding case: a restart that passed the ancestry guard was
-# group-killed mid-drain and left the host paused. The session id is the
-# widest cheap probe: every member still shares it after reparenting, and a
-# member that re-arranged its process group (interactive job control) is
-# refused too — deliberately, because the leg is still tied to an ephemeral
-# call, not only to the kill that call performs. The env marker is not usable
-# for this: `meiva_meta_harness.cli.main` clears `MEIVA_PROCESS_PROFILE` before any dispatch
-# (`docs/decisions/runtime/config/2026-08-24-cli-full-settings-profile.md`) and session shells
-# carry the exec request/result files and agent id as well, so only the
-# session's identity discriminates.
-#
-# A session whose leader already exited reads as None — the argv evidence is
-# gone with it, and the domain's own teardown is already in flight by then.
-def hosting_exec_domain() -> str | None:
-    cmdline = process_cmdline(os.getsid(0))
-    if cmdline is None:
-        return None
-    for argument in cmdline:
-        if argument in EXEC_DOMAIN_SESSION_ENTRIES:
-            return argument
-    return None
-
 
 def process_alive(pid: int) -> bool:
     """Liveness probe.
