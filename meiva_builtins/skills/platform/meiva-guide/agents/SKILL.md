@@ -177,3 +177,8 @@ without per-agent overrides continue to follow host configuration.
 To change an agent's model, harness or reasoning effort after spawn, run
 `meiva agents configure <id> --model <model> [--harness <harness>] [--reasoning-effort <effort>]`;
 it applies to subsequent turns.
+
+To move an agent to another machine, run
+`meiva agents transfer <id> --to <machine> --message <reason>`. The agent keeps its history
+and workspace; its shell processes are stopped. If the command says the move is committed
+but not finished, run the command it prints again.

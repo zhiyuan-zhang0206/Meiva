@@ -1,13 +1,28 @@
 """What the two Hosts of a move say to each other."""
 
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from enum import StrEnum
-from typing import Protocol
+from typing import Annotated, Protocol
 from uuid import UUID
+
+from pydantic import Field
 
 from base.api_contracts.agent_contract import Harness
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig, StrictJSON
 from meiva_meta_harness.agent_host.transfer.manifest import Root
+
+# The local command a Host takes to move an Agent.
+MOVE_PATH = "/host-local/agents/move"
+# It names files on both Hosts, so only the shape the source makes is taken.
+TransferId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+
+
+class MoveLine(StrictJSON):
+    """One line of the reply to the move command: progress, or how it ended."""
+
+    line: str | None = None
+    done: bool = False
+    error: str | None = None
 
 
 class CheckRequest(StrictJSON):
@@ -31,7 +46,7 @@ class CheckReply(StrictJSON):
 
 
 class ActivateRequest(StrictJSON):
-    transfer_id: str
+    transfer_id: TransferId
     entry: AgentConfig
     """The registry entry as the target keeps it, with the workspace at its path there."""
     runtime: tuple[str | None, bool] | None = None
@@ -51,6 +66,21 @@ class ActivateReply(StrictJSON):
     reason: str | None = None
 
 
+class AbandonRequest(StrictJSON):
+    """Give up a transfer, unless the target already has the Agent."""
+
+    agent: UUID
+    transfer_id: TransferId
+
+
+class AbandonReply(StrictJSON):
+    present: bool
+
+
+# Which of the other Hosts has the Agent; None for one that did not answer.
+type Holders = Callable[[], Awaitable[Mapping[str, bool | None]]]
+
+
 class Target(Protocol):
     """The Host an Agent moves to, as the source reaches it."""
 
@@ -61,3 +91,7 @@ class Target(Protocol):
         ...
 
     async def activate(self, request: ActivateRequest) -> ActivateReply: ...
+
+    async def abandon(self, request: AbandonRequest) -> AbandonReply:
+        """After a reply that it does not have the Agent, it never will from this transfer."""
+        ...

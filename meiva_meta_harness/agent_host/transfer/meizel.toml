@@ -1,4 +1,4 @@
-exports = ["manifest.py", "pack.py", "place.py", "receive.py", "snapshot.py", "staging.py", "tests"]
+exports = ["manifest.py", "pack.py", "place.py", "receive.py", "snapshot.py", "staging.py", "tree.py", "tests"]
 
 [uses]
 "pack.py" = ["manifest.py", "tree.py"]

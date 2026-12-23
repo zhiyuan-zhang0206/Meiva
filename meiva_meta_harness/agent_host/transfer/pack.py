@@ -17,7 +17,7 @@ from .manifest import (
     Digests,
     Header,
 )
-from .tree import CHUNK_BYTES, walk
+from .tree import CHUNK_BYTES, Tree, walk
 
 _log = logging.getLogger(__name__)
 
@@ -40,11 +40,12 @@ class Size:
     bytes: int
 
 
-def measure(sources: Iterable[Path]) -> Size:
-    """What packing these will send, to say before it starts."""
+def measure(sources: Iterable[Path], *, tree: Tree = walk) -> Size:
+    """What packing these will send, to say before it starts. An estimate: the Agent may still
+    be running, so what disappears while it is counted is left out."""
     files = total = 0
     for source in sources:
-        for _, _, found in walk(source):
+        for _, _, found in tree(source, missing_ok=True):
             if stat.S_ISREG(found.st_mode):
                 files += 1
                 total += found.st_size

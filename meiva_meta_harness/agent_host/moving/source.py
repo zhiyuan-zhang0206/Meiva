@@ -8,7 +8,7 @@ request run again finishes the move.
 import asyncio
 import logging
 import shutil
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID
@@ -23,9 +23,23 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registr
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.birth_workers import BirthWorkers
 from meiva_meta_harness.agent_host.transfer.manifest import Root
-from meiva_meta_harness.agent_host.transfer.pack import PackItem, Size, measure, pack
+from meiva_meta_harness.agent_host.transfer.pack import (
+    PackItem,
+    Size,
+    SourceChangedError,
+    measure,
+    pack,
+)
+from meiva_meta_harness.agent_host.transfer.tree import Tree, walk
 
-from .contracts import ActivateRequest, Activation, CheckRequest, Target
+from .contracts import (
+    AbandonRequest,
+    ActivateRequest,
+    Activation,
+    CheckRequest,
+    Holders,
+    Target,
+)
 from .decide import moved_notice, rerun_command, source_refusal
 from .host_task import run_to_end
 from .records import Roots, archive, originals, pack_items, used_sessions
@@ -49,9 +63,39 @@ def _unfinished(agent: UUID, move: Move, why: str) -> MoveUnfinishedError:
     )
 
 
+def _require_nowhere(holders: Mapping[str, bool | None]) -> None:
+    having = sorted(host for host, has in holders.items() if has)
+    if having:
+        raise MoveRefusedError(f"the Agent is on {', '.join(having)}: it cannot run here too")
+    silent = sorted(host for host, has in holders.items() if has is None)
+    if silent:
+        raise MoveRefusedError(
+            f"every Host must say it does not have the Agent; not answering: {', '.join(silent)}"
+        )
+
+
 def _require_closed(*, closed: bool) -> None:
     if not closed:
         raise MoveRefusedError("the CLI of its session could not be closed")
+
+
+async def _deliver(target: Target, transfer_id: str, bundle: Iterator[bytes]) -> None:
+    """Send the bundle; a file that could not be read here is named, however the target saw it."""
+    failed: list[Exception] = []
+
+    def noting() -> Iterator[bytes]:
+        try:
+            yield from bundle
+        except (OSError, SourceChangedError) as error:
+            failed.append(error)
+            raise
+
+    try:
+        await target.receive(transfer_id, noting())
+    except Exception as error:
+        if failed:
+            raise MoveRefusedError(f"a file changed while it was sent: {failed[0]}") from error
+        raise
 
 
 def _megabytes(size: int) -> str:
@@ -75,6 +119,7 @@ class SourceHost:
     roots: Roots
     commit: str | None
     new_transfer_id: Callable[[], UUID]
+    tree: Tree = walk
     _busy: set[UUID] = field(default_factory=set[UUID])
 
     @property
@@ -127,6 +172,38 @@ class SourceHost:
             elif (move.target, move.message) != (target_node, message):
                 raise _unfinished(agent, move, "it was committed with another target or message")
             await self._finish(entry, move, target, report)
+        finally:
+            self._busy.discard(agent)
+
+    async def cancel(
+        self, agent: UUID, target: Target, others: Holders, report: Callable[[str], None]
+    ) -> None:
+        """Keep an Agent whose committed move cannot be finished, once no Host has it: the
+        target never will, and every one of `others`, the rest of the cluster, says so."""
+        if agent in self._busy:
+            raise MoveRefusedError("this Agent is already being moved")
+        self._busy.add(agent)
+        work = self._cancel(agent, target, others, report)
+        await run_to_end(self.workers.tasks, self.workers.stop, work)
+
+    async def _cancel(
+        self, agent: UUID, target: Target, others: Holders, report: Callable[[str], None]
+    ) -> None:
+        try:
+            entry = await asyncio.to_thread(self.registry.entry, agent)
+            if entry is None or (move := entry.moving) is None:
+                raise MoveRefusedError("this Agent has no unfinished move on this host")
+            reply = await target.abandon(AbandonRequest(agent=agent, transfer_id=move.transfer_id))
+            if reply.present:
+                raise MoveRefusedError(
+                    f"{move.target} has the Agent: run the move again to finish it"
+                )
+            # Asked only now: a target that moved the Agent on removed its row after the next
+            # Host had it, and it takes no more from this move, so no Host is missed.
+            _require_nowhere(await others())
+            await asyncio.to_thread(self.registry.set_moving, agent, None)
+            await self._keep(agent, run=entry.activate)
+            report("the move is cancelled: the Agent stays on this host")
         finally:
             self._busy.discard(agent)
 
@@ -192,7 +269,7 @@ class SourceHost:
                 self._items, entry, sessions, theirs, move, staging, notice
             )
             chunks = _counted(pack(move.transfer_id, items), size.bytes, report)
-            await target.receive(move.transfer_id, chunks)
+            await _deliver(target, move.transfer_id, chunks)
             await asyncio.to_thread(self.registry.set_moving, agent, move)
         # Not on a cancel: only the Host stopping cancels, a thread may still be writing the
         # registry row, and the next start reads it.
@@ -233,7 +310,7 @@ class SourceHost:
 
     def _size(self, entry: AgentConfig, sessions: frozenset[tuple[str, str]]) -> Size:
         found = originals(self.roots, entry.agent, entry.workspace, sessions)
-        return measure(path for _, path in found)
+        return measure((path for _, path in found), tree=self.tree)
 
     def _items(
         self,
@@ -306,5 +383,6 @@ class SourceHost:
                 home / "state" / "moved" / move.transfer_id,
             )
         self.shells.forget(agent)
+        self.workers.harness.store.forget(agent)
         # The row last: until it is gone this Host still says it has the Agent.
         self.registry.remove(agent)

@@ -9,7 +9,10 @@ import asyncio
 import logging
 import random
 from collections.abc import Awaitable, Callable, Coroutine, Iterable
+from contextlib import AbstractAsyncContextManager
 from typing import Protocol
+
+import httpx
 
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
     SilentHostsError,
@@ -128,6 +131,13 @@ async def ask_owner(
     with classified_send():
         async with asyncio.timeout(timeout if total else None):
             return await exchange.post_peer(host, path, request, limit=limit, timeout_s=timeout)
+
+
+async def stream_owner(
+    exchange: AgentMessagePeerExchange, host: str, path: str, request: bytes
+) -> AbstractAsyncContextManager[httpx.Response]:
+    """As `ask_owner`, for a reply that is read while it arrives; only silence ends the wait."""
+    return await exchange.stream_peer(host, path, request)
 
 
 async def find_owner[Claim](

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import threading
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import psutil
@@ -21,6 +23,7 @@ from meiva_meta_harness.agent_host.moving.contracts import (
     ActivateReply,
     ActivateRequest,
     Activation,
+    Holders,
 )
 from meiva_meta_harness.agent_host.moving.source import (
     MoveRefusedError,
@@ -29,6 +32,7 @@ from meiva_meta_harness.agent_host.moving.source import (
 from meiva_meta_harness.agent_host.moving.target import TargetHost
 from meiva_meta_harness.agent_host.transfer.manifest import Destination, Root
 from meiva_meta_harness.agent_host.transfer.pack import PackItem, pack
+from meiva_meta_harness.agent_host.transfer.tree import walk
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
@@ -364,3 +368,124 @@ async def test_a_receive_given_up_leaves_nothing_behind(tmp_path: Path) -> None:
         assert not list(beta.meiva_home.glob(".meiva-transfer-*"))
         assert not (beta.home / "state" / "transfer" / transfer).exists()
         assert alpha.registry.entry(AGENT) is not None
+
+
+async def test_a_cancelled_move_stays_and_a_late_ask_to_activate_takes_nothing(
+    tmp_path: Path,
+) -> None:
+    async with two_hosts(tmp_path) as (alpha, beta):
+        await _answered(alpha, "before")
+        unsent = _Unsent(beta.target)
+        with pytest.raises(MoveUnfinishedError):
+            await alpha.source.move(AGENT, "beta", "why", unsent, lambda _: None)
+
+        await alpha.source.cancel(AGENT, Direct(beta.target), _holders({}), lambda _: None)
+        late = await beta.target.activate(unsent.requests[0])
+
+        assert late.outcome is Activation.UNKNOWN
+        assert beta.registry.entry(AGENT) is None
+        await _answered(alpha, "after")
+
+
+async def test_a_move_the_target_has_taken_cannot_be_cancelled(tmp_path: Path) -> None:
+    async with two_hosts(tmp_path) as (alpha, beta):
+        await _answered(alpha, "before")
+        with pytest.raises(MoveUnfinishedError):
+            await alpha.source.move(
+                AGENT,
+                "beta",
+                "why",
+                Direct(beta.target, fail="activate", after=True),
+                lambda _: None,
+            )
+
+        with pytest.raises(MoveRefusedError):
+            await alpha.source.cancel(AGENT, Direct(beta.target), _holders({}), lambda _: None)
+
+        entry = alpha.registry.entry(AGENT)
+        assert entry is not None and entry.moving is not None
+
+
+def _holders(answers: dict[str, bool | None]) -> Holders:
+    async def asked() -> dict[str, bool | None]:
+        return answers
+
+    return asked
+
+
+@pytest.mark.parametrize("third", [True, None], ids=["has it", "does not answer"])
+async def test_a_move_is_not_cancelled_unless_every_other_host_says_it_lacks_the_agent(
+    tmp_path: Path, third: bool | None
+) -> None:
+    async with two_hosts(tmp_path) as (alpha, beta):
+        await _answered(alpha, "before")
+        with pytest.raises(MoveUnfinishedError):
+            await alpha.source.move(AGENT, "beta", "why", _Unsent(beta.target), lambda _: None)
+
+        with pytest.raises(MoveRefusedError, match="gamma"):
+            await alpha.source.cancel(
+                AGENT, Direct(beta.target), _holders({"gamma": third}), lambda _: None
+            )
+
+        entry = alpha.registry.entry(AGENT)
+        assert entry is not None and entry.moving is not None
+
+
+async def test_a_file_that_goes_away_while_the_size_is_counted_does_not_stop_the_move(
+    tmp_path: Path,
+) -> None:
+    async with two_hosts(tmp_path) as (alpha, beta):
+        await _answered(alpha, "before")
+        entry = alpha.registry.entry(AGENT)
+        assert entry is not None
+        first, second = entry.workspace / "a.tmp", entry.workspace / "b.tmp"
+        _ = first.write_text("x")
+        _ = second.write_text("x")
+
+        def removing(root: Path, *, missing_ok: bool) -> Iterator[tuple[str, Path, os.stat_result]]:
+            for name, path, found in walk(root, missing_ok=missing_ok):
+                # Its directory is listed by now, so the count still expects the second file.
+                if path == first:
+                    second.unlink()
+                yield name, path, found
+
+        source = replace(alpha.source, tree=removing)
+        await source.move(AGENT, "beta", "why", Direct(beta.target), lambda _: None)
+
+        assert beta.registry.entry(AGENT) is not None
+        assert not second.exists()
+
+
+class _RemovesWhilePacked(Direct):
+    """Removes a file once the listing that holds it is taken and before it is read."""
+
+    def __init__(self, target: TargetHost, after: bytes, victim: Path) -> None:
+        super().__init__(target)
+        self.after, self.victim = after, victim
+
+    async def receive(self, transfer_id: str, bundle: Iterator[bytes]) -> None:
+        def removing() -> Iterator[bytes]:
+            for chunk in bundle:
+                yield chunk
+                if self.after in chunk:
+                    self.victim.unlink(missing_ok=True)
+
+        await self.target.receive(transfer_id, removing())
+
+
+async def test_a_file_that_goes_away_while_it_is_packed_keeps_the_agent_and_is_named(
+    tmp_path: Path,
+) -> None:
+    async with two_hosts(tmp_path) as (alpha, beta):
+        await _answered(alpha, "before")
+        entry = alpha.registry.entry(AGENT)
+        assert entry is not None
+        _ = (entry.workspace / "a.tmp").write_text("the first file")
+        _ = (entry.workspace / "b.tmp").write_text("x")
+        target = _RemovesWhilePacked(beta.target, b"the first file", entry.workspace / "b.tmp")
+
+        with pytest.raises(MoveRefusedError, match=r"b\.tmp"):
+            await alpha.source.move(AGENT, "beta", "why", target, lambda _: None)
+
+        assert beta.registry.entry(AGENT) is None
+        await _answered(alpha, "after")

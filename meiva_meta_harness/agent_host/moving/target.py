@@ -28,6 +28,8 @@ from meiva_meta_harness.agent_host.transfer.receive import receive
 from meiva_meta_harness.agent_host.transfer.staging import discard, read_manifest
 
 from .contracts import (
+    AbandonReply,
+    AbandonRequest,
     ActivateReply,
     ActivateRequest,
     Activation,
@@ -145,6 +147,17 @@ class TargetHost:
             await self._run(agent)
             await asyncio.to_thread(discard, self._record(request.transfer_id), self.roots)
             return ActivateReply(outcome=Activation.ACTIVATED)
+
+    async def abandon(self, request: AbandonRequest) -> AbandonReply:
+        return await run_to_end(self.workers.tasks, self.workers.stop, self._abandon(request))
+
+    async def _abandon(self, request: AbandonRequest) -> AbandonReply:
+        # Behind any activation that is running, and before any that has yet to arrive.
+        async with self._activating.setdefault(request.agent, asyncio.Lock()):
+            if await asyncio.to_thread(self.registry.entry, request.agent) is not None:
+                return AbandonReply(present=True)
+            await asyncio.to_thread(discard, self._record(request.transfer_id), self.roots)
+            return AbandonReply(present=False)
 
     async def _take(self, request: ActivateRequest) -> ActivateReply | None:
         """Place the files and register the Agent; the reply when that cannot be done."""
