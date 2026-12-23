@@ -10,6 +10,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import Final
 
@@ -33,6 +34,13 @@ _SELECT_ENTRY: Final[str] = (
     "SELECT json_set(entry_json, '$.runner', runner) FROM host_agent_registry WHERE agent_uuid = ?"
 )
 _TEXT = TypeAdapter(tuple[str])
+
+
+class TransferVerdict(StrEnum):
+    """What this Host, as the target of a move, has decided about one transfer. Written once."""
+
+    ACCEPTED = "accepted"
+    GIVEN_UP = "given-up"
 
 
 class RegistryConflictError(ValueError):
@@ -139,4 +147,24 @@ def _put_document(conn: sqlite3.Connection, name: str, body: str, recorded_at: s
         "ON CONFLICT (name) DO UPDATE SET body_json = excluded.body_json, "
         "updated_at = excluded.updated_at",
         (name, body, recorded_at),
+    )
+
+
+def transfer_verdict(conn: sqlite3.Connection, transfer_id: str) -> TransferVerdict | None:
+    row = object_of(
+        conn.execute(
+            "SELECT body_json FROM host_registry_documents WHERE name = ?",
+            (f"move:{transfer_id}",),
+        ).fetchone
+    )
+    return None if row is None else TransferVerdict(_TEXT.validate_python(row, strict=True)[0])
+
+
+def decide_transfer(
+    conn: sqlite3.Connection, transfer_id: str, verdict: TransferVerdict, *, recorded_at: str
+) -> None:
+    """Fails on a transfer that is already decided: a verdict is never replaced."""
+    _ = conn.execute(
+        "INSERT INTO host_registry_documents (name, body_json, updated_at) VALUES (?, ?, ?)",
+        (f"move:{transfer_id}", verdict.value, recorded_at),
     )

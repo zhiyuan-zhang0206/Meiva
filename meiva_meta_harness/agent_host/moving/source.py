@@ -8,7 +8,7 @@ request run again finishes the move.
 import asyncio
 import logging
 import shutil
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID
@@ -37,7 +37,6 @@ from .contracts import (
     ActivateRequest,
     Activation,
     CheckRequest,
-    Holders,
     Target,
 )
 from .decide import moved_notice, source_refusal
@@ -62,17 +61,6 @@ class MoveUnfinishedError(RuntimeError):
 
 def _unfinished(move: Move, why: str) -> MoveUnfinishedError:
     return MoveUnfinishedError(f"The move is committed but not finished ({why}).", move.target)
-
-
-def _require_nowhere(holders: Mapping[str, bool | None]) -> None:
-    having = sorted(host for host, has in holders.items() if has)
-    if having:
-        raise MoveRefusedError(f"the Agent is on {', '.join(having)}: it cannot run here too")
-    silent = sorted(host for host, has in holders.items() if has is None)
-    if silent:
-        raise MoveRefusedError(
-            f"every Host must say it does not have the Agent; not answering: {', '.join(silent)}"
-        )
 
 
 def _require_closed(*, closed: bool) -> None:
@@ -178,34 +166,34 @@ class SourceHost:
         finally:
             self._busy.discard(agent)
 
-    async def cancel(
-        self, agent: UUID, target: Target, others: Holders, report: Callable[[str], None]
-    ) -> None:
-        """Keep an Agent whose committed move cannot be finished, once no Host has it: the
-        target never will, and every one of `others`, the rest of the cluster, says so."""
+    async def cancel(self, agent: UUID, target: Target, report: Callable[[str], None]) -> None:
+        """Keep an Agent whose committed move cannot be finished: only once the target says it
+        did not accept the move, and by saying so never will."""
         if agent in self._busy:
             raise MoveRefusedError("this Agent is already being moved")
         self._busy.add(agent)
-        work = self._cancel(agent, target, others, report)
+        work = self._cancel(agent, target, report)
         await run_to_end(self.workers.tasks, self.workers.stop, work)
 
-    async def _cancel(
-        self, agent: UUID, target: Target, others: Holders, report: Callable[[str], None]
-    ) -> None:
+    async def _cancel(self, agent: UUID, target: Target, report: Callable[[str], None]) -> None:
         try:
             entry = await asyncio.to_thread(self.registry.entry, agent)
             if entry is None or (move := entry.moving) is None:
                 raise MoveRefusedError("this Agent has no unfinished move on this host")
-            reply = await target.abandon(AbandonRequest(agent=agent, transfer_id=move.transfer_id))
-            if reply.present:
+            try:
+                reply = await target.abandon(
+                    AbandonRequest(agent=agent, transfer_id=move.transfer_id)
+                )
+            except Exception as error:
                 raise MoveRefusedError(
-                    f"{move.target} has the Agent: run the move again to finish it"
+                    f"{move.target} could not be asked, so nothing is changed: {error}"
+                ) from error
+            if reply.accepted:
+                raise MoveRefusedError(
+                    f"the Agent has already moved to {move.target}: run the move again to finish it"
                 )
             if reply.left:
                 report(f"left on {move.target}, changed since: {', '.join(reply.left)}")
-            # Asked only now: a target that moved the Agent on removed its row after the next
-            # Host had it, and it takes no more from this move, so no Host is missed.
-            _require_nowhere(await others())
             await asyncio.to_thread(self.registry.set_moving, agent, None)
             await self._keep(agent, run=entry.activate)
             report("the move is cancelled: the Agent stays on this host")

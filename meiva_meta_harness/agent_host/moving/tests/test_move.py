@@ -29,7 +29,6 @@ from meiva_meta_harness.agent_host.moving.contracts import (
     Activation,
     CheckReply,
     CheckRequest,
-    Holders,
 )
 from meiva_meta_harness.agent_host.moving.source import (
     MoveRefusedError,
@@ -405,53 +404,46 @@ async def test_a_cancelled_move_stays_and_a_late_ask_to_activate_takes_nothing(
         with pytest.raises(MoveUnfinishedError):
             await alpha.source.move(AGENT, "beta", "why", unsent, lambda _: None)
 
-        await alpha.source.cancel(AGENT, Direct(beta.target), _holders({}), lambda _: None)
+        await alpha.source.cancel(AGENT, Direct(beta.target), lambda _: None)
         late = await beta.target.activate(unsent.requests[0])
 
-        assert late.outcome is Activation.UNKNOWN
+        assert late.outcome is Activation.REFUSED
         assert beta.registry.entry(AGENT) is None
         await _answered(alpha, "after")
 
 
-async def test_a_move_the_target_has_taken_cannot_be_cancelled(tmp_path: Path) -> None:
+@pytest.mark.parametrize("since", ["the Agent moved on", "there was no record of it yet"])
+async def test_a_move_the_target_has_taken_cannot_be_cancelled(tmp_path: Path, since: str) -> None:
     async with two_hosts(tmp_path) as (alpha, beta):
         await _answered(alpha, "before")
+        target = Direct(beta.target, fail="activate", after=True)
         with pytest.raises(MoveUnfinishedError):
-            await alpha.source.move(
-                AGENT,
-                "beta",
-                "why",
-                Direct(beta.target, fail="activate", after=True),
-                lambda _: None,
-            )
+            await alpha.source.move(AGENT, "beta", "why", target, lambda _: None)
+        if since == "the Agent moved on":
+            _ = await beta.workers.release(AGENT)
+            beta.registry.remove(AGENT)
+        else:
+            # A move an earlier version accepted left only the Agent itself.
+            with beta.registry.write() as conn:
+                _ = conn.execute("DELETE FROM host_registry_documents WHERE name LIKE 'move:%'")
 
-        with pytest.raises(MoveRefusedError):
-            await alpha.source.cancel(AGENT, Direct(beta.target), _holders({}), lambda _: None)
+        with pytest.raises(MoveRefusedError, match="already moved to beta"):
+            await alpha.source.cancel(AGENT, Direct(beta.target), lambda _: None)
 
         entry = alpha.registry.entry(AGENT)
         assert entry is not None and entry.moving is not None
+        await alpha.source.move(AGENT, "beta", "why", Direct(beta.target), lambda _: None)
+        assert alpha.registry.entry(AGENT) is None
 
 
-def _holders(answers: dict[str, bool | None]) -> Holders:
-    async def asked() -> dict[str, bool | None]:
-        return answers
-
-    return asked
-
-
-@pytest.mark.parametrize("third", [True, None], ids=["has it", "does not answer"])
-async def test_a_move_is_not_cancelled_unless_every_other_host_says_it_lacks_the_agent(
-    tmp_path: Path, third: bool | None
-) -> None:
+async def test_a_move_is_not_cancelled_while_the_target_cannot_be_asked(tmp_path: Path) -> None:
     async with two_hosts(tmp_path) as (alpha, beta):
         await _answered(alpha, "before")
         with pytest.raises(MoveUnfinishedError):
             await alpha.source.move(AGENT, "beta", "why", _Unsent(beta.target), lambda _: None)
 
-        with pytest.raises(MoveRefusedError, match="gamma"):
-            await alpha.source.cancel(
-                AGENT, Direct(beta.target), _holders({"gamma": third}), lambda _: None
-            )
+        with pytest.raises(MoveRefusedError, match="beta"):
+            await alpha.source.cancel(AGENT, Direct(beta.target, fail="abandon"), lambda _: None)
 
         entry = alpha.registry.entry(AGENT)
         assert entry is not None and entry.moving is not None

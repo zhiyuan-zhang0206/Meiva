@@ -65,7 +65,7 @@ def add_host_parsers(
     act.add_argument(
         "--cancel",
         action="store_true",
-        help="keep the Agent where it was: only after the target says it does not have it",
+        help="keep the Agent where it was: only if the target says it has not accepted it",
     )
     transfer.add_argument(
         "--message", help="why it moves, for the Agent to read; not needed to finish a move"

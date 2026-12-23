@@ -18,6 +18,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.host_she
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import TransferVerdict
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.birth_workers import BirthWorkers
 from meiva_meta_harness.agent_host.transfer.manifest import Root
 from meiva_meta_harness.agent_host.transfer.place import (
@@ -113,6 +114,8 @@ class TargetHost:
         return CheckReply(present=present, refusal=refusal, roots=roots)
 
     async def receive(self, transfer_id: str, bundle: Iterator[bytes]) -> None:
+        if await asyncio.to_thread(self.registry.transfer_verdict, transfer_id) is not None:
+            raise ValueError("this transfer is already decided here")
         record = self._record(transfer_id)
         given_up = threading.Event()
         reading = asyncio.ensure_future(
@@ -158,10 +161,12 @@ class TargetHost:
     async def _abandon(self, request: AbandonRequest) -> AbandonReply:
         # Behind any activation that is running, and before any that has yet to arrive.
         async with self._activating.setdefault(request.agent, asyncio.Lock()):
-            if await asyncio.to_thread(self.registry.entry, request.agent) is not None:
-                return AbandonReply(present=True)
+            if not await asyncio.to_thread(
+                self.registry.give_up_move, request.agent, request.transfer_id
+            ):
+                return AbandonReply(accepted=True)
             left = await asyncio.to_thread(self._undo, request.agent, request.transfer_id)
-            return AbandonReply(present=False, left=left)
+            return AbandonReply(accepted=False, left=left)
 
     def _undo(self, agent: UUID, transfer_id: str) -> tuple[str, ...]:
         """Take back all a transfer left of an Agent this Host never registered: the files it
@@ -185,6 +190,13 @@ class TargetHost:
         """Place the files and register the Agent; the reply when that cannot be done."""
         if await asyncio.to_thread(self.registry.entry, request.entry.agent) is not None:
             return None
+        match await asyncio.to_thread(self.registry.transfer_verdict, request.transfer_id):
+            case TransferVerdict.ACCEPTED:
+                return None  # It was here and has moved on.
+            case TransferVerdict.GIVEN_UP:
+                return ActivateReply(outcome=Activation.REFUSED, reason="the move was cancelled")
+            case None:
+                pass
         record = self._record(request.transfer_id)
         manifest = await asyncio.to_thread(read_manifest, record)
         if manifest is None:
@@ -208,7 +220,7 @@ class TargetHost:
         agent = request.entry.agent
         self.workers.harness.store.adopt(agent, request.runtime)
         self.shells.adopt_session_index(agent, request.next_shell)
-        self.registry.register(request.entry)
+        self.registry.accept_move(request.entry, request.transfer_id)
 
     async def _run(self, agent: UUID) -> None:
         entry = await asyncio.to_thread(self.registry.entry, agent)

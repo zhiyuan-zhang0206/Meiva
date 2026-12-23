@@ -247,7 +247,7 @@ async def two_hosts(tmp_path: Path) -> AsyncGenerator[tuple[Machine, Machine]]:
 
 
 class Direct:
-    """The target reached in this process, with a fault to raise at one of its three calls."""
+    """The target reached in this process, with a fault to raise at one of its calls."""
 
     def __init__(self, target: TargetHost, *, fail: str = "", after: bool = False) -> None:
         self.target, self.fail, self.after = target, fail, after
@@ -274,4 +274,5 @@ class Direct:
         return reply
 
     async def abandon(self, request: AbandonRequest) -> AbandonReply:
+        self._raise("abandon", after=False)
         return await self.target.abandon(request)
