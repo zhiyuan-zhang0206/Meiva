@@ -13,9 +13,6 @@ use serde::{Deserialize, Serialize};
 pub const MAX_TITLE_CHARS: usize = 1024;
 pub const MAX_BODY_CHARS: usize = 1024;
 pub const MAX_TAG_CHARS: usize = 128;
-/// Largest numeric Agent alias the browser wire contract can represent exactly.
-#[cfg(test)]
-pub const MAX_ALIAS: i64 = 9_007_199_254_740_991;
 
 /// What a notification tap hands back to the bridge: the tapped tag and the agent UUID stored
 /// with that notification when it was shown.
