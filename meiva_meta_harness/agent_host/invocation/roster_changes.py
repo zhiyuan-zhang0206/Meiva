@@ -1,6 +1,6 @@
 """Something the user's Agent list is built from has changed.
 
-A change on disk is heard from `base.db.sqlite.schema.on_commit`, which misses none. What the
+A change on disk is heard from `base.db.sqlite.commit_signal`, which misses none. What the
 list also reads from memory is kept in the containers here, which report their own writes, and
 in the few objects that call `mark` themselves. Time is the third source: the reader arms a
 timer for what expires (`roster_feed`)."""
@@ -11,7 +11,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Self, overload, override
 
-from base.db.sqlite.schema import on_commit
+from base.db.sqlite.commit_signal import on_commit
 
 
 class Changes:

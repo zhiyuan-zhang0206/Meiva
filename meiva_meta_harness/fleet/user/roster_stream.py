@@ -9,9 +9,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import Counter
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
@@ -23,14 +23,14 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import
     roster_rows,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.contracts import RosterFocus
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.roster_feed import (
+from meiva_meta_harness.domain.peer_contract.trust import canonical_json
+from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
+from meiva_meta_harness.fleet.ask import PULL_TIMEOUT_S, stream_owner
+from meiva_meta_harness.fleet.listener import StreamPeerRoute
+from meiva_meta_harness.fleet.user.roster_feed import (
     RosterFeed,
     RosterPart,
 )
-from meiva_meta_harness.domain.peer_contract.trust import canonical_json
-from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
-from meiva_meta_harness.fleet.ask import PULL_TIMEOUT_S
-from meiva_meta_harness.fleet.listener import StreamPeerRoute
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
 
 _log = logging.getLogger(__name__)
@@ -71,7 +71,6 @@ def _event(value: dict[str, object]) -> bytes:
     return b"data: " + canonical_json(value) + b"\n\n"
 
 
-_PING = _event({"type": "ping"})
 _ROWS: TypeAdapter[list[dict[str, object]]] = TypeAdapter(list[dict[str, object]])
 
 
@@ -136,6 +135,47 @@ class _Held:
         self.part = RosterPart(
             frame.seq, frame.release, snapshot, frame.notifications, frame.schedules
         )
+
+
+@dataclass(slots=True)
+class _PageSent:
+    """What one page's stream already carried."""
+
+    rows: _Sent = field(default_factory=lambda: _Sent({}))
+    unavailable: list[str] = field(default_factory=list[str])
+    hosts: dict[str, object] = field(default_factory=dict[str, object])
+    notifications: dict[str, str] | None = None
+    schedules: dict[str, str] | None = None
+
+    def frames(
+        self, rows: dict[str, object], parts: dict[str, RosterPart], unavailable: list[str]
+    ) -> Iterator[bytes]:
+        """The frames that bring the page up to `parts`."""
+        agents, removed = _diff(self.rows, rows)
+        hosts: dict[str, object] = {
+            node: {"seq": part.seq, "release": part.release} for node, part in parts.items()
+        }
+        reset, self.rows.started = not self.rows.started, True
+        if reset or agents or removed or unavailable != self.unavailable or hosts != self.hosts:
+            self.unavailable, self.hosts = unavailable, hosts
+            yield _event(
+                {
+                    "type": "roster",
+                    "reset": reset,
+                    "agents": agents,
+                    "removed": removed,
+                    "unavailable_hosts": unavailable,
+                    "hosts": hosts,
+                }
+            )
+        notified = {node: part.notifications for node, part in parts.items()}
+        if notified != self.notifications:
+            self.notifications = notified
+            yield _event({"type": "changed", "kind": "notifications"})
+        scheduled = {node: part.schedules for node, part in parts.items()}
+        if scheduled != self.schedules:
+            self.schedules = scheduled
+            yield _event({"type": "changed", "kind": "schedules"})
 
 
 class RosterStreams:
@@ -213,8 +253,9 @@ class RosterStreams:
 
     async def _read(self, node: str, exchange: AgentMessagePeerExchange) -> None:
         request = PeerRosterRequest(ingress=self.feed.api.node, focuses=tuple(self._dialled))
-        async with await exchange.stream_peer(
-            node, ROSTER_STREAM_PEER_PATH, request.model_dump_json().encode()
+        # Each Host owns its own part, so this is a held read from its owner.
+        async with await stream_owner(
+            exchange, node, ROSTER_STREAM_PEER_PATH, request.model_dump_json().encode()
         ) as response:
             held = _Held({}, {})
             async for line in response.aiter_lines():
@@ -258,16 +299,13 @@ class RosterStreams:
     async def _frames(
         self, focus: RosterFocus | None, changed: asyncio.Event
     ) -> AsyncGenerator[bytes]:
-        sent = _Sent({})
-        unavailable: list[str] = []
-        hosts: dict[str, object] = {}
-        kinds: dict[str, object] = {}
+        page = _PageSent()
         while True:
             try:
                 async with asyncio.timeout(self._heartbeat_s):
                     _ = await changed.wait()
             except TimeoutError:
-                yield _PING
+                yield _event({"type": "ping"})
                 continue
             changed.clear()
             local = self.feed.part
@@ -277,29 +315,8 @@ class RosterStreams:
                 node: held.part for node, held in self.peers.items() if held.part is not None
             }
             rows = await self._merge(focus, parts)
-            agents, removed = _diff(sent, rows)
-            now_unavailable = sorted(self.silent)
-            now_hosts: dict[str, object] = {
-                node: {"seq": part.seq, "release": part.release} for node, part in parts.items()
-            }
-            reset, sent.started = not sent.started, True
-            if reset or agents or removed or now_unavailable != unavailable or now_hosts != hosts:
-                unavailable, hosts = now_unavailable, now_hosts
-                yield _event(
-                    {
-                        "type": "roster",
-                        "reset": reset,
-                        "agents": agents,
-                        "removed": removed,
-                        "unavailable_hosts": unavailable,
-                        "hosts": hosts,
-                    }
-                )
-            for kind in ("notifications", "schedules"):
-                digests = {node: getattr(part, kind) for node, part in parts.items()}
-                if kinds.get(kind) != digests:
-                    kinds[kind] = digests
-                    yield _event({"type": "changed", "kind": kind})
+            for frame in page.frames(rows, parts, sorted(self.silent)):
+                yield frame
 
     async def _merge(
         self, focus: RosterFocus | None, parts: dict[str, RosterPart]
@@ -343,7 +360,7 @@ class RosterStreams:
                     async with asyncio.timeout(self._heartbeat_s):
                         _ = await changed.wait()
                 except TimeoutError:
-                    yield _PING
+                    yield _event({"type": "ping"})
                     continue
                 changed.clear()
                 if (part := self.feed.part) is not None:

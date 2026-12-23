@@ -73,8 +73,8 @@ log a warning.
 ## The held Agent list
 
 `GET /api/chat/live/agents/stream` ([roster_stream](user/roster_stream.py)) is the
-Agent list as a stream that a page keeps open. It is not one of the four kinds: nobody
-is asked, every Host says its own part and says again what changed.
+Agent list as a stream that a page keeps open. Each Host owns its own part and is read from
+as such (`stream_owner`), but the reply stays open and says again what changed.
 
 - The first `roster` frame is the whole list (`reset`), later ones carry changed rows and
   `removed` ones. `hosts` gives each Host's change count and release. For notifications and

@@ -257,6 +257,29 @@ class UserActivity:
 
         return dict(self.writes.read_keyed(agents, project, self.records, hosted))
 
+    def _workers_of(
+        self, run: Sequence[UUID]
+    ) -> tuple[
+        Mapping[UUID, Mapping[UUID, WorkerIdentity]],
+        dict[UUID, dict[UUID, WorkerIdentity]],
+        dict[UUID, WorkerIdentity],
+    ]:
+        """The workers index, the workers below each of `run`, and every worker whose own entry is
+        read: those below, and each of `run` that is a worker itself."""
+        index = self._children_index()
+        workers = {agent: _below((agent,), index) for agent in run}
+        below = {
+            one: identity
+            for found in workers.values()
+            for one, identity in found.items()
+            if one in self.agents
+        }
+        # A worker's own row entry is built from its identity, also when nothing is above it here.
+        below |= {
+            agent: identity for agent in run if (identity := self.workers.get(agent)) is not None
+        }
+        return index, workers, below
+
     def _read_rows(
         self,
         agents: Sequence[UUID],
@@ -266,22 +289,7 @@ class UserActivity:
         include_workers: bool,
     ) -> tuple[_Read, tuple[LiveUserAgent, ...], dict[UUID, dict[UUID, WorkerIdentity]]]:
         run = tuple(agent for agent in agents if agent in self.agents)
-        index: Mapping[UUID, Mapping[UUID, WorkerIdentity]] = (
-            self._children_index() if include_workers else {}
-        )
-        workers = {agent: _below((agent,), index) for agent in run} if include_workers else {}
-        below = {
-            one: identity
-            for found in workers.values()
-            for one, identity in found.items()
-            if one in self.agents
-        }
-        # A worker's own row entry is built from its identity, also when nothing is above it here.
-        below |= {
-            agent: identity
-            for agent in run
-            if include_workers and (identity := self.workers.get(agent)) is not None
-        }
+        index, workers, below = self._workers_of(run) if include_workers else _no_workers()
         every = tuple(dict.fromkeys((*run, *below)))
         hosted = self.writes.read_hosted(every)
         read = _Read(hosted, self._records(every, hosted), self._running_shells(every), index)
@@ -468,6 +476,14 @@ class UserActivity:
         return LiveContextUsage(
             used_tokens=reading.used_tokens, window_tokens=reading.window_tokens
         )
+
+
+def _no_workers() -> tuple[
+    Mapping[UUID, Mapping[UUID, WorkerIdentity]],
+    dict[UUID, dict[UUID, WorkerIdentity]],
+    dict[UUID, WorkerIdentity],
+]:
+    return {}, {}, {}
 
 
 def _below(

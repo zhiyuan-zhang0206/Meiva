@@ -22,7 +22,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
     write_label,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.roster_feed import RosterFeed
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     UserActivity,
 )
@@ -30,6 +29,7 @@ from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture impor
 from meiva_meta_harness.agent_host.invocation.roster_changes import WatchedDict
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
+from meiva_meta_harness.fleet.user.roster_feed import RosterFeed
 from meiva_meta_harness.fleet.user.roster_stream import RosterStreams
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB

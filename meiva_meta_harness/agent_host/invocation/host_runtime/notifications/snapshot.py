@@ -90,6 +90,12 @@ class _SnapshotCache:
                     waiter.set_exception(error)
                     _ = waiter.exception()
             raise
+        self._keep(waiter, result)
+        return result
+
+    def _keep(
+        self, waiter: asyncio.Future[NotificationSnapshot], result: NotificationSnapshot
+    ) -> None:
         with self.lock:
             if self.waiter is waiter:
                 self.waiter = None
@@ -101,7 +107,6 @@ class _SnapshotCache:
                 self.valid_until = 0.0
             if not waiter.done():
                 waiter.set_result(result)
-        return result
 
 
 @dataclass(frozen=True, slots=True)

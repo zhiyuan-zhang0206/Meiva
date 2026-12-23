@@ -16,10 +16,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.host_process im
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat import (
     ConversationStreams,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.roster_feed import (
+from meiva_meta_harness.agent_host.invocation.roster_changes import WatchedDict
+from meiva_meta_harness.fleet.user.roster_feed import (
     RosterFeed,
 )
-from meiva_meta_harness.agent_host.invocation.roster_changes import WatchedDict
 from meiva_meta_harness.fleet.user.roster_stream import RosterStreams
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
 

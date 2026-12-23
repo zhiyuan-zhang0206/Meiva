@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from sqlite3 import Connection, complete_statement
 
+from base.db.sqlite.commit_signal import committed
 from base.db.sqlite.write import (
     WriteConnectionRejectedError,
     required_pragmas,
@@ -17,24 +18,6 @@ from base.db.sqlite.write import (
     verify_write_connection,
 )
 from base.host.boundary.untyped import object_of
-
-type CommitListener = Callable[[Path], None]
-
-# Module-wide on purpose. This module alone opens SQLite for writing (the `sqlite-connect-owners`
-# lint), so a listener here hears every change in this process, including ones written later. A
-# callback passed in at each write site would miss whichever site forgot it.
-_commit_listeners: set[CommitListener] = set()
-
-
-@contextmanager
-def on_commit(listener: CommitListener) -> Generator[None]:
-    """Call `listener` with the database path after each commit here that changed a row, on the
-    thread that committed. It must return at once and not raise."""
-    _commit_listeners.add(listener)
-    try:
-        yield
-    finally:
-        _commit_listeners.discard(listener)
 
 
 class SchemaVersionError(BaseException):
@@ -301,8 +284,7 @@ def _write_transaction(
         yield conn
         _ = conn.execute("COMMIT")
         if conn.total_changes:
-            for listener in tuple(_commit_listeners):
-                listener(database)
+            committed(database)
 
 
 @contextmanager
