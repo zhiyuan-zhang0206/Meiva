@@ -181,6 +181,7 @@ class LocalDeployConfig(BaseModel):
     browser_port: Port = DEFAULT_BROWSER_PORT
     web_port: Port = DEFAULT_WEB_PORT
     root_port: Port = DEFAULT_ROOT_PORT
+    public_port: Port | None = None
     keep_releases: Annotated[int, Field(ge=1, le=20)] = 2
     min_free_mb: Annotated[int, Field(ge=128)] = 2048
     uv_cache_dir: Path | None = None
@@ -236,6 +237,8 @@ class LocalDeployConfig(BaseModel):
     def _validate_root_port(self) -> Self:
         if self.root_port in (self.browser_port, self.web_port):
             raise ValueError("root_port must be distinct from browser_port and web_port")
+        if self.public_port in (self.browser_port, self.web_port, self.root_port):
+            raise ValueError("public_port must be distinct from the other deploy ports")
         return self
 
     def meiva_home_for(self, *, user_home: Path) -> Path:

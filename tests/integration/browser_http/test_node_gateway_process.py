@@ -820,13 +820,16 @@ async def _probe_harness_sdk(home: Path, unused_tcp_port_factory: Callable[[], i
 async def test_browser_session_survives_host_restart_and_logout_is_durable(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
-    gateway_port, host_port = unused_tcp_port_factory(), unused_tcp_port_factory()
-    origin = f"http://127.0.0.1:{gateway_port}"
+    gateway_port, public_port, host_port = (unused_tcp_port_factory() for _ in range(3))
+    # Only the public entry asks a browser to sign in.
+    origin = "https://public.example.test"
     config = configure_node(tmp_path, host_port)
-    start = partial(start_host, tmp_path, config, browser_port=gateway_port)
-    headers = {"X-Meiva-Browser-Origin": origin, "Origin": origin}
+    public = (public_port, origin)
+    start = partial(start_host, tmp_path, config, browser_port=gateway_port, public=public)
+    headers = {"X-Meiva-Browser-Origin": origin, "Origin": origin, "X-Forwarded-Proto": "https"}
     auth = "/api/auth"
-    async with httpx.AsyncClient(base_url=origin, headers=headers) as browser:
+    base = f"http://127.0.0.1:{public_port}"
+    async with httpx.AsyncClient(base_url=base, headers=headers, trust_env=False) as browser:
         async with serve_fixture(tmp_path, "host.log", start):
             _ = await get_when(browser, f"{auth}/check", lambda r: r.status_code == 200)
             login = await browser.post(
@@ -834,6 +837,8 @@ async def test_browser_session_survives_host_restart_and_logout_is_durable(
             )
             assert login.status_code == 200
             cookie = login.headers["set-cookie"].split(";", 1)[0]
+            # The tunnel ends TLS in front, so the cookie is sent back by hand over this socket.
+            browser.headers["Cookie"] = cookie
         async with serve_fixture(tmp_path, "host.log", start):
             assert (
                 await get_when(browser, f"{auth}/check", lambda r: r.status_code == 200)

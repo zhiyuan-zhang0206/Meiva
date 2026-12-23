@@ -329,7 +329,9 @@ function UploadedFileCard({ file, onDownload, download, compact }: {
         href={file.url}
         download={download ? file.name : undefined}
         target="_blank"
-        rel="noopener noreferrer"
+        // The referrer stays: a Host admits a download without a cookie on it (WebKit sends
+        // nothing else that says which page asked).
+        rel="noopener"
         className={cn(nameClass, "text-foreground underline-offset-2 hover:underline")}
       >
         {file.name}

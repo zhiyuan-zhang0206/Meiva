@@ -120,7 +120,9 @@ cd ui/web && pnpm install --frozen-lockfile && pnpm run build && pnpm exec next 
 ```
 
 Then restart the host with `--web-upstream-port 8290` added to its command, open
-<http://127.0.0.1:8280> and sign in with the token in `$NODE_HOME/meiva.token`.
+<http://127.0.0.1:8280>. A browser on the host itself needs no password; other computers come in
+through a second port and sign in with the token in `$NODE_HOME/meiva.token`
+([the two entries and what each costs](docs/conventions/data/reachability-and-credentials.md#a-browser-on-this-computer-needs-no-login)).
 
 ---
 
