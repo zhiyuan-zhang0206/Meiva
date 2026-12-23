@@ -179,6 +179,9 @@ export { MAX_LABEL_LENGTH, validateLabelDraft } from "./label";
 export { agentLivenessState, isAgentActive, isAgentWorking, withRunState, type AgentLivenessState, type AgentRunState } from "./liveness";
 export { isAgentUuid, isExternalAgent, liveConversationAddress, liveConversationLabel, type AgentUuid, type ConversationAddress, type LiveAgentStatus, type LiveChatViewChange, type LiveChatViewState, type LiveContextUsage, type LiveConversationLink, type LiveInspectorMetadata, type LiveSchedule, type LiveShell, type LiveDescendant, type LiveWorkspaceDocument, type LiveWorkspaceDocumentKind } from "./chat-address";
 
+/** A file of a message as drawn; `sending` while its bytes are still on their way to the host. */
+export type DrawnFile = TimelineUploadFile & { readonly sending?: boolean };
+
 /** An uploaded file a message names, with the bytes the page still holds. */
 export interface SentFile {
   readonly id: string;
@@ -186,4 +189,9 @@ export interface SentFile {
   readonly size: number;
   readonly contentType: string;
   readonly blob: Blob;
+  /**
+   * Set while its upload has not finished, and resolves to the uploaded file; until then `id` only
+   * names it within this page.
+   */
+  readonly upload?: Promise<SentFile>;
 }

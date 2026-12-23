@@ -2,7 +2,7 @@
 
 import type { BrowserObjectUrls } from "@/lib/browser/browser";
 import type { AgentUuid, SentFile } from "@/lib/contracts/types";
-import { useStagedUploads, type StagedAttachment } from "@/lib/state/staged-uploads";
+import { sentFile, useStagedUploads, type StagedAttachment } from "@/lib/state/staged-uploads";
 import type { HostAttachmentUpload } from "@/lib/transport/host/live";
 
 const NO_ATTACHMENTS: readonly StagedAttachment[] = [];
@@ -30,22 +30,25 @@ export function useComposerUploads({
   const retryAttachment = (key: string) => {
     if (agent !== undefined && hostUploads !== undefined) retry(agent, key, hostUploads);
   };
-  const takeSubmittedAttachments = () =>
-    agent === undefined ? [] : take(agent, attachments.map((att) => att.key));
+  /** Takes the attachments for a send; a file still uploading carries what to wait for. */
+  const takeSubmittedAttachments = () => {
+    if (agent === undefined) return { taken: [], files: [] };
+    const taken = take(agent, attachments.map((att) => att.key));
+    const files = taken.map((entry): SentFile => {
+      if (entry.status === "ready") return sentFile(entry);
+      const upload = useStagedUploads.getState().uploaded(agent, [entry.key]).then(([file]) => file);
+      // Its failure is handled where it is awaited, which may be after earlier messages have gone.
+      void upload.catch(() => undefined);
+      return { ...sentFile(entry), upload };
+    });
+    return { taken, files };
+  };
 
-  const readyFiles: SentFile[] = attachments.flatMap((att) =>
-    att.status === "ready" && att.fileId
-      ? [{ id: att.fileId, name: att.name, size: att.size, contentType: att.contentType, blob: att.file }]
-      : [],
-  );
-  const hasPendingStage = attachments.some(
-    (att) => att.status === "uploading" || att.status === "error",
-  );
+  const hasFailedStage = attachments.some((att) => att.status === "error");
 
   return {
     attachments,
-    readyFiles,
-    hasPendingStage,
+    hasFailedStage,
     stageFiles,
     removeAttachment,
     retryAttachment,

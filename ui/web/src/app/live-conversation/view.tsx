@@ -329,22 +329,38 @@ export function useLiveConversation(
       return false;
     }
     const sent = useLocalSends.getState();
-    for (const file of files) seedHostFile(queryClient, target, file.id, file.blob);
+    // `waited` are the files that were still uploading at the click.
+    const drawn = (list: readonly SentFile[], waited: ReadonlySet<Blob>) => list.map((file) => {
+      seedHostFile(queryClient, target, file.id, file.blob);
+      return {
+        name: file.name, size: file.size, content_type: file.contentType,
+        url: `host-attachment:${target}:${file.id}`, sending: waited.has(file.blob),
+      };
+    });
+    const waited = new Set(files.filter((file) => file.upload !== undefined).map((file) => file.blob));
+    const uploads = waited.size > 0 ? Promise.all(files.map((file) => file.upload ?? Promise.resolve(file))) : undefined;
+    // Awaited in turn, which may be long after it failed.
+    void uploads?.catch(() => undefined);
+    const hostNow = () => wallNow() + (serverClockOffsetMs ?? 0);
     sent.add(target, {
       id,
       content,
       quote: hostQuote ?? null,
-      files: files.map((file) => ({
-        name: file.name, size: file.size, content_type: file.contentType,
-        url: `host-attachment:${target}:${file.id}`,
-      })),
-      sentAt: wallNow() + (serverClockOffsetMs ?? 0),
+      files: drawn(files, waited),
+      sentAt: hostNow(),
       accepted: false,
     });
+    const posting = { begun: false };
+    const deliver = (ready: readonly SentFile[]) => {
+      posting.begun = true;
+      sent.posting(target, id, hostNow(), drawn(ready, waited));
+      return post(
+        USER_SEND_OPERATION_PREFIX + clientMessageId, content, reference, ready.map((file) => file.id), "steer",
+      );
+    };
     try {
-      const receipt = await sent.inOrder(target, () => post(
-        USER_SEND_OPERATION_PREFIX + clientMessageId, content, reference, files.map((file) => file.id), "steer",
-      ));
+      // Waiting for uploads inside the queue keeps the Agent's messages in the order sent.
+      const receipt = await sent.inOrder(target, () => uploads ? uploads.then(deliver) : deliver(files));
       // A compaction command is queued as work, so no timeline row will ever replace it.
       if (receipt.kind === "compact_queued") sent.remove(target, new Set([id]));
       else {
@@ -354,6 +370,13 @@ export function useLiveConversation(
       }
     } catch (error: unknown) {
       console.warn("[live-chat] send failed", error);
+      // Its Agent or the session is gone, and with it the composer to return the message to.
+      if (!sent.holds(target, id)) return true;
+      if (!posting.begun) {
+        sent.remove(target, new Set([id]));
+        sent.explain(clientMessageId, errMsg(error));
+        return false;
+      }
       // The answer can be lost after the host took the message; its row then settles it.
       const delivered = Array.from(queryClient.getQueryData<CachedTimeline>(timelineKey)?.itemsById.values() ?? [])
         .some(({ item }) => item.meta?.browser_send_id === id);

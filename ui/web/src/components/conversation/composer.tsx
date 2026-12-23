@@ -136,8 +136,7 @@ export function Composer({
 
   const {
     attachments,
-    readyFiles,
-    hasPendingStage,
+    hasFailedStage,
     stageFiles,
     removeAttachment,
     retryAttachment,
@@ -271,7 +270,7 @@ export function Composer({
     }
     if (draftId !== undefined) {
       const keys = next.removed.flatMap((entry) => entry.attachmentKeys);
-      for (const attachment of useStagedUploads.getState().take(draftId, keys)) attachment.revokePreview();
+      useStagedUploads.getState().drop(draftId, keys);
     }
   }, [draftId, recordKey, quoteId, session]);
 
@@ -289,13 +288,13 @@ export function Composer({
 
   // The draft, its quote and its files leave the composer at once; the send goes on without it,
   // also after the reader moves to another conversation.
-  const send = (content: string, files: readonly SentFile[]) => {
+  const send = (content: string) => {
     const sendingQuote = quote;
     // Before the attachments leave the composer, which is part of what must be unchanged.
     const id = returnedId(useLocalSends.getState().restored[recordKey], {
       text: content, quoteText: sendingQuote?.text ?? null, attachmentKeys: stagedKeys(draftId),
     }) ?? newOperationKey();
-    const submitted = takeSubmittedAttachments();
+    const { taken: submitted, files } = takeSubmittedAttachments();
     if (suggestions) {
       setReplySelection({ options: suggestions, index: replyIndex, consumed: true });
     }
@@ -312,7 +311,7 @@ export function Composer({
       })
       .then((ok) => {
         if (ok) {
-          for (const attachment of submitted) attachment.revokePreview();
+          if (draftId !== undefined) useStagedUploads.getState().drop(draftId, submitted.map((entry) => entry.key));
           return;
         }
         const returned = { id, content, quote: sendingQuote, attachments: submitted };
@@ -323,11 +322,11 @@ export function Composer({
   };
 
   const submit = () => {
-    if (!canSend || hasPendingStage) return;
+    if (!canSend || hasFailedStage) return;
     const content = value.trim();
     if (quote && !content) return;
-    if (!content && readyFiles.length === 0) return;
-    send(content, readyFiles);
+    if (!content && attachments.length === 0) return;
+    send(content);
   };
 
   const runCommand = (cmd: CommandItem) => {
@@ -379,12 +378,12 @@ export function Composer({
   };
 
   const trimmed = value.trim();
-  const hasContent = !!trimmed || (!quote && readyFiles.length > 0);
+  const hasContent = !!trimmed || (!quote && attachments.length > 0);
   const coarsePointer = useCoarsePointer();
   const showStop = mode === "busy" && (!canSend || !hasContent);
   const buttonDisabled =
     mode === "disabled" ||
-    (!showStop && (!canSend || hasPendingStage || !hasContent));
+    (!showStop && (!canSend || hasFailedStage || !hasContent));
 
   return (
     <div

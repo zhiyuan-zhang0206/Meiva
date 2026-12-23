@@ -7,7 +7,7 @@ export interface PlacedMessages {
   readonly items: BackendTimelineItem[];
   /** The user's messages that wait behind a turn in progress. */
   readonly waiting: PendingChatMessage[];
-  /** Whether the host or this page holds a message that no turn has read. */
+  /** Whether the host holds, or is being handed, a message that no turn has read. */
   readonly unread: boolean;
 }
 
@@ -21,7 +21,7 @@ function localItem(send: LocalSend): BackendTimelineItem {
     payload: send.content,
     created_at: sentAt,
     // The working block counts from here until the host names its own time.
-    started_at: sentAt,
+    started_at: send.postedAt === undefined ? undefined : new Date(send.postedAt).toISOString(),
     show_timestamp: true,
     inbound_id: null,
     browser_send_id: send.id,
@@ -88,7 +88,14 @@ export function placeMessages(
     if (row.browser_send_id) known.add(row.browser_send_id);
     (row.kind === "user_message" && row.status === "pending" ? unread : list).push(row);
   }
-  for (const send of sends) if (!known.has(send.id)) unread.push(localItem(send));
+  const held = new Set<BackendTimelineItem>();
+  for (const send of sends) {
+    if (known.has(send.id)) continue;
+    const item = localItem(send);
+    unread.push(item);
+    // Still waiting for its uploads or an earlier message: nothing is working on it yet.
+    if (send.postedAt === undefined) held.add(item);
+  }
 
   const starts = turnStarts(list);
   const waiting: PendingChatMessage[] = [];
@@ -107,5 +114,5 @@ export function placeMessages(
     }
     list.splice(at, 0, asSent(message));
   }
-  return { items: list, waiting, unread: unread.length > 0 };
+  return { items: list, waiting, unread: unread.some((message) => !held.has(message)) };
 }
