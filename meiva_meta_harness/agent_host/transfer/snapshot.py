@@ -15,12 +15,11 @@ _SIDE_FILES = (".db-wal", ".db-shm")
 def snapshot(source: Path, target: Path) -> None:
     """Copy `source` to the new directory `target`: each SQLite database through its backup API,
     which includes what is still in its WAL, and every other file as it is."""
-    for relative, path, found in walk(source):
+    # Readers of a database come and go, and their side files with them.
+    for relative, path, found in walk(source, skip=_SIDE_FILES):
         copy = target / relative
         if stat.S_ISDIR(found.st_mode):
             copy.mkdir(mode=0o700)
-        elif path.name.endswith(_SIDE_FILES):
-            continue
         elif path.name.endswith(_DATABASE) and stat.S_ISREG(found.st_mode):
             copy_database(path, copy)
             copy.chmod(stat.S_IMODE(found.st_mode))

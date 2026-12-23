@@ -12,6 +12,7 @@ Index of Meiva's package and domain documentation. Each package documents its de
 |---|---|
 | [Agent](../meiva_harness/agent/docs/agent.md) | Agent runtime — LangGraph execution graph, state channels, messages, process lifecycle, and infrastructure such as DB / cache / MCP daemon |
 | [Meiva](../meiva/docs/meiva.md) | SDK surface — `meiva.*` single namespace: files / shell / agents / task / memory / skills / mcps / web / self / ui / watcher |
+| [Moving an Agent](../meiva_meta_harness/agent_host/moving/docs/moving.md) | Moving an Agent and its history to another machine: what moves, the commit point, finishing or cancelling |
 | [CLI](../meiva_meta_harness/cli/docs/cli.md) | CLI — user commands for hosts, agents, schedules, MCP, memory and skills |
 | [User interfaces](../ui/README.md) | User interfaces — shared Next.js web console (`ui/web`) and cross-platform Tauri native host shell (`ui/app` for macOS and Android) |
 | [Built-ins](../meiva_builtins/docs/meiva_builtins.md) | Built-ins — built-in features, skills and MCP integrations |

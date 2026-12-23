@@ -26,6 +26,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.con
     LabelResult,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_json import host_json_document
+from meiva_meta_harness.agent_host.moving.contracts import MOVE_PATH, MoveLine
 from meiva_meta_harness.browser_http.contracts.receipts import SendReceipt
 from meiva_meta_harness.browser_http.contracts.session import BrowserError
 from meiva_meta_harness.host.host_bootstrap import (
@@ -280,6 +281,59 @@ def _post_host_local(
         print(f"meiva agents {command}: {exc}", file=sys.stderr)
         return 1
     return 0
+
+
+@dataclass(frozen=True)
+class _TransferOptions:
+    agent_id: int | UUID
+    host_config: Path
+    to: str | None
+    message: str | None
+    cancel: bool
+
+
+def run_transfer_command(args: argparse.Namespace) -> int:
+    opts = options(args, _TransferOptions)
+    if opts.cancel == (opts.message is not None):
+        print("meiva agents transfer: --to needs --message, --cancel takes none", file=sys.stderr)
+        return 1
+    agent = str(opts.agent_id) if isinstance(opts.agent_id, UUID) else opts.agent_id
+    payload: dict[str, object] = {
+        "agent": agent,
+        "to": opts.to,
+        "message": opts.message,
+        "cancel": opts.cancel,
+    }
+    try:
+        config_path = opts.host_config.expanduser()
+        host = _HostConfig.model_validate_json(config_path.read_bytes())
+        with _open_client(host.port, meiva_token_file(config_path.parent)) as client:
+            return _follow_move(client, payload)
+    except (OSError, ValueError, httpx.HTTPError) as exc:
+        print(f"meiva agents transfer: {exc}", file=sys.stderr)
+        return 1
+
+
+def _follow_move(client: httpx.Client, payload: dict[str, object]) -> int:
+    """Print the move's progress. Leaving early does not stop it."""
+    # The Host writes at least a blank line every few seconds while it works.
+    timeout = httpx.Timeout(_CONFIGURE_TIMEOUT_S)
+    with client.stream("POST", MOVE_PATH, json=payload, timeout=timeout) as response:
+        if response.is_error:
+            print(f"meiva agents transfer: Agent Host HTTP {response.status_code}", file=sys.stderr)
+            return 1
+        for text in response.iter_lines():
+            if not text:
+                continue
+            said = MoveLine.model_validate_json(text)
+            if said.error is not None:
+                print(f"meiva agents transfer: {said.error}", file=sys.stderr)
+                return 1
+            if said.done:
+                return 0
+            print(said.line, flush=True)
+    print("meiva agents transfer: the reply ended early; see `meiva agents ls`", file=sys.stderr)
+    return 1
 
 
 def run_runtime_command(args: argparse.Namespace) -> int:

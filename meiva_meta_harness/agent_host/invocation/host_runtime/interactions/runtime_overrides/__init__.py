@@ -338,7 +338,6 @@ class RuntimeHarnesses:
         _ = self.revisions.pop(agent, None)
         _ = self.settings.pop(agent, None)
         _ = self.models.pop(agent, None)
-        self.store.forget(agent)
 
     def active_harness(self, agent: UUID) -> Harness | None:
         pin = self.store.pin(agent)

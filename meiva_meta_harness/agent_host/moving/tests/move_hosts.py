@@ -48,6 +48,8 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     latest_projected_turn,
 )
 from meiva_meta_harness.agent_host.moving.contracts import (
+    AbandonReply,
+    AbandonRequest,
     ActivateReply,
     ActivateRequest,
     CheckReply,
@@ -270,3 +272,6 @@ class Direct:
         reply = await self.target.activate(request)
         self._raise("activate", after=True)
         return reply
+
+    async def abandon(self, request: AbandonRequest) -> AbandonReply:
+        return await self.target.abandon(request)

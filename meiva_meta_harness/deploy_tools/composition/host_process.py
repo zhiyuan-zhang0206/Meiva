@@ -180,6 +180,7 @@ from meiva_meta_harness.host.net.peer_exchange import HOST_QUIESCE_PATH
 
 from .births import start_births
 from .create_agent import compose_create_agent_service
+from .moves import compose_moves
 
 _log = logging.getLogger(__name__)
 _PEER_TIMEOUT_S = 5.0
@@ -709,6 +710,9 @@ async def _run_live_services(
             peer,
             create_agent_service,
         )
+        moves = await compose_moves(
+            workers, shells, mcp_bridge.resolve_alias, None if peer is None else peer.exchange
+        )
         extra_routes = _live_extra_routes(
             local_routes, delivery, op_relay, local_api, quiesce, delivery_service
         )
@@ -718,7 +722,8 @@ async def _run_live_services(
             home=home,
             image=process.image,
             auth_digests=frozenset({process.local_token_digest}),
-            extra_routes=extra_routes,
+            # The move command answers as a stream, so the browser's routes do not take it.
+            extra_routes={**extra_routes, **moves.local_route()},
             body_limits={("POST", RUNTIME_CONFIGURE_PATH): RESTART_REQUEST_LIMIT},
         )
         _ = listeners.push_async_callback(stop_health_server, server)
@@ -759,7 +764,6 @@ async def _run_live_services(
             snapshot = partial(usage.activity.snapshot, running=delivery_service.running_count)
             return await read_local_activity(snapshot, query)
 
-        usage_peer = activity_peer_route(config.node, writes.node.known_hosts, local_activity)
         if conversation is not None:
             _start_peer_tasks(
                 tasks,
@@ -770,11 +774,12 @@ async def _run_live_services(
                 op_relay,
                 (
                     *sched_peer,
-                    usage_peer,
+                    activity_peer_route(config.node, writes.node.known_hosts, local_activity),
                     alias_sync.route(),
                     *create_agent_peers,
                     conversation.route(),
                     files.route(),
+                    *moves.peer_routes(),
                 ),
             )
         _ = await stop.wait()

@@ -22,12 +22,18 @@ def _add_host_config_arg(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _h_agents_transfer(args: argparse.Namespace) -> int:
+    from meiva_meta_harness.cli.commands.agents.node_client import run_transfer_command
+
+    return run_transfer_command(args)
+
+
 def add_host_parsers(
     agents_sub: argparse._SubParsersAction[argparse.ArgumentParser],
     *,
     integer_or_uuid: Callable[[str], int | UUID],
 ) -> None:
-    """Register the local Agent Host subcommand (`configure`)."""
+    """Register the local Agent Host subcommands (`configure`, `transfer`)."""
     configure = agents_sub.add_parser(
         "configure", help="change the local Agent Host runtime for subsequent turns"
     )
@@ -47,3 +53,19 @@ def add_host_parsers(
         ),
     )
     configure.set_defaults(func=_h_agents_configure)
+
+    transfer = agents_sub.add_parser(
+        "transfer",
+        help="move an Agent to another machine, or keep one whose move cannot be finished",
+    )
+    transfer.add_argument("agent_id", type=integer_or_uuid)
+    _add_host_config_arg(transfer)
+    act = transfer.add_mutually_exclusive_group(required=True)
+    act.add_argument("--to", help="the machine the Agent moves to")
+    act.add_argument(
+        "--cancel",
+        action="store_true",
+        help="keep the Agent where it was: only after the target says it does not have it",
+    )
+    transfer.add_argument("--message", help="why it moves; the Agent reads this (with --to)")
+    transfer.set_defaults(func=_h_agents_transfer)

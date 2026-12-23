@@ -33,6 +33,10 @@
   agent's runtime for subsequent turns (`--clear` restores the birth configuration). It posts to
   the local Agent Host, which serves it on the host that runs the agent: this node, or another
   node through its user relay (a peer on an older release refuses the relayed action).
+- `meiva agents transfer ID --to MACHINE --message REASON` moves an Agent and its history to
+  another machine, or says why not; `meiva agents transfer ID --cancel` keeps an Agent whose
+  committed move cannot be finished. See
+  [moving an Agent](../../../agent_host/moving/docs/moving.md).
   `timeline` validates the complete host timeline page and prints the host's
   JSON as it is; `send` prints the host's receipt JSON.
 - `meiva agents questions ID` / `meiva agents answer ID`: `ID` is the agent's number or UUID,

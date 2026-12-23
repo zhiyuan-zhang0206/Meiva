@@ -1,0 +1,66 @@
+# Moving an Agent to another machine
+
+`meiva agents transfer <agent> --to <machine> --message <reason>` moves an Agent with its history
+from the machine it runs on to another one. The command can be given on any machine; it runs on
+the Host the Agent is leaving. It either succeeds or says why not. Dropping the command does not
+stop the move.
+
+## What moves
+
+The Agent's database (conversation, inbox, schedules), its workspace, its harness directory, the
+session records its Claude Code and Codex CLIs keep, and its runtime settings. The Agent keeps
+its UUID. On the target it reads a notice with the old and new workspace paths, the shells that
+were stopped, and the `--message`.
+
+Shell processes do not move; they are stopped. Browser tabs the Agent opened on the source need
+no handling: the 24-hour expiry sweep closes them.
+
+The source keeps what it sent under `<host_home>/state/moved/<transfer_id>`.
+
+## What cannot move
+
+The command refuses, and nothing changes, when:
+
+- the target is unreachable, runs another commit, lacks the Agent's CLI or model, or has too
+  little free space;
+- the Agent is an attached or cloud client's, or has used Antigravity;
+- its workspace is outside the Meiva home, or shared with another Agent.
+
+A turn in progress is stopped. If the move then fails, the Agent is told and continues where it
+was.
+
+## Order and commit
+
+1. The source checks, stops the Agent's lane and shells, and stops writing its database.
+2. The target pulls the bundle and verifies every file.
+3. The source records `moving` in the Agent's registry row. **This is the commit.**
+4. The target places the files and then registers the Agent.
+5. The source archives its copy and removes its registry row.
+
+Before the commit, any failure leaves the Agent running on the source. After it, the source does
+not run the Agent, also across restarts, until the move is finished or cancelled.
+
+## A move that is committed but not finished
+
+The command says so and prints the command to run again; the source Host logs the same when it
+starts. Run it again. It is safe to repeat: a target that already has the Agent answers that, and
+touches no file.
+
+If it keeps answering that the target "has neither the Agent nor the transfer", the target
+refused earlier and that reply was lost, or what was sent has been removed. The Agent can then
+only stay:
+
+```
+meiva agents transfer <agent> --cancel
+```
+
+The source first has the target give up the transfer, so that a late request cannot take the
+Agent, and then asks every other Host whether it has the Agent. If the target or any other Host
+has it, or any Host does not answer, the cancel is refused and names them: every Host must be
+online to cancel. Otherwise the source runs the Agent again.
+
+## Code
+
+`agent_host/moving` holds both sides (`source.py`, `target.py`) behind the `Target` protocol of
+`contracts.py`; `fleet/moving.py` carries it between Hosts and serves the command;
+`deploy_tools/composition/moves.py` wires it into the Host.
