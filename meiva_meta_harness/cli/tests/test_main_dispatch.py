@@ -32,6 +32,7 @@ from meiva_meta_harness.cli.parsers import build_parser
 from meiva_meta_harness.cli.parsers import firewall as _firewall
 from meiva_meta_harness.cli.parsers import logs as _logs
 from meiva_meta_harness.cli.startup.entry_plan import LAUNCHER_PROFILE_ENV_KEY
+from meiva_meta_harness.host.host_bootstrap import LocalHostConnection
 
 
 def _subparser_children(action: argparse.Action) -> dict[str, argparse.ArgumentParser] | None:
@@ -127,8 +128,8 @@ _HANDLERS: tuple[tuple[list[str], types.ModuleType, str], ...] = (
     (["firewall", "status"], _firewall, "_h_firewall_status"),
     (["firewall", "sync"], _firewall, "_h_firewall_sync"),
     (["skill", "scan", "x"], _skill, "_h_skill_scan"),
-    (["agents", "--node-config", "connection.json", "ls"], _agents, "_h_node"),
-    (["agents", "--node-config", "connection.json", "send", "1", "hi"], _agents, "_h_node"),
+    (["agents", "ls"], _agents, "_h_node"),
+    (["agents", "send", "1", "hi"], _agents, "_h_node"),
     (["memory", "init"], _mcp, "h_memory_init"),
     (["logs", "retention"], _logs, "_h_logs_retention"),
     (["logs", "rotate"], _logs, "_h_logs_rotate"),
@@ -140,7 +141,8 @@ def test_dispatch_invokes_per_subcommand_handler(
     argv: list[str], module: types.ModuleType, handler_name: str, tmp_path: Path
 ) -> None:
     """Each sub-command routes to its `_h_*` handler with the parsed Namespace."""
-    args = _main.parse_command_args(argv)
+    connection = LocalHostConnection(tmp_path / "meiva.token", 8280)
+    args = _parsers.parse_args(argv, node_connection=connection)
     raw_func: Callable[..., int] | functools.partial[int] = args.func
     bound = raw_func.func if isinstance(raw_func, functools.partial) else raw_func
     assert bound.__module__ == module.__name__

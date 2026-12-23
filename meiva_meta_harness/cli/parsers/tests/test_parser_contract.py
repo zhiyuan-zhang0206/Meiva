@@ -16,7 +16,6 @@ from meiva_meta_harness.cli.parsers import build_parser, command_options, parse_
     "argv",
     [
         ["mcp", "remove", "text"],
-        ["agents", "--node-config", "connection.json", "timeline", "7"],
         ["agents", "configure", "7", "--model", "m"],
     ],
 )
@@ -50,7 +49,7 @@ def test_the_arguments_are_the_ones_the_caller_names() -> None:
 def test_options_keep_command_paths_and_fresh_snapshots() -> None:
     options = command_options()
     assert options[("meiva",)] == {"--help"}
-    assert options[("meiva", "agents")] == {"--help", "--node-config"}
+    assert options[("meiva", "agents")] == {"--help"}
     timeline = ("meiva", "agents", "timeline")
     fresh_options = command_options()
     expected_timeline_options = {"--help", "--limit", "--after"}

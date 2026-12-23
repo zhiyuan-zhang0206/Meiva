@@ -52,5 +52,5 @@ See [fresh executable and embedded entry points](entry.md).
 ## Notes
 
 - Bare `meiva` = `~/.local/bin/meiva`, a plain link to the production checkout's `.venv/bin/meiva`; it acts on `MEIVA_HOME`, else `~/.meiva`, like every CLI. A checkout's own `.venv/bin/meiva` runs that checkout's code, including directly in worktrees.
-- `meiva agents` and `meiva schedules` use `--node-config`, `MEIVA_NODE_CLIENT_CONFIG`, or the local host discovered from `MEIVA_NODE_HOME`'s `host.json` and token file; see [User surfaces](user-surfaces/user-surfaces.md).
+- `meiva agents` and `meiva schedules` talk to the local host discovered from `MEIVA_NODE_HOME`'s `host.json` and token file; see [User surfaces](user-surfaces/user-surfaces.md).
 - Children: [CLI Command Modules](../commands/docs/commands.md) (the module split) · [Extension Commands (skill / mcp / memory)](../commands/extensions/docs/extensions.md) (the skill / mcp / memory surface).

@@ -204,7 +204,7 @@ change. The stations are those of the
 | `machine` in `meiva.agents.spawn(machine=...)` and in roster rows | SDK, HTTP and MCP fields | `host` | Station 3/5 |
 | `node_id`, `NodeID`, `NodeStatus*`, `unavailable_nodes`, `incomplete_nodes`, `target_node`, `signer_node`, `source_node`, `sender_node`, `allowed_nodes`, `controller_nodes` | peer, HTTP and status wire fields | `host_id`, `HostStatus*`, `unavailable_hosts`, `incomplete_hosts`, `target_host`, `signer_host`, `source_host`, `sender_host`, `allowed_hosts`, `controller_hosts` | Station 3/5 |
 | `agent.sdk.call-node`, `agent.sdk.spawn-node`, `inbox.accept-node` | peer packet actions | `agent.sdk.call-host`, `agent.sdk.spawn-host`, `inbox.accept-host` | Station 3/5 |
-| `MEIVA_NODE_*` (`MEIVA_NODE_HOME`, `MEIVA_NODE_GATEWAY_URL`, `MEIVA_NODE_CLIENT_CONFIG`) | process environment | `MEIVA_HOST_*` | Station 3/5 |
+| `MEIVA_NODE_*` (`MEIVA_NODE_HOME`, `MEIVA_NODE_GATEWAY_URL`) | process environment | `MEIVA_HOST_*` | Station 3/5 |
 | `MEIVA_MACHINE_*`, `--machine-name` | sidecar launch environment and flag | `MEIVA_HOST_*`, `--host-name` | Station 3/5 |
 | `node-gateway.token`, `host-local.token`, `cluster-peer.token`; "Node gateway" for the host API, its CLI client and the CI check "Node gateway and browser tests" | token file, prose and check name | `<host_home>/meiva.token`; "host API" | Station 3/5 |
 | `RuntimeProvenance.NATIVE` (`"native"`) | runtime event provenance for the meiva harness | `"meiva"` | Station 3 |

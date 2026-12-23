@@ -11,7 +11,6 @@ import argparse
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Literal
 
 import httpx
@@ -154,8 +153,7 @@ def _logs(client: httpx.Client, target: HostScheduleTarget, lines: int) -> None:
 
 @dataclass(frozen=True)
 class _Connection:
-    node_config: Path | None
-    node_connection: LocalHostConnection | None
+    node_connection: LocalHostConnection
     schedules_cmd: Literal["ls", "get", "start", "stop", "run-now", "delete", "runs", "logs"]
 
 
@@ -196,7 +194,7 @@ def _command(args: argparse.Namespace, verb: _Verb) -> Callable[[httpx.Client], 
             return lambda client: _logs(client, target, logs.lines)
 
 
-type NodeGateway = Callable[[Path | None, LocalHostConnection | None], httpx.Client]
+type NodeGateway = Callable[[LocalHostConnection], httpx.Client]
 
 
 def h_schedules(args: argparse.Namespace) -> int:
@@ -205,16 +203,16 @@ def h_schedules(args: argparse.Namespace) -> int:
 
 # meiva:note
 # Run one parsed `meiva schedules` verb against the gateway `gateway` opens from the connection the
-# entry bound (`--node-config`, or a discovered local token).
+# entry bound (the discovered local token).
 def run_schedules(args: argparse.Namespace, gateway: NodeGateway) -> int:
     connection = options(args, _Connection)
     try:
         command = _command(args, connection.schedules_cmd)
-        with gateway(connection.node_config, connection.node_connection) as client:
+        with gateway(connection.node_connection) as client:
             command(client)
     except ValidationError:
         print(
-            "meiva schedules: invalid schedule key, host connection configuration or response",
+            "meiva schedules: invalid schedule key, host configuration or response",
             file=sys.stderr,
         )
         return 1

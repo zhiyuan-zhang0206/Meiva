@@ -20,7 +20,7 @@ request never enters the tunnel.
 
 | Host role | Advertised url | Dialers |
 |---|---|---|
-| any host | `http://<host-tailnet-name>:8280` | peer hosts (delivery, handoff, directory reconcile), the user's CLI and web UI |
+| any host | `http://<host-tailnet-name>:8280` | peer hosts (delivery, handoff, directory reconcile), the user's web UI |
 
 Two rules:
 

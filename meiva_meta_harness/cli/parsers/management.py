@@ -8,7 +8,6 @@ docstring); the Node connection is bound the same way as `meiva agents`
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 
 
 def _h_schedules(args: argparse.Namespace) -> int:
@@ -24,8 +23,6 @@ def add_schedules_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser
         "(ls / get / start / stop / run-now / delete / runs / logs)",
         allow_abbrev=False,
     )
-    schedules_p.add_argument("--node-config", type=Path, help="explicit host connection JSON")
-    schedules_p.set_defaults(node_connection=None)
     schedules_sub = schedules_p.add_subparsers(dest="schedules_cmd", required=True)
 
     ls_p = schedules_sub.add_parser("ls", help="list every host's schedules with their keys")

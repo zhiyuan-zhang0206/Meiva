@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import ipaddress
 import json
 import os
 import re
@@ -12,11 +11,10 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
 from base.api_contracts.host.agent_roster import AgentRosterEnvelope, read_roster_rows
@@ -55,17 +53,9 @@ _CONFIGURE_TIMEOUT_S = 30.0
 _NODE_ERROR = TypeAdapter(dict[str, object])
 
 
-class _Config(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    url: str
-    token_file: Path
-
-
 @dataclass(frozen=True)
 class _Connection:
-    node_config: Path | None
-    node_connection: LocalHostConnection | None
+    node_connection: LocalHostConnection
     agents_cmd: Literal["ls", "timeline", "send", "label", "questions", "answer"]
 
 
@@ -98,24 +88,10 @@ class _SendOptions:
     node_operation_id: UUID | None
 
 
-def _open_client(config: _Config) -> httpx.Client:
-    url = urlsplit(config.url)
-    if url.scheme not in {"https", "http"} or not url.hostname:
-        raise ValueError("the host URL must be an HTTPS or loopback HTTP origin")
-    if url.username is not None or url.path not in {"", "/"} or url.query or url.fragment:
-        raise ValueError("the host URL must be an origin without credentials")
-    if url.port == 0:
-        raise ValueError("the host port must be positive")
-    if url.scheme == "http":
-        try:
-            loopback = ipaddress.ip_address(url.hostname).is_loopback
-        except ValueError:
-            loopback = False
-        if not loopback:
-            raise ValueError("a non-loopback host URL requires HTTPS")
-    token = _read_token(config.token_file)
+def _open_client(port: int, token_file: Path) -> httpx.Client:
+    token = _read_token(token_file)
     return httpx.Client(
-        base_url=url.geturl(),
+        base_url=f"http://127.0.0.1:{port}",
         headers=bearer_header(token),
         timeout=GATEWAY_TIMEOUT_S,
         trust_env=False,
@@ -153,16 +129,13 @@ def _host_discovery(home: Path) -> tuple[Path, int]:
 
 
 def discover_node_connection(
-    argv: list[str], env: Mapping[str, str], *, user_home: Path
-) -> tuple[list[str], LocalHostConnection | None] | None:
-    if configured := env.get("MEIVA_NODE_CLIENT_CONFIG"):
-        path = user_home / configured[2:] if configured.startswith("~/") else Path(configured)
-        return [argv[0], "--node-config", str(path), *argv[1:]], None
+    env: Mapping[str, str], *, user_home: Path
+) -> LocalHostConnection | None:
     home = host_home(env, user_home=user_home)
     token_file, browser_port = _host_discovery(home)
     if _usable_token(token_file) is None:
         return None
-    return argv, LocalHostConnection(token_file=token_file, browser_port=browser_port)
+    return LocalHostConnection(token_file=token_file, browser_port=browser_port)
 
 
 def discover_node_token(env: Mapping[str, str], *, user_home: Path) -> Path | None:
@@ -298,8 +271,7 @@ def _post_host_local(
         config_path = host_config.expanduser()
         host = _HostConfig.model_validate_json(config_path.read_bytes())
         token_file = meiva_token_file(config_path.parent)
-        config = _Config(url=f"http://127.0.0.1:{host.port}", token_file=token_file)
-        with _open_client(config) as client:
+        with _open_client(host.port, token_file) as client:
             response = client.post(path, json=payload, timeout=_CONFIGURE_TIMEOUT_S)
         if response.is_error:
             error = _NODE_ERROR.validate_json(response.content).get("error")
@@ -347,31 +319,11 @@ def run_runtime_command(args: argparse.Namespace) -> int:
     )
 
 
-def _load_config(path: Path) -> _Config:
-    return _Config.model_validate_json(path.read_bytes())
-
-
-def _connection_config(
-    node_config: Path | None, node_connection: LocalHostConnection | None
-) -> _Config:
-    if node_config is not None:
-        return _load_config(node_config)
-    if node_connection is not None:
-        return _Config(
-            url=f"http://127.0.0.1:{node_connection.browser_port}",
-            token_file=node_connection.token_file,
-        )
-    raise ValueError("a host connection is required")
-
-
 # meiva:note
-# An authenticated client of the Node gateway named by `--node-config` or a discovered local token,
-# for the other Node verb groups (`meiva schedules`). Configuration errors raise `ValueError` or
-# `ValidationError`; the caller owns the error text.
-def open_node_gateway(
-    node_config: Path | None, node_connection: LocalHostConnection | None
-) -> httpx.Client:
-    return _open_client(_connection_config(node_config, node_connection))
+# An authenticated client of this machine's Node gateway, for the other Node verb groups
+# (`meiva schedules`). Token errors raise `ValueError` or `OSError`; the caller owns the error text.
+def open_node_gateway(connection: LocalHostConnection) -> httpx.Client:
+    return _open_client(connection.browser_port, connection.token_file)
 
 
 def _node_http_error(response: httpx.Response) -> str:
@@ -388,8 +340,7 @@ def _node_http_error(response: httpx.Response) -> str:
 def run_node_command(args: argparse.Namespace) -> int:
     connection = options(args, _Connection)
     try:
-        config = _connection_config(connection.node_config, connection.node_connection)
-        with _open_client(config) as client:
+        with open_node_gateway(connection.node_connection) as client:
             match connection.agents_cmd:
                 case "ls":
                     print_agents(client, options(args, ListOptions))
@@ -405,7 +356,7 @@ def run_node_command(args: argparse.Namespace) -> int:
                     return answer_questions(client, options(args, AnswerOptions))
     except ValidationError as exc:
         print(
-            f"meiva agents: invalid host connection configuration or response: {exc}",
+            f"meiva agents: invalid host configuration or response: {exc}",
             file=sys.stderr,
         )
         return 1
