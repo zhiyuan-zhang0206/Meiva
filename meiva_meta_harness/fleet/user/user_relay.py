@@ -360,10 +360,10 @@ class UserRelay:
         snapshots: tuple[LocalRosterSnapshot, ...],
         silent: tuple[str, ...],
         deadline: float,
-    ) -> None:
+    ) -> bool:
         """Ask for the birth edges above the listed Agents that no answer carried: a chain that
         leaves the Host that answered. Each round follows it one Host further, until `deadline`;
-        the roster is then drawn with what is known."""
+        the roster is then drawn with what is known. False when an edge is still unknown."""
         named: set[UUID] = set()
         for snapshot in snapshots:
             self.births.update(snapshot.parents)
@@ -377,7 +377,7 @@ class UserRelay:
             if not (missing := missing - self.births.keys()):
                 continue
             if (left := deadline - asyncio.get_running_loop().time()) <= 0:
-                return
+                return False
             request = PeerBirthsRequest(ingress=self._this_host, agents=tuple(sorted(missing)))
             remote = await ask_all(
                 self.exchange,
@@ -393,6 +393,7 @@ class UserRelay:
             # Every Host answered and none knows them: nothing is above, so ask no more.
             if not silent and not remote.unavailable_hosts:
                 self.births.update(dict.fromkeys(missing - self.births.keys()))
+        return not lineage(named, self.births) - self.births.keys()
 
     async def receive_births(self, raw: bytes) -> JSONAnswer:
         if len(raw) > MAX_USER_REQUEST:

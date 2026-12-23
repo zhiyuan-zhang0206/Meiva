@@ -99,8 +99,8 @@ class _Host:
 
 
 class _Cuttable(httpx.AsyncByteStream):
-    def __init__(self, body: IteratorBody, cut: asyncio.Event) -> None:
-        self._body, self._cut = body, cut
+    def __init__(self, body: IteratorBody, cut: asyncio.Event, hushed: asyncio.Event) -> None:
+        self._body, self._cut, self._hushed = body, cut, hushed
 
     @override
     async def __aiter__(self) -> AsyncIterator[bytes]:
@@ -113,6 +113,9 @@ class _Cuttable(httpx.AsyncByteStream):
                     _ = chunk.cancel()
                     _ = await asyncio.wait((chunk,))
                     raise httpx.ReadError("the Host went away")
+                if self._hushed.is_set():
+                    # Asleep or off the network: the connection stays, nothing more comes.
+                    _ = await asyncio.Event().wait()
                 yield chunk.result()
         finally:
             _ = cut.cancel()
@@ -128,12 +131,13 @@ class _Network:
     def __init__(self) -> None:
         self.offline = False
         self.cut = asyncio.Event()
+        self.hushed = asyncio.Event()
         self.opened = 0
         self.open = 0
         self.far: RosterStreams | None = None
 
     async def __call__(self, request: httpx.Request) -> httpx.Response:
-        if self.offline:
+        if self.offline or self.hushed.is_set():
             raise httpx.ConnectError("no route", request=request)
         assert self.far is not None
         answer = await self.far.receive(request.content)
@@ -146,7 +150,9 @@ class _Network:
             self.open -= 1
             await body.close()
 
-        return httpx.Response(200, stream=_Cuttable(IteratorBody(body.chunks, close), self.cut))
+        return httpx.Response(
+            200, stream=_Cuttable(IteratorBody(body.chunks, close), self.cut, self.hushed)
+        )
 
     def unplug(self) -> None:
         self.offline = True
@@ -190,7 +196,9 @@ class _Page:
 
 
 @asynccontextmanager
-async def _fleet(tmp_path: Path) -> AsyncGenerator[tuple[_Host, _Host, RosterStreams, _Network]]:
+async def _fleet(
+    tmp_path: Path, *, heartbeat_s: float = 10.0, silence_s: float = 25.0
+) -> AsyncGenerator[tuple[_Host, _Host, RosterStreams, _Network]]:
     network = _Network()
     hosts: list[_Host] = []
     async with AsyncExitStack() as stack:
@@ -209,8 +217,10 @@ async def _fleet(tmp_path: Path) -> AsyncGenerator[tuple[_Host, _Host, RosterStr
             exchange=AgentMessagePeerExchange(client, lambda node: httpx.URL(f"http://{node}")),
             peer_nodes=frozenset({_THERE}),
         )
-        network.far = RosterStreams(there.feed, None, lambda: None, linger_s=0)
-        streams = RosterStreams(here.feed, relay, lambda: None, linger_s=0)
+        network.far = RosterStreams(
+            there.feed, None, lambda: None, linger_s=0, heartbeat_s=heartbeat_s
+        )
+        streams = RosterStreams(here.feed, relay, lambda: None, linger_s=0, silence_s=silence_s)
         _ = stack.callback(streams.close)
         yield here, there, streams, network
 
@@ -246,6 +256,20 @@ async def test_changes_are_pushed_and_an_unreachable_host_leaves_until_it_return
             page = _Page(frames)
             await page.until(lambda: page.has(_MINE, _THEIRS, _NEW))
             assert page.resets
+
+
+async def test_a_host_that_says_nothing_more_leaves_the_list(tmp_path: Path) -> None:
+    async with (
+        _fleet(tmp_path, heartbeat_s=0.05, silence_s=0.5) as (_here, _there, streams, network),
+        streams.open(None) as frames,
+    ):
+        page = _Page(frames)
+        await page.until(lambda: page.has(_MINE, _THEIRS))
+        # Pings alone keep a quiet Host listed for longer than the limit.
+        await asyncio.sleep(1)
+        assert not streams.silent
+        network.hushed.set()
+        await page.until(lambda: page.has(_MINE) and page.unavailable == [_THERE])
 
 
 async def test_pages_share_the_peer_streams_and_the_last_one_ends_them(tmp_path: Path) -> None:

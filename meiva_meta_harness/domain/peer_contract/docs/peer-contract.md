@@ -102,7 +102,8 @@ activity, notifications and schedules on the private listener.
 
 `user-peer-roster-stream` is the held form of the roster: the reply stays open and carries the
 serving Host's own part, whole first and then what changed, with a ping every 10 seconds. It
-ends when either side closes it; the reader then drops what it had and dials again. See the
+ends when either side closes it, or when nothing has arrived for 25 seconds (a peer that sleeps
+closes nothing); the reader then drops what it had and dials again. See the
 [Fleet Host](../../../fleet/README.md#the-held-agent-list).
 
 See the [host registry](../../../agent_host/lifecycle/docs/host-registry.md)

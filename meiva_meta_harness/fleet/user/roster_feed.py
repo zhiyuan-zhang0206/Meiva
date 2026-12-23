@@ -11,7 +11,7 @@ import logging
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
 from uuid import UUID
@@ -175,6 +175,9 @@ class RosterFeed:
     def _publish(self, part: RosterPart) -> None:
         if part == self.part:
             return
+        # Readers skip their work for a snapshot they already have, told by identity.
+        if self.part is not None and part.snapshot == self.part.snapshot:
+            part = replace(part, snapshot=self.part.snapshot)
         self.part = part
         for reader in self._readers:
             reader.set()

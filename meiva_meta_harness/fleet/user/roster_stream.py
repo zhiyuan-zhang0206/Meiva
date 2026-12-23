@@ -42,6 +42,10 @@ HEARTBEAT_S = 10.0
 # A page that reloads finds the peer streams still open.
 _LINGER_S = 3.0
 _RECONNECT_MAX_S = 30.0
+# A peer that sleeps or drops off the network closes nothing: its silence is the only sign.
+PEER_SILENCE_S = 25.0
+# A birth edge no Host could give is asked for again at the next change after this long.
+_BIRTHS_RETRY_S = 5.0
 
 
 class _Wire(BaseModel):
@@ -81,6 +85,7 @@ class _Sent:
     agents: dict[str, object]
     rest: object = None
     started: bool = False
+    snapshot: LocalRosterSnapshot | None = None
 
 
 def _diff(sent: _Sent, rows: dict[str, object]) -> tuple[list[object], list[str]]:
@@ -91,14 +96,19 @@ def _diff(sent: _Sent, rows: dict[str, object]) -> tuple[list[object], list[str]
 
 
 def _peer_frame(sent: _Sent, part: RosterPart) -> bytes:
-    value: dict[str, object] = part.snapshot.model_dump(mode="json")
-    rows: dict[str, object] = {
-        str(row["agent"]): row for row in _ROWS.validate_python(value.pop("agents"))
-    }
-    _ = value.pop("node")
-    agents, removed = _diff(sent, rows)
+    agents: list[object] = []
+    removed: list[str] = []
+    rest: object = None
+    if part.snapshot is not sent.snapshot:
+        sent.snapshot = part.snapshot
+        value: dict[str, object] = part.snapshot.model_dump(mode="json")
+        rows: dict[str, object] = {
+            str(row["agent"]): row for row in _ROWS.validate_python(value.pop("agents"))
+        }
+        _ = value.pop("node")
+        agents, removed = _diff(sent, rows)
+        rest, sent.rest = (None if value == sent.rest else value), value
     reset, sent.started = not sent.started, True
-    rest, sent.rest = (None if value == sent.rest else value), value
     return _event(
         {
             "seq": part.seq,
@@ -122,6 +132,16 @@ class _Held:
     part: RosterPart | None = None
 
     def apply(self, node: str, frame: PeerRosterFrame) -> None:
+        unchanged = not (frame.reset or frame.agents or frame.removed or frame.rest is not None)
+        if unchanged and self.part is not None:
+            self.part = RosterPart(
+                frame.seq,
+                frame.release,
+                self.part.snapshot,
+                frame.notifications,
+                frame.schedules,
+            )
+            return
         if frame.reset:
             self.agents, self.rest = {}, {}
         for agent in frame.removed:
@@ -134,6 +154,27 @@ class _Held:
         )
         self.part = RosterPart(
             frame.seq, frame.release, snapshot, frame.notifications, frame.schedules
+        )
+
+
+@dataclass(slots=True)
+class _Merged:
+    """The rows last merged for one page, and what they were merged from."""
+
+    snapshots: tuple[LocalRosterSnapshot, ...] = ()
+    silent: frozenset[str] = frozenset()
+    rows: dict[str, object] = field(default_factory=dict[str, object])
+    complete: bool = False
+    at: float = 0.0
+
+    def holds(
+        self, snapshots: tuple[LocalRosterSnapshot, ...], silent: frozenset[str], now: float
+    ) -> bool:
+        return (
+            len(snapshots) == len(self.snapshots)
+            and all(new is old for new, old in zip(snapshots, self.snapshots, strict=True))
+            and silent == self.silent
+            and (self.complete or now - self.at < _BIRTHS_RETRY_S)
         )
 
 
@@ -189,10 +230,12 @@ class RosterStreams:
         *,
         heartbeat_s: float = HEARTBEAT_S,
         linger_s: float = _LINGER_S,
+        silence_s: float = PEER_SILENCE_S,
     ) -> None:
         self.feed, self.relay = feed, relay
         self._on_peer_connected = on_peer_connected
         self._heartbeat_s, self._linger_s = heartbeat_s, linger_s
+        self._silence_s = silence_s
         self.peers: dict[str, _Held] = {}
         self.silent: set[str] = set()
         self._pages: set[asyncio.Event] = set()
@@ -258,17 +301,20 @@ class RosterStreams:
             exchange, node, ROSTER_STREAM_PEER_PATH, request.model_dump_json().encode()
         ) as response:
             held = _Held({}, {})
-            async for line in response.aiter_lines():
-                if not line.startswith("data: ") or line == 'data: {"type":"ping"}':
-                    continue
-                frame = PeerRosterFrame.model_validate_json(line.removeprefix("data: "))
-                first = held.part is None
-                held.apply(node, frame)
-                self.peers[node] = held
-                self.silent.discard(node)
-                if first:
-                    self._on_peer_connected()
-                self._wake_pages()
+            loop = asyncio.get_running_loop()
+            async with asyncio.timeout(self._silence_s) as silence:
+                async for line in response.aiter_lines():
+                    silence.reschedule(loop.time() + self._silence_s)
+                    if not line.startswith("data: ") or line == 'data: {"type":"ping"}':
+                        continue
+                    frame = PeerRosterFrame.model_validate_json(line.removeprefix("data: "))
+                    first = held.part is None
+                    held.apply(node, frame)
+                    self.peers[node] = held
+                    self.silent.discard(node)
+                    if first:
+                        self._on_peer_connected()
+                    self._wake_pages()
 
     @asynccontextmanager
     async def open(self, address: str | None) -> AsyncGenerator[AsyncIterator[bytes]]:
@@ -299,7 +345,7 @@ class RosterStreams:
     async def _frames(
         self, focus: RosterFocus | None, changed: asyncio.Event
     ) -> AsyncGenerator[bytes]:
-        page = _PageSent()
+        page, merged = _PageSent(), _Merged()
         while True:
             try:
                 async with asyncio.timeout(self._heartbeat_s):
@@ -314,20 +360,29 @@ class RosterStreams:
             parts = {self.feed.api.node: local} | {
                 node: held.part for node, held in self.peers.items() if held.part is not None
             }
-            rows = await self._merge(focus, parts)
-            for frame in page.frames(rows, parts, sorted(self.silent)):
+            await self._merge(focus, parts, merged)
+            for frame in page.frames(merged.rows, parts, sorted(self.silent)):
                 yield frame
 
     async def _merge(
-        self, focus: RosterFocus | None, parts: dict[str, RosterPart]
-    ) -> dict[str, object]:
+        self, focus: RosterFocus | None, parts: dict[str, RosterPart], merged: _Merged
+    ) -> None:
+        """Bring `merged` up to `parts`; nothing to do when no Host's rows are new."""
         snapshots = tuple(part.snapshot for part in parts.values())
+        silent = frozenset(self.silent)
+        loop = asyncio.get_running_loop()
+        if merged.holds(snapshots, silent, loop.time()):
+            return
         births: dict[UUID, UUID | None] = {}
+        merged.complete = True
         if self.relay is not None:
-            deadline = asyncio.get_running_loop().time() + PULL_TIMEOUT_S
-            await self.relay.complete_births(snapshots, tuple(sorted(self.silent)), deadline)
+            deadline = loop.time() + PULL_TIMEOUT_S
+            merged.complete = await self.relay.complete_births(
+                snapshots, tuple(sorted(silent)), deadline
+            )
             births = self.relay.births
-        return {str(row["agent"]): row for row in roster_rows(focus, snapshots, births)}
+        merged.snapshots, merged.silent, merged.at = snapshots, silent, loop.time()
+        merged.rows = {str(row["agent"]): row for row in roster_rows(focus, snapshots, births)}
 
     async def receive(self, body: bytes) -> RouteAnswer:
         try:

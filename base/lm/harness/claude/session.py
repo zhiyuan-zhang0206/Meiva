@@ -394,7 +394,9 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         try:
             async for message in transport.messages():
                 await self._handle(message)
-                self.on_change()
+                # A partial frame only adds text. One that opens a turn says so through `_emit`.
+                if message.get("type") != "stream_event":
+                    self.on_change()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -576,6 +578,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         if self._closed or not any(entry is awaited for entry in self._answering):
             return
         self._answering = tuple(entry for entry in self._answering if entry is not awaited)
+        self.on_change()
 
     def _track_task_started(self, message: dict[str, object]) -> None:
         claimed = self._claimed_by_background | frozenset(tool_snapshot(self._probe, self._cli_pid))
