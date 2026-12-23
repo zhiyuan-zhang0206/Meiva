@@ -145,4 +145,19 @@ BROWSER_ROUTES = (
     ("POST", OAUTH_EXCHANGE),
 )
 
+# Routes for programs on this computer only, each with a token of its own. A public entry does not
+# mount them.
+LOCAL_ONLY_ROUTES = frozenset(
+    {
+        MCP_LOCAL,
+        BRIDGE_ADMIN_REVOKE,
+        BRIDGE_PULL,
+        BRIDGE_ACK,
+        BRIDGE_EVENTS,
+        BRIDGE_ATTACHMENT_READ,
+        BRIDGE_HINTS,
+        BRIDGE_BINDINGS,
+    }
+)
+
 LOCAL_PREFIXES = frozenset("/" + path.split("/", 2)[1] for _, path in BROWSER_ROUTES)

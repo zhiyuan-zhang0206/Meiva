@@ -68,7 +68,7 @@ from .host_move import stream_move
 from .live_chat import OpenConversationStream, stream_live_chat
 from .notifications import node_notifications_router
 from .schedules import node_schedules_router
-from .session import NodeSessions
+from .session import LocalEntryOnly, NodeSessions
 from .status import live_node_status_router
 from .web_proxy import install_web_proxy
 
@@ -367,7 +367,9 @@ def build_browser_fastapi_app(
     open_conversation: OpenConversationStream | None = None,
     open_file: OpenFileStream | None = None,
     move_command: ServedRoute | None = None,
+    local_entry: bool = False,
 ) -> FastAPI:
+    """One browser entry: the local one, or (the default) one that always requires a login."""
     sessions = NodeSessions(
         gateway_token_digest,
         browser_origins,
@@ -375,8 +377,16 @@ def build_browser_fastapi_app(
         mint_session,
         session_db_path=session_db_path,
         wall_clock=wall_clock,
+        local_entry=local_entry,
     )
-    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+    if local_entry:
+        app.add_middleware(LocalEntryOnly, origins=browser_origins)
     app.include_router(sessions.router())
     updating = updating if updating is not None else asyncio.Event()
     # Before the Agent routes: `files/media` would otherwise match `files/{mode}`.
@@ -432,5 +442,5 @@ def build_browser_fastapi_app(
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.add_exception_handler(StarletteHTTPException, _browser_http_error)
     if web_upstream_port is not None:
-        install_web_proxy(app, web_upstream_port)
+        install_web_proxy(app, web_upstream_port, public=not local_entry)
     return app

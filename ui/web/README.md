@@ -22,6 +22,11 @@ same-origin `/api/*` to the Node gateway. For a standalone Next preview, set
 `MEIVA_NODE_GATEWAY_URL` to the preview host's origin. The host keeps the separate
 loopback host token.
 
+A browser on the host itself, on the Host's local entry, opens straight into the
+app: `auth/check` answers that it is signed in, so the login page does not appear.
+The public entry signs in with that token
+([the two entries](../../docs/conventions/data/reachability-and-credentials.md#a-browser-on-this-computer-needs-no-login)).
+
 ## Development
 
 ```bash

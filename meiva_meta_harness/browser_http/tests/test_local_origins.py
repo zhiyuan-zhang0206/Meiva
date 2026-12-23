@@ -35,8 +35,15 @@ async def _login(
         session_db_path=state / "sessions.sqlite3",
         tls_cert_file=state / "cert.pem" if tls else None,
         tls_key_file=state / "key.pem" if tls else None,
+        public_port=None if tls else port + 1,
     )
-    app = build_browser_listener_app(browser, {}, mcp_router=APIRouter(), clock=system_clock())
+    app = build_browser_listener_app(
+        browser,
+        {},
+        mcp_router=APIRouter(),
+        clock=system_clock(),
+        public=selected == _CONFIGURED,
+    )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url=f"http://127.0.0.1:{port}"
     ) as client:

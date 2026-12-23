@@ -213,8 +213,12 @@ async def start_host(
     log: BinaryIO,
     *,
     browser_port: int | None = None,
+    public: tuple[int, str] | None = None,
 ) -> asyncio.subprocess.Process:
+    """`public` is the public entry's port and the origin configured for it."""
     browser = () if browser_port is None else ("--browser-port", str(browser_port))
+    if public is not None:
+        browser += ("--public-port", str(public[0]), "--browser-origin", public[1])
     return await asyncio.create_subprocess_exec(
         *watched_host(home),
         "--config",

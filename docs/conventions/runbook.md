@@ -115,9 +115,11 @@ roster.
 
 The Agent Host browser port preserves the browser `Host` while proxying to the
 loopback Next.js server, so the frontend CSP derives the same host that its API
-client uses. A TLS or reverse proxy in front of it must overwrite
+client uses. A TLS or reverse proxy in front of it points at the public port
+(`deploy.public_port`), passes `Host` unchanged and overwrites
 `X-Forwarded-Host` and `X-Forwarded-Proto` with the public browser origin; the
-host relays those headers only when present. Use lowercase `http` or `https`
+host relays those headers only when present
+([the two browser entries](data/reachability-and-credentials.md#a-browser-on-this-computer-needs-no-login)). Use lowercase `http` or `https`
 for `X-Forwarded-Proto`; the frontend normalizes other casing before deriving
 its CSP origin. The host also relays the frontend CSP and static
 browser-security headers to the public response.
@@ -372,18 +374,22 @@ and the user's own devices (laptop, phone) are **one trust group**. Public ingre
 Meiva: a public HTTPS entry, when configured, is external
 infrastructure (for example a tunnel or reverse proxy, with network tools kept
 out of the repository). Reachability is not trust: peers authenticate with the
-shared cluster bearer token and every user route requires a bearer token
+shared cluster bearer token, and every user route requires a bearer token or a
+session, except on the local entry of the host itself
 ([reachability and credentials](data/reachability-and-credentials.md)). The user
 opens the UI / API at a host's tailnet DNS name (prefer it over a raw `100.x` IP:
 IPv6-only carrier networks NAT64-synthesize IPv4 literals and the request never
 enters the tunnel):
 
-- `http://<host>:8280` — host API and web console
+- `https://<name>` — the host's HTTPS entry, which forwards to the public port
+  (`deploy.public_port`). The local entry on `8280` refuses whatever was not sent
+  to this computer's own address.
 
 The tailnet's WireGuard encryption carries every cross-host path, so there is no
 separate transport-encryption declaration. Cookie-authenticated state changes
 reject a present, non-allowlisted `Origin`. The Host admits its own local addresses;
-`--browser-origin` in the Agent Host launch arguments admits any other origin.
+`--browser-origin` in the Agent Host launch arguments admits an HTTPS origin on the
+public entry.
 
 ## Credential rotation
 

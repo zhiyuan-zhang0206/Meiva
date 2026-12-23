@@ -192,6 +192,7 @@ def _browser_listener(
         tls_key_file=args.browser_tls_key_file,
         commit_sha=commit_sha,
         web_upstream_port=web_upstream_port,
+        public_port=args.public_port,
     )
 
 

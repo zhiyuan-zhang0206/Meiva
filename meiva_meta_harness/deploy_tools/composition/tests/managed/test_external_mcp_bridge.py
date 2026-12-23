@@ -75,6 +75,7 @@ from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.browser_http.contracts.routes import (
     BROWSER_ROUTES,
+    LOCAL_ONLY_ROUTES,
     WEB_PROXY,
     WEB_PROXY_METHODS,
 )
@@ -777,7 +778,7 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         bridge.writes.node.commit_gate,
         lambda: _LOCAL_TOKEN,
     )
-    b2, router = build_external_mcp_router(
+    b2, router, local_router = build_external_mcp_router(
         local_node="mini",
         darwin=False,
         gateway_token_digest=_TOKEN_DIGEST,
@@ -803,19 +804,28 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
     assert b2.hub.allow_fake_ip_webhooks is True
     browser = build_browser_listener(
         host="127.0.0.1",
-        port=18080,
+        port=8280,
         token_digest=_TOKEN_DIGEST,
         mint_session=lambda: "unused",
         session_db_path=tmp_path / "sessions.sqlite3",
         web_upstream_port=18081,
     )
-    app = build_browser_listener_app(browser, {}, mcp_router=router, clock=system_clock())
+    app = build_browser_listener_app(
+        browser, {}, mcp_router=router, local_mcp_router=local_router, clock=system_clock()
+    )
     contexts = list(iter_route_contexts(app.routes))
     assert all(route.path is not None and route.methods for route in contexts)
     mounted = [(method, route.path) for route in contexts for method in route.methods or ()]
     assert sorted(mounted) == sorted(
         (*BROWSER_ROUTES, *((method, WEB_PROXY) for method in WEB_PROXY_METHODS))
     )
+    public = build_browser_listener_app(
+        browser, {}, mcp_router=router, clock=system_clock(), public=True
+    )
+    assert {route.path for route in iter_route_contexts(public.routes)} == {
+        *(path for _, path in BROWSER_ROUTES if path not in LOCAL_ONLY_ROUTES),
+        WEB_PROXY,
+    }
     async with app.router.lifespan_context(app), mcp_client(app) as client:
         resp = await client.get("/.well-known/oauth-authorization-server")
         assert _OBJ.validate_python(resp.json())["issuer"] == "https://mini.example.ts.net"
