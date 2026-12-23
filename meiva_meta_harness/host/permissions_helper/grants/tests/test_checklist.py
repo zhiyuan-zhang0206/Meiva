@@ -16,7 +16,7 @@ NOW = datetime(2026, 10, 17, 6, 0, tzinfo=UTC)
 def _report(**overrides: Grant) -> gate.GateReport:
     grants = dict.fromkeys(PREFLIGHT_SERVICES, Grant.GRANTED)
     for item_id, grant in overrides.items():
-        for service in gate.item_for(item_id).services:
+        for service in next(row for row in CATALOG if row.id == item_id).services:
             grants[service] = grant
     return gate.evaluate(
         ProbeResult(

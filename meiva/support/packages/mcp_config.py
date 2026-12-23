@@ -7,8 +7,6 @@ from typing import TypedDict, TypeGuard
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.host.system.hostport import Host
-from base.host.system.probes import display_available
 from base.paths import repo_root
 
 
@@ -70,21 +68,6 @@ def validate_requirements(spec: dict[str, object]) -> dict[str, bool]:
             raise MCPError(f"requires {key!r} must be a boolean")
         validated[key] = want
     return validated
-
-
-# meiva:link meiva/mcps/docs/mcps.md
-def assert_requirements(spec: dict[str, object], *, host: Host) -> None:
-    requires = validate_requirements(spec)
-    if requires.get("display") and not display_available(host=host):
-        raise MCPError("MCP server requires a display, but this host has none (headless server)")
-
-
-# meiva:link meiva/mcps/docs/mcps.md
-def server_capability(spec: dict[str, object], *, host: Host) -> tuple[bool, str | None]:
-    requires = validate_requirements(spec)
-    if requires.get("display") and not display_available(host=host):
-        return (False, "requires a display, but this host has none")
-    return (True, None)
 
 
 # meiva:link meiva/mcps/docs/mcps.md

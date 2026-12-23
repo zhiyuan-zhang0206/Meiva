@@ -59,17 +59,6 @@ def sync_branch(machine_name: str) -> str:
     return f"sync/{machine_name}"
 
 
-def pull_main(*, root: Path, keep_local: bool, branch: str) -> str:
-    # meiva:note
-    # pull_main fast-forwards the supplied root from origin/<branch> and returns its HEAD. keep_local only reads HEAD, including when no remote or requested branch exists. Divergence fails without discarding local commits.
-    # meiva:link meiva_meta_harness/operations/toolchain/git/docs/memory-repo.md
-    if keep_local:
-        return run_git("rev-parse", "HEAD", cwd=root)
-    run_git("fetch", "origin", branch, cwd=root)
-    run_git("merge", "--ff-only", f"origin/{branch}", cwd=root)
-    return run_git("rev-parse", "HEAD", cwd=root)
-
-
 def is_initialized(*, root: Path) -> bool:
     return (root / ".git").is_dir()
 

@@ -1,6 +1,6 @@
 import logging
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol
 from uuid import UUID
@@ -35,9 +35,6 @@ class AgentRoute:
 
     agent: UUID
     audience: str
-
-
-type ReadRosterActivity = Callable[[AgentRoute], Awaitable[LiveUserAgent | None]]
 
 
 class ReadWorkerObservations(Protocol):

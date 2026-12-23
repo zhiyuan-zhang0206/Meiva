@@ -15,9 +15,7 @@ from pydantic import JsonValue
 
 from meiva_meta_harness.cli.boundary.json_text import loads
 
-__all__ = ["build_server_spec", "derive_server_name", "parse_env_pairs", "server_summary"]
-
-_NAME_PREFIXES = ("meiva-mcp-", "mcp-server-", "mcp-")
+__all__ = ["build_server_spec", "parse_env_pairs", "server_summary"]
 
 
 def _is_object_list(value: object) -> TypeGuard[list[object]]:
@@ -78,15 +76,3 @@ def server_summary(spec: object) -> str:
     args = spec.get("args", [])
     parts = [str(command), *(str(a) for a in args)] if _is_object_list(args) else [str(command)]
     return " ".join(p for p in parts if p)
-
-
-# meiva:note
-# A clean server name from a pyproject ``name`` field: the first common prefix (``meiva-mcp-``,
-# ``mcp-server-``, ``mcp-``) is stripped and underscores become hyphens, so the name is
-# consistent with built-in and machine server naming.
-def derive_server_name(raw_name: str) -> str:
-    for prefix in _NAME_PREFIXES:
-        if raw_name.lower().startswith(prefix):
-            raw_name = raw_name[len(prefix) :]
-            break
-    return raw_name.replace("_", "-").strip("-")

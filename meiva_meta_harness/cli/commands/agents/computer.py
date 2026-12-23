@@ -18,7 +18,7 @@ from pydantic import JsonValue, ValidationError
 
 from base.api_contracts.host.status import ComputerDaemonStatus, ComputerTargetRow
 from base.paths import computer_mcp_socket
-from meiva_meta_harness.cli.boundary.json_body import loads
+from meiva_meta_harness.cli.boundary.json_text import loads
 
 _LOCAL_SOCKET_TIMEOUT_S = 2.0
 

@@ -13,10 +13,7 @@ Chrome MCP socket derived from the home and CDP port.
 
 The profile lives at `$MEIVA_HOME/chrome-profile/` — dedicated and persistent,
 separate from the user's daily Chrome profile (isolated cookie jar; the user
-signs it in once). At first `meiva start` the user may instead seed it from
-their daily Chrome (converge's `_ensure_browser` -> `profile.ensure_browser_profile`);
-either way, by the time this daemon runs the profile dir is the source of truth
-and `mkdir(exist_ok=True)` only backstops the fresh-empty case.
+signs it in once). `mkdir(exist_ok=True)` creates it on the first start.
 """
 
 from __future__ import annotations

@@ -12,8 +12,7 @@ Parent: [Message Metadata Contract](kwargs.md).
 `COMPACT_SUMMARY_HEADER` opens every replacement compact summary. Since the
 summary travels as one system note (`compose_summary_message` wraps header and
 summary in `CONTEXT_SUMMARY_TAG.wrap`), the header is the note's first line rather than
-the message's first characters. `is_compact_summary_text` is the one classifier
-for it and accepts only the wrapped form; the one final migration rewrites stored
+the message's first characters. The one final migration rewrites stored
 summaries that still start with the retired `[system] …` opening.
 
 ## Assistant text visibility

@@ -20,7 +20,6 @@ from meiva.support.credentials import read_host_credentials
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import read_bootstrap_config
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.launch_args import build_arg_parser
 from meiva_meta_harness.entrypoints import web_entry
-from meiva_meta_harness.host_deploy import host_plist_label as host_plist_label
 from meiva_meta_harness.host_deploy import web_plist_label as web_plist_label
 from meiva_meta_harness.host_deploy.contracts import resolve_host_config_path
 from meiva_meta_harness.host_deploy.fs_ops import write_bytes_atomic
@@ -34,7 +33,6 @@ from meiva_meta_harness.host_deploy.plist import (
 )
 
 __all__ = [
-    "host_plist_label",
     "run_host_preflight",
     "web_plist_label",
 ]

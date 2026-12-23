@@ -9,7 +9,6 @@ import pytest
 
 from meiva_meta_harness.cli.commands.extensions.plans.mcp_server_spec import (
     build_server_spec,
-    derive_server_name,
     parse_env_pairs,
     server_summary,
 )
@@ -71,17 +70,3 @@ def test_the_first_equals_splits_an_env_pair() -> None:
 )
 def test_the_list_view_summarizes_url_else_command_and_args(spec: object, summary: str) -> None:
     assert server_summary(spec) == summary
-
-
-@pytest.mark.parametrize(
-    ("raw", "name"),
-    [
-        ("meiva-mcp-widget", "widget"),
-        ("mcp-server-foo_bar", "foo-bar"),
-        ("MCP-fallback", "fallback"),
-        ("plain_name", "plain-name"),
-        ("-edge-", "edge"),
-    ],
-)
-def test_a_server_is_named_from_its_package_name(raw: str, name: str) -> None:
-    assert derive_server_name(raw) == name

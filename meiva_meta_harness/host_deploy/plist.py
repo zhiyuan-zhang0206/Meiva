@@ -31,10 +31,6 @@ from .contracts import validate_node_name
 _HOST_ENTRY_SCRIPT: Final[str] = "node_entry.py"
 
 
-def host_plist_label(node_name: str) -> str:
-    return f"meiva.host.{validate_node_name(node_name)}"
-
-
 SIDECAR_MODULES: Final[dict[str, str]] = {
     "browser": "meiva_meta_harness.desktop.browser.daemon",
     "computer-mcp": "meiva_meta_harness.desktop.computer.mcp_daemon",

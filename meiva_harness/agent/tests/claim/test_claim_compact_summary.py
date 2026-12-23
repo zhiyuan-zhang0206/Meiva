@@ -9,7 +9,6 @@ def test_replacement_summary_keeps_its_classifier_with_both_timestamp_states() -
     from meiva_harness.agent.graph.claim.node import CLAIM
     from meiva_harness.agent.graph.hooks.compact import build_compact_transition
     from meiva_harness.agent.messages import COMPACT_SUMMARY_HEADER
-    from meiva_harness.messages.kwargs import is_compact_summary_text
 
     at = datetime(2026, 11, 14, 8, 5, 51, tzinfo=UTC)
     for enabled in (False, True):
@@ -23,5 +22,3 @@ def test_replacement_summary_keeps_its_classifier_with_both_timestamp_states() -
             message.content
             == f"<context-summary>\n{COMPACT_SUMMARY_HEADER}\n\n{prefix}Remember the whole body.\n</context-summary>"
         )
-        assert isinstance(message.content, str)
-        assert is_compact_summary_text(message.content)

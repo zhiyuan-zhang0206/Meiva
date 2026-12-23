@@ -26,12 +26,7 @@ from meiva_meta_harness.host_deploy.contracts import (
     HostLayout,
     SubprocessRunner,
 )
-from meiva_meta_harness.host_deploy.deploy_inputs import (
-    backend_lock_digest,
-    read_input_marker,
-    tree_digest,
-    write_input_marker,
-)
+from meiva_meta_harness.host_deploy.deploy_inputs import INPUT_MARKER, tree_digest
 from meiva_meta_harness.host_deploy.fs_ops import (
     atomic_symlink,
     read_deploy_status,
@@ -69,18 +64,10 @@ def test_input_digests_ignore_mtime_and_build_outputs(tmp_path: Path) -> None:
     _ = (root / "node_modules" / "x" / "i.js").write_text("junk")
     (root / ".next").mkdir()
     _ = (root / ".next" / "BUILD_ID").write_text("b")
-    write_input_marker(root, {"web_build": "d"})
+    _ = (root / INPUT_MARKER).write_text("{}")
     assert tree_digest(root) == base
-    assert read_input_marker(root) == {"web_build": "d"}
     _ = (root / "src" / "a.ts").write_text("changed")
     assert tree_digest(root) != base
-
-    assert backend_lock_digest(root) is None
-    _ = (root / "pyproject.toml").write_text("p")
-    _ = (root / "uv.lock").write_text("l")
-    first = backend_lock_digest(root)
-    _ = (root / "uv.lock").write_text("l2")
-    assert first is not None and backend_lock_digest(root) != first
 
 
 # --- activate: post-active prune and full release cutover -----------------------------

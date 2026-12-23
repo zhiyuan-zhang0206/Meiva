@@ -1,12 +1,10 @@
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
-from uuid import UUID
 
 from base.api_contracts.agent_contract import TurnFailureReport
 from base.native_process.background_work import BackgroundWork
 from base.native_process.runtime_incarnation import CheckpointSeal, StopReceipt, StopRequest
-from meiva.support.context import MeivaContext
 from meiva.support.turn_resources import MeivaHarnessTurn
 
 
@@ -57,17 +55,3 @@ class MeivaHarnessStopAuthority:
     open_turn: Callable[[int], Awaitable[MeivaHarnessTurn]]
     claim_stall: Callable[[int, float], Awaitable[StopRequest]]
     seal_unwound: Callable[[StopReceipt], Awaitable[None]]
-
-
-class MeivaHarnessSessionFactory(Protocol):
-    def session(
-        self,
-        agent_id: UUID,
-        ctx: MeivaContext,
-        timing: StallTiming,
-        *,
-        stops: MeivaHarnessStopAuthority | None = None,
-    ) -> MeivaHarnessSession: ...
-
-
-type LoadMeivaHarnessFactory = Callable[[], Awaitable[MeivaHarnessSessionFactory]]

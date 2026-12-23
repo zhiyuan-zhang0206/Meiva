@@ -6,12 +6,6 @@ this module does not schedule those responsibilities. The feature's scaffold der
 through the foundation path layer, avoiding a dependency on the SDK's memory facade. Repository operations do not discover
 a home, global settings or a default working directory.
 
-## Refresh the reader's checkout
-
-The legacy name `pull_main` does not restrict the branch to literal `main`.
-The indexer independently observes checkout changes; it is not a caller of
-`pull_main`. Refresh completion proves a checkout update, not embedding completion.
-
 ## Initialization and ownership
 
 A fresh remote-backed checkout is on `sync/<machine>` (`sync_branch`), the branch the

@@ -29,27 +29,8 @@ class UrlResponse(Protocol):
     def read(self) -> bytes: ...
 
 
-# meiva:note
-# One header lookup: the name in, its value or None out (`HTTPMessage.get` and `dict.get` both fit).
-class HeaderLookup(Protocol):
-    def get(self, name: str, /) -> str | None: ...
-
-
-# meiva:note
-# The answer of a download that streams it: the headers (for `Content-Length`) and `read1`, which
-# returns what has arrived without waiting to fill the buffer.
-class StreamingUrlResponse(Protocol):
-    @property
-    def headers(self) -> HeaderLookup: ...
-
-    def read1(self, amount: int = -1, /) -> bytes: ...
-
-
 type UrlOpener = Callable[
     [str | urllib.request.Request, float], AbstractContextManager[UrlResponse]
-]
-type StreamingUrlOpener = Callable[
-    [str | urllib.request.Request, float], AbstractContextManager[StreamingUrlResponse]
 ]
 type SystemUrlOpener = Callable[
     [str | urllib.request.Request, float], AbstractContextManager[HTTPResponse]

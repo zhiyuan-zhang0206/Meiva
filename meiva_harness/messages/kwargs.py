@@ -3,7 +3,6 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import TYPE_CHECKING, TypedDict, TypeGuard
 
-from base.lm.prompt_tags import CONTEXT_SUMMARY_TAG
 from meiva_harness.lm.content import message_addl_kwargs
 
 if TYPE_CHECKING:
@@ -102,10 +101,3 @@ def message_read_time(msg: BaseMessage) -> str | None:
 COMPACT_SUMMARY_HEADER = (
     "Your context was just compacted. The following is the summary of your own prior context:"
 )
-
-
-def is_compact_summary_text(text: str) -> bool:
-    # meiva:note
-    # Whether the text is a replacement compact summary: the `<context-summary>` opening and header.
-    # meiva:link base/agents/messages/docs/metadata-contracts.md
-    return text.removeprefix(CONTEXT_SUMMARY_TAG.lead).startswith(COMPACT_SUMMARY_HEADER)

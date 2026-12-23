@@ -127,19 +127,6 @@ class _LLMFactory(Protocol):
     def __call__(self, model: str, *, agent_id: UUID | None) -> BaseChatModel: ...
 
 
-def model_supports_vision(model: str, *, catalog: ModelCatalog) -> bool:
-    """Whether `model` accepts images via registry media types, plugin vision, or fallback.
-
-    Answers from the model's **raw registry entry**: a withdrawn id keeps its
-    declared facts here, so callers judging an agent's effective model must
-    resolve the withdrawal fallback first (`resolve_available_model`)."""
-    return "image" in media_types_for_model(
-        model,
-        models=catalog.models,
-        vision_prefixes={prefix: binding.vision for prefix, binding in catalog.bindings.items()},
-    )
-
-
 def provider_key_of_model(model: str, *, catalog: ModelCatalog) -> str | None:
     """Provider key for a model name, or None for an unregistered prefix.
 

@@ -13,13 +13,11 @@ from __future__ import annotations
 import json
 import socket
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol, overload
+from typing import Literal, overload
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.host.env.port_table import FIXED_PORTS
 from base.host.net.resilience import Policy, retry, retry_sleep
 from base.native_process.os_platform import Platform
 from base.paths import permissions_helper_socket
@@ -581,24 +579,6 @@ HelperFactory = Callable[[], PermissionsHelperClient]
 """How a caller reaches its permissions helper: a composition root hands this to the code that
 needs the helper, and nothing below it builds a client of its own (so a host that cannot run a
 helper never reads the helper's port)."""
-
-HelperAtSocket = Callable[[Path], PermissionsHelperClient]
-"""How code that acts on an explicit home (retiring a helper) reaches that home's socket;
-`PermissionsHelperClient` itself is the production value."""
-
-
-class HelperServices(Protocol):
-    """The service configuration needed to locate the permissions helper."""
-
-    @property
-    def permissions_helper_port(self) -> int: ...
-
-
-@dataclass(frozen=True)
-class HelperSettings:
-    """Default settings for the permissions helper client."""
-
-    permissions_helper_port: int = FIXED_PORTS["permissions_helper"]
 
 
 # meiva:note

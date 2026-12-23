@@ -6,10 +6,8 @@ and its login Keychain are ready, so starting it over SSH can otherwise create
 an unusable profile process. This module only observes those prerequisites; it
 never unlocks a Keychain, changes the login session, or touches Chrome data.
 
-While readiness is absent the daemon waits and logs the reason. The browser
-probe can read the same prerequisites with a direct probe
-(``degraded_wait_reason``) to name the wait; the daemon records no state, and no
-probe relaunches the service. One wait is diagnosed as
+While readiness is absent the daemon waits and logs the reason; it records no
+state, and no probe relaunches the service. One wait is diagnosed as
 unfixable in place: ``launchctl managername`` says whether the process chain
 runs inside the GUI login session ("Aqua") or outside it ("Background" — an
 agent or SSH chain, or a respawn from one), where no amount of waiting makes
@@ -153,31 +151,6 @@ def evaluate_keychain(keychain_probe: ProbeResult) -> StartupReadiness:
     return StartupReadiness(ready=True)
 
 
-# meiva:note
-# Pure evaluation of macOS startup readiness from pre-collected probe results.
-def evaluate_startup_readiness(
-    *,
-    macos: bool,
-    uid: int,
-    account: str,
-    console: ProbeResult,
-    gui: ProbeResult,
-    domain: ProbeResult,
-    keychain: ProbeResult,
-) -> StartupReadiness:
-    pre_keychain = evaluate_console_and_gui(
-        macos=macos,
-        uid=uid,
-        account=account,
-        console=console,
-        gui=gui,
-        domain=domain,
-    )
-    if pre_keychain is not None:
-        return pre_keychain
-    return evaluate_keychain(keychain)
-
-
 def probe_startup_readiness() -> StartupReadiness:
     """Check macOS GUI, launch-domain and Keychain prerequisites without changing
     either.
@@ -223,35 +196,6 @@ def probe_startup_readiness() -> StartupReadiness:
         return pre_keychain
 
     return evaluate_keychain(run_probe(keychain_cmd))
-
-
-# meiva:note
-# Pure decision converting a `StartupReadiness` or probe exception into the optional wait reason.
-def degraded_reason_from_outcome(
-    outcome: StartupReadiness | Exception, *, macos: bool
-) -> str | None:
-    if isinstance(outcome, Exception):
-        if macos:
-            return "macOS startup readiness could not be probed"
-        return None
-    if outcome.ready:
-        return None
-    return outcome.reason or "macOS browser startup readiness is unavailable"
-
-
-def degraded_wait_reason() -> str | None:
-    """Why the browser's startup readiness is currently degraded, or None.
-
-    A direct, bounded, read-only probe — the same one the daemon's wait loop
-    runs. An unexpected macOS probe failure fails safe to degraded rather than
-    launching Chrome without an answer about its prerequisites.
-    """
-    try:
-        outcome: StartupReadiness | Exception = probe_startup_readiness()
-    except Exception as exc:  # An unknown readiness state must not turn into a crash loop.
-        _log.exception("meiva-browser: startup readiness probe failed")
-        outcome = exc
-    return degraded_reason_from_outcome(outcome, macos=is_macos())
 
 
 def wait_for_browser_startup_readiness(

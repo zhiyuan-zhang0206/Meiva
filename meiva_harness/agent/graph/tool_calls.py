@@ -7,7 +7,6 @@ missing from LangChain's normalized list; recover those without joining code.
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
 from typing import TypeGuard
 
 from langchain_core.messages import AIMessage, ToolCall
@@ -40,18 +39,6 @@ def code_from_args(args: object, *, source: str) -> str:
     if not isinstance(code, str):
         raise TypeError(f"{source}.args['code'] must be str, got {type(code).__name__}")
     return code
-
-
-def first_tool_call_code(tool_calls: Sequence[ToolCall]) -> str:
-    """The first tool call's `code` argument if it is a non-empty string, else ""
-    — the graceful read for before_llm / before_exec hooks that bail when there
-    is no code (the strict `code_from_args` is for the exec path that must run
-    it). Mirrors the hand-rolled `tool_calls[0]["args"].get("code")` those hooks
-    used to duplicate."""
-    if not tool_calls:
-        return ""
-    code = tool_calls[0]["args"].get("code")
-    return code if isinstance(code, str) else ""
 
 
 def _content_call_id(block: dict[str, object]) -> str | None:
@@ -108,28 +95,3 @@ def normalize_tool_calls(message: AIMessage) -> AIMessage | None:
     if calls == message.tool_calls:
         return None
     return message.model_copy(update={"tool_calls": calls})
-
-
-def replace_execute_code(message: AIMessage, tool_call_id: str | None, code: str) -> AIMessage:
-    """Replace one call's code and matching content block, preserving siblings."""
-    calls = list(message.tool_calls)
-    index = next(i for i, call in enumerate(calls) if call["id"] == tool_call_id)
-    call = calls[index]
-    calls[index] = {**call, "args": {**call["args"], "code": code}}
-    content: object = message.content
-    if _is_object_list(content):
-        blocks: list[object] = []
-        for block in content:
-            if (
-                _is_str_dict(block)
-                and block.get("type") == "tool_use"
-                and block["id"] == tool_call_id
-            ):
-                updated = {**block, "input": calls[index]["args"]}
-                if "partial_json" in updated:
-                    updated["partial_json"] = json.dumps(calls[index]["args"], ensure_ascii=False)
-                blocks.append(updated)
-            else:
-                blocks.append(block)
-        content = blocks
-    return message.model_copy(update={"content": content, "tool_calls": calls})

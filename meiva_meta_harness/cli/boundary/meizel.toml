@@ -1,7 +1,4 @@
-exports = ["json_body.py", "json_text.py"]
-
-[uses]
-"json_body.py" = ["json_text.py"]
+exports = ["json_text.py"]
 
 [purity]
 "json_text.py" = "strict"

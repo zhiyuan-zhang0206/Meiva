@@ -27,12 +27,3 @@ def attempt_marked(slot: Slot) -> SlotWrite | None:
     if isinstance(slot, Loading):
         return None
     return SlotWrite(Loading(slot if isinstance(slot, Installation) else None))
-
-
-# meiva:note
-# The write that clears the in-flight marker: the installation it wraps takes the slot back. None
-# (no write) when the slot holds no marker.
-def attempt_cleared(slot: Slot) -> SlotWrite | None:
-    if isinstance(slot, Loading):
-        return SlotWrite(slot.installation)
-    return None

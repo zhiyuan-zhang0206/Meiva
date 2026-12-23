@@ -19,8 +19,6 @@ subpackages hold the domains, each an independent package door:
 - `management/` — schedules
 - `extensions/` — skills, MCP servers, memory
 - `observability/` — local log rotation and retention (`logs.py`)
-- `host_render/` — the rendered-file guard (`rendered_file.py`) and the host
-  preparation context (`spec.py`).
 
 ## Notes
 

@@ -8,10 +8,9 @@ from meiva_meta_harness.host.permissions_helper.grants.catalog import (
 )
 
 
-def test_ids_are_unique_and_indexed() -> None:
+def test_ids_are_unique() -> None:
     ids = [item.id for item in catalog.CATALOG]
     assert len(ids) == len(set(ids))
-    assert set(ids) == set(catalog.ITEMS_BY_ID)
 
 
 def test_every_item_states_why_where_and_how_to_verify() -> None:
@@ -35,7 +34,7 @@ def test_every_row_is_probed_and_the_desktop_rows_also_read_the_helper() -> None
 
 
 def test_required_set_is_the_product_desktop_surface() -> None:
-    required = {item.id for item in catalog.REQUIRED_ITEMS}
+    required = {item.id for item in catalog.CATALOG if item.required}
     assert {
         "screen-recording",
         "accessibility",
@@ -53,7 +52,7 @@ def test_required_set_is_the_product_desktop_surface() -> None:
 # helper has no capability that could report it, and the catalog must still list it so a
 # missing grant is a named row instead of an unexplained cross-machine failure.
 def test_local_network_is_listed_and_reported_but_never_read() -> None:
-    item = catalog.ITEMS_BY_ID["local-network"]
+    item = next(item for item in catalog.CATALOG if item.id == "local-network")
     assert item.mode is RequestMode.LIVE_EVENT
     assert item.required
     assert item.group == "desktop"

@@ -53,8 +53,6 @@ from meiva_meta_harness.domain.upload_delivery.host_attachments import inbound_a
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
-COMPACT_PROVIDER_TURN_ID = "compact"
-
 type SenderLookup = Callable[[UUID], tuple[str | None, int | None]]
 
 
@@ -69,14 +67,6 @@ class TurnResultLike(Protocol):
     def provider_turn_id(self) -> str: ...
 
     def model_dump_json(self) -> str: ...
-
-
-class InboundTurn(Protocol):
-    @property
-    def sender_lookup(self) -> SenderLookup | None: ...
-
-    @property
-    def inbound(self) -> HostInboundFact: ...
 
 
 def _principal_source(principal: OriginPrincipal) -> str:
@@ -126,10 +116,6 @@ def inbound_schedule_id(operation_key: str, *, owner: str) -> str | None:
             return ident
         case _:
             return None
-
-
-def inbound_peer(source: str, turn: InboundTurn) -> InboundPeer | None:
-    return inbound_peer_for(source, turn.sender_lookup, turn.inbound)
 
 
 def inbound_peer_for(

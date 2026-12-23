@@ -41,14 +41,12 @@ from meiva_harness.sdk.understand.content import (
 from meiva_harness.sdk.understand.routing import UnderstandModels
 
 __all__ = [
-    "OVERFLOW_DIRNAME",
     "OutputSite",
     "RetryPolicy",
     "UnderstandDeps",
     "run",
 ]
 
-OVERFLOW_DIRNAME = ".exec_output"
 _OVERFLOW_KEEP = 20
 
 

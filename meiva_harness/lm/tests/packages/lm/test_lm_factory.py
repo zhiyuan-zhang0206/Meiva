@@ -8,7 +8,6 @@ from base.api_contracts.agent_contract import Harness
 from base.lm.provider_keys import ProviderKeys
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.factory import (
-    model_supports_vision,
     provider_key_map,
     validate_model_config,
     validate_model_launch,
@@ -168,21 +167,3 @@ def test_validate_model_launch_requires_a_provider_key_only_for_the_built_in_har
             )
             == "deepseek-flash"
         )
-
-
-class TestModelSupportsVision:
-    def test_registered_vision_model_passes(self, *, model_catalog: ModelCatalog) -> None:
-        assert model_supports_vision("glm-5.3-flash", catalog=model_catalog) is True
-
-    def test_registered_deepseek_flash_passes(self, *, model_catalog: ModelCatalog) -> None:
-        assert model_supports_vision("deepseek-flash", catalog=model_catalog) is True
-
-    def test_registered_text_only_model_fails(self, *, model_catalog: ModelCatalog) -> None:
-        assert model_supports_vision("glm-5.3", catalog=model_catalog) is False
-
-    def test_unregistered_id_falls_back_to_prefix(self, *, model_catalog: ModelCatalog) -> None:
-        assert model_supports_vision("claude-unknown-id", catalog=model_catalog) is True
-        assert model_supports_vision("gemini-4-experiment", catalog=model_catalog) is True
-        assert model_supports_vision("gpt-unknown-id", catalog=model_catalog) is True
-        assert model_supports_vision("qwen3.8-unknown-id", catalog=model_catalog) is True
-        assert model_supports_vision("deepseek-unknown-id", catalog=model_catalog) is False

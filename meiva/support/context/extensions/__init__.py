@@ -12,7 +12,7 @@ typed by what it takes and returns loosely (`GraphHook`).
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterator, Mapping
+from collections.abc import Awaitable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Literal, Never, Protocol
 
@@ -20,8 +20,6 @@ from pydantic import BaseModel
 
 from base.api_contracts.harness.model.operations import ModelFacts
 from base.host.env.agent_slices import AgentSlices
-
-NoteBuilder = Callable[..., object | None]
 
 
 class SectionFn(Protocol):
