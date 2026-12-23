@@ -65,7 +65,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_call
     InterruptResult,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
-    AmbiguousAgentAliasError,
     HostDirectorySnapshot,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
@@ -99,8 +98,6 @@ ALIASES = {ROOT: 305, CHILD: 306, GRANDCHILD: 307}
 
 @dataclass
 class RecordedAgents:
-    ambiguous: set[int] = field(default_factory=set[int])
-
     def resolve(self, target: int | str) -> UUID | None:
         if isinstance(target, str):
             try:
@@ -111,8 +108,6 @@ class RecordedAgents:
                 target = int(target)
             else:
                 return parsed if parsed in {ROOT, CHILD} else None
-        if target in self.ambiguous:
-            raise AmbiguousAgentAliasError(target, (str(ROOT), str(CHILD)))
         return next(
             (
                 agent

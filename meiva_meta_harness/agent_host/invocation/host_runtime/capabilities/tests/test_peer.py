@@ -34,9 +34,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.service 
     AgentCaller,
     ExternalCaller,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
-    AmbiguousAgentAliasError,
-)
 from meiva_meta_harness.domain.inbox.host_write import (
     EXTERNAL_MCP_PRINCIPAL,
     NotCurrentHostError,
@@ -119,7 +116,7 @@ async def test_remote_status_uses_node_calls_or_reports_unavailable(tmp_path: Pa
         _ = await denied.service.read_peer_status(307, ExternalCaller(None))
 
 
-async def test_unknown_status_fails_fast_and_unknown_or_ambiguous_targets_are_refused(
+async def test_unknown_status_fails_fast_and_unknown_targets_are_refused(
     tmp_path: Path,
 ) -> None:
     async def bogus_attached(_agent: object) -> AttachedRunStatus | None:
@@ -138,9 +135,6 @@ async def test_unknown_status_fails_fast_and_unknown_or_ambiguous_targets_are_re
     host = capability_host(tmp_path)
     with pytest.raises(LookupError, match="Unknown agent: 999"):
         _ = await host.service.read_peer_status(999, ExternalCaller(None))
-    host.agents.ambiguous.add(305)
-    with pytest.raises(ValueError, match="ambiguous"):
-        _ = await host.service.read_peer_status(305, ExternalCaller(None))
 
 
 async def test_last_message_reads_local_replies_and_remote_peers(tmp_path: Path) -> None:
@@ -248,9 +242,6 @@ async def test_sdk_send_goes_to_delivery_as_the_caller(tmp_path: Path) -> None:
     ]
     with pytest.raises(LookupError, match="Unknown agent: 999"):
         _ = await host.service.send_message(999, "hello", caller, operation_key="sdk-op")
-    host.agents.ambiguous.add(305)
-    with pytest.raises(ValueError, match="ambiguous"):
-        _ = await host.service.send_message(305, "hello", caller, operation_key="sdk-op")
 
     no_delivery = capability_host(tmp_path / "no-delivery")
     with pytest.raises(NotCurrentHostError, match="delivery"):
@@ -589,8 +580,3 @@ async def test_a_number_of_an_agent_run_here_is_answered_without_asking_peers(
     host = capability_host(tmp_path, peer=RecordedPeer(directory=RecordedDirectory(on_read=asked)))
 
     assert await host.service.resolve_agent(305) == ROOT
-
-
-def test_ambiguous_agent_alias_error_deduplicates_candidates() -> None:
-    err = AmbiguousAgentAliasError(305, (str(ROOT), str(ROOT)))
-    assert err.candidates == (str(ROOT),)

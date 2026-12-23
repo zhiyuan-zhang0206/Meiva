@@ -12,7 +12,6 @@ from pydantic import JsonValue, TypeAdapter
 
 from base.daemon.health import RouteHandler
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
-    AmbiguousAgentAliasError,
     DirectoryUnavailableError,
 )
 from meiva_meta_harness.domain.peer_contract.trust import canonical_json
@@ -42,8 +41,6 @@ def by_agent_ref(resolve: ResolveAlias, route: RouteHandler) -> RouteHandler:
             return await route(body)
         try:
             agent = await resolve(alias)
-        except AmbiguousAgentAliasError as exc:
-            return user_json(409, {"code": "ambiguous_alias", "error": str(exc)})
         except DirectoryUnavailableError as exc:
             return user_json(503, {"error": str(exc)})
         if agent is None:

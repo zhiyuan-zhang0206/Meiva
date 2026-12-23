@@ -401,7 +401,6 @@ class HostSDKRefusal(_Wire):
         "operation_conflict",
         "unavailable",
         "unknown_alias",
-        "ambiguous_alias",
         "cluster_unavailable",
         "alias_unavailable",
         "schedule_not_found",
@@ -411,7 +410,6 @@ class HostSDKRefusal(_Wire):
         "not_delivered",
     ]
     detail: str | None = Field(default=None, exclude_if=_missing)
-    candidates: tuple[str, ...] | None = Field(default=None, exclude_if=_missing)
 
 
 type HostSDKRequest = (
@@ -722,9 +720,6 @@ class HostSDKClient:
         except ValidationError as exc:
             raise HostSDKError("Node host SDK response is invalid") from exc
         if isinstance(reply, HostSDKRefusal):
-            if reply.candidates is not None:
-                candidates = ", ".join(reply.candidates)
-                raise HostSDKError(f"Agent alias is ambiguous: {candidates}; address by UUID.")
             if reply.detail is not None:
                 raise HostSDKError(reply.detail)
             self._raise_refusal(request, reply.reason)

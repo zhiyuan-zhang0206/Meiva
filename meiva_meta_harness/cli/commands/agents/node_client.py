@@ -7,7 +7,6 @@ import re
 import stat
 import sys
 from collections.abc import Mapping
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -323,13 +322,6 @@ def open_node_gateway(connection: LocalHostConnection) -> httpx.Client:
 
 
 def _node_http_error(response: httpx.Response) -> str:
-    if response.status_code == 409:
-        with suppress(ValidationError):
-            error = _NODE_ERROR.validate_json(response.content)
-            if error.get("code") == "ambiguous_alias" and isinstance(
-                message := error.get("error"), str
-            ):
-                return message
     return f"host returned HTTP {response.status_code}"
 
 

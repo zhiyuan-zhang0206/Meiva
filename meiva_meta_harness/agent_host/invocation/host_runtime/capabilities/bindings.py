@@ -220,8 +220,7 @@ GET_STATUS = OperationBinding(
     description=(
         "Read status of an agent by numeric alias or UUID string; status is "
         "running, idling, or unavailable when it cannot be observed. "
-        "For a Cloud Personal Agent, last_seen_at is when it last called Meiva as itself. "
-        "If a numeric alias matches multiple agents, fails with candidate UUIDs so you can address by UUID."
+        "For a Cloud Personal Agent, last_seen_at is when it last called Meiva as itself."
     ),
     sdk=sdk_binding(
         ReadAgentStatus,
@@ -234,10 +233,7 @@ GET_STATUS = OperationBinding(
 GET_LAST_MESSAGE = OperationBinding(
     key="get_last_message",
     family="peer",
-    description=(
-        "Read the latest reply/message from an agent by numeric alias or UUID string. "
-        "If a numeric alias matches multiple agents, fails with candidate UUIDs so you can address by UUID."
-    ),
+    description="Read the latest reply/message from an agent by numeric alias or UUID string.",
     sdk=sdk_binding(
         ReadAgentLastMessage,
         result=AgentLastMessageRead,
@@ -270,7 +266,6 @@ SEND_MESSAGE = OperationBinding(
         "is steer (default) to also ask a running turn to flush all pending messages together at "
         "its next tool-call boundary, or queue to only enqueue for the next steer or turn end. An "
         "idle target starts one turn with its pending queue either way. "
-        "If a numeric alias matches multiple agents, fails with candidate UUIDs so you can address by UUID. "
         "Strictly for inter-agent communication; do NOT use this to talk to the human user "
         "(use display_to_user or ask instead)."
     ),
@@ -302,8 +297,7 @@ INTERRUPT_AGENT = OperationBinding(
     family="peer",
     description=(
         "Interrupt the current running turn of an agent by numeric alias or UUID string, "
-        "optionally delivering a message. If the turn cannot be interrupted, the message is queued. "
-        "Fails with candidate UUIDs if a numeric alias matches multiple agents."
+        "optionally delivering a message. If the turn cannot be interrupted, the message is queued."
     ),
     sdk=sdk_binding(
         InterruptAgent,
@@ -319,8 +313,8 @@ CREATE_SCHEDULE = OperationBinding(
     description=(
         "Create a schedule on this host with trigger_kind ('at', 'cron', or 'every') "
         "that delivers a message to any agent of the cluster. target_agent accepts numeric "
-        "alias or UUID string (failing with candidate UUIDs if a numeric alias is ambiguous). "
-        "timezone is an IANA name and defaults to this host's system timezone."
+        "alias or UUID string. timezone is an IANA name and defaults to this host's system "
+        "timezone."
     ),
     sdk=sdk_binding(
         CreateSchedule,
