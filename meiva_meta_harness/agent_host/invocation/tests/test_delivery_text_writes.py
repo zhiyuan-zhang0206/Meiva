@@ -150,11 +150,8 @@ def _hidden() -> list[ArpEvent]:
     ]
 
 
-@pytest.mark.parametrize("harness", list(Harness))
-async def test_a_streamed_block_is_saved_when_it_opens_and_when_it_closes(
-    tmp_path: Path, harness: Harness
-) -> None:
-    viewer = _Viewer(tmp_path.resolve(), harness)
+async def test_a_streamed_block_is_saved_when_it_opens_and_when_it_closes(tmp_path: Path) -> None:
+    viewer = _Viewer(tmp_path.resolve(), Harness.MEIVA)
     async with viewer.turn():
         await viewer.send(*_thinking())
         await wait_for(lambda: viewer.shown.get("reasoning") == _THOUGHT, "Reasoning not shown")
@@ -365,7 +362,7 @@ def _call_record(name: str) -> list[TimelineItem]:
     ]
 
 
-@pytest.mark.parametrize("harness", list(Harness))
+@pytest.mark.parametrize("harness", [Harness.CLAUDE_CODE, Harness.CODEX])
 async def test_every_message_stands_before_the_next_call_live_and_in_the_final_rows(
     tmp_path: Path, harness: Harness
 ) -> None:

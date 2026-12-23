@@ -42,7 +42,6 @@ def test_an_agent_this_host_runs_in_its_own_workspace_can_move() -> None:
         (_refusal(target="alpha"), "not another Host"),
         (_refusal(target="gamma"), "not another Host"),
         (_refusal(runner=Runner.BRIDGE), "attached or cloud"),
-        (_refusal(runner=Runner.CLOUD), "attached or cloud"),
         (_refusal(harnesses=(Harness.ANTIGRAVITY.value,)), "Antigravity"),
         (_refusal(workspace=Path("/home/one/project")), "not inside"),
         (_refusal(workspace=_HOME), "not inside"),

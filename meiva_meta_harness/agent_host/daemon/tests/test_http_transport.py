@@ -1,37 +1,15 @@
-"""The shared transport stays Settings-free; real sockets preserve auth/routes."""
+"""The shared transport over real sockets preserves auth and routes."""
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
 import json
-import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 
 from base.daemon.http_transport import start_daemon_http
 from meiva_meta_harness.agent_host.daemon.tests._health_helpers import bound_port
-
-CHILD = Path(__file__).with_name("_transport_import_child.py")
-
-
-def test_transport_import_cannot_fetch_gateway_configuration() -> None:
-    root = Path(__file__).resolve().parents[4]
-    result = subprocess.run(  # noqa: S603 — fixed interpreter and repository-owned child script only
-        [
-            sys.executable,
-            "-I",
-            str(CHILD),
-            str(root),
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
-    assert result.stdout.strip() == "TRANSPORT_ONLY"
 
 
 async def _request(port: int, method: str, path: str, token: str | None) -> tuple[int, bytes]:

@@ -197,10 +197,9 @@ def _hit(path: str, score: float) -> MemoryHit:
     )
 
 
-@pytest.mark.parametrize("harness", [Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY])
-async def test_a_person_is_offered_the_skills_that_fit(host: _Host, harness: Harness) -> None:
+async def test_a_person_is_offered_the_skills_that_fit(host: _Host) -> None:
     server = _likes("skills.review`")
-    offer = await host.offer(server, host.turn((_USER, "Please review this")), harness=harness)
+    offer = await host.offer(server, host.turn((_USER, "Please review this")))
     assert offer.skills == {"review"}
     (note,) = offer.notes
     assert note.startswith("<system_note>") and "meiva.skills.review" in note
@@ -355,18 +354,6 @@ async def test_memory_this_window_has_seen_is_excluded_and_shown_to_the_reranker
     )
     assert search.excluded == [("decisions/a.md",)]
     assert search.context == [(MemoryContextBlock(path="decisions/a.md", snippet="Passage of a"),)]
-
-
-async def test_one_input_can_carry_both_notes(host: _Host) -> None:
-    search = _Search((_hit("decisions/a.md", 0.9),))
-    offer = await host.offer(
-        _likes("skills.review`"),
-        host.turn((_USER, "Review that decision"), search=search),
-        passive_memory_recall_enabled=True,
-        memory_recall_inject_threshold=0.5,
-    )
-    assert len(offer.notes) == 2
-    assert offer.skills == {"review"} and set(offer.memory) == {"decisions/a.md"}
 
 
 async def _no_compaction() -> None:

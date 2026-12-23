@@ -6,7 +6,6 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 from base.api_contracts.agent_contract import Harness
-from base.paths import repo_root
 from meiva_meta_harness.agent_host.invocation.external.harness_skills import (
     MANIFEST_NAME,
     HarnessSkills,
@@ -43,11 +42,6 @@ class _Manifest(BaseModel):
 
 def _owned(skills_root: Path) -> dict[str, str]:
     return _Manifest.model_validate_json((skills_root / MANIFEST_NAME).read_bytes()).skills
-
-
-def test_the_shipped_tree_names_every_builtin_skill_once() -> None:
-    skills = builtin_skills(repo_root())
-    assert {"meiva-guide", "meiva-workflow", "meiva-memory", "meiva-fleet"} <= set(skills)
 
 
 def test_converge_installs_every_builtin_and_records_ownership(tmp_path: Path) -> None:

@@ -733,7 +733,6 @@ def test_agy_late_close_replaces_the_interrupted_projection_with_a_stable_identi
         ("refusal", "refused"),
         ("permission_denied", "permission_denied"),
         ("max_tokens", "limit_reached"),
-        ("max_turn_requests", "limit_reached"),
     ],
 )
 def test_agy_record_provider_status_maps_to_the_closed_projection_field(

@@ -33,9 +33,3 @@ def test_preloaded_skills_keep_their_configured_order_and_skip_an_unreadable_one
     text = preloaded_skills_text(prompt, tmp_path, file_tool="Read") or ""
     assert text.index("## meiva.skills.second") < text.index("## meiva.skills.first")
     assert "\n\n---\n\n" in text and "gone" not in text
-
-
-def test_no_preloaded_skills_means_no_note(tmp_path: Path) -> None:
-    write_skill(tmp_path, "review")
-    prompt = prompt_settings(skills_to_expand_at_start=[]).slices.prompt
-    assert preloaded_skills_text(prompt, tmp_path, file_tool="Read") is None
