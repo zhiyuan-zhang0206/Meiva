@@ -17,12 +17,15 @@ before it serves or writes an agent: the row exists and its entry is active. The
 commit gate still serializes each write.
 
 A caller finds another host's agent by asking every peer now
-(`fleet/user/directory.py`) and sends to the one that answers that it has it.
+(`fleet/user/directory.py`) and sends to the one that answers that it has it. A
+host answers from its registry, for every active row, also when it could not start
+that agent; the request sent there is then refused with that reason.
 When every peer answered and none has it, there is no such agent. When a peer did
 not answer and no other has it, the request fails and names that host. A request
 for an agent a host does not have is refused like any other request it cannot
-serve: an agent call and an agent message answer HTTP 503, and the user relay
-answers a wrapped 404 (`UserReply`). The caller does not retry.
+serve: an agent call and an agent message answer HTTP 503 with the reason, and the
+user relay answers a wrapped 404 (`UserReply`), or a wrapped 503 for an agent it has
+and did not start. The caller does not retry.
 
 ## Peer HTTP wires
 

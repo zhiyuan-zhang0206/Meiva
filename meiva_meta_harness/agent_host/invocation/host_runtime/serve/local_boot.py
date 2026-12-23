@@ -12,6 +12,7 @@ from meiva_meta_harness.agent_host.invocation.external.harness_skills import Har
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalBoot,
     HostLocalWrites,
+    admit_started,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
     ManagedBirthState,
@@ -65,7 +66,7 @@ from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
 from meiva_meta_harness.agent_host.lifecycle.local_token import ensure_local_mcp_token
 from meiva_meta_harness.browser_http.bridge.protocol import bridge_hint_key
 from meiva_meta_harness.browser_http.external_mcp import EventHub
-from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal, host_admits
+from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.host.host_bootstrap import local_mcp_token_file
 
 _log = logging.getLogger(__name__)
@@ -146,15 +147,12 @@ async def prepare_host(
     )
     user = OriginPrincipal(f"user:{config.cluster}")
 
-    def admit(principal: OriginPrincipal, agent: UUID) -> bool:
-        return agent in active and host_admits(principal, user=user)
-
     known_hosts = peer_names | {config.node}
     boot = HostLocalBoot(
         config.cluster,
         known_hosts,
         _SQLITE_TIMEOUT_S,
-        admit,
+        admit_started(active, config.node, user),
         inbox,
         lambda _: {},
     )

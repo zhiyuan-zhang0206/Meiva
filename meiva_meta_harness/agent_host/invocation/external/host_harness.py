@@ -143,7 +143,8 @@ class HostHarnessAdapter:
         binding = await asyncio.to_thread(self._resumable_binding, agent, config)
         resume = await asyncio.to_thread(self._resume_identity, agent, first, config, binding)
         if self._register_tools is not None:
-            config = replace(config, tools=self._register_tools(agent, config))
+            tools = await asyncio.to_thread(self._register_tools, agent, config)
+            config = replace(config, tools=tools)
         registration = ProcessSDKRegistration()
 
         async def own_agy_process(pid: int) -> None:

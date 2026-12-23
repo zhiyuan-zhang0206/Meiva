@@ -11,6 +11,7 @@ from pydantic import JsonValue, TypeAdapter
 from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.host.host_capability_wire import RESTART_REQUEST_LIMIT
 from base.clock import utc_now
+from meiva_meta_harness.agent_host.invocation.host_local import not_started
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import (
     HostLocalAPI,
     LocalRosterSnapshot,
@@ -216,7 +217,8 @@ class UserRelay:
         if answer is not None:
             return answer
         if not self.local.hosted_here(call.agent):
-            return _file_agent_missing() if call.action in _FILE_ACTIONS else _not_found()
+            missing = _file_agent_missing() if call.action in _FILE_ACTIONS else _not_found()
+            return await self.local.not_started(call.agent) or missing
         return await self.local.apply_here(call.action, call.agent, raw_values)
 
     async def forward(
@@ -231,6 +233,8 @@ class UserRelay:
         if self.exchange is None:
             return _unavailable() if self._remote_hosts() else None
         try:
+            if (answer := await self.local.not_started(agent)) is not None:
+                return answer
             return await self._forward_remote(action, agent, raw)
         except DirectoryUnavailableError as exc:
             return _error_answer(503, str(exc))
@@ -407,9 +411,7 @@ class UserRelay:
             return _peer_refused()
         try:
             async with asyncio.timeout(PULL_TIMEOUT_S):
-                rows = await self.local.agent_rows()
-            if (target := request.target) is not None:
-                rows = tuple(row for row in rows if target in (row.agent, row.alias))
+                rows = await self.local.agent_rows(request.target)
             reply = HostDirectorySnapshot(node=self._this_host, agents=rows).wire()
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _unavailable()
@@ -442,11 +444,12 @@ class UserRelay:
         if not hosted:
             values: dict[str, JsonValue] = {"error": "agent is not hosted on this node"}
             return 200, UserReply(status=404, values=values).wire(), _JSON_CONTENT
-        status, body, _ = await self.local.apply(
-            call.action,
-            call.agent,
-            canonical_json(dict[str, object](call.values)),
-        )
+        if self.local.hosted_here(call.agent):
+            status, body, _ = await self.local.apply(
+                call.action, call.agent, canonical_json(dict[str, object](call.values))
+            )
+        else:
+            status, body, _ = _error_answer(503, str(not_started(call.agent, local)))
         try:
             values = _JSON_OBJECT.validate_json(body)
             response = UserReply.model_validate({"status": status, "values": values}).wire()

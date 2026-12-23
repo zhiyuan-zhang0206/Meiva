@@ -21,6 +21,7 @@ from base.api_contracts.identity import parse_agent_uuid
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
     RosterCache,
+    not_started,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import HostConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
@@ -178,12 +179,21 @@ class HostLocalAPI:
     def hosted_here(self, agent: UUID) -> bool:
         return agent in self._agents_here()
 
+    async def not_started(self, agent: UUID) -> JSONAnswer | None:
+        """The answer for an Agent this Host has as active and does not run; None for any other."""
+        hosted = (await asyncio.to_thread(self.writes.read_hosted, (agent,))).get(agent)
+        if hosted is None or not hosted.active:
+            return None
+        return _error_answer(503, str(not_started(agent, self.node)))
+
     async def scoped(self, raw: bytes) -> JSONAnswer:
         request = parse_scoped_user(raw)
         if isinstance(request, tuple):
             return request
         if not self.hosted_here(request.agent):
-            return _error_answer(404, "agent is not hosted on any cluster node")
+            return await self.not_started(request.agent) or _error_answer(
+                404, "agent is not hosted on any cluster node"
+            )
         return await self.apply_here(request.action, request.agent, user_values(request))
 
     async def live_roster(self, raw: bytes) -> JSONAnswer:

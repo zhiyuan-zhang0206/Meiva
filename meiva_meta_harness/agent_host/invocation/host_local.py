@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Container, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -42,6 +42,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     NotCurrentHostError,
     OriginPrincipal,
     decide_inbound,
+    host_admits,
     require_inbound_authority,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import (
@@ -281,6 +282,25 @@ class RosterCache[Row]:
     def put(self, agent: UUID, stamp: DatabaseStamp, row: Row | None) -> None:
         with self._lock:
             self._rows[agent] = CachedRosterRow(stamp, row)
+
+
+def not_started(agent: UUID, node: str) -> NotCurrentHostError:
+    """Why `node`, whose registry has `agent`, does not serve it."""
+    return NotCurrentHostError(f"agent {agent} is on Host {node}, which has not started it")
+
+
+def admit_started(
+    started: Container[UUID], node: str, user: OriginPrincipal
+) -> Callable[[OriginPrincipal, UUID], bool]:
+    """`HostLocalWrites.admit_inbound` of a Host that runs the `started` Agents: an Agent it has
+    and did not start refuses with that reason, whoever sends."""
+
+    def admit(principal: OriginPrincipal, agent: UUID) -> bool:
+        if agent not in started:
+            raise not_started(agent, node)
+        return host_admits(principal, user=user)
+
+    return admit
 
 
 @dataclass(frozen=True, slots=True)

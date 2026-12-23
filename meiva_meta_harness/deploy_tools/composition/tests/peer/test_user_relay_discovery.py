@@ -69,6 +69,7 @@ class _NoWake:
 
 def _node(home: Path, name: str) -> HostLocalWrites:
     home.mkdir(parents=True)
+    record_hosted(home / "host.db")
     return HostLocalWrites(
         HostLocalNode(
             home, home / "host.db", CLUSTER, frozenset({"mini", "air"}), name, False, 2, Lock()
@@ -217,6 +218,19 @@ async def test_agent_spawned_on_another_host_is_readable_and_controllable_withou
         )
         assert sent.status_code == 200, sent.text
         assert _JSON.validate_json(sent.content)["inserted"] is True
+
+
+async def test_an_agent_its_host_did_not_start_answers_with_that_reason(tmp_path: Path) -> None:
+    async with _cluster(tmp_path) as cluster:
+        cluster.spawn(_SPAWNED)
+        cluster.hosted.remove(_SPAWNED)
+
+        read = await cluster.gateway.get(f"/api/agents/{_SPAWNED}/steps")
+
+        assert (read.status_code, _JSON.validate_json(read.content)["error"]) == (
+            503,
+            f"agent {_SPAWNED} is on Host mini, which has not started it",
+        )
 
 
 async def test_unknown_agent_is_404_only_when_every_peer_answered(tmp_path: Path) -> None:

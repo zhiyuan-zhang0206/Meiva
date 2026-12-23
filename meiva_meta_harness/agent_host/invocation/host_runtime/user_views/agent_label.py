@@ -75,6 +75,11 @@ def no_alias(_agent: UUID) -> int | None:
     return None
 
 
+def no_agent(_alias: int) -> UUID | None:
+    """The reverse of `no_alias`."""
+    return None
+
+
 def display_name(agent: UUID, alias: int | None, label: str | None) -> str:
     """How the user sees an Agent in Chat and in notifications.
 

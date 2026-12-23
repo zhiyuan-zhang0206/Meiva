@@ -4,8 +4,10 @@ import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Final
 from uuid import UUID
 
+from base.api_contracts.agent_contract import Harness
 from base.host.boundary.untyped import object_of
 
 
@@ -20,12 +22,18 @@ class Runner(StrEnum):
     """A cloud client, attached through the remote MCP endpoint."""
 
 
+ENTRY_HARNESS: Final = Harness.CLAUDE_CODE
+"""The harness of a registry entry that names none."""
+
+
 @dataclass(frozen=True, slots=True)
 class Hosted:
-    """One registry row: whether the Agent is active and who runs it."""
+    """One registry row: whether the Agent is active, who runs it and on which harness."""
 
     active: bool
     runner: Runner
+    harness: Harness
+    """The one it was born on; the user may have switched it since."""
     moving_to: str | None = None
     """The Host of a committed move that is not finished."""
 
@@ -37,6 +45,7 @@ def read_hosted(conn: sqlite3.Connection, agents: Iterable[UUID]) -> dict[UUID, 
         row = object_of(
             conn.execute(
                 "SELECT json_extract(entry_json, '$.activate'), runner, "
+                "json_extract(entry_json, '$.harness'), "
                 "json_extract(entry_json, '$.moving.target') FROM host_agent_registry "
                 "WHERE agent_uuid = ?",
                 (str(agent),),
@@ -45,8 +54,18 @@ def read_hosted(conn: sqlite3.Connection, agents: Iterable[UUID]) -> dict[UUID, 
         match row:
             case None:
                 continue
-            case (0 | 1, str() as runner, str() | None as moving_to):
-                found[agent] = Hosted(row == (1, runner, moving_to), Runner(runner), moving_to)
+            case (
+                0 | 1,
+                str() as runner,
+                str() | None as harness,
+                str() | None as moving_to,
+            ):
+                found[agent] = Hosted(
+                    row == (1, runner, harness, moving_to),
+                    Runner(runner),
+                    ENTRY_HARNESS if harness is None else Harness(harness),
+                    moving_to,
+                )
             case _:
                 raise ValueError(f"registry row of agent {agent} is malformed")
     return found

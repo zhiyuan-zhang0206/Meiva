@@ -14,6 +14,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     DeliveryReceipt,
     InboundRequest,
     MessageNotDeliveredError,
+    NotCurrentHostError,
     OperationKey,
     OperationKeyConflictError,
     OriginPrincipal,
@@ -152,7 +153,10 @@ class AgentMessageDelivery:
     async def _send_to(self, home: AgentHome, outgoing: _Outgoing) -> DeliveryReceipt:
         request, local = outgoing.request, self.writes.node.local_node
         if home.node == local:
-            return (await asyncio.to_thread(self.writes.accept, request)).receipt
+            try:
+                return (await asyncio.to_thread(self.writes.accept, request)).receipt
+            except NotCurrentHostError as error:
+                raise MessageNotDeliveredError(f"Not delivered: {error}.") from error
         self.writes.require_known_host(home.node)
         attempt = outgoing.packet(local, home.node)
         unknown = (
@@ -176,7 +180,7 @@ class AgentMessageDelivery:
                     "operation key already identifies a different agent message"
                 ) from error
             raise MessageNotDeliveredError(
-                f"Not delivered: Host {home.node} refused the message (HTTP {error.status})."
+                f"Not delivered: Host {home.node} refused the message: {error.reason or error}."
             ) from error
         except (ConnectionError, PeerContractError) as error:
             raise MessageNotDeliveredError(f"{unknown} ({error})") from error

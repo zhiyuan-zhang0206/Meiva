@@ -19,7 +19,7 @@ schedule script's `send_message`, keyed by the schedule slot and carrying
 `last_error`; the next trigger sends as usual and the failed message is not sent again.
 
 A target this node hosts and runs as active is written in process. For any other target the
-sender asks the peer directory (`AgentLocator`), which asks every peer which Agents it hosts,
+sender asks the peer directory (`AgentLocator`), which asks every peer whether it has the Agent,
 then sends one peer request and waits for its receipt within the
 peer exchange's time limit. Nothing is retried.
 
@@ -28,7 +28,8 @@ A failed send raises `MessageNotDeliveredError`:
 - no machine hosts the target (every peer answered and none has it);
 - the sender cannot tell which machine hosts it, because a peer did not answer;
 - the target's machine cannot be reached, which the error names;
-- the target's machine refused the message;
+- the target's machine refused the message, with the reason it gave: for example, it has the
+  target and has not started it;
 - the request left and no receipt came back. The message may have been delivered. Sending it
   again with the same operation key is safe, because the receiver deduplicates by sending
   principal and operation key and returns the stored receipt.
