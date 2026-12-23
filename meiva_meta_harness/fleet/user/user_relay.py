@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from sqlite3 import Error as SQLiteError
+from typing import NamedTuple
 from uuid import UUID
 
 from pydantic import JsonValue, TypeAdapter
@@ -15,6 +16,8 @@ from meiva_meta_harness.agent_host.invocation.host_local import not_started
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import (
     HostLocalAPI,
     LocalRosterSnapshot,
+    RefusalStage,
+    log_refused_call,
     parse_scoped_user,
     roster_answer,
     roster_focus,
@@ -123,6 +126,19 @@ class UserReplyVerificationError(PeerContractError):
     pass
 
 
+class _Routed(NamedTuple):
+    stage: RefusalStage
+    answer: JSONAnswer
+    cause: str | None = None
+
+
+def _cause(error: Exception) -> str:
+    """By type only; a timeout and a refused connection differ in whether the call arrived."""
+    if isinstance(error, PeerUnconfirmedError):
+        error = error.error
+    return type(error).__name__
+
+
 @dataclass(frozen=True, slots=True)
 class UserRelay:
     """Serves the frontend's user calls for Agents hosted on any cluster node.
@@ -213,13 +229,19 @@ class UserRelay:
         if isinstance(call, tuple):
             return call
         raw_values = user_values(call)
-        answer = await self.forward(call.action, call.agent, raw_values)
-        if answer is not None:
+        routed = await self._routed(call.action, call.agent, raw_values)
+        if routed is not None:
+            answer = routed.answer
+            log_refused_call(call, routed.stage, answer, cause=routed.cause)
             return answer
         if not self.local.hosted_here(call.agent):
             missing = _file_agent_missing() if call.action in _FILE_ACTIONS else _not_found()
-            return await self.local.not_started(call.agent) or missing
-        return await self.local.apply_here(call.action, call.agent, raw_values)
+            answer = await self.local.not_started(call.agent) or missing
+            log_refused_call(call, "lookup", answer)
+            return answer
+        answer = await self.local.apply_here(call.action, call.agent, raw_values)
+        log_refused_call(call, "target", answer)
+        return answer
 
     async def forward(
         self,
@@ -228,42 +250,39 @@ class UserRelay:
         raw: bytes,
     ) -> JSONAnswer | None:
         """None when the Agent is hosted here (the local handler answers); else the peer's answer."""
+        routed = await self._routed(action, agent, raw)
+        return None if routed is None else routed.answer
+
+    async def _routed(self, action: UserAction, agent: UUID, raw: bytes) -> _Routed | None:
+        """`forward`, with where the answer came from."""
         if self.local.hosted_here(agent):
             return None
         if self.exchange is None:
-            return _unavailable() if self._remote_hosts() else None
+            return _Routed("lookup", _unavailable()) if self._remote_hosts() else None
+        stage: RefusalStage = "lookup"
         try:
             if (answer := await self.local.not_started(agent)) is not None:
-                return answer
-            return await self._forward_remote(action, agent, raw)
-        except DirectoryUnavailableError as exc:
-            return _error_answer(503, str(exc))
-        except NotCurrentHostError:
-            if action == "workspace_files":
-                return 409, b'{"code":"file_generation_changed"}', _JSON_CONTENT
-            return _unavailable()
-        except PeerHTTPStatusError as exc:
-            return _peer_refusal(exc, action)
-        except UserReplyVerificationError:
-            return _peer_refused() if action == "workspace_files" else _unavailable()
-        except (OSError, SQLiteError, ValueError) as error:
-            return _lost_answer(error, action)
-
-    async def _forward_remote(
-        self,
-        action: UserAction,
-        agent: UUID,
-        raw: bytes,
-    ) -> JSONAnswer | None:
-        if self.directory is None:
-            return None
-        home = await self.directory.locate(agent)
-        if home is None:
-            # The slash-command list has a local answer that needs no Agent.
-            return None if action == "commands" else _not_found()
-        values = _JSON_OBJECT.validate_json(raw)
-        answer = await self._remote(AgentRoute(agent, home.node), action, values)
-        return answer.status, canonical_json(dict[str, object](answer.values)), _JSON_CONTENT
+                return _Routed(stage, answer)
+            if self.directory is None:
+                return None
+            home = await self.directory.locate(agent)
+            if home is None:
+                # The slash-command list has a local answer that needs no Agent.
+                return None if action == "commands" else _Routed(stage, _not_found())
+            values = _JSON_OBJECT.validate_json(raw)
+            stage = "relay"
+            reply = await self._remote(AgentRoute(agent, home.node), action, values)
+            body = canonical_json(dict[str, object](reply.values))
+            return _Routed("target", (reply.status, body, _JSON_CONTENT))
+        except (
+            NotCurrentHostError,
+            PeerHTTPStatusError,
+            UserReplyVerificationError,
+            OSError,
+            SQLiteError,
+            ValueError,
+        ) as error:
+            return _Routed(stage, _forward_failure(error, action), _cause(error))
 
     async def live_roster(self, raw: bytes) -> JSONAnswer:
         try:
@@ -458,6 +477,21 @@ class UserRelay:
         if len(response) > MAX_USER_REPLY:
             return _unavailable()
         return 200, response, _JSON_CONTENT
+
+
+def _forward_failure(error: Exception, action: UserAction) -> JSONAnswer:
+    """The answer for a user call that no Host answered for this one."""
+    if isinstance(error, DirectoryUnavailableError):
+        return _error_answer(503, str(error))
+    if isinstance(error, NotCurrentHostError):
+        if action == "workspace_files":
+            return 409, b'{"code":"file_generation_changed"}', _JSON_CONTENT
+        return _unavailable()
+    if isinstance(error, PeerHTTPStatusError):
+        return _peer_refusal(error, action)
+    if isinstance(error, UserReplyVerificationError):
+        return _peer_refused() if action == "workspace_files" else _unavailable()
+    return _lost_answer(error, action)
 
 
 def _lost_answer(error: Exception, action: UserAction) -> JSONAnswer:

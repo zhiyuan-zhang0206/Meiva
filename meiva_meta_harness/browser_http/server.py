@@ -160,7 +160,8 @@ def local_route_caller(routes: Mapping[tuple[str, str], RouteHandler]) -> CallHo
         ):
             _log.warning("Host action %s gave an unusable reply (HTTP %d)", path, status_code)
             raise HTTPException(503, "Local agent host is unavailable")
-        if status_code >= 500:
+        # A user call records its own refusal, with the action and Agent.
+        if status_code >= 500 and path != "user-scoped":
             reason = body[:_LOGGED_FAILURE_BYTES].decode(errors="replace")
             _log.warning("Host action %s failed (HTTP %d): %s", path, status_code, reason)
         if status_code >= 400:
