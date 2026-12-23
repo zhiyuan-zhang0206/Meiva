@@ -60,41 +60,18 @@ function renderWithQuery(ui: React.ReactElement) {
 
 describe("messageCardConfig", () => {
 
-  it("resolves peer_message sender label and alias cleanly", () => {
+  it("names a peer message's sender by number and by the roster's name", () => {
     const id = "0190a000-0000-7000-8000-00000000f00f";
-    const inbound = item("system_note", { note_type: "peer_message", source: `agent:${id}` });
+    const title = (extra: Partial<BackendTimelineItem>, label?: string, alias?: string) =>
+      messageCardConfig(
+        item("system_note", { note_type: "peer_message", source: `agent:${id}`, ...extra }),
+        label === undefined && alias === undefined ? undefined : new Map([[id, { label, alias }]]),
+      )?.title;
 
-    const unknownCfg = messageCardConfig(inbound);
-    expect(unknownCfg?.icon?.displayName).toBe("MessagesSquare");
-    expect(unknownCfg?.title).toBe(`Peer message · agent:${id}`);
-
-    const aliasCfg = messageCardConfig(
-      item("system_note", {
-        note_type: "peer_message",
-        source: `agent:${id}`,
-        input_sender_alias: "9103",
-        input_sender_label: "Worker",
-      }),
-    );
-    expect(aliasCfg?.icon?.displayName).toBe("MessagesSquare");
-    expect(aliasCfg?.title).toBe("Peer message · Worker (#9103)");
-
-    const labelCfg = messageCardConfig(
-      item("system_note", { note_type: "peer_message", source: `agent:${id}`, input_sender_label: "Gateway Sessions" }),
-    );
-    expect(labelCfg?.icon?.displayName).toBe("MessagesSquare");
-    expect(labelCfg?.title).toBe("Peer message · Gateway Sessions");
-
-    const bothCfg = messageCardConfig(
-      item("system_note", {
-        note_type: "peer_message",
-        source: `agent:${id}`,
-        input_sender_alias: "9103",
-        input_sender_label: "Gateway Sessions",
-      }),
-    );
-    expect(bothCfg?.icon?.displayName).toBe("MessagesSquare");
-    expect(bothCfg?.title).toBe("Peer message · Gateway Sessions (#9103)");
+    expect(title({ input_sender_alias: "405" }, "Worker", "405")).toBe("Peer message · Worker (#405)");
+    expect(title({ input_sender_alias: "405" })).toBe("Peer message · #405");
+    expect(title({}, "Worker", "405")).toBe("Peer message · Worker (#405)");
+    expect(title({})).toBe(`Peer message · Agent ${id}`);
   });
 });
 

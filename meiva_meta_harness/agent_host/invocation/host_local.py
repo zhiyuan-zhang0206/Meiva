@@ -31,6 +31,7 @@ from base.packages.skills.names import match_key
 from meiva_meta_harness.agent_host.invocation.hosted.rows import (
     Hosted,
     Runner,
+    read_alias,
     read_hosted,
     read_links,
 )
@@ -501,9 +502,23 @@ class HostLocalWrites:
         if hosted.runner is Runner.BRIDGE:
             validate_client_input(request)
         return DeliveryResult(
-            sqlite_store.insert_inbound(conn, request, digest=decision.digest),
+            sqlite_store.insert_inbound(
+                conn,
+                request,
+                digest=decision.digest,
+                sender_alias=self._sender_alias(request.principal),
+            ),
             inserted=True,
         )
+
+    def _sender_alias(self, principal: OriginPrincipal) -> int | None:
+        """The number of the Agent that sent a message; it is stored with the message, and the
+        sender's name, which can change, is not."""
+        kind, _, sender = principal.value.partition(":")
+        if kind != "agent":
+            return None
+        with HOST_DB.read(self.node.host_db, timeout_s=self.node.timeout_s) as conn:
+            return read_alias(conn, sender)
 
     def _agent_database(self, agent: UUID) -> Path:
         database = self.node.agent_state_dir / str(parse_agent_uuid(agent)) / "agent.db"

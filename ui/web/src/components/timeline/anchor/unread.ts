@@ -106,7 +106,7 @@ export function unreadBoundary(
   if (index < 0) return { row: null, needsOlder: missingDeparture };
   const reply = items[index];
   const row = refOf(reply);
-  if (reply.kind !== "assistant_message" || reply.nonHumanWake) return { row, needsOlder: missingDeparture };
+  if (reply.kind !== "assistant_message" || reply.non_human_wake) return { row, needsOlder: missingDeparture };
   const headNotes = standingHeadNoteIds(items);
   for (let before = index - 1; before >= 0; before--) {
     const item = items[before];

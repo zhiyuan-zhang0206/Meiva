@@ -4247,17 +4247,6 @@
             ],
             "title": "Input Origin"
           },
-          "input_sender_label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Input Sender Label"
-          },
           "input_sender_alias": {
             "anyOf": [
               {

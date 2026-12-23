@@ -71,6 +71,23 @@ def read_hosted(conn: sqlite3.Connection, agents: Iterable[UUID]) -> dict[UUID, 
     return found
 
 
+def read_alias(conn: sqlite3.Connection, agent: str) -> int | None:
+    """The settled fleet alias of an Agent of any Host, from this host's copy of the table."""
+    row = object_of(
+        conn.execute(
+            "SELECT alias FROM fleet_aliases WHERE agent_uuid = ? AND claim IS NULL",
+            (agent,),
+        ).fetchone
+    )
+    match row:
+        case None:
+            return None
+        case (int() as alias,):
+            return alias
+        case _:
+            raise ValueError(f"fleet alias row of agent {agent} is malformed")
+
+
 def read_links(conn: sqlite3.Connection) -> tuple[dict[UUID, UUID], dict[UUID, UUID]]:
     """Every registered Agent's birth parent, and the one the user put it under."""
     birth: dict[UUID, UUID] = {}

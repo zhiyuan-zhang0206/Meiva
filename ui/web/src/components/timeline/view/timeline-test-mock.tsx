@@ -152,7 +152,6 @@ export function makeItem(
     status: overrides.status,
     note_type: overrides.note_type,
     note_harness: overrides.note_harness,
-    input_sender_label: overrides.input_sender_label,
     input_sender_alias: overrides.input_sender_alias,
     tool_name: overrides.tool_name,
     tool_use_id: overrides.tool_use_id,

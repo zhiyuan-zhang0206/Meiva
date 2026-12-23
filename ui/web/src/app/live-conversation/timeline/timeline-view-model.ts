@@ -62,7 +62,6 @@ export function toBackendTimelineItem(
     })) ?? null,
     sdk_calls: meta.sdk_calls ? [...meta.sdk_calls] : null,
     reasoning_tokens: meta.reasoning_tokens ?? null,
-    input_sender_label: meta.input_sender_label ?? null,
     input_sender_alias: meta.input_sender_alias ?? null,
     tool_name: meta.tool_name ?? null,
     tool_use_id: meta.tool_use_id ?? null,

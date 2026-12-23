@@ -168,7 +168,7 @@ describe("Timeline v4 view model helpers", () => {
         item_id: "note:1", seq: "2", rev: "2", kind: "system_note", status: "completed",
         note_type: "peer_message", note_harness: "claude_code", source: "agent:peer",
         payload: "ping",
-        meta: { input_sender_label: "Worker", input_sender_alias: "7" },
+        meta: { input_sender_alias: "7" },
       }),
       item({
         item_id: "reply:1", seq: "3", rev: "3", kind: "assistant_message", status: "completed",
@@ -184,7 +184,6 @@ describe("Timeline v4 view model helpers", () => {
       kind: "system_note",
       note_type: "peer_message",
       note_harness: "claude_code",
-      input_sender_label: "Worker",
       input_sender_alias: "7",
     });
   });

@@ -14,6 +14,7 @@ import pytest
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus, TimelineItemV4
 from base.api_contracts.harness.arp.events import ArpEvent, TurnFaulted
 from base.api_contracts.harness.values import TimelineItem, work_item_id
@@ -42,10 +43,16 @@ from meiva_meta_harness.agent_host.invocation.tests.delivery_fixture import (
     delivery_writes,
     wait_for,
 )
+from meiva_meta_harness.domain.inbox.host_write import (
+    InboundRequest,
+    OperationKey,
+    OriginPrincipal,
+)
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_visibility
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
+from meiva_meta_harness.storage.schemas.host import HOST_DB
 
 _TURN = "agy:gap-1"
 _WORDS = [f"word{index} " for index in range(40)]
@@ -417,3 +424,35 @@ async def test_steps_that_had_no_live_row_take_their_place_in_the_record(tmp_pat
             "next prompt",
         ]
         assert tuple(viewer.pushed()) == viewer.page()
+
+
+_NUMBERED_SENDER = UUID("0190a000-0000-7000-8000-000000000405")
+_UNNUMBERED_SENDER = UUID("0190a000-0000-7000-8000-000000000406")
+
+
+async def test_a_peer_message_keeps_the_number_of_its_sender(tmp_path: Path) -> None:
+    writes = delivery_writes(tmp_path, asyncio.Event())
+    with HOST_DB.write(writes.node.host_db, darwin=False, timeout_s=2) as conn:
+        _ = conn.execute(
+            "INSERT INTO fleet_aliases (agent_uuid, alias) VALUES (?, 405)",
+            (str(_NUMBERED_SENDER),),
+        )
+
+    stored: list[str | None] = []
+    for sender in (_NUMBERED_SENDER, _UNNUMBERED_SENDER):
+        receipt = writes.accept(
+            InboundRequest(
+                AGENT,
+                OriginPrincipal(f"agent:{sender}"),
+                OperationKey(f"from-{sender}"),
+                InboxKind.PEER,
+                "hello",
+            )
+        ).receipt
+        database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
+        with AGENT_DB.read(database, timeout_s=2) as conn:
+            item = TimelineStoreV4().get_item(conn, f"inbox:{receipt.inbox_id}")
+        assert item is not None and item.meta is not None
+        stored.append(item.meta.input_sender_alias)
+
+    assert stored == ["405", None]

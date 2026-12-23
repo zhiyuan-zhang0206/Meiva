@@ -11,12 +11,12 @@ export function externalAgentName(source: string): string {
   return parts.length > 1 ? `${parts[0]} / ${parts[1]}` : parts[0];
 }
 
-interface AgentSenderDisplay {
+export interface AgentSenderDisplay {
   readonly label?: string | null;
   readonly alias?: string | null;
 }
 
-export function inboundAgentSender(source: string, roster?: ReadonlyMap<string, AgentSenderDisplay>) {
+export function inboundAgentSender(source: string, roster?: SenderRoster) {
   const [id, metadata] = source.slice(AGENT_PREFIX.length).split("?", 2);
   const params = new URLSearchParams(metadata);
   const known = roster?.get(id);
@@ -28,4 +28,18 @@ export function inboundAgentSender(source: string, roster?: ReadonlyMap<string, 
     label: label ?? params.get("label"),
     alias: known?.alias ?? params.get("alias"),
   };
+}
+
+export type SenderRoster = ReadonlyMap<string, AgentSenderDisplay>;
+
+/**
+ * How an Agent sender is named: its number never changes and is stored with the message, its name
+ * can change and comes from the roster. The id is left only when neither is known.
+ */
+export function agentSenderName(source: string, roster?: SenderRoster, storedAlias?: string | null): string {
+  const sender = inboundAgentSender(source, roster);
+  const alias = storedAlias ?? sender.alias;
+  if (sender.label && alias) return `${sender.label} (#${alias})`;
+  if (alias) return `#${alias}`;
+  return sender.label ?? `Agent ${sender.id}`;
 }
