@@ -12,7 +12,7 @@ import { AGENT_PREFIX, EXTERNAL_AGENT_PREFIX } from "@/lib/format/inbound-source
 import { orderSdkCalls, type SdkCall } from "@/lib/format/item-summary";
 import { repairStreamingMarkdown } from "@/lib/markdown/streaming-repair";
 
-import { classifyMarker, HARNESS_SWITCH_SOURCE, isSilentMarker } from "./marker-classify";
+import { classifyMarker, FAILURE_SOURCE, HARNESS_SWITCH_SOURCE, isSilentMarker } from "./marker-classify";
 import { parseServerTimestampMs } from "./reasoning-clock";
 import { classifyAssistantReply, displayPayloadFor } from "./visibility";
 
@@ -109,8 +109,9 @@ export function classifyItem(item: BackendTimelineItem): ItemClass {
     case "reasoning":
     case "tool_call":
     case "tool_call_output":
-    case "system_note":
       return "secondary";
+    case "system_note":
+      return item.source === FAILURE_SOURCE ? "primary" : "secondary";
   }
   const _exhaustive: never = item.kind;
   console.warn("[timeline] classifyItem: unknown item kind", _exhaustive);

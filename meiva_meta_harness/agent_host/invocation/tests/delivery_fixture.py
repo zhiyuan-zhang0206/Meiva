@@ -209,6 +209,11 @@ class GapDriver:
             raise ValueError("unreadable record")
         return RecordDrain(frozenset(), ambiguous=True)
 
+    async def record_unread(
+        self, agent: UUID, session: HarnessSession, keys: tuple[str, ...]
+    ) -> None:
+        del agent, session, keys
+
     async def close_session(self, agent: UUID, session: HarnessSession, *, reason: str) -> None:
         del agent, session, reason
         self._session.push_eof()

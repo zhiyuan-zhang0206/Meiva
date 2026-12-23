@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.arp.events import ArpEvent, TurnCompleted, TurnFaulted, TurnStarted
 from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness.delivery import HarnessInput
@@ -14,6 +15,8 @@ from base.lm.harness.protocol import HarnessSession
 from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn
 from meiva_meta_harness.agent_host.invocation.provider.reply_stream import ProviderReplyDrafts
 from meiva_meta_harness.agent_host.invocation.provider.work_steps import ProviderWorkSteps
+from meiva_meta_harness.agent_host.invocation.settlement.open_turn import OpenTurn
+from meiva_meta_harness.agent_host.invocation.settlement.stop_note import MAX_STOP_NOTES_IN_A_ROW
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact
 
 
@@ -28,6 +31,7 @@ class Terminal:
     event: TurnCompleted | TurnFaulted
     started: TurnStarted | None
     keys: frozenset[str]
+    cancelled: bool = False
 
 
 class SessionDriver(Protocol):
@@ -55,6 +59,10 @@ class SessionDriver(Protocol):
         submitted: tuple[HarnessTurn, ...],
     ) -> RecordDrain: ...
 
+    async def record_unread(
+        self, agent: UUID, session: HarnessSession, keys: tuple[str, ...]
+    ) -> None: ...
+
     async def close_session(self, agent: UUID, session: HarnessSession, *, reason: str) -> None: ...
 
 
@@ -72,6 +80,17 @@ class LiveTurn:
     drafts: ProviderReplyDrafts | None = None
     stream_revs: dict[str, str] = field(default_factory=dict)
 
+    def open_turn(self, session: HarnessSession | None, at: str) -> OpenTurn:
+        return OpenTurn(
+            "meiva" if session is None else Harness(session.harness).value,
+            None,
+            self.turn.provider_turn_id or self.turn.turn_id,
+            at,
+            at,
+            # A turn the user stopped is not resumed.
+            () if self.cancelled else tuple(sorted(self.members)),
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class Compact:
@@ -86,6 +105,8 @@ class AgentLane:
     pending: dict[int, HostInboundFact] = field(default_factory=dict)
     offered: dict[str, HarnessTurn] = field(default_factory=dict)
     parked: set[int] = field(default_factory=set)
+    # How many sessions in a row failed before they read each input.
+    unread: dict[int, int] = field(default_factory=dict)
     controls: deque[Compact] = field(default_factory=deque)
     active: LiveTurn | None = None
     session: HarnessSession | None = None
@@ -118,6 +139,16 @@ class AgentLane:
     def busy(self) -> bool:
         return self.active is not None or self.opening is not None or self.compacting
 
+    def keep_terminal(self, event: TurnCompleted | TurnFaulted, active: LiveTurn | None) -> None:
+        """Keep how a turn ended, with the inputs it took, until its record is projected."""
+        if active is None:
+            opening = () if self.opening is None else (self.opening,)
+            terminal = Terminal(event, None, frozenset(opening))
+        else:
+            keys = frozenset(active.keys)
+            terminal = Terminal(event, active.turn, keys, cancelled=active.cancelled)
+        self.terminals.append(terminal)
+
     def release(self, key: str) -> None:
         batch = self.offered.pop(key, None)
         if self.opening == key:
@@ -129,10 +160,22 @@ class AgentLane:
                 else:
                     self.pending[fact.receipt.inbox_id] = fact
 
+    def count_unread(self) -> tuple[str, ...]:
+        """Count a failed session for each input it never read; the batches that used all tries."""
+        spent: list[str] = []
+        for key, batch in self.offered.items():
+            ids = {fact.receipt.inbox_id for fact in batch.members} - self.parked
+            for inbox_id in ids:
+                self.unread[inbox_id] = self.unread.get(inbox_id, 0) + 1
+            if any(self.unread[inbox_id] > MAX_STOP_NOTES_IN_A_ROW for inbox_id in ids):
+                spent.append(key)
+        return tuple(spent)
+
     def apply_record(self, record: RecordDrain) -> None:
         for inbox_id in record.consumed:
             _ = self.pending.pop(inbox_id, None)
             self.parked.discard(inbox_id)
+            _ = self.unread.pop(inbox_id, None)
         for key, batch in tuple(self.offered.items()):
             if all(fact.receipt.inbox_id in record.consumed for fact in batch.members):
                 _ = self.offered.pop(key)

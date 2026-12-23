@@ -633,11 +633,13 @@ class AgySession(SessionOperations):
             self._fail_prompt_turn(RuntimeError(transcript_error))
             return
         if reason is None:
-            self._apply(self._ledger.lost(key))
             if latest and turn.requests:
                 turn.latest = max(turn.requests)
             elif latest:
-                self._fail_prompt_turn(RuntimeError(f"agy ACP prompt failed: {error!r}"))
+                # Before the loss: the host offers a lost input again unless its turn failed.
+                detail = error.get("message") if is_object_dict(error) else None
+                self._fail_prompt_turn(RuntimeError(f"Antigravity: {detail or repr(error)}"))
+            self._apply(self._ledger.lost(key))
             return
         if latest:
             projection = self._projection

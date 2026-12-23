@@ -62,7 +62,6 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     record_delivery_interrupt,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
-    OpenTurn,
     StopCause,
     TurnStop,
     clear_open_turn,
@@ -89,7 +88,7 @@ from meiva_meta_harness.domain.timeline.mapping import (
 from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
 
-from .delivery_session import AgentLane, Compact, LiveTurn, SessionDriver, Terminal
+from .delivery_session import AgentLane, Compact, LiveTurn, SessionDriver
 
 _PAGE = 128
 _DEFAULT_POLICY = ResidentPolicy()
@@ -381,19 +380,7 @@ class DeliveryService:
 
     def _write_open_turn(self, conn: Connection, state: AgentLane, active: LiveTurn) -> None:
         at = self.now().astimezone(UTC).isoformat()
-        session, turn = state.session, active.turn
-        record_open_turn(
-            conn,
-            OpenTurn(
-                "meiva" if session is None else Harness(session.harness).value,
-                None,
-                turn.provider_turn_id or turn.turn_id,
-                at,
-                at,
-                # A turn the user stopped is not resumed.
-                () if active.cancelled else tuple(sorted(active.members)),
-            ),
-        )
+        record_open_turn(conn, active.open_turn(state.session, at))
 
     def _record_open_turn(self, agent: UUID, state: AgentLane, active: LiveTurn) -> None:
         with self._writes.local_turn_transaction(agent, write=True) as (conn, authority):
@@ -542,6 +529,22 @@ class DeliveryService:
             self.notify_timeline(agent)
         return active
 
+    def _observe_turn_end(
+        self,
+        agent: UUID,
+        state: AgentLane,
+        event: TurnCompleted | TurnFaulted,
+        active: LiveTurn | None,
+    ) -> None:
+        if isinstance(event, TurnFaulted):
+            if state.exited or state.closing:
+                # The session ended under the turn. Closing it settles the turn as a stop.
+                return
+            state.exited = state.opening is not None
+        state.keep_terminal(event, active)
+        if active is not None:
+            self._finished(agent, state)
+
     def _observe_boundary(
         self, agent: UUID, state: AgentLane, event: ArpEvent, active: LiveTurn | None
     ) -> None:
@@ -552,17 +555,7 @@ class DeliveryService:
                 state.lost.add(key)
                 state.tail_dirty = True
             case TurnCompleted() | TurnFaulted():
-                state.terminals.append(
-                    Terminal(
-                        event,
-                        None if active is None else active.turn,
-                        frozenset() if active is None else frozenset(active.keys),
-                    )
-                )
-                if isinstance(event, TurnFaulted) and state.opening is not None:
-                    state.exited = True
-                if active is not None:
-                    self._finished(agent, state)
+                self._observe_turn_end(agent, state, event, active)
             case ContextCompacted() | SessionStarted():
                 state.tail_dirty = True
             case SessionFailed(error=error, stream_end=end):
@@ -652,6 +645,8 @@ class DeliveryService:
                 else:
                     for key in lost:
                         state.release(key)
+                    # A failed turn owns its lost inputs; they are not offered again.
+                    state.apply_record(record)
                 state.wake.set()
                 self.notify_timeline(agent)
         except Exception:
@@ -783,6 +778,7 @@ class DeliveryService:
         *,
         reason: str,
         cause: StopCause = StopCause.SESSION,
+        failed: bool = False,
     ) -> None:
         async with state.close_lock:
             session = state.session
@@ -816,6 +812,9 @@ class DeliveryService:
                         for fact in batch.members
                     )
                 self._settle_stop(agent, state, stop, lost)
+                await self._driver.record_unread(
+                    agent, session, state.count_unread() if failed else ()
+                )
             except Exception:
                 state.unreaped = True
                 raise
@@ -865,7 +864,7 @@ class DeliveryService:
         if state.unreaped or state.closing:
             return False
         if state.exited:
-            await self._close(agent, state, reason="harness exited")
+            await self._close(agent, state, reason="harness exited", failed=True)
             return False
         if self._blocked(agent):
             if state.session is not None and (not state.busy or self._is_frozen(agent)):
@@ -964,7 +963,9 @@ class DeliveryService:
                 logger.opt(exception=True).warning("Harness command failed for agent {}", agent)
                 if state.session is not None and not state.unreaped:
                     try:
-                        await self._close(agent, state, reason="harness command failed")
+                        await self._close(
+                            agent, state, reason="harness command failed", failed=True
+                        )
                     except Exception:
                         logger.opt(exception=True).warning(
                             "Harness close failed after command failure for agent {}", agent

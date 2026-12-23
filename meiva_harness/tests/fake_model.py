@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Self
 from uuid import UUID
 
+import httpx2
+import openai
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessageChunk, BaseMessage
@@ -334,6 +336,30 @@ def make_identity_probe_model(model: str, *, agent_id: UUID | None = None) -> Sc
         usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
     )
     return ScriptedHarnessModel(responses=[call, _response("Meiva harness reply")])
+
+
+class RefusedModel(ScriptedHarnessModel):
+    """Rejects every request as a provider does for a wrong key: it quotes a part of the key."""
+
+    async def _agenerate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
+        **kwargs: object,
+    ) -> ChatResult:
+        _ = messages, stop, run_manager, kwargs
+        request = httpx2.Request("POST", "https://provider.invalid/v1/chat")
+        raise openai.AuthenticationError(
+            "Your api key: ****-key is invalid",
+            response=httpx2.Response(401, request=request),
+            body={"error": {"type": "authentication_error", "code": "invalid_request_error"}},
+        )
+
+
+def make_refused_model(model: str, *, agent_id: UUID | None = None) -> RefusedModel:
+    _ = model, agent_id
+    return RefusedModel(responses=[_response("never sent")])
 
 
 # meiva:note

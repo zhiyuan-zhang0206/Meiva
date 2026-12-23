@@ -279,6 +279,24 @@ describe("toggle chip: summary on expanded items", () => {
   });
 });
 
+describe("the reason a turn failed", () => {
+  it("shows its text outside the folded work before it", () => {
+    render(
+      <TimelineView
+        items={[
+          makeItem({ item_id: "1.0", kind: "tool_call", payload: "print(1)" }),
+          makeItem({
+            item_id: "2.0", kind: "system_note", note_type: "platform_notice",
+            source: "status:failed", payload: "The API key is not valid.",
+          }),
+        ]}
+      />,
+    );
+    expect(screen.getByTestId("turn-toggle")).toBeTruthy();
+    expect(screen.getByTestId("marker-error").textContent).toContain("The API key is not valid.");
+  });
+});
+
 describe("ItemView: inbound_chat source-driven rendering", () => {
   it("source='agent:5' → renders secondary CardHeader 'Message from Agent 5'", () => {
     render(

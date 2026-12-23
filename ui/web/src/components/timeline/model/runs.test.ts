@@ -87,6 +87,11 @@ describe("classifyItem", () => {
     }
   });
 
+  it("the reason a turn failed is primary", () => {
+    expect(classifyItem(item("system_note", "status:failed", undefined, { note_type: "platform_notice" }))).toBe("primary");
+    expect(classifyItem(item("system_note", "status:interrupted", undefined, { note_type: "platform_notice" }))).toBe("secondary");
+  });
+
   it("system markers stay secondary regardless of their renderer family", () => {
     for (const source of ["heartbeat", "memory", "lifecycle_terminate", "background_task", "scheduled_wake", null, "future_source"]) {
       expect(classifyItem(item("system_note", source))).toBe("secondary");

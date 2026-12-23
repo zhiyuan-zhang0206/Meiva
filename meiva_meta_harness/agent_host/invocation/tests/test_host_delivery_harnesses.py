@@ -9,6 +9,8 @@ from dataclasses import replace
 from pathlib import Path
 from uuid import UUID
 
+import pytest
+
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
@@ -53,6 +55,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OperationKey,
     OriginPrincipal,
 )
+from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
@@ -116,6 +119,147 @@ async def test_antigravity_delivery_batches_pending_rows(tmp_path: Path) -> None
         wake.set()
         delivery.cancel_for_shutdown()
         await asyncio.wait_for(worker, 5)
+
+
+async def test_a_failed_turn_shows_its_reason_and_does_not_run_again(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    wake = asyncio.Event()
+    writes = delivery_writes(root, wake)
+    executable = root / "agy"
+    _ = executable.write_text(
+        f"#!{sys.executable}\n{_AGY_CLI.read_text(encoding='utf-8')}", encoding="utf-8"
+    )
+    executable.chmod(0o700)
+    _ = (root / "prompt-error").write_text(
+        "quota used up until 5 pm for key sk-ab12***wxyz.", encoding="utf-8"
+    )
+    config = HostHarnessConfig(
+        Harness.ANTIGRAVITY,
+        root,
+        {"HOME": str(root)},
+        executable,
+        root,
+        meiva_home=Path("/meiva-home"),
+        settings=prompt_settings(),
+    )
+    clock = system_clock()
+    adapter = HostHarnessAdapter(
+        {AGENT: config}, writes, clock=clock, input_context=input_context(writes, clock)
+    )
+    driver = external_driver(writes, clock, adapter, config)
+    delivery = DeliveryService(
+        writes,
+        clock,
+        driver,
+        mint_selection=lambda: UUID(int=123).hex,
+        sender_lookup=lambda _agent: lambda _uuid: (None, None),
+    )
+    inbox_id = accept(writes, "hello", InboxDelivery.QUEUE)
+    stop = asyncio.Event()
+    worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
+    try:
+        turn = await wait_turn(writes, inbox_id)
+        assert turn.status is ProjectedTurnStatus.FAILED
+        for _ in range(5):
+            wake.set()
+            await asyncio.sleep(0.1)
+        assert (root / "prompts").read_text(encoding="utf-8") == "prompt\n"
+    finally:
+        stop.set()
+        wake.set()
+        delivery.cancel_for_shutdown()
+        await asyncio.wait_for(worker, 5)
+    with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
+        rows = [
+            (item.source, item.payload)
+            for item in TimelineStoreV4().read_page(conn).items
+            if item.kind is TimelineItemKind.SYSTEM_NOTE
+        ]
+        assert [
+            fact.receipt.inbox_id for fact in read_inbound_facts(conn, AGENT, after_id=0, limit=9)
+        ] == [inbox_id]
+    [(source, payload)] = rows
+    assert source == "status:failed"
+    assert payload == "turn failed: Antigravity: quota used up until 5 pm for key ***"
+
+
+# A Codex app-server that dies when its first turn starts.
+_DYING_CODEX = """
+import json, os, sys
+with open(os.path.join(os.environ["HOME"], "launches"), "a") as log:
+    log.write("launch\\n")
+for line in sys.stdin:
+    frame = json.loads(line)
+    if frame["method"] == "turn/start":
+        sys.exit(1)
+    if "id" in frame:
+        thread = {"id": "00000000-0000-0000-0000-000000000007", "cwd": os.getcwd()}
+        print(json.dumps({"id": frame["id"], "result": {"thread": thread}}), flush=True)
+"""
+
+
+@pytest.mark.parametrize("harness", [Harness.ANTIGRAVITY, Harness.CODEX])
+async def test_a_harness_that_always_dies_before_it_reads_is_not_started_forever(
+    tmp_path: Path, harness: Harness
+) -> None:
+    root = tmp_path.resolve()
+    wake = asyncio.Event()
+    writes = delivery_writes(root, wake)
+    executable = root / "cli"
+    cli = _DYING_CODEX if harness is Harness.CODEX else _AGY_CLI.read_text(encoding="utf-8")
+    _ = executable.write_text(f"#!{sys.executable}\n{cli}", encoding="utf-8")
+    executable.chmod(0o700)
+    (root / "exit-before-terminal").touch()
+    config = HostHarnessConfig(
+        harness,
+        root,
+        {"HOME": str(root)},
+        executable,
+        root,
+        meiva_home=Path("/meiva-home"),
+        settings=prompt_settings(),
+    )
+    clock = system_clock()
+    adapter = HostHarnessAdapter(
+        {AGENT: config}, writes, clock=clock, input_context=input_context(writes, clock)
+    )
+    driver = external_driver(writes, clock, adapter, config)
+    delivery = DeliveryService(
+        writes,
+        clock,
+        driver,
+        mint_selection=lambda: UUID(int=123).hex,
+        sender_lookup=lambda _agent: lambda _uuid: (None, None),
+    )
+
+    def launches() -> int:
+        return len((root / "launches").read_text(encoding="utf-8").splitlines())
+
+    stop = asyncio.Event()
+    worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
+    try:
+        for tries, prompt in ((4, "hello"), (8, "hello again")):
+            turn = await wait_turn(writes, accept(writes, prompt, InboxDelivery.QUEUE))
+            assert turn.status is ProjectedTurnStatus.FAILED
+            for _ in range(5):
+                wake.set()
+                await asyncio.sleep(0.2)
+            # Each message gets the same four tries.
+            assert launches() == tries
+    finally:
+        stop.set()
+        wake.set()
+        delivery.cancel_for_shutdown()
+        await asyncio.wait_for(worker, 5)
+    with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
+        notes = [
+            item.payload
+            for item in TimelineStoreV4().read_page(conn).items
+            if item.source == "status:failed"
+        ]
+    assert len(notes) == 2 and all(
+        f"({harness.value}) stopped 4 times in a row" in n for n in notes
+    )
 
 
 async def test_antigravity_refused_model_halts_admission_until_the_model_changes(

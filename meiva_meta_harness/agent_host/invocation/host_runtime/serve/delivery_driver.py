@@ -15,6 +15,7 @@ from base.api_contracts.harness.arp.events import (
     SessionFailed,
     StreamEndReason,
     TurnCompleted,
+    TurnFaulted,
     TurnOrigin,
 )
 from base.api_contracts.runtime_locators import RecordHarness
@@ -36,6 +37,8 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedHarness,
     ProjectionGap,
     RecordScan,
+    TurnObservation,
+    observe_faulted_turn,
     observe_meiva_turn,
     projection_gap,
 )
@@ -45,7 +48,10 @@ from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
 )
 from meiva_meta_harness.agent_host.invocation.provider.recorded_calls import RecordHome
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
-from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import read_delivery_batches
+from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
+    read_delivery_batches,
+    resolve_members,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.model_calls import (
     RecordedCallBooks,
     book_reported_calls,
@@ -61,6 +67,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     read_projected_turn_for_inbox,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.stop_note import (
+    MAX_STOP_NOTES_IN_A_ROW,
     explains_inputs,
     settle_stop,
 )
@@ -264,6 +271,8 @@ class HostDrivers:
         session_id, scan, projected = await self._scan_and_commit(
             agent, session, writer_alive=writer_alive, terminal=terminal
         )
+        if terminal is not None:
+            await self._record_fault(agent, session, session_id, terminal)
         if terminal is None or not _expects_record(terminal):
             return bool(projected.gaps)
         for delay in _TAIL_VISIBILITY_WAIT:
@@ -284,6 +293,61 @@ class HostDrivers:
         )
         _ = await self._commit(agent, RecordScan(gaps=(gap,)))
         return True
+
+    async def _record_fault(
+        self, agent: UUID, session: HarnessSession, session_id: str | None, terminal: Terminal
+    ) -> None:
+        event = terminal.event
+        if isinstance(event, TurnFaulted) and not terminal.cancelled and terminal.keys:
+            keys = tuple(sorted(terminal.keys))
+            await self._record_failure(agent, session, session_id, event.turn_id, keys, event.error)
+
+    async def record_unread(
+        self, agent: UUID, session: HarnessSession, keys: tuple[str, ...]
+    ) -> None:
+        """Fail the inputs that no session read in all their tries."""
+        if not keys:
+            return
+        text = (
+            f"The Agent's harness ({session.harness}) stopped {MAX_STOP_NOTES_IN_A_ROW + 1} times "
+            "in a row before it read this message, so it was not started again. Send a "
+            "message to try again."
+        )
+        await self._record_failure(agent, session, None, keys[0], keys, text)
+
+    async def _record_failure(
+        self,
+        agent: UUID,
+        session: HarnessSession,
+        session_id: str | None,
+        turn_id: str,
+        keys: tuple[str, ...],
+        text: str,
+    ) -> None:
+        """Record a failed turn that its harness record does not hold, so that its inputs are not
+        offered again and the user reads why it failed."""
+        observation = observe_faulted_turn(
+            _projected_harness(session.harness),
+            session_id or "unopened",
+            turn_id,
+            keys,
+            text,
+            self.harness.clock.now(),
+        )
+        if await asyncio.to_thread(self._lacks_record, agent, observation):
+            _ = await self._commit(agent, RecordScan((observation,)))
+
+    def _lacks_record(self, agent: UUID, observation: TurnObservation) -> bool:
+        with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
+            turn = read_open_turn(conn)
+            # A stop cut this turn short; its note explains it.
+            stopped = turn is not None and turn.stop is not None
+            members = resolve_members(conn, observation)
+            return (
+                bool(members)
+                and not stopped
+                and all(read_projected_turn_for_inbox(conn, item) is None for item in members)
+            )
 
     async def _scan_and_commit(
         self, agent: UUID, session: HarnessSession, *, writer_alive: bool, terminal: Terminal | None
@@ -400,11 +464,16 @@ class HostDrivers:
     ) -> tuple[ProjectionGap, ...]:
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
             batches = read_delivery_batches(conn)
+
+            def settled(inbox_ids: tuple[int, ...]) -> bool:
+                return explains_inputs(conn, inbox_ids) or any(
+                    read_projected_turn_for_inbox(conn, item) is not None for item in inbox_ids
+                )
+
             return tuple(
                 gap
                 for gap in gaps
-                if (key := gap.unfinished_input) is None
-                or not explains_inputs(conn, batches.get(key, ()))
+                if (key := gap.unfinished_input) is None or not settled(batches.get(key, ()))
             )
 
     def _unprojected_batches(self, agent: UUID) -> tuple[int, ...]:

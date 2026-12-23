@@ -125,6 +125,11 @@ class _Driver:
         del agent, session, event
         return False
 
+    async def record_unread(
+        self, agent: UUID, session: HarnessSession, keys: tuple[str, ...]
+    ) -> None:
+        del agent, session, keys
+
     async def close_session(self, agent: UUID, session: HarnessSession, *, reason: str) -> None:
         del agent
         await session.close(reason=reason)

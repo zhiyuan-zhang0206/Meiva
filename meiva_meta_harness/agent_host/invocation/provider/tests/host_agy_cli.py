@@ -274,6 +274,13 @@ def _expect_permission_denial() -> None:
         raise ValueError("expected the client to reject the fixture tool")
 
 
+def _check_images(images: list[dict[str, str]], home: Path) -> None:
+    if images and (home / "no-images").exists():
+        raise ValueError("the adapter sent an image despite an explicit unsupported capability")
+    if images and images != [{"type": "image", "mimeType": "image/png", "data": "YQ=="}]:
+        raise ValueError("unexpected inline fixture image")
+
+
 def _handle_prompt(record: Path, req: int, params: dict[str, object], home: Path) -> bool:
     prompt = cast(list[dict[str, str]], params["prompt"])
     text = "".join(
@@ -288,11 +295,15 @@ def _handle_prompt(record: Path, req: int, params: dict[str, object], home: Path
         _expect_permission_denial()
     if (home / "exit-before-terminal").exists():
         return False
+    refusal = home / "prompt-error"
+    if refusal.exists():
+        with (home / "prompts").open("a", encoding="utf-8") as log:
+            _ = log.write("prompt\n")
+        message = refusal.read_text(encoding="utf-8")
+        _frame({"id": req, "error": {"code": -32603, "message": message}})
+        return True
     images = [item for item in prompt if item.get("type") == "image"]
-    if images and (home / "no-images").exists():
-        raise ValueError("the adapter sent an image despite an explicit unsupported capability")
-    if images and images != [{"type": "image", "mimeType": "image/png", "data": "YQ=="}]:
-        raise ValueError("unexpected inline fixture image")
+    _check_images(images, home)
     _prompt(record, req, text, home, len(images))
     if (home / "background").exists():
         _background(record, home / "release-background")

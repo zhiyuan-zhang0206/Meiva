@@ -29,11 +29,13 @@ from base.api_contracts.harness.arp.events import (
     InputReceived,
     InputRejected,
     ModelCallFinished,
+    SessionClosed,
     SessionFailed,
     SessionStarted,
     StreamEnd,
     StreamEndReason,
     TurnCompleted,
+    TurnFaulted,
     TurnOrigin,
     TurnStarted,
     Usage,
@@ -58,6 +60,7 @@ from base.lm.system_note import has_standing_context
 from base.lm.usage.recording import CallRecorder
 from base.log import logger
 from base.paths.private_dir import ensure_private_dir
+from meiva_harness.agent.llm.failure_text import model_failure_text
 from meiva_harness.agent.runtime.stop import LocalStopAuthority
 from meiva_harness.history.live_events import MessageEvents
 from meiva_harness.lm.catalog import ModelCatalog
@@ -391,6 +394,12 @@ async def _serve_commands(
             _send_outcome(output, command, result, resources)
         except Exception as error:
             logger.opt(exception=True).error("Meiva Harness session failed")
+            text = model_failure_text(error, model=resources.spec.model, catalog=resources.catalog)
+            if command.turn_id is not None and text is not None:
+                # The turn failed, not the session. The next session reads the credentials again.
+                output.send(TurnFaulted(command.turn_id, text))
+                output.send(SessionClosed("the model call failed"))
+                return 0
             reason = (
                 StreamEndReason.PROTOCOL_ERROR
                 if connection.error.done()

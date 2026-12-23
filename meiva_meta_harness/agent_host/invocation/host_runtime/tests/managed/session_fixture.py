@@ -115,6 +115,11 @@ class FixtureSessionDriver:
         del agent, session, writer_alive, terminal, submitted
         return RecordDrain(frozenset())
 
+    async def record_unread(
+        self, agent: UUID, session: HarnessSession, keys: tuple[str, ...]
+    ) -> None:
+        del agent, session, keys
+
     async def close_session(self, agent: UUID, session: HarnessSession, *, reason: str) -> None:
         del agent
         await session.close(reason=reason)
@@ -185,6 +190,11 @@ class ScriptedDriver:
 
     async def observe_event(self, agent: UUID, session: HarnessSession, event: ArpEvent) -> bool:
         return False
+
+    async def record_unread(
+        self, agent: UUID, session: HarnessSession, keys: tuple[str, ...]
+    ) -> None:
+        del agent, session, keys
 
     async def close_session(self, agent: UUID, session: HarnessSession, *, reason: str) -> None:
         await session.close(reason=reason)

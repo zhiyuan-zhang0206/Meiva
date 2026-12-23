@@ -5,6 +5,9 @@ export type NoteTag = (typeof NOTE_TAGS)[number];
 const NOTE_TAG_SET: ReadonlySet<string> = new Set(NOTE_TAGS);
 const ARCHIVED_TASK_NOTE = "task";
 export const HARNESS_SWITCH_SOURCE = "harness_switch";
+// Written by the Host when a turn fails or the Agent is not started again (projection_store.py,
+// stop_note.py, refusal_note.py).
+export const FAILURE_SOURCE = "status:failed";
 
 function isNoteTag(s: string): s is NoteTag {
   return NOTE_TAG_SET.has(s);
@@ -84,7 +87,7 @@ export function classifyMarker(source: string | null, payload?: string): MarkerC
   }
   // Written by the Host when a turn ends without completing (projection_store.py).
   if (source === "status:interrupted") return { kind: "lifecycle", tag: "lifecycle_interrupt" };
-  if (source === "status:failed") return { kind: "error" };
+  if (source === FAILURE_SOURCE) return { kind: "error" };
   if (source === ARCHIVED_TASK_NOTE) return { kind: "note" };
   if (source !== null && isNoteTag(source)) {
     if (isLifecycleTag(source)) return { kind: "lifecycle", tag: source };

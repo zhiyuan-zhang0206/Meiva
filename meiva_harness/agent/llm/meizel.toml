@@ -1,4 +1,8 @@
-exports = ["errors.py", "usage.py"]
+exports = ["errors.py", "failure_text.py", "usage.py"]
+
+[uses]
+"failure_text.py" = ["errors.py"]
+tests = ["errors.py", "failure_text.py"]
 
 [purity]
 "__init__.py" = "strict"

@@ -25,7 +25,7 @@ class FatalLLMStreamError(LLMStreamError):
 # (TTFT for the first chunk, inter-chunk afterwards); the turn aborts instead of
 # hanging on a silent server. It is fatal like every other stream-layer abort, so
 # the node's retry policy never re-streams it: the error leaves the turn and the
-# host settles that turn through its failure path (`turn_unreadable`). `stage`
+# host settles that turn through its failure path (`TurnFaulted`). `stage`
 # names WHAT bound expired — "ttft" (no first chunk), "mid-stream" (gap after at
 # least one chunk) or "total" (the per-attempt duration ceiling); it rides the
 # exception for diagnostics without parsing the message.
@@ -70,6 +70,7 @@ class FatalProviderError(Exception):
         provider: str | None = None,
         status: int | None = None,
         context_overflow: bool = False,
+        billing: bool = False,
     ) -> None:
         super().__init__(message)
         self.error_class = error_class
@@ -80,6 +81,8 @@ class FatalProviderError(Exception):
         # failure requiring an explicit compaction; preserve the classification
         # for diagnostics and the suggested user action.
         self.context_overflow = context_overflow
+        # True when the account is out of credit or quota.
+        self.billing = billing
 
 
 # Provider error types that are deterministic within a turn — retrying cannot flip
@@ -159,6 +162,7 @@ def classify_and_log_provider_error(
         provider=classification.provider,
         status=classification.status,
         context_overflow=context_overflow,
+        billing=classification.billing,
     )
 
 

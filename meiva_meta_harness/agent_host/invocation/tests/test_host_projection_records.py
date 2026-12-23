@@ -32,6 +32,7 @@ from meiva_meta_harness.agent_host.invocation.host_turn_projection import (
 )
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnStatus,
+    mask_keys,
 )
 from meiva_meta_harness.agent_host.invocation.provider.agy_record import AgyTerminalReason
 from meiva_meta_harness.agent_host.invocation.provider.claude_record import cli_turn_id
@@ -823,3 +824,18 @@ def test_agy_tampered_sent_proof_records_only_the_affected_turn_gap(tmp_path: Pa
     (gap,) = scan.gaps
     assert gap.source_ref == "agy:turn:agy:0"
     assert gap.detail == "AgyHostRecordError: Antigravity input row does not match its journal"
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("Incorrect API key provided: sk-proj-ab*****wxyz", "Incorrect API key provided: ***"),
+        ("bad header Authorization: Bearer abc.def-ghi", "bad header Authorization: ***"),
+        ("skipping the task: limit resets at 5 pm", "skipping the task: limit resets at 5 pm"),
+        (None, None),
+    ],
+)
+def test_a_providers_text_is_shown_without_the_keys_it_quotes(
+    text: str | None, shown: str | None
+) -> None:
+    assert mask_keys(text) == shown

@@ -31,6 +31,7 @@ from base.api_contracts.harness.arp.events import (
     TextDelta,
     TimelineItemAdded,
     TurnCompleted,
+    TurnFaulted,
     TurnStarted,
     eof_reason,
 )
@@ -219,8 +220,8 @@ class MeivaHarnessSession:
                 self._turn_id = turn_id
             case TextDelta() | ReasoningDelta() | TextBlockCompleted() | TimelineItemAdded():
                 self._check_turn(event.turn_id)
-            case TurnCompleted():
-                self._complete_turn(event)
+            case TurnCompleted() | TurnFaulted():
+                self._end_turn(event)
             case ContextUsage(turn_id=turn_id):
                 if turn_id is not None:
                     self._check_turn(turn_id)
@@ -247,8 +248,13 @@ class MeivaHarnessSession:
         if read_note or isinstance(event, InputRejected | InputLost):
             del self._offered[key]
 
-    def _complete_turn(self, event: TurnCompleted) -> None:
+    def _end_turn(self, event: TurnCompleted | TurnFaulted) -> None:
         self._check_turn(event.turn_id)
+        if isinstance(event, TurnCompleted):
+            self._settle_committed(event)
+        self._turn_id = None
+
+    def _settle_committed(self, event: TurnCompleted) -> None:
         committed = event.committed
         if committed is None or committed.ref.session_id != self.session_id:
             raise ValueError("Meiva Harness result lacks committed evidence for its session")
@@ -258,7 +264,6 @@ class MeivaHarnessSession:
                 raise ValueError("Meiva Harness result names a different inbox input")
         for key in committed.input_keys:
             del self._offered[key]
-        self._turn_id = None
 
     def _complete_compact(self, command_id: int, error: str | None) -> None:
         pending = self._compacting

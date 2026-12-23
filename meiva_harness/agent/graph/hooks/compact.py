@@ -60,7 +60,7 @@ COMPACT_MIN_SUMMARY_CHARS = 1000
 COMPACT_MAX_ATTEMPTS = 3
 
 
-class CompactionFailedError(RuntimeError):
+class CompactionFailedError(FatalLLMStreamError):
     pass
 
 
@@ -72,7 +72,7 @@ class EmptyCompactionSummaryError(RuntimeError):
 # Which failed summary calls are worth another identical request: an empty summary and a transient provider error, as in a turn's llm node. A stall, a truncated or malformed stream and a permanent rejection repeat on the same request, so they end the attempt.
 # meiva:link meiva_harness/agent/graph/docs/context-window/replacement.md
 def compaction_retryable(exc: Exception) -> bool:
-    if isinstance(exc, (FatalLLMStreamError, FatalProviderError, CompactionFailedError)):
+    if isinstance(exc, (FatalLLMStreamError, FatalProviderError)):
         return False
     return isinstance(exc, EmptyCompactionSummaryError) or is_retryable_provider_error(exc)
 

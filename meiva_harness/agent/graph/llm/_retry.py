@@ -11,7 +11,6 @@ from uuid import UUID
 
 from base.api_contracts.harness.model.model_catalog import resolve_setting
 from base.host.env.agent_slices import AgentSlices
-from meiva_harness.agent.graph.hooks.compact import CompactionFailedError
 from meiva_harness.agent.llm.errors import FatalLLMStreamError, FatalProviderError
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.errors import is_retryable_provider_error
@@ -19,7 +18,7 @@ from meiva_harness.lm.errors import is_retryable_provider_error
 from ._backoff import RetryPolicy, backoff_wait
 
 RETRY_REMAINING_ATTR = "_meiva_retry_budget_remaining_seconds"
-_NEVER_RETRIED = (FatalLLMStreamError, FatalProviderError, CompactionFailedError)
+_NEVER_RETRIED = (FatalLLMStreamError, FatalProviderError)
 
 
 # meiva:note

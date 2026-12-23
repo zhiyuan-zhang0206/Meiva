@@ -22,6 +22,7 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurn,
     ProjectedTurnStatus,
     TurnObservation,
+    mask_keys,
 )
 from meiva_meta_harness.agent_host.invocation.provider.agy_record import (
     read_agy_turn_reply_blocks,
@@ -231,7 +232,7 @@ def write_projection(
         observation.status,
         observation.result,
         failure_reason=observation.failure_reason,
-        failure_detail=observation.failure_detail,
+        failure_detail=mask_keys(observation.failure_detail),
         started_at=observation.started_at,
         ended_at=observation.ended_at,
         origin=observation.origin,

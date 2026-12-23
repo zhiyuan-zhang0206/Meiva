@@ -450,6 +450,52 @@ async def test_the_calls_understand_makes_are_booked_for_the_agent_that_asked(
     assert _ledger(home) == [(1, 1), (30, 1), (30, 1), (1, 1)]
 
 
+async def test_a_rejected_key_is_named_in_the_timeline_and_the_turn_does_not_run_again(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    port, browser_port = lease_fixture_ports(2)
+    config = _configure_meiva(home, port, "meiva_harness.tests.fake_model:make_refused_model")
+    base = f"http://127.0.0.1:{browser_port}/api/agents/{AGENT}"
+    timeline = f"{base}/timeline?limit=256"
+    start = partial(start_host, home, config, browser_port=browser_port)
+
+    def failures(page: httpx.Response) -> list[dict[str, JsonValue]]:
+        if page.status_code != 200:
+            return []
+        return [row for row in _rows(page) if row["status"] == "failed" and row["source"]]
+
+    def notes(page: httpx.Response) -> list[JsonValue]:
+        return [row["source"] for row in failures(page) if row["kind"] == "system_note"]
+
+    async with httpx.AsyncClient(
+        trust_env=False, timeout=10, headers={"Authorization": f"Bearer {HOST_TOKEN}"}
+    ) as client:
+        async with serve_fixture(home, "host.log", start):
+            _ = await get_when(client, timeline, lambda page: page.status_code == 200)
+            for turn, prompt in enumerate(("Hello", "Hello again"), start=1):
+                sent = await client.post(
+                    f"{base}/inbox", json={"operation_key": user_key(prompt), "content": prompt}
+                )
+                assert sent.status_code == 200, sent.text
+                page = await get_when(
+                    client, timeline, lambda page, turn=turn: len(notes(page)) >= turn
+                )
+                assert notes(page) == ["status:failed"] * turn
+        async with serve_fixture(home, "host-again.log", start):
+            page = await get_when(client, timeline, lambda page: page.status_code == 200)
+            # Nothing ran again, and the restart adds no line about the failed turns.
+            assert notes(page) == ["status:failed"] * 2
+            assert [row["payload"] for row in _rows(page) if row["kind"] == "user_message"] == [
+                "Hello",
+                "Hello again",
+            ]
+    text = str([row for row in failures(page) if row["kind"] == "system_note"][-1]["payload"])
+    assert "Anthropic refused the request (HTTP 401): the API key is not valid" in text
+    assert "ANTHROPIC_API_KEY" in text and "****" not in page.text
+    assert "without a clean stop" not in page.text and "harness session ended" not in page.text
+
+
 async def test_a_missing_model_credential_is_named_at_creation_and_in_the_timeline(
     tmp_path: Path,
 ) -> None:

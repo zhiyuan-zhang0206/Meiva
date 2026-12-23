@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -56,17 +57,34 @@ class ProjectedTurnResult(BaseModel):
 
     @model_validator(mode="after")
     def check_checkpoint_identity(self) -> ProjectedTurnResult:
-        if (self.harness == "meiva") != (self.checkpoint_id is not None):
-            raise ValueError(
-                "A Meiva harness projected turn requires a checkpoint id; an external record turn has none"
-            )
+        if self.harness != "meiva" and self.checkpoint_id is not None:
+            raise ValueError("An external record turn has no checkpoint id")
         return self
+
+
+# The key and token shapes a provider can quote back in its error text.
+_KEY = re.compile(r"\b(?:[srp]k[-_]|AIza|ya29\.|eyJ|Bearer\s+)[^\s\"',;)]{4,}")
+
+
+def mask_keys(text: str | None) -> str | None:
+    """A harness's own error text, for the timeline, without the keys it may quote."""
+    return None if text is None else _KEY.sub("***", text)
 
 
 def result_turn_key(result: ProjectedTurnResult) -> str:
     if result.harness == "meiva":
         return f"meiva:{result.session_id}:{result.provider_turn_id}:{result.checkpoint_id}"
     return f"{result.harness}:{result.session_id}:{result.provider_turn_id}"
+
+
+def _check_checkpoint(status: ProjectedTurnStatus, result: ProjectedTurnResult) -> None:
+    # A turn that failed before its final checkpoint has none.
+    if (
+        result.harness == "meiva"
+        and result.checkpoint_id is None
+        and status is not ProjectedTurnStatus.FAILED
+    ):
+        raise ValueError("A Meiva Harness turn that did not fail requires a checkpoint id")
 
 
 def projected_turn_status(status: LedgerStatus) -> ProjectedTurnStatus | None:
@@ -122,6 +140,7 @@ class ProjectedTurn:
         _check_turn_fields(
             self.status, self.reply_item_id, self.failure_reason, self.failure_detail
         )
+        _check_checkpoint(self.status, self.result)
         if type(self.projection_version) is not int or self.projection_version < 1:
             raise ValueError("Invalid projected turn version")
         _ = normalize_projected_timestamp(self.started_at, "started_at")
@@ -207,6 +226,7 @@ class TurnObservation:
         if self.origin == "input" and not self.input_keys:
             raise ValueError("An input-origin turn needs at least one inbox input")
         _check_turn_fields(self.status, None, self.failure_reason, self.failure_detail)
+        _check_checkpoint(self.status, self.result)
         _ = normalize_projected_timestamp(self.started_at, "started_at")
         _ = normalize_projected_timestamp(self.ended_at, "ended_at")
 
@@ -235,6 +255,27 @@ def normalize_projected_timestamp(value: str | None, name: str) -> str | None:
     if parsed.utcoffset() is None:
         raise ValueError(f"Projected turn {name} must be timezone-aware")
     return parsed.astimezone(UTC).isoformat()
+
+
+def observe_faulted_turn(
+    harness: ProjectedHarness,
+    session_id: str,
+    turn_id: str,
+    input_keys: tuple[str, ...],
+    detail: str,
+    now: datetime,
+) -> TurnObservation:
+    """A turn the harness ended with an error that its record does not hold."""
+    return TurnObservation(
+        ProjectedTurnResult(
+            harness=harness, session_id=session_id, provider_turn_id=f"fault:{turn_id}"
+        ),
+        ProjectedTurnStatus.FAILED,
+        input_keys,
+        ended_at=now.isoformat(),
+        failure_reason=ProjectedTurnFailure.PROVIDER_FAILED,
+        failure_detail=detail,
+    )
 
 
 def observe_meiva_turn(committed: CommittedTurn) -> TurnObservation:
