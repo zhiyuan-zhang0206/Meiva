@@ -228,7 +228,8 @@ function EnvelopeContent({
       {files?.length ? (
         <div className={cn("items-start flex-wrap gap-2", showBody && "mt-2", FLEX)}>
           {files.map((file, idx) => (
-            <MessageAttachment key={`${idx}:${file.url}`} file={file} host={attachmentHost} />
+            // A sent file keeps its element when its URL changes from this page's name to the host's.
+            <MessageAttachment key={`file-${idx}`} file={file} host={attachmentHost} />
           ))}
         </div>
       ) : null}

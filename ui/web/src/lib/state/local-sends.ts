@@ -2,8 +2,8 @@
 
 import { create } from "zustand";
 
-import type { AgentUuid, ChatQuote, HostQuote, TimelineUploadFile } from "../contracts/types";
-import type { StagedEntry } from "./staged-uploads";
+import type { AgentUuid, ChatQuote, DrawnFile, HostQuote } from "../contracts/types";
+import { useStagedUploads, type StagedEntry } from "./staged-uploads";
 
 // meiva:note
 // A message this page sent, from the click until its own timeline row arrives. It is the first
@@ -15,9 +15,11 @@ export interface LocalSend {
   readonly id: string;
   readonly content: string;
   readonly quote: HostQuote | null;
-  readonly files: readonly TimelineUploadFile[];
+  readonly files: readonly DrawnFile[];
   /** When it was sent, on the host's clock. */
   readonly sentAt: number;
+  /** When it left this page, which first waits for uploads and earlier messages. */
+  readonly postedAt?: number;
   /** Set once the host has answered that it holds the message. */
   readonly accepted: boolean;
 }
@@ -72,7 +74,10 @@ export interface LocalSends {
   takeArrivals: (agent: AgentUuid) => readonly string[];
   keepRestored: (agent: string, restored: Restored | undefined) => void;
   add: (agent: AgentUuid, send: LocalSend) => void;
+  holds: (agent: AgentUuid, id: string) => boolean;
   accept: (agent: AgentUuid, id: string) => void;
+  /** Records that the message leaves the page now, with its files as the host names them. */
+  posting: (agent: AgentUuid, id: string, at: number, files: readonly DrawnFile[]) => void;
   remove: (agent: AgentUuid, ids: ReadonlySet<string>) => void;
   /** Runs `post` after the Agent's earlier ones, so the host takes messages in the order sent. */
   inOrder: <Result>(agent: AgentUuid, post: () => Promise<Result>) => Promise<Result>;
@@ -95,10 +100,9 @@ export const useLocalSends = create<LocalSends>()((set, get) => {
     set((s) => ({ byAgent: { ...s.byAgent, [agent]: sends } }));
   const count = (agent: AgentUuid, by: number) =>
     set((s) => ({ inFlight: { ...s.inFlight, [agent]: Math.max(0, (s.inFlight[agent] ?? 0) + by) } }));
-  const discard = (returned: readonly ReturnedSend[] | undefined) => {
-    for (const entry of returned ?? []) {
-      for (const attachment of entry.attachments) attachment.revokePreview();
-    }
+  const discard = (agent: AgentUuid, returned: readonly ReturnedSend[] | undefined) => {
+    const keys = (returned ?? []).flatMap((entry) => entry.attachments.map((attachment) => attachment.key));
+    if (keys.length > 0) useStagedUploads.getState().drop(agent, keys);
   };
 
   return {
@@ -114,7 +118,7 @@ export const useLocalSends = create<LocalSends>()((set, get) => {
     arrived: (agent, ids) => {
       const queued = get().returned[agent] ?? [];
       // One still on its way to a composer simply never gets there.
-      discard(queued.filter((entry) => ids.has(entry.id)));
+      discard(agent, queued.filter((entry) => ids.has(entry.id)));
       set((s) => ({
         returned: { ...s.returned, [agent]: queued.filter((entry) => !ids.has(entry.id)) },
         doubtful: { ...s.doubtful, [agent]: (s.doubtful[agent] ?? []).filter((id) => !ids.has(id)) },
@@ -128,9 +132,16 @@ export const useLocalSends = create<LocalSends>()((set, get) => {
     },
     keepRestored: (agent, restored) => set((s) => ({ restored: { ...s.restored, [agent]: restored } })),
     add: (agent, send) => write(agent, [...sendsOf(agent), send]),
+    holds: (agent, id) => sendsOf(agent).some((send) => send.id === id),
     accept: (agent, id) => {
       if (!sendsOf(agent).some((send) => send.id === id)) return;
-      write(agent, sendsOf(agent).map((send) => send.id === id ? { ...send, accepted: true } : send));
+      write(agent, sendsOf(agent).map((send) => send.id === id
+        ? { ...send, accepted: true, files: send.files.map((file) => ({ ...file, sending: false })) }
+        : send));
+    },
+    posting: (agent, id, at, files) => {
+      if (!sendsOf(agent).some((send) => send.id === id)) return;
+      write(agent, sendsOf(agent).map((send) => send.id === id ? { ...send, postedAt: at, files } : send));
     },
     remove: (agent, ids) => {
       if (!sendsOf(agent).some((send) => ids.has(send.id))) return;
@@ -156,7 +167,7 @@ export const useLocalSends = create<LocalSends>()((set, get) => {
       return taken;
     },
     release: (agent) => {
-      discard(get().returned[agent]);
+      discard(agent, get().returned[agent]);
       set((s) => ({
         byAgent: { ...s.byAgent, [agent]: undefined },
         returned: { ...s.returned, [agent]: undefined },
@@ -166,7 +177,10 @@ export const useLocalSends = create<LocalSends>()((set, get) => {
       }));
     },
     clear: () => {
-      for (const entries of Object.values(get().returned)) discard(entries);
+      // The session is over, and `useStagedUploads.clear` drops the uploads with it.
+      for (const entry of Object.values(get().returned).flatMap((entries) => entries ?? [])) {
+        for (const attachment of entry.attachments) attachment.revokePreview();
+      }
       tails.clear();
       set({ byAgent: {}, inFlight: {}, returned: {}, restored: {}, reasons: {}, doubtful: {}, arrivals: {} });
     },

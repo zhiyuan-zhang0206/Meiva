@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { Composer } from "@/components/conversation/composer";
@@ -8,6 +9,7 @@ import { UnifiedComposerDock } from "@/components/conversation/dock/unified-comp
 import { TimelineView } from "@/components/timeline";
 import type { AgentStepsSnapshot, PendingQuestion } from "@/lib/contracts/types";
 import { useLocalSends } from "@/lib/state/local-sends";
+import { useStagedUploads } from "@/lib/state/staged-uploads";
 import { useStore } from "@/lib/state/store";
 import { createLiveChatClient, type LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent, TimelineItemV4, TimelinePageV4 } from "@/lib/transport/host/live-wire";
@@ -19,7 +21,10 @@ import { fakePagePort } from "@/test-support/page";
 import { ApiError } from "@/lib/transport/api";
 import { sendFailureReason, useLiveConversation } from "./view";
 
-afterEach(() => useLocalSends.getState().clear());
+afterEach(() => {
+  useStagedUploads.getState().clear();
+  useLocalSends.getState().clear();
+});
 
 const port = fakePagePort();
 const AGENT = "0190a000-0000-7000-8000-00000045a121";
@@ -663,7 +668,7 @@ describe("useLiveConversation optimistic question submission", () => {
 
   // A host that holds one inbox row per message; `post` decides how each POST is answered.
   function sendingHost(run: Partial<TimelinePageV4>) {
-    const posted: { content: string; answer: Deferred<unknown> }[] = [];
+    const posted: { content: string; body: unknown; answer: Deferred<unknown> }[] = [];
     const stream: { emit?: (frame: LiveChatFrame) => void } = {};
     const scope = { roster: { agents: [row], unavailableHosts: [] } };
     const client = createLiveChatClient(
@@ -673,7 +678,7 @@ describe("useLiveConversation optimistic question submission", () => {
         if (path.includes("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
         if (path.includes("/timeline?")) return Promise.resolve(v4Page([], run));
         const answer = deferred<unknown>();
-        posted.push({ content: (body as { content: string }).content, answer });
+        posted.push({ content: (body as { content: string }).content, body, answer });
         return answer.promise;
       },
       (_path, signal, emit) => {
@@ -758,6 +763,79 @@ describe("useLiveConversation optimistic question submission", () => {
     // The answer that failed said nothing: the row may still come, and the composer hears of it.
     rowFor("a", "one");
     await waitFor(() => expect(useLocalSends.getState().arrivals[AGENT]).toEqual(["a"]));
+  });
+
+  // The composer on a page whose uploads finish only when the test says so.
+  async function uploading() {
+    const host = sendingHost({});
+    const upload = deferred<{ file_id: string; name: string; size: number; content_type: string }>();
+    const hostUploads = { stage: () => upload.promise, discard: () => Promise.resolve() };
+    const diagnostics = { warn: () => undefined, error: () => undefined };
+    function Page() {
+      const conv = useLiveConversation(row, host.client);
+      const [elsewhere, setElsewhere] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setElsewhere((now) => !now)}>Elsewhere</button>
+          {!elsewhere && (
+            <Composer diagnostics={diagnostics} mode="idle" canSend={conv.canSend} draftAddress={AGENT}
+              hostUploads={hostUploads} onSend={conv.submit} onStop={conv.stop} />
+          )}
+          <TimelineView items={conv.items} turnActive={conv.hasActiveWork} />
+        </>
+      );
+    }
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = renderWithBrowser(
+      <PageProvider page={port}>
+        <WallClockProvider wallNow={() => Date.parse("2026-12-21T00:00:05Z")}>
+          <QueryClientProvider client={qc}><Page /></QueryClientProvider>
+        </WallClockProvider>
+      </PageProvider>,
+    );
+    await waitFor(() => expect(host.stream.emit).toBeDefined());
+    const input = () => screen.getByTestId<HTMLTextAreaElement>("composer-input");
+    const write = (text: string) => fireEvent.change(input(), { target: { value: text } });
+    const send = () => fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    write("look");
+    fireEvent.drop(screen.getByTestId("composer"), {
+      dataTransfer: { files: [new File(["x"], "notes.txt", { type: "text/plain" })], types: ["Files"] },
+    });
+    send();
+    const finish = () => act(async () => {
+      upload.resolve({ file_id: "file-1", name: "notes.txt", size: 1, content_type: "text/plain" });
+      await upload.promise;
+    });
+    return { ...host, ...view, upload, input, write, send, finish };
+  }
+
+  it("sends a message once its upload ends, ahead of one sent after it, though the reader left", async () => {
+    const { container, input, write, send, finish, posted, receipt } = await uploading();
+    expect(input().value).toBe("");
+    write("then");
+    send();
+    expect(listed(container)).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Elsewhere" }));
+    expect(posted).toEqual([]);
+    await finish();
+    await waitFor(() => expect(posted.map((post) => post.content)).toEqual(["look"]));
+    expect(JSON.stringify(posted[0].body)).toContain("file-1");
+    await act(async () => { posted[0].answer.resolve(receipt("a")); await posted[0].answer.promise; });
+    await waitFor(() => expect(posted.map((post) => post.content)).toEqual(["look", "then"]));
+  });
+
+  it("returns the message and its file when the upload fails, keeping what was written since", async () => {
+    const { container, input, write, upload, posted } = await uploading();
+    write("newer");
+    await act(async () => {
+      upload.reject(new Error("disk full"));
+      await upload.promise.catch(() => undefined);
+    });
+    await waitFor(() => expect(input().value).toBe("look\nnewer"));
+    expect(screen.getByTestId("composer-attachments").textContent).toContain("notes.txt");
+    expect(screen.getByRole("alert").textContent).toContain("notes.txt");
+    expect(listed(container)).toEqual([]);
+    expect(posted).toEqual([]);
   });
 });
 

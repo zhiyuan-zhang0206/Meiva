@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { Spinner } from "@/components/ui/spinner";
-import type { TimelineUploadFile } from "@/lib/contracts/types";
+import type { DrawnFile, TimelineUploadFile } from "@/lib/contracts/types";
 import { useHostFileSave, useHostFileUrl } from "@/lib/context/host-file-url";
 import { cn, formatFileSize, isRasterImageType } from "@/lib/format/utils";
 import { FLEX, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
@@ -232,13 +232,27 @@ export interface AttachmentReader {
 // The one element drawn for one attachment, in the timeline and in the pending queue: a
 // thumbnail for an image small enough to show inline, a file card for anything else.
 export function MessageAttachment({ file, host, compact = false }: {
-  file: TimelineUploadFile;
+  file: DrawnFile;
   host?: AttachmentReader;
   compact?: boolean;
 }) {
-  return file.url.startsWith("host-attachment:")
-    ? <HostAttachment file={file} host={host} compact={compact} />
-    : <UploadedFileCard file={file} compact={compact} />;
+  // The frame is always there, so the file keeps its element when the upload ends.
+  return (
+    <span data-testid="attachment" className={cn("relative max-w-full", MIN_W_0, FLEX)}>
+      {file.url.startsWith("host-attachment:")
+        ? <HostAttachment file={file} host={host} compact={compact} />
+        : <UploadedFileCard file={file} compact={compact} />}
+      {file.sending && (
+        <span
+          data-testid="attachment-sending"
+          aria-label={`Uploading ${file.name}`}
+          className={cn("pointer-events-none absolute inset-0 items-center justify-center rounded bg-background/50", FLEX)}
+        >
+          <Spinner className="size-4" />
+        </span>
+      )}
+    </span>
+  );
 }
 
 function HostAttachment({ file, host, compact }: {

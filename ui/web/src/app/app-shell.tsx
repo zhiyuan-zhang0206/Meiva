@@ -6,6 +6,7 @@ import { NativeNotifications } from "@/components/app/bridge";
 import { AuthGuard } from "@/components/auth/auth-guard";
 import { DeployBanner } from "@/components/shell/deploy-banner";
 import { Providers } from "@/components/shell/providers";
+import { useLeaveWarning } from "@/components/shell/use-leave-warning";
 import { VisualViewportHeightSync } from "@/components/shell/visual-viewport-height-sync";
 import { browser, reloadPage, watchNextAssetFailures } from "@/lib/browser/system-browser";
 import { useNavigation } from "@/lib/browser/navigation/navigation-provider";
@@ -43,6 +44,7 @@ function SelectedShell({ children, nonce, release }: AppShellProps) {
     return href === undefined ? "" : new URL(href).origin;
   }, state));
   useEffect(() => watchNextAssetFailures(state.failedAsset), [state]);
+  useLeaveWarning();
   return (
     <DeployStateContext.Provider value={state}>
       <Providers nonce={nonce} theme={SYSTEM_THEME} navigation={navigation} client={nodeApi}

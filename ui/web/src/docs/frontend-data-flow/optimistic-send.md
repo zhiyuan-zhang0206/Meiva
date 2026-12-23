@@ -37,10 +37,25 @@ a few seconds, so a message sent before the first report is listed until the rec
 An unread message also counts as active work, so the working block shows as soon as an idle agent
 is sent something.
 
+## Sending while files upload
+
+Send and Enter work while attachments are still uploading (not while one has failed). The message
+is drawn at once with a spinner on each file still on its way, and it is posted, once, when they
+are all up. The composer is free meanwhile, and switching to another conversation or route changes
+nothing: the uploads and the send belong to the page, not to the composer. Until it is posted no
+turn can be working on it, so it shows no working block.
+
+If any file fails to upload, nothing is posted: the message goes back to the composer with a
+`didn't upload` error naming the file. Files that did upload stay uploaded, and the failed one has
+its retry button.
+
 ## Order and failure
 
-Messages of one agent are posted one after another, so the host takes them in the order sent. A
-`POST` that does not answer within 30 seconds fails.
+Messages of one agent are posted one after another, so the host takes them in the order sent: a
+later message waits for an earlier one's uploads and `POST`. Other agents are not affected. Neither
+wait is unbounded. An upload that goes 60 seconds without the host taking another part fails
+(`UPLOAD_STALL_MS`); one that keeps moving is waited for. A `POST` that does not answer within 30
+seconds fails, counted from the `POST`, not from the click. Either failure lets the next message go.
 
 A failed send leaves the list, and its text, quote and attachments go back into the composer, ahead
 of anything typed meanwhile, with a short error that tells apart an unreachable machine, a refusal
@@ -58,4 +73,6 @@ a second one. Any change gives it a new ID. The IDs are in memory, so after a pa
 draft is sent as new.
 
 While a send is unfinished, or a failed one has not reached a composer, a deploy does not reload
-the page.
+the page, and closing or reloading the tab asks for the browser's leave confirmation
+(`components/shell/use-leave-warning.ts`). Confirming it loses the message: nothing is written to
+disk and nothing is retried later.

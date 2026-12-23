@@ -251,7 +251,7 @@ export function PendingDockPanel({
               {files.length > 0 ? (
                 <div data-testid="pending-attachments" className={cn("flex-wrap items-center gap-1.5", FLEX, MIN_W_0)}>
                   {files.map((file, idx) => (
-                    <MessageAttachment key={`${idx}:${file.url}`} file={file} host={host} compact />
+                    <MessageAttachment key={`file-${idx}`} file={file} host={host} compact />
                   ))}
                 </div>
               ) : null}
