@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
 from enum import StrEnum
 
 from base.api_contracts.harness.arp.events import HarnessCause, Usage
@@ -16,14 +15,6 @@ from base.api_contracts.harness.arp.events import HarnessCause, Usage
 # meiva:link base/lm/harness/docs/transcript-projection.md
 
 MAIN_RECORD = "main"
-
-
-# meiva:note
-# An input to account for in the inbox, with the time its row was written in the record. This value carries no file
-# or database authority.
-@dataclass(frozen=True, slots=True)
-class InputRow:
-    stamp: datetime
 
 
 # meiva:note

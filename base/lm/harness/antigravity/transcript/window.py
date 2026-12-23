@@ -1,33 +1,24 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from pathlib import Path
 
 from base.lm.harness.antigravity.acp import UnrecognisedError, classify_system_message
 from base.lm.harness.antigravity.transcript.parse import (
     ParseState,
-    input_wire,
     parse_row,
     parse_rows,
 )
 from base.lm.harness.antigravity.transcript.parse import wire_id as wire_id
-from base.lm.harness.antigravity.transcript.paths import record_paths
-from base.lm.harness.session.transcript import RawRow, stamp_of
+from base.lm.harness.session.transcript import RawRow
 from base.lm.harness.session.transcript.entries import (
     Anomaly,
     AnyEntry,
     Compaction,
     HumanInput,
-    InputRow,
 )
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
 
 CLI = "Antigravity"
-
-
-def session_file(record_root: Path, session_id: str) -> Path | None:
-    full, _ = record_paths(record_root, session_id)
-    return full if full.is_file() else None
 
 
 def standing_context_entry(row: FileRow) -> tuple[int, Compaction | HumanInput] | None:
@@ -49,8 +40,6 @@ def standing_context_entry(row: FileRow) -> tuple[int, Compaction | HumanInput] 
 # The old event writer is not a fallback for a row this reader cannot recognise. A row it cannot use is reported once
 # per kind by the `UnreadRows` of the process that reads.
 class EntryParser:
-    pending_calls = False
-
     def __init__(self, unread: UnreadRows) -> None:
         self._state = ParseState()
         self._unread = unread
@@ -71,20 +60,6 @@ class EntryParser:
         return tuple(found)
 
 
-# meiva:note
-# Antigravity's PLANNER_RESPONSE.created_at is the step start; advance Reasoning.at by
-# thinkingDuration when known so committed reasoning items uniformly carry their
-# completion time (`start = created_at - reasoning_ms`, `end = created_at`).
-def input_wire_ids(rows: Sequence[FileRow]) -> dict[str, InputRow]:
-    return {
-        wire: InputRow(stamp)
-        for r in rows
-        if r.row.get("type") == "USER_INPUT"
-        and (wire := input_wire(r.row)) is not None
-        and (stamp := stamp_of(r.row.get("created_at"))) is not None
-    }
-
-
 def system_message_subagent(row: FileRow) -> str | None:
     """Return the child conversation ID when a completed SYSTEM_MESSAGE row comes from a sub-agent."""
     if row.row.get("type") != "SYSTEM_MESSAGE" or row.row.get("status") != "DONE":
@@ -99,16 +74,3 @@ def system_message_subagent(row: FileRow) -> str | None:
     if notice is None or notice.is_task_sender:
         return None
     return notice.sender
-
-
-def desktop_final(row: FileRow) -> str | None:
-    """The text of a completed foreground planner row with no further tool calls."""
-    value = row.row.get("content")
-    if (
-        row.row.get("type") == "PLANNER_RESPONSE"
-        and row.row.get("status") == "DONE"
-        and row.row.get("tool_calls") == []
-        and isinstance(value, str)
-    ):
-        return value
-    return None

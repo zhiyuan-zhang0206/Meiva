@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -20,9 +19,9 @@ from meiva_meta_harness.agent_host.history.transcript_timeline.items import (
     ReplyPolicy,
     format_tool_use,
 )
+from meiva_meta_harness.agent_host.history.transcript_timeline.project import Projected
 from meiva_meta_harness.agent_host.history.transcript_timeline.record.read import (
-    Window,
-    read_window,
+    project_record_rows,
 )
 
 FIXTURES = Path(__file__).parents[5] / "base/lm/harness/claude/transcript/tests/fixtures"
@@ -186,29 +185,14 @@ def write(path: Path, text: str) -> RecordFile:
 def window(
     file: RecordFile,
     *,
-    limit: int = 1000,
-    before: int | None = None,
     sent: Mapping[str, Sequence[TimelineItem]] | None = None,
     harness: str = "claude_code",
-    anchor: int | None = None,
-    unread: UnreadRows | None = None,
-    floor: int = 0,
-    native_session: bool = False,
-) -> Window:
-    return read_window(
-        file,
+) -> Projected:
+    return project_record_rows(
+        file.rows_after(0).rows,
         harness=harness,
-        limit=limit,
-        before=before,
-        anchor=anchor,
         policy=POLICY,
         render_tool=format_tool_use,
-        load_sent=lambda _until, _wanted: dict(sent or {}),
-        unread=unread if unread is not None else UnreadRows(),
-        floor=floor,
-        native_session=native_session,
+        sent=sent or {},
+        unread=UnreadRows(),
     )
-
-
-def rows_of(text: str) -> list[dict[str, object]]:
-    return [json.loads(line) for line in text.splitlines()]

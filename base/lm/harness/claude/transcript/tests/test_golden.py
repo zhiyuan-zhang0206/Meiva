@@ -53,7 +53,7 @@ SYNC_CALL, ASYNC_CALL = "toolu_subagents_03", "toolu_subagents_05"
 
 def test_basic_turn_projects_in_transcript_order_with_stable_keys() -> None:
     entries = entries_of("basic")
-    projector, projection = project(entries, [sent(BASIC, "k1", "Think briefly")])
+    _, projection = project(entries, [sent(BASIC, "k1", "Think briefly")])
     drafts = in_order(projection.drafts)
     assert kinds(drafts) == [
         "user_message",
@@ -75,7 +75,6 @@ def test_basic_turn_projects_in_transcript_order_with_stable_keys() -> None:
     assert output.payload == "sample line\n42"
     assert output.exec_ms is not None and 0 < output.exec_ms < 1000
     assert drafts[-1].payload.startswith("The output was")
-    assert projector.unanswered_calls() == ()
 
 
 def test_basic_turn_delivers_its_input_and_opens_and_closes_one_turn() -> None:
@@ -153,7 +152,7 @@ def test_parallel_tool_calls_of_one_message_pair_with_their_own_results() -> Non
     assert len(calls) == len(results) == 3
     assert [r.call_id for r in results] == [c.call_id for c in calls]
     projector, projection = project(entries, [])
-    assert projector.unanswered_calls() == () and projector.unresolved_results() == ()
+    assert projector.unresolved_results() == ()
     outputs = [d for d in in_order(projection.drafts) if d.kind.value == "tool_call_output"]
     assert [d.payload for d in outputs] == ["A", "B", "C"]
 
@@ -190,7 +189,6 @@ def test_a_denied_call_gets_its_output_and_the_turn_completes() -> None:
     outputs = [d for d in projection.drafts if d.kind.value == "tool_call_output"]
     assert [d.tool_status for d in outputs] == [ToolStatus.DENIED, ToolStatus.DENIED]
     assert all(d.payload.startswith("Claude requested permissions") for d in outputs)
-    assert projector.unanswered_calls() == ()
     assert [t.reason for t in projection.turns_closed] == ["completed"]
     assert total(projector.usage_by_turn()) == result_usage("denied", 0)
 

@@ -32,7 +32,6 @@ from base.lm.harness.session.transcript.entries import (
     HumanOrigin,
     Interrupt,
     Notice,
-    Order,
     Reasoning,
     TokenUsage,
     ToolCall,
@@ -116,9 +115,7 @@ class RecentMap[K, V]:
 # What a forgotten item meant is stated where it matters: a result whose call was forgotten waits like any other
 # result whose call has not arrived. Nothing is held for long. A result whose call has not been read is held for
 # at most `HOLD_ENTRIES` further entries (or until `feed(release_held=True)`); then it is put on the timeline
-# with one `ORPHAN_RELEASED` anomaly. A call still unanswered when its turn
-# closes, or when the next turn on the record begins, is abandoned: it no longer keeps the record from being
-# quiet, and a result that arrives later is still paired with it.
+# with one `ORPHAN_RELEASED` anomaly.
 # meiva:link base/lm/harness/docs/transcript-projection.md
 SEEN_LIMIT = 20_000
 CALLS_LIMIT = 4_096
@@ -130,14 +127,6 @@ HOLD_ENTRIES = 2_000
 INTERRUPT_MARKER = "status:Turn interrupted"
 COMPACTION_MARKER = "status:Context compacted"
 _IMPLICIT_TURN = "implicit"
-
-
-@dataclass(frozen=True, slots=True)
-class _Call:
-    order: Order
-    turn: str
-    answered: bool = False
-    abandoned: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,7 +154,7 @@ class Projector:
         self._unsettled: list[SentInput] = []
         self._turns_seen: RecentSet[str] = RecentSet(TURNS_LIMIT)
         self._current: str | None = None
-        self._calls: RecentMap[str, _Call] = RecentMap(CALLS_LIMIT)
+        self._calls: RecentSet[str] = RecentSet(CALLS_LIMIT)
         self._unlinked_notices: RecentMap[str, TimelineDraft] = RecentMap(CALLS_LIMIT)
         self._inferred: RecentSet[str] = RecentSet(TURNS_LIMIT)
         self._closed: RecentSet[str] = RecentSet(TURNS_LIMIT)
@@ -243,13 +232,6 @@ class Projector:
     def unresolved_results(self) -> tuple[str, ...]:
         return tuple(self._orphans)
 
-    def unanswered_calls(self) -> tuple[str, ...]:
-        return tuple(
-            call_id
-            for call_id, call in self._calls.items()
-            if not call.answered and not call.abandoned
-        )
-
     def undelivered(self) -> tuple[SentInput, ...]:
         return tuple(self._unsettled)
 
@@ -293,8 +275,6 @@ class Projector:
         if name is None:
             return _IMPLICIT_TURN
         if name not in self._turns_seen:
-            if self._current is not None:
-                self._abandon(self._current)
             self._turns_seen.add(name)
             self._current = name
             if not opens:
@@ -398,20 +378,19 @@ class Projector:
             "",
             _Extra(tool_use_id=entry.call_id, tool_call=(entry.name, entry.tool_input)),
         )
-        self._calls[entry.call_id] = _Call(entry.order, self._turn(entry))
+        self._calls.add(entry.call_id)
+        _ = self._turn(entry)
         orphaned = self._orphans.pop(entry.call_id, None)
         for result in () if orphaned is None else orphaned.results:
             self._on_result(result)
 
     def _on_result(self, entry: ToolResult) -> None:
-        started = self._calls.get(entry.call_id)
-        if started is None:
+        if entry.call_id not in self._calls:
             orphaned = self._orphans.get(entry.call_id)
             if orphaned is None:
                 orphaned = self._orphans[entry.call_id] = _Orphaned(self._fed, [])
             orphaned.results.append(entry)
             return
-        self._calls[entry.call_id] = replace(started, answered=True)
         self._draft(
             entry,
             DraftKind.TOOL_CALL_OUTPUT,
@@ -551,13 +530,7 @@ class Projector:
         if turn in self._closed:
             return
         self._closed.add(turn)
-        self._abandon(turn)
         self._out.closed.append(TurnClosed(turn, reason, offset=offset))
-
-    def _abandon(self, turn: str) -> None:
-        for call_id, call in list(self._calls.items()):
-            if call.turn == turn and not call.answered:
-                self._calls[call_id] = replace(call, abandoned=True)
 
 
 def _failed(result: ToolResult) -> bool:

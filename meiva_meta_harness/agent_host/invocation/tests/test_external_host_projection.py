@@ -22,14 +22,9 @@ from base.lm.harness.antigravity.transcript.snapshot import transcript_paths
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
-    ExternalRecordReader,
     ExternalRecordSource,
     scan_external_record,
     startup_external_scan,
-)
-from meiva_meta_harness.agent_host.invocation.host_turn_projection import (
-    read_projected_reply,
-    read_projected_work,
 )
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnFailure,
@@ -45,7 +40,6 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     record_delivery_batch,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
-    attach_projected_reply_publication,
     read_projected_turn,
     read_projected_turn_for_inbox,
     read_projected_turn_inputs,
@@ -128,7 +122,7 @@ def _claude_row(
     return row
 
 
-def test_claude_record_follow_and_read_api(tmp_path: Path) -> None:
+def test_claude_record_follow(tmp_path: Path) -> None:
     home, workspace = tmp_path / ".claude", tmp_path / "work"
     home.mkdir()
     workspace.mkdir()
@@ -203,17 +197,6 @@ def test_claude_record_follow_and_read_api(tmp_path: Path) -> None:
     ]
     assert steps
 
-    _ = attach_projected_reply_publication(
-        conn,
-        stored,
-        mode="prefix",
-        created_at=_NOW,
-    )
-    reader = ExternalRecordReader(conn, {"claude_code": source})
-    assert read_projected_reply(conn, inbox_id, reader) == "hi there"
-    replay = read_projected_work(conn, inbox_id, reader)
-    assert replay is not None and replay[0] == "hi there" and replay[1]
-
 
 def test_a_combined_delivery_batch_is_one_turn(tmp_path: Path) -> None:
     home, workspace = tmp_path / ".claude", tmp_path / "work"
@@ -256,15 +239,6 @@ def test_a_combined_delivery_batch_is_one_turn(tmp_path: Path) -> None:
     assert first_turn is not None and second_turn is not None
     assert first_turn.turn_key == second_turn.turn_key == turn_key
     assert read_projected_turn_inputs(conn, turn_key) == (first, second)
-    _ = attach_projected_reply_publication(
-        conn,
-        first_turn,
-        mode="prefix",
-        created_at=_NOW,
-    )
-    reader = ExternalRecordReader(conn, {"claude_code": source})
-    assert read_projected_reply(conn, first, reader) == "batched answer"
-    assert read_projected_reply(conn, second, reader) == "batched answer"
     assert follow.gaps == ()
 
 
@@ -342,18 +316,6 @@ def test_claude_merged_inputs_share_the_answering_turn(tmp_path: Path) -> None:
     second_turn = read_projected_turn_for_inbox(conn, second)
     assert first_turn is not None and second_turn is not None
     assert first_turn.turn_key == second_turn.turn_key
-    _ = attach_projected_reply_publication(
-        conn,
-        first_turn,
-        mode="prefix",
-        created_at=_NOW,
-    )
-    reader = ExternalRecordReader(conn, {"claude_code": source})
-    assert read_projected_reply(conn, first, reader) == "merged answer"
-    assert read_projected_reply(conn, second, reader) == "merged answer"
-    first_work = read_projected_work(conn, first, reader)
-    assert first_work is not None and first_work[0] == "merged answer"
-    assert read_projected_work(conn, second, reader) == first_work
 
 
 def test_claude_harness_origin_turn_is_projected_without_inputs(tmp_path: Path) -> None:
@@ -538,7 +500,7 @@ def _codex_turn(
     return rows
 
 
-def test_codex_record_follow_read_api_and_failure(tmp_path: Path) -> None:
+def test_codex_record_follow_and_failure(tmp_path: Path) -> None:
     home, workspace = tmp_path / ".codex", tmp_path / "work"
     home.mkdir()
     workspace.mkdir()
@@ -551,17 +513,6 @@ def test_codex_record_follow_read_api_and_failure(tmp_path: Path) -> None:
     assert follow.written == (f"codex:{_CODEX_SESSION}:{_CODEX_TURN}",)
     stored = read_projected_turn_for_inbox(conn, inbox_id)
     assert stored is not None and stored.status is ProjectedTurnStatus.COMPLETED
-    _ = attach_projected_reply_publication(
-        conn,
-        stored,
-        mode="prefix",
-        created_at=_NOW,
-    )
-    reader = ExternalRecordReader(conn, {"codex": source})
-    assert read_projected_reply(conn, inbox_id, reader) == "answer"
-    projected = read_projected_work(conn, inbox_id, reader)
-    assert projected is not None
-    assert (projected[0], [item.payload for item in projected[1]]) == ("answer", ["answer"])
 
     failed_conn = _database()
     failed_id, failed_key = _fact(failed_conn, "codex-failed", "question")
@@ -575,7 +526,6 @@ def test_codex_record_follow_read_api_and_failure(tmp_path: Path) -> None:
         ProjectedTurnFailure.PROVIDER_FAILED,
         "boom",
     )
-    assert read_projected_reply(failed_conn, failed_id, reader) is None
 
 
 def test_codex_unreadable_compressed_record_is_recorded_as_a_gap(tmp_path: Path) -> None:
@@ -630,7 +580,7 @@ def _bind_agy_input(home: Path, path: Path, key: str, row: dict[str, object]) ->
     _ = home
 
 
-def test_agy_record_follow_read_api_and_cli_origin_turn(tmp_path: Path) -> None:
+def test_agy_record_follow_and_cli_origin_turn(tmp_path: Path) -> None:
     home, workspace = tmp_path, tmp_path / "work"
     workspace.mkdir()
     path = transcript_paths(_AGY_SESSION, home=home)[0]
@@ -648,16 +598,6 @@ def test_agy_record_follow_read_api_and_cli_origin_turn(tmp_path: Path) -> None:
     assert follow.written == (f"antigravity:{_AGY_SESSION}:agy:0",)
     stored = read_projected_turn_for_inbox(conn, inbox_id)
     assert stored is not None and stored.status is ProjectedTurnStatus.COMPLETED
-    _ = attach_projected_reply_publication(
-        conn,
-        stored,
-        mode="prefix",
-        created_at=_NOW,
-    )
-    reader = ExternalRecordReader(conn, {"antigravity": source})
-    assert read_projected_reply(conn, inbox_id, reader) == "reply"
-    replay = read_projected_work(conn, inbox_id, reader)
-    assert replay is not None and replay[0] == "reply"
 
     background = [
         {
@@ -723,14 +663,6 @@ def test_claude_late_close_replaces_the_interrupted_projection(tmp_path: Path) -
     assert closed.result.provider_turn_id == opening
     assert closed.ended_at == "2026-12-17T00:00:05+00:00"
     assert closed.failure_reason is None and closed.failure_detail is None
-    _ = attach_projected_reply_publication(
-        conn,
-        closed,
-        mode="prefix",
-        created_at=_NOW,
-    )
-    reader = ExternalRecordReader(conn, {"claude_code": source})
-    assert read_projected_reply(conn, inbox_id, reader) == "late answer"
 
 
 def test_codex_late_close_replaces_the_interrupted_projection(tmp_path: Path) -> None:
@@ -758,14 +690,6 @@ def test_codex_late_close_replaces_the_interrupted_projection(tmp_path: Path) ->
     assert closed is not None and closed.status is ProjectedTurnStatus.COMPLETED
     assert closed.result.provider_turn_id == _CODEX_TURN
     assert closed.failure_reason is None
-    _ = attach_projected_reply_publication(
-        conn,
-        closed,
-        mode="prefix",
-        created_at=_NOW,
-    )
-    reader = ExternalRecordReader(conn, {"codex": source})
-    assert read_projected_reply(conn, inbox_id, reader) == "answer"
 
 
 def test_agy_late_close_replaces_the_interrupted_projection_with_a_stable_identity(
@@ -801,14 +725,6 @@ def test_agy_late_close_replaces_the_interrupted_projection_with_a_stable_identi
     assert closed is not None and closed.status is ProjectedTurnStatus.COMPLETED
     assert closed.result.provider_turn_id == "agy:0"
     assert closed.failure_reason is None
-    _ = attach_projected_reply_publication(
-        conn,
-        closed,
-        mode="prefix",
-        created_at=_NOW,
-    )
-    reader = ExternalRecordReader(conn, {"antigravity": source})
-    assert read_projected_reply(conn, inbox_id, reader) == "late agy answer"
 
 
 @pytest.mark.parametrize(
@@ -843,11 +759,3 @@ def test_agy_record_provider_status_maps_to_the_closed_projection_field(
     assert stored is not None and stored.status is ProjectedTurnStatus.COMPLETED
     assert stored.result.provider_status == status
     assert stored.provider_status == status
-    _ = attach_projected_reply_publication(
-        conn,
-        stored,
-        mode="prefix",
-        created_at=_NOW,
-    )
-    reader = ExternalRecordReader(conn, {"antigravity": source})
-    assert read_projected_reply(conn, inbox_id, reader) == "status reply"

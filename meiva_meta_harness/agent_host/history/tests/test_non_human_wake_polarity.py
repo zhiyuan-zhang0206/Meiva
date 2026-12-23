@@ -23,9 +23,7 @@ def test_record_projector_propagates_non_human_wake() -> None:
                 cause=HarnessCause.SCHEDULED_WAKE,
             ),
             AgentText(key="m1", order=Order(2), turn="t1", text="Checking worker..."),
-        ],
-        tail=True,
-        release_held=False,
+        ]
     )
 
     assert [

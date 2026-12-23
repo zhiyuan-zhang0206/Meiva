@@ -45,11 +45,6 @@ class NoticeLinks:
             for notice in self._pending.pop(child, {}).values():
                 yield replace(notice, call_id=owner)
 
-    def seed_spawns(self, rows: Iterable[list[AnyEntry]]) -> None:
-        for row in rows:
-            for child, call_id in _spawn_receivers(row):
-                _ = self._calls.setdefault(child, call_id)
-
     def _link_notice(self, notice: Notice) -> Notice:
         child = _sender(notice.text)
         if child is None:

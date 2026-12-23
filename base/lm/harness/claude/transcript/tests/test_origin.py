@@ -14,7 +14,7 @@ import pytest
 
 from base.api_contracts.harness.arp.events import HarnessCause
 from base.lm.harness.claude.transcript.parse import ParseState, parse_row
-from base.lm.harness.claude.transcript.window import EntryParser, input_wire_ids
+from base.lm.harness.claude.transcript.window import EntryParser
 from base.lm.harness.session.transcript.drafts import (
     DraftKind,
     InboundPart,
@@ -175,7 +175,6 @@ def test_parent_notices_keep_call_identity_and_human_markup_stays_input() -> Non
             ]
         )
     ]
-    assert list(input_wire_ids(rows)) == ["user"]
     projection = Projector().feed(EntryParser(UnreadRows()).entries(rows))
     assert [(d.kind, d.tool_use_id, d.payload) for d in projection.drafts] == [
         (DraftKind.SYSTEM_NOTE, "first-call", "Background task b1 completed: same report"),

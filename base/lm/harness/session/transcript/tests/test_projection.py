@@ -93,7 +93,7 @@ def test_a_result_before_its_call_waits_and_pairs() -> None:
         (DraftKind.TOOL_CALL, None),
         (DraftKind.TOOL_CALL_OUTPUT, 40),
     ]
-    assert projector.unresolved_results() == () and projector.unanswered_calls() == ()
+    assert projector.unresolved_results() == ()
 
 
 def test_a_late_user_message_corrects_the_origin_of_a_turn_seen_first_through_its_answer() -> None:
@@ -128,17 +128,15 @@ def test_reasoning_without_text_shows_nothing() -> None:
 
 
 # meiva:note
-# Nothing is held for ever and nothing grows without bound: a call whose turn closed is abandoned and no longer keeps
-# the record from being quiet (its late result is still paired); a result whose call never comes is released with an
+# Nothing is held for ever and nothing grows without bound: the late result of a call whose turn closed is still
+# paired; a result whose call never comes is released with an
 # anomaly after a number of entries or when the caller says so; what the projector remembers has a fixed size however
 # long the conversation.
 def _call(key: str, call_id: str, seq: int) -> ToolCall:
     return ToolCall(key=key, order=_order(seq), call_id=call_id, name="Bash", tool_input={})
 
 
-def test_a_call_unanswered_when_its_turn_closes_is_abandoned_and_a_late_result_still_pairs() -> (
-    None
-):
+def test_a_late_result_of_a_call_whose_turn_closed_still_pairs() -> None:
     projector = Projector()
     _ = projector.feed(
         [
@@ -147,28 +145,10 @@ def test_a_call_unanswered_when_its_turn_closes_is_abandoned_and_a_late_result_s
             Interrupt(key="i", order=_order(2), turn="t1"),
         ]
     )
-    assert projector.unanswered_calls() == (), "the interrupted call no longer blocks a quiet point"
     late = projector.feed(
         [ToolResult(key="r", order=_order(3), turn="t1", call_id="call-1", content="done")]
     )
     assert [d.kind for d in late.drafts] == [DraftKind.TOOL_CALL_OUTPUT]
-
-
-def test_a_call_left_open_by_a_turn_that_never_closed_is_abandoned_when_the_next_turn_begins() -> (
-    None
-):
-    projector = Projector()
-    _ = projector.feed(
-        [
-            HumanInput(key="h1", order=_order(0), turn="t1", wire_id=None, text="go"),
-            _call("c", "call-1", 1),
-        ]
-    )
-    assert projector.unanswered_calls() == ("call-1",)
-    _ = projector.feed(
-        [HumanInput(key="h2", order=_order(2), turn="t2", wire_id=None, text="more")]
-    )
-    assert projector.unanswered_calls() == ()
 
 
 def test_a_result_whose_call_never_comes_is_released_top_level_after_the_bound() -> None:

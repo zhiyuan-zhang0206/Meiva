@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from os import fstat
 from pathlib import Path
@@ -11,14 +11,13 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.parse import ParseState, parse_row
 from base.lm.harness.session import SessionClock, home_in
-from base.lm.harness.session.transcript.entries import Anomaly, AnyEntry, InputRow
+from base.lm.harness.session.transcript.entries import Anomaly, AnyEntry
 from base.lm.harness.session.transcript.record_file import (
     BLOCK_BYTES,
     FileRow,
     Position,
     UnreadRows,
     rows_after,
-    stamp_of,
 )
 from base.log import logger
 
@@ -43,21 +42,6 @@ def wire_id(key: str) -> str:
 
 def claude_home(environ: Mapping[str, str]) -> Path:
     return home_in(environ) / ".claude"
-
-
-# meiva:note
-# Where the session's file is looked for, for a message that says so: the session's project directory under its own
-# Claude home (every other project directory is searched after it).
-def record_location(environ: Mapping[str, str], workspace: Path) -> str:
-    slug = re.sub(r"[^A-Za-z0-9]", "-", str(workspace))
-    return str(claude_home(environ) / "projects" / slug)
-
-
-# meiva:note
-# The record file of a session as the session itself finds it: the Claude home is the one the session's own
-# environment names (`$HOME/.claude`), the working directory is the session's.
-def session_file(environ: Mapping[str, str], workspace: Path, session_id: str) -> Path | None:
-    return transcript_path(claude_home(environ), workspace, session_id)
 
 
 # meiva:note
@@ -177,8 +161,6 @@ class OpeningInputRecord:
 # that the main file should not hold) yields nothing. A row the parser cannot use is skipped and reported once for
 # each kind of row by the `UnreadRows` of the process that reads.
 class EntryParser:
-    pending_calls = True
-
     def __init__(self, unread: UnreadRows) -> None:
         self._state = ParseState()
         self._unread = unread
@@ -195,37 +177,6 @@ class EntryParser:
                 else:
                     found.append(entry)
         return tuple(found)
-
-
-# meiva:note
-# The ids the CLI kept for the person's inputs among the rows, each with the time its row was written: the ids to match
-# to inbox rows. A user row names its own `uuid`, an absorbed message the `source_uuid` of its attachment.
-def input_wire_ids(rows: Sequence[FileRow]) -> dict[str, InputRow]:
-    wanted: dict[str, InputRow] = {}
-    for row in rows:
-        stamp = stamp_of(row.row.get("timestamp"))
-        wire = _wire_of(row.row)
-        if stamp is not None and wire is not None and is_input_row(row.row):
-            wanted[wire] = InputRow(stamp)
-    return wanted
-
-
-def merged_input_wire_ids(rows: Iterable[FileRow]) -> dict[str, InputRow]:
-    wanted: dict[str, InputRow] = {}
-    for row in rows:
-        if row.row.get("type") != "user" or not is_input_row(row.row):
-            continue
-        stamp = stamp_of(row.row.get("timestamp"))
-        merged = row.row.get("mergedSendUuids")
-        if stamp is not None and is_object_list(merged):
-            wanted.update((wire, InputRow(stamp)) for wire in merged if isinstance(wire, str))
-    return wanted
-
-
-def _wire_of(row: Mapping[str, object]) -> str | None:
-    attachment = row.get("attachment")
-    wire = attachment.get("source_uuid") if is_object_dict(attachment) else row.get("uuid")
-    return wire if isinstance(wire, str) else None
 
 
 # meiva:note

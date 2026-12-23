@@ -787,24 +787,6 @@ class TimelineStoreV4:
         item, _ = _row_to_item(raw)
         return item
 
-    def has_publication_reference(self, conn: sqlite3.Connection, reference: str) -> bool:
-        seq: int | None = None
-        if reference.isascii() and reference.isdecimal() and len(reference) <= 19:
-            numeric = int(reference)
-            if 0 < numeric <= 2**63 - 1 and str(numeric) == reference:
-                seq = numeric
-        return (
-            object_of(
-                conn.execute(
-                    "SELECT 1 FROM timeline_items "
-                    "WHERE kind = 'assistant_message' AND body_state <> 'unavailable' "
-                    "AND (source_key = ? OR item_id = ? OR (? IS NOT NULL AND seq = ?)) LIMIT 1",
-                    (reference, reference, seq, seq),
-                ).fetchone
-            )
-            is not None
-        )
-
     def latest_assistant_message_seq(
         self, conn: sqlite3.Connection, *, user_facing_only: bool = True
     ) -> int:

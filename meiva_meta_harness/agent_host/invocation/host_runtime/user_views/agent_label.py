@@ -3,7 +3,7 @@
 # writer and the label moves with the Agent's database. A stored row overrides the birth label;
 # a row holding NULL is an explicit clear (the Agent shows no label). No row means the birth label.
 # Every reader takes the label from `effective_label` on the owning host: the roster, and through
-# `shown_labels` the Agent's own ID note, `list_agents` and timeline sender names. Peers see it
+# `ShownLabels` the Agent's own ID note, `list_agents` and timeline sender names. Peers see it
 # through the roster rows and agent summaries that host serves.
 import logging
 from collections.abc import Callable, Mapping, Sequence

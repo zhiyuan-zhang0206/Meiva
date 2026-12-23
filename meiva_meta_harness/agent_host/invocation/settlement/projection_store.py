@@ -450,33 +450,6 @@ def widen_projected_turn(
     )
 
 
-def write_projected_work_step(
-    conn: Connection, turn_key: str, item: TimelineItem, *, ordinal: int | None = None
-) -> bool:
-    del ordinal
-    _require_transaction(conn, "A projected Chat work item")
-    turn = read_projected_turn(conn, turn_key)
-    if turn is None:
-        raise ValueError("Projected turn does not exist for work step")
-    if item.kind not in {k.value for k in TimelineItemKind}:
-        return False
-    item_id = _step_row_id(conn, turn, item.item_id, item.kind)
-    before = _STORE.get_item(conn, item_id)
-    after = _STORE.upsert_item(
-        conn,
-        timeline_item_write_from_item(
-            item,
-            item_id=item_id,
-            turn_id=turn_key,
-            status=TimelineItemStatus.COMPLETED,
-            harness=_coerce_harness(turn.result.harness),
-            session_id=turn.result.session_id,
-            provider_turn_id=turn.result.provider_turn_id,
-        ),
-    )
-    return before is None or before.rev != after.rev
-
-
 def attach_projected_reply_publication(
     conn: Connection,
     turn: ProjectedTurn,
@@ -620,59 +593,6 @@ def read_projected_turn_for_inbox(conn: Connection, inbox_id: int) -> ProjectedT
     return None if row is None else _projected_turn(row)
 
 
-def read_projected_turn_for_reply_item(
-    conn: Connection, reply_item_id: str
-) -> ProjectedTurn | None:
-    row = object_of(
-        conn.execute(
-            """
-            SELECT turn_key, origin, status, result_json, reply_item_id, failure_reason,
-                   failure_detail, started_at, ended_at, projection_version
-            FROM host_projected_turns WHERE reply_item_id = ?
-            """,
-            (reply_item_id,),
-        ).fetchone
-    )
-    return None if row is None else _projected_turn(row)
-
-
-def read_projected_turns_for_inboxes(
-    conn: Connection, inbox_ids: Sequence[int]
-) -> dict[int, ProjectedTurn]:
-    if not inbox_ids:
-        return {}
-    rows = conn.execute(
-        """
-        SELECT i.inbox_id, t.turn_key, t.origin, t.status, t.result_json, t.reply_item_id,
-               t.failure_reason, t.failure_detail, t.started_at, t.ended_at, t.projection_version
-        FROM host_projected_turn_inputs i
-        JOIN host_projected_turns t ON t.turn_key = i.turn_key
-        WHERE i.inbox_id IN (SELECT value FROM json_each(?))
-        """,
-        (json.dumps(list(inbox_ids)),),
-    )
-    found: dict[int, ProjectedTurn] = {}
-    for row in object_sequence(rows.fetchall()):
-        match row:
-            case (
-                int() as inbox_id,
-                object() as a,
-                object() as b,
-                object() as c,
-                object() as d,
-                object() as e,
-                object() as f,
-                object() as g,
-                object() as h,
-                object() as i,
-                object() as j,
-            ):
-                found[inbox_id] = _projected_turn((a, b, c, d, e, f, g, h, i, j))
-            case _:
-                raise ValueError("Malformed projected turn input row")
-    return found
-
-
 def latest_projected_turn(
     conn: Connection,
     *,
@@ -728,39 +648,6 @@ def _inbox_id(row: object) -> int:
             return inbox_id
         case _:
             raise ValueError("Malformed projected turn input id")
-
-
-def primary_projected_input(conn: Connection, turn_key: str) -> tuple[int, str] | None:
-    row = object_of(
-        conn.execute(
-            """
-            SELECT i.inbox_id, h.inbox_operation_id
-            FROM host_projected_turn_inputs i
-            JOIN host_inbox h ON h.id = i.inbox_id
-            WHERE i.turn_key = ? ORDER BY i.ordinal ASC LIMIT 1
-            """,
-            (turn_key,),
-        ).fetchone
-    )
-    match row:
-        case None:
-            return None
-        case (int() as inbox_id, str() as operation_id):
-            return inbox_id, operation_id
-        case _:
-            raise ValueError("Malformed primary projected input")
-
-
-def projected_reply_created_at(conn: Connection, turn: ProjectedTurn) -> str | None:
-    if turn.reply_item_id is None:
-        return None
-    item = _STORE.get_item(conn, turn.reply_item_id)
-    return None if item is None else item.created_at
-
-
-def has_projected_reply(conn: Connection, inbox_id: int) -> bool:
-    turn = read_projected_turn_for_inbox(conn, inbox_id)
-    return turn is not None and turn.reply_item_id is not None
 
 
 def read_inbox_operation_ids(conn: Connection) -> dict[str, int]:
