@@ -1,7 +1,8 @@
 import asyncio
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
+from datetime import datetime
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from typing import Protocol, Self
@@ -106,6 +107,34 @@ class LocalRosterSnapshot(BaseModel):
 
     def wire(self) -> bytes:
         return canonical_json(self.model_dump(mode="json"))
+
+    def last_known(self, seen_at: datetime) -> Self:
+        """What still stands once this Host is silent: its Agents and their places, no activity."""
+        agents = tuple(
+            LiveUserAgent(
+                agent=row.agent,
+                harness=row.harness,
+                node=row.node,
+                capabilities=row.capabilities,
+                alias=row.alias,
+                label=row.label,
+                chat_view=row.chat_view,
+                parent=row.parent,
+                kind=row.kind,
+                llm_model=row.llm_model,
+                reasoning_effort=row.reasoning_effort,
+                spawned_at=row.spawned_at,
+                worker=row.worker,
+                liveness="unavailable",
+                last_seen_at=seen_at,
+            )
+            for row in self.agents
+        )
+        return self.model_copy(update={"agents": agents, "workers": ()})
+
+    def without(self, agents: Set[UUID]) -> Self:
+        kept = tuple(row for row in self.agents if row.agent not in agents)
+        return self.model_copy(update={"agents": kept})
 
 
 # A peer on the private network answers within 100 ms; a sleeping one never does. One round

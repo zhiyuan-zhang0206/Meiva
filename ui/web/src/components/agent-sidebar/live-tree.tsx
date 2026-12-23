@@ -26,7 +26,7 @@ import { cn } from "@/lib/format/utils";
 import { FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
 import { useStore } from "@/lib/state/store";
 import { useLiveChatView } from "@/lib/transport/transport-context";
-import { attentionStatus, STATUS_WORKING, visibilityFailed } from "@/lib/shared-copy";
+import { attentionStatus, hostNotAnswering, STATUS_WORKING, visibilityFailed } from "@/lib/shared-copy";
 
 export { validateLabelDraft };
 
@@ -105,7 +105,9 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
   const focusFrameRef = useRef<number | null>(null);
   const { hoverOpen, onMouseEnter, onMouseLeave, dismissHover } = useAgentRowHover(link.agent, editing);
   const view = link.chat_view;
-  const working = isAgentWorking(link);
+  const unanswered = link.node !== undefined && live?.unavailableHosts?.includes(link.node) === true;
+  const working = !unanswered && isAgentWorking(link);
+  const rowState = unanswered ? hostNotAnswering(link.node) : working ? STATUS_WORKING : null;
   const mayRename = Boolean(setLabel);
   const hasMenu = mayRename || (Boolean(updateView) && Boolean(view));
   const attention = attentionStatus(view);
@@ -231,7 +233,7 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
                           FLEX_1,
                         )}
                       />
-                      {working ? <span className="sr-only">{STATUS_WORKING}</span> : null}
+                      {rowState ? <span className="sr-only">{rowState}</span> : null}
                     </div>
                   ) : (
                     <button
@@ -246,10 +248,10 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
                       onMouseLeave={onMouseLeave}
                       className={cn(AGENT_ROW_SELECTION_CLASS, "relative before:absolute before:inset-x-0 before:-inset-y-1")}
                     >
-                      <span className={cn("truncate", MIN_W_0, view?.hidden && "opacity-60")}>
+                      <span className={cn("truncate", MIN_W_0, (unanswered || view?.hidden) && "opacity-60")}>
                         {label}
                       </span>
-                      {working ? <span className="sr-only">{STATUS_WORKING}</span> : null}
+                      {rowState ? <span className="sr-only">{rowState}</span> : null}
                     </button>
                   )}
                   {onInspectActivity && (
@@ -266,7 +268,7 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
                       }}
                     />
                   )}
-                  <AgentRowWorkingSlot working={working} />
+                  <AgentRowWorkingSlot working={working} unanswered={unanswered} />
                   {attention !== null && (
                     <span
                       role="img"
@@ -310,7 +312,7 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
         </ContextMenu>
         {hoverOpen && (
           <AgentHoverDetails value={hoverDetails}>
-            <CurrentAgentHoverCard agent={link} displayLabel={label} />
+            <CurrentAgentHoverCard agent={unanswered ? { ...link, liveness: "unavailable" } : link} displayLabel={label} />
           </AgentHoverDetails>
         )}
       </Popover.Root>

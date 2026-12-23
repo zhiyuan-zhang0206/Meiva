@@ -16,6 +16,10 @@ export const FILES_SHARED_CONTEXT = "Shared context";
 export const HIDE_SHARED_CONTEXT = "Hide shared context";
 export const UNREADABLE_FILE = "This file can't be shown here.";
 
+export function hostNotAnswering(host: string): string {
+  return `${host} is not answering`;
+}
+
 export function visibilityFailed(error: string): string {
   return `Could not update sidebar visibility: ${error}`;
 }

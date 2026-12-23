@@ -38,8 +38,11 @@ every five seconds while visible and on focus. A poll says nothing about what it
 did not answer:
 
 - A successful snapshot replaces the rows and action grants of every Host that
-  answered. Rows of a Host named in `unavailable_hosts` are kept from the last
-  read, and `unavailable_hosts` is shown next to the current conversation.
+  answered. For a Host named in `unavailable_hosts` the page keeps its own rows
+  from the last read; for Agents it never read, such as after a reload, it takes
+  the rows the serving Host remembers, which carry no activity and say when that
+  Host last answered. The sidebar marks both, and `unavailable_hosts` is shown
+  above the current conversation.
 - A failed request (timeout, 5xx, dropped connection) keeps the whole last
   snapshot and its grants, and shows a retry action.
 - A 401 or 403 revokes them: rows, grants and staged attachments are dropped.

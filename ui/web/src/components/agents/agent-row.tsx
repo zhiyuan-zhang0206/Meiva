@@ -7,6 +7,8 @@
 // highlighting, but it stole focus visually; the active row's background highlight is
 // already distinctive enough).
 
+import { CloudOff } from "lucide-react";
+
 import { cn } from "@/lib/format/utils";
 import { FLEX, FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
 import { WorkingRing } from "@/components/ui/working-ring";
@@ -63,12 +65,13 @@ export const AGENT_ROW_SELECTION_CLASS = cn(
 // working ring lights inside it. The attention bar (`ATTENTION_BAR_CLASS`) sits right of the
 // slot, so the row's right edge reads: activity icons, ring, attention bar.
 // Starting or stopping work moves nothing: titles, activity icons and the bar keep their place,
-// and the rings of all working rows share one column.
+// and the rings of all working rows share one column. A row whose Host does not answer shows that
+// in the same slot instead: whether its Agent works is not known.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
-export function AgentRowWorkingSlot({ working }: { working: boolean }) {
+export function AgentRowWorkingSlot({ working, unanswered = false }: { working: boolean; unanswered?: boolean }) {
   return (
     <span aria-hidden data-testid="working-slot" className="ml-1 mr-2 grid size-3 shrink-0 place-items-center text-muted-foreground">
-      {working ? <WorkingRing className="size-3" /> : null}
+      {unanswered ? <CloudOff data-testid="unanswered-mark" className="size-3" /> : working ? <WorkingRing className="size-3" /> : null}
     </span>
   );
 }

@@ -242,14 +242,14 @@ export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConv
       </p>
       <div className="mt-1.5 space-y-1 text-[11px]">
         {(liveness != null || Boolean(agent.harness && agent.node)) && (
-          <p className={cn("items-center gap-1.5 text-muted-foreground", MIN_W_0, FLEX)}>
+          <p className={cn("flex-wrap items-center gap-x-1.5 text-muted-foreground", MIN_W_0, FLEX)}>
             {livenessText && (
               <>
-                <span className="text-popover-foreground">{livenessText}</span>
+                <span className="whitespace-nowrap text-popover-foreground">{livenessText}</span>
                 {Boolean(agent.harness ?? agent.node) && <span aria-hidden>·</span>}
               </>
             )}
-            {agent.harness && <span>{harnessDisplayName(agent.harness)}</span>}
+            {agent.harness && <span className="whitespace-nowrap">{harnessDisplayName(agent.harness)}</span>}
             {agent.harness && agent.node && <span aria-hidden>·</span>}
             {agent.node && <span className="truncate font-mono">{agent.node}</span>}
           </p>
