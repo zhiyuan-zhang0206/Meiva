@@ -67,13 +67,12 @@ Tagged framework HumanMessages take explicit branches; anything left — pre-tag
 
 ## External harness record projection (`activity_pending`)
 
-External harness timelines are projected on demand from each CLI's session record
-(`meiva_meta_harness/agent_host/history/transcript_timeline/`, ids `h<offset>.<n>`; see
+A CLI's record rows are projected into items by
+`meiva_meta_harness/agent_host/history/transcript_timeline/` (see
 [reading a record](../../../../../base/lm/harness/docs/transcript-projection.md)). An unanswered
-tool call in an open turn carries `activity_pending=True` on its `agent_code` item until
-its result lands in the record (`activity_pending=None`). Running agents retain the record's live activity flags across Claude Code,
-Codex and Antigravity. The reply-suggestion excerpt
-consumes only completed user-facing chat blocks.
+tool call of a running external turn carries `activity_pending=True` until its result arrives
+(`activity_pending=None`). The reply-suggestion excerpt consumes only completed user-facing chat
+blocks.
 
 ## Tool outcome (`tool_is_error`)
 

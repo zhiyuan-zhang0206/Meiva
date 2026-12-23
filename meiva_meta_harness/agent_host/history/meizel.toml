@@ -1,4 +1,4 @@
-exports = ["page_assembly.py", "transcript_timeline"]
+exports = ["transcript_timeline"]
 
 [purity]
 "__init__.py" = "strict"

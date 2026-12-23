@@ -374,15 +374,6 @@ def answers(row: Mapping[str, object], sent: SentInput) -> bool:
     return _matches_answer(_answer_signature(row), sent)
 
 
-def matching_pending_inputs(row: FileRow, unbound: Sequence[SentInput]) -> list[SentInput]:
-    signature = _answer_signature(row.row)
-    return [
-        sent
-        for sent in unbound
-        if sent.min_offset <= row.offset and _matches_answer(signature, sent)
-    ]
-
-
 def _matches_answer(signature: tuple[str, int | None] | None, sent: SentInput) -> bool:
     if signature is None:
         return False
@@ -477,18 +468,6 @@ def verified_context_keys(
         if key is not None and (saw_planner_after or key in output_proven):
             found.add(key)
     return found
-
-
-def observe_inputs(
-    rows: Sequence[Mapping[str, object]],
-    fresh: FreshInputBindings | None,
-    keys: Sequence[str],
-    *,
-    model_output_keys: Collection[str] = (),
-) -> set[str]:
-    if fresh is not None:
-        record_bound_inputs(*fresh)
-    return verified_context_keys(rows, keys, model_output_keys=model_output_keys)
 
 
 def log_prompt(

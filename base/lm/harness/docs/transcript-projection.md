@@ -2,50 +2,36 @@
 
 The shared layer in `base/lm/harness/session/transcript/`, the `claude/transcript/` and `codex/transcript/`
 parsers, and the `antigravity/transcript/window.py` reader project a CLI's own conversation record
-into timeline item drafts. An external agent's timeline is read from its
-record when it is asked for and stored nowhere ([the decision](../../../../docs/decisions/agents/graph/2026-11-13-timeline-read-from-the-record.md),
+into timeline item drafts. The timeline vocabulary comes from the record ([the decision](../../../../docs/decisions/agents/graph/2026-11-13-timeline-read-from-the-record.md),
 which keeps the vocabulary and the projection of
-[the transcript decision](../../../../docs/decisions/agents/graph/2026-11-12-transcript-is-the-timeline-source.md) and replaces both the stored
-copy and the earlier adapter-event database table; see
+[the transcript decision](../../../../docs/decisions/agents/graph/2026-11-12-transcript-is-the-timeline-source.md); see
 [the plan](../../../../future/agent/transcript-timeline-source.md)).
 
-## The read-time path
+## From record rows to items
 
-`session/transcript/record_file.py` is the half every CLI shares: `RecordFile` reads blocks of the main record backwards
-from a line boundary (and counts the bytes it reads); `ZstdRecordFile` does the same for a compressed Codex rollout from a
-bounded tail of one decompression pass. Each CLI has a `window.py` for what is its own. `claude/transcript/window.py`:
-`EntryParser` runs `parse_row` over rows in file order with the row's byte offset as the entry's `seq`, and
-`session_file` finds the file the way the session does (the session's own `HOME`, the project directory named by the
-working directory, a search of every project directory for the session id as the fallback). `codex/transcript/window.py`:
-`EntryParser` runs `parse_rollout_line` the same way (the offset replaces the rollout's own `ordinal`), and `session_file`
-finds `<codex home>/sessions/YYYY/MM/DD/rollout-*<thread id>.jsonl` under its default `$HOME/.codex`. Both name which rows are a person's input and the id our input was sent with: Claude's row `uuid`
-(derived from the input key), Codex's `client_id` on the `UserMessage` item, which is the input key itself.
-Antigravity's `EntryParser` and desktop bridge share the parser that advances over complete rows in file order. A
-caller supplies the Antigravity record root and session ID to locate `transcript_full.jsonl`. Managed CLI records
-use the CLI's brain directory and the desktop bridge uses the app's brain directory.
-`meiva_meta_harness/agent_host/history/transcript_timeline/record/harness.py` is where the harness is chosen, by enum, for these functions and for the reply's publication
-key (`harness:claude:<row uuid>`, `harness:codex:<message id>`, `harness:antigravity:<session id>:<entry id>`). Sub-agent files are not read: a CLI sub-agent is one tool
-call and its result in the main record. [What the Codex rollout holds](../codex/docs/rollout.md) is stated beside the adapter.
+`session/transcript/record_file.py` is the half every CLI shares: `RecordFile` reads bounded blocks of a record, whole
+lines only, and names a row by its byte offset. Each CLI has a `window.py` for what is its own:
+`claude/transcript/window.py`'s `EntryParser` runs `parse_row` over rows in file order with the row's byte offset as
+the entry's `seq`; `codex/transcript/window.py`'s runs `parse_rollout_line` the same way (the offset replaces the
+rollout's own `ordinal`), and its `session_file` finds `<codex home>/sessions/YYYY/MM/DD/rollout-*<thread id>.jsonl`.
+Each names which rows are a person's input and the id our input was sent with: Claude's row `uuid` (derived from the
+input key), Codex's `client_id` on the `UserMessage` item, which is the input key itself. Antigravity's `EntryParser`
+and desktop bridge share the parser that advances over complete rows in file order. Managed CLI records use the CLI's
+brain directory and the desktop bridge uses the app's brain directory.
+`meiva_meta_harness/agent_host/history/transcript_timeline/record/harness.py` is where the harness is chosen, by enum,
+for the parser and the wire id. Sub-agent files are not read: a CLI sub-agent is one tool call and its result in the
+main record. [What the Codex rollout holds](../codex/docs/rollout.md) is stated beside the adapter.
 
-`meiva_meta_harness/agent_host/history/transcript_timeline/` is the shared half: `RecordProjector` runs the one `Projector` over those
-entries and turns each draft into an item (`items.py`, which also holds reply visibility and the tool-call
-rendering), names it `h<offset>.<n>`, and marks a call that has no result and is still open as running.
-Managed session replay and final body resolution share the row projection. Their view hides unmatched
-input. A reader of a selected native session can request a private view of human input and assistant
-text. The parser's harness notices still render as markers, and a proved sent input keeps its inbox
-envelope. A row of a kind a CLI's reader does not know is skipped and
-reported once for each kind (`harness_record_row_unread`, by the `UnreadRows` of `record_file.py` that the reading process owns and hands to every parser it builds, so a page that is polled says it once and not once per poll), for all three CLIs. A marker that is not a tagged note reaches the page as a `status:` or
-an `error:` line, the only two a page shows: the interrupt, compaction and failure markers are written that way, and a
-notice the CLI filed (a finished background task, a timer, a sub-agent's start or end) is made a status line in
-`items.py`, with its cause kept as the item's source. `read.py` reads a window of `limit` items from
-the end of the file or before an item, with a bounded look-back for tool calls and turn openings.
-Windows keep record order through equal, missing and backward timestamps. A page contains whole rows
-and keeps each tool call and result together when both fit in the bounded read. The exclusive
-`before` offset continues from the oldest returned row or from the scanned edge of an empty page.
-A plain-file page spends at most 16 MiB, and a window blocked by an oversized row raises a
-record-budget error. Offsets belong to the selected file. A notice can carry the ID of an earlier spawn without extending the page to include that call. An explicit inclusive anchor first reads the complete row at its byte offset, then applies that same window projection and look-back. A coordinate inside a line, an incomplete line or a row beyond the existing byte budget yields no anchor. Compressed records still make one archive decompression pass with bounded held memory. An anchored window is at the active tail when its row ends at `RecordFile.complete_record_end()`, the full record's last newline-terminated row boundary. Partial bytes after that boundary do not settle pending calls. A compressed reader tracks this full-stream boundary independently of `complete_end()`, which describes its retained window, so an older anchor remains historical even after its buffer stops growing.
-The same `RecordProjector` over only the bytes appended since the last read is the live view
-([harness turn](../../../../meiva_harness/agent/graph/docs/harness-turn.md)); the two give the same items.
+`meiva_meta_harness/agent_host/history/transcript_timeline/` is the shared half: `project_record_rows`
+(`record/read.py`) projects one span of rows. `RecordProjector` runs the one `Projector` over those entries and turns
+each draft into an item (`items.py`, which also holds reply visibility and the tool-call rendering) named
+`h<offset>.<n>`; unmatched input is hidden. A row of a kind a CLI's reader does not know is skipped and reported once
+for each kind (`harness_record_row_unread`, by the `UnreadRows` of `record_file.py` that the reading process owns and
+hands to every parser it builds), for all three CLIs. A marker that is not a tagged note reaches the page as a
+`status:` or an `error:` line, the only two a page shows: the interrupt, compaction and failure markers are written
+that way, and a notice the CLI filed (a finished background task, a timer, a sub-agent's start or end) is made a status
+line in `items.py`, with its cause kept as the item's source.
+([harness turn](../../../../meiva_harness/agent/graph/docs/harness-turn.md)).
 Antigravity reads the main full transcript in file order. The adapter ledger (`meiva-inputs.jsonl`, [adapter contract](../antigravity/docs/antigravity.md)) supplies preview candidates. Canonical timeline seals use an explicit native input marker when present. When the runner picks up a chat input, Timeline V2 reads the original inbox content from its durable pickup, including after reconnect and reload. The same source key supports quoting. ACP receipts separately establish provider acceptance. Repeated step indices and equal text leave the record input unassigned. Independently identified live blocks can still attach to their turn. Recovery can preserve readable replies and their source locators while publication waits for attribution evidence. Background handoffs and missing results leave closed call displays.
 
 ## The two pieces
@@ -149,44 +135,3 @@ this, and that the bookkeeping rows of such a session are ignored and not report
 
 Antigravity supplements the vendor record with verified native reasoning timing facts, because its
 transcript omits durations present in the trajectory. The [adapter contract](../antigravity/docs/antigravity.md#native-reasoning-measurements) describes the separate atomic sidecar and its unknown-data behavior. Timeline items and deliveries are still read-time projections.
-
-
-## Bidirectional parked record windows
-
-The opt-in reading selector uses `RecordFile.prepare_reading`, the same
-`row_at` parser and projector, and bounded backward call/turn context. A plain
-reading request counts all bytes actually read, including boundary checks,
-forward probes, repeated reads and the committed-tail scan, against 16 MiB.
-An over-budget row or context returns an explicit budget refusal.
-
-Compressed records make one archive streaming pass per request. The reader first
-retains the complete target row, then shares the remaining 16 MiB retained region
-between older and newer context. It tracks physical compressed bytes, decoded
-bytes, stream passes and retained bytes separately. The retained-region cap is
-not a total decompression-work or process-RSS bound; the archive is still consumed
-to determine the real complete-record tail. A row larger than the retained cap
-is refused. A clipped buffer edge never proves source exhaustion, and a partial
-final line never becomes a qualified target.
-
-## Exact quote source reads
-
-Point lookup has a separate read scope from a timeline window. For a plain
-record it seeks its byte offset and reads a complete line. For Codex archives
-it streams only through the selected complete line and holds just that line
-plus a read chunk. Active tool calls check for a subsequent complete line.
-Both compressed and decompressed streams have a 16 MiB budget, aligned with
-the existing plain record quote cap. A clip at the cap is a budget refusal.
-
-Timeline V2 can quote an Antigravity chat the runner picked up using its
-sealed pickup and original inbox body. The older record quote reader uses the
-record row directly for agent entries. Its inbound quotes load at most 256 KiB of ledger data plus a one-byte overflow probe,
-then use at most the existing 4 MiB reconciliation region and 4,096 matching
-comparisons for a still-unbound input. The ledger cap is a normal record
-block and the comparison cap prevents a dense batch of repeated inputs from
-turning a small segment into unbounded matching work. A confirmed binding or
-a legacy prompt marker can be read without scanning the transcript region.
-If an unstored binding needs an earlier range than the budget permits,
-the point read reports a budget refusal. The same row remains readable
-once its binding has been persisted.
-Claude input quotes use the main record's parsed wire ID and exact persisted
-inbox binding, including registered inputs with unfamiliar origin tags.

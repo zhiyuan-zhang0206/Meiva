@@ -8,7 +8,6 @@ import pytest
 
 from base.api_contracts.harness.arp.events import InputLost, InputRejected
 from base.lm.harness.antigravity.acp import prompt_blocks
-from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
 from base.lm.harness.antigravity.transcript.input_store import (
     ROW_KEY,
     BoundInput,
@@ -146,27 +145,6 @@ def test_a_ledger_line_of_an_unknown_shape_is_an_error(tmp_path: Path) -> None:
         _ = load_ledger(path)
 
 
-def test_rows_carry_their_key_and_the_record_file_resolves_a_sent_input_that_was_never_bound(
-    tmp_path: Path,
-) -> None:
-    record = tmp_path / "transcript_full.jsonl"
-    rows = [
-        {"type": "PLANNER_RESPONSE", "status": "DONE", "step_index": 1, "created_at": "t"},
-        {**request("1"), "status": "DONE", "step_index": 1, "created_at": "t"},
-    ]
-    record.write_text("".join(json.dumps(row) + "\n" for row in rows[:1]))
-    size = record.stat().st_size
-    record_sent_input(
-        inputs_path(record), key="k", min_offset=size, text_sha256=text_sha256("1"), image_count=0
-    )
-    file = AntigravityRecordFile(record)
-    assert ROW_KEY not in file.rows_after(0).rows[0].row
-    record.write_text(record.read_text() + json.dumps(rows[1]) + "\n")
-    after = file.rows_after(0).rows
-    assert [row.row.get(ROW_KEY) for row in after] == [None, "k"]
-    assert [row.get(ROW_KEY) for row in bind_inputs(record, after)[0]] == [None, "k"]
-
-
 def test_a_dropped_input_gives_up_its_place_so_a_later_equal_input_takes_the_row() -> None:
     rows = [request("again")]
     ledger = Ledger((sent("old", "again"), sent("new", "again")), {}, ("old",))
@@ -197,76 +175,6 @@ def test_concurrent_writers_record_one_binding(tmp_path: Path) -> None:
         for future in [pool.submit(record_bound_inputs, path, {3: "a"}) for _ in range(16)]:
             future.result()
     assert path.read_text().count('"kind":"bound"') == 1
-
-
-def ledgered_record(tmp_path: Path, rows: list[dict[str, object]]) -> Path:
-    record = tmp_path / "transcript_full.jsonl"
-    lines = [json.dumps({"status": "DONE", "step_index": 1, "created_at": "t", **r}) for r in rows]
-    record.write_text("".join(line + "\n" for line in lines))
-    return record
-
-
-def test_an_orphaned_input_costs_a_read_only_when_a_row_could_be_its_own(tmp_path: Path) -> None:
-    rows: list[dict[str, object]] = [
-        {"type": "PLANNER_RESPONSE", "content": "plan"},
-        request("other"),
-        {"type": "GENERIC", "content": "tool"},
-        {**request("mine"), ROW_KEY: "bound-key"},
-    ]
-    record = ledgered_record(tmp_path, rows)
-    ledger = inputs_path(record)
-    record_sent_input(
-        ledger, key="orphan", min_offset=0, text_sha256=text_sha256("zzz"), image_count=0
-    )
-    file, plain = AntigravityRecordFile(record), RecordFile(record)
-    end = plain.complete_end()
-    file.prepare_reading(end)
-    block = file.rows_before(end)
-    assert len(block.rows) == len(plain.rows_before(end).rows) == len(rows)
-    assert file.bytes_read == end == record.stat().st_size
-    assert all(ROW_KEY not in r.row for r in block.rows[:3])
-
-
-def test_an_orphan_far_behind_never_takes_a_later_row_and_is_not_scanned(tmp_path: Path) -> None:
-    record = ledgered_record(tmp_path, [request("pad " * 40)] * 6 + [request("again")])
-    ledger = inputs_path(record)
-    gone = text_sha256("again")
-    record_sent_input(ledger, key="orphan", min_offset=0, text_sha256=gone, image_count=0)
-    tail = RecordFile(record).rows_before(RecordFile(record).complete_end(), 1).start
-    record_sent_input(ledger, key="new", min_offset=tail, text_sha256=gone, image_count=0)
-    assert AntigravityRecordFile(record).rows_after(tail).rows[0].row[ROW_KEY] == "orphan"
-    scanned = AntigravityRecordFile(record, scan_bytes=300)
-    scanned.prepare_reading(tail)
-    assert scanned.rows_after(tail).rows[0].row[ROW_KEY] == "new"
-    twin = RecordFile(record)
-    twin.prepare_reading(tail)
-    _ = twin.rows_after(tail)
-    assert scanned.bytes_read == twin.bytes_read
-    snapshot = [(r.offset, r.row) for r in RecordFile(record).rows_after(0).rows]
-    assert resolve_inputs(snapshot, load_ledger(ledger), scan_bytes=300)[tail] == "new"
-
-
-def test_sealed_input_matching_uses_only_the_verified_rows(tmp_path: Path) -> None:
-    path = tmp_path / "record.jsonl"
-    mib = 1024 * 1024
-    prefix = b"{}" + b" " * (15 * mib - 3) + b"\n"
-    line = (json.dumps(request("inside the seal")) + "\n").encode()
-    tail = b"{}" + b" " * (5 * mib - 3) + b"\n"
-    _ = path.write_bytes(prefix + line + tail)
-    record_sent_input(
-        inputs_path(path),
-        key="input",
-        min_offset=len(prefix),
-        text_sha256=text_sha256("inside the seal"),
-        image_count=0,
-    )
-
-    file = AntigravityRecordFile(path)
-    end = len(prefix) + len(line)
-    sealed = file.sealed_rows(0, end)
-    assert sealed is not None
-    assert file.enrich_sealed_rows(sealed).rows[-1].row[ROW_KEY] == "input"
-    assert file.bytes_read == end
 
 
 def test_projection_binding_retains_explicit_legacy_delivery_proof(

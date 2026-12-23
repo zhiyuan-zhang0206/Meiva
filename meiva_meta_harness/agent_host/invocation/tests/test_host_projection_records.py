@@ -22,13 +22,8 @@ from base.lm.harness.antigravity.transcript.snapshot import transcript_paths
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
-    ExternalRecordReader,
     ExternalRecordSource,
     scan_external_record,
-)
-from meiva_meta_harness.agent_host.invocation.host_turn_projection import (
-    read_projected_reply,
-    read_projected_work,
 )
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnStatus,
@@ -37,8 +32,6 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
 from meiva_meta_harness.agent_host.invocation.provider.agy_record import AgyTerminalReason
 from meiva_meta_harness.agent_host.invocation.provider.claude_record import cli_turn_id
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
-    attach_projected_reply_publication,
-    has_projected_reply,
     read_projected_turn_for_inbox,
 )
 from meiva_meta_harness.agent_host.invocation.tests.record_projection import (
@@ -148,7 +141,7 @@ def _claude_turn(
     ]
 
 
-def test_claude_multi_turn_reads_both_turns_idempotently_and_normalizes_timestamps(
+def test_claude_multi_turn_stores_both_turns_idempotently_and_normalizes_timestamps(
     tmp_path: Path,
 ) -> None:
     home, workspace = tmp_path / ".claude", tmp_path / "work"
@@ -168,19 +161,10 @@ def test_claude_multi_turn_reads_both_turns_idempotently_and_normalizes_timestam
     assert scan.turns[0].started_at == "2026-12-17T00:00:00+00:00"
     follow = store_scan(conn, source, _CLAUDE_SESSION, now=_NOW)
     assert follow.written == tuple(turn.turn_key for turn in scan.turns)
-    for inbox_id, _operation in ((first, first_key), (second, second_key)):
-        stored = read_projected_turn_for_inbox(conn, inbox_id)
-        assert stored is not None
-        assert stored.status is ProjectedTurnStatus.COMPLETED
-        _ = attach_projected_reply_publication(
-            conn,
-            stored,
-            mode="prefix",
-            created_at=_NOW,
-        )
-    reader = ExternalRecordReader(conn, {"claude_code": source})
-    assert read_projected_reply(conn, first, reader) == "first answer"
-    assert read_projected_reply(conn, second, reader) == "second answer"
+    turns = [read_projected_turn_for_inbox(conn, inbox) for inbox in (first, second)]
+    assert [turn and (turn.turn_key, turn.status) for turn in turns] == [
+        (key, ProjectedTurnStatus.COMPLETED) for key in follow.written
+    ]
     assert store_scan(conn, source, _CLAUDE_SESSION, now=_NOW).written == ()
 
 
@@ -220,19 +204,6 @@ def test_claude_merged_send_uuids_attribute_every_wire_id(tmp_path: Path) -> Non
     second_turn = read_projected_turn_for_inbox(conn, second)
     assert first_turn is not None and second_turn is not None
     assert first_turn.turn_key == second_turn.turn_key
-    _ = attach_projected_reply_publication(
-        conn,
-        first_turn,
-        mode="prefix",
-        created_at=_NOW,
-    )
-    reader = ExternalRecordReader(conn, {"claude_code": source})
-    assert read_projected_reply(conn, first, reader) == "merged answer"
-    assert read_projected_reply(conn, second, reader) == "merged answer"
-    work = read_projected_work(conn, first, reader)
-    assert work is not None and work[0] == "merged answer"
-    assert read_projected_work(conn, second, reader) == work
-    assert has_projected_reply(conn, first) and has_projected_reply(conn, second)
 
 
 def test_claude_gap_with_a_valid_turn_keeps_the_valid_turn(tmp_path: Path) -> None:
@@ -275,30 +246,6 @@ def test_claude_gap_with_a_valid_turn_keeps_the_valid_turn(tmp_path: Path) -> No
     assert read_projected_turn_for_inbox(conn, good) is not None
     assert read_projected_turn_for_inbox(conn, bad) is None
     assert stored_gap_refs(conn) == [gap.source_ref for gap in follow.gaps]
-
-
-def test_corrupted_record_reads_return_none(tmp_path: Path) -> None:
-    home, workspace = tmp_path / ".claude", tmp_path / "work"
-    home.mkdir()
-    workspace.mkdir()
-    conn = _database()
-    inbox_id, operation_id = _fact(conn, "claude-corrupt")
-    _claude_record(home, workspace, _claude_turn(operation_id, answer="answer"))
-    source = ExternalRecordSource("claude_code", home, workspace)
-    _ = store_scan(conn, source, _CLAUDE_SESSION, now=_NOW)
-    stored = read_projected_turn_for_inbox(conn, inbox_id)
-    assert stored is not None
-    _ = attach_projected_reply_publication(
-        conn,
-        stored,
-        mode="prefix",
-        created_at=_NOW,
-    )
-    path = project_record_path(home, workspace, _CLAUDE_SESSION)
-    _ = path.write_text("not json\n", encoding="utf-8")
-    reader = ExternalRecordReader(conn, {"claude_code": source})
-    assert read_projected_reply(conn, inbox_id, reader) is None
-    assert read_projected_work(conn, inbox_id, reader) is None
 
 
 def test_claude_cli_origin_turn_that_absorbs_an_input_is_projected_with_cli_identity(
@@ -357,14 +304,6 @@ def test_claude_cli_origin_turn_that_absorbs_an_input_is_projected_with_cli_iden
     stored = read_projected_turn_for_inbox(conn, inbox_id)
     assert stored is not None
     assert stored.result.provider_turn_id == cli_turn_id(_CLAUDE_SESSION, "own-prompt")
-    _ = attach_projected_reply_publication(
-        conn,
-        stored,
-        mode="prefix",
-        created_at=_NOW,
-    )
-    reader = ExternalRecordReader(conn, {"claude_code": source})
-    assert read_projected_reply(conn, inbox_id, reader) == "absorbed answer"
 
 
 def _codex_row(kind: str, **payload: object) -> dict[str, object]:
@@ -449,24 +388,6 @@ def _write_codex(path: Path, rows: list[dict[str, object]]) -> None:
     _ = path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
 
 
-def _verify_codex_steered_reads(
-    conn: sqlite3.Connection,
-    reader: ExternalRecordReader,
-    facts: tuple[tuple[int, str], ...],
-) -> None:
-    for inbox_id, _primary_key in facts:
-        stored = read_projected_turn_for_inbox(conn, inbox_id)
-        assert stored is not None and stored.status is ProjectedTurnStatus.COMPLETED
-        _ = attach_projected_reply_publication(conn, stored, mode="prefix", created_at=_NOW)
-    (first, _), (second, _), (steer, _) = facts
-    assert read_projected_reply(conn, first, reader) == f"answer {_CODEX_TURN_A}"
-    assert read_projected_reply(conn, second, reader) == f"answer {_CODEX_TURN_B}"
-    assert read_projected_reply(conn, steer, reader) == f"answer {_CODEX_TURN_B}"
-    second_work = read_projected_work(conn, second, reader)
-    assert second_work is not None and second_work[0] == f"answer {_CODEX_TURN_B}"
-    assert read_projected_work(conn, steer, reader) == second_work
-
-
 def test_codex_multi_turn_steered_inputs_and_idempotent_follow(tmp_path: Path) -> None:
     home, workspace = tmp_path / ".codex", tmp_path / "work"
     home.mkdir()
@@ -494,10 +415,11 @@ def test_codex_multi_turn_steered_inputs_and_idempotent_follow(tmp_path: Path) -
         f"codex:{_CODEX_SESSION}:{_CODEX_TURN_A}",
         f"codex:{_CODEX_SESSION}:{_CODEX_TURN_B}",
     )
-    reader = ExternalRecordReader(conn, {"codex": source})
-    _verify_codex_steered_reads(
-        conn, reader, ((first, first_key), (second, second_key), (steer, second_key))
-    )
+    turns = [read_projected_turn_for_inbox(conn, inbox) for inbox in (first, second, steer)]
+    assert [turn and (turn.turn_key, turn.status) for turn in turns] == [
+        (key, ProjectedTurnStatus.COMPLETED)
+        for key in (follow.written[0], follow.written[1], follow.written[1])
+    ]
     assert store_scan(conn, source, _CODEX_SESSION, now=_NOW).written == ()
 
 
@@ -601,7 +523,7 @@ def _agy_two_turn_fixture(
     return conn, source, (first, first_key), (second, second_key)
 
 
-def test_agy_multi_turn_reads_older_turn(tmp_path: Path) -> None:
+def test_agy_multi_turn_keeps_each_turn(tmp_path: Path) -> None:
     conn, source, first_fact, second_fact = _agy_two_turn_fixture(tmp_path)
     first, first_key = first_fact
     second, second_key = second_fact
@@ -613,24 +535,12 @@ def test_agy_multi_turn_reads_older_turn(tmp_path: Path) -> None:
     follow = store_scan(conn, source, _AGY_SESSION, now=_NOW)
     assert set(follow.written) == {first_turn.turn_key, second_turn.turn_key}
     stored_first = read_projected_turn_for_inbox(conn, first)
-    assert stored_first is not None
-    _ = attach_projected_reply_publication(
-        conn,
-        stored_first,
-        mode="prefix",
-        created_at=_NOW,
-    )
     stored_second = read_projected_turn_for_inbox(conn, second)
-    assert stored_second is not None
-    _ = attach_projected_reply_publication(
-        conn,
-        stored_second,
-        mode="prefix",
-        created_at=_NOW,
+    assert stored_first is not None and stored_second is not None
+    assert (stored_first.turn_key, stored_second.turn_key) == (
+        first_turn.turn_key,
+        second_turn.turn_key,
     )
-    reader = ExternalRecordReader(conn, {"antigravity": source})
-    assert read_projected_reply(conn, first, reader) == "first reply"
-    assert read_projected_reply(conn, second, reader) == "second reply"
     assert store_scan(conn, source, _AGY_SESSION, now=_NOW).written == ()
 
 

@@ -1,27 +1,22 @@
-"""External-harness record follower and projection reader (step 9, part 2a).
+"""External-harness record follower (step 9, part 2a).
 
 The CLI record is the truth for an external turn. `scan_external_record` reads a session record
-into its input-bearing turns. `ExternalRecordReader`
-answers reply and work reads for a projected turn identity from the same parsed
-record context, resolving work per turn from its primary input.
+into its input-bearing turns.
 """
 
 from __future__ import annotations
 
 import json
-from collections import OrderedDict
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
-from threading import Lock
 from typing import Literal
 from uuid import UUID
 
 import zstandard
 
-from base.api_contracts.harness.values import TimelineItem
 from base.api_contracts.runtime_locators import RecordHarness
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -33,13 +28,7 @@ from base.lm.harness.antigravity.transcript.input_store import (
 )
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
-from meiva_meta_harness.agent_host.invocation.host_local import public_reply, public_reply_blocks
-from meiva_meta_harness.agent_host.invocation.host_turn_projection import (
-    ProjectedTurnEvidence,
-    ProjectedTurnQuery,
-)
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
-    ProjectedTurn,
     ProjectedTurnStatus,
     ProjectionGap,
     RecordScan,
@@ -50,28 +39,18 @@ from meiva_meta_harness.agent_host.invocation.provider.agy_record import (
     AgyRecordAnalysis,
     AgyTerminalReason,
     agy_record_signature,
-    analyze_agy_record,
-    read_agy_turn_reply_blocks,
-    read_agy_turn_reply_with_work,
     scan_agy_context,
     scan_agy_record,
 )
 from meiva_meta_harness.agent_host.invocation.provider.claude_record import (
-    ClaudeHostRecordError,
     ClaudeRecordContext,
     claude_record_signature,
-    load_claude_context,
-    read_claude_turn_reply,
-    read_claude_turn_reply_with_work,
     scan_claude_context,
     scan_claude_record,
 )
 from meiva_meta_harness.agent_host.invocation.provider.codex_record import (
     CodexRecordAnalysis,
-    analyze_codex_record,
     codex_record_signature,
-    read_codex_turn_reply,
-    read_codex_turn_reply_with_work,
     scan_codex_context,
     scan_codex_record,
 )
@@ -82,11 +61,9 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_inbox_operation_ids,
-    record_input_keys,
 )
 
 __all__ = [
-    "ExternalRecordReader",
     "ExternalRecordSource",
     "discover_external_sessions",
     "external_record_signature",
@@ -97,8 +74,6 @@ __all__ = [
 ]
 
 type ExternalHarness = RecordHarness
-type ReplyMode = Literal["naive", "prefix"]
-type _Context = ClaudeRecordContext | CodexRecordAnalysis | AgyRecordAnalysis
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,36 +193,6 @@ def _scan_batch(
             return scan_agy_context(context, now=now, writer_alive=writer_alive)
         case None:
             return RecordScan()
-
-
-def _read_work(
-    context: object,
-    provider_turn_id: str,
-    input_key: str | None,
-    mode: ReplyMode | None,
-) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
-    match context:
-        case ClaudeRecordContext():
-            return read_claude_turn_reply_with_work(
-                context, provider_turn_id, input_key, public_text=_public_text(mode)
-            )
-        case CodexRecordAnalysis():
-            return read_codex_turn_reply_with_work(
-                context, provider_turn_id, input_key, public_text=_public_text(mode)
-            )
-        case AgyRecordAnalysis():
-            return read_agy_turn_reply_with_work(
-                context,
-                provider_turn_id,
-                input_key,
-                project_reply=(
-                    (lambda blocks: public_reply_blocks(blocks, mode))
-                    if mode is not None
-                    else (lambda _blocks: None)
-                ),
-            )
-        case _:
-            raise ValueError("Unsupported projected record context")
 
 
 def _is_uuid(value: str) -> bool:
@@ -438,145 +383,3 @@ def verify_external_turn(
     ):
         return
     raise ValueError("The projected turn is missing from its provider record")
-
-
-class ExternalRecordCache:
-    """Bounded cache of parsed record contexts shared across reader instances."""
-
-    def __init__(self, max_entries: int = 128) -> None:
-        self._entries: OrderedDict[tuple[str, str], tuple[tuple[int, ...] | None, _Context]] = (
-            OrderedDict()
-        )
-        self._lock = Lock()
-        self._max_entries = max_entries
-
-    def get(self, key: tuple[str, str], signature: tuple[int, ...] | None) -> _Context | None:
-        with self._lock:
-            found = self._entries.get(key)
-            if found is None or found[0] != signature:
-                return None
-            self._entries.move_to_end(key)
-            return found[1]
-
-    def put(
-        self,
-        key: tuple[str, str],
-        signature: tuple[int, ...] | None,
-        context: _Context,
-    ) -> None:
-        with self._lock:
-            self._entries[key] = (signature, context)
-            self._entries.move_to_end(key)
-            if len(self._entries) > self._max_entries:
-                _ = self._entries.popitem(last=False)
-
-
-class ExternalRecordReader(ProjectedTurnEvidence):
-    """Reads reply, work and input timestamps for a projected turn from its record."""
-
-    def __init__(
-        self,
-        conn: Connection,
-        sources: dict[str, ExternalRecordSource] | None = None,
-        *,
-        cache: ExternalRecordCache | None = None,
-    ) -> None:
-        self._conn = conn
-        self._sources = {} if sources is None else dict(sources)
-        self._cache = ExternalRecordCache() if cache is None else cache
-
-    def _context(self, source: ExternalRecordSource, session_id: str) -> _Context:
-        key = (source.harness, session_id)
-        signature = external_record_signature(source, session_id)
-        cached = self._cache.get(key, signature)
-        if cached is not None:
-            return cached
-        keys = record_input_keys(self._conn)
-        context: _Context | None
-        match source.harness:
-            case "claude_code":
-                context = load_claude_context(
-                    source.provider_home, _claude_workspace(source), session_id, keys
-                )
-                if context is None:
-                    raise ClaudeHostRecordError("Claude session record is missing")
-            case "codex":
-                context = analyze_codex_record(source.provider_home, session_id, keys)
-                if context is None:
-                    raise ValueError("Codex rollout is missing")
-            case "antigravity":
-                context = analyze_agy_record(source.provider_home, session_id, keys)
-                if context is None:
-                    raise ValueError("Antigravity record is missing")
-        self._cache.put(key, signature, context)
-        return context
-
-    def _input_keys(self, query: ProjectedTurnQuery) -> tuple[str, ...]:
-        primary_id = query.inputs[0][0] if query.inputs else query.inbox_id
-        primary = query.inputs[0][1] if query.inputs else query.inbox_operation_id
-        keys = [] if primary is None else [primary]
-        for key, ids in read_delivery_batches(self._conn).items():
-            if primary_id in ids:
-                keys.append(key)
-        return tuple(dict.fromkeys(keys))
-
-    def read_reply(self, query: ProjectedTurnQuery) -> str | None:
-        turn = query.turn
-        result = turn.result
-        if turn.reply_item_id is None:
-            return None
-        source = self._sources.get(result.harness)
-        mode = self._reply_mode(turn)
-        if source is None or mode is None:
-            return None
-        context = self._context(source, result.session_id)
-        match context:
-            case ClaudeRecordContext():
-                return public_reply(read_claude_turn_reply(context, result.provider_turn_id), mode)
-            case CodexRecordAnalysis():
-                return public_reply(read_codex_turn_reply(context, result.provider_turn_id), mode)
-            case AgyRecordAnalysis():
-                return public_reply_blocks(
-                    read_agy_turn_reply_blocks(context, result.provider_turn_id), mode
-                )
-
-    def read_work(
-        self, query: ProjectedTurnQuery
-    ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
-        turn = query.turn
-        result = turn.result
-        source = self._sources.get(result.harness)
-        if source is None:
-            return None
-        mode = self._reply_mode(turn) if turn.reply_item_id is not None else None
-        context = self._context(source, result.session_id)
-        for key in self._input_keys(query) or (None,):
-            replay = _read_work(context, result.provider_turn_id, key, mode)
-            if replay is not None:
-                return replay
-        return None
-
-    def _reply_mode(self, turn: ProjectedTurn) -> ReplyMode | None:
-        if turn.reply_item_id is None:
-            return None
-        row = object_of(
-            self._conn.execute(
-                "SELECT json_extract(meta_json, '$.reply_mode') FROM timeline_items WHERE item_id = ?",
-                (turn.reply_item_id,),
-            ).fetchone
-        )
-        match row:
-            case ("naive",):
-                return "naive"
-            case ("prefix",):
-                return "prefix"
-            case ("bridge",) | (None,) | None:
-                return None
-            case _:
-                raise ValueError("Invalid reply mode on a projected turn")
-
-
-def _public_text(mode: ReplyMode | None) -> Callable[[str], str | None]:
-    if mode is None:
-        return lambda _text: None
-    return lambda text: public_reply(text, mode)

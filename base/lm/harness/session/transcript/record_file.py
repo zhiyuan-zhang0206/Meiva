@@ -1,16 +1,13 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Buffer, Callable, Generator, Mapping
-from contextlib import contextmanager
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import UTC
-from functools import partial
 from hashlib import sha256
-from io import BufferedReader, FileIO, RawIOBase
+from io import BufferedReader, FileIO
 from os import fstat
 from pathlib import Path
-from typing import override
 
 import zstandard
 
@@ -40,29 +37,15 @@ def normalized_stamp(value: object, name: str) -> str | None:
 # meiva:note
 # A harness CLI's own record file read in bounded pieces, whatever the CLI is (Claude Code's transcript and Codex's
 # rollout are both JSON lines that only grow). A row's identity is its byte offset in the file (the file only grows,
-# so an offset is stable, ordered and the same however the row was reached). Reads go backwards from a line boundary,
-# one block at a time, so what a request reads follows the size of the window it asks for and not the size of the
-# file, and `bytes_read` counts what was read so a test or a gauge can state what a request cost. A row that cannot be
-# decoded is skipped: the file is the CLI's own and its rows are never repaired here. What a row means and where the
-# file lives are each harness's own (`claude/transcript/window.py`, `codex/transcript/window.py`).
+# so an offset is stable, ordered and the same however the row was reached). Reads are bounded (a block before a
+# line boundary, a block forward from one, or the rows appended since an offset). A row that cannot be decoded is
+# skipped: the file is the CLI's own and its rows are never repaired here. What a row means and where the file lives
+# are each harness's own (`claude/transcript/window.py`, `codex/transcript/window.py`).
 # meiva:link base/lm/harness/docs/transcript-projection.md
 
 BLOCK_BYTES = 256 * 1024
 MAX_BLOCK_BYTES = 16 * 1024 * 1024
 _CHUNK_BYTES = 64 * 1024
-_STREAM_CHUNK_BYTES = 1024 * 1024
-
-
-def extend_jsonl_anchor(anchor: str, data: bytes) -> str:
-    digest = bytes.fromhex(anchor)
-    view = memoryview(data)
-    position = 0
-    find = data.find
-    while (newline := find(b"\n", position)) != -1:
-        end = newline + 1
-        digest = sha256(digest + sha256(view[position:end]).digest()).digest()
-        position = end
-    return digest.hex()
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,7 +62,6 @@ class Block:
     rows: tuple[FileRow, ...]
     file_id: tuple[int, int] | None = None
     matches_prefix: bool = False
-    unavailable_offsets: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,12 +70,6 @@ class RecordPrefix:
     end: int
     count: int
     sha256: bytes
-
-
-@dataclass(frozen=True, slots=True)
-class QuoteRow:
-    row: FileRow
-    is_tail: Callable[[], bool]
 
 
 class RecordReadBudgetError(ValueError):
@@ -112,78 +88,13 @@ def decode_zstd_record(data: bytes, max_bytes: int) -> bytes:
 class RecordFile:
     def __init__(self, path: Path) -> None:
         self._path = path
-        self.bytes_read = 0
-        self._floor = 0
-        self._read_budget: int | None = None
-
-    def prepare_reading(self, offset: int) -> None:
-        self._read_budget = self.bytes_read + MAX_BLOCK_BYTES
-        self.prepare_anchor(offset)
-
-    @contextmanager
-    def read_budget(self, size: int) -> Generator[None]:
-        """Limit the bytes read during one operation on this reader."""
-        previous = self._read_budget
-        limit = self.bytes_read + size
-        self._read_budget = limit if previous is None else min(previous, limit)
-        try:
-            yield
-        finally:
-            self._read_budget = previous
-
-    def sealed_rows(
-        self,
-        floor: int,
-        end: int,
-        *,
-        anchors: tuple[str, str] | None = None,
-        lookback: int = 0,
-    ) -> Block | None:
-        read_floor = max(0, floor - lookback)
-        low = max(0, read_floor - 1)
-        if end - low > MAX_BLOCK_BYTES:
-            raise RecordReadBudgetError("The sealed record extent exceeds the read budget")
-        data = self._sealed_bytes(low, end)
-        boundary = floor - low
-        if len(data) != end - low or not data.endswith(b"\n"):
-            return None
-        if floor and data[boundary - 1 : boundary] != b"\n":
-            return None
-        if anchors is not None and extend_jsonl_anchor(anchors[0], data[boundary:]) != anchors[1]:
-            return None
-        prefix = data.find(b"\n") + 1 if read_floor else 0
-        start = low + prefix
-        return Block(start, end, _file_rows(start, data[prefix:]))
-
-    def _sealed_bytes(self, low: int, end: int) -> bytes:
-        with self._path.open("rb", buffering=0) as handle:
-            return self._read_from(handle, low, end)
-
-    def enrich_sealed_rows(self, block: Block) -> Block:
-        return block
-
-    @contextmanager
-    def quote_row(self, offset: int, *, inbound: bool) -> Generator[QuoteRow | None]:
-        del inbound
-        self.prepare_reading(offset)
-        row = self.row_at(offset)
-        yield QuoteRow(row, lambda: row.end == self.complete_record_end()) if row else None
-
-    # meiva:note
-    # Gets the file ready for a window that ends before the row at `before` (None: at the end). A plain file needs nothing.
-    def prepare(self, before: int | None) -> None:
-        del before
-
-    def prepare_anchor(self, offset: int) -> None:
-        del offset
-        self.prepare(None)
 
     # meiva:note
     # Item IDs name row starts. An inclusive lookup must find the complete
     # newline-terminated row here, where byte offsets have their meaning.
     # meiva:link base/lm/harness/docs/transcript-projection.md
     def row_at(self, offset: int) -> FileRow | None:
-        if offset < self._floor or offset < 0 or offset >= self.size():
+        if offset < 0 or offset >= self.size():
             return None
         if offset > 0 and self._read(offset - 1, offset) != b"\n":
             return None
@@ -201,8 +112,6 @@ class RecordFile:
             chunks.append(data)
             at += len(data)
             remaining -= len(data)
-        if self._read_budget is not None:
-            raise RecordReadBudgetError("The target row exceeds the record reading budget")
         return None
 
     def watch_signature(self) -> tuple[int, ...] | None:
@@ -214,11 +123,6 @@ class RecordFile:
 
     def size(self) -> int:
         return self._path.stat().st_size
-
-    # meiva:note
-    # The full record's last committed row boundary, even when an anchored reader retains only an older window.
-    def complete_record_end(self) -> int:
-        return self.complete_end()
 
     # meiva:note
     # The end of the last complete line: a row the CLI is still writing is not read.
@@ -243,7 +147,7 @@ class RecordFile:
     # first line boundary inside it, widened while one row is longer than the block (up to `MAX_BLOCK_BYTES`, past which the
     # block is empty and the window ends before that row). `start == 0` means the file's first row is in it.
     def rows_before(self, end: int, want: int = BLOCK_BYTES) -> Block:
-        low = max(self._floor, end - want)
+        low = max(0, end - want)
         while True:
             data = self._read(max(0, low - 1), end)
             first = max(0, low - 1)
@@ -254,9 +158,9 @@ class RecordFile:
             else:
                 cut = data.find(b"\n")
                 if cut < 0 or first + cut + 1 >= end:
-                    if low <= self._floor or end - low >= MAX_BLOCK_BYTES:
+                    if low <= 0 or end - low >= MAX_BLOCK_BYTES:
                         return Block(end, end, ())
-                    low = max(self._floor, low - max(want, end - low))
+                    low = max(0, low - max(want, end - low))
                     continue
                 data, start = data[cut + 1 :], first + cut + 1
             break
@@ -267,12 +171,8 @@ class RecordFile:
             return self._read_from(handle, low, end)
 
     def _read_from(self, handle: BufferedReader | FileIO, low: int, end: int) -> bytes:
-        if self._read_budget is not None and self.bytes_read + end - low > self._read_budget:
-            raise RecordReadBudgetError("The record reading window exceeds its byte budget")
         _ = handle.seek(low)
-        data = handle.read(end - low)
-        self.bytes_read += len(data)
-        return data
+        return handle.read(end - low)
 
     # meiva:note
     # A bounded forward block starts at a verified row end. A clipped final
@@ -299,7 +199,6 @@ class RecordFile:
             complete = self._complete_end(handle, stat.st_size, cancelled)
             _ = handle.seek(0)
             end, count, digest = _count_complete_rows(handle.readline, complete, cancelled)
-            self.bytes_read += handle.tell()
         if cancelled is not None and cancelled.is_set():
             return None
         return RecordPrefix((stat.st_dev, stat.st_ino), end, count, digest)
@@ -384,258 +283,3 @@ class UnreadRows:
             kind=anomaly.anomaly.value,
             detail=anomaly.detail,
         )
-
-
-# meiva:note
-# A rollout the CLI has compressed (`.jsonl.zst`, one zstd stream of exactly the bytes of the plain file; the CLI restores
-# the plain file under its own name when it resumes the thread). A row's offset is its offset in the decompressed bytes, so
-# a row has the same name here as in the plain file. `prepare` makes one streaming pass: it counts the decompressed bytes and
-# keeps in memory only the last `MAX_BLOCK_BYTES` before the window's end (before the row at `before`, or the end of the
-# stream), and a window is then read from that tail like from a file whose first `floor` bytes are not there: the window
-# ends before that point, with `has_more`. Nothing is read twice and nothing larger than the tail is held. A file that
-# cannot be decoded raises `zstandard.ZstdError`.
-class ZstdRecordFile(RecordFile):
-    def __init__(self, path: Path) -> None:
-        super().__init__(path)
-        self._tail = b""
-        self._total = 0
-        self._complete_record_end = 0
-        self.compressed_bytes_read = 0
-        self.stream_passes = 0
-
-    @override
-    def _sealed_bytes(self, low: int, end: int) -> bytes:
-        if end > MAX_BLOCK_BYTES:
-            raise RecordReadBudgetError("The archive prefix exceeds the decompression budget")
-        with (
-            self._path.open("rb") as handle,
-            zstandard.ZstdDecompressor().stream_reader(handle, read_across_frames=True) as reader,
-        ):
-            self.stream_passes += 1
-            data = reader.read(end)
-            self.bytes_read += len(data)
-            self.compressed_bytes_read += handle.tell()
-        return data[low:]
-
-    def prepare(self, before: int | None) -> None:
-        self._prepare(before, inclusive=False)
-
-    def prepare_anchor(self, offset: int) -> None:
-        self._prepare(offset, inclusive=True)
-
-    # meiva:note
-    # Retain the complete target before allocating its remaining 16MiB region
-    # to older/newer rows. The archive still takes one complete streaming pass.
-    # meiva:link base/lm/harness/docs/transcript-projection.md
-    def prepare_reading(self, offset: int) -> None:
-        retained = _ReadingBytes(offset)
-        position, complete = 0, 0
-        with self._path.open("rb") as handle:
-            self.stream_passes += 1
-            reader = zstandard.ZstdDecompressor().stream_reader(handle, read_across_frames=True)
-            while chunk := reader.read(_STREAM_CHUNK_BYTES):
-                self.bytes_read += len(chunk)
-                position += len(chunk)
-                newline = chunk.rfind(b"\n")
-                if newline >= 0:
-                    complete = position - len(chunk) + newline + 1
-                retained.feed(chunk, position)
-            self.compressed_bytes_read += handle.tell()
-        self._install_tail(retained.data, retained.start + len(retained.data), position, complete)
-
-    @contextmanager
-    def quote_row(self, offset: int, *, inbound: bool) -> Generator[QuoteRow | None]:
-        del inbound
-        if offset >= MAX_BLOCK_BYTES:
-            raise RecordReadBudgetError("The quote offset exceeds the archive read budget")
-        with self._path.open("rb") as handle:
-            compressed = _QuoteStream(handle.read)
-            with zstandard.ZstdDecompressor().stream_reader(
-                BufferedReader(compressed), read_across_frames=True
-            ) as reader:
-                decoded = _QuoteStream(reader.read)
-                self.stream_passes += 1
-                try:
-                    yield _quote_from_stream(decoded.read, offset)
-                finally:
-                    self.bytes_read += decoded.bytes_read
-                    self.compressed_bytes_read += compressed.bytes_read
-
-    def _prepare(self, before: int | None, *, inclusive: bool) -> None:
-        ring = bytearray()
-        position, kept_end = 0, None
-        complete_record_end = 0
-        with self._path.open("rb") as handle:
-            self.stream_passes += 1
-            reader = zstandard.ZstdDecompressor().stream_reader(handle, read_across_frames=True)
-            while chunk := reader.read(_STREAM_CHUNK_BYTES):
-                self.bytes_read += len(chunk)
-                position += len(chunk)
-                newline = chunk.rfind(b"\n")
-                if newline >= 0:
-                    complete_record_end = position - len(chunk) + newline + 1
-                if kept_end is not None:
-                    continue
-                kept_end = _retain_anchor_chunk(ring, chunk, position, before, inclusive=inclusive)
-            self.compressed_bytes_read += handle.tell()
-        end = position if kept_end is None else kept_end
-        self._install_tail(ring, end, position, complete_record_end)
-
-    def _install_tail(self, ring: bytearray, end: int, total: int, complete: int) -> None:
-        start = end - len(ring)
-        first = bytes(ring).find(b"\n") if start > 0 else -1
-        if start > 0:
-            self._tail = bytes(ring[first + 1 :]) if first >= 0 else b""
-            self._floor = end if first < 0 else start + first + 1
-        else:
-            self._tail = bytes(ring)
-            self._floor = 0
-        self._total = total
-        self._complete_record_end = complete
-
-    @property
-    def held_bytes(self) -> int:
-        return len(self._tail)
-
-    def size(self) -> int:
-        return self._total
-
-    def complete_record_end(self) -> int:
-        return self._complete_record_end
-
-    def complete_end(self) -> int:
-        cut = self._tail.rfind(b"\n")
-        return self._floor + cut + 1 if cut >= 0 else self._floor
-
-    def _read(self, low: int, end: int) -> bytes:
-        known = (b"\n" if self._floor > 0 else b"") + self._tail
-        origin = max(self._floor - 1, 0)
-        return known[low - origin : end - origin]
-
-    def rows_forward(self, start: int, want: int = BLOCK_BYTES) -> Block:
-        return super().rows_forward(start, min(want, max(0, self.complete_end() - start)))
-
-    def rows_after(self, start: int, *, prefix: RecordPrefix | None = None) -> Block:
-        raise NotImplementedError("a compressed record is read as a window, never followed")
-
-
-# meiva:link base/lm/harness/docs/transcript-projection.md
-class _QuoteStream(RawIOBase):
-    def __init__(self, read: Callable[[int], bytes]) -> None:
-        super().__init__()
-        self._read = read
-        self.bytes_read = 0
-
-    @override
-    def readable(self) -> bool:
-        return True
-
-    @override
-    def readinto(self, buffer: Buffer, /) -> int:
-        view = memoryview(buffer).cast("B")
-        data = self.read(len(view))
-        view[: len(data)] = data
-        return len(data)
-
-    @override
-    def read(self, size: int = -1, /) -> bytes:
-        remaining = MAX_BLOCK_BYTES - self.bytes_read
-        if remaining <= 0:
-            raise RecordReadBudgetError("The archive quote exceeds its byte budget")
-        requested = size if size >= 0 else _CHUNK_BYTES
-        data = self._read(min(remaining, requested, _CHUNK_BYTES))
-        self.bytes_read += len(data)
-        return data
-
-
-def _quote_from_stream(read: Callable[[int], bytes], offset: int) -> QuoteRow | None:
-    if offset < 0:
-        return None
-    remaining, previous = offset, b""
-    while remaining:
-        chunk = read(remaining)
-        if not chunk:
-            return None
-        previous = chunk[-1:]
-        remaining -= len(chunk)
-    if offset and previous != b"\n":
-        return None
-    line = bytearray()
-    while data := read(_CHUNK_BYTES):
-        newline = data.find(b"\n")
-        if newline >= 0:
-            line.extend(data[: newline + 1])
-            rows = _file_rows(offset, bytes(line))
-            return (
-                QuoteRow(rows[0], partial(_quote_is_tail, read, data[newline + 1 :]))
-                if rows
-                else None
-            )
-        line.extend(data)
-    return None
-
-
-def _quote_is_tail(read: Callable[[int], bytes], data: bytes) -> bool:
-    if b"\n" in data:
-        return False
-    while chunk := read(_CHUNK_BYTES):
-        if b"\n" in chunk:
-            return False
-    return True
-
-
-def _retain_anchor_chunk(
-    ring: bytearray, chunk: bytes, position: int, before: int | None, *, inclusive: bool
-) -> int | None:
-    kept_end = None
-    ring += chunk
-    if before is not None and position >= before:
-        boundary = before
-        if inclusive:
-            origin = position - len(ring)
-            newline = ring.find(b"\n", max(0, before - origin))
-            boundary = origin + newline + 1 if newline >= 0 else position + 1
-        if boundary <= position:
-            del ring[len(ring) - (position - boundary) :]
-            kept_end = boundary
-    if len(ring) > MAX_BLOCK_BYTES:
-        del ring[: len(ring) - MAX_BLOCK_BYTES]
-    return kept_end
-
-
-@dataclass
-class _ReadingBytes:
-    offset: int
-    data: bytearray = field(default_factory=bytearray)
-    start: int = 0
-    stop: int | None = None
-
-    def feed(self, chunk: bytes, position: int) -> None:
-        if self.stop is not None:
-            low = max(position - len(chunk), self.start + len(self.data))
-            high = min(position, self.stop)
-            if high > low:
-                self.data += chunk[low - (position - len(chunk)) : high - (position - len(chunk))]
-            return
-        self.data += chunk
-        origin = position - len(self.data)
-        newline = (
-            self.data.find(b"\n", max(0, self.offset - origin)) if position > self.offset else -1
-        )
-        if newline >= 0:
-            self._anchor_complete(origin, origin + newline + 1)
-            return
-        if position - self.offset > MAX_BLOCK_BYTES:
-            raise RecordReadBudgetError("The target row exceeds the retained byte budget")
-        if len(self.data) > MAX_BLOCK_BYTES:
-            del self.data[: len(self.data) - MAX_BLOCK_BYTES]
-        self.start = position - len(self.data)
-
-    def _anchor_complete(self, origin: int, end: int) -> None:
-        slack = MAX_BLOCK_BYTES - (end - self.offset)
-        if slack < 0 or self.offset < origin:
-            raise RecordReadBudgetError("The target row exceeds the retained byte budget")
-        self.start = max(origin, self.offset - slack // 2)
-        self.stop = end + slack - (self.offset - self.start)
-        del self.data[self.stop - origin :]
-        del self.data[: self.start - origin]
