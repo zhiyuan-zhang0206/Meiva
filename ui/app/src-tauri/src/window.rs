@@ -75,9 +75,14 @@ fn connect_entry(
 ) {
     tauri::async_runtime::spawn(async move {
         let probe_settings = settings.clone();
-        let checked_primary = primary.clone();
         let available = tauri::async_runtime::spawn_blocking(move || {
-            reachable_entry(&probe_settings, checked_primary)
+            let fallbacks = crate::endpoint_candidates::fallback_candidates(
+                &probe_settings,
+                &primary.entry,
+                cfg!(desktop),
+                cfg!(target_os = "android"),
+            );
+            choose_route(primary, &fallbacks, reuse_session)
         })
         .await
         .unwrap_or(Err(EntryFailure::Http));
@@ -85,19 +90,14 @@ fn connect_entry(
         if state.settings() != settings {
             return;
         }
-        let entry = match available {
-            Ok(entry) => entry,
+        let Route { entry, login } = match available {
+            Ok(route) => route,
             Err(failure) => {
                 navigate_to_page(&window, &unreachable_page(failure));
                 return;
             }
         };
-        let login_needed = if cfg!(target_os = "android") {
-            !reuse_session && primary == entry
-        } else {
-            true
-        };
-        if login_needed {
+        if login {
             login_at_entry(&app, &window, &settings, &entry).await;
         }
         if state.settings() != settings {
@@ -343,23 +343,37 @@ impl EntryFailure {
     }
 }
 
-fn reachable_entry(settings: &Settings, primary: Endpoints) -> Result<Endpoints, EntryFailure> {
+/// The origin the window opens, and whether the native login may present this device's access
+/// token there.
+#[derive(Debug, PartialEq, Eq)]
+struct Route {
+    entry: Endpoints,
+    login: bool,
+}
+
+/// Choose the primary when it answers, else the first fallback that does.
+fn choose_route(
+    primary: Endpoints,
+    fallbacks: &[Url],
+    reuse_session: bool,
+) -> Result<Route, EntryFailure> {
     let client = Client::builder()
         .timeout(PROBE_TIMEOUT)
         .redirect(Policy::none())
         .build()
         .map_err(|_| EntryFailure::Http)?;
-    match probe_entry(&client, &primary.entry) {
-        Ok(()) => Ok(primary),
-        Err(failure) => crate::endpoint_candidates::failover_endpoints(
-            settings,
-            &primary.entry,
-            cfg!(desktop),
-            cfg!(target_os = "android"),
+    let entry = match probe_entry(&client, &primary.entry) {
+        Ok(()) => primary.clone(),
+        Err(failure) => crate::endpoint_candidates::select_reachable(
+            fallbacks,
             crate::endpoint_candidates::probe_healthz,
         )
-        .ok_or(failure),
-    }
+        .map(|entry| Endpoints { entry })
+        .ok_or(failure)?,
+    };
+    // The token belongs to the address the user configured. A fallback shows its own login page.
+    let login = !reuse_session && entry == primary;
+    Ok(Route { entry, login })
 }
 
 /// HTTP GET probe for the console root. A listening TCP socket is insufficient:
@@ -465,5 +479,142 @@ mod tests {
         unsafe {
             set_allows_back_forward_navigation_gestures(std::ptr::null_mut(), true);
         }
+    }
+}
+
+#[cfg(test)]
+mod route_tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use tauri::Url;
+
+    use super::{choose_route, EntryFailure, Route};
+    use crate::urls::Endpoints;
+
+    const TOKEN: &str = "fixture-access-token-aaaaaaaaaaaaaaaaaaaa";
+    const OK: &str = "200 OK";
+
+    /// A local server that keeps every request it receives. `answer` maps a path to a status
+    /// line and extra headers.
+    struct Recorder {
+        origin: Url,
+        requests: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Recorder {
+        fn start(answer: impl Fn(&str) -> (&'static str, String) + Send + 'static) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind test server");
+            let address = listener.local_addr().expect("test server address");
+            let requests = Arc::new(Mutex::new(Vec::new()));
+            let seen = Arc::clone(&requests);
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let mut stream = stream.expect("accept request");
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .expect("set read timeout");
+                    let mut raw = Vec::new();
+                    let mut buf = [0u8; 1024];
+                    while !raw.windows(4).any(|window| window == b"\r\n\r\n") {
+                        match stream.read(&mut buf).expect("read request") {
+                            0 => break,
+                            read => raw.extend_from_slice(&buf[..read]),
+                        }
+                    }
+                    let request = String::from_utf8(raw).expect("request is UTF-8");
+                    let path = request.split(' ').nth(1).unwrap_or("/").to_string();
+                    seen.lock().expect("requests lock").push(request);
+                    let (status, headers) = answer(&path);
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 {status}\r\n{headers}Content-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                }
+            });
+            Self {
+                origin: Url::parse(&format!("http://{address}/")).expect("test origin"),
+                requests,
+            }
+        }
+
+        fn console() -> Self {
+            Self::start(|path| match path {
+                "/api/auth/login" => (OK, "Set-Cookie: session=value; Path=/api\r\n".into()),
+                _ => (OK, String::new()),
+            })
+        }
+
+        fn entry(&self) -> Endpoints {
+            Endpoints {
+                entry: self.origin.clone(),
+            }
+        }
+
+        fn requests(&self) -> Vec<String> {
+            self.requests.lock().expect("requests lock").clone()
+        }
+
+        fn received_token(&self) -> bool {
+            self.requests()
+                .iter()
+                .any(|request| request.contains(TOKEN))
+        }
+    }
+
+    /// What the window does with a route: one login when the route allows it.
+    fn open(primary: Endpoints, fallbacks: &[Url]) -> Result<Route, EntryFailure> {
+        let route = choose_route(primary, fallbacks, false)?;
+        if route.login {
+            crate::autologin::session_cookie(&route.entry, TOKEN).expect("login");
+        }
+        Ok(route)
+    }
+
+    fn unreachable() -> Endpoints {
+        Endpoints {
+            entry: Url::parse("http://127.0.0.1:1/").expect("url"),
+        }
+    }
+
+    #[test]
+    fn a_fallback_never_receives_the_access_token() {
+        let updating = Recorder::start(|_| ("503 Service Unavailable", String::new()));
+        for primary in [unreachable(), updating.entry()] {
+            let fallback = Recorder::console();
+            let route = open(primary, std::slice::from_ref(&fallback.origin)).expect("route");
+            assert_eq!(route.entry, fallback.entry());
+            assert!(!fallback.received_token(), "{:#?}", fallback.requests());
+        }
+    }
+
+    #[test]
+    fn the_configured_address_receives_the_access_token() {
+        let primary = Recorder::console();
+        let fallback = Recorder::console();
+        let route = open(primary.entry(), std::slice::from_ref(&fallback.origin)).expect("route");
+        assert_eq!(route.entry, primary.entry());
+        assert!(primary.received_token());
+        assert_eq!(fallback.requests(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_reused_session_needs_no_login() {
+        let primary = Recorder::console();
+        let route = choose_route(primary.entry(), &[], true).expect("route");
+        assert!(!route.login);
+    }
+
+    #[test]
+    fn a_fallback_that_redirects_to_a_login_page_is_unavailable() {
+        let login_page = Recorder::console();
+        let location = format!("Location: {}\r\n", login_page.origin);
+        let guarded = Recorder::start(move |_| ("302 Found", location.clone()));
+        let route = open(unreachable(), std::slice::from_ref(&guarded.origin));
+        assert_eq!(route, Err(EntryFailure::Unreachable));
+        assert_eq!(login_page.requests(), Vec::<String>::new());
+        assert!(!guarded.received_token());
     }
 }

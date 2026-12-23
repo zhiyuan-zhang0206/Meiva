@@ -8,11 +8,12 @@
 
 use std::time::Duration;
 
+use reqwest::redirect::Policy;
 use tauri::Url;
 
 use crate::app_origins::{default_browser_port, public_origin as public_origin_fact};
 use crate::settings::Settings;
-use crate::urls::{is_private_host, parse_entry, Endpoints};
+use crate::urls::{is_private_host, parse_entry};
 
 /// Per-candidate probe budget; a dead route must not stall the launch.
 pub const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
@@ -53,23 +54,20 @@ pub fn ordered_candidates(settings: &Settings, desktop: bool) -> Vec<Url> {
     candidates
 }
 
-/// The endpoints to fail over to when `primary` stopped answering: the first
-/// candidate (other than the primary's own origin) whose probe succeeds, as a
-/// single-origin pair. With `private_cleartext_only` (Android) a cleartext
+/// The origins to try when `primary` stopped answering, most preferred first: every candidate
+/// except the primary's own origin. With `private_cleartext_only` (Android) a cleartext
 /// candidate outside private space is never tried; `https` is exempt.
-pub fn failover_endpoints(
+pub fn fallback_candidates(
     settings: &Settings,
     primary: &Url,
     desktop: bool,
     private_cleartext_only: bool,
-    probe: impl Fn(&Url) -> bool,
-) -> Option<Endpoints> {
-    let candidates: Vec<Url> = ordered_candidates(settings, desktop)
+) -> Vec<Url> {
+    ordered_candidates(settings, desktop)
         .into_iter()
         .filter(|url| url.origin() != primary.origin())
         .filter(|url| !private_cleartext_only || is_private_host(url))
-        .collect();
-    select_reachable(&candidates, probe).map(|entry| Endpoints { entry })
+        .collect()
 }
 
 /// The first candidate for which `probe` returns true, in order.
@@ -77,13 +75,15 @@ pub fn select_reachable(candidates: &[Url], probe: impl Fn(&Url) -> bool) -> Opt
     candidates.iter().find(|url| probe(url)).cloned()
 }
 
-/// Probe by fetching `/healthz`; any 2xx means the origin is serving.
+/// Probe by fetching `/healthz`; only a 2xx from the origin itself means it is serving. A
+/// redirect leads somewhere else, such as an access proxy's login page.
 pub fn probe_healthz(origin: &Url) -> bool {
     let Ok(health) = origin.join("/healthz") else {
         return false;
     };
     reqwest::blocking::Client::builder()
         .timeout(PROBE_TIMEOUT)
+        .redirect(Policy::none())
         .build()
         .and_then(|client| client.get(health).send())
         .is_ok_and(|response| response.status().is_success())
@@ -197,46 +197,37 @@ mod tests {
     }
 
     #[test]
-    fn failover_skips_the_primary_and_adopts_the_first_reachable_candidate() {
+    fn fallbacks_leave_out_the_primary() {
         let settings = with_tailscale("10.0.0.9");
-        let primary = Url::parse("http://127.0.0.1:8280/").expect("url");
-        let down_local = |url: &Url| url.host_str() != Some("127.0.0.1");
-        let got =
-            failover_endpoints(&settings, &primary, true, false, down_local).expect("failover");
-        assert_eq!(got.entry.to_string(), "http://10.0.0.9:8280/");
-    }
-
-    #[test]
-    fn failover_never_reprobes_the_primary_and_falls_through_to_public() {
-        let settings = with_tailscale("10.0.0.9");
-        let primary = Url::parse("http://10.0.0.9:8280/").expect("url");
-        let only_public_or_primary = |url: &Url| {
-            assert_ne!(url.origin(), primary.origin(), "primary must not be probed");
-            url.scheme() == "https"
-        };
-        let got = failover_endpoints(&settings, &primary, true, false, only_public_or_primary)
-            .expect("failover");
-        assert_eq!(got.entry.to_string(), "https://meiva.example.com/");
-    }
-
-    #[test]
-    fn failover_reports_nothing_when_every_route_is_down() {
-        let primary = Url::parse("http://127.0.0.1:8280/").expect("url");
-        assert!(
-            failover_endpoints(&Settings::default(), &primary, true, false, |_| false).is_none()
-        );
+        for (primary, expected) in [
+            (
+                "http://127.0.0.1:8280/",
+                ["http://10.0.0.9:8280/", "https://meiva.example.com/"],
+            ),
+            (
+                "http://10.0.0.9:8280/",
+                [
+                    "http://127.0.0.1:8280/",
+                    "https://meiva.example.com/",
+                ],
+            ),
+        ] {
+            let primary = Url::parse(primary).expect("url");
+            assert_eq!(
+                strings(&fallback_candidates(&settings, &primary, true, false)),
+                expected
+            );
+        }
     }
 
     #[test]
     fn private_only_platforms_skip_public_cleartext_candidates() {
         let settings = with_tailscale("1.1.1.1");
         let primary = Url::parse("http://10.0.0.1:8280/").expect("url");
-        let seen = std::cell::RefCell::new(Vec::new());
-        let _ = failover_endpoints(&settings, &primary, false, true, |url| {
-            seen.borrow_mut().push(url.to_string());
-            false
-        });
-        assert_eq!(seen.into_inner(), vec!["https://meiva.example.com/"]);
+        assert_eq!(
+            strings(&fallback_candidates(&settings, &primary, false, true)),
+            Some("http://b.test/")
+        );
     }
 
     #[test]

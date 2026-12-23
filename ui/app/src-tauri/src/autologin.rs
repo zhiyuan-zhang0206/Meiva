@@ -68,8 +68,7 @@ impl LoginError {
 /// The entry flow installs the cookie before navigating.
 #[cfg(desktop)]
 pub fn login(window: &WebviewWindow, endpoints: &Endpoints, token: &str) -> Result<(), LoginError> {
-    let origin = browser_origin(&endpoints.entry)?;
-    let cookie = login_cookie(&endpoints.entry, &origin, token)?;
+    let cookie = session_cookie(endpoints, token)?;
     window
         .set_cookie(cookie)
         .map_err(|err| LoginError::Unavailable(format!("could not install session cookie: {err}")))
@@ -79,16 +78,23 @@ pub fn login(window: &WebviewWindow, endpoints: &Endpoints, token: &str) -> Resu
 /// `CookieManager`, which is the WebView store the console actually reads.
 #[cfg(target_os = "android")]
 pub async fn login(app: &AppHandle, endpoints: &Endpoints, token: &str) -> Result<(), LoginError> {
-    let gateway = endpoints.entry.clone();
-    let origin = browser_origin(&endpoints.entry)?;
+    let target = endpoints.clone();
     let token = token.to_string();
-    let cookie =
-        tauri::async_runtime::spawn_blocking(move || login_cookie(&gateway, &origin, &token))
-            .await
-            .map_err(|err| LoginError::Unavailable(format!("native login task failed: {err}")))??;
+    let cookie = tauri::async_runtime::spawn_blocking(move || session_cookie(&target, &token))
+        .await
+        .map_err(|err| LoginError::Unavailable(format!("native login task failed: {err}")))??;
     crate::android::install_session_cookie_async(app, endpoints.entry.as_str(), cookie.to_string())
         .await
         .map_err(LoginError::Unavailable)
+}
+
+/// Exchange `token` for the session cookie of the console at `endpoints`.
+pub(crate) fn session_cookie(
+    endpoints: &Endpoints,
+    token: &str,
+) -> Result<Cookie<'static>, LoginError> {
+    let origin = browser_origin(&endpoints.entry)?;
+    login_cookie(&endpoints.entry, &origin, token)
 }
 
 /// The canonical `scheme://host[:port]` origin of the console page.
