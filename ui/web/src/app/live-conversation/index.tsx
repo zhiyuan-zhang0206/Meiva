@@ -51,6 +51,21 @@ interface PendingNest {
   readonly at?: AppliedAt;
 }
 
+interface SeenRow {
+  readonly address: ConversationAddress;
+  readonly row: LiveChatAgent;
+  // Its Host has answered without it.
+  readonly gone: boolean;
+}
+
+function withoutRunState(row: LiveChatAgent): LiveChatAgent {
+  return {
+    ...row, status: undefined, working: undefined, active: undefined, liveness: undefined, shells: undefined,
+    active_schedules: undefined, active_descendants_count: undefined,
+    active_hidden_descendants_count: undefined, descendants: undefined,
+  };
+}
+
 function rowMatches(row: LiveChatAgent, address: ConversationAddress): boolean {
   return typeof address === "number" ? row.alias === String(address) : row.agent === address;
 }
@@ -156,25 +171,33 @@ export function LiveChat({ children, client, attachmentDigest }: {
   const failed = listed.failure !== undefined;
   const unavailableHosts = failed ? NO_UNAVAILABLE_HOSTS
     : listed.list?.unavailableHosts ?? NO_UNAVAILABLE_HOSTS;
-  const continuing = selected === null ? undefined : agents.find((row) => rowMatches(row, selected));
+  const listedRow = selected === null ? undefined : agents.find((row) => rowMatches(row, selected));
   // Whether every Host asked has answered a stream that names the open address.
   const answered = !failed && listed.list !== null && listed.focus === selected &&
     listed.list.pendingHosts.length === 0;
-  const loading = !failed && (listed.list === null || (selected !== null && continuing === undefined && !answered));
   // meiva:note
-  // Only its own Host answering without it says that the Agent at the open address is gone; its
-  // staged attachments then have nowhere to be sent and are dropped. An unreachable Host says nothing.
-  const shownRef = useRef<{ readonly address: ConversationAddress; readonly agent: AgentUuid; readonly node: string }>(undefined);
+  // The open conversation stays on the row last seen at its address while that row is not listed.
+  // Only its own Host answering without it says that the Agent is gone; its staged attachments then
+  // have nowhere to be sent and are dropped. An unreachable Host says nothing.
+  const [seen, setSeen] = useState<SeenRow>();
+  const held = seen?.address === selected ? seen : undefined;
+  let nextSeen = held;
+  if (isSessionRefusal(listed.failure)) nextSeen = undefined;
+  else if (selected !== null && listedRow !== undefined) {
+    if (held?.row !== listedRow || held.gone) nextSeen = { address: selected, row: listedRow, gone: false };
+  } else if (held && !held.gone && answered && held.row.node in listed.list.hosts) {
+    nextSeen = { ...held, gone: true };
+  }
+  if (nextSeen !== seen) setSeen(nextSeen);
+  const continuing = listedRow ?? (nextSeen?.gone ? undefined : nextSeen?.row);
+  // A row that is shown and not listed cannot be read or written; what it was doing is unknown.
+  const reachable = listedRow !== undefined;
+  const loading = !failed && (listed.list === null || (selected !== null && continuing === undefined && !answered));
   useEffect(() => {
-    if (selected === null) return;
-    if (continuing !== undefined) {
-      shownRef.current = { address: selected, agent: continuing.agent, node: continuing.node };
-    } else if (answered && shownRef.current?.address === selected &&
-        shownRef.current.node in listed.list.hosts) {
-      useStagedUploads.getState().release(shownRef.current.agent);
-      useLocalSends.getState().release(shownRef.current.agent);
-    }
-  }, [answered, continuing, listed.list, selected]);
+    if (!seen?.gone) return;
+    useStagedUploads.getState().release(seen.row.agent);
+    useLocalSends.getState().release(seen.row.agent);
+  }, [seen]);
   const { agent, node, harness, alias, kind } = continuing ?? {};
   const { stop, attachments, workspace_files: workspaceFiles } = continuing?.capabilities ?? {};
   const grant = useMemo<LiveChatAgent | undefined>(() => {
@@ -231,7 +254,7 @@ export function LiveChat({ children, client, attachmentDigest }: {
         : settlePendingChatView(prev, mutationId, null, applied));
     };
   }, []);
-  const continuation = useLiveConversation(grant, client, beginAnswering);
+  const continuation = useLiveConversation(grant, client, beginAnswering, reachable);
   const { run } = continuation;
   // The sidebar and the inspector show the open agent's run state from its conversation, so they
   // change together with it and an older roster read cannot contradict it.
@@ -334,7 +357,7 @@ export function LiveChat({ children, client, attachmentDigest }: {
       : { ...row, nested_under: under, parent: { agent: under } };
   })), [pendingNests, shownAgents]);
   const onReadingTail = useLiveReadState(
-    continuing,
+    listedRow,
     continuation.observedTailSeq,
     updateView,
     undefined,
@@ -349,9 +372,9 @@ export function LiveChat({ children, client, attachmentDigest }: {
     continuation: selected === null || continuing === undefined ? undefined : {
       ...continuation, address: selected, agent: continuing.agent,
       label: continuing.alias === null ? liveConversationLabel(continuing) : `Agent ${liveConversationLabel(continuing)}`,
-      inspector: nestedAgents.find((row) => row.agent === continuing.agent),
+      inspector: nestedAgents.find((row) => row.agent === continuing.agent) ?? withoutRunState(continuing),
       onReadingTail,
-      unhide: continuing.chat_view?.hidden
+      unhide: reachable && continuing.chat_view?.hidden
         ? () => void updateView(continuing.agent, { action: "set_chat_visibility", hidden: false }).catch((error: unknown) => {
           useStore.getState().showToast(visibilityFailed(String(error)));
         })
@@ -361,12 +384,13 @@ export function LiveChat({ children, client, attachmentDigest }: {
       workspaceTabs: files.tabs,
       closeWorkspaceTab: workspace ? closeWorkspaceTab : undefined,
       openWorkspaceFile: workspace ? openWorkspaceFile : undefined,
-      readDocument,
+      // Not asked while unreachable, so the panel keeps what it last read.
+      readDocument: reachable ? readDocument : undefined,
       readActivity,
     },
   }), [
     attachmentUploads, beginReading, closeWorkspaceTab, hostCommands, continuation, files.active, files.tabs, nest, nestedAgents, continuing, onReadingTail,
-    openWorkspaceFile, readActivity, readAttachment, readDocument, failed, listed.retrying, loading, client, releases, selected, setLabel, unavailableHosts, updateView, workspace,
+    openWorkspaceFile, reachable, readActivity, readAttachment, readDocument, failed, listed.retrying, loading, client, releases, selected, setLabel, unavailableHosts, updateView, workspace,
   ]);
   return (
     <LiveChatViewProvider value={value}>

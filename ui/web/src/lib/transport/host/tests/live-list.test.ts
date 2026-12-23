@@ -44,7 +44,7 @@ describe("the held Agent list", () => {
 
     await list.show({ agents: [HERE], unavailable_hosts: ["there"] });
     expect(list.rows()).toEqual([HERE.agent]);
-    expect(() => list.client.prepareSubmit(THERE)).toThrow("unavailable");
+    expect(() => list.client.prepareSubmit(THERE)).toThrow("unreachable");
 
     await list.show({ agents: [{ ...HERE, label: "renamed" }, THERE] });
     expect(list.state()?.list?.agents.map(({ label }) => label)).toEqual(["renamed", undefined]);

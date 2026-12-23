@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { createLiveChatClient } from "@/lib/transport/host/live";
@@ -78,4 +78,25 @@ it("stops loading when the open Agent is not listed and a Host is unreachable", 
   await waitFor(() => expect(screen.getByTestId("loading").textContent).toBe("false"));
   expect(screen.getByTestId("continuing").textContent).toBe("");
   expect(useStore.getState().activeId).toBe(99999);
+});
+
+it("keeps the open conversation's row while its Host is unreachable", async () => {
+  useStore.getState().setActiveId(305);
+  let unreachable = false;
+  const list = harness(() => unreachable ? { agents: [], unavailable_hosts: ["mini"] } : { agents: [PARENT] });
+  await waitFor(() => expect(screen.getByTestId("continuing").textContent).toBe(PARENT.agent));
+  unreachable = true;
+  act(() => list.push());
+  await waitFor(() => expect(list.paths.at(-1)).toContain("?focus=305"));
+  expect(screen.getByTestId("continuing").textContent).toBe(PARENT.agent);
+});
+
+it("lets the row go once its Host answers without it", async () => {
+  useStore.getState().setActiveId(305);
+  let removed = false;
+  const list = harness(() => ({ agents: removed ? [] : [PARENT], releases: { mini: "r1" } }));
+  await waitFor(() => expect(screen.getByTestId("continuing").textContent).toBe(PARENT.agent));
+  removed = true;
+  act(() => list.push());
+  await waitFor(() => expect(screen.getByTestId("continuing").textContent).toBe(""));
 });

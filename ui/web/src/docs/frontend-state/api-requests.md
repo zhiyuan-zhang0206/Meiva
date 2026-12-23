@@ -39,6 +39,9 @@ The page shows what the Hosts say now and keeps no rows for a Host that is silen
 
 - A Host that stops answering is named in `unavailable_hosts`: its rows go, and the
   line above the conversation names it. Attachments staged for its Agents stay.
+- A conversation already open on such an Agent stays on the row last seen: what was
+  read remains on screen, nothing more is asked, its run state is unknown, and a send
+  fails as not reaching the machine. The row is let go once its Host answers without it.
 - A failed stream (dropped connection, 5xx, silence) keeps the rows and their action
   grants, shows a retry action and reconnects.
 - A 401 or 403 revokes them: rows, grants and staged attachments are dropped.

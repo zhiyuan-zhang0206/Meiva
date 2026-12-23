@@ -59,6 +59,8 @@ export function useLiveConversation(
   row: LiveChatAgent | undefined,
   client: LiveChatClient,
   beginAnswering: (agent: AgentUuid) => (applied: AppliedAt | undefined) => void = () => () => undefined,
+  // False while the Host of `row` cannot be reached: what was read stays, nothing is asked.
+  reachable = true,
 ) {
   const wallNow = useWallNow();
   const { page } = usePage();
@@ -69,11 +71,12 @@ export function useLiveConversation(
 
   const scope = row ? `${row.node}:${row.agent}:${row.harness}:${row.alias ?? ""}` : undefined;
   const canSend = row !== undefined;
+  const readable = row !== undefined && reachable;
 
   const timelineKey = useMemo(() => timelineQueryKey(scope), [scope]);
   const timeline = useQuery({
     queryKey: timelineKey,
-    enabled: row !== undefined,
+    enabled: readable,
     staleTime: 0,
     gcTime: CONVERSATION_RETENTION_MS,
     // Only the first read is retried: until it succeeds the page has nothing to show and no stream
@@ -140,7 +143,7 @@ export function useLiveConversation(
   }, [queryClient, scope, timelineKey]);
 
   useLiveStream(
-    cached ? row : undefined,
+    cached && reachable ? row : undefined,
     client,
     page,
     cached?.headRev,
@@ -152,14 +155,14 @@ export function useLiveConversation(
   const stepsKey = useMemo(() => stepsQueryKey(scope), [scope]);
   const questions = useQuery({
     queryKey: questionsKey,
-    enabled: row !== undefined,
+    enabled: readable,
     staleTime: 0,
     retry: false,
     queryFn: ({ signal }) => row ? client.questions(row, signal) : Promise.reject(new Error("Missing agent.")),
   });
   const stepsQuery = useQuery({
     queryKey: stepsKey,
-    enabled: row !== undefined,
+    enabled: readable,
     staleTime: 0,
     retry: false,
     queryFn: ({ signal }) => row ? client.steps(row, signal) : Promise.reject(new Error("Missing agent.")),
@@ -299,7 +302,7 @@ export function useLiveConversation(
   }, [agent, rows, doubtful]);
   const suggestions = useMemo(() => latestSuggestions(ordered), [ordered]);
   const observedTailSeq = useMemo(() => tailSeq(ordered), [ordered]);
-  const available = cached !== undefined && !loadFailed;
+  const available = cached !== undefined && !loadFailed && reachable;
   const hasActive = available && (working || hasWaitingInput(ordered) || unread);
   const canStop = available && row?.capabilities.stop === true && activeTurnId !== null;
 
@@ -416,14 +419,14 @@ export function useLiveConversation(
     suggestions,
     hasActiveWork: hasActive,
     attachedRunning: available && working,
-    activeTurnStartedAt: activeStartedAt,
+    activeTurnStartedAt: reachable ? activeStartedAt : null,
     serverClockOffsetMs,
     pendingMessages,
     canSend,
     canStop,
     available,
     observedTailSeq,
-    loading: row !== undefined && cached === undefined && !loadFailed,
+    loading: readable && cached === undefined && !loadFailed,
     loadFailure,
     // Retained rows are on screen while the tail is read again.
     revalidating: cached !== undefined && timeline.isFetching,

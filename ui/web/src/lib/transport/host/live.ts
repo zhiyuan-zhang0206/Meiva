@@ -134,7 +134,18 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     },
   });
 
+  // A Host that cannot be reached, or has not answered yet, has no rows in the list: what is asked
+  // of one of its Agents failed to get there, which is not a refusal.
+  function requireReached(session: LiveSession, row: LiveChatAgent) {
+    const list = session.roster;
+    if (list && !list.agents.some(({ agent }) => agent === row.agent) &&
+        (list.unavailableHosts.includes(row.node) || list.pendingHosts.includes(row.node))) {
+      throw new ApiError(503, "The agent's Host is unreachable.");
+    }
+  }
+
   function requireRow(row: LiveChatAgent) {
+    requireReached(authorize(), row);
     const current = authorize().roster?.agents.find(({ agent }) => agent === row.agent);
     if (!current || !sameGrant(current, row)) throw new ApiError(403, "The live Chat action is unavailable.");
     return current;
@@ -147,6 +158,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
   }
 
   function requireScope(session: LiveSession, row: LiveChatAgent) {
+    requireReached(session, row);
     const current = session.roster?.agents.find(({ agent }) => agent === row.agent);
     if (authorize() !== session || !current || !sameGrant(current, row)) {
       throw new ApiError(409, "The live Chat scope changed.");
