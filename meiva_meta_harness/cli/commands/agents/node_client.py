@@ -138,11 +138,6 @@ def discover_node_connection(
     return LocalHostConnection(token_file=token_file, browser_port=browser_port)
 
 
-def discover_node_token(env: Mapping[str, str], *, user_home: Path) -> Path | None:
-    token_file, _ = _host_discovery(host_home(env, user_home=user_home))
-    return _usable_token(token_file)
-
-
 def _usable_token(path: Path) -> Path | None:
     try:
         _ = _read_token(path)
