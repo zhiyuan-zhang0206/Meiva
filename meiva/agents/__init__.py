@@ -188,8 +188,7 @@ def send_message(
     raises, with the reason, when the peer does not exist or its machine cannot
     be reached; nothing is sent later. When the error says the message may have
     been delivered, send it again with the same operation_key, which is safe.
-    When omitted, the runtime supplies a key. A registered Node schedule uses an
-    approved alias.
+    When omitted, the runtime supplies a key. A registered schedule process passes no key.
     Every message is appended to the peer's pending queue in arrival order.
     `delivery` is "steer" (the default) to also ask a running turn to flush
     all pending messages together at its next tool-call boundary, or "queue"

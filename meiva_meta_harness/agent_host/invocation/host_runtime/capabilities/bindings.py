@@ -516,8 +516,8 @@ SCHEDULE_SEND = OperationBinding(
     key="schedule_send",
     family="schedule-process",
     description=(
-        "Send a message from a running schedule process to a numeric Agent alias; a repeated "
-        "operation key delivers once."
+        "Send a message from a running schedule process to an Agent named by UUID or alias; a "
+        "repeated operation key delivers once."
     ),
     sdk=schedule_sdk_binding(
         SendFromSchedule,

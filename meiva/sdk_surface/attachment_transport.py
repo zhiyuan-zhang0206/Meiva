@@ -32,6 +32,7 @@ from meiva.sdk_surface.pure.media.attach.attach_request import (
     prepare_media,
     registers_in_turn,
 )
+from meiva.sdk_surface.validation import peer_target
 from meiva.support.host_sdk import HostSDKClient, HostSDKError, host_sdk_client
 
 
@@ -158,9 +159,9 @@ def send_schedule_message(
     client = node_schedule_client()
     if client is None:
         return False
-    if operation_key is not None or type(target) is not int:
-        raise ValueError("schedule messages require an approved numeric Agent destination")
+    if operation_key is not None:
+        raise ValueError("schedule messages do not choose an operation key")
     if delivery is not None:
         raise ValueError("schedule messages do not choose delivery")
-    client.send_from_schedule(target, content, operation_key=fresh_key)
+    client.send_from_schedule(peer_target(target, "agent_id"), content, operation_key=fresh_key)
     return True

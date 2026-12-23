@@ -144,6 +144,8 @@ async def test_a_schedule_send_is_keyed_by_the_clients_operation_key(
     await host.service.send_from_schedule(305, "tick", "one")
     await host.service.send_from_schedule(305, "tick", "one")
     assert host.sink.sent == [("node", ROOT, "schedule-sdk:one", "tick")] * 2
+    await host.service.send_from_schedule(GRANDCHILD, "tick", "two")
+    assert host.sink.sent[-1] == ("node", GRANDCHILD, "schedule-sdk:two", "tick")
 
 
 async def test_a_schedule_send_refuses_unknown_targets_and_a_missing_sink(tmp_path: Path) -> None:
