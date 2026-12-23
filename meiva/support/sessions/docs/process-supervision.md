@@ -11,6 +11,5 @@ shells after a service crash. The [PTY backend](session-backend.md) provides
 host-local shell operations. The signed permissions helper owns and re-adopts
 its own named children through its socket protocol.
 
-Daemon health uses either a single `Liveness` heartbeat or a `LivenessGroup`
-with per-loop progress snapshots. Health probes use the daemon's home, name
+A daemon can give its health endpoint a `Liveness` heartbeat. Health probes use the daemon's home, name
 and pidfile to identify the installed unit's listener.

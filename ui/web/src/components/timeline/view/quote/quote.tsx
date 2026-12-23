@@ -90,8 +90,7 @@ export function quoteFromRange(range: Range, scope: Element, items: readonly Bac
     ...(item.runtimeSeq ? { source_seq: item.runtimeSeq } : {}),
     author: isInbound ? (inboundChatAuthor(item, roster) ?? messageCardConfig(item, roster)?.title ?? item.source ?? "User") : "Agent",
     created_at: item.created_at ?? "", text,
-    source_message_id: item.source_message_id, source_inbound_id: item.source_inbound_id ?? item.inbound_id,
-    source_block_idx: item.source_block_idx,
+    source_inbound_id: item.inbound_id,
   };
 }
 

@@ -1,7 +1,5 @@
 """Daemon HTTP endpoint — shared `/healthz` + optional daemon-specific routes.
 
-Concurrent-loop trackers live in ``base.daemon.loop_health``.
-
 Design:
 - ``start_health_server(name, port, extra_routes=...)`` starts the
   server in the caller's asyncio loop and returns an
@@ -11,10 +9,8 @@ Design:
 - ``/healthz`` is always present: it wraps the identity fields
   ``{"name": ..., "pid": ..., "home": ..., "started_at": ...}`` in the
   shared health envelope, including readiness, liveness, per-component progress,
-  and reasons for degradation. ``Liveness`` tracks one loop; ``LivenessGroup``
-  tracks concurrent loops independently and exposes their snapshots. Stale
-  liveness or a degraded component flips the response to 503 so a live sibling
-  cannot hide wedged work.
+  and reasons for degradation. ``Liveness`` tracks one loop. Stale liveness or a
+  degraded component flips the response to 503.
 - ``extra_routes``: ``{("POST", "/search"): handler}`` lets a daemon
   expose its own RPCs (e.g. a ``/search`` route)
 - No new dependency — uses stdlib ``asyncio.start_server`` +
@@ -39,11 +35,7 @@ from base.daemon.http_transport import (
     start_daemon_http,
 )
 from base.daemon.http_transport import RouteHandler as RouteHandler
-from base.daemon.loop_health import LivenessGroup
-from base.daemon.loop_health import LoopProgress as LoopProgress
 from base.native_process.loaded_commit import LoadedCommit
-
-# Re-export trackers moved to loop_health after this module crossed the 800-line ceiling.
 
 _log = logging.getLogger("base.daemon.health")
 
@@ -85,7 +77,7 @@ def _healthz_payload(
     pid: int,
     home: str,
     started_at: float,
-    liveness: Liveness | LivenessGroup | None,
+    liveness: Liveness | None,
     components: list[dict[str, object]] | None = None,
     extra: dict[str, object] | None = None,
     *,
@@ -113,8 +105,6 @@ def _healthz_payload(
     if liveness is not None:
         stale_for = round(liveness.stale_for(), 1)
         payload["stale_for"] = stale_for
-        if isinstance(liveness, LivenessGroup):
-            payload["loops"] = liveness.snapshot()
     if components is None:
         loop: dict[str, object] = {
             "name": "loop",
@@ -145,9 +135,8 @@ def _healthz_payload(
 # - `home`: the unit home this daemon serves, handed in by its process entry — the
 #   same `$MEIVA_HOME` the entry booted with, so the payload cannot name a home
 #   this process did not start under, and no read of the ambient home happens here.
-# - `liveness`: optional main-loop heartbeat or concurrent-loop group; when
-#   it is not alive, `/healthz` returns 503 instead of 200. Groups also expose per-loop
-#   progress snapshots in the response.
+# - `liveness`: optional main-loop heartbeat; when it is not alive, `/healthz`
+#   returns 503 instead of 200.
 # - `components`: optional per-component health state. A callable is evaluated
 #   for each request, so a daemon can report fresh worker progress without
 #   sharing mutable response state with this server.
@@ -176,7 +165,7 @@ async def start_health_server(
     bearer_routes: Mapping[tuple[str, str], BearerRoute] | None = None,
     body_limits: Mapping[tuple[str, str], int] | None = None,
     body_slots: Mapping[tuple[str, str], asyncio.Semaphore] | None = None,
-    liveness: Liveness | LivenessGroup | None = None,
+    liveness: Liveness | None = None,
     components: list[dict[str, object]] | Callable[[], list[dict[str, object]]] | None = None,
     extra: dict[str, object] | Callable[[], dict[str, object]] | None = None,
     auth_digests: frozenset[str] | None = None,

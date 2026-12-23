@@ -66,8 +66,7 @@ def test_agent_ids_that_share_a_prefix_do_not_share_records(tmp_path: Path) -> N
     registry.save(record(agent_id=1))
     registry.save(record(agent_id=10))
     assert [r.agent_id for r in registry.records(1)] == [1]
-    assert registry.delete(1) is True
-    assert registry.load(10, harness=HARNESS) is not None
+    assert [r.agent_id for r in registry.records(10)] == [10]
 
 
 def test_corrupt_record_is_refused(tmp_path: Path) -> None:
@@ -77,15 +76,6 @@ def test_corrupt_record_is_refused(tmp_path: Path) -> None:
     path.write_text("{not json", encoding="utf-8")
     with pytest.raises(ValueError, match="not valid JSON"):
         registry.load(6201, harness=HARNESS)
-
-
-def test_delete_removes_every_harness_of_the_agent(tmp_path: Path) -> None:
-    registry = FileSessionRegistry(tmp_path / "sessions")
-    registry.save(record(harness="claude_code"))
-    registry.save(record(harness="codex"))
-    assert registry.delete(6201) is True
-    assert registry.delete(6201) is False
-    assert registry.records(6201) == []
 
 
 def test_an_unusable_harness_name_is_refused(tmp_path: Path) -> None:
@@ -115,7 +105,7 @@ def single_slot(root: Path, agent_id: int = 6201, **overrides: object) -> Path:
     return path
 
 
-def test_a_single_slot_file_makes_read_records_and_delete_refuse(tmp_path: Path) -> None:
+def test_a_single_slot_file_makes_read_and_records_refuse(tmp_path: Path) -> None:
     root = tmp_path / "sessions"
     single_slot(root)
     registry = FileSessionRegistry(root)
@@ -123,8 +113,6 @@ def test_a_single_slot_file_makes_read_records_and_delete_refuse(tmp_path: Path)
         registry.load(6201, harness="codex")
     with pytest.raises(ValueError, match="single-slot layout"):
         registry.records(6201)
-    with pytest.raises(ValueError, match="single-slot layout"):
-        registry.delete(6201)
 
 
 # meiva:note

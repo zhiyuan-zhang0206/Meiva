@@ -35,9 +35,6 @@ export interface BackendTimelineItem {
   readonly browser_send_id?: string | null;
   readonly quote?: ChatQuote | null;
   readonly activity_pending?: boolean | null;
-  readonly source_message_id?: string | null;
-  readonly source_inbound_id?: number | null;
-  readonly source_block_idx?: number | null;
   readonly reasoning_tokens?: number | null;
   readonly images?: string[] | null;
   readonly image_dimensions?: (Schemas["ImageDimensions"] | null)[] | null;
@@ -60,19 +57,6 @@ export interface BackendTimelineItem {
   readonly failure_detail?: string | null;
   readonly partial?: boolean;
   readonly runtimeSeq?: string;
-  readonly runtimePickup?: "pickup" | "steer";
-  readonly runtimeDisplayOpenedAt?: number;
-  readonly runtimeTurnBoundary?: "turn_opened" | "turn_ended";
   readonly runtimeQuoteEligible?: boolean;
-  readonly queued?: true;
-  readonly hostWorkTurn?: {
-    readonly id: string;
-    readonly startedAt: string | null;
-    readonly endedAt: string | null;
-    readonly active: boolean;
-  };
-  readonly llmWaiting?: boolean;
   readonly interrupted?: boolean;
-  readonly execPending?: true;
-  readonly rawChatPayload?: string;
 }

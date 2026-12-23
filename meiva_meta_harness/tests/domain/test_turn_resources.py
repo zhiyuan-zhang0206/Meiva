@@ -80,19 +80,19 @@ async def test_uncooperative_completion_returns_bounded_without_joining() -> Non
 
 async def test_join_tracks_completion_created_by_a_retained_turn_after_stop() -> None:
     service = HostedServiceResources()
-    await service.turn()
+    scope = await service.turn()
     turn_release, completion_release, created = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
     async def completion() -> None:
         await completion_release.wait()
 
     async def turn() -> None:
-        with service.hold_turn(asyncio.current_task()):
-            await turn_release.wait()
-            service.watch(completion(), name="created-after-stop")
-            created.set()
+        await turn_release.wait()
+        service.watch(completion(), name="created-after-stop")
+        created.set()
 
     root = asyncio.create_task(turn(), name="original-turn")
+    service.hold_task(scope, root)
     await asyncio.sleep(0)
     joining = asyncio.create_task(service.aclose())
     turn_release.set()
@@ -130,19 +130,19 @@ async def test_unknown_and_join_timeout_preserve_both_results() -> None:
 
 async def test_repeated_join_cancel_keeps_new_completion_owned() -> None:
     service = HostedServiceResources()
-    await service.turn()
+    scope = await service.turn()
     turn_release, completion_release = asyncio.Event(), asyncio.Event()
 
     async def completion() -> None:
         await completion_release.wait()
 
     async def turn() -> None:
-        with service.hold_turn(asyncio.current_task()):
-            await turn_release.wait()
-            service.watch(completion(), name="created-during-join-cancel")
-            joining.cancel()
+        await turn_release.wait()
+        service.watch(completion(), name="created-during-join-cancel")
+        joining.cancel()
 
     root = asyncio.create_task(turn(), name="original-turn")
+    service.hold_task(scope, root)
     await asyncio.sleep(0)
     joining = asyncio.create_task(service.aclose())
     await asyncio.sleep(0)

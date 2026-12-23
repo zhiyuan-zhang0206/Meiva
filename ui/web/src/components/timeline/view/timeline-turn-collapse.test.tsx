@@ -14,113 +14,6 @@ afterEach(() => {
 describe("work block expansion", () => {
   const runToggle = () => screen.getByTestId("turn-toggle");
 
-  it("keeps the Host block and its manually opened tool card across settlement", () => {
-    const hostWorkTurn = { id: "host-live:test:1:1", active: true, startedAt: null, endedAt: null };
-    const prompt = makeItem({ item_id: "host-live:test:1:1:0", kind: "user_message", source: "user", payload: "Open the folder" });
-    const call = {
-      ...makeItem({ item_id: "host-live:test:1:1:call", kind: "tool_call", source: "run_command", payload: "ls -la /fixture", created_at: null }),
-      hostWorkTurn,
-    } satisfies BackendTimelineItem;
-    const note = {
-      ...makeItem({ item_id: "host-live:test:1:1:note", kind: "assistant_message", payload: "An internal note", reply_mode: "prefix", created_at: null }),
-      hostWorkTurn,
-    } satisfies BackendTimelineItem;
-    const draft = makeItem({
-      item_id: "host-live-draft:1:0", kind: "assistant_message", payload: "I found it.", partial: true,
-    });
-    const { rerender } = render(
-      <TimelineView items={[prompt, call, note, draft]} threadKey="first" turnActive />,
-    );
-    const block = runToggle().closest("[data-turn-id]");
-    fireEvent.click(runToggle());
-    expect(runToggle().getAttribute("aria-expanded")).toBe("true");
-    expect(runToggle().textContent).toBe("Working");
-    expect(screen.getByText(note.payload)).toBeTruthy();
-    expect(screen.queryByText(call.payload)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /run_command/ }));
-    expect(screen.getByText(call.payload)).toBeTruthy();
-    fireEvent.click(runToggle());
-    fireEvent.click(runToggle());
-
-    const reply = makeItem({ item_id: "host-live:test:1:1:1", kind: "assistant_message", payload: "Here is the report." });
-    const settled = [call, note].map((item) => ({ ...item, hostWorkTurn: { ...hostWorkTurn, active: false } }));
-    rerender(<TimelineView items={[prompt, ...settled, reply]} threadKey="first" />);
-    expect(runToggle().closest("[data-turn-id]")).toBe(block);
-    expect(runToggle().getAttribute("aria-expanded")).toBe("true");
-    expect(runToggle().textContent).toBe("Worked");
-    expect(screen.getByText(call.payload)).toBeTruthy();
-    expect(screen.getByText(note.payload)).toBeTruthy();
-    expect(screen.getByText(reply.payload)).toBeTruthy();
-  });
-
-  it("renders a settled scheduled turn with just a hidden note and proven timing", () => {
-    const hostWorkTurn = {
-      id: "host-live:test:1:2", active: false,
-      startedAt: "2026-12-14T12:00:00Z", endedAt: "2026-12-14T12:00:04Z",
-    };
-    const items = [
-      { ...makeItem({ item_id: "schedule", kind: "system_note", note_type: "platform_notice", source: "schedule", payload: "Check the status" }), hostWorkTurn },
-      { ...makeItem({ item_id: "note", kind: "assistant_message", reply_mode: "prefix", payload: "Nothing to report" }), hostWorkTurn },
-    ];
-    render(<TimelineView items={items} />);
-    expect(runToggle().textContent).toBe("Worked for 4s");
-    expect(screen.queryByText("Nothing to report")).toBeNull();
-    fireEvent.click(runToggle());
-    expect(screen.getByText("Note")).toBeTruthy();
-    expect(screen.getByText("Nothing to report")).toBeTruthy();
-  });
-
-  it("starts a scheduled Host block before work arrives and keeps its identity", () => {
-    vi.useFakeTimers();
-    try {
-      const now = Date.now();
-      const hostWorkTurn = {
-        id: "host-live:test:1:3", active: true, startedAt: new Date(now).toISOString(), endedAt: null,
-      };
-      const input = { ...makeItem({ item_id: "schedule", kind: "system_note", note_type: "platform_notice", source: "schedule", payload: "Check status" }), hostWorkTurn };
-      const step = { ...makeItem({ item_id: "step", kind: "reasoning", payload: "Check status" }), hostWorkTurn };
-      const { rerender } = render(<TimelineView items={[input]} turnActive />);
-      const block = runToggle().closest("[data-turn-id]");
-      expect(block?.getAttribute("data-turn-member-ids")).toBe("schedule");
-      expect(runToggle().textContent).toBe("Working for 1s");
-      fireEvent.click(runToggle());
-      expect(screen.getByText("Note").closest("[data-turn-id]")).toBe(block);
-      rerender(<TimelineView items={[input, step]} turnActive />);
-      expect(runToggle().closest("[data-turn-id]")).toBe(block);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it.each([
-    [false, "2026-12-14T12:00:00Z", null, null, null, "Worked"],
-    [false, "2026-12-14T12:00:01.800Z", "2026-12-14T12:00:02Z", null, null, "Worked for 1s"],
-    [false, null, null, "2026-12-14T12:00:01Z", "2026-12-14T12:00:04Z", "Worked for 3s"],
-  ] as const)("never falls back to created_at when authoritative Host or item timing is absent (%s, %s, %s, %s, %s)", (active, startedAt, endedAt, stepStartedAt, resultEndedAt, label) => {
-    const hostWorkTurn = { id: "host-live:test:1:2", active, startedAt, endedAt };
-    const input = { ...makeItem({ item_id: "input", kind: "user_message", source: "user", payload: "Inspect the fixture" }), hostWorkTurn };
-    const step = {
-      ...makeItem({
-        item_id: "step", kind: "tool_call", payload: "Inspect fixture",
-        created_at: "2026-12-14T12:00:01Z",
-        started_at: stepStartedAt,
-      }),
-      hostWorkTurn,
-    };
-    const { rerender } = render(<TimelineView items={[input]} turnActive={active} />);
-    rerender(<TimelineView items={[input, step]} turnActive={active} />);
-    const result = {
-      ...makeItem({
-        item_id: "result", kind: "tool_call_output", payload: "Done",
-        created_at: "2026-12-14T12:00:04Z",
-        ended_at: resultEndedAt,
-      }),
-      hostWorkTurn,
-    };
-    rerender(<TimelineView items={[input, step, result]} turnActive={active} />);
-    expect(runToggle().textContent).toBe(label);
-  });
-
   it("keeps parent work and reply visible through a background wait and opens a new live block after the return", () => {
     const now = Date.now();
     const startIso = new Date(now - 2_000).toISOString();
@@ -141,8 +34,7 @@ describe("work block expansion", () => {
 
     const answered = [prompt, ...tools, answer];
     const thinking = [...answered, makeItem({ item_id: "4.0", kind: "reasoning", payload: "", partial: true })];
-    const executing = [...thinking, makeItem({ item_id: "4.1", kind: "tool_call_output", payload: "", execPending: true })];
-    for (const items of [answered, thinking, executing]) {
+    for (const items of [answered, thinking]) {
       rerender(<TimelineView turnActive items={items} threadKey="parent" />);
       expect(screen.getByText(answer.payload)).toBeTruthy();
       expect(screen.getByText(/Verify build/)).toBeTruthy();
@@ -167,50 +59,6 @@ describe("work block expansion", () => {
     render(<TimelineView items={resumed} threadKey="parent" />);
     expect(screen.queryByText(/Working for/)).toBeNull();
     expect(screen.getAllByTestId("turn-toggle").map((toggle) => toggle.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
-  });
-
-  it("keeps an empty pending code_output inline until its completed server-stamped result arrives", () => {
-    const startedAt = Date.now() - 3_000;
-    const startedIso = new Date(startedAt).toISOString();
-    const prompt = makeItem({ item_id: "1.0", kind: "user_message", source: "user", payload: "Run a command" });
-    const pendingOut = makeItem({
-      item_id: "2.0",
-      kind: "tool_call_output",
-      payload: "",
-      started_at: startedIso,
-      ended_at: null,
-      execPending: true,
-      partial: true,
-    });
-    const { container, rerender } = render(
-      <TimelineView turnActive activeTurnStartedAt={startedIso} items={[prompt, pendingOut]} />,
-    );
-
-    expect(screen.getByTestId("pending-live-activity-window").textContent).toMatch(/Working for [34]s/);
-    expect(screen.queryByTestId("turn-toggle")).toBeNull();
-
-    const command = makeItem({
-      item_id: "1.1",
-      kind: "tool_call",
-      source: "run_command",
-      payload: '{"command":"true"}',
-      started_at: startedIso,
-      ended_at: startedIso,
-    });
-    rerender(<TimelineView turnActive activeTurnStartedAt={startedIso} items={[prompt, command, pendingOut]} />);
-    fireEvent.click(runToggle());
-    expect(screen.getByText(/Running for/)).toBeTruthy();
-
-    const completedOut = makeItem({
-      item_id: "2.0",
-      kind: "tool_call_output",
-      payload: "",
-      started_at: startedIso,
-      ended_at: startedIso,
-    });
-    rerender(<TimelineView items={[prompt, completedOut]} />);
-    revealCollapsedCards();
-    expect(container.querySelector('.timeline-item[data-item-id="2.0"]')).toBeTruthy();
   });
 
   it("retains a committed empty output with no duration after loading history", () => {

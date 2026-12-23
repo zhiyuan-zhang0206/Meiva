@@ -3,20 +3,15 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from datetime import datetime
-from typing import cast
 
 import pytest
 
-from base.clock.tests.fakes import clock_over, system_clock
-from base.clock.tests.manual_timers import ManualTimers
 from base.daemon import health
 from base.daemon.health_schema import OK, component
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.env.health_ports import DEFAULT_PORTS, health_port
 from base.paths import meiva_home
 from meiva_meta_harness.agent_host.daemon.tests._health_helpers import (
-    child_object,
     find_free_port,
     http_get,
     json_object,
@@ -41,93 +36,6 @@ async def test_healthz_returns_200_with_json_body() -> None:
         assert payload["readiness"] == "ok"
         assert payload["components"] == [{"name": "loop", "status": "ok"}]
         assert payload["degraded_reasons"] == []
-    finally:
-        await health.stop_health_server(server)
-
-
-def test_loop_progress_flips_stale_then_fresh_on_completed_unit() -> None:
-    timers = ManualTimers(100.0)
-    progress = health.LoopProgress("dispatch", timeout_s=5.0, clock=clock_over(timers))
-
-    assert progress.name == "dispatch"
-    assert progress.timeout_s == 5.0
-    assert progress.is_alive()
-
-    timers.advance(6.0)
-    assert not progress.is_alive()
-    assert progress.stale_for() == 6.0
-
-    progress.beat()
-    assert progress.is_alive()
-    assert progress.stale_for() == 0.0
-
-
-def test_loop_progress_snapshot_records_success_error_and_permanent_wedge() -> None:
-    progress = health.LoopProgress("resolution", timeout_s=60.0, clock=system_clock())
-    progress.mark_success()
-    progress.mark_error("loki unavailable")
-
-    before_wedge = progress.snapshot()
-    assert before_wedge["name"] == "resolution"
-    assert isinstance(before_wedge["stale_for"], float)
-    assert datetime.fromisoformat(cast(str, before_wedge["last_success_at"]))
-    last_error = cast(dict[str, str], before_wedge["last_error"])
-    assert last_error["message"] == "loki unavailable"
-    assert datetime.fromisoformat(last_error["at"])
-    assert before_wedge["wedged"] is False
-
-    progress.fail("resolution exceeded hard deadline")
-    progress.beat()
-    assert not progress.is_alive()
-    wedged_error = cast(dict[str, str], progress.snapshot()["last_error"])
-    assert wedged_error["message"] == "resolution exceeded hard deadline"
-    assert progress.snapshot()["wedged"] is True
-
-
-def test_liveness_group_reports_the_worst_loop() -> None:
-    timers = ManualTimers(10.0)
-    group = health.LivenessGroup(clock=clock_over(timers))
-    dispatch = group.register("dispatch", timeout_s=5.0)
-
-    timers.advance(3.0)
-    trim = group.register("trim", timeout_s=20.0)
-    timers.advance(3.0)
-    trim.beat()
-
-    assert group.stale_for() == 6.0
-    assert not group.is_alive()
-    assert set(group.snapshot()) == {"dispatch", "trim"}
-    assert set(group.snapshot()["dispatch"]) == {
-        "name",
-        "stale_for",
-        "last_success_at",
-        "last_error",
-        "consecutive_failures",
-        "wedged",
-    }
-    assert dispatch.is_alive() is False
-    assert trim.is_alive() is True
-
-
-@pytest.mark.asyncio
-async def test_healthz_group_exposes_loops_and_wedged_loop_is_not_masked() -> None:
-    port = find_free_port()
-    group = health.LivenessGroup(clock=system_clock())
-    dispatch = group.register("dispatch", timeout_s=60.0)
-    trim = group.register("trim", timeout_s=60.0)
-    dispatch.fail("dispatch exceeded hard deadline")
-    trim.beat()
-    server = await health.start_health_server(
-        "events_maintenance", home=meiva_home(), port=port, liveness=group, image=unknown_image()
-    )
-    try:
-        status, body = await http_get(port, "/healthz")
-        payload = json_object(body)
-        assert status == 503
-        loops = child_object(payload, "loops")
-        assert set(loops) == {"dispatch", "trim"}
-        assert child_object(loops, "dispatch")["wedged"] is True
-        assert child_object(loops, "trim")["wedged"] is False
     finally:
         await health.stop_health_server(server)
 

@@ -356,69 +356,6 @@ describe("unread boundary", () => {
     expect(fx.place).toHaveBeenCalledWith({ kind: "bounded-tail", row: { itemId: "1.0", rank: 0 } });
   });
 
-  it("opens on the first unread reply when compaction reused the partial departure's row id", () => {
-    const partial = row("6.0", { partial: true, payload: "Short start", source_message_id: "departure" });
-    const archived = { ...partial, item_id: "s1.boundary.5.0", partial: false, payload: "Completed before compaction", source_block_idx: 0 };
-    const reused = row("6.0", { source_message_id: "different-reply", source_block_idx: 0 });
-    const secondPrompt = { ...human, item_id: "5.0" };
-    const machine = machineFor(tailDeparture([partial]));
-    const fx = effects();
-    machine.step(inputs({
-      items: [archived, human, work, reply, secondPrompt, reused],
-      reveal: { ...showReply },
-    }), fx);
-    expect(fx.place).toHaveBeenCalledWith({ kind: "bounded-tail", row: { itemId: human.item_id, rank: 0 } });
-  });
-
-  it.each([false, true])("recognizes an archived streaming watermark whose delivery arrived later (new reply: %s)", (hasNewReply) => {
-    const partial = row("6.1", { partial: true, payload: "Full reply text", source_message_id: "departure" });
-    const otherBlock = row("s1.boundary.5.0", { source_message_id: "departure", source_block_idx: 0 });
-    const archived = { ...partial, item_id: "s1.boundary.5.1", partial: false, source_block_idx: 1 };
-    const machine = machineFor(tailDeparture([partial]));
-    const fx = effects();
-    const items = hasNewReply ? [otherBlock, archived, human, work, reply] : [otherBlock, archived];
-    machine.step(inputs({ items, reveal: { decided: true, itemId: archived.item_id } }), fx);
-    expect(fx.loadOlder).not.toHaveBeenCalled();
-    expect(fx.place).toHaveBeenCalledWith(hasNewReply
-      ? { kind: "bounded-tail", row: { itemId: human.item_id, rank: 0 } }
-      : TAIL);
-  });
-
-  it.each([
-    { suffix: " with new content", opensAtPrompt: true },
-    { suffix: "  \n", opensAtPrompt: false },
-  ])("uses the archived prompt only if the same streaming block appended content (%o)", ({ suffix, opensAtPrompt }) => {
-    const partial = row("6.0", { partial: true, payload: "Short start", source_message_id: "departure" });
-    const archivedPrompt = { ...human, item_id: "s1.boundary.4.0" };
-    const archived = {
-      ...partial, item_id: "s1.boundary.5.0", partial: false, source_block_idx: 0, payload: partial.payload + suffix,
-    };
-    const machine = machineFor(tailDeparture([human, partial]));
-    const fx = effects();
-    machine.step(inputs({
-      items: [archivedPrompt, archived],
-      reveal: { decided: true, itemId: archived.item_id },
-    }), fx);
-    expect(fx.place).toHaveBeenCalledWith(opensAtPrompt
-      ? { kind: "bounded-tail", row: { itemId: archivedPrompt.item_id, rank: 1 } }
-      : TAIL);
-  });
-
-  it("recognizes the same streaming block when it finalizes after an older reveal target", () => {
-    const older = row("0.0");
-    const partial = { ...reply, source_message_id: "departure", partial: true, payload: "Short start" };
-    const finalReply = {
-      ...reply, source_message_id: "departure", source_block_idx: 0,
-      reading_locator: "loc-final", payload: partial.payload + " with new content",
-    };
-    const machine = machineFor(tailDeparture([older, human, work, partial]));
-    const fx = effects();
-    machine.step(inputs({
-      items: [older, human, work, finalReply],
-      reveal: { ...showReply, itemId: older.item_id },
-    }), fx);
-    expect(fx.place).toHaveBeenCalledWith({ kind: "bounded-tail", row: { itemId: human.item_id, rank: 0 } });
-  });
 });
 
 describe("memory place", () => {

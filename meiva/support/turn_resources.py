@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Coroutine, Generator
-from contextlib import contextmanager
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -61,7 +60,6 @@ class HostedServiceResources:
         self._closed = False
         self._joined = False
         self._pending: set[asyncio.Task[object]] = set()
-        self._turns: set[asyncio.Task[object]] = set()
         self.failures: list[tuple[HostedTurnResources, BaseException]] = []
 
     async def turn(self) -> HostedTurnResources:
@@ -71,17 +69,6 @@ class HostedServiceResources:
             await self._tasks.__aenter__()
             self._started = True
         return HostedTurnResources(service=self)
-
-    @contextmanager
-    def hold_turn(self, task: asyncio.Task[object] | None) -> Generator[None]:
-        """Pool closure also waits for the actual roots that can create more resource work."""
-        if task is None:
-            raise RuntimeError("a hosted turn requires its actual task owner")
-        self._turns.add(task)
-        try:
-            yield
-        finally:
-            self._turns.discard(task)
 
     def watch(self, operation: Coroutine[object, Never, None], *, name: str) -> asyncio.Task[None]:
         """Start a subscription whose invocation consumes its observed result."""
@@ -145,23 +132,21 @@ class HostedServiceResources:
 
     @property
     def joined(self) -> bool:
-        return self._joined or (not self._started and not self._turns and not self._pending)
+        return self._joined or (not self._started and not self._pending)
 
     async def _wait_until_deadline(
         self, deadline: float
     ) -> tuple[set[asyncio.Task[object]], asyncio.CancelledError | None]:
         loop = asyncio.get_running_loop()
         cancellation: asyncio.CancelledError | None = None
-        pending: set[asyncio.Task[object]] = {
-            task for task in self._pending | self._turns if not task.done()
-        }
+        pending: set[asyncio.Task[object]] = {task for task in self._pending if not task.done()}
         while pending and loop.time() < deadline:
             try:
                 await asyncio.wait(pending, timeout=max(0, deadline - loop.time()))
-                pending = {task for task in self._pending | self._turns if not task.done()}
+                pending = {task for task in self._pending if not task.done()}
             except asyncio.CancelledError as error:
                 cancellation = error
-                pending = {task for task in self._pending | self._turns if not task.done()}
+                pending = {task for task in self._pending if not task.done()}
         return pending, cancellation
 
     async def aclose(self, *, deadline: float | None = None) -> None:

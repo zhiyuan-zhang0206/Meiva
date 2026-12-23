@@ -18,7 +18,7 @@ _COMPONENT_STATUSES = frozenset((OK, DEGRADED, DOWN))
 
 
 class Alive(Protocol):
-    """A loop heartbeat the envelope can ask for staleness (`Liveness`, `LivenessGroup`)."""
+    """A loop heartbeat the envelope can ask for staleness (`Liveness`)."""
 
     def is_alive(self) -> bool: ...
 
@@ -75,8 +75,8 @@ def render(
 
     Identity fields are caller-owned compatibility surface, so a caller-supplied
     value always wins over the derived envelope. ``stale_for`` is an explicit
-    stale signal for health sources without a ``Liveness`` or
-    ``LivenessGroup`` instance.
+    stale signal for health sources without a ``Liveness``
+    instance.
     """
     reasons = _degraded_reasons(components)
     stale = stale_for is not None or (liveness is not None and not liveness.is_alive())

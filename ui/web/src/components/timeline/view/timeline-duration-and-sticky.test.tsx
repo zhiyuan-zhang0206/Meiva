@@ -1,7 +1,7 @@
 import { fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, makeItem, render, revealCollapsedCards, timelineLayout } from "./timeline-test-mock";
+import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, makeItem, render, timelineLayout } from "./timeline-test-mock";
 vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock }));
 vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
 import { TimelineView } from "..";
@@ -93,7 +93,7 @@ describe("detail-block duration display", () => {
       ...makeItem({ kind: "user_message", source: "user", item_id: "65.0", payload: "second", created_at: sentIso2 }),
       browser_send_id: "web-send:second",
     };
-    const keepalive = { ...makeItem({ kind: "reasoning", item_id: "66.0", payload: "" }), llmWaiting: true, partial: true };
+    const keepalive = { ...makeItem({ kind: "reasoning", item_id: "66.0", payload: "" }), partial: true };
     const reply2 = makeItem({ kind: "assistant_message", item_id: "66.1", payload: "Reply 2" });
 
     const { rerender } = render(<TimelineView items={[first, reply1, second]} turnActive activeTurnStartedAt={sentIso2} />);
@@ -255,7 +255,6 @@ describe("detail-block duration display", () => {
 
   const runToggle = () => screen.getByTestId("turn-toggle");
   it.each([
-    ["model keepalive", { llmWaiting: true, partial: true }],
     ["empty reasoning start", { partial: true, started_at: new Date(Date.now() - 2_000).toISOString(), ended_at: null }],
   ])("shows a %s as an inline status until there are steps to expand", (_label, placeholder) => {
     render(
@@ -355,40 +354,6 @@ describe("detail-block duration display", () => {
       />,
     );
     expect(screen.getByTestId("pending-live-activity-window").textContent).toBe("Working for 3s");
-  });
-  it("includes invisible turn boundaries in the worked duration across the opening input", () => {
-    const start = "2026-12-04T05:00:00.000Z";
-    const reasonStart = "2026-12-04T05:00:02.000Z";
-    const reasonEnd = "2026-12-04T05:00:05.000Z";
-    const end = "2026-12-04T05:00:09.000Z";
-    const items = [
-      makeItem({ item_id: "1.0", kind: "system_note", payload: "", show_timestamp: false, runtimeTurnBoundary: "turn_opened", started_at: start, ended_at: start }),
-      makeItem({ item_id: "2.0", kind: "user_message", source: "user", payload: "start", started_at: start, ended_at: start }),
-      makeItem({ item_id: "3.0", kind: "reasoning", payload: "thinking", started_at: reasonStart, ended_at: reasonEnd }),
-      makeItem({ item_id: "4.0", kind: "system_note", payload: "", show_timestamp: false, runtimeTurnBoundary: "turn_ended", started_at: end, ended_at: end }),
-    ];
-    const { container, rerender } = render(<TimelineView items={items} />);
-    expect(runToggle().textContent).toBe("Worked for 9s");
-    fireEvent.click(runToggle());
-    expect(container.querySelector('[data-item-id="1.0"], [data-item-id="4.0"]')).toBeNull();
-    expect(container.querySelector('[data-item-id="3.0"]')).not.toBeNull();
-
-    rerender(<TimelineView items={[items[0], items[3]]} />);
-    expect(screen.queryByTestId("turn-toggle")).toBeNull();
-    expect(container.querySelector('[data-item-id="1.0"], [data-item-id="4.0"]')).toBeNull();
-  });
-
-  it("ends the work block at its last work item when a visible reply precedes the turn end", () => {
-    const start = "2026-12-04T05:00:00.000Z";
-    const reasonEnd = "2026-12-04T05:00:04.000Z";
-    const end = "2026-12-04T05:00:09.000Z";
-    render(<TimelineView items={[
-      makeItem({ item_id: "1.0", kind: "system_note", payload: "", show_timestamp: false, runtimeTurnBoundary: "turn_opened", started_at: start, ended_at: start }),
-      makeItem({ item_id: "2.0", kind: "reasoning", payload: "thinking", started_at: start, ended_at: reasonEnd }),
-      makeItem({ item_id: "3.0", kind: "assistant_message", payload: "answer", reply_mode: "naive", started_at: reasonEnd, ended_at: end }),
-      makeItem({ item_id: "4.0", kind: "system_note", payload: "", show_timestamp: false, runtimeTurnBoundary: "turn_ended", started_at: end, ended_at: end }),
-    ]} />);
-    expect(screen.getAllByTestId("turn-toggle").map((heading) => heading.textContent)).toEqual(["Worked for 4s"]);
   });
 });
 
@@ -530,13 +495,13 @@ describe("TimelineView header scrolling scope", () => {
     });
     const work = Array.from({ length: 15 }, (_, index) => ({
       ...makeItem({ item_id: `2.${index}`, kind: "reasoning", payload: `Step ${index}` }),
-      source_message_id: `work-${index}`, source_block_idx: 0,
+      inbound_id: 100 + index,
     }));
     const { container } = render(<div style={{ width: 390 }}><TimelineView threadKey="42" items={[
       ...work,
       makeItem({ item_id: "3.0", kind: "assistant_message", payload: "Ready" }),
       { ...makeItem({ item_id: "4.0", kind: "user_message", source: "user", payload: "Question" }), quote: {
-        source_agent_id: 42, source_item_id: "2.4", source_message_id: "work-4", author: "Agent", created_at: "", text: "Step 4", source_block_idx: 0,
+        source_agent_id: 42, source_item_id: "2.4", source_inbound_id: 104, author: "Agent", created_at: "", text: "Step 4",
       } },
     ]} /></div>);
     fireEvent.click(container.querySelector('[data-quote-exclude] button')!);
@@ -565,53 +530,7 @@ describe("TimelineView header scrolling scope", () => {
   });
 });
 
-it("renders zero-step Host prompts as a human bubble followed by Working", () => {
-  const prompt = {
-    ...makeItem({ kind: "user_message", source: "user", item_id: "h10.0", payload: "hello" }),
-    hostWorkTurn: { id: "host-1", active: true, startedAt: null, endedAt: null },
-  };
-  render(<TimelineView items={[prompt]} turnActive />);
-  const bubble = screen.getByTestId("user-message-bubble");
-  const header = screen.getByTestId("pending-live-activity-window");
-  expect(bubble.textContent).toBe("hello");
-  expect(header.textContent).toBe("Working");
-  expect(bubble.compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-});
-
-it("keeps the running Agent card in the merged work block and settles the complete span", () => {
-  const now = Date.now();
-  const prior = {
-    ...makeItem({ kind: "system_note", note_type: "platform_notice", source: "schedule", item_id: "h10.0", payload: "Schedule", created_at: null }),
-    hostWorkTurn: { id: "host-1", active: false, startedAt: new Date(now - 180_000).toISOString(), endedAt: new Date(now - 120_000).toISOString() },
-  };
-  const sender = "agent:0190a000-0000-7000-8000-00000000f00f";
-  const running = {
-    ...makeItem({ kind: "system_note", note_type: "peer_message", source: `${sender}?label=Gateway+Sessions&alias=9103`, input_sender_alias: "9103", item_id: "h11.0", payload: "Message", created_at: null }),
-    hostWorkTurn: { id: "host-2", active: true, startedAt: new Date(now - 60_000).toISOString(), endedAt: null },
-  };
-  const queued = {
-    ...makeItem({ kind: "system_note", note_type: "peer_message", source: sender, item_id: "h12.0", payload: "Queued", created_at: null }),
-    hostWorkTurn: { id: "host-3", active: false, startedAt: null, endedAt: null },
-  };
-  const { rerender } = render(<TimelineView items={[prior, running, queued]} turnActive />);
-  expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
-  expect(screen.getByTestId("turn-toggle").textContent).toContain("Working for 3m");
-  revealCollapsedCards();
-  const card = screen.getByText("Peer message · Gateway Sessions (#9103)");
-  expect(card.closest("[data-virtual-group]")).toBe(screen.getByTestId("turn-toggle").closest("[data-virtual-group]"));
-  const settled = { ...running, hostWorkTurn: { ...running.hostWorkTurn, active: false, endedAt: new Date(now).toISOString() } };
-  rerender(<TimelineView items={[prior, settled, queued]} />);
-  expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
-  expect(screen.getByTestId("turn-toggle").textContent).toContain("Worked for 3m");
-});
-
-describe("steered hostWorkTurn split TurnBlocks", () => {
-  const hostWorkTurn = {
-    id: "host-live:agent:0:56",
-    active: true,
-    startedAt: "2026-12-15T16:00:00.000Z",
-    endedAt: null,
-  };
+describe("work blocks split by replies", () => {
   const heights: Record<string, number> = {
     "0.0": 36,
     "2.0": 2336,
@@ -620,11 +539,11 @@ describe("steered hostWorkTurn split TurnBlocks", () => {
   };
   const baseItems = [
     makeItem({ item_id: "0.0", kind: "user_message", source: "user", payload: "initial prompt" }),
-    { ...makeItem({ item_id: "1.0", kind: "reasoning", payload: "work run 1" }), hostWorkTurn },
+    makeItem({ item_id: "1.0", kind: "reasoning", payload: "work run 1" }),
     makeItem({ item_id: "2.0", kind: "assistant_message", payload: "public reply 1" }),
-    { ...makeItem({ item_id: "3.0", kind: "reasoning", payload: "work run 2" }), hostWorkTurn },
+    makeItem({ item_id: "3.0", kind: "reasoning", payload: "work run 2" }),
     makeItem({ item_id: "4.0", kind: "assistant_message", payload: "public reply 2" }),
-    { ...makeItem({ item_id: "5.0", kind: "reasoning", payload: "work run 3" }), hostWorkTurn },
+    makeItem({ item_id: "5.0", kind: "reasoning", payload: "work run 3" }),
     makeItem({ item_id: "6.0", kind: "assistant_message", payload: "public reply 3" }),
   ];
 

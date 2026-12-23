@@ -25,8 +25,7 @@ reader loads present only the top ring without a competing bottom `Working for X
 Background paging retains its existing invisible presentation.
 
 Once the source is ready and no reader older-page load is active, an active turn
-whose triggering message is on the timeline (see "A queued message is not work in
-progress" in [deep collapse](deep-collapse.md)) with no group or only a trailing human
+whose triggering message is on the timeline, with no group or only a trailing human
 prompt presents the inline
 `PendingLiveActivityWindow` (`Working for Xs` led by the working ring, matching
 `TurnBlock`'s collapsed header geometry without a disclosure chevron). A real

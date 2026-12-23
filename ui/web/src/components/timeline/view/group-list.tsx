@@ -193,19 +193,16 @@ export function useTimelineGroupWindow({
 
   const running = turnActive || attachedRunning;
   const activeGroup = groups.length - 1;
-  const hasActiveHostWork = groups.some((group) => group.kind === "turn" &&
-    group.hostActive === true);
   const groupEntries = useMemo<GroupEntry[]>(() => groups.map((group, index) => {
     const groupKey = activeTurnKeys.turnOverrideKeys[index];
     const virtualKey = activeTurnKeys.virtualKeys[index];
     // meiva:note
     // A turn's details open only by a manual toggle, which holds when the turn settles.
     // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
-    const isLiveTurn = group.kind === "turn" &&
-      (group.hostActive ?? (running && !hasActiveHostWork && index === activeGroup));
+    const isLiveTurn = group.kind === "turn" && running && index === activeGroup;
     const runExpanded = group.kind === "turn" && group.hasDetails && turnOverrides.get(groupKey) === true;
     return { group, groupKey, virtualKey, isLiveTurn, runExpanded };
-  }), [groups, activeTurnKeys, turnOverrides, running, activeGroup, hasActiveHostWork]);
+  }), [groups, activeTurnKeys, turnOverrides, running, activeGroup]);
 
   const renderedRows = groupEntries.reduce(
     (total, { group, runExpanded }) =>
@@ -334,8 +331,7 @@ export function TimelineGroupList({
     return null;
   }, [items]);
   const lastKnownMs = trailingMessagesSinceMs(groups) ?? lastItemTimeMs;
-  const hostInput = lastGroup?.kind === "single" && lastGroup.member.item.hostWorkTurn;
-  const emptyBlockStartMs = hostInput ? activeTurnStartedAtMs :
+  const emptyBlockStartMs =
     activeTurnStartedAtMs === null
       ? lastKnownMs
       : Math.max(activeTurnStartedAtMs, lastKnownMs ?? activeTurnStartedAtMs);
@@ -365,14 +361,11 @@ export function TimelineGroupList({
                 memberIds={group.members.map((m) => m.item.item_id)}
                 memberRanks={group.members.map((m) => `${m.rank}:${m.item.item_id}`)}
                 summary={group.summary}
-                hasHostNote={group.members.some(({ item }) => item.hostWorkTurn && item.kind === "assistant_message")}
                 hasDetails={group.hasDetails}
                 expanded={runExpanded}
                 onToggle={toggleTurn}
                 turnActive={isLiveTurn}
-                hostTurn={group.hostActive !== null}
-                queued={group.members.some(({ item }) => item.queued)}
-                activeTurnStartedAtMs={isLiveTurn && group.hostActive === null && !attachedRunning ? emptyBlockStartMs : null}
+                activeTurnStartedAtMs={isLiveTurn && !attachedRunning ? emptyBlockStartMs : null}
                 liveWindow={isLiveTurn}
                 displayRank={anchor.rank}
               >
