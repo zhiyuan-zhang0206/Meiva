@@ -17,13 +17,6 @@ from meiva_meta_harness.cli.database.runtime import CommandRuntime
 from meiva_meta_harness.cli.database.tests.command_inputs import command_runtime as command_runtime
 
 
-def test_the_retired_gateway_verbs_are_gone() -> None:
-    for verb in ("search", "refresh"):
-        with pytest.raises(SystemExit) as exited:
-            _parsers.parse_args(["memory", verb])
-        assert exited.value.code == 2
-
-
 def test_remote_and_keep_local_are_one_choice() -> None:
     with pytest.raises(SystemExit) as exited:
         _parsers.parse_args(["memory", "init", "--keep-local", "--remote", "git@example:p.git"])

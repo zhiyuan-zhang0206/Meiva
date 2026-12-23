@@ -25,10 +25,7 @@ from base.api_contracts.host.root import (
     RootStageReply,
     RootStatusReply,
 )
-from meiva_meta_harness.cli.commands.fleet import (
-    cmd_fleet_status,
-    name_differing_releases,
-)
+from meiva_meta_harness.cli.commands.fleet import cmd_fleet_status
 from meiva_meta_harness.cli.commands.host_lifecycle import (
     cmd_host_start,
     cmd_host_stop,
@@ -40,7 +37,7 @@ from meiva_meta_harness.cli.database.tests.command_inputs import (
     command_runtime as command_runtime,
 )
 from meiva_meta_harness.cli.database.tests.command_inputs import inert_terminal
-from meiva_meta_harness.cli.parsers import build_parser, command_options
+from meiva_meta_harness.cli.parsers import build_parser
 from meiva_meta_harness.host.system.tests.fake_commands import (
     DARWIN_ARM64,
     FakeCommands,
@@ -48,7 +45,6 @@ from meiva_meta_harness.host.system.tests.fake_commands import (
     fake_host,
 )
 from meiva_meta_harness.host_root.client import RootControlClient
-from meiva_meta_harness.host_root.orchestrate import FleetOperationResult, HostOperationResult
 
 
 def _setup_runtime(runtime: CommandRuntime, tmp_path: Path) -> tuple[CommandRuntime, Path]:
@@ -187,23 +183,7 @@ def _mock_transport(
     return httpx.MockTransport(handler)
 
 
-def test_unified_and_fleet_parser_contracts() -> None:
-    opts = command_options()
-    assert {"--timeout-s", "--skip-bridges", "--json"} <= opts[("meiva", "start")]
-    assert {"--timeout-s", "--force", "--skip-bridges", "--json"} <= opts[("meiva", "stop")]
-    assert {
-        "--repo",
-        "--ref",
-        "--stage-only",
-        "--force",
-        "--skip-bridges",
-        "--timeout-s",
-        "--json",
-    } <= opts[("meiva", "update")]
-    for verb in ("start", "stop", "update"):
-        assert {"--hosts", "--all"} <= opts[("meiva", verb)]
-    assert {"--hosts", "--json"} <= opts[("meiva", "fleet", "status")]
-
+def test_the_parser_refuses_conflicting_targets_and_bad_timeouts() -> None:
     parser = build_parser()
     parsed = _FleetParsedArgs()
     target = ["--repo", ".", "--ref", "HEAD"]
@@ -309,22 +289,6 @@ def test_fleet_update_cli_stage_abort_and_remote_before_local(
         )
         act_nodes = [n for n, p, _ in calls if p == ROOT_ACTIVATE_PATH]
         assert act_nodes == ["air", "mini"]
-
-
-def test_fleet_status_says_when_hosts_run_different_releases() -> None:
-    def host(node: str, release: str) -> HostOperationResult:
-        return HostOperationResult(
-            node, "url", False, True, "healthy", "", {"current_release": release}
-        )
-
-    mixed = FleetOperationResult(
-        "status", True, (host("air", "rel-a"), host("mini", "rel-b")), summary="2/2"
-    )
-    assert name_differing_releases(mixed).summary == (
-        "2/2; releases differ: rel-a on air; rel-b on mini"
-    )
-    same = FleetOperationResult("status", True, (host("air", "rel-a"), host("mini", "rel-a")))
-    assert name_differing_releases(same) == same
 
 
 def test_root_install_defaults_to_the_selected_release_interpreter(

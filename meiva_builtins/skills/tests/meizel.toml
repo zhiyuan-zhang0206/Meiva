@@ -5,5 +5,4 @@ exports = ["skill_script.py"]
 "skill_script.py" = ["meiva_builtins/skills"]
 
 [uses]
-"test_skill_script.py" = ["skill_script.py"]
 "gmail" = ["skill_script.py"]

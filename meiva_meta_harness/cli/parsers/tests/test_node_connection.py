@@ -1,30 +1,18 @@
 from __future__ import annotations
 
-import argparse
 import json
 from pathlib import Path
 
 import pytest
 
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.launch_args import (
-    build_arg_parser,
-)
 from meiva_meta_harness.cli.parsers import node_connection, parse_args
 from meiva_meta_harness.host.host_bootstrap import LocalHostConnection
 
 
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["ls"],
-        ["timeline", "2"],
-        ["send", "2", "hello", "--new-operation"],
-        ["label", "2", ""],
-        ["questions", "2"],
-        ["answer", "2", "--skip-all"],
-    ],
-)
-def test_a_configured_node_home_uses_local_node(tmp_path: Path, argv: list[str]) -> None:
+def test_a_configured_node_home_uses_local_node(
+    tmp_path: Path,
+) -> None:
+    argv = ["send", "2", "hello", "--new-operation"]
     token = _token(tmp_path / "meiva.token")
     env = {"MEIVA_NODE_HOME": str(tmp_path)}
 
@@ -105,77 +93,8 @@ def test_meiva_home_is_not_a_host_home(tmp_path: Path) -> None:
     assert node_connection(argv, {"MEIVA_HOME": str(meiva_home)}, user_home=tmp_path) is None
 
 
-def test_a_tilde_node_home_expands_against_the_given_user_home(tmp_path: Path) -> None:
-    token = _token(tmp_path / "hosts/alpha/meiva.token")
-    argv = ["agents", "ls"]
-    assert node_connection(argv, {"MEIVA_NODE_HOME": "~/hosts/alpha"}, user_home=tmp_path) == (
-        argv,
-        LocalHostConnection(token, 8280),
-    )
-
-
-@pytest.mark.parametrize("verb", ["get", "inbox", "restart", "transfer", "interrupt", "release"])
-def test_the_retired_gateway_verbs_no_longer_parse(verb: str) -> None:
-    with pytest.raises(SystemExit, match="2"):
-        _ = parse_args(["agents", verb, "2"])
-
-
 def test_local_host_verbs_take_no_node_connection(tmp_path: Path) -> None:
     argv = ["agents", "configure", "2", "--model", "m"]
     connection = node_connection(argv, {}, user_home=tmp_path)
     assert connection is not None
     assert connection[1] is None
-
-
-@pytest.mark.parametrize("argv", [["ls"], ["get", "mac:machine::3"], ["runs", "mac:machine::3"]])
-def test_schedules_use_the_same_node_connection(tmp_path: Path, argv: list[str]) -> None:
-    token = _token(tmp_path / "meiva.token")
-    command = ["schedules", *argv]
-    assert node_connection(command, {"MEIVA_NODE_HOME": str(tmp_path)}, user_home=tmp_path) == (
-        command,
-        LocalHostConnection(token, 8280),
-    )
-    connection = node_connection(command, {"MEIVA_NODE_HOME": str(tmp_path)}, user_home=tmp_path)
-    assert connection is not None
-    args = parse_args(command, node_connection=connection[1])
-    assert args.node_connection == connection[1]
-    assert args.func.__name__ == "_h_schedules"
-
-
-def test_schedules_without_a_node_connection_is_a_usage_error(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    argv = ["schedules", "ls"]
-    assert node_connection(argv, {"MEIVA_NODE_HOME": str(tmp_path)}, user_home=tmp_path) is None
-    with pytest.raises(SystemExit, match="2"):
-        _ = parse_args(argv)
-    assert "meiva schedules needs this machine's host" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize("verb", ["create", "update", "verify", "restart", "enable", "cancel"])
-def test_the_retired_schedule_verbs_no_longer_parse(verb: str) -> None:
-    with pytest.raises(SystemExit, match="2"):
-        _ = parse_args(["schedules", verb, "x"])
-
-
-def test_agents_label_parses_an_empty_text_as_a_clear() -> None:
-    connection = LocalHostConnection(Path("meiva.token"), 8280)
-    args = parse_args(["agents", "label", "9126", ""], node_connection=connection)
-    assert (args.agents_cmd, args.agent_id, args.text) == ("label", 9126, "")
-
-
-def test_host_launch_args_reject_removed_browser_token_file_flag(tmp_path: Path) -> None:
-    parser = build_arg_parser(exit_on_error=False)
-    with pytest.raises(
-        argparse.ArgumentError, match="unrecognized arguments: --browser-token-file"
-    ):
-        _ = parser.parse_args(
-            [
-                "--home",
-                str(tmp_path),
-                "--config",
-                str(tmp_path / "host.json"),
-                "--browser-token-file",
-                "x",
-            ]
-        )

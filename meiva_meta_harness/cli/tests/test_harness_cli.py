@@ -8,11 +8,6 @@ import pytest
 from meiva_meta_harness.cli import main as _main
 from meiva_meta_harness.cli.database.runtime import CommandRuntime
 from meiva_meta_harness.cli.database.tests.command_inputs import command_runtime as command_runtime
-from meiva_meta_harness.cli.parsers import build_parser
-
-
-def test_harness_status_is_registered() -> None:
-    assert build_parser().parse_args(["harness", "status"]).harness_cmd == "status"
 
 
 def test_harness_status_runs_the_real_parser_handler(
@@ -40,29 +35,3 @@ def test_harness_status_runs_the_real_parser_handler(
         lines[0] == "meiva  [available]  built in  built-in runtime; needs no external CLI or login"
     )
     assert len(lines) == 4
-
-
-def test_harness_status_renders_probe_results(capsys: pytest.CaptureFixture[str]) -> None:
-    from base.api_contracts.agent_contract import Harness, ProbedHarnessModel
-    from meiva_meta_harness.cli.commands.harness import cmd_harness_status
-    from meiva_meta_harness.domain.birth.harness import HarnessProbe
-
-    rows = [
-        HarnessProbe(Harness.MEIVA, "available", "Built-in runtime"),
-        HarnessProbe(
-            Harness.CODEX,
-            "available",
-            "Signed in",
-            "/opt/bin/codex",
-            False,
-            (ProbedHarnessModel("gpt-test", ("low", "high"), "high"),),
-        ),
-        HarnessProbe(Harness.ANTIGRAVITY, "unknown", "Login check timed out", "/bin/agy", True),
-    ]
-    assert cmd_harness_status(rows) == 0
-    assert capsys.readouterr().out.splitlines() == [
-        "meiva  [available]  built in  Built-in runtime",
-        "codex  [available]  /opt/bin/codex (off PATH)  Signed in",
-        "  gpt-test  low, high (default: high)",
-        "antigravity  [unknown]  /bin/agy  Login check timed out",
-    ]

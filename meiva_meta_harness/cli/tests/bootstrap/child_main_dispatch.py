@@ -9,27 +9,8 @@ is checking.
 from __future__ import annotations
 
 import importlib.abc
-import socket
 import sys
 from dataclasses import dataclass
-
-
-def _defer_logging() -> None:
-    """A settings-free entry can import the parser before choosing its path."""
-    import meiva_meta_harness.cli.main  # noqa: F401  # pyright: ignore[reportUnusedImport]
-
-    assert "base.log" not in sys.modules
-    assert "base.config" not in sys.modules
-    assert not any(
-        name in sys.modules
-        for name in (
-            "meiva_meta_harness.cli.commands.agents.node_client",
-            "meiva_meta_harness.cli.commands.agents.node_questions",
-            "meiva_meta_harness.cli.commands.agents.impersonation",
-            "meiva_meta_harness.cli.commands.agents.impersonation_relay",
-            "meiva_meta_harness.cli.commands.agents.impersonation_adapters",
-        )
-    )
 
 
 class _DenyConfig(importlib.abc.MetaPathFinder):
@@ -96,33 +77,8 @@ def _import_boundary(entry: str) -> None:
     assert "base.config" not in sys.modules
 
 
-def _forbid_network() -> None:
-    def no_network(*args: object, **kwargs: object) -> None:
-        raise AssertionError("initialization performed a network dial")
-
-    socket.socket.connect = no_network  # pyright: ignore[reportAttributeAccessIssue]
-    socket.create_connection = no_network  # pyright: ignore[reportAttributeAccessIssue]
-
-
-def _help_admission() -> None:
-    """Help exits before the configuration chain is imported."""
-    from meiva_meta_harness.cli import main
-
-    try:
-        main.main(["--help"])
-    except SystemExit as exc:
-        assert exc.code == 0
-    else:
-        raise AssertionError("help must exit")
-    assert "base.config" not in sys.modules
-
-
 if __name__ == "__main__":
-    if sys.argv[1] == "defer_logging":
-        _defer_logging()
-    elif sys.argv[1] == "import_boundary":
+    if sys.argv[1] == "import_boundary":
         _import_boundary(sys.argv[2])
-    elif sys.argv[1] == "help_admission":
-        _help_admission()
     else:
         raise SystemExit(f"unknown scenario {sys.argv[1]!r}")

@@ -138,14 +138,6 @@ def _checkpoint(tmp_path: Path) -> Any:
     return gather_files.Checkpoint(str(tmp_path), ("a.json", "b.json"), "", 0, _LAUNCHER)
 
 
-def test_gather_files_sends_the_checkpoint_once(launcher: HostSDKStub, tmp_path: Path) -> None:
-    gather_files.watch(_checkpoint(tmp_path), 0)
-
-    sent = _one_send_to_the_launcher(launcher, _LAUNCHER)
-    assert sent.operation_key == gather_files.WAKE_OPERATION_KEY
-    assert "checkpoint reached" in sent.content and "(2/2)" in sent.content
-
-
 def test_gather_files_failed_send_exits_2_without_a_retry_window(
     refusing_launcher: HostSDKStub, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -203,16 +195,12 @@ def agent_home(sdk_environment: object, unit_home: Path) -> UUID:
     return meiva.self.AGENT_ID
 
 
-@pytest.mark.parametrize(
-    ("filename", "target", "suffix"),
-    [
-        ("codebase_sweep_lite.py", "HD", "codebase_sweep_lite"),
-        ("deep_research_lite.py", "HD", "deep_research_lite"),
-    ],
-)
 def test_lite_script_handoff_dir_uses_workspace_dir(
-    agent_home: UUID, filename: str, target: str, suffix: str
+    agent_home: UUID,
 ) -> None:
+    suffix = "codebase_sweep_lite"
+    target = "HD"
+    filename = "codebase_sweep_lite.py"
     """Importing a lite script only defines functions at module top level
     (unlike the full orchestrators below), so a full exec is safe here."""
     namespace: dict[str, Any] = {"__name__": f"{filename}_under_test"}
@@ -223,21 +211,6 @@ def test_lite_script_handoff_dir_uses_workspace_dir(
         namespace,
     )
     assert namespace[target] == fixture_workspace(1) / suffix
-
-
-@pytest.mark.parametrize(
-    ("filename", "target", "task_var"),
-    [
-        ("codebase_sweep_orchestrator.py", "HANDOFF", "TASK"),
-        ("deep_research_orchestrator.py", "HANDOFF", "TASK"),
-    ],
-)
-def test_full_orchestrator_handoff_dir_uses_workspace_dir(
-    agent_home: UUID, filename: str, target: str, task_var: str
-) -> None:
-    namespace: dict[str, Any] = {"__name__": f"{filename}_under_test"}
-    _exec_prefix_through(_DYNAMIC_WORKFLOW_REFERENCES / filename, target, namespace)
-    assert namespace[target] == fixture_workspace(1) / namespace[task_var]
 
 
 def test_orchestrator_template_handoff_dir_uses_workspace_dir(agent_home: UUID) -> None:

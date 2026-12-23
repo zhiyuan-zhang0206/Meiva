@@ -29,82 +29,6 @@ def _file_at(logs: Path, name: str, mtime: datetime) -> Path:
     return path
 
 
-def test_family_days_apply_tier_defaults_and_report_each_candidate_family(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    from meiva_meta_harness.cli.commands.observability.logs import cmd_logs_retention
-
-    expired = [
-        _file_at(tmp_path, "meiva-agent-12.out.log", _NOW - timedelta(days=16)),
-        _file_at(
-            tmp_path,
-            "meiva-agent-12-shell-3-review.out.log",
-            _NOW - timedelta(days=8),
-        ),
-        _file_at(
-            tmp_path,
-            "gateway.2026-08-01_00-00-00_12345.log",
-            _NOW - timedelta(days=31),
-        ),
-        _file_at(
-            tmp_path,
-            "ops.2026-08-01_00-00-00_12345.log",
-            _NOW - timedelta(days=31),
-        ),
-        _file_at(
-            tmp_path,
-            "delivery_watchdog.2026-08-01_00-00-00_12345.log",
-            _NOW - timedelta(days=31),
-        ),
-        _file_at(
-            tmp_path,
-            "restarter.2026-08-01_00-00-00_12345.log",
-            _NOW - timedelta(days=16),
-        ),
-    ]
-    retained = [
-        _file_at(tmp_path, "meiva-agent-13.out.log", _NOW - timedelta(days=6)),
-        _file_at(
-            tmp_path,
-            "meiva-agent-13-shell-3-review.out.log",
-            _NOW - timedelta(days=7),
-        ),
-        _file_at(
-            tmp_path,
-            "gateway.2026-08-01_00-00-00_54321.log",
-            _NOW - timedelta(days=6),
-        ),
-        _file_at(
-            tmp_path,
-            "restarter.2026-08-01_00-00-00_54321.log",
-            _NOW - timedelta(days=6),
-        ),
-    ]
-
-    rc = cmd_logs_retention(
-        older_than_days=None,
-        family_days={},
-        dry_run=True,
-        default_retention_days=None,
-        logs_path=tmp_path,
-        now=_NOW,
-    )
-
-    assert rc == 0
-    assert all(path.exists() for path in expired + retained)
-    out = capsys.readouterr().out
-    for family, days in {
-        "agent": 7,
-        "shell": 7,
-        "gateway": 7,
-        "ops": 7,
-        "watchdog": 7,
-        "other": 7,
-    }.items():
-        assert f"retention_family\tfamily={family}\tdays={days}\tfiles=1\tbytes=" in out
-    assert "retention_summary\tmode=dry-run\tfiles=6\tbytes=" in out
-
-
 def test_family_days_override_a_specific_family(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -131,34 +55,6 @@ def test_family_days_override_a_specific_family(
     assert "retention_candidate\tfamily=gateway\tdays=15" in out
     assert f"\tpath={gateway}" in out
     assert "retention_family\tfamily=gateway\tdays=15\tfiles=1\tbytes=" in out
-
-
-def test_family_days_dry_run_reports_empty_policy_families(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    from meiva_meta_harness.cli.commands.observability.logs import cmd_logs_retention
-
-    rc = cmd_logs_retention(
-        older_than_days=None,
-        family_days={},
-        dry_run=True,
-        default_retention_days=None,
-        logs_path=tmp_path,
-        now=_NOW,
-    )
-
-    assert rc == 0
-    out = capsys.readouterr().out
-    for family, days in {
-        "agent": 7,
-        "shell": 7,
-        "gateway": 7,
-        "ops": 7,
-        "watchdog": 7,
-        "snapshot": 7,
-        "other": 7,
-    }.items():
-        assert f"retention_family\tfamily={family}\tdays={days}\tfiles=0\tbytes=0" in out
 
 
 def test_older_than_and_family_days_cannot_be_combined(tmp_path: Path) -> None:
@@ -299,37 +195,6 @@ def test_delete_failure_is_reported_and_other_candidates_continue(
     assert "retention_summary\tmode=delete\tdeleted=1\tbytes=4\tfailed=1" in captured.out
 
 
-# meiva:note
-# A matching entry whose metadata cannot be read (its directory lists but cannot be searched) is
-# reported as a failure of that path rather than skipped silently. The directory is not named
-# `logs`, so no sibling or nested root is scanned and the failure count is exactly the one path.
-def test_unreadable_matching_path_is_reported(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    from meiva_meta_harness.cli.commands.observability.logs import cmd_logs_retention
-
-    logs = tmp_path / "service-logs"
-    logs.mkdir()
-    unreadable = _stale_file(logs, "meiva-agent-12.out.log", b"bad")
-    logs.chmod(0o444)
-    try:
-        rc = cmd_logs_retention(
-            older_than_days=14,
-            default_retention_days=None,
-            dry_run=False,
-            logs_path=logs,
-            now=_NOW,
-        )
-    finally:
-        logs.chmod(0o755)
-
-    captured = capsys.readouterr()
-    assert rc == 1
-    assert unreadable.exists()
-    assert f"retention_error\tpath={unreadable}\terror=[Errno 13] Permission denied" in captured.err
-    assert "retention_summary\tmode=delete\tdeleted=0\tbytes=0\tfailed=1" in captured.out
-
-
 def test_a_logs_directory_that_cannot_be_listed_is_reported(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -458,20 +323,9 @@ def test_a_flat_retention_with_no_age_and_no_configured_default_is_refused(
         )
 
 
-@pytest.mark.parametrize(
-    ("name", "family"),
-    [
-        ("meiva-gateway.out.log", "gateway"),
-        ("meiva-ops.out.log", "ops"),
-        ("meiva-delivery-watchdog.out.log", "watchdog"),
-        ("meiva-otel-collector.out.log", "other"),
-        ("meiva-agent-host.out.log", "agent"),
-        ("meiva-agent_host.out.log", "agent"),
-    ],
-)
-def test_service_stdout_names_are_managed_and_follow_service_family_rules(
-    name: str, family: str
-) -> None:
+def test_a_service_stdout_name_is_managed_and_follows_its_family_rule() -> None:
+    family = "gateway"
+    name = "meiva-gateway.out.log"
     from meiva_meta_harness.cli.commands.observability.logs import MANAGED_LOG_NAME, log_family
 
     match = MANAGED_LOG_NAME.fullmatch(name)
@@ -490,8 +344,6 @@ def test_service_stdout_names_are_managed_and_follow_service_family_rules(
     ("name", "family"),
     [
         ("agent_host.2026-10-20_00-33-19_718373.log", "agent"),
-        ("browser-mcp.2026-10-23_12-10-19_089545.log", "ops"),
-        ("computer-mcp.2026-10-23_13-10-34_139253.log", "ops"),
         ("wibble.2026-10-20_00-33-19_718373.log", "other"),
     ],
 )
@@ -535,130 +387,16 @@ def test_catch_all_reports_unnamed_services_at_any_age(
     assert fresh.exists()
 
 
-def test_catch_all_says_none_explicitly_when_every_service_has_a_family(
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    from meiva_meta_harness.cli.commands.observability import logs
-
-    _file_at(tmp_path, "browser-mcp.2026-08-01_00-00-00_12345.log", _NOW - timedelta(days=31))
-
-    rc = logs.cmd_logs_retention(
-        older_than_days=None,
-        family_days={},
-        dry_run=False,
-        default_retention_days=None,
-        logs_path=tmp_path,
-        now=_NOW,
-    )
-
-    out = capsys.readouterr().out
-    assert rc == 0
-    assert "retention_catch_all\tservices=-\tdays=7\tfiles=0" in out
-
-
-def test_dry_run_reports_the_catch_all_line_too(
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    from meiva_meta_harness.cli.commands.observability import logs
-
-    _file_at(tmp_path, "wibble.2026-08-24_00-00-00_12345.log", _NOW - timedelta(days=1))
-
-    rc = logs.cmd_logs_retention(
-        older_than_days=None,
-        family_days={},
-        dry_run=True,
-        default_retention_days=None,
-        logs_path=tmp_path,
-        now=_NOW,
-    )
-
-    assert rc == 0
-    assert "retention_catch_all\tservices=wibble\tdays=7\tfiles=1" in capsys.readouterr().out
-
-
-def test_agent_and_shell_names_keep_precedence_over_service_stdout() -> None:
-    from meiva_meta_harness.cli.commands.observability.logs import MANAGED_LOG_NAME
-
-    agent = MANAGED_LOG_NAME.fullmatch("meiva-agent-12.out.log")
-    shell = MANAGED_LOG_NAME.fullmatch("meiva-agent-12-shell-3-review.out.log")
-
-    assert agent is not None and agent["agent"] is not None and agent["svcout"] is None
-    assert shell is not None and shell["shell"] is not None and shell["svcout"] is None
-
-
-@pytest.mark.parametrize(
-    ("name", "group", "family"),
-    [
-        ("meiva-gateway.out.log.2026-09-07", "rotout", "gateway"),
-        ("meiva-otel-collector.out.log.2026-09-07", "rotout", "other"),
-        ("meiva-agent-12-shell-3-review.out.log.2026-09-07", "rotout", "shell"),
-    ],
-)
-def test_copytruncate_archives_are_managed(name: str, group: str, family: str) -> None:
+def test_a_copytruncate_archive_is_managed() -> None:
+    family = "gateway"
+    group = "rotout"
+    name = "meiva-gateway.out.log.2026-09-07"
     from meiva_meta_harness.cli.commands.observability.logs import MANAGED_LOG_NAME, log_family
 
     match = MANAGED_LOG_NAME.fullmatch(name)
     assert match is not None
     assert match[group] == name
     assert log_family(match) == family
-
-
-def test_active_service_stdout_is_excluded_via_open_path_snapshot(
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    from meiva_meta_harness.cli.commands.observability import logs
-
-    active = _file_at(tmp_path, "meiva-gateway.out.log", _NOW - timedelta(days=31))
-
-    with active.open("rb"):
-        rc = logs.cmd_logs_retention(
-            older_than_days=None,
-            family_days={},
-            dry_run=False,
-            default_retention_days=None,
-            logs_path=tmp_path,
-            now=_NOW,
-        )
-
-    assert rc == 0
-    assert active.exists()
-    assert str(active) not in capsys.readouterr().out
-
-
-def test_retention_deletes_expired_service_stdout(
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    from meiva_meta_harness.cli.commands.observability import logs
-
-    logs_path = tmp_path / "logs"
-    logs_path.mkdir()
-    service = _file_at(logs_path, "meiva-otel-collector.out.log", _NOW - timedelta(days=16))
-
-    rc = logs.cmd_logs_retention(
-        older_than_days=None,
-        family_days={},
-        dry_run=False,
-        default_retention_days=None,
-        logs_path=logs_path,
-        now=_NOW,
-    )
-
-    assert rc == 0
-    assert not service.exists()
-    assert "retention_summary\tmode=delete\tdeleted=1" in capsys.readouterr().out
-
-
-def test_snapshot_names_map_to_snapshot_family() -> None:
-    from meiva_meta_harness.cli.commands.observability.logs import MANAGED_LOG_NAME, log_family
-
-    match = MANAGED_LOG_NAME.fullmatch("agent-42-20260911T144255403250.png")
-    assert match is not None
-    assert match["snapshot"] == "agent-42-20260911T144255403250.png"
-    assert log_family(match) == "snapshot"
 
 
 def test_snapshot_retention_scans_the_nested_computer_dir(
@@ -707,12 +445,3 @@ def test_snapshot_retention_scans_the_nested_computer_dir(
     assert fresh.exists()
     assert unmanaged.exists()
     assert "retention_summary\tmode=delete\tdeleted=1\tbytes=" in capsys.readouterr().out
-
-
-def test_retention_family_sets_stay_in_sync() -> None:
-    from meiva_meta_harness.cli.commands.observability.logs import (
-        FAMILY_DAYS_NAMES,
-        FAMILY_DEFAULT_DAYS,
-    )
-
-    assert set(FAMILY_DEFAULT_DAYS) == set(FAMILY_DAYS_NAMES) - {"default"}

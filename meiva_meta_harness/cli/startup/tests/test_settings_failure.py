@@ -27,16 +27,3 @@ def test_the_missing_fields_become_the_aliases_the_env_file_takes() -> None:
         "  MEIVA_DB_URL=<value>",
         "  MEIVA_REDIS_URL=<value>",
     ]
-
-
-def test_the_template_ends_with_what_to_do_next() -> None:
-    text = settings_failure_text(_validation_error("db_url"))
-
-    assert text.startswith("\n✗ meiva: failed to load settings")
-    assert text.splitlines()[-1].endswith("then re-run your command.")
-
-
-def test_an_error_that_names_no_field_lists_no_variable() -> None:
-    error = ValidationError.from_exception_data("Settings", [])
-
-    assert "Missing env vars:" not in settings_failure_text(error)

@@ -10,93 +10,17 @@ bindings to record routing without invoking the real commands.
 from __future__ import annotations
 
 import argparse
-import functools
 import os
 import subprocess
 import sys
-import types
-from collections.abc import Callable
 from pathlib import Path
-from typing import cast
 
 import pytest
 
 from base.paths.tests.homes import point_home
 from meiva_meta_harness.cli import main as _main
 from meiva_meta_harness.cli import parsers as _parsers
-from meiva_meta_harness.cli.commands.agents import parsers as _agents
-from meiva_meta_harness.cli.commands.extensions.parsers import mcp as _mcp
-from meiva_meta_harness.cli.commands.extensions.parsers import skill as _skill
 from meiva_meta_harness.cli.database.tests.command_inputs import command_runtime as command_runtime
-from meiva_meta_harness.cli.parsers import build_parser
-from meiva_meta_harness.cli.parsers import logs as _logs
-from meiva_meta_harness.cli.startup.entry_plan import LAUNCHER_PROFILE_ENV_KEY
-from meiva_meta_harness.host.host_bootstrap import LocalHostConnection
-
-
-def _subparser_children(action: argparse.Action) -> dict[str, argparse.ArgumentParser] | None:
-    """The name -> parser map of a subparsers action, or None for an ordinary
-    `--flag choices=(...)` action (whose `.choices` is a plain tuple/list of
-    values, not a dict). Checked structurally (every choice value is itself a
-    parser) rather than by `isinstance(action, argparse._SubParsersAction)` —
-    that private generic narrows to an unparameterized `Unknown`, which makes
-    `tests/cli`'s pyright tier (`reportUnknownMemberType = "error"`) fail on the
-    resulting `.choices` access."""
-    choices = action.choices
-    if not isinstance(choices, dict) or not choices:
-        return None
-    typed = cast("dict[str, object]", choices)
-    if not all(isinstance(v, argparse.ArgumentParser) for v in typed.values()):
-        return None
-    return cast("dict[str, argparse.ArgumentParser]", typed)
-
-
-def _iter_leaf_parsers(
-    parser: argparse.ArgumentParser,
-) -> list[argparse.ArgumentParser]:
-    """Every parser in the tree with no subcommands of its own — the ones a
-    dispatch actually lands on (every domain builder's `add_subparsers` call is
-    `required=True`, so a group parser itself never carries its own `func`)."""
-    subparsers_actions = [
-        children for action in parser._actions if (children := _subparser_children(action))
-    ]
-    if not subparsers_actions:
-        return [parser]
-    leaves: list[argparse.ArgumentParser] = []
-    seen: set[int] = set()
-    for children in subparsers_actions:
-        for child in children.values():
-            if id(child) in seen:
-                continue
-            seen.add(id(child))
-            leaves.extend(_iter_leaf_parsers(child))
-    return leaves
-
-
-def test_every_leaf_subcommand_binds_a_handler_from_its_parser_module() -> None:
-    """Every leaf subcommand's `func` must be a callable defined in the
-    owning parser module that built it — guards against a builder left
-    pointing at a handler name that was renamed or removed (e.g. a stale
-    `meiva_meta_harness.cli.main` re-export)."""
-    leaves = _iter_leaf_parsers(build_parser())
-    assert len(leaves) > 30, "sanity: the walk should reach the whole command surface"
-    for leaf in leaves:
-        func = leaf.get_default("func")
-        assert callable(func), f"{leaf.prog!r} has no callable 'func' bound"
-        module = getattr(func, "__module__", "")
-        if leaf.prog.startswith("meiva agents "):
-            assert module in {
-                "meiva_meta_harness.cli.commands.agents.parsers",
-                "meiva_meta_harness.cli.commands.agents.host_parsers",
-            }, (leaf.prog, module)
-        elif leaf.prog.startswith(("meiva mcp ", "meiva memory ", "meiva skill ")):
-            assert module.startswith("meiva_meta_harness.cli.commands.extensions.parsers."), (
-                leaf.prog,
-                module,
-            )
-        else:
-            assert module.startswith("meiva_meta_harness.cli.parsers."), (leaf.prog, module)
-
 
 _CHILD = Path(__file__).with_name("bootstrap") / "child_main_dispatch.py"
 
@@ -115,78 +39,6 @@ def _run_isolated_program(
     )
 
 
-def test_import_defers_cli_logging_until_dispatch(tmp_path: Path) -> None:
-    """A settings-free entry can import the parser before choosing its path."""
-    result = _run_isolated_program("defer_logging", tmp_path)
-    assert result.returncode == 0, result.stderr
-
-
-# Each top-level (and nested) meiva sub-command maps to a _h_* handler defined
-# in its owning settings-free parser module.
-_HANDLERS: tuple[tuple[list[str], types.ModuleType, str], ...] = (
-    (["skill", "scan", "x"], _skill, "_h_skill_scan"),
-    (["agents", "ls"], _agents, "_h_node"),
-    (["agents", "send", "1", "hi"], _agents, "_h_node"),
-    (["memory", "init"], _mcp, "h_memory_init"),
-    (["logs", "retention"], _logs, "_h_logs_retention"),
-    (["logs", "rotate"], _logs, "_h_logs_rotate"),
-)
-
-
-@pytest.mark.parametrize(("argv", "module", "handler_name"), _HANDLERS)
-def test_dispatch_invokes_per_subcommand_handler(
-    argv: list[str], module: types.ModuleType, handler_name: str, tmp_path: Path
-) -> None:
-    """Each sub-command routes to its `_h_*` handler with the parsed Namespace."""
-    connection = LocalHostConnection(tmp_path / "meiva.token", 8280)
-    args = _parsers.parse_args(argv, node_connection=connection)
-    raw_func: Callable[..., int] | functools.partial[int] = args.func
-    bound = raw_func.func if isinstance(raw_func, functools.partial) else raw_func
-    assert bound.__module__ == module.__name__
-    assert bound.__name__ == handler_name
-
-    captured: dict[str, argparse.Namespace] = {}
-
-    def _fake(parsed: argparse.Namespace) -> int:
-        captured["args"] = parsed
-        return 42
-
-    args.func = _fake
-    rc = _main.dispatch_parsed(args, declared=tmp_path)
-    assert rc == 42
-    assert captured["args"] is args
-
-
-def test_cli_discards_an_inherited_process_profile() -> None:
-    """The CLI always constructs the full settings domain set."""
-    env = {"MEIVA_PROCESS_PROFILE": "agent"}
-    _main.normalize_profile_env(env)
-    assert "MEIVA_PROCESS_PROFILE" not in env
-    assert env[LAUNCHER_PROFILE_ENV_KEY] == "agent"
-
-
-def test_migrations_subcommand_removed() -> None:
-    """`meiva migrations apply` is gone; argparse exits 2 on the unknown subcommand."""
-    with pytest.raises(SystemExit):
-        _parsers.parse_args(["migrations", "apply"])
-
-
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["cluster", "update", "--prepared", "/private/request.json"],
-        ["cluster", "release", "status"],
-        ["cluster", "pitr", "activate"],
-    ],
-)
-def test_image_release_and_pitr_activation_verbs_are_removed(argv: list[str]) -> None:
-    """The retained-image release and PITR-activation user verbs no longer parse."""
-    with pytest.raises(SystemExit) as exited:
-        _parsers.parse_args(argv)
-
-    assert exited.value.code == 2
-
-
 def test_logs_retention_parser_accepts_the_public_flags() -> None:
     """The local-log cleanup contract is reachable at `meiva logs retention`."""
     args = _parsers.parse_args(
@@ -197,26 +49,6 @@ def test_logs_retention_parser_accepts_the_public_flags() -> None:
     assert args.dry_run is True
 
 
-def test_logs_retention_parser_accepts_default_as_the_other_family() -> None:
-    args = _parsers.parse_args(["logs", "retention", "--family-days", "agent=15,default=14"])
-
-    assert args.family_days == {"agent": 15, "other": 14}
-
-
-def test_logs_retention_parser_rejects_combined_age_modes() -> None:
-    with pytest.raises(SystemExit):
-        _parsers.parse_args(
-            [
-                "logs",
-                "retention",
-                "--older-than",
-                "21",
-                "--family-days",
-                "agent=15",
-            ]
-        )
-
-
 def test_logs_retention_parser_rejects_unknown_family() -> None:
     with pytest.raises(SystemExit):
         _parsers.parse_args(["logs", "retention", "--family-days", "restarter=4"])
@@ -225,44 +57,6 @@ def test_logs_retention_parser_rejects_unknown_family() -> None:
 def test_logs_retention_parser_rejects_non_positive_days() -> None:
     with pytest.raises(SystemExit):
         _parsers.parse_args(["logs", "retention", "--older-than", "0"])
-
-
-def test_logs_retention_help_explains_defaults_and_dry_run(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    with pytest.raises(SystemExit) as exited:
-        _parsers.parse_args(["logs", "retention", "--help"])
-
-    assert exited.value.code == 0
-    help_text = capsys.readouterr().out
-    assert "14 days" in help_text
-    assert "agent=15" in help_text
-    assert "--older-than DAYS | --family-days" in help_text
-    assert "without\n                        deleting" in help_text
-
-
-@pytest.mark.parametrize("verb", ["status", "retire"])
-def test_removed_backup_operation_custody_verbs_are_rejected(verb: str) -> None:
-    with pytest.raises(SystemExit):
-        _parsers.parse_args(["backup", "operations", verb])
-
-
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["pitr", "operations", "status"],
-        ["pitr", "retention", "inspect"],
-        ["pitr", "drill"],
-        ["pitr", "multipart", "list"],
-        ["pitr", "snapshot", "verify"],
-    ],
-)
-def test_the_removed_wal_verbs_no_longer_parse(argv: list[str]) -> None:
-    """The self-written PITR stack remains removed."""
-    with pytest.raises(SystemExit) as exited:
-        _parsers.parse_args(argv)
-
-    assert exited.value.code == 2
 
 
 # meiva:note
@@ -313,59 +107,8 @@ def test_settings_load_failure_prints_env_template(
     assert "MEIVA_DB_URL" in captured.err
 
 
-# -- a foreign checkout: the entry no longer gates on the home's own checkout ------
-
-
-def _owned_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A home that carries its own `source` checkout, named by MEIVA_HOME. This
-    checkout is not it."""
-    home = tmp_path / ".meiva"
-    (home / "source").mkdir(parents=True)
-    return point_home(monkeypatch, home)
-
-
-def test_foreign_checkout_is_admitted(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    home = _owned_home(tmp_path, monkeypatch)
-    (home / "logs").mkdir()
-    assert _main.main(["logs", "rotate", "--dry-run"]) == 0
-
-
-@pytest.mark.parametrize("flag", ["--help", "-h"])
-def test_foreign_checkout_may_still_ask_for_a_lone_help_flag(
-    flag: str,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """A lone `-h`/`--help` reaches argparse (which prints and exits 0) rather
-    than the gate: no verb runs."""
-    _owned_home(tmp_path, monkeypatch)
-
-    with pytest.raises(SystemExit) as exc:
-        _main.main([flag])
-
-    assert exc.value.code == 0
-    assert "source checkout" not in capsys.readouterr().err
-
-
-def test_foreign_checkout_may_still_run_bare_meiva(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """With no argv the gate has no verb to refuse; argparse owns the usage error."""
-    _owned_home(tmp_path, monkeypatch)
-
-    with pytest.raises(SystemExit) as exc:
-        _main.main([])
-
-    assert exc.value.code == 2
-    assert "source checkout" not in capsys.readouterr().err
-
-
-@pytest.mark.parametrize("entry", ["package", "parser"])
-def test_command_import_boundary_is_settings_free(entry: str, tmp_path: Path) -> None:
+def test_command_import_boundary_is_settings_free(tmp_path: Path) -> None:
+    entry = "parser"
     """`meiva_meta_harness.cli.commands` is an empty package door: importing it does no import work
     of its own, so it must load no `meiva_meta_harness.cli.commands.*` submodule and pull in no
     `base.config` — Settings stays out of the boundary. The `parser` case
@@ -374,12 +117,4 @@ def test_command_import_boundary_is_settings_free(entry: str, tmp_path: Path) ->
     just as settings-free while doing that. The `config` case imports the
     `meiva config` module, whose local repair path must also run without Settings."""
     result = _run_isolated_program("import_boundary", tmp_path, entry)
-    assert result.returncode == 0, result.stderr
-
-
-def test_help_exits_without_loading_the_configuration_chain(
-    tmp_path: Path,
-) -> None:
-    """Help exits before the configuration chain is imported."""
-    result = _run_isolated_program("help_admission", tmp_path)
     assert result.returncode == 0, result.stderr

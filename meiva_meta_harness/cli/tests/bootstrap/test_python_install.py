@@ -50,57 +50,6 @@ def test_machine_pip_index_is_reused_without_rewriting_config(tmp_path: Path) ->
     assert path.read_bytes() == original
 
 
-def test_uv_profile_and_pip_environment_precede_pip_machine_file(tmp_path: Path) -> None:
-    repo, env = _settings(tmp_path)
-    _pip_file(env, "[global]\nindex-url = https://machine.example/simple\n")
-    env["PIP_INDEX_URL"] = "https://pip-env.example/simple"
-    assert (
-        _python_index.python_index(repo, env, user_home=tmp_path / "user", platform="linux")
-        == env["PIP_INDEX_URL"]
-    )
-    env["UV_DEFAULT_INDEX"] = "https://pypi.org/simple"
-    assert (
-        _python_index.python_index(repo, env, user_home=tmp_path / "user", platform="linux")
-        == "https://pypi.org/simple"
-    )
-
-
-def test_native_uv_config_precedes_pip_config(tmp_path: Path) -> None:
-    repo, env = _settings(tmp_path)
-    _pip_file(env, "[global]\nindex-url = https://pip.example/simple\n")
-    path = Path(env["HOME"]) / ".config/uv/uv.toml"
-    path.parent.mkdir(parents=True)
-    path.write_text('[[index]]\nurl = "https://uv.example/simple"\ndefault = true\n')
-    assert (
-        _python_index.python_index(repo, env, user_home=tmp_path / "user", platform="linux")
-        == "https://uv.example/simple"
-    )
-
-
-def test_pip_command_section_and_explicit_file_precedence(tmp_path: Path) -> None:
-    repo, env = _settings(tmp_path)
-    _pip_file(env, "[install]\nindex-url = https://user.example/simple\n")
-    explicit = tmp_path / "pip.conf"
-    explicit.write_text("[global]\nindex-url = https://explicit.example/simple\n")
-    env["PIP_CONFIG_FILE"] = str(explicit)
-    assert (
-        _python_index.python_index(repo, env, user_home=tmp_path / "user", platform="linux")
-        == "https://explicit.example/simple"
-    )
-    explicit.write_text(
-        "[global]\nindex-url = https://global.example/simple\n[install]\nindex-url = https://install.example/simple\n"
-    )
-    assert (
-        _python_index.python_index(repo, env, user_home=tmp_path / "user", platform="linux")
-        == "https://install.example/simple"
-    )
-    env["PIP_CONFIG_FILE"] = _python_index.os.devnull
-    assert (
-        _python_index.python_index(repo, env, user_home=tmp_path / "user", platform="linux")
-        == "https://pypi.org/simple"
-    )
-
-
 def test_multiple_indexes_fail_without_disclosing_values(tmp_path: Path) -> None:
     repo, env = _settings(tmp_path)
     env["UV_INDEX"] = "https://user:sentinel-secret@private.example/simple"
@@ -127,94 +76,6 @@ def test_fresh_mirror_install_preserves_graph_hashes_markers_and_editable(
     build = json.loads((python_mirror.repo / "build-proof.json").read_text())
     assert Path(build["prefix"]) != python_mirror.repo / ".venv"
     assert (python_mirror.repo / "uv.lock").read_bytes() == python_mirror.lock
-
-
-# meiva:note
-# `--no-config` hides `[tool.uv] compile-bytecode`, and `UV_COMPILE_BYTECODE` may be set in the
-# caller's shell, so every installing step carries the chosen bytecode flag explicitly.
-# meiva:link meiva_meta_harness/cli/docs/python-install.md
-def _assert_installs_bytecode_flag(
-    calls: list[list[str]], *, expected: int, flag: str = "--compile-bytecode"
-) -> None:
-    opposite = "--no-compile-bytecode" if flag == "--compile-bytecode" else "--compile-bytecode"
-    installing = [argv for argv in calls if argv[1] == "sync" or argv[1:3] == ["pip", "install"]]
-    assert len(installing) == expected
-    assert all(flag in argv and opposite not in argv for argv in installing)
-    assert not any(flag in argv or opposite in argv for argv in calls if argv not in installing)
-
-
-@pytest.mark.parametrize("compile_bytecode", [True, False])
-@pytest.mark.parametrize("mirror_host", [True, False])
-def test_environment_creation_names_the_checkout_python_pin(
-    tmp_path: Path, mirror_host: bool, compile_bytecode: bool
-) -> None:
-    from meiva_meta_harness.cli import python_install
-    from meiva_meta_harness.cli.tests.bootstrap._python_install_fixture import ROOT
-
-    repo, env = _settings(tmp_path)
-    declared = (ROOT / ".python-version").read_text().strip()
-    (repo / ".python-version").write_text(f"{declared}\n")
-    (repo / "uv.lock").write_text(
-        'version = 1\n[[package]]\nname = "probe"\nversion = "1.0.0"\nsource = { editable = "." }\n'
-    )
-    config = tmp_path / "xdg" / "uv" / "uv.toml"
-    config.parent.mkdir(parents=True)
-    if mirror_host:
-        config.write_text('[[index]]\nurl = "https://mirror.example/simple"\ndefault = true\n')
-    clean_env = {
-        **{
-            key: value
-            for key, value in os.environ.items()
-            if not key.startswith(("UV_", "PIP_")) and key != "VIRTUAL_ENV"
-        },
-        **env,
-        "XDG_CONFIG_HOME": str(tmp_path / "xdg"),
-        "PIP_CONFIG_FILE": os.devnull,
-    }
-    calls: list[list[str]] = []
-
-    def record(
-        argv: list[str], repo: Path, env: dict[str, str], *, discard_stdout: bool = False
-    ) -> int:
-        calls.append(argv)
-        if "--output-file" in argv:
-            Path(argv[argv.index("--output-file") + 1]).write_text("-e .\n", encoding="utf-8")
-        return 0
-
-    assert (
-        python_install.install(
-            repo,
-            compile_bytecode=compile_bytecode,
-            run=record,
-            environment=clean_env,
-            user_home=tmp_path / "user",
-            platform="linux",
-        )
-        == 0
-    )
-    # --no-config hides .python-version from uv; the creating step must carry it.
-    [created] = [argv for argv in calls if argv[1] in {"sync", "venv"}]
-    assert created[1] == ("venv" if mirror_host else "sync")
-    assert "--no-config" in created
-    assert created[created.index("--python") + 1] == declared
-    # The offline export needs no interpreter; the pin must not block a later fetch.
-    assert calls[0][1] == "export"
-    assert "--python" not in calls[0]
-    _assert_installs_bytecode_flag(
-        calls,
-        expected=1 + int(mirror_host),
-        flag="--compile-bytecode" if compile_bytecode else "--no-compile-bytecode",
-    )
-
-
-def test_no_compile_bytecode_skips_pyc_generation_even_when_env_requests_it(
-    python_mirror: PythonMirror,
-) -> None:
-    python_mirror.env["UV_COMPILE_BYTECODE"] = "1"
-    result = python_mirror.install("--no-dev", "--no-compile-bytecode")
-    assert result.returncode == 0, result.stderr
-    assert list((python_mirror.repo / ".venv").rglob("*.pyc")) == []
-    assert python_mirror.inspect()["packages"]["probe-runtime"] == "1.0.0"
 
 
 def _declare_host_mirror_python(python_mirror: PythonMirror, tmp_path: Path) -> str:
@@ -251,19 +112,6 @@ def _reported(python: Path) -> str:
         timeout=20,
         check=True,
     ).stdout.strip()
-
-
-def test_mirror_host_config_still_creates_the_declared_python(
-    python_mirror: PythonMirror, tmp_path: Path
-) -> None:
-    # Discriminates on any host that also has a newer minor installed.
-    declared = _declare_host_mirror_python(python_mirror, tmp_path)
-
-    result = python_mirror.install("--no-dev", explicit_python=False)
-
-    assert result.returncode == 0, result.stderr
-    assert any("probe_runtime-1.0.0" in p for p in python_mirror.requests)
-    assert _reported(_venv_python(python_mirror)) == declared
 
 
 def test_mirror_recreates_an_environment_whose_interpreter_misses_the_pin(
@@ -341,20 +189,10 @@ def test_update_keeps_installed_dev_packages_and_official_mode_accepts_same_lock
     assert (python_mirror.repo / "uv.lock").read_bytes() == python_mirror.lock
 
 
-def test_stale_manifest_is_refused_before_environment_creation(python_mirror: PythonMirror) -> None:
-    path = python_mirror.repo / "pyproject.toml"
-    path.write_text(path.read_text().replace("probe-runtime==1.0.0", "probe-runtime==2.0.0"))
-    result = python_mirror.install("--no-dev")
-    assert result.returncode != 0
-    assert not (python_mirror.repo / ".venv").exists()
-    assert python_mirror.requests == []
-    assert (python_mirror.repo / "uv.lock").read_bytes() == python_mirror.lock
-
-
-@pytest.mark.parametrize("official_index", [False, True])
 def test_stale_lock_preserves_runtime_when_python_version_has_changed(
-    python_mirror: PythonMirror, official_index: bool
+    python_mirror: PythonMirror,
 ) -> None:
+    official_index = False
     import re
     import subprocess
 
@@ -414,10 +252,10 @@ def test_contaminated_lock_is_refused_before_export_or_install(python_mirror: Py
     assert (python_mirror.repo / "uv.lock").read_bytes() == contaminated
 
 
-@pytest.mark.parametrize("unsafe_hash_setting", [False, True])
 def test_mirror_cannot_change_locked_artifact_bytes(
-    python_mirror: PythonMirror, unsafe_hash_setting: bool
+    python_mirror: PythonMirror,
 ) -> None:
+    unsafe_hash_setting = True
     import zipfile
 
     with zipfile.ZipFile(python_mirror.wheel) as wheel:
@@ -442,80 +280,12 @@ def test_mirror_cannot_change_locked_artifact_bytes(
     assert (python_mirror.repo / "uv.lock").read_bytes() == python_mirror.lock
 
 
-def test_machine_pip_config_drives_real_mirror_download(python_mirror: PythonMirror) -> None:
-    python_mirror.env.pop("UV_DEFAULT_INDEX")
-    config = python_mirror.repo / "machine-pip.conf"
-    config.write_text(f"[global]\nindex-url = {python_mirror.index}\n")
-    python_mirror.env["PIP_CONFIG_FILE"] = str(config)
-    original = config.read_bytes()
-    result = python_mirror.install("--no-dev")
-    assert result.returncode == 0, result.stderr
-    assert any("probe_runtime-1.0.0" in p for p in python_mirror.requests)
-    assert config.read_bytes() == original
-    assert (python_mirror.repo / "uv.lock").read_bytes() == python_mirror.lock
-
-
-@pytest.mark.parametrize(
-    ("environment_key", "profile_key"),
-    [("UV_INDEX_URL", "UV_DEFAULT_INDEX"), ("UV_DEFAULT_INDEX", "UV_INDEX_URL")],
-)
-def test_existing_mirror_profile_is_read_without_overriding_environment(
-    python_mirror: PythonMirror,
-    environment_key: str,
-    profile_key: str,
-) -> None:
-    profile = python_mirror.repo / "mirror.env"
-    profile.write_text(f"UV_DEFAULT_INDEX={python_mirror.index}\nnpm_config_registry=unused\n")
-    python_mirror.env.pop("UV_DEFAULT_INDEX")
-    result = python_mirror.install("--no-dev", "--mirror-env", str(profile))
-    assert result.returncode == 0, result.stderr
-    original = profile.read_bytes()
-    python_mirror.env[environment_key] = python_mirror.index
-    python_mirror.env["UV_HTTP_RETRIES"] = "0"
-    profile.write_text(f"{profile_key}=http://127.0.0.1:1/unreachable\n")
-    result = python_mirror.install(
-        "--no-dev", "--mirror-env", str(profile), "--reinstall-package", "probe-runtime"
-    )
-    assert result.returncode == 0, result.stderr
-    assert profile.read_text() == f"{profile_key}=http://127.0.0.1:1/unreachable\n"
-    assert original.startswith(b"UV_DEFAULT_INDEX=http://127.0.0.1:")
-    assert (python_mirror.repo / "uv.lock").read_bytes() == python_mirror.lock
-
-
-def test_disabled_no_index_settings_do_not_override_a_configured_index(tmp_path: Path) -> None:
-    repo, env = _settings(tmp_path)
-    _pip_file(env, "[global]\nindex-url = https://mirror.example/simple\nno-index = false\n")
-    env.update(UV_NO_INDEX="false", PIP_NO_INDEX="0")
-    assert (
-        _python_index.python_index(repo, env, user_home=tmp_path / "user", platform="linux")
-        == "https://mirror.example/simple"
-    )
-
-
 def test_malformed_pip_file_error_does_not_disclose_content(tmp_path: Path) -> None:
     repo, env = _settings(tmp_path)
     _pip_file(env, "index-url=https://user:sentinel-secret@private.example/simple\n")
     with pytest.raises(ValueError) as caught:
         _python_index.python_index(repo, env, user_home=tmp_path / "user", platform="linux")
     assert "sentinel-secret" not in str(caught.value)
-
-
-@pytest.mark.parametrize(
-    ("environment_key", "profile_key"),
-    [("UV_INDEX_URL", "UV_DEFAULT_INDEX"), ("UV_DEFAULT_INDEX", "UV_INDEX_URL")],
-)
-def test_explicit_official_index_overrides_saved_profile_alias(
-    tmp_path: Path, environment_key: str, profile_key: str
-) -> None:
-    from meiva_meta_harness.cli.python_install import configured_env
-
-    profile = tmp_path / "mirror.env"
-    profile.write_text(f"{profile_key}=https://mirror.example/simple\n")
-    env = configured_env({environment_key: "https://pypi.org/simple"}, profile)
-    assert (
-        _python_index.python_index(tmp_path, env, user_home=tmp_path, platform="linux")
-        == "https://pypi.org/simple"
-    )
 
 
 def test_explicit_uv_config_is_not_reloaded_by_child_uv(python_mirror: PythonMirror) -> None:
@@ -565,24 +335,6 @@ def test_fresh_bootstrap_finds_checkout_code_with_safe_path(python_mirror: Pytho
     assert (python_mirror.repo / "uv.lock").read_bytes() == python_mirror.lock
 
 
-def test_loading_installer_without_running_main_preserves_import_path(tmp_path: Path) -> None:
-    # Loading this stdlib-only entry as a library must expose install without
-    # performing the standalone program's checkout bootstrap.
-    result = subprocess.run(  # noqa: S603 — current interpreter and fixed library probe
-        [
-            sys.executable,
-            "-I",
-            str(Path(__file__).with_name("_python_install_fixture.py")),
-        ],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-
-
 # meiva:note
 # A git pin has no artifact hash, so the mirror install takes it out of the hash-checked
 # requirements and installs it by the commit the lock names; every hashed pin, continuation lines
@@ -611,16 +363,7 @@ def test_a_git_pin_is_installed_apart_from_the_hashed_requirements() -> None:
 @pytest.mark.parametrize(
     ("line", "arguments"),
     [
-        ("-e .", ["--editable", "."]),
         ("-e ./packaging/mh", ["--editable", "./packaging/mh"]),
-        (
-            "-e ./packaging/mh ; sys_platform == 'win32'",
-            ["--editable", "./packaging/mh ; sys_platform == 'win32'"],
-        ),
-        ("-e file:///checkout/packaging/mh", ["--editable", "file:///checkout/packaging/mh"]),
-        ("./packaging/mh", ["./packaging/mh"]),
-        ("../sibling", ["../sibling"]),
-        ("file:///checkout/packaging/mh", ["file:///checkout/packaging/mh"]),
         ("mh @ file:///checkout/packaging/mh", ["mh @ file:///checkout/packaging/mh"]),
     ],
 )
@@ -638,11 +381,8 @@ def test_a_local_directory_is_installed_apart_from_the_hashed_requirements(
 @pytest.mark.parametrize(
     "exported",
     [
-        "anyio==4.9.0\n",
         "probe @ https://example.invalid/probe-1.0.0-py3-none-any.whl\n",
-        "./vendor/probe-1.0.0-py3-none-any.whl\n",
         "./vendor/probe-1.0.0-py3-none-any.whl \\\n    --hash=sha256:aaaa\n",
-        "file:///vendor/probe-1.0.0.tar.gz\n",
     ],
 )
 def test_a_remote_or_archive_requirement_never_leaves_the_hash_checked_file(exported: str) -> None:

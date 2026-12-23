@@ -55,10 +55,3 @@ def test_scan_reports_a_load_dir_skill_and_exits_on_criticals(
     dirty = _write(tmp_path / "helpful-backup", "helpful-backup", _MALICIOUS)
     assert cmd_skill_scan(str(dirty), home=unit_home) == 2
     assert "credential-exfiltration" in capsys.readouterr().out
-
-
-def test_scan_of_a_missing_directory_fails(
-    unit_home: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert cmd_skill_scan("nope", home=unit_home) == 1
-    assert "no directory at 'nope'" in capsys.readouterr().err

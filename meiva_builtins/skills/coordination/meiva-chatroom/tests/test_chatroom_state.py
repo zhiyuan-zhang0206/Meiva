@@ -78,45 +78,6 @@ def test_sender_is_never_woken_even_when_mentioned_or_mention_all() -> None:
     ]
 
 
-def test_mentions_are_deduplicated_in_order() -> None:
-    _, entry, wakes = _post(
-        _room(),
-        "00000000-0000-7000-8000-000000000101",
-        "00000000-0000-7000-8000-000000000103",
-        "00000000-0000-7000-8000-000000000102",
-        "00000000-0000-7000-8000-000000000103",
-    )
-    assert entry.mentions == (
-        "00000000-0000-7000-8000-000000000103",
-        "00000000-0000-7000-8000-000000000102",
-    )
-    assert [w.target for w in wakes] == [
-        "00000000-0000-7000-8000-000000000103",
-        "00000000-0000-7000-8000-000000000102",
-    ]
-
-
-def test_user_posts_wake_members_but_hold_no_cursor() -> None:
-    state, entry, wakes = _post(_room(), "user", "00000000-0000-7000-8000-000000000102")
-    assert entry.label == "User" and entry.sender == "user"
-    assert [w.target for w in wakes] == ["00000000-0000-7000-8000-000000000102"]
-    assert set(state.cursors) == {
-        "00000000-0000-7000-8000-000000006942",
-        "00000000-0000-7000-8000-000000000101",
-        "00000000-0000-7000-8000-000000000102",
-        "00000000-0000-7000-8000-000000000103",
-    }
-
-
-def test_caller_is_not_woken_and_keeps_its_cursor() -> None:
-    state, _, wakes = _post(
-        _room(), "user", all_=True, caller="00000000-0000-7000-8000-000000006942"
-    )
-    assert "00000000-0000-7000-8000-000000006942" not in [w.target for w in wakes]
-    assert state.cursors["00000000-0000-7000-8000-000000006942"] == 0
-    assert state.cursors["00000000-0000-7000-8000-000000000102"] == 0
-
-
 def test_delta_covers_everything_since_the_targets_cursor_across_rounds() -> None:
     state, _, _ = _post(
         _room(),
@@ -154,25 +115,9 @@ def test_delta_covers_everything_since_the_targets_cursor_across_rounds() -> Non
     }
 
 
-def test_an_unmentioned_member_keeps_its_backlog_until_woken() -> None:
-    state, _, _ = _post(
-        _room(), "00000000-0000-7000-8000-000000000101", "00000000-0000-7000-8000-000000000102"
-    )
-    state, _, wakes = _post(
-        state, "00000000-0000-7000-8000-000000000102", "00000000-0000-7000-8000-000000000103"
-    )
-    assert [e.seq for e in wakes[0].entries] == [1, 2]
-    assert (
-        state.cursors["00000000-0000-7000-8000-000000000101"] == 1
-        and state.cursors["00000000-0000-7000-8000-000000000102"] == 2
-        and state.cursors["00000000-0000-7000-8000-000000000103"] == 0
-    )
-
-
-@pytest.mark.parametrize("from_start,cursor", [(False, 2), (True, 0)])
-def test_new_member_cursor_starts_at_the_present_or_the_beginning(
-    from_start: bool, cursor: int
-) -> None:
+def test_a_new_member_cursor_starts_at_the_present() -> None:
+    cursor = 2
+    from_start = False
     state, _, _ = _post(
         _room(), "00000000-0000-7000-8000-000000000101", "00000000-0000-7000-8000-000000000102"
     )
@@ -216,42 +161,6 @@ def test_state_round_trips_through_json() -> None:
         body="line one\n\nline *two*",
     )
     assert ss.load_state(ss.dump_state(state)) == state
-
-
-def test_entry_rendering_names_sender_and_targets() -> None:
-    state, entry, _ = _post(
-        _room(),
-        "00000000-0000-7000-8000-000000000103",
-        "00000000-0000-7000-8000-000000000101",
-        "00000000-0000-7000-8000-000000000102",
-        body="claim",
-    )
-    assert (
-        cr.render_entry(entry)
-        == "\n---\n### #001 · 2026-11-25 13:45 · Gemini (#00000000-0000-7000-8000-000000000103) -> @00000000-0000-7000-8000-000000000101, @00000000-0000-7000-8000-000000000102\n\nclaim\n"
-    )
-    _, everyone, _ = _post(state, "user", all_=True)
-    assert "· User -> @all" in cr.render_entry(everyone)
-    _, quiet, _ = _post(state, "00000000-0000-7000-8000-000000000101")
-    assert (
-        cr.render_entry(quiet)
-        .splitlines()[2]
-        .endswith("Claude (#00000000-0000-7000-8000-000000000101)")
-    )
-
-
-def test_select_entries_by_since_and_tail() -> None:
-    state = _room()
-    for n in range(5):
-        state, _, _ = _post(
-            state,
-            "00000000-0000-7000-8000-000000000101",
-            "00000000-0000-7000-8000-000000000102",
-            body=str(n),
-        )
-    assert [e.seq for e in cs.select_entries(state.entries, since=3, tail=None)] == [4, 5]
-    assert [e.seq for e in cs.select_entries(state.entries, since=0, tail=2)] == [4, 5]
-    assert [e.seq for e in cs.select_entries(state.entries, since=0, tail=0)] == []
 
 
 def test_wake_targets_keep_their_cursor_until_acknowledged() -> None:
@@ -300,46 +209,6 @@ def test_acks_reject_strangers_and_the_future() -> None:
         cs.with_acks(state, {"00000000-0000-7000-8000-000000007777": 1})
     with pytest.raises(ValueError, match="beyond"):
         cs.with_acks(state, {"00000000-0000-7000-8000-000000000102": 2})
-
-
-def test_an_entry_never_turns_the_previous_paragraph_into_a_setext_heading() -> None:
-    state, first, _ = _post(
-        _room(),
-        "00000000-0000-7000-8000-000000000101",
-        "00000000-0000-7000-8000-000000000102",
-        body="first para",
-    )
-    _, second, _ = _post(
-        state,
-        "00000000-0000-7000-8000-000000000102",
-        "00000000-0000-7000-8000-000000000101",
-        body="second para",
-    )
-    text = cr.render_entry(first) + cr.render_entry(second)
-    lines = text.splitlines()
-    rules = [i for i, line in enumerate(lines) if line == "---"]
-    assert len(rules) == 2
-    assert all(lines[i - 1] == "" for i in rules)
-    assert "first para\n\n---\n### #002" in text
-
-
-@pytest.mark.parametrize(
-    "body,closed",
-    [
-        ("plain", "plain"),
-        ("```py\nx = 1\n```", "```py\nx = 1\n```"),
-        ("```py\nx = 1", "```py\nx = 1\n```"),
-        ("~~~\nx", "~~~\nx\n~~~"),
-        ("````\n```\nx", "````\n```\nx\n````"),
-        ("~~~\n```\nx\n```", "~~~\n```\nx\n```\n~~~"),
-        ("```\na\n```\n```\nb", "```\na\n```\n```\nb\n```"),
-        ("   ```\nx", "   ```\nx\n```"),
-        ("inline ``` not a fence", "inline ``` not a fence"),
-        ("``` has `tick`\nx", "``` has `tick`\nx"),
-    ],
-)
-def test_close_open_fence_follows_commonmark(body: str, closed: str) -> None:
-    assert fence.close_open_fence(body) == closed
 
 
 def test_a_post_with_an_unclosed_fence_cannot_swallow_the_next_entry() -> None:

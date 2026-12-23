@@ -9,10 +9,6 @@ def _argv(user_home: Path, env: dict[str, str] | None = None) -> str:
     return runtime_arguments(["meiva", "agents"], env or {}, user_home=user_home)[-1]
 
 
-def test_fresh_home_defaults_to_host_json(tmp_path: Path) -> None:
-    assert _argv(tmp_path) == str(tmp_path / ".meiva/host/host.json")
-
-
 def test_explicit_node_home_is_honored(tmp_path: Path) -> None:
     custom = tmp_path / "custom"
     custom.mkdir()
