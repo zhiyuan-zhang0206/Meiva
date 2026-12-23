@@ -3,8 +3,6 @@ import logging
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
-from datetime import datetime
-from sqlite3 import Error as SQLiteError
 from typing import Literal, Protocol, Self
 from uuid import UUID
 
@@ -20,7 +18,6 @@ from pydantic import (
 
 from base.api_contracts.agent_liveness import DerivedLiveness
 from base.api_contracts.conversation.live_chat import (
-    AgentRosterPage,
     LiveNodeID,
     LiveOperations,
     LiveUserAgent,
@@ -69,6 +66,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roste
     visible_roster,
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules.store import read_schedules
+from meiva_meta_harness.browser_http.contracts.receipts import AppliedAt
 from meiva_meta_harness.browser_http.contracts.session import BrowserError
 from meiva_meta_harness.browser_http.contracts.user_capability import UserAction
 from meiva_meta_harness.browser_http.notification_wire import NotificationSnapshot
@@ -162,10 +160,6 @@ def _error_answer(status: int, message: str) -> JSONAnswer:
     return status, canonical_json({"error": message}), _JSON_CONTENT
 
 
-def roster_unavailable() -> JSONAnswer:
-    return _error_answer(503, "user peer unavailable; operation outcome may be unconfirmed")
-
-
 def _nothing_nested(nested: dict[UUID, UUID]) -> bool:
     return not nested
 
@@ -198,36 +192,19 @@ class LocalRosterSnapshot(BaseModel):
     def wire(self) -> bytes:
         return canonical_json(self.model_dump(mode="json"))
 
-    def last_known(self, seen_at: datetime) -> Self:
-        """What still stands once this Host is silent: its Agents and their places, no activity."""
-        agents = tuple(
-            LiveUserAgent(
-                agent=row.agent,
-                harness=row.harness,
-                node=row.node,
-                capabilities=row.capabilities,
-                alias=row.alias,
-                label=row.label,
-                chat_view=row.chat_view,
-                parent=row.parent,
-                nested_under=row.nested_under,
-                kind=row.kind,
-                llm_model=row.llm_model,
-                reasoning_effort=row.reasoning_effort,
-                spawned_at=row.spawned_at,
-                worker=row.worker,
-                liveness="unavailable",
-                last_seen_at=seen_at,
-            )
-            for row in self.agents
-        )
-        return self.model_copy(update={"agents": agents, "workers": ()})
 
-    def without(self, agents: Set[UUID]) -> Self:
-        kept = tuple(row for row in self.agents if row.agent not in agents)
-        # Whoever answers for them now also says whether they are still nested.
-        nested = {agent: above for agent, above in self.nested.items() if agent not in agents}
-        return self.model_copy(update={"agents": kept, "nested": nested})
+# The user actions whose effect the Agent list shows.
+_SHOWN_IN_THE_LIST: frozenset[UserAction] = frozenset(
+    {
+        "set_chat_visibility",
+        "advance_chat_seen",
+        "clear_chat_unread",
+        "mark_chat_unread",
+        "answer_questions",
+        "label",
+        "nest",
+    }
+)
 
 
 # A peer on the private network answers within 100 ms; a sleeping one never does. One round
@@ -290,24 +267,26 @@ class HostLocalAPI:
         log_refused_call(request, "target", answer)
         return answer
 
-    async def live_roster(self, raw: bytes) -> JSONAnswer:
-        try:
-            focus = roster_focus(raw)
-        except ValueError:
-            return _error_answer(400, "user live roster takes only a focus")
-        try:
-            local = await self.local_roster(*(() if focus is None else (focus,)))
-        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-            return roster_unavailable()
-        return roster_answer(focus, (local,), ())
-
     async def apply_here(self, action: UserAction, agent: UUID, raw: bytes) -> JSONAnswer:
         if not await asyncio.to_thread(self.writes.hosts, agent):
             return _error_answer(409, "user placement has changed")
         try:
-            return await self.apply(action, agent, raw)
+            answer = await self.apply(action, agent, raw)
         except NotCurrentHostError:
             return _error_answer(409, "user placement has changed")
+        return self._applied(answer) if action in _SHOWN_IN_THE_LIST else answer
+
+    def _applied(self, answer: JSONAnswer) -> JSONAnswer:
+        """The receipt of a write the Agent list shows, saying when the list has it."""
+        status, body, content = answer
+        if status != 200:
+            return answer
+        reply = _JSON_OBJECT.validate_json(body)
+        # A refusal with status 200 names its `code` and wrote nothing.
+        if "code" in reply:
+            return answer
+        reply["applied"] = AppliedAt(node=self.node, seq=self.writes.changes.seq).model_dump()
+        return status, canonical_json(dict[str, object](reply)), content
 
     async def agent_liveness(
         self, agent: UUID, remote: ReadRemoteSubtrees | None = None
@@ -398,10 +377,6 @@ class HostLocalAPI:
     # A roster answer grows with what it shows, not with the registry: it carries the birth
     # edges above the Agents it mentions, and every nesting (the user writes those one by one).
     # A chain that leaves this Host is finished by the reader, which asks `local_births`.
-    async def local_roster(self, *focuses: RosterFocus) -> LocalRosterSnapshot:
-        """This Host's own rows; `focuses` are listed even if hidden."""
-        return (await self.read_roster(*focuses))[0]
-
     def read_node_schedules(self) -> str:
         """The schedules that belong to the Host rather than to an Agent, as one value to compare."""
         node = self.writes.node
@@ -411,7 +386,8 @@ class HostLocalAPI:
     async def read_roster(
         self, *focuses: RosterFocus
     ) -> tuple[LocalRosterSnapshot, Mapping[UUID, AgentRecord]]:
-        """`local_roster`, with what every local Agent's database said on the way."""
+        """This Host's own rows, with what every local Agent's database said on the way;
+        `focuses` are listed even if hidden."""
         async with asyncio.timeout(SNAPSHOT_TIMEOUT_S):
             records = await self.records(self._agents_here())
             agents = await self.activities(
@@ -564,19 +540,6 @@ def roster_rows(
         focus=focus,
         parent_links=parents,
     )
-
-
-def roster_answer(
-    focus: RosterFocus | None,
-    snapshots: tuple[LocalRosterSnapshot, ...],
-    unavailable_hosts: tuple[str, ...],
-    births: Mapping[UUID, UUID | None] | None = None,
-) -> JSONAnswer:
-    roster = AgentRosterPage[dict[str, object]](
-        agents=tuple(roster_rows(focus, snapshots, births)),
-        unavailable_hosts=unavailable_hosts,
-    )
-    return 200, canonical_json(roster.model_dump(mode="json")), _JSON_CONTENT
 
 
 def build_local_api(

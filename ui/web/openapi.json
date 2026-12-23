@@ -454,6 +454,26 @@
         "title": "AnswerQuestions",
         "type": "object"
       },
+      "AppliedAt": {
+        "additionalProperties": false,
+        "description": "Which Host applied a write, and its change count after it: the Agent list of that Host\nshows the write once its `seq` reaches this one.",
+        "properties": {
+          "node": {
+            "title": "Node",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node",
+          "seq"
+        ],
+        "title": "AppliedAt",
+        "type": "object"
+      },
       "AttachedSendReceipt": {
         "additionalProperties": false,
         "properties": {
@@ -763,6 +783,16 @@
           },
           "chat_view": {
             "$ref": "#/components/schemas/ChatViewState"
+          },
+          "applied": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppliedAt"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -1988,6 +2018,16 @@
               }
             ],
             "title": "Label"
+          },
+          "applied": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppliedAt"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3337,6 +3377,16 @@
           },
           "inbox_id": {
             "$ref": "#/components/schemas/InboxId"
+          },
+          "applied": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppliedAt"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

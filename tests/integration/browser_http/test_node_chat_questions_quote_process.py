@@ -24,6 +24,7 @@ from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_pay
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
+    agent_list_when,
     get_when,
     read_node_document,
     save_node_config,
@@ -459,7 +460,9 @@ async def _assert_quote_after_interrupt(
     assert public_row["payload"] == "MEIVA_DISPLAY_TO_USER\npublic fixture reply"
     assert _vis(public_row) == ("public fixture reply", True)
     if interrupt == "harness_switch":
-        roster = await client.get("/api/chat/live/agents")
+        roster = await agent_list_when(
+            client, lambda reply: bool(_OBJECT.validate_json(reply.content)["agents"])
+        )
         [current] = _ROWS.validate_python(_OBJECT.validate_json(roster.content)["agents"])
         assert current["harness"] == "codex"
     reference = {

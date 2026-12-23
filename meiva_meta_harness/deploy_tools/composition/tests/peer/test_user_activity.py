@@ -50,6 +50,7 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import
     fixture_fleet,
     fixture_registry,
 )
+from meiva_meta_harness.deploy_tools.composition.tests.peer.agent_list_fixture import read_list
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
 
 _BIRTH_AGENT = UUID("0190a000-0000-7000-8000-000000000003")
@@ -221,7 +222,7 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
 
 
 async def _live_rows(relay: UserRelay) -> list[dict[str, object]]:
-    status, body, _ = await relay.live_roster(b"{}")
+    status, body, _ = await read_list(relay)
     assert status == 200
     payload = TypeAdapter(dict[str, object]).validate_json(body)
     return TypeAdapter(list[dict[str, object]]).validate_python(payload["agents"])

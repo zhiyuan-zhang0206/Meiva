@@ -56,6 +56,10 @@ export interface components {
             expected_ids: number[];
             results: components["schemas"]["QuestionResult"][];
         };
+        AppliedAt: {
+            node: string;
+            seq: number;
+        };
         AttachedSendReceipt: {
             agent: string;
             operation_key: string;
@@ -110,6 +114,7 @@ export interface components {
         ChatViewReceipt: {
             agent: string;
             chat_view: components["schemas"]["ChatViewState"];
+            applied?: components["schemas"]["AppliedAt"] | null;
         };
         ChatViewState: {
             hidden: boolean;
@@ -291,6 +296,7 @@ export interface components {
         LabelResult: {
             agent: string;
             label: string | null;
+            applied?: components["schemas"]["AppliedAt"] | null;
         };
         LabelSubmission: {
             label: components["schemas"]["LabelText"];
@@ -467,6 +473,7 @@ export interface components {
             agent: string;
             operation_key: string;
             inbox_id: components["schemas"]["InboxId"];
+            applied?: components["schemas"]["AppliedAt"] | null;
         };
         QuestionOption: {
             id: string;

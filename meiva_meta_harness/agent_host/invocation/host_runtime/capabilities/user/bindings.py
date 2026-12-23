@@ -33,7 +33,6 @@ from .contracts import (
     UserCommandsQuery,
     UserEmpty,
     UserLabel,
-    UserLiveRosterQuery,
     UserNest,
     UserSubmit,
     UserTimelinePage,
@@ -298,18 +297,6 @@ USER_LOCAL_SEND = OperationBinding(
         requires="delivery",
     ),
 )
-USER_LIVE_ROSTER = OperationBinding(
-    key="user_live_roster",
-    family="user",
-    description="List the live user Chat roster with optional focus on one Agent.",
-    user=user_binding(
-        UserLiveRosterQuery,
-        call=UserOperations.user_live_roster,
-        placement="local",
-        local_path="/user-live-agents",
-        requires="relay",
-    ),
-)
 USER_ATTENTION_FOCUS = OperationBinding(
     key="user_attention_focus",
     family="user",
@@ -482,7 +469,6 @@ USER_BINDINGS: tuple[OperationBinding, ...] = (
     USER_MARK_CHAT_UNREAD,
     USER_CLEAR_CHAT_UNREAD,
     USER_LOCAL_SEND,
-    USER_LIVE_ROSTER,
     USER_ATTENTION_FOCUS,
     USER_SCHEDULES_LIST,
     USER_SCHEDULE_ITEM,

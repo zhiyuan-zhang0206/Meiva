@@ -34,6 +34,8 @@ class ScopedUserCall(_LocalRequest):
     action: UserAction
     agent: UUID7
     values: dict[str, JsonValue]
+    host: str | None = None
+    """The Host the caller's Agent list has the Agent on: asked first."""
 
 
 def live_operations() -> LiveOperations:

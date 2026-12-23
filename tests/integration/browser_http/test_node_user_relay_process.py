@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import AsyncIterator, Callable
+from contextlib import suppress
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -16,11 +17,15 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
 )
 from meiva_meta_harness.domain.peer_contract.trust import canonical_json
 from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
+from meiva_meta_harness.fleet.user.roster_stream import ROSTER_STREAM_PEER_PATH
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
+    LIVE_LIST,
+    agent_list_when,
     configure_node,
     get_when,
+    read_agent_list,
     serve_fixture,
     start_host,
     user_cli,
@@ -34,7 +39,6 @@ _NUMBERLESS = UUID("0190a000-0000-7000-8000-0000000000a1")
 _VALUES: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _ROWS: TypeAdapter[list[dict[str, JsonValue]]] = TypeAdapter(list[dict[str, JsonValue]])
 _LOST_KEY = user_key("user-relay-lost-ack")
-_LIVE_AGENTS = "/api/chat/live/agents"
 _LIVE_OPERATIONS = ("stop", "workspace_files", "attachments")
 _LIVE_TARGET = _AGENT_ROUTE
 
@@ -80,6 +84,9 @@ class _FaultProxy:
                 for name, value in headers
                 if name.lower() == b"authorization"
             }
+            if route == ROSTER_STREAM_PEER_PATH:
+                await self._relay_stream(writer, route, body, bearer)
+                return
             response = await self.downstream.request(method, route, content=body, headers=bearer)
             if _LOST_KEY.encode() in body:
                 self.lost_attempts += 1
@@ -99,6 +106,20 @@ class _FaultProxy:
         finally:
             writer.close()
             await writer.wait_closed()
+
+    async def _relay_stream(
+        self, writer: asyncio.StreamWriter, route: str, body: bytes, headers: dict[str, str]
+    ) -> None:
+        """A held reply has no end to wait for: pass each chunk on as it comes."""
+        async with self.downstream.stream("POST", route, content=body, headers=headers) as reply:
+            writer.write(
+                f"HTTP/1.1 {reply.status_code} Relayed\r\n"
+                "Content-Type: text/event-stream\r\nConnection: close\r\n\r\n".encode()
+            )
+            with suppress(ConnectionError, httpx.TransportError):
+                async for chunk in reply.aiter_raw():
+                    writer.write(chunk)
+                    await writer.drain()
 
 
 async def _verify_peer_denials(peer: httpx.AsyncClient) -> None:
@@ -169,7 +190,6 @@ async def _verify_cancel(client: httpx.AsyncClient, timeline: str) -> None:
 
 def _assert_live(response: httpx.Response, *, alias: str | None = "42") -> None:
     assert response.status_code == 200
-    assert response.headers["Cache-Control"] == "no-store"
     (row,) = _ROWS.validate_python(_VALUES.validate_json(response.content)["agents"])
     assert (
         row.items()
@@ -186,7 +206,11 @@ def _assert_live(response: httpx.Response, *, alias: str | None = "42") -> None:
 
 async def _assert_lost_ack(client: httpx.AsyncClient, timeline: str, proxy: _FaultProxy) -> None:
     _ = await get_when(client, timeline, lambda r: r.status_code == 200)
-    _assert_live(await client.get(_LIVE_AGENTS))
+    _assert_live(
+        await agent_list_when(
+            client, lambda r: bool(_VALUES.validate_json(r.content)["agents"]), hosts=2
+        )
+    )
     dropped = await _scoped_send(client, _LOST_KEY, "delivered once")
     assert dropped.status_code == 503
     _ = await get_when(
@@ -256,7 +280,7 @@ async def test_user_relay_real_nodes_drop_ack_cold_retry_and_cancel(
             _ = await get_when(client, "/api/agents", lambda r: r.status_code == 200)
             assert (await _send(client, "offline-before-start", "not delivered")).status_code == 503
             assert (await client.get(timeline)).status_code == 503
-            assert (await client.get(_LIVE_AGENTS)).json() == {
+            assert (await read_agent_list(client, hosts=2)).json() == {
                 "agents": [],
                 "unavailable_hosts": ["mini"],
             }
@@ -336,14 +360,13 @@ async def test_user_live_agents_reports_the_full_capabilities_without_grants(
             base_url=f"http://127.0.0.1:{gateway_port}", trust_env=False, timeout=10
         ) as client,
     ):
-        _ = await get_when(client, _LIVE_AGENTS, lambda response: response.status_code == 401)
+        _ = await agent_list_when(client, lambda response: response.status_code == 401)
         client.headers["Authorization"] = f"Bearer {HOST_TOKEN}"
         # A Host alone gives its shown Agent the first alias by itself.
         alias = "42" if numbered else "1"
         _assert_live(
-            await get_when(
+            await agent_list_when(
                 client,
-                _LIVE_AGENTS,
                 lambda r: r.status_code == 200 and f'"alias":"{alias}"' in r.text,
             ),
             alias=alias,
@@ -356,7 +379,7 @@ async def test_user_live_agents_reports_the_full_capabilities_without_grants(
         assert rejected.headers["X-Meiva-Inbox-Disposition"] == "rejected-before-admission"
         assert "needs text or an attached file" in rejected.text
         assert timeline_rows(await client.get(f"{_LIVE_TARGET}/timeline")) == []
-        assert (await client.post(_LIVE_AGENTS)).status_code == 405
+        assert (await client.post(LIVE_LIST)).status_code == 405
         assert (
             await _send(client, "local-signed-capability", "runnable target")
         ).status_code == 200
@@ -536,16 +559,17 @@ async def _assert_queued_live_head(
 
 
 async def _authorize_live_chat(client: httpx.AsyncClient, ingress: str, watch: str) -> None:
-    roster = f"{ingress}{_LIVE_AGENTS}"
-    _ = await get_when(client, roster, lambda response: response.status_code == 401)
+    roster = f"{ingress}{LIVE_LIST}"
+    _ = await agent_list_when(client, lambda response: response.status_code == 401, roster)
     assert (await client.get(f"{ingress}{watch}")).status_code == 401
     client.headers["Authorization"] = f"Bearer {HOST_TOKEN}"
-    _ = await get_when(
+    _ = await agent_list_when(
         client,
-        roster,
         lambda response: (
             response.status_code == 200 and bool(_VALUES.validate_json(response.content)["agents"])
         ),
+        roster,
+        hosts=2,
     )
     assert (await client.get(f"{ingress}/api/agents/{OTHER_AGENT}/stream")).status_code == 404
 

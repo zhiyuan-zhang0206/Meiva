@@ -50,8 +50,9 @@ class LocalConversation:
 
     @asynccontextmanager
     async def open(
-        self, address: UUID | int, after_rev: int | None = None
+        self, address: UUID | int, after_rev: int | None = None, _hint: str | None = None
     ) -> AsyncGenerator[AsyncIterator[bytes]]:
+        """A Host without peers has nowhere else to look, so it ignores the hinted Host."""
         agent = await self.agent(address)
         async with self.open_local(agent, after_rev=after_rev) as frames:
             yield frames

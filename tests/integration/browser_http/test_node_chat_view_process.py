@@ -10,6 +10,7 @@ from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_pay
 from meiva_meta_harness.storage.schemas.turn_activity import USER_SENDS_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
+    agent_list_when,
     get_when,
     serve_fixture,
     start_host,
@@ -20,7 +21,6 @@ from tests.integration.browser_http.node_user_fixture import (
 )
 
 _AGENT_ROUTE = f"/api/agents/{AGENT}"
-_LIVE_AGENTS = "/api/chat/live/agents"
 _VALUES: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _ROWS: TypeAdapter[list[dict[str, JsonValue]]] = TypeAdapter(list[dict[str, JsonValue]])
 
@@ -48,11 +48,20 @@ async def _write_chat_view(
     return _VALUES.validate_python(_VALUES.validate_json(result.content)["chat_view"])
 
 
-async def _user_chat_view(client: httpx.AsyncClient) -> dict[str, JsonValue]:
-    response = await client.get(_LIVE_AGENTS)
-    assert response.status_code == 200, response.text
-    (row,) = _ROWS.validate_python(_VALUES.validate_json(response.content)["agents"])
-    return _VALUES.validate_python(row["chat_view"])
+async def _user_chat_view(
+    client: httpx.AsyncClient, ready: Callable[[dict[str, JsonValue]], bool]
+) -> dict[str, JsonValue]:
+    """The Agent's view as soon as the list, which follows every write, satisfies `ready`."""
+
+    def view(response: httpx.Response) -> dict[str, JsonValue]:
+        rows = _ROWS.validate_python(_VALUES.validate_json(response.content)["agents"])
+        return _VALUES.validate_python(rows[0]["chat_view"]) if rows else {}
+
+    return view(
+        await agent_list_when(
+            client, lambda reply: bool(view(reply)) and ready(view(reply)), hosts=2
+        )
+    )
 
 
 def _chat_gateway_client(port: int) -> httpx.AsyncClient:
@@ -68,7 +77,7 @@ async def _exercise_chat_view(
 ) -> dict[str, JsonValue]:
     hidden = await _write_chat_view(remote, "set_chat_visibility", hidden=True)
     assert hidden["hidden"] is True
-    assert (await _user_chat_view(local))["hidden"] is True
+    _ = await _user_chat_view(local, lambda view: view["hidden"] is True)
     key = user_key("work-while-hidden")
     first = await _scoped_send(remote, key, "hello")
     repeat = await _scoped_send(local, key, "hello")
@@ -78,21 +87,22 @@ async def _exercise_chat_view(
     assert accepted["inserted"] is True and replayed["inserted"] is False
     assert accepted["inbox_id"] == replayed["inbox_id"]
     position = await _wait_for_latest_reply_seq(local)
-    answered = await _user_chat_view(remote)
-    assert answered["unread"] is True and answered["hidden"] is False
+    _ = await _user_chat_view(
+        remote, lambda view: view["unread"] is True and view["hidden"] is False
+    )
     seen = await _write_chat_view(local, "advance_chat_seen", up_to_seq=position)
     assert seen["seen_seq"] == position
-    assert (await _user_chat_view(remote))["unread"] is False
+    _ = await _user_chat_view(remote, lambda view: view["unread"] is False)
     marked = await _write_chat_view(remote, "mark_chat_unread")
     assert marked["unread"] is True
-    assert (await _user_chat_view(local)) == marked
+    _ = await _user_chat_view(local, lambda view: view == marked)
     return marked
 
 
 async def _assert_chat_view_after_restart(
     local: httpx.AsyncClient, remote: httpx.AsyncClient, marked: dict[str, JsonValue]
 ) -> None:
-    assert await _user_chat_view(remote) == marked
+    _ = await _user_chat_view(remote, lambda view: view == marked)
     restored = await _write_chat_view(local, "set_chat_visibility", hidden=False)
     assert restored["hidden"] is False
     replay = await _write_chat_view(remote, "set_chat_visibility", hidden=True)
@@ -108,7 +118,7 @@ async def _assert_chat_view_after_restart(
     assert stale_clear == marked_again
     cleared = await _write_chat_view(remote, "clear_chat_unread", observed_revision=new_revision)
     assert cleared["unread"] is False
-    assert (await _user_chat_view(local)) == cleared
+    _ = await _user_chat_view(local, lambda view: view == cleared)
 
 
 async def test_chat_view_preferences_use_the_current_host_and_survive_restart(

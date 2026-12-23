@@ -6,14 +6,12 @@ from pydantic import UUID7, BaseModel, ConfigDict, Field, JsonValue, model_valid
 from base.api_contracts.conversation.live_chat import (
     LiveNodeID as NodeID,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.contracts import RosterFocus
 from meiva_meta_harness.browser_http.contracts.user_capability import UserAction
 from meiva_meta_harness.browser_http.notification_wire import Notification, NotificationSnapshot
 from meiva_meta_harness.domain.peer_contract.trust import canonical_json
 
 USER_PEER_PATH = "/host-local/user-peer"
 USER_DIRECTORY_PATH = "/host-local/user-peer-directory"
-USER_ROSTER_PATH = "/host-local/user-peer-roster"
 USER_NOTIFICATIONS_PATH = "/host-local/user-peer-notifications"
 USER_SUBTREE_PATH = "/host-local/user-peer-subtree"
 USER_BIRTHS_PATH = "/host-local/user-peer-births"
@@ -63,7 +61,6 @@ class _PeerRosterRequest(_Wire):
 
 
 class PeerDirectoryRequest(_PeerRosterRequest):
-    focus: RosterFocus | None = Field(default=None, exclude_if=_absent)
     # Ask about this one Agent only, by UUID or alias.
     target: Annotated[UUID, Field(strict=False)] | int | None = Field(
         default=None, exclude_if=_absent

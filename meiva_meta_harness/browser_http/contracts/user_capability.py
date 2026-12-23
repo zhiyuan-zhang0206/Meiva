@@ -40,7 +40,6 @@ type HostLocalAction = Literal[
     "create-agent",
     "commands",
     "notifications",
-    "user-live-agents",
     "attention-focus",
     "host-schedules",
     "host-schedules/item",

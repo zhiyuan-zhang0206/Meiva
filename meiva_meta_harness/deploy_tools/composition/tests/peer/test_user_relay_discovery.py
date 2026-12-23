@@ -13,7 +13,6 @@ import httpx
 from pydantic import JsonValue, TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.live_chat import LiveUserAgent
 from base.api_contracts.conversation.user_delivery import StepItemIn
 from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
@@ -25,7 +24,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.se
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import (
     HostLocalAPI,
-    LocalRosterSnapshot,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.steps import HostSteps
 from meiva_meta_harness.agent_host.invocation.host_runtime.routes import (
@@ -34,9 +32,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.routes import (
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
     HostDirectorySnapshot,
-)
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.contracts import (
-    live_operations,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     UserActivity,
@@ -56,7 +51,6 @@ from meiva_meta_harness.fleet.user.user_relay import UserRelay
 from meiva_meta_harness.fleet.user.user_wire import (
     USER_DIRECTORY_PATH,
     USER_PEER_PATH,
-    USER_ROSTER_PATH,
     UserReply,
 )
 from meiva_meta_harness.host.net.peer_exchange import PeerErrorReply
@@ -169,7 +163,6 @@ async def _cluster(tmp_path: Path) -> AsyncGenerator[_Cluster]:
     handlers = {
         USER_PEER_PATH: host_relay.receive,
         USER_DIRECTORY_PATH: host_relay.receive_directory,
-        USER_ROSTER_PATH: host_relay.receive_roster,
     }
     offline: set[str] = set()
 
@@ -272,7 +265,6 @@ async def test_host_refuses_non_members_and_answers_only_for_its_own_agents(
         assert (await relay.receive(call("mini", _SPAWNED)))[0] == 403
         directory = canonical_json({"ingress": "stranger"})
         assert (await relay.receive_directory(directory))[0] == 403
-        assert (await relay.receive_roster(directory))[0] == 403
         status, body, _ = await relay.receive(call("air", _UNKNOWN))
         assert status == 200 and _JSON.validate_json(body)["status"] == 404
         status, body, _ = await relay.receive(call("air", _SPAWNED))
@@ -394,32 +386,19 @@ async def test_user_relay_forward_preserves_statuses_and_sends_once(
         )
 
 
-async def test_a_listed_agent_is_called_on_its_host_and_others_are_asked_only_after_it_refuses(
+async def test_the_hinted_host_is_asked_first_and_others_only_after_it_refuses(
     tmp_path: Path,
 ) -> None:
     writes = _node(tmp_path / "air", "air")
     owner = "mini"
     answer = UserReply(status=200, values={})
-    offline: set[str] = set()
     asked: list[tuple[str, str]] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
         node, path = request.url.host, request.url.path
         asked.append((node, path))
-        if node in offline:
-            raise httpx.ConnectError("peer offline", request=request)
         owned = node == owner
-        if path == USER_ROSTER_PATH:
-            row = LiveUserAgent(
-                agent=_SPAWNED,
-                harness=Harness.CLAUDE_CODE,
-                node=node,
-                capabilities=live_operations(),
-                liveness="idle",
-            )
-            agents = (row,) if owned else ()
-            reply = LocalRosterSnapshot(node=node, agents=agents, parents={}, workers=())
-        elif path == USER_DIRECTORY_PATH:
+        if path == USER_DIRECTORY_PATH:
             found = RosterAgent(
                 agent=_SPAWNED,
                 node=node,
@@ -441,29 +420,28 @@ async def test_a_listed_agent_is_called_on_its_host_and_others_are_asked_only_af
         exchange = AgentMessagePeerExchange(client, lambda node: httpx.URL(f"https://{node}"))
         relay = _relay(writes, _routes(writes, {}), [], exchange, frozenset({"mini", "other"}))
 
-        async def send() -> tuple[int, list[str], int]:
+        async def send(hint: str | None) -> tuple[int, list[str], int]:
             """The status, the Hosts that got the call, and how many were asked for the Agent."""
             asked.clear()
-            response = await relay.forward("steps", _SPAWNED, b"{}")
-            assert response is not None
+            call: dict[str, object] = {
+                "action": "steps",
+                "agent": str(_SPAWNED),
+                "values": {"agent": str(_SPAWNED)},
+            }
+            if hint is not None:
+                call["host"] = hint
+            status, _, _ = await relay.scoped(canonical_json(call))
             calls = [node for node, path in asked if path == USER_PEER_PATH]
-            return response[0], calls, len(asked) - len(calls)
+            return status, calls, len(asked) - len(calls)
 
-        _ = await relay.live_roster(b"{}")
-        assert await send() == (200, ["mini"], 0)
+        assert await send("mini") == (200, ["mini"], 0)
         # The owner's own 404 is an answer, not "not here": the call is never made twice.
         answer = UserReply(status=404, values={"error": "agent is not hosted on this node"})
-        assert await send() == (404, ["mini"], 0)
+        assert await send("mini") == (404, ["mini"], 0)
 
         answer, owner = UserReply(status=200, values={}), "other"
-        status, calls, lookups = await send()
+        status, calls, lookups = await send("mini")
         assert (status, calls) == (200, ["mini", "other"]) and lookups
 
-        owner = "mini"
-        offline.add("mini")
-        assert await send() == (503, ["mini"], 0)
-        # A silent Host's rows stop saying where to send.
-        _ = await relay.live_roster(b"{}")
-        offline.clear()
-        status, calls, lookups = await send()
-        assert (status, calls) == (200, ["mini"]) and lookups
+        status, calls, lookups = await send(None)
+        assert (status, calls) == (200, ["other"]) and lookups

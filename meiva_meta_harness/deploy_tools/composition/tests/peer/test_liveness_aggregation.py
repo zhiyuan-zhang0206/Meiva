@@ -70,6 +70,7 @@ from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture impor
     record_hosted,
     set_runner,
 )
+from meiva_meta_harness.deploy_tools.composition.tests.peer.agent_list_fixture import read_list
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
@@ -159,7 +160,7 @@ async def test_depth4_transitive_bubbling_across_visible_child(tmp_path: Path) -
         False,
         True,
     )
-    status, body, _ = await relay.live_roster(b"{}")
+    status, body, _ = await read_list(relay)
     assert status == 200
     rows = _rows_by_id(body)
     root = rows[str(_ROOT_211)]
@@ -289,7 +290,7 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
         ),
         exchange=None,
     )
-    roster_status, roster_body, _ = await relay.live_roster(b"{}")
+    roster_status, roster_body, _ = await read_list(relay)
     assert roster_status == 200
     row = _rows_by_id(roster_body)[str(_ROOT_211)]
     assert (
@@ -358,7 +359,7 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
     unavailable_page = TimelinePageV4.model_validate_json(body)
     assert unavailable_page.run_status == "unavailable"
     with nullcontext():
-        _, unavailable_body, _ = await relay.live_roster(b"{}")
+        _, unavailable_body, _ = await read_list(relay)
         assert _rows_by_id(unavailable_body)[str(_ROOT_211)]["liveness"] == "unavailable"
 
 
@@ -405,7 +406,7 @@ async def test_a_stopped_main_loop_with_background_work_is_active_not_working(
                 binding,
                 [BridgeStatus(status="idle", working=False, background_items=list(items))],
             )
-        status, body, _ = await relay.live_roster(b"{}")
+        status, body, _ = await read_list(relay)
         assert status == 200
         found = _rows_by_id(body)[str(_ROOT_211)]
         return (
@@ -459,7 +460,7 @@ async def test_roster_gives_the_last_contact_of_a_cloud_agent_only(tmp_path: Pat
         ),
         exchange=None,
     )
-    status, body, _ = await relay.live_roster(b"{}")
+    status, body, _ = await read_list(relay)
     assert status == 200
     rows = _rows_by_id(body)
     assert {row["liveness"] for row in rows.values()} == {"unavailable"}

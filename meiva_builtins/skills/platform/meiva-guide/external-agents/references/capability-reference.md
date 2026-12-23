@@ -56,7 +56,6 @@ the calling session's Agent and binds it to that session.
 | `user_create_agent` | user | user | user HTTP `POST /host-local/create-agent` | local | user HTTP: `CreateAgentSubmission` -> `JSONAnswer` | Create a new top-level user Agent on the chosen host. |
 | `user_create_agent_options` | user | user | user HTTP `POST /host-local/create-agent-options` | local | user HTTP: `UserEmpty` -> `JSONAnswer` | List enrolled hosts with launchable harnesses, models, and effort options. |
 | `user_label` | user | user | user HTTP `POST /host-local/label` | routed | user HTTP: `UserLabel` -> `JSONAnswer` | Set or clear one Agent's user label at its current placement. |
-| `user_live_roster` | user | user | user HTTP `POST /host-local/user-live-agents` | local | user HTTP: `UserLiveRosterQuery` -> `JSONAnswer` | List the live user Chat roster with optional focus on one Agent. |
 | `user_local_send` | user | user | user HTTP `POST /host-local/send` | local | user HTTP: `AgentSend` -> `JSONAnswer` | Enqueue a local agent-to-agent chat message from one Agent to another. |
 | `user_mark_chat_unread` | user | user | user HTTP `POST /host-local/user-scoped` (action `mark_chat_unread`) | scoped | user HTTP: `ChatViewSubmission` -> `JSONAnswer` | Mark one Agent's Chat as manually unread. |
 | `user_nest` | user | user | user HTTP `POST /host-local/nest` | routed | user HTTP: `UserNest` -> `JSONAnswer` | Nest one Agent under another, or put it back where it was born. |

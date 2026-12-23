@@ -13,6 +13,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.se
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import HostLocalAPI
 from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
+from meiva_meta_harness.deploy_tools.composition.tests.peer.agent_list_fixture import read_list
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 from meiva_meta_harness.domain.to_user.host_workspace import HostWorkspaceRead
 
@@ -73,7 +74,6 @@ from meiva_meta_harness.fleet.user.user_relay import UserRelay
 from meiva_meta_harness.fleet.user.user_wire import (
     USER_DIRECTORY_PATH,
     USER_PEER_PATH,
-    USER_ROSTER_PATH,
 )
 
 _NOW = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
@@ -236,7 +236,6 @@ async def _serve_peer(relay: UserRelay, request: httpx.Request) -> tuple[int, by
     handlers = {
         USER_PEER_PATH: relay.receive,
         USER_DIRECTORY_PATH: relay.receive_directory,
-        USER_ROSTER_PATH: relay.receive_roster,
     }
     return await handlers[request.url.path](request.content)
 
@@ -247,7 +246,6 @@ async def _relay_http(
     *,
     routes_out: dict[tuple[str, str], RouteHandler] | None = None,
     peers: frozenset[str] = frozenset({"mini"}),
-    legacy_live_roster: bytes | None = None,
     context_usage: Callable[[UUID], ContextUsage | None] | None = None,
     receiver_hosts: frozenset[str] = frozenset({"mini", "air"}),
 ) -> "AsyncGenerator[httpx.AsyncClient]":
@@ -259,8 +257,6 @@ async def _relay_http(
     async def peer_handler(request: httpx.Request) -> httpx.Response:
         if request.url.host == "ghost":
             raise httpx.ConnectError("peer offline")
-        if request.url.path == USER_ROSTER_PATH and legacy_live_roster is not None:
-            return httpx.Response(200, stream=httpx.ByteStream(legacy_live_roster))
         status, body, content_type = await _serve_peer(relay_b, request)
         return httpx.Response(
             status, stream=httpx.ByteStream(body), headers={"Content-Type": content_type}
@@ -740,7 +736,7 @@ async def test_client_run_activity_capabilities(
         has_workspace=lambda _agent: has_ws,
     )
     set_runner(routes.writes.node.host_db, _RELAY_AGENT, runner)
-    status, body, _ = await relay.live_roster(b"{}")
+    status, body, _ = await read_list(relay)
     assert status == 200
     (row,) = TypeAdapter(list[LiveUserAgent]).validate_python(
         _JSON_OBJ.validate_json(body)["agents"], strict=False

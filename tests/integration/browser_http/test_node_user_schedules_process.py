@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
@@ -18,8 +19,9 @@ from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 from .node_fixture import (
     HOST_TOKEN,
-    get_when,
+    agent_list_when,
     learn_aliases,
+    read_agent_list,
     read_node_document,
     save_node_config,
     serve_fixture,
@@ -27,7 +29,6 @@ from .node_fixture import (
 )
 from .node_user_fixture import configure_user_relay
 
-_LIVE_AGENTS = "/api/chat/live/agents"
 _ROWS = TypeAdapter(list[dict[str, JsonValue]])
 _VALUES = TypeAdapter(dict[str, JsonValue])
 _GRANDCHILD = UUID("0190a000-0000-7000-8000-000000000003")
@@ -114,19 +115,26 @@ async def test_live_roster_shows_current_agent_schedule_metadata(
             trust_env=False,
         ) as client,
     ):
-        available = await get_when(
+        available = await agent_list_when(
             client,
-            _LIVE_AGENTS,
             lambda response: (
                 response.status_code == 200
                 and bool(_VALUES.validate_json(response.content)["agents"])
             ),
+            hosts=2,
         )
         payload = _VALUES.validate_json(available.content)
         assert payload["unavailable_hosts"] == []
         (old_row,) = _ROWS.validate_python(payload["agents"])
         await _assert_parent_schedule(client, target, old_row)
         await _assert_worker_schedule(client, source, worker_node)
+
+
+async def _read_afresh(client: httpx.AsyncClient) -> httpx.Response:
+    """The list after rows were seeded past the Host, which hears only its own commits: wait out
+    the streams the last read left open, so every Host reads again."""
+    await asyncio.sleep(4)
+    return await read_agent_list(client, hosts=2)
 
 
 def _without_liveness_diff(row: dict[str, JsonValue]) -> dict[str, JsonValue]:
@@ -153,9 +161,8 @@ async def _assert_parent_schedule(
     database = target / "state" / "agents" / str(AGENT) / "agent.db"
     _seed_rows(database, alias=42)
 
-    response = await client.get(_LIVE_AGENTS)
+    response = await _read_afresh(client)
     assert response.status_code == 200
-    assert response.headers["Cache-Control"] == "no-store"
     (row,) = _ROWS.validate_python(_VALUES.validate_json(response.content)["agents"])
     assert row["active_schedules"] == [
         {
@@ -184,7 +191,7 @@ async def _assert_worker_schedule(
     scheduled_worker = _GRANDCHILD if nested else OTHER_AGENT
     worker_db = source / "state" / "agents" / str(scheduled_worker) / "agent.db"
     _seed_rows(worker_db, alias=44 if nested else 43, machine="air")
-    response = await client.get(_LIVE_AGENTS)
+    response = await _read_afresh(client)
     assert response.status_code == 200
     (worker_row,) = _ROWS.validate_python(_VALUES.validate_json(response.content)["agents"])
     expected_count = 2 if nested else 1

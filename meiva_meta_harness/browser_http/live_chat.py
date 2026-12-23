@@ -13,7 +13,7 @@ from base.api_contracts.conversation.live_chat import ConversationStreamUnavaila
 from base.api_contracts.runtime_event import MAX_SEQ
 
 type OpenConversationStream = Callable[
-    [UUID | int, int | None], AbstractAsyncContextManager[AsyncIterator[bytes]]
+    [UUID | int, int | None, str | None], AbstractAsyncContextManager[AsyncIterator[bytes]]
 ]
 
 type OpenRosterStream = Callable[[str | None], AbstractAsyncContextManager[AsyncIterator[bytes]]]
@@ -35,7 +35,7 @@ def _parse_cursor_int(raw: str) -> int:
 def parse_after_rev(request: Request) -> int | None:
     """Parse `Last-Event-ID` (preferred) or `?after_rev=<Seq>`, failing closed with HTTP 400."""
     query_params = request.query_params.multi_items()
-    if any(name != "after_rev" for name, _ in query_params):
+    if any(name not in {"after_rev", "host"} for name, _ in query_params):
         raise HTTPException(400, "Unsupported Live Chat stream query parameter")
     after_values = [value for name, value in query_params if name == "after_rev"]
     if len(after_values) > 1:
@@ -75,7 +75,9 @@ async def stream_live_chat(
         raise HTTPException(503, "Live Chat stream is unavailable")
     async with AsyncExitStack() as stack:
         try:
-            upstream = await stack.enter_async_context(opener(agent, after_rev))
+            upstream = await stack.enter_async_context(
+                opener(agent, after_rev, request.query_params.get("host"))
+            )
         except ConversationStreamUnavailableError as exc:
             raise HTTPException(exc.status, str(exc)) from exc
         return _HeldResponse(

@@ -46,8 +46,7 @@ AGENT_INBOX = f"{AGENTS}/{{agent}}/inbox"
 AGENT_VIEW = f"{AGENTS}/{{agent}}/view"
 
 COMMANDS = f"{API}/commands"
-CHAT_LIVE_AGENTS = f"{API}/chat/live/agents"
-CHAT_LIVE_AGENTS_STREAM = f"{CHAT_LIVE_AGENTS}/stream"
+CHAT_LIVE_AGENTS_STREAM = f"{API}/chat/live/agents/stream"
 NOTIFICATIONS = f"{API}/notifications"
 ATTENTION_FOCUS = f"{API}/attention/focus"
 
@@ -106,7 +105,6 @@ BROWSER_API_ROUTES: tuple[tuple[str, str], ...] = (
     ("POST", AGENT_INBOX),
     ("POST", AGENT_VIEW),
     ("GET", COMMANDS),
-    ("GET", CHAT_LIVE_AGENTS),
     ("GET", CHAT_LIVE_AGENTS_STREAM),
     ("GET", NOTIFICATIONS),
     ("POST", ATTENTION_FOCUS),

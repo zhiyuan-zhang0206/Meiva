@@ -1,11 +1,11 @@
 import asyncio
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Sequence
 from contextlib import ExitStack
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
-from typing import Literal, NamedTuple, NotRequired, TypedDict
+from typing import NamedTuple, NotRequired, TypedDict
 from uuid import UUID
 
 import httpx
@@ -14,7 +14,6 @@ from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.live_chat import (
-    AgentRoster,
     LiveAgentParent,
     LiveDescendant,
     LiveOperations,
@@ -28,6 +27,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.se
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import (
     HostLocalAPI,
     LocalRosterSnapshot,
+    roster_rows,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_record import (
     AgentRecord,
@@ -36,11 +36,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     UserActivity,
 )
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
+from meiva_meta_harness.deploy_tools.composition.tests.peer.agent_list_fixture import read_list
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
-from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
-from meiva_meta_harness.fleet.user.user_wire import USER_ROSTER_PATH
-from meiva_meta_harness.host.net.read_snapshot import SNAPSHOT_TIMEOUT_S
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
@@ -129,110 +127,6 @@ def _worker_observations(parent: UUID) -> tuple[WorkerObservation, ...]:
     )
 
 
-async def _peer_response_for_failure(
-    request: httpx.Request,
-    fleet: _Fleet,
-    failure: str,
-    blocked: asyncio.Event,
-    on_cancel: Callable[[], None],
-) -> httpx.Response:
-    audience = request.url.host
-    assert request.url.path == "/host-local/user-peer-roster"
-    agents = fleet.air if audience == "air" else fleet.laptop
-    if audience != "air":
-        return _peer_roster(audience, agents)
-    if failure == "stall":
-        try:
-            _ = await blocked.wait()
-        finally:
-            on_cancel()
-    return _peer_roster("laptop-air", agents)
-
-
-@pytest.mark.parametrize("failure", ["stall", "wrong-node"])
-async def test_live_roster_isolates_an_unavailable_host(
-    tmp_path: Path,
-    failure: Literal["stall", "wrong-node"],
-) -> None:
-    writes, fleet = _roster_fixture(tmp_path.resolve())
-    local = dict.fromkeys(fleet.mini, Harness.MEIVA)
-    healthy = list(fleet.laptop)
-    activity = UserActivity(
-        writes,
-        local,
-        lambda _agent: None,
-        background(),
-        {},
-        {},
-        running_turn_id=lambda _agent: None,
-    )
-    blocked = asyncio.Event()
-    cancelled = 0
-    children_calls: list[tuple[UUID, ...]] = []
-
-    def mark_cancelled() -> None:
-        nonlocal cancelled
-        cancelled += 1
-
-    async def transport(request: httpx.Request) -> httpx.Response:
-        return await _peer_response_for_failure(request, fleet, failure, blocked, mark_cancelled)
-
-    async def children(
-        *roots: UUID, include_visible: bool = False
-    ) -> tuple[WorkerObservation, ...]:
-        del include_visible
-        children_calls.append(roots)
-        return _worker_observations(healthy[0])
-
-    async with (
-        asyncio.timeout(SNAPSHOT_TIMEOUT_S + 1.0),
-        httpx.AsyncClient(transport=httpx.MockTransport(transport), trust_env=False) as client,
-    ):
-        exchange = AgentMessagePeerExchange(client, lambda node: httpx.URL(f"http://{node}"))
-        relay = UserRelay(
-            HostLocalAPI(
-                writes=writes,
-                apply=_unused,
-                local_agents=lambda: fleet.mini,
-                activity=activity.read,
-                activities=activity.read_many,
-                records=activity.records_of,
-                local_children=children,
-            ),
-            exchange=exchange,
-            peer_nodes=frozenset({"air", "laptop-air"}),
-        )
-        status, body, _ = await relay.live_roster(b"{}")
-
-    assert (status, cancelled) == (200, 1 if failure == "stall" else 0)
-    _assert_isolated_roster_payload(
-        body,
-        fleet=fleet,
-        local=local,
-        healthy_root=healthy[0],
-        children_calls=children_calls,
-    )
-
-
-def _assert_isolated_roster_payload(
-    body: bytes,
-    *,
-    fleet: _Fleet,
-    local: Mapping[UUID, Harness],
-    healthy_root: UUID,
-    children_calls: list[tuple[UUID, ...]],
-) -> None:
-    payload = TypeAdapter(_Roster).validate_json(body)
-    expected = [*fleet.laptop, *fleet.mini]
-    assert [row["agent"] for row in payload["agents"]] == expected
-    assert children_calls == []
-    workers = next(
-        row.get("descendants") for row in payload["agents"] if row["agent"] == healthy_root
-    )
-    assert workers is None
-    assert payload.get("unavailable_hosts") == ["air"]
-
-
 async def test_route_and_roster_read_committed_snapshots_while_writers_hold_locks(
     tmp_path: Path,
 ) -> None:
@@ -267,12 +161,11 @@ async def test_route_and_roster_read_committed_snapshots_while_writers_hold_lock
         _ = locks.enter_context(AGENT_DB.write(agent_db, timeout_s=0, darwin=False))
         async with asyncio.timeout(1):
             hosted = await asyncio.to_thread(writes.hosts, agent)
-            status, body, _ = await relay.live_roster(b"{}")
+            status, body, _ = await read_list(relay)
         assert hosted
         assert status == 200
         payload = TypeAdapter(_Roster).validate_json(body)
         assert [row["agent"] for row in payload["agents"]] == [agent]
-        assert payload["unavailable_hosts"] == []
 
 
 async def test_the_roster_keeps_an_agent_held_for_a_move(tmp_path: Path) -> None:
@@ -298,7 +191,7 @@ async def test_the_roster_keeps_an_agent_held_for_a_move(tmp_path: Path) -> None
     )
     writes.pause(agent)
 
-    assert [row.agent for row in (await api.local_roster()).agents] == [agent]
+    assert [row.agent for row in (await api.read_roster())[0].agents] == [agent]
 
 
 async def test_user_activity_caches_unchanged_worker_snapshots(tmp_path: Path) -> None:
@@ -420,11 +313,10 @@ async def test_the_roster_reads_no_hidden_worker_and_the_local_node_is_complete(
     writes, fleet = _roster_fixture(tmp_path.resolve())
     parent, hidden = fleet.mini
     read: list[UUID] = []
-    status, body, _ = await _hidden_worker_relay(writes, parent, hidden, read).live_roster(b"{}")
+    status, body, _ = await read_list(_hidden_worker_relay(writes, parent, hidden, read))
     assert status == 200 and read == [parent]
     payload = TypeAdapter(_Roster).validate_json(body)
     assert [row["agent"] for row in payload["agents"]] == [parent]
-    assert payload["unavailable_hosts"] == []
 
 
 @pytest.mark.parametrize("focus", ["77", "0190a000-0000-7000-8000-000000000015"])
@@ -436,19 +328,10 @@ async def test_a_focused_hidden_worker_is_listed_by_alias_or_uuid(
     assert str(hidden) == "0190a000-0000-7000-8000-000000000015"
     read: list[UUID] = []
     relay = _hidden_worker_relay(writes, parent, hidden, read)
-    status, body, _ = await relay.live_roster(f'{{"focus":"{focus}"}}'.encode())
+    status, body, _ = await read_list(relay, focus=focus)
     assert status == 200 and sorted(read) == sorted([parent, hidden])
     payload = TypeAdapter(_Roster).validate_json(body)
     assert {row["agent"] for row in payload["agents"]} == {parent, hidden}
-
-
-async def test_the_roster_refuses_anything_but_a_focus(tmp_path: Path) -> None:
-    writes, fleet = _roster_fixture(tmp_path.resolve())
-    parent, hidden = fleet.mini
-    status, _, _ = await _hidden_worker_relay(writes, parent, hidden, []).live_roster(
-        b'{"focus":"x"}'
-    )
-    assert status == 400
 
 
 async def test_roster_skips_missing_ancestors_across_hosts(tmp_path: Path) -> None:
@@ -456,7 +339,6 @@ async def test_roster_skips_missing_ancestors_across_hosts(tmp_path: Path) -> No
     root, child = fleet.mini
     archived, hidden = fleet.air[:2]
     relay = _hidden_worker_relay(writes, root, child, [])
-    requests: list[str] = []
 
     async def activity(
         agent: UUID, capabilities: LiveOperations, *_args: object, **_kw: object
@@ -475,24 +357,16 @@ async def test_roster_skips_missing_ancestors_across_hosts(tmp_path: Path) -> No
     ) -> tuple[LiveUserAgent, ...]:
         return tuple([await activity(agent, capabilities) for agent in agents])
 
-    async def transport(request: httpx.Request) -> httpx.Response:
-        requests.append(request.url.path)
-        reply = LocalRosterSnapshot(
-            node="air", agents=(), parents={archived: hidden, hidden: root}, workers=()
-        )
-        return httpx.Response(200, stream=httpx.ByteStream(reply.wire()))
-
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(transport), trust_env=False
-    ) as client:
-        relay = replace(
-            relay,
-            local=replace(relay.local, activity=activity, activities=activities, workers={}),
-            exchange=AgentMessagePeerExchange(client, lambda node: httpx.URL(f"http://{node}")),
-            peer_nodes=frozenset({"air"}),
-        )
-        status, body, _ = await relay.live_roster(b"{}")
-    assert status == 200 and requests == [USER_ROSTER_PATH]
-    rows = {row.agent: row for row in AgentRoster.model_validate_json(body).agents}
+    local = replace(relay.local, activity=activity, activities=activities, workers={})
+    # What `air` streams: nothing to list, only the edges above this Host's child.
+    theirs = LocalRosterSnapshot(
+        node="air", agents=(), parents={archived: hidden, hidden: root}, workers=()
+    )
+    mine = (await local.read_roster())[0]
+    agents = tuple(roster_rows(None, (mine, theirs)))
+    rows = {
+        row.agent: row
+        for row in TypeAdapter(tuple[LiveUserAgent, ...]).validate_python(agents, strict=False)
+    }
     assert set(rows) == {root, child}
     assert rows[child].parent == LiveAgentParent(agent=root, alias="10")

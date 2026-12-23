@@ -40,6 +40,7 @@ from tests.integration.browser_http.node_fixture import (
     configure_node,
     get_when,
     lease_fixture_ports,
+    read_agent_list,
     read_node_document,
     save_node_config,
     serve_fixture,
@@ -223,7 +224,7 @@ def _shows_exchange(response: httpx.Response, message: str, replies: int) -> boo
 
 
 async def _listed_alias(client: httpx.AsyncClient, agent: UUID) -> str | None:
-    response = await client.get("/api/chat/live/agents")
+    response = await read_agent_list(client)
     _ = response.raise_for_status()
     roster = AgentRoster.model_validate_json(response.content)
     return next(row.alias for row in roster.agents if row.agent == agent)

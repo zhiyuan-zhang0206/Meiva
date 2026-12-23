@@ -31,11 +31,12 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     WorkerIdentity,
 )
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
+from meiva_meta_harness.deploy_tools.composition.tests.peer.agent_list_fixture import read_list
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
-from meiva_meta_harness.fleet.user.user_wire import USER_ROSTER_PATH, USER_SUBTREE_PATH
+from meiva_meta_harness.fleet.user.user_wire import USER_SUBTREE_PATH
 
 _PARENT = UUID("0190c000-0000-7000-8000-000000000001")
 _CHILD = UUID("0190c000-0000-7000-8000-000000000002")
@@ -111,7 +112,7 @@ async def _cluster(
     offline: Callable[[], bool] = lambda: False,
     silent: bool = False,
     asked: list[str] | None = None,
-) -> AsyncGenerator[tuple[HostLocalWrites, UserRelay]]:
+) -> AsyncGenerator[tuple[HostLocalWrites, UserRelay, HostLocalAPI]]:
     """`mini` hosts a parent and grandchild; `air` hosts the child between them.
 
     `offline` refuses `air`'s connection; `silent` adds `vps`, a peer that never answers.
@@ -136,7 +137,6 @@ async def _cluster(
         if offline():
             raise httpx.ConnectError("peer offline", request=request)
         handlers = {
-            USER_ROSTER_PATH: remote.receive_roster,
             USER_SUBTREE_PATH: remote.receive_subtree,
         }
         status, body, content_type = await handlers[request.url.path](request.content)
@@ -145,15 +145,15 @@ async def _cluster(
     peers = frozenset({"air", "vps"} if silent else {"air"})
     async with httpx.AsyncClient(transport=httpx.MockTransport(peer)) as client:
         exchange = AgentMessagePeerExchange(client, lambda node: httpx.URL(f"https://{node}.local"))
-        yield writes, UserRelay(mini, exchange, peers)
+        yield writes, UserRelay(mini, exchange, peers), air
 
 
-async def _roster(relay: UserRelay) -> tuple[dict[str, object], object]:
-    status, body, _ = await relay.live_roster(b"{}")
+async def _roster(relay: UserRelay, *peers: HostLocalAPI) -> dict[str, object]:
+    status, body, _ = await read_list(relay, *peers)
     assert status == 200
     payload = TypeAdapter(dict[str, object]).validate_json(body)
     rows = TypeAdapter(list[dict[str, object]]).validate_python(payload["agents"])
-    return {str(row["agent"]): row["liveness"] for row in rows}, payload["unavailable_hosts"]
+    return {str(row["agent"]): row["liveness"] for row in rows}
 
 
 async def _status(writes: HostLocalWrites, relay: UserRelay, agent: UUID) -> object:
@@ -169,16 +169,15 @@ async def _status(writes: HostLocalWrites, relay: UserRelay, agent: UUID) -> obj
 async def test_a_running_descendant_across_hosts_is_busy_for_status_and_roster(
     tmp_path: Path,
 ) -> None:
-    async with _cluster(tmp_path) as (writes, relay):
+    async with _cluster(tmp_path) as (writes, relay, air):
         assert await _status(writes, relay, _PARENT) == StatusResult(
             status="idling", working=False, active=True, liveness="active"
         )
-        states, unavailable = await _roster(relay)
-        assert (states[str(_PARENT)], unavailable) == ("active", [])
+        assert (await _roster(relay, air))[str(_PARENT)] == "active"
 
 
 async def test_an_unreachable_host_is_named_and_changes_no_state(tmp_path: Path) -> None:
-    async with _cluster(tmp_path, offline=lambda: True) as (writes, relay):
+    async with _cluster(tmp_path, offline=lambda: True) as (writes, relay, _):
         assert await _status(writes, relay, _PARENT) == StatusResult(
             status="idling",
             working=False,
@@ -186,33 +185,6 @@ async def test_an_unreachable_host_is_named_and_changes_no_state(tmp_path: Path)
             liveness="idle",
             unavailable_hosts=("air",),
         )
-        states, unavailable = await _roster(relay)
-        assert (states[str(_PARENT)], states[str(_GRANDCHILD)], unavailable) == (
-            "idle",
-            "working",
-            ["air"],
-        )
-
-
-async def test_a_silent_host_keeps_its_agents_listed_without_activity(tmp_path: Path) -> None:
-    offline = False
-    async with _cluster(tmp_path, running=frozenset({_CHILD}), offline=lambda: offline) as (
-        _,
-        relay,
-    ):
-        states, _ = await _roster(relay)
-        assert (states[str(_PARENT)], states[str(_CHILD)]) == ("active", "working")
-
-        offline = True
-        for _ in range(2):
-            states, unavailable = await _roster(relay)
-            # Its parent no longer counts work nobody can confirm.
-            assert (states[str(_PARENT)], states[str(_CHILD)]) == ("idle", "unavailable")
-            assert unavailable == ["air"]
-
-        offline = False
-        states, unavailable = await _roster(relay)
-        assert (states[str(_CHILD)], unavailable) == ("working", [])
 
 
 async def test_a_silent_peer_is_asked_once_and_the_others_are_still_read(tmp_path: Path) -> None:
@@ -220,6 +192,7 @@ async def test_a_silent_peer_is_asked_once_and_the_others_are_still_read(tmp_pat
     async with _cluster(tmp_path, running=frozenset(), silent=True, asked=asked) as (
         writes,
         relay,
+        _,
     ):
         assert await _status(writes, relay, _PARENT) == StatusResult(
             status="idling",
@@ -233,7 +206,7 @@ async def test_a_silent_peer_is_asked_once_and_the_others_are_still_read(tmp_pat
 
 
 async def test_a_silent_peer_does_not_hide_a_busy_descendant(tmp_path: Path) -> None:
-    async with _cluster(tmp_path, silent=True) as (writes, relay):
+    async with _cluster(tmp_path, silent=True) as (writes, relay, _):
         assert await _status(writes, relay, _PARENT) == StatusResult(
             status="idling",
             working=False,
