@@ -171,7 +171,10 @@ async def test_sdk_questions_answer_once_via_a_different_signed_ingress(
         }
         first = await client.post(route, json=sent)
         retry = await client.post(route, json=sent)
-        assert first.is_success and retry.json() == first.json()
+        # `applied` is where the Host's Agent list stands now, so a retry may name a later place.
+        assert (
+            first.is_success and retry.json() | {"applied": first.json()["applied"]} == first.json()
+        )
         await _assert_question_scope(client, database)
         receipt = await get_when(
             client,

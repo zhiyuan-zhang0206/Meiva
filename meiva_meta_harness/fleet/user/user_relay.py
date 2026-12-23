@@ -488,7 +488,7 @@ class UserRelay:
             refusal = UserReply(status=404, values=values, not_hosted=True)
             return 200, refusal.wire(), _JSON_CONTENT
         if self.local.hosted_here(call.agent):
-            status, body, _ = await self.local.apply(
+            status, body, _ = await self.local.apply_here(
                 call.action, call.agent, canonical_json(dict[str, object](call.values))
             )
         else:

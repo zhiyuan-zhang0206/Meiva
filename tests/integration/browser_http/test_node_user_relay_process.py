@@ -343,6 +343,10 @@ async def test_ls_on_one_host_lists_every_peer_agent_with_or_without_an_alias(
         code, out, error = await user_cli(source, "ls", "--query", "42")
         assert (code, error) == (0, ""), out
         assert str(AGENT) in out and str(_NUMBERLESS) not in out
+        # The page drops its optimistic row when the list of the Host that wrote it gets this far.
+        renamed = await client.post(f"{_AGENT_ROUTE}/label", json={"label": "renamed"})
+        assert renamed.status_code == 200, renamed.text
+        assert _VALUES.validate_python(renamed.json()["applied"])["node"] == "mini"
 
 
 @pytest.mark.parametrize("numbered", [False, True], ids=["claimed", "recorded"])
