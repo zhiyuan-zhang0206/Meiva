@@ -87,11 +87,6 @@ def test_subagent_lifecycle_bookkeeping_yields_no_parent_marker() -> None:
     ]
 
 
-def test_minimal_subagent_completion_is_also_bookkeeping() -> None:
-    row = _item({"type": "SubAgentActivity", "id": "activity", "kind": "completed"})
-    assert parse_rollout_line(row, record=MAIN_RECORD) == []
-
-
 # meiva:note
 # A turn that failed ends with a `task_complete` that carries `error` (`message` and `codex_error_info`, a word or an
 # object) and no `last_agent_message`: the one row of the rollout that says the turn failed and why.

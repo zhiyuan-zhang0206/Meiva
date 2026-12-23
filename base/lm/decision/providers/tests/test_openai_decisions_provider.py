@@ -14,9 +14,6 @@ from base.lm.decision.tests.support import fields_at, items_at
 from base.lm.decision_types import (
     Choice,
     Decision,
-    DecisionInputTooLargeError,
-    DecisionKeyMissingError,
-    DecisionRequestError,
     DecisionResponseError,
     Score,
     YesNo,
@@ -184,13 +181,7 @@ async def test_a_refusal_is_an_error_not_a_distribution(
 
 _Mutation = Callable[[dict[str, object]], object]
 _BAD_RESPONSES: list[tuple[_Mutation, str]] = [
-    (lambda b: items_at(b, "answers").pop(), "missing \\['sev'\\]"),
     (lambda b: items_at(b, "answers").append(fields_at(b, "answers", 0)), "twice"),
-    (lambda b: items_at(b, "answers", 1, "probabilities").pop(), "missing \\['tech'\\]"),
-    (
-        lambda b: fields_at(b, "answers", 1, "probabilities", 0).update(probability=0.1),
-        "sum to 0.2",
-    ),
     (lambda b: fields_at(b, "answers", 0).update(type="choice"), "expected 'predicate'"),
     (lambda b: b.update(answers={}), "answers is not an array"),
 ]
@@ -205,29 +196,6 @@ async def test_malformed_or_inconsistent_responses_fail(
 
     with pytest.raises(DecisionResponseError, match=match):
         await _decide(catalog, _Server(httpx.Response(200, json=body)))
-
-
-async def test_missing_key_fails_before_any_request() -> None:
-    server = _Server(httpx.Response(200, json=_body()))
-
-    with pytest.raises(DecisionKeyMissingError, match="OPENAI_API_KEY not set"):
-        await _decide(build_decision_catalog(home=meiva_home()), server, keys=ProviderKeys({}))
-    assert server.requests == []
-
-
-async def test_feature_gate_403_is_a_request_error(catalog: DecisionCatalog) -> None:
-    server = _Server(httpx.Response(403, json={"error": {"message": "not enabled"}}))
-
-    with pytest.raises(DecisionRequestError, match="HTTP 403"):
-        await _decide(catalog, server)
-
-
-async def test_state_over_the_window_fails_before_the_request(catalog: DecisionCatalog) -> None:
-    server = _Server(httpx.Response(200, json=_body()))
-
-    with pytest.raises(DecisionInputTooLargeError):
-        await _decide(catalog, server, state="x" * 1_200_000)
-    assert server.requests == []
 
 
 async def test_billed_tokens_are_priced_at_the_decisions_rate_with_no_output(

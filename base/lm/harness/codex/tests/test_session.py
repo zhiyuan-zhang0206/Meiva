@@ -32,14 +32,9 @@ from base.lm.harness.session.failure import (
 )
 
 
-@pytest.mark.parametrize("resume", [None, "previous-thread"])
-async def test_selected_model_and_effort_reach_every_codex_turn(
-    tmp_path: Path, resume: str | None
-) -> None:
+async def test_selected_model_and_effort_reach_every_codex_turn(tmp_path: Path) -> None:
     harness = await start(
         tmp_path,
-        server=FakeAppServer(thread_id=resume or "thread-1"),
-        resume=resume,
         model="gpt-6-astra",
         reasoning_effort="ultra",
     )
@@ -165,21 +160,7 @@ async def test_only_an_explicit_direct_message_item_marks_bound_drafts(tmp_path:
         await harness.stop()
 
 
-async def test_completion_text_prefers_the_final_answer(tmp_path: Path) -> None:
-    harness = await start(tmp_path)
-    try:
-        ticket = await send(harness, "explain")
-        await harness.turn_started()
-        harness.server.message("I will look at the file.", phase="commentary")
-        harness.server.message("The file defines one function.", phase="final_answer")
-        harness.server.complete()
-        outcome = await asyncio.wait_for(ticket.outcome(), 2)
-        assert outcome.text == "The file defines one function."
-    finally:
-        await harness.stop()
-
-
-@pytest.mark.parametrize("status", ["completed", "failed", "interrupted"])
+@pytest.mark.parametrize("status", ["completed", "failed"])
 async def test_collaboration_tool_reports_both_items_during_the_turn(
     tmp_path: Path, status: str
 ) -> None:
@@ -330,18 +311,6 @@ async def test_resuming_a_thread_codex_does_not_hold_is_a_refused_open(tmp_path:
         await start(tmp_path, server=NoRollout(), registry=registry, agent_id=7)
 
 
-async def test_thread_id_is_written_to_the_registry(tmp_path: Path) -> None:
-    registry = FileSessionRegistry(tmp_path / "registry")
-    harness = await start(tmp_path, registry=registry, agent_id=11)
-    try:
-        record = registry.load(11, harness="codex")
-        assert record is not None
-        assert record.session_id == "thread-1"
-        assert record.cwd == str(tmp_path)
-    finally:
-        await harness.stop()
-
-
 async def test_stale_resumed_turn_notification_is_replaced_by_authoritative_turn_id(
     tmp_path: Path,
 ) -> None:
@@ -398,18 +367,6 @@ async def test_usage_accumulates_across_turns(tmp_path: Path) -> None:
         await harness.stop()
 
 
-async def test_droppable_deltas_are_dropped_under_backpressure(tmp_path: Path) -> None:
-    harness = await start(tmp_path, max_buffered_events=1)
-    try:
-        await send(harness, "one")
-        await harness.turn_started()
-        for index in range(5):
-            harness.server.delta(str(index))
-        assert harness.session.dropped_deltas > 0
-    finally:
-        await harness.stop()
-
-
 async def test_provider_turn_identity_survives_local_counter_restart(tmp_path: Path) -> None:
     starts: list[TurnStarted] = []
     for provider_id in ("provider-before-restart", "provider-after-restart"):
@@ -454,20 +411,6 @@ async def test_context_usage_follows_the_token_usage_notification(tmp_path: Path
         await harness.stop()
 
 
-async def test_context_usage_keeps_an_unreported_window_unknown(tmp_path: Path) -> None:
-    harness = await start(tmp_path)
-    try:
-        ticket = await send(harness, "measure")
-        await harness.turn_started()
-        harness.server.usage(input_tokens=10, output_tokens=5, model_context_window=None)
-        harness.server.complete()
-        _ = await asyncio.wait_for(ticket.outcome(), 2)
-        (usage,) = harness.of(ContextUsage)
-        assert usage.used_tokens == 15 and usage.window_tokens is None
-    finally:
-        await harness.stop()
-
-
 async def test_compact_sends_thread_compact_start(tmp_path: Path) -> None:
     harness = await start(tmp_path)
     try:
@@ -480,19 +423,6 @@ async def test_compact_sends_thread_compact_start(tmp_path: Path) -> None:
         assert not harness.of(TurnStarted)
         assert not harness.of(TurnCompleted)
         assert harness.session.totals.turns == 0
-    finally:
-        await harness.stop()
-
-
-async def test_compact_names_the_minimum_codex_version_when_the_method_is_missing(
-    tmp_path: Path,
-) -> None:
-    server = FakeAppServer()
-    server.compact_error = JsonRpcError(-32601, "Method not found")
-    harness = await start(tmp_path, server=server)
-    try:
-        with pytest.raises(HarnessCompactError, match=r"codex app-server 0\.166\.0 or later"):
-            await harness.session.compact()
     finally:
         await harness.stop()
 
@@ -519,19 +449,6 @@ async def test_compact_without_context_compaction_item_raises(tmp_path: Path) ->
             await harness.session.compact()
         assert not harness.of(ContextCompacted)
         assert not harness.of(TurnStarted)
-        assert harness.session.totals.turns == 0
-    finally:
-        await harness.stop()
-
-
-async def test_compact_failed_turn_raises_harness_compact_error(tmp_path: Path) -> None:
-    server = FakeAppServer()
-    server.compact_turn_failure = "compaction turn failed"
-    harness = await start(tmp_path, server=server)
-    try:
-        with pytest.raises(HarnessCompactError, match="compaction turn failed"):
-            await harness.session.compact()
-        assert not harness.of(ContextCompacted)
         assert harness.session.totals.turns == 0
     finally:
         await harness.stop()

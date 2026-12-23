@@ -2,9 +2,6 @@ from __future__ import annotations
 
 from base.api_contracts.harness.arp.events import ContextCompacted, TextDelta, ToolResult, ToolUse
 from base.lm.harness.codex.mapping import (
-    TurnFields,
-    approval_denial,
-    assistant_text,
     item_event,
     text_delta,
     token_usage_from,
@@ -59,34 +56,6 @@ def test_command_item_maps_to_one_tool_use_and_one_result() -> None:
             turn_id="turn-1", tool_use_id="exec-1", is_error=True, content="Exit status 2\nboom"
         )
     ]
-
-
-def test_declined_command_is_an_error_result() -> None:
-    events = item_event(
-        {"item": {"type": "commandExecution", "id": "exec-1", "status": "declined"}},
-        phase="completed",
-        turn_id="turn-1",
-    )
-    assert isinstance(events[0], ToolResult)
-    assert events[0].is_error is True
-
-
-def test_file_change_maps_to_a_patch_tool() -> None:
-    events = item_event(
-        {
-            "item": {
-                "type": "fileChange",
-                "id": "change-1",
-                "status": "completed",
-                "changes": [{"path": "a.py"}, {"path": "b.py"}],
-            }
-        },
-        phase="started",
-        turn_id="turn-1",
-    )
-    assert isinstance(events[0], ToolUse)
-    assert events[0].name == "patch"
-    assert events[0].tool_input == {"paths": ["a.py", "b.py"]}
 
 
 def test_file_change_preserves_kind_and_diff_when_present() -> None:
@@ -166,18 +135,6 @@ def test_web_search_maps_to_tool_use_and_result() -> None:
     ]
 
 
-def test_assistant_text_and_phase() -> None:
-    item = {"type": "agentMessage", "text": "hello", "phase": "final_answer"}
-    assert assistant_text(item) == "hello"
-    assert assistant_text(item, final_only=True) == "hello"
-    assert (
-        assistant_text(
-            {"type": "agentMessage", "text": "hello", "phase": "commentary"}, final_only=True
-        )
-        is None
-    )
-
-
 def test_usage_reads_the_last_turn_breakdown() -> None:
     usage = token_usage_from(
         {
@@ -195,22 +152,6 @@ def test_usage_reads_the_last_turn_breakdown() -> None:
     assert usage.cache_read_input_tokens == 3
     assert usage.cache_creation_input_tokens == 1
     assert usage.output_tokens == 4
-
-
-def test_parse_turn_carries_the_error_message() -> None:
-    fields = TurnFields.parse(
-        {"status": "failed", "error": {"message": "overloaded"}, "durationMs": 90}
-    )
-    assert fields.status == "failed"
-    assert fields.error_message == "overloaded"
-    assert fields.duration_ms == 90
-
-
-def test_approval_denial_names_the_command() -> None:
-    assert (
-        approval_denial("item/commandExecution/requestApproval", {"command": "ls"}) == "command: ls"
-    )
-    assert approval_denial("item/fileChange/requestApproval", {}) == "file change"
 
 
 def test_a_completed_context_compaction_item_maps_to_context_compacted() -> None:

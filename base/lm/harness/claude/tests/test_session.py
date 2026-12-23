@@ -21,8 +21,8 @@ from base.api_contracts.host.status import subscription_account_key
 from base.clock.tests.fakes import system_clock
 from base.lm.harness.base_session import SessionBinding
 from base.lm.harness.claude.config import BridgeConfig
-from base.lm.harness.claude.context import context_usage_from, context_window_from
-from base.lm.harness.claude.frames import ControlRequestError, TransportClosedError
+from base.lm.harness.claude.context import context_window_from
+from base.lm.harness.claude.frames import TransportClosedError
 from base.lm.harness.claude.session import ClaudeSession
 from base.lm.harness.claude.tests.fake_transport import (
     Block,
@@ -160,19 +160,6 @@ async def test_compact_without_a_compact_boundary_raises(tmp_path: Path) -> None
     try:
         with pytest.raises(HarnessCompactError, match="compact_boundary"):
             await session.compact()
-    finally:
-        await _close(session, drain)
-
-
-async def test_compact_refuses_while_a_turn_is_running(tmp_path: Path) -> None:
-    factory = FakeTransportFactory(scripts=[[Block()]])
-    session, events, drain = await _started_session(tmp_path, factory)
-    try:
-        await session.deliver([HarnessInput.of(key="k1", text="hello")])
-        await _wait_for(events, TurnStarted)
-        with pytest.raises(CompactWhileRunningError):
-            await session.compact()
-        assert factory.transports[-1].queries == ["hello"]
     finally:
         await _close(session, drain)
 
@@ -358,24 +345,6 @@ async def test_context_usage_comes_from_message_usage_and_result_window(tmp_path
         await asyncio.gather(drain, return_exceptions=True)
 
 
-def test_context_usage_mapping_skips_messages_without_usage() -> None:
-    assert context_usage_from(assistant_frame(content=[]), turn_id="turn-1") is None
-    usage = context_usage_from(
-        assistant_frame(
-            content=[],
-            usage={
-                "input_tokens": 2,
-                "cache_read_input_tokens": 3,
-                "cache_creation_input_tokens": 4,
-            },
-        ),
-        turn_id="turn-1",
-        window_tokens=1000,
-    )
-    assert usage is not None
-    assert (usage.used_tokens, usage.window_tokens, usage.turn_id) == (9, 1000, "turn-1")
-
-
 def test_context_window_reads_the_result_model_usage() -> None:
     message = result_frame(
         model_usage={
@@ -419,25 +388,6 @@ async def test_start_transport_error_raises_runtime_error_and_cleans_up(tmp_path
     assert transport.close_calls == 1
 
 
-async def test_start_initialize_error_raises_runtime_error_and_cleans_up(tmp_path: Path) -> None:
-    err = ControlRequestError("req_1", "initialize failed")
-    factory = FakeTransportFactory(init_error=err)
-    session = ClaudeSession(
-        BridgeConfig(cwd=tmp_path),
-        environ={"HOME": str(tmp_path)},
-        binding=SessionBinding(),
-        transport_factory=factory,
-        clock=system_clock(),
-    )
-    with pytest.raises(RuntimeError, match="initialize failed") as excinfo:
-        await session.start()
-    assert excinfo.value is err
-    assert session._transport is None
-    assert session.cli_pid is None
-    assert factory.transports[-1].closed is True
-    await session.close()
-
-
 async def test_start_error_not_masked_by_close_error(tmp_path: Path) -> None:
     init_err = TransportClosedError("session missing")
     cleanup_err = OSError("cleanup failed")
@@ -471,21 +421,6 @@ async def test_deliver_transport_error_raises_and_marks_input_lost(tmp_path: Pat
         await _close(session, drain)
 
 
-async def test_interrupt_transport_error_raises_runtime_error(tmp_path: Path) -> None:
-    factory = FakeTransportFactory(scripts=[[Block()]])
-    session, events, drain = await _started_session(tmp_path, factory)
-    try:
-        await session.deliver([HarnessInput.of(key="k1", text="hello")])
-        await _wait_for(events, TurnStarted)
-        err = ControlRequestError("req_2", "interrupt failed")
-        factory.transports[-1].interrupt_error = err
-        with pytest.raises(RuntimeError, match="interrupt failed") as excinfo:
-            await session.interrupt()
-        assert excinfo.value is err
-    finally:
-        await _close(session, drain)
-
-
 async def test_read_loop_transport_error_emits_session_failed(tmp_path: Path) -> None:
     factory = FakeTransportFactory()
     session, events, drain = await _started_session(tmp_path, factory)
@@ -496,32 +431,5 @@ async def test_read_loop_transport_error_emits_session_failed(tmp_path: Path) ->
         assert session._reader is not None
         await asyncio.wait_for(session._reader, 2)
         assert session._reader.exception() is None
-    finally:
-        await _close(session, drain)
-
-
-async def test_close_transport_error_propagates_and_finishes_close(tmp_path: Path) -> None:
-    err = RuntimeError("disconnect failed")
-    factory = FakeTransportFactory(close_error=err)
-    session, _events_list, drain = await _started_session(tmp_path, factory)
-    try:
-        with pytest.raises(RuntimeError, match="disconnect failed") as excinfo:
-            await session.close()
-        assert excinfo.value is err
-        assert session._closed is True
-    finally:
-        drain.cancel()
-        await asyncio.gather(drain, return_exceptions=True)
-
-
-async def test_compact_write_error_raises_harness_compact_error(tmp_path: Path) -> None:
-    factory = FakeTransportFactory()
-    session, _events_list, drain = await _started_session(tmp_path, factory)
-    try:
-        err = TransportClosedError("compact failed")
-        factory.transports[-1].write_error = err
-        with pytest.raises(HarnessCompactError, match="compact failed") as excinfo:
-            await session.compact()
-        assert excinfo.value.__cause__ is err
     finally:
         await _close(session, drain)

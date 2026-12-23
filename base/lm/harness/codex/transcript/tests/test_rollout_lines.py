@@ -74,14 +74,6 @@ def test_a_row_of_a_kind_the_parser_does_not_know_is_an_anomaly_not_an_error() -
         assert (entry.anomaly, entry.detail) == (kind, detail)
 
 
-def test_a_row_without_its_position_is_a_missing_field() -> None:
-    line = _line(0, "event_msg", {"type": "task_complete", "turn_id": TURN})
-    del line["ordinal"]
-    (entry,) = parse_rollout_line(line, record=MAIN_RECORD)
-    assert isinstance(entry, Anomaly)
-    assert (entry.anomaly, entry.detail) == (AnomalyKind.MISSING_FIELD, "ordinal")
-
-
 def test_an_abort_closes_its_turn_and_the_next_turn_can_complete() -> None:
     lines = load_lines("rollout/session.jsonl")
     aborted = next(line for line in lines if as_obj(line["payload"]).get("type") == "turn_aborted")

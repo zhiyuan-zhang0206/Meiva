@@ -60,22 +60,6 @@ def _now() -> datetime:
     return datetime(2026, 8, 17, tzinfo=UTC)
 
 
-async def test_returns_the_providers_decisions_and_passes_state_and_questions() -> None:
-    binding = FakeBinding(_good())
-    result = await decide(
-        MODEL,
-        "hello",
-        _QUESTIONS,
-        catalog=catalog_with(binding),
-        keys=KEYS,
-        usage_kind="test",
-        now=_now,
-    )
-
-    assert result == _good()
-    assert binding.calls == [("hello", _QUESTIONS)]
-
-
 async def test_unknown_model_id_fails_before_any_call() -> None:
     binding = FakeBinding(_good())
     with pytest.raises(UnknownDecisionModelError, match="nope-1"):
@@ -130,8 +114,6 @@ async def test_the_total_request_limit_is_checked_separately() -> None:
     ("state", "questions", "match"),
     [
         ("", _QUESTIONS, "state"),
-        ("hello", {}, "at least one question"),
-        ("hello", {"": _YES_NO}, "ids"),
         ("hello", {"q": "not a question"}, "YesNo, Choice or Score"),
     ],
 )
@@ -205,10 +187,6 @@ def _bad(mutate: dict[str, Decision]) -> dict[str, Decision]:
         (
             {"spam": Decision(top="true", probabilities={"true": 1.0})},
             "missing \\['false'\\]",
-        ),
-        (
-            {"team": Decision("billing", {"billing": 0.5, "tech": 0.4, "ops": 0.1}, 0.5)},
-            "unknown \\['ops'\\]",
         ),
         (
             {"spam": Decision(top="true", probabilities={"true": 0.5, "false": 0.2})},

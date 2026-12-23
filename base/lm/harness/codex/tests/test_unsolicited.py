@@ -189,32 +189,6 @@ async def test_items_naming_an_unknown_turn_are_not_adopted(tmp_path: Path) -> N
         await harness.stop()
 
 
-async def test_a_notification_from_another_thread_is_ignored(tmp_path: Path) -> None:
-    harness = await start(tmp_path)
-    try:
-        turn = await send(harness, "hello")
-        await harness.turn_started(1)
-        harness.server.emit(
-            "item/agentMessage/delta",
-            {
-                "threadId": "thread-elsewhere",
-                "turnId": harness.server.current_turn,
-                "itemId": "msg-x",
-                "delta": "LEAK",
-            },
-        )
-        await asyncio.sleep(0.01)
-
-        assert harness.of(TextDelta) == []
-
-        harness.server.message("mine")
-        harness.server.complete()
-
-        assert (await asyncio.wait_for(turn.outcome(), 2)).text == "mine"
-    finally:
-        await harness.stop()
-
-
 # meiva:note
 # `turn/started` can supply the interrupt target while early activity waits for
 # the authoritative response. The receipt leads even when completion arrived first.

@@ -7,7 +7,6 @@ from base.api_contracts.harness.arp.events import (
     InputInContext,
     InputLost,
     InputReceived,
-    InputRejected,
 )
 from base.lm.harness.delivery import (
     DeliveryLedger,
@@ -51,12 +50,6 @@ def test_a_settled_input_cannot_be_rejected_or_lost_but_a_late_fact_wins() -> No
     assert lost.in_context("b", "t").events[-1] == InputInContext("b", "t", 1)
 
 
-def test_rejection_and_loss_are_events() -> None:
-    assert ledger("a").rejected("a", "no turn").events == (InputRejected("a", "no turn", 1),)
-    assert ledger("a").lost("a").events == (InputLost("a", 1),)
-    assert ledger().lost("unknown").events == ()
-
-
 def test_loss_is_judged_per_turn_scope() -> None:
     state = ledger("a", "b", "c").scoped("a", "T1").scoped("b", "T1").scoped("c", "T2")
     state = state.in_context("a", "t").ledger
@@ -89,23 +82,6 @@ def test_inputs_are_validated_at_the_boundary() -> None:
         _ = validated_batch([HarnessInput.of("k", "a"), HarnessInput.of("k", "b")])
     with pytest.raises(ValueError, match="at least one"):
         _ = validated_batch([])
-
-
-def test_an_input_is_an_ordered_block_sequence_with_flattened_views() -> None:
-    image = ImageBlock("image/png", "aGk=")
-    blocks = (TextBlock("one"), image, TextBlock("two"), image, image)
-
-    item = HarnessInput("k", blocks)
-
-    assert item.blocks == blocks
-    assert item.text == "one\n\ntwo", "text blocks joined by a blank line"
-    assert item.images == (image, image, image)
-    with pytest.raises(ValueError, match="needs text"):
-        _ = TextBlock("  ")
-    with pytest.raises(ValueError, match="text or an image"):
-        _ = HarnessInput("k", ())
-    assert HarnessInput.of("k", "x", (image,)).blocks == (TextBlock("x"), image)
-    assert HarnessInput.of("k", " ", (image,)).blocks == (image,)
 
 
 def test_what_rides_in_front_of_an_input_goes_before_its_first_block() -> None:

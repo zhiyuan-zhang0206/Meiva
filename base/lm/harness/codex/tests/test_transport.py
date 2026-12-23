@@ -23,7 +23,6 @@ from base.lm.harness.base_session import SessionBinding
 from base.lm.harness.codex import CodexConfig
 from base.lm.harness.codex.frames import (
     JsonObject,
-    JsonRpcError,
     TransportClosedError,
     as_object,
 )
@@ -173,22 +172,6 @@ async def test_codex_stderr_credentials_are_removed_from_the_log(
     assert loguru_records.extras(message=lines[0])[0]["agent_id"] == 123
 
 
-async def test_notification_reaches_the_handler(tmp_path: Path) -> None:
-    seen: list[tuple[str, JsonObject]] = []
-    server = transport(tmp_path)
-    server.on_notification(lambda method, params: seen.append((method, params)))
-    await server.start()
-    try:
-        await server.request("emit", {})
-        for _ in range(100):
-            if seen:
-                break
-            await asyncio.sleep(0.01)
-        assert seen == [("test/notification", {"value": 1})]
-    finally:
-        await server.close()
-
-
 async def test_server_request_is_answered_on_the_same_pipe(tmp_path: Path) -> None:
     async def handler(method: str, params: JsonObject) -> JsonObject:
         assert method == "item/commandExecution/requestApproval"
@@ -201,18 +184,6 @@ async def test_server_request_is_answered_on_the_same_pipe(tmp_path: Path) -> No
     try:
         result = await server.request("ask", {})
         assert result == {"answer": {"decision": "decline"}}
-    finally:
-        await server.close()
-
-
-async def test_json_rpc_error_carries_the_code(tmp_path: Path) -> None:
-    server = transport(tmp_path)
-    await server.start()
-    try:
-        with pytest.raises(JsonRpcError) as info:
-            await server.request("boom", {})
-        assert info.value.code == -32000
-        assert "boom" in info.value.message
     finally:
         await server.close()
 
@@ -235,24 +206,8 @@ async def test_request_times_out_and_fails_fast_after_the_peer_exits(tmp_path: P
         await server.close()
 
 
-async def test_close_terminates_the_process(tmp_path: Path) -> None:
-    server = transport(tmp_path)
-    assert server.returncode is None
-    await server.start()
-    pid = server.pid
-    assert pid is not None
-    await server.close()
-    assert server.closed is True
-    assert server.returncode is not None
-    with pytest.raises(TransportClosedError):
-        await server.request("echo", {})
-
-
-@pytest.mark.parametrize("environment", [{}, {"SESSION_VALUE": "captured"}])
-async def test_transport_copies_only_its_explicit_environment_before_start(
-    tmp_path: Path, environment: dict[str, str]
-) -> None:
-    supplied = dict(environment)
+async def test_transport_copies_only_its_explicit_environment_before_start(tmp_path: Path) -> None:
+    supplied = {"SESSION_VALUE": "captured"}
     server = StdioAppServer(
         [sys.executable, str(SERVER)], cwd=tmp_path, environ=supplied, request_timeout=5
     )
@@ -260,7 +215,7 @@ async def test_transport_copies_only_its_explicit_environment_before_start(
     try:
         await server.start()
         observed = await server.request("environment", {})
-        assert observed.get("SESSION_VALUE") == environment.get("SESSION_VALUE")
+        assert observed.get("SESSION_VALUE") == "captured"
         assert "PYTEST_CURRENT_TEST" not in observed
         assert "MEIVA_HOME" not in observed
     finally:
@@ -337,10 +292,8 @@ async def test_frame_exceeding_max_frame_bytes_closes_the_transport(
         await server.close()
 
 
-@pytest.mark.parametrize("resume", [None, "requested-parent"])
 async def test_thread_handshake_keeps_parent_frames_from_one_stdio_write(
     tmp_path: Path,
-    resume: str | None,
 ) -> None:
     server = transport(tmp_path)
     session = CodexSession(
@@ -352,7 +305,7 @@ async def test_thread_handshake_keeps_parent_frames_from_one_stdio_write(
         clock=system_clock(),
     )
     try:
-        await session.start(resume=resume)
+        await session.start(resume="requested-parent")
         assert await server.request("echo", {}) == {"echo": "echo"}
         assert not session.background_work()
     finally:

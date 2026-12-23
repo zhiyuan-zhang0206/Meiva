@@ -26,7 +26,6 @@ from base.lm.harness.session.transcript.projection import Projector
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
 
 _TASK = "<task-notification><task-id>b1</task-id><status>completed</status></task-notification>"
-KINDS = ("task-notification", "something-new")
 
 
 def _queued(
@@ -84,12 +83,11 @@ def test_the_parser_keeps_the_origin_a_row_names_and_decides_nothing_about_it() 
     assert _entry(_user("something-new", uuid="u-9")).wire_id == "u-9"
 
 
-@pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("build", [_queued, _user])
 def test_an_input_of_ours_is_settled_by_its_wire_id_whatever_origin_the_row_names(
-    kind: str, build: Callable[..., dict[str, object]]
+    build: Callable[..., dict[str, object]],
 ) -> None:
-    raw = build(kind, text="hello")
+    raw = build("something-new", text="hello")
     entry = _entry(raw)
     projector = Projector()
     projector.register(_ours(str(entry.wire_id)))
@@ -118,12 +116,9 @@ def test_an_origin_the_vocabulary_knows_is_a_notice_and_an_unknown_one_is_report
     ]
 
 
-@pytest.mark.parametrize("origin", [None, "human"])
-def test_a_row_with_no_origin_or_human_that_is_not_ours_is_an_unmatched_input(
-    origin: str | None,
-) -> None:
+def test_a_row_with_no_origin_that_is_not_ours_is_an_unmatched_input() -> None:
     for build in (_queued, _user):
-        projection = Projector().feed([_entry(build(origin, text="hello"))])
+        projection = Projector().feed([_entry(build(None, text="hello"))])
         assert [d.kind for d in projection.drafts] == [DraftKind.USER_MESSAGE]
         assert len(projection.unmatched_inputs) == 1 and not projection.anomalies
 

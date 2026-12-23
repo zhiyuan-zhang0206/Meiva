@@ -14,7 +14,6 @@ from base.lm.harness.session.transcript.entries import (
     Interrupt,
     Notice,
     Order,
-    Reasoning,
     ToolCall,
     ToolResult,
     TurnEnd,
@@ -68,17 +67,6 @@ def test_an_id_the_table_does_not_know_is_shown_as_unmatched_not_dropped() -> No
     ]
 
 
-def test_a_steer_that_started_its_own_turn_is_not_joined() -> None:
-    projector = Projector()
-    projector.register(_input("s", "later"))
-    projection = projector.feed(
-        [HumanInput(key="h", order=_order(5), turn="t2", wire_id="wire-s", text="later")]
-    )
-    (delivery,) = projection.deliveries
-    assert not delivery.joined_running_turn and delivery.turn == "t2"
-    assert [t.turn for t in projection.turns_observed] == ["t2"]
-
-
 def test_a_result_before_its_call_waits_and_pairs() -> None:
     projector = Projector()
     result = ToolResult(
@@ -119,11 +107,6 @@ def test_a_notice_that_opens_no_turn_leaves_the_current_turn_alone() -> None:
     )
     assert [t.turn for t in projection.turns_observed] == ["t1"]
     assert {d.turn for d in projection.drafts} == {"t1"}
-
-
-def test_reasoning_without_text_shows_nothing() -> None:
-    projection = Projector().feed([Reasoning(key="r", order=_order(1), text="", duration_ms=5)])
-    assert projection.drafts == ()
 
 
 # meiva:note

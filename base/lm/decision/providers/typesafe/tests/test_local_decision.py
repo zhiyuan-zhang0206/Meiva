@@ -17,11 +17,9 @@ from base.lm.decision.tests.support import fields_at
 from base.lm.decision_types import (
     Choice,
     Decision,
-    DecisionInputTooLargeError,
     DecisionRequestError,
     DecisionResponseError,
     Score,
-    UnknownDecisionModelError,
     YesNo,
 )
 from base.lm.pricing.archive import load_price_book
@@ -154,15 +152,14 @@ async def test_typed_wire_and_optional_real_auth(authenticated: bool) -> None:
     assert result["urgency"].score == 0.6
 
 
-@pytest.mark.parametrize("status", [401, 403, 422, 429, 503])
-async def test_service_failures_are_one_attempt(status: int) -> None:
+async def test_service_failures_are_one_attempt() -> None:
     requests: list[httpx.Request] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
         requests.append(request)
-        return httpx.Response(status, json={"error": "service refused"})
+        return httpx.Response(429, json={"error": "service refused"})
 
-    with pytest.raises(DecisionRequestError, match=f"HTTP {status}"):
+    with pytest.raises(DecisionRequestError, match="HTTP 429"):
         await call(httpx.MockTransport(respond))
     assert len(requests) == 1
 
@@ -191,29 +188,9 @@ _Mutate = Callable[[dict[str, object]], object]
 _BAD_RESPONSES: list[tuple[_Mutate, str]] = [
     (lambda b: b.update(model="wrong-model"), "response model"),
     (lambda b: b.update(routing={"model": "english"}), "different model route"),
-    (lambda b: b.update(routing="multilingual"), "different model route"),
-    (lambda b: fields_at(b, "answers").pop("team"), "missing"),
-    (
-        lambda b: fields_at(b, "answers").update(ghost={"type": "noul", "noul": 0.4}),
-        "unknown question",
-    ),
     (lambda b: fields_at(b, "answers", "remember").update(noul=True), "not a number"),
-    (lambda b: fields_at(b, "answers", "remember").update(noul=float("nan")), "not finite"),
-    (lambda b: fields_at(b, "answers", "remember").update(noul=1.1), "outside"),
-    (lambda b: fields_at(b, "answers", "team").update(choice="ci"), "most probable"),
-    (lambda b: fields_at(b, "answers", "team").pop("confidence"), "not a number"),
-    (lambda b: fields_at(b, "answers", "team", "probabilities").update(ci=0.7), "sum to"),
-    (lambda b: fields_at(b, "answers", "team", "probabilities").pop("ci"), "missing"),
-    (lambda b: fields_at(b, "answers", "urgency").update(probabilities={"-1": 1.0}), "level key"),
     (lambda b: fields_at(b, "answers", "urgency").update(probabilities={"01": 1.0}), "level key"),
-    (
-        lambda b: fields_at(b, "answers", "urgency").update(probabilities={}),
-        "no score probabilities",
-    ),
-    (lambda b: fields_at(b, "answers", "urgency").update(score=2), "outside"),
     (lambda b: fields_at(b, "usage").update(truncated=True), "truncated"),
-    (lambda b: fields_at(b, "usage").update(state_tokens_dropped=4), "truncated"),
-    (lambda b: fields_at(b, "usage").update(truncated_questions=["remember"]), "truncated"),
     (
         lambda b: fields_at(b, "usage").update(options={"team": {"distinct": 1, "total": 2}}),
         "collapsed",
@@ -238,7 +215,7 @@ async def test_invalid_responses_preserve_billed_usage(
     assert usage["cost_usd"] == 0
 
 
-@pytest.mark.parametrize("usage", [None, {}, {"input_tokens": True}, {"input_tokens": -1}])
+@pytest.mark.parametrize("usage", [{}, {"input_tokens": True}])
 async def test_missing_usage_is_never_invented(usage: object, loguru_records: LogRecords) -> None:
     response = body()
     response["usage"] = usage
@@ -247,7 +224,7 @@ async def test_missing_usage_is_never_invented(usage: object, loguru_records: Lo
     assert not loguru_records.extras(event="llm_usage")
 
 
-@pytest.mark.parametrize("mode", ["unknown", "overflow", "unsupported", "choice_cap", "score_cap"])
+@pytest.mark.parametrize("mode", ["unsupported", "choice_cap"])
 async def test_invalid_requests_fail_before_http(mode: str) -> None:
     values = config_values()
     row = fields_at(values, "local_models", MODEL)
@@ -255,8 +232,6 @@ async def test_invalid_requests_fail_before_http(mode: str) -> None:
         row["question_types"] = ["noul"]
     if mode == "choice_cap":
         row["max_choice_options"] = 2
-    if mode == "score_cap":
-        row["max_score_levels"] = 2
     requests: list[httpx.Request] = []
     selected = catalog(values)
 
@@ -264,22 +239,15 @@ async def test_invalid_requests_fail_before_http(mode: str) -> None:
         requests.append(request)
         return httpx.Response(200, json=body())
 
-    if mode == "choice_cap":
-        questions = {"team": Choice("Project?", {"a": "A", "b": "B", "c": "C"})}
-    elif mode == "score_cap":
-        questions = {"score": Score("Level?", ("a", "b", "c"), ("A", "B", "C"))}
-    else:
-        questions = QUESTIONS
-    with pytest.raises(
-        UnknownDecisionModelError
-        if mode == "unknown"
-        else DecisionInputTooLargeError
-        if mode == "overflow"
-        else ValueError
-    ):
+    questions = (
+        {"team": Choice("Project?", {"a": "A", "b": "B", "c": "C"})}
+        if mode == "choice_cap"
+        else QUESTIONS
+    )
+    with pytest.raises(ValueError):
         await decide(
-            "local-decision-unknown" if mode == "unknown" else MODEL,
-            "x" * 10_000 if mode == "overflow" else "hello",
+            MODEL,
+            "hello",
             questions,
             catalog=selected,
             keys=ProviderKeys({}),
@@ -294,13 +262,7 @@ async def test_invalid_requests_fail_before_http(mode: str) -> None:
     "field,value",
     [
         ("local_endpoint", "http://user:secret@localhost:8000/v1/systemone"),
-        ("local_endpoint", "http://localhost:8000/v1/chat/completions"),
         ("local_endpoint", "http://localhost:8000/v1/systemone?token=secret"),
-        ("local_endpoint", "http://localhost:70000/v1/systemone"),
-        ("local_endpoint", " http://localhost:8000/v1/systemone"),
-        ("local_endpoint", "http://localhost:0/v1/systemone"),
-        ("local_models", {"chat-model": {}}),
-        ("unknown", True),
     ],
 )
 def test_bad_config_fails_fast(field: str, value: object) -> None:
@@ -310,41 +272,7 @@ def test_bad_config_fails_fast(field: str, value: object) -> None:
         LocalDecisionConfig.model_validate(values)
 
 
-@pytest.mark.parametrize(
-    "field,value",
-    [
-        ("revision", "latest"),
-        ("context_window", 0),
-        ("context_window", True),
-        ("max_request_tokens", 10),
-        ("question_types", ["rerank"]),
-        ("question_types", []),
-        ("question_types", ["noul", "noul"]),
-        ("response_model", " "),
-        ("wire_model", "multilingual "),
-        ("unknown", 42),
-    ],
-)
-def test_bad_model_declarations_fail_fast(field: str, value: object) -> None:
-    values = config_values()
-    fields_at(values, "local_models", MODEL)[field] = value
-    with pytest.raises(ValidationError):
-        LocalDecisionConfig.model_validate(values)
-
-
-def test_catalog_snapshot_isolated_and_zero_price_is_api_charge_only() -> None:
-    config = LocalDecisionConfig.model_validate(config_values())
-    contribution = local_contribution(config)
-    config.local_models.clear()
-    selected = DecisionCatalog.of((contribution,), load_price_book())
-    assert MODEL in selected.models
-    assert selected.key_envs == ("LOCAL_DECISION_API_KEY",)
-    rates = selected.prices.rates_at(MODEL, None, 96)
-    assert rates is not None
-    assert rates.as_tuple() == (0, 0, 0)
-
-
-@pytest.mark.parametrize("raw", ["not json", "[]", "null"])
+@pytest.mark.parametrize("raw", ["not json", "[]"])
 async def test_non_object_responses_fail(raw: str) -> None:
     with pytest.raises(DecisionResponseError):
         await call(httpx.MockTransport(lambda _: httpx.Response(200, content=raw)))

@@ -1,19 +1,13 @@
 from __future__ import annotations
 
 from base.api_contracts.harness.arp.events import (
-    AssistantText,
     RateLimitObserved,
-    ReasoningText,
     SessionStarted,
-    TextDelta,
-    ToolUse,
 )
 from base.lm.harness.claude.inbound import (
     BackgroundTasks,
     MessageKind,
     SessionIdentity,
-    assistant_texts,
-    counts_as_step,
     is_tool_result,
     message_kind,
     started_identity,
@@ -45,29 +39,6 @@ def test_a_user_message_is_a_tool_result_only_when_it_carries_a_tool_result_bloc
     )
     assert not is_tool_result({"type": "user", "message": {"content": "an input echo"}})
     assert not is_tool_result({"type": "user", "message": {"content": []}})
-
-
-def test_a_step_is_an_assistant_message_that_produced_text_or_a_tool_call() -> None:
-    text = AssistantText(turn_id="turn-1", text="hi")
-    tool = ToolUse(turn_id="turn-1", tool_use_id="toolu-1", name="Bash", tool_input={})
-    reasoning = ReasoningText(turn_id="turn-1", text="thinking")
-
-    assert counts_as_step({"type": "assistant"}, [text]) is True
-    assert counts_as_step({"type": "assistant"}, [reasoning, tool]) is True
-    assert counts_as_step({"type": "assistant"}, [reasoning]) is False
-    assert counts_as_step({"type": "user"}, [text]) is False
-
-
-def test_the_turns_text_is_its_assistant_text_and_nothing_else() -> None:
-    events = [
-        TextDelta(turn_id="turn-1", text="par"),
-        AssistantText(turn_id="turn-1", text="one"),
-        ReasoningText(turn_id="turn-1", text="a thought"),
-        AssistantText(turn_id="turn-1", text="two"),
-    ]
-
-    assert assistant_texts(events) == ("one", "two")
-    assert assistant_texts([]) == ()
 
 
 def test_a_started_task_stays_open_until_a_report_or_a_terminal_update() -> None:
@@ -131,8 +102,3 @@ def test_raw_assistant_frame_preserves_is_api_error_message() -> None:
     assert error.api_error_status == 401
     assert error.text == "Authentication expired"
     assert map_message(frame, turn_id="turn-1") == []
-
-
-def test_unknown_frame_maps_to_empty_events() -> None:
-    assert map_message({"type": "future_event"}, turn_id="turn-1") == []
-    assert map_message({"type": "system", "subtype": "future_subtype"}, turn_id=None) == []

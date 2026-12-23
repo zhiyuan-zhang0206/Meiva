@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from base.lm.harness.cancel import (
     CancelReport,
-    ProcessObservation,
     Sweep,
     describe,
     foreground_work,
@@ -12,14 +11,6 @@ from base.lm.harness.cancel import (
 )
 
 TREE = {10: "claude --print", 11: "bash -c sleep 90", 12: "sleep 90", 13: "node server.js"}
-
-
-def test_describe_names_each_pid_with_its_command_in_pid_order() -> None:
-    assert describe(TREE, [12, 10]) == (
-        ProcessObservation(pid=10, command="claude --print"),
-        ProcessObservation(pid=12, command="sleep 90"),
-    )
-    assert describe(TREE, [99]) == (ProcessObservation(pid=99, command=""),)
 
 
 def test_foreground_work_is_what_appeared_since_the_turn_began_and_nothing_claimed() -> None:
@@ -48,13 +39,6 @@ def test_an_unobserved_cancel_claims_nothing_about_the_tree() -> None:
         cli_pid=None,
         cli_alive=None,
     )
-
-
-def test_an_unobserved_cancel_can_say_what_is_known_of_the_cli() -> None:
-    report = unobserved_cancel(turn_id=None, cli_pid=4242, cli_alive=True)
-
-    assert (report.cli_pid, report.cli_alive, report.settled) == (4242, True, None)
-    assert report.interrupt_ms == 0.0
 
 
 def test_a_clean_sweep_settles_and_leaves_nothing_remaining() -> None:

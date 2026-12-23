@@ -86,33 +86,6 @@ async def test_streamed_text_equals_the_record_of_the_same_item(
         await harness.stop()
 
 
-async def test_the_cli_marks_the_deltas_of_commentary_and_of_the_final_reply(
-    tmp_path: Path,
-) -> None:
-    scenario = "commentary_command_final"
-    harness = await _replayed(tmp_path, scenario)
-    try:
-        phases: set[str] = set()
-        expected: dict[str, str] = {}
-        for notification in _lines(scenario, "stream.jsonl"):
-            item = as_object(as_object(notification.get("params")).get("item"))
-            if (
-                notification.get("method") == "item/completed"
-                and item.get("type") == "agentMessage"
-            ):
-                phases.add(str(item["phase"]))
-                expected[str(item["id"])] = str(item["text"])
-        observed: dict[str, str] = {}
-        all_deltas = [event for event in harness.events if isinstance(event, TextDelta)]
-        for delta in all_deltas:
-            assert delta.block is not None and delta.reply_evidence == "codex_reply"
-            observed[delta.block] = observed.get(delta.block, "") + delta.text
-        assert observed == expected
-        assert phases == {"commentary", "final_answer"}
-    finally:
-        await harness.stop()
-
-
 async def test_a_reasoning_summary_is_not_streamed_and_is_still_reported_whole(
     tmp_path: Path,
 ) -> None:

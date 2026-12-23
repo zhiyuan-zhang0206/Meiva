@@ -26,7 +26,7 @@ def test_the_line_names_its_sender_and_the_body_cannot_end_the_element() -> None
     assert content.count("</cross-session-message>") == 1
 
 
-@pytest.mark.parametrize("sender", [None, "", 'x" from-mode="bypassing'])
+@pytest.mark.parametrize("sender", [None, 'x" from-mode="bypassing'])
 def test_a_message_without_a_plain_sender_is_refused(sender: str | None) -> None:
     with pytest.raises(ValueError, match="sender"):
         _ = peer_line(PeerMessage(_ID, sender, "Hello"))

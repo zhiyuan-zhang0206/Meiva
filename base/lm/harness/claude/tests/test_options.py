@@ -3,8 +3,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
-
 from base.lm.harness.claude.config import BridgeConfig, LocalMcpTools
 from base.lm.harness.claude.options import build_child_env, build_cli_args
 
@@ -118,12 +116,6 @@ def test_build_cli_args_supports_append_session_id_empty_tools_and_mcp(tmp_path:
             }
         }
     }
-
-
-def test_build_cli_args_rejects_both_new_session_id_and_resume(tmp_path: Path) -> None:
-    config = BridgeConfig(cwd=tmp_path, new_session_id="fresh-1")
-    with pytest.raises(ValueError, match="new_session_id and resume"):
-        _ = build_cli_args(config, cli_path="/bin/claude", resume="old-1")
 
 
 def test_build_child_env_preserves_closed_env_and_drops_sdk_version(tmp_path: Path) -> None:

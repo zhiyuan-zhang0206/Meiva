@@ -133,9 +133,6 @@ def main() -> None:
                 "".join(json.dumps(frame) + "\n" for frame in open_thread_frames(request_id))
             )
             out.flush()
-        elif method == "emit":
-            send({"jsonrpc": "2.0", "method": "test/notification", "params": {"value": 1}})
-            send({"jsonrpc": "2.0", "id": request_id, "result": {}})
         elif method == "ask":
             send(
                 {

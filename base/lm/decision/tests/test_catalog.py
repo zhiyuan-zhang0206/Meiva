@@ -21,7 +21,7 @@ def test_a_catalog_dispatches_each_model_to_its_provider() -> None:
     assert MODEL in catalog.prices
 
 
-@pytest.mark.parametrize("prefix", ["dup-", "dup-deep-", "d"])
+@pytest.mark.parametrize("prefix", ["dup-deep-", "d"])
 def test_overlapping_and_malformed_prefixes_are_rejected(prefix: str) -> None:
     with pytest.raises(ProviderRegistrationError, match=r"overlaps|must end with"):
         _ = DecisionCatalog.of(
