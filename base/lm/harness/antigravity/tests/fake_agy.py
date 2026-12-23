@@ -43,6 +43,8 @@ from base.lm.harness.antigravity.tests.fake_wire import (
 
 
 def steps_after(request: object) -> bytes:
+    if (body := Path("steps-body")).exists():
+        return body.read_bytes()
     offset = request.get("stepOffset") if is_object_dict(request) else None
     file = Path("steps.json")
     steps: object = object_of(json.loads, file.read_text()) if file.exists() else list[object]()
@@ -639,7 +641,7 @@ def provider_error(transcript: Path, request: int, command: str) -> None:
         record(transcript, {**tool_result, "step_index": 2})
         steps.append({"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"})
         steps.append({"type": "CORTEX_STEP_TYPE_MCP_TOOL"})
-    else:
+    elif command != "provider-error-unrecorded":
         record(transcript, {"type": "SYSTEM_MESSAGE", "content": "context", "step_index": 0})
     error = {
         "userErrorMessage": "Quota reached.",
@@ -648,8 +650,11 @@ def provider_error(transcript: Path, request: int, command: str) -> None:
     steps.append({"type": "CORTEX_STEP_TYPE_ERROR_MESSAGE", "errorMessage": {"error": error}})
     if command == "provider-error-retried":
         steps.append({"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"})
-    unreadable = command == "provider-error-unreadable"
-    _ = Path("steps.json").write_text(json.dumps(None if unreadable else steps))
+    _ = Path("steps.json").write_text(json.dumps(steps))
+    if body := {"provider-error-truncated": b'{"steps":[', "provider-error-garbled": b"\xff"}.get(
+        command
+    ):
+        _ = Path("steps-body").write_bytes(body)
     message("\n\u26a0 Quota reached.\n")
     result(request, usage=False)
 
@@ -679,7 +684,8 @@ def handle_prompt(
     text = command = prompt_text(data)
     if "--test-force-reactive" in sys.argv:
         command = "reactive"
-    record_user_input(transcript, text, written=command != "unwritten")
+    written = command not in {"unwritten", "provider-error-unrecorded"}
+    record_user_input(transcript, text, written=written)
     if command == "steer":
         assert original is not None
         result(original)

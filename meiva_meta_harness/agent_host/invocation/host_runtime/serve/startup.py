@@ -36,7 +36,10 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection imp
     plan_turn_evidence,
     write_projection,
 )
-from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import resolve_members
+from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
+    delivered_members,
+    resolve_members,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn,
     read_projected_turn_for_inbox,
@@ -177,10 +180,11 @@ def _commit_projection(
         members = resolve_members(conn, observation)
         if _already_projected(conn, observation, members):
             return None
+        delivered = delivered_members(conn, observation)
     plan = _evidence_plan(
         profile,
         observation,
-        members,
+        delivered,
         analyses,
         partial(_input_keys, writes, agent),
     )

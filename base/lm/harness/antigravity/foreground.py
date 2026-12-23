@@ -284,11 +284,13 @@ class PromptTurn:
         return None
 
     def unanswered_from(self, transcript: TranscriptSnapshot) -> int | None:
-        """The first step the transcript does not hold, when its last row is not a final reply."""
+        """The first step the transcript does not hold, unless it holds the latest input and ends
+        in a final reply."""
         rows = transcript.rows
-        last = rows[-1] if len(rows) > self.transcript_offset else {}
+        last = rows[-1] if rows else {}
         if (
-            last.get("type") == "PLANNER_RESPONSE"
+            self.keys[-1] in received_keys(rows[self.transcript_offset :], self.keys)
+            and last.get("type") == "PLANNER_RESPONSE"
             and last.get("status") == "DONE"
             and not last.get("tool_calls")
         ):

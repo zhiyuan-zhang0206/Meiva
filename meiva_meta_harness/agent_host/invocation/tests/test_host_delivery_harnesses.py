@@ -27,12 +27,19 @@ from base.api_contracts.harness.arp.events import (
     TurnOrigin,
     TurnStarted,
 )
+from base.api_contracts.harness.arp.jsonl import (
+    CommittedInput,
+    CommittedTurn,
+    TurnRef,
+    input_uuid,
+)
 from base.clock.tests.fakes import system_clock
 from base.lm.harness.delivery import HarnessInput
 from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.startup import record_observations
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import external_driver
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedHarness,
@@ -40,6 +47,7 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnStatus,
     TurnObservation,
     observe_faulted_turn,
+    observe_meiva_turn,
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
@@ -300,6 +308,40 @@ async def test_a_failed_input_stays_with_its_turn_when_the_record_folds_it_into_
         assert read_projected_turn_inputs(conn, fault.turn_key) == (failed,)
         assert read_projected_turn_inputs(conn, folded.turn_key) == (answered,)
         assert resolve_members(conn, fault) == (failed,)
+
+
+async def test_a_meiva_turn_that_also_took_a_failed_input_is_projected(tmp_path: Path) -> None:
+    writes = delivery_writes(tmp_path.resolve(), asyncio.Event())
+    failed = accept(writes, "failed", InboxDelivery.QUEUE)
+    answered = accept(writes, "answered", InboxDelivery.QUEUE)
+    clock = system_clock()
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        keys = {inbox: key for key, inbox in read_inbox_operation_ids(conn).items()}
+    fault = observe_faulted_turn(
+        "meiva", "session", "turn-1", (keys[failed],), "Quota reached.", clock.now()
+    )
+    folded = observe_meiva_turn(
+        CommittedTurn(
+            ref=TurnRef(session_id="session", turn_id="2", checkpoint_id="checkpoint"),
+            status="completed",
+            started_at=None,
+            ended_at=clock.now(),
+            inputs=tuple(
+                CommittedInput(
+                    input_key=keys[inbox], input_uuid=UUID(input_uuid(keys[inbox])), inbox_id=inbox
+                )
+                for inbox in (failed, answered)
+            ),
+            reply="answered",
+            items=(),
+            context=None,
+        )
+    )
+    commit = await record_observations(
+        writes, clock, lambda _agent, _harness: RecordProfile("meiva"), AGENT, (fault, folded), ()
+    )
+    assert commit.gaps == ()
+    assert [turn.inbox_ids for turn in commit.turns] == [(failed,), (answered,)]
 
 
 # A Codex app-server that dies when its first turn starts.

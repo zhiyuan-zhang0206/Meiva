@@ -66,11 +66,8 @@ def expand_members(
     return tuple(members)
 
 
-def resolve_members(conn: Connection, observation: TurnObservation) -> tuple[int, ...]:
-    """Resolve only the delivery batches and inbox rows named by this turn.
-
-    A record can fold an input whose turn failed without a recorded end into the next turn. That
-    input stays with the failed turn, unless every input of this one is already closed."""
+def delivered_members(conn: Connection, observation: TurnObservation) -> tuple[int, ...]:
+    """Resolve only the delivery batches and inbox rows named by this turn."""
     keys = json.dumps(observation.input_keys)
     batches = _decode_batches(
         object_sequence(
@@ -99,7 +96,15 @@ def resolve_members(conn: Connection, observation: TurnObservation) -> tuple[int
                 operations[operation] = inbox_id
             case _:
                 raise ValueError("Malformed inbox operation row")
-    members = expand_members(observation, batches, operations)
+    return expand_members(observation, batches, operations)
+
+
+def resolve_members(conn: Connection, observation: TurnObservation) -> tuple[int, ...]:
+    """The inbox rows this turn closes.
+
+    A record can fold an input whose turn failed without a recorded end into the next turn. That
+    input stays with the failed turn, unless every input of this one is already closed."""
+    members = delivered_members(conn, observation)
     faulted = _closed_by_a_fault(conn, observation.turn_key, members)
     return tuple(item for item in members if item not in faulted) or members
 

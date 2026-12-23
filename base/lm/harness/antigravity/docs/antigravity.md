@@ -34,11 +34,13 @@ A model call can fail with an error the CLI does not retry, such as a used-up
 quota, an unsupported region or an unknown model. On 1.6.3 the CLI then answers
 `end_turn`, streams the error as reply text, and writes no transcript row for it.
 Only the conversation's steps hold the error. So when the latest request returns
-`end_turn` and the transcript does not end in a final reply, the adapter reads the
-steps after the last transcript row (`GetCascadeTrajectorySteps`). If the last step
+`end_turn`, the adapter reads the steps after the last transcript row
+(`GetCascadeTrajectorySteps`), unless the transcript holds the latest input and ends in
+a final reply. If the last step
 is an error, the turn fails with the CLI's own `shortError`, both when the first
 model call fails and when one fails after a tool ran. An error step with a later
-step was retried and does not fail the turn. If the steps cannot be read, the stop
+step was retried and does not fail the turn. An input of the failed turn that the
+transcript does not hold is reported lost after the fault, so the host offers it again. If the steps cannot be read, the stop
 is handled as a normal one.
 
 A write emits a weak receipt. ACP has no durable client input ID and the

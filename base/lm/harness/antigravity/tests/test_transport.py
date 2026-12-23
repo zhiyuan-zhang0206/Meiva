@@ -9,9 +9,12 @@ from uuid import uuid4
 
 import pytest
 
+from base.api_contracts.harness.arp.commands import SteerCommand
 from base.api_contracts.harness.arp.events import (
     AssistantText,
     HarnessCause,
+    InputInContext,
+    InputLost,
     SessionFailed,
     ToolResult,
     ToolUse,
@@ -876,7 +879,33 @@ async def test_an_error_kept_out_of_the_transcript_fails_the_turn(
         await harness.stop()
 
 
-@pytest.mark.parametrize("command", ["provider-error-retried", "provider-error-unreadable"])
+@pytest.mark.parametrize("extra_args", [(), ("--test-terminal-before-steer",)])
+async def test_an_error_releases_a_steer_that_the_transcript_does_not_hold(
+    tmp_path: Path, extra_args: tuple[str, ...]
+) -> None:
+    harness = await start(tmp_path, extra_args=extra_args)
+    try:
+        await harness.session.deliver([HarnessInput.of("first", "hold")])
+        started = await harness.wait_for_type(TurnStarted)
+        _ = await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "first")
+        assert await harness.session.steer(
+            SteerCommand(
+                HarnessInput.of("steer", "provider-error-unrecorded"),
+                started.turn_id,
+                harness.session.generation,
+            )
+        )
+        lost = await harness.wait_for_type(InputLost)
+        fault = await harness.wait_for_type(TurnFaulted)
+        assert lost.key == "steer" and "Quota reached." in fault.error
+        assert harness.events.index(fault) < harness.events.index(lost)
+    finally:
+        await harness.stop()
+
+
+@pytest.mark.parametrize(
+    "command", ["provider-error-retried", "provider-error-truncated", "provider-error-garbled"]
+)
 async def test_a_stop_without_a_known_error_does_not_fail_the_turn(
     tmp_path: Path, command: str
 ) -> None:

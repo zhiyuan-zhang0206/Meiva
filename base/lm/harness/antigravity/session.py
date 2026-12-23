@@ -631,15 +631,14 @@ class AgySession(SessionOperations):
         transcript = self.transcript()
         self._observe_transcript_inputs(turn, transcript)
         if latest and (transcript_error := turn.transcript_error(transcript)) is not None:
-            self._fail_prompt_turn(RuntimeError(transcript_error))
+            self._fail_stopped(turn, transcript_error)
             return
         if reason is None:
             if latest and turn.requests:
                 turn.latest = max(turn.requests)
             elif latest:
-                # Before the loss: the host offers a lost input again unless its turn failed.
                 detail = error.get("message") if is_object_dict(error) else None
-                self._fail_prompt_turn(RuntimeError(f"Antigravity: {detail or repr(error)}"))
+                self._fail_stopped(turn, f"Antigravity: {detail or repr(error)}")
             self._apply(self._ledger.lost(key))
             return
         if latest:
@@ -665,12 +664,12 @@ class AgySession(SessionOperations):
         error = None
         try:
             error = await transport.run_error(step_offset=step_offset)
-        except (RuntimeError, OSError, TimeoutError) as exc:
+        except (RuntimeError, OSError, ValueError) as exc:
             logger.warning("Could not read why an agy prompt ended: {}", exc)
         if self._prompt_turn is not turn or turn.latest != request:
             return
         if error is not None:
-            self._fail_prompt_turn(RuntimeError(error))
+            self._fail_stopped(turn, error)
         else:
             self._settle_stop(turn, "end_turn", self.transcript())
 
@@ -720,6 +719,11 @@ class AgySession(SessionOperations):
         self._complete(ticket)
         turn.finished.set()
         self._recycle_idle_peer()
+
+    def _fail_stopped(self, turn: PromptTurn, error: str) -> None:
+        # The fault goes before the losses: the host offers a lost input again unless its turn failed.
+        self._fail_prompt_turn(RuntimeError(error))
+        self._apply(self._ledger.lose_unsettled(turn.ticket.turn_id))
 
     def _fail_prompt_turn(self, exc: BaseException) -> None:
         turn, self._prompt_turn = self._prompt_turn, None
