@@ -20,7 +20,7 @@ First-party means a module's `__file__` is below the rootdir, outside top-level 
 
 ## Cost
 
-Two snapshots a test per xdist worker, under CI's coverage tracer, where the price is the Python frames a test enters (each a trace event), not C work. So the guard works in bulk passes (`map`, `compress`, one `==` per container; only a difference runs the Python that names it), about eight frames a snapshot; `tests/ci/test_leak_guard_cost.py` counts them (`sys.setprofile`; timing flakes). Per test what remains is the module scan twice (the floor) and `os.getcwd()` twice (only it sees a deleted cwd). Per worker, locating the first-party modules in `sys.modules` is a one-time cost, as reading a module is what costs: new names come from the key list's tail, and the submodules of a top-level module whose own file is not first-party (an installed package) are skipped unread; a test checks that none of ours hides there. The shard line splits `us/test` into scans, locating (one-time) and the rest; steady cost is `us/test - ms*1000/tests`.
+Two snapshots a test per xdist worker, under CI's coverage tracer, where the price is the Python frames a test enters (each a trace event), not C work. So the guard works in bulk passes (`map`, `compress`, one `==` per container; only a difference runs the Python that names it), about eight frames a snapshot. Per test what remains is the module scan twice (the floor) and `os.getcwd()` twice (only it sees a deleted cwd). Per worker, locating the first-party modules in `sys.modules` is a one-time cost, as reading a module is what costs: new names come from the key list's tail, and the submodules of a top-level module whose own file is not first-party (an installed package) are skipped unread; a test checks that none of ours hides there. The shard line splits `us/test` into scans, locating (one-time) and the rest; steady cost is `us/test - ms*1000/tests`.
 
 ## Modes
 
@@ -30,7 +30,7 @@ Two snapshots a test per xdist worker, under CI's coverage tracer, where the pri
 - `warn`: observe only. No outcome changes, no state is put back; a leak is a JUnit property and a report line.
 - `off`: the fixture is a no-op.
 
-A fault of the guard itself (an exception in the snapshot, the comparison, the property write, the controller hooks or the summary) is one report line plus one `leak_guard_fault` property, never a test result. Except in `fail` mode a fault of the snapshot or the comparison propagates: without either there is no verdict, so the gate would pass silently. A deterministic guard bug is caught first by `tests/ci/test_leak_guard.py`, which runs the guard on a synthetic suite in every mode.
+A fault of the guard itself (an exception in the snapshot, the comparison, the property write, the controller hooks or the summary) is one report line plus one `leak_guard_fault` property, never a test result. Except in `fail` mode a fault of the snapshot or the comparison propagates: without either there is no verdict, so the gate would pass silently. A deterministic guard bug is caught first by `tests/ci/test_leak_guard.py`, which runs the guard on a synthetic suite.
 
 ## Why it is second in `pytest_plugins`
 

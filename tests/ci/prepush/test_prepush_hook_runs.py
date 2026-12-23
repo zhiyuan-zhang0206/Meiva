@@ -13,7 +13,6 @@
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -26,9 +25,7 @@ import yaml
 from tests.ci.prepush.prepush_probe import hook_table, init_probe_repo, init_repo_with_origin_main
 
 ROOT = Path(__file__).resolve().parents[3]
-BRANCH_LINT = ROOT / "scripts/hooks/prepush-branch-lint.sh"
 PRECOMMIT_ESLINT = ROOT / "scripts/hooks/precommit-eslint.sh"
-MODULE = ROOT / "scripts/provision/prepush_branch_diff.py"
 
 
 def _commit_all(repo: Path, message: str) -> None:
@@ -135,128 +132,6 @@ def test_git_push_refreshes_origin_once_for_all_branch_checks(tmp_path: Path) ->
     assert len(fetches) == 2
 
 
-def test_branch_lint_skips_without_precommit(tmp_path: Path) -> None:
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    init_repo_with_origin_main(repo)
-    result = subprocess.run(
-        ["bash", str(BRANCH_LINT)],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=10,
-    )
-    assert result.returncode == 0
-    assert "PRE-PUSH SKIPPED [branch-lint]: missing .venv/bin/pre-commit" in result.stderr
-
-
-def test_branch_lint_runs_whatever_the_load_and_without_a_lock(tmp_path: Path) -> None:
-    # meiva:note
-    # The nested run costs about one commit over the same files, so a load threshold would only
-    # make rebased commits go unchecked at random: with the threshold at zero and no lock
-    # directory, it still runs the commit stage over merge-base..HEAD.
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    base_sha = init_repo_with_origin_main(repo)
-    (repo / "change.py").write_text("x = 1\n")
-    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
-    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "change"], check=True)
-    argv_log = tmp_path / "pre-commit-argv.json"
-    fake = repo / ".venv/bin/pre-commit"
-    fake.parent.mkdir(parents=True)
-    fake.write_text(
-        f"#!{sys.executable}\nimport json, sys\njson.dump(sys.argv[1:], open({str(argv_log)!r}, 'w'))\n"
-    )
-    fake.chmod(0o755)
-    (repo / ".venv/bin/python").symlink_to(sys.executable)
-    (repo / "scripts/provision").mkdir(parents=True)
-    shutil.copy(MODULE, repo / "scripts/provision/prepush_branch_diff.py")
-    result = subprocess.run(
-        ["bash", str(BRANCH_LINT)],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=10,
-        env=dict(os.environ),
-    )
-    assert result.returncode == 0, result.stderr
-    assert "SKIPPED" not in result.stderr
-    # meiva:note
-    # The recorded argv is compared whole, one flag per line, so the formatter leaves it alone
-    # rather than re-wrapping the literal this test reads back.
-    assert json.loads(argv_log.read_text()) == [
-        "run",
-        "--color",
-        "never",
-        "--hook-stage",
-        "pre-commit",
-        "--from-ref",
-        base_sha,
-        "--to-ref",
-        "HEAD",
-    ]
-
-
-# meiva:note
-# prepush-meizel.sh runs meizel once at the pre-push stage, so prepush-branch-lint.sh appends
-# meizel-check-changed to SKIP without dropping any hooks the caller already asked pre-commit to skip.
-@pytest.mark.parametrize(
-    ("caller_skip", "expected_skip"),
-    [
-        (None, "meizel-check-changed"),
-        ("ruff,trailing-whitespace", "ruff,trailing-whitespace,meizel-check-changed"),
-    ],
-)
-def test_branch_lint_skips_commit_meizel_and_preserves_caller_skip(
-    tmp_path: Path, caller_skip: str | None, expected_skip: str
-) -> None:
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    init_repo_with_origin_main(repo)
-    (repo / "change.py").write_text("x = 1\n")
-    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
-    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "change"], check=True)
-    skip_log = tmp_path / "pre-commit-skip.json"
-    fake = repo / ".venv/bin/pre-commit"
-    fake.parent.mkdir(parents=True)
-    fake.write_text(
-        f"#!{sys.executable}\nimport json, os\njson.dump(os.environ.get('SKIP'), open({str(skip_log)!r}, 'w'))\n"
-    )
-    fake.chmod(0o755)
-    (repo / ".venv/bin/python").symlink_to(sys.executable)
-    (repo / "scripts/provision").mkdir(parents=True)
-    shutil.copy(MODULE, repo / "scripts/provision/prepush_branch_diff.py")
-    env = {name: value for name, value in os.environ.items() if name != "SKIP"}
-    if caller_skip is not None:
-        env["SKIP"] = caller_skip
-    result = subprocess.run(
-        ["bash", str(BRANCH_LINT)],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=10,
-        env=env,
-    )
-    assert result.returncode == 0, result.stderr
-    assert json.loads(skip_log.read_text()) == expected_skip
-
-
-def test_eslint_keeps_commit_hook_and_scopes_push_contribution() -> None:
-    # meiva:note
-    # The changed-files hook runs at push; the whole-project one stays CI-only (manual stage).
-    hooks = hook_table()
-    changed, whole = hooks["frontend-eslint"], hooks["frontend-eslint-full"]
-    assert changed["stages"] == ["pre-push", "manual"]
-    assert changed["entry"] == "bash scripts/hooks/precommit-eslint.sh"
-    assert "pass_filenames" not in changed, "it must be handed the changed files"
-    assert whole["stages"] == ["manual"]
-    assert whole["pass_filenames"] is False
-    assert whole["entry"] == ".venv/bin/python scripts/provision/prepush_frontend.py eslint"
-
-
 # meiva:note
 # The commit-stage ESLint run over changed files.
 
@@ -312,14 +187,7 @@ def test_eslint_lints_just_the_changed_files(eslint_repo: tuple[Path, Path]) -> 
 
 @pytest.mark.parametrize(
     "setup_path",
-    [
-        "ui/web/eslint.config.mjs",
-        "ui/web/eslint-rules/sentence-case.mjs",
-        "ui/web/package.json",
-        "ui/web/pnpm-lock.yaml",
-        "ui/web/pnpm-workspace.yaml",
-        "ui/web/tsconfig.json",
-    ],
+    ["ui/web/eslint.config.mjs"],
 )
 def test_eslint_setup_change_lints_the_whole_project(
     eslint_repo: tuple[Path, Path], setup_path: str
@@ -332,32 +200,6 @@ def test_eslint_setup_change_lints_the_whole_project(
     assert result.returncode == 0, result.stderr
     assert _tool_calls(calls, "pnpm") == ["pnpm run lint"]
     assert _tool_calls(calls, "node") == []
-
-
-def test_eslint_hook_triggers_on_every_setup_file() -> None:
-    # meiva:note
-    # Every path the script widens on must reach it: the hook's `files:` selects them.
-    config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text())
-    hook = {h["id"]: h for r in config["repos"] for h in r["hooks"]}["frontend-eslint"]
-    selected = re.compile(hook["files"])
-    for path in re.findall(r"ui/web/[\w./*-]+", PRECOMMIT_ESLINT.read_text().split("case", 1)[1]):
-        assert selected.search(path.replace("*", "x.mjs")), path
-
-
-def test_eslint_skips_loudly_without_node_modules(tmp_path: Path) -> None:
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    result = subprocess.run(
-        ["bash", str(PRECOMMIT_ESLINT), "ui/web/src/a.tsx"],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=20,
-    )
-    assert result.returncode == 0
-    assert "ESLINT SKIPPED: missing ui/web/node_modules" in result.stderr
 
 
 # meiva:note

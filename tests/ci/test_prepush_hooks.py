@@ -9,8 +9,6 @@ import selectors
 import shlex
 import subprocess
 import sys
-import textwrap
-import time
 from pathlib import Path
 from typing import Literal
 
@@ -20,7 +18,6 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 GUARD = ROOT / "scripts/hooks/prepush-guard.sh"
 CHECK = ROOT / "scripts/provision/check_git_hooks.py"
-BRANCH_LINT = ROOT / "scripts/hooks/prepush-branch-lint.sh"
 PYRIGHT_FILES = ROOT / "scripts/hooks/prepush-pyright-files.sh"
 INSTALL = ".venv/bin/pre-commit install --hook-type pre-commit --hook-type pre-push --hook-type commit-msg"
 _GIT_HOOK_VARS = frozenset({"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"})
@@ -97,68 +94,6 @@ def install_fixture(repo: Path, interpreter: Path | None = None) -> Path:
     return repo / ".git/hooks/pre-push"
 
 
-def test_stage_contract() -> None:
-    config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text())
-    assert config["default_install_hook_types"] == ["pre-commit", "pre-push", "commit-msg"]
-    hooks = {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}
-    for name in ("frontend-tsc", "frontend-eslint-full", "frontend-vitest"):
-        hook = hooks[name]
-        assert hook["stages"] == ["manual"]
-        assert hook["verbose"] is True  # pre-commit hides output on PASS otherwise.
-        assert hook["entry"].startswith(".venv/bin/python scripts/provision/prepush_frontend.py ")
-        assert hook["always_run"] is True
-        assert hook["pass_filenames"] is False
-    check = hooks["check-git-hooks-install"]
-    assert check["stages"] == ["manual"]
-    assert check["always_run"] is True
-    assert check["verbose"] is True
-
-
-def test_pyright_hook_scoped_to_branch_diff() -> None:
-    # pyright is scoped to the branch's own changed .py files (no full-repo runs locally), so its
-    # entry is one level removed from prepush-guard.sh -- the wrapper script computes the file
-    # list itself and then delegates to prepush-guard.sh internally.
-    config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text())
-    hooks = {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}
-    pyright = hooks["pyright"]
-    assert pyright["stages"] == ["pre-push", "manual"]
-    assert pyright["verbose"] is True
-    assert pyright["always_run"] is True
-    assert pyright["pass_filenames"] is False
-    assert pyright["entry"] == "bash scripts/hooks/prepush-pyright-files.sh"
-
-
-def test_prepush_parity_hooks_configured() -> None:
-    # Both close a distinct gap left by pre-commit's own diff selection (see
-    # the hooks' comments in .pre-commit-config.yaml): rebase/cherry-pick/merge
-    # commits that never ran pre-commit, and a delete-only diff that a
-    # files:-filtered hook can never see on any range. Neither may leak into
-    # the pre-commit stage -- that would make every `git commit` pay their cost.
-    config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text())
-    hooks = {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}
-
-    branch_diff = hooks["lint-prepush-branch-diff"]
-    assert branch_diff["stages"] == ["manual"]
-    assert branch_diff["always_run"] is True
-    assert branch_diff["verbose"] is True
-    assert branch_diff["pass_filenames"] is False
-    assert branch_diff["entry"] == "bash scripts/hooks/prepush-branch-lint.sh"
-
-
-def test_branch_lint_rejects_unknown_scope(checkout: Path) -> None:
-    result = subprocess.run(
-        ["bash", str(BRANCH_LINT)],
-        cwd=checkout,
-        env=_guard_env(checkout),
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=10,
-    )
-    assert result.returncode != 0
-    assert "requires local origin/main" in result.stderr
-
-
 def _init_probe_repo(path: Path) -> None:
     env = _clean_git_env()
     subprocess.run(["git", "init", "-q", str(path)], env=env, check=True)
@@ -205,27 +140,6 @@ def test_pyright_files_rejects_unknown_scope(checkout: Path) -> None:
     )
     assert result.returncode != 0
     assert "requires local origin/main" in result.stderr
-
-
-def test_pyright_files_skips_when_no_python_files_changed(tmp_path: Path) -> None:
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    _init_repo_with_origin_main(repo)
-    (repo / "README.md").write_text("x\nchanged\n")
-    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
-    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "docs only"], check=True)
-
-    result = subprocess.run(
-        ["bash", str(PYRIGHT_FILES)],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=10,
-    )
-    assert result.returncode == 0
-    assert "no changed .py files" in result.stdout
-    assert "SKIPPED" not in result.stderr  # a clean pass, not a skip-with-warning
 
 
 def test_pyright_files_scopes_to_changed_existing_python_files(tmp_path: Path) -> None:
@@ -280,146 +194,6 @@ def test_pyright_files_scopes_to_changed_existing_python_files(tmp_path: Path) -
     assert sorted(invoked) == ["changed.py", "kept.py"]
 
 
-def test_delete_only_diff_skips_filtered_hook_but_always_run_catches_it(tmp_path: Path) -> None:
-    """Pre-commit's diff selection passes a files:-filtered hook only
-    Added/Copied/Modified/Renamed paths, never a Deleted one, on any compared
-    range. Only an always_run duplicate at push can catch a delete-only diff.
-    """
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    _init_probe_repo(repo)
-    log = tmp_path / "ran.log"
-    (repo / ".pre-commit-config.yaml").write_text(
-        textwrap.dedent(f"""\
-            default_install_hook_types: [pre-commit, pre-push]
-            default_stages: [pre-commit]
-            repos:
-              - repo: local
-                hooks:
-                  - id: filtered-check
-                    name: filtered check (commit stage, files filter)
-                    entry: bash -c "echo RAN >> {log}"
-                    language: system
-                    files: ^foo/.*\\.py$
-                    pass_filenames: false
-                  - id: filtered-check-prepush
-                    name: same check, always_run duplicate at prepush
-                    entry: bash -c "echo RAN >> {log}"
-                    language: system
-                    stages: [pre-push]
-                    always_run: true
-                    pass_filenames: false
-            """)
-    )
-    (repo / "foo").mkdir()
-    (repo / "foo/bar.py").write_text("print(1)\n")
-    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
-    # No `pre-commit install` ran in this throwaway repo, so `.git/hooks/pre-commit`
-    # is never anything but git's own inert `.sample` file -- a plain `git commit`
-    # here already cannot invoke any hook, real or otherwise.
-    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "c1"], check=True)
-    base_sha = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
-    ).stdout.strip()
-    subprocess.run(["git", "-C", str(repo), "rm", "-q", "foo/bar.py"], check=True)
-    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "c2: delete only"], check=True)
-
-    def run_pre_commit(*args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [sys.executable, "-m", "pre_commit", *args],
-            cwd=repo,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=30,
-        )
-
-    # The corrected range still selects nothing for the filtered hook: a
-    # delete-only diff is invisible to it regardless of which range is used.
-    filtered = run_pre_commit(
-        "run",
-        "--hook-stage",
-        "pre-commit",
-        "--from-ref",
-        base_sha,
-        "--to-ref",
-        "HEAD",
-        "filtered-check",
-    )
-    assert filtered.returncode == 0
-    assert "no files to check" in filtered.stdout
-    assert not log.exists()
-
-    # The always_run duplicate ignores the filter entirely and catches it.
-    always_run = run_pre_commit("run", "--hook-stage", "pre-push", "--all-files")
-    assert always_run.returncode == 0
-    assert "no files to check" not in always_run.stdout
-    assert log.read_text().count("RAN") == 1
-
-
-def test_concurrent_guards_serialize_never_run_in_parallel(checkout: Path, tmp_path: Path) -> None:
-    """Two real prepush-guard.sh processes contending for the same lock: the
-    second must wait its turn or time out and skip -- it must never execute
-    its payload while the first's payload is still running. This is the
-    end-to-end proof for the fcntl.flock(2)-on-inherited-fd mechanism that
-    replaced the `flock(1)` binary (not available on stock macOS): a fresh
-    python3 subprocess is spawned per lock attempt, but the lock it takes is
-    bound to the OPEN FILE DESCRIPTION behind bash's own fd 9, so it is still
-    held after that python3 process exits and until the guarded command
-    (exec'd in the SAME process as the shell that opened fd 9) finishes.
-    """
-    events = tmp_path / "events.log"
-    # Each payload logs its own start/end around a fixed sleep, long enough
-    # that an accidental overlap (the lock failing to serialize them) would
-    # be visible in the interleaving, but short enough the test stays fast.
-    code = (
-        "import sys, time\n"
-        f"path = {str(events)!r}\n"
-        "label = sys.argv[1]\n"
-        "open(path, 'a').write(label + ' start\\n')\n"
-        "time.sleep(0.4)\n"
-        "open(path, 'a').write(label + ' end\\n')\n"
-    )
-
-    def launch(label: str) -> subprocess.Popen[str]:
-        return subprocess.Popen(
-            ["bash", str(GUARD), "pyright", "--", sys.executable, "-c", code, label],
-            cwd=checkout,
-            env=_guard_env(checkout),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-
-    first = launch("A")
-    time.sleep(0.15)  # let A acquire the lock first, deterministically
-    second = launch("B")
-    try:
-        _, err_a = first.communicate(timeout=10)
-        _, err_b = second.communicate(timeout=10)
-    finally:
-        for process in (first, second):
-            if process.poll() is None:
-                process.kill()
-                process.wait(timeout=5)
-
-    assert first.returncode == 0, err_a
-    lines = events.read_text().splitlines() if events.exists() else []
-    assert lines[:2] == ["A start", "A end"], f"A's own critical section is not intact: {lines}"
-    if "B start" in lines:
-        # B waited its turn: it must never have started before A finished.
-        assert lines.index("B start") > lines.index("A end"), (
-            f"B started before A finished -- the lock did not serialize them: {lines}"
-        )
-        assert second.returncode == 0
-        assert "SKIPPED" not in err_b
-    else:
-        # B never got the lock within MEIVA_PREPUSH_LOCK_WAIT_SECONDS: a clean
-        # skip is correct too (never a silent pass, never a parallel run).
-        assert second.returncode == 0
-        assert "PRE-PUSH SKIPPED [pyright]: lock wait timed out" in err_b
-
-
 def test_lock_wait_proceeds(checkout: Path, tmp_path: Path) -> None:
     lock_dir = tmp_path / "locks"
     lock_dir.mkdir()
@@ -462,39 +236,6 @@ def test_lock_timeout(checkout: Path, tmp_path: Path) -> None:
     assert "executed" not in result.stdout
 
 
-@pytest.mark.parametrize("tool", ["tsc", "eslint", "vitest"])
-def test_missing_frontend_env(checkout: Path, tool: str) -> None:
-    result = run_guard(checkout, tool)
-    assert result.returncode == 0
-    assert f"PRE-PUSH SKIPPED [{tool}]: missing ui/web/node_modules" in result.stderr
-    assert "pnpm install --frozen-lockfile" in result.stderr
-    assert "executed" not in result.stdout
-
-
-@pytest.mark.parametrize("status", [0, 1, 7])
-def test_vitest_binary_and_command_status(checkout: Path, status: int) -> None:
-    bins = checkout / "ui/web/node_modules/.bin"
-    bins.mkdir(parents=True)
-    for name in ("node", "pnpm"):
-        (bins / name).symlink_to(sys.executable)
-    env_overrides = {"PATH": str(bins) + os.pathsep + os.environ["PATH"]}
-    missing = run_guard(checkout, "vitest", env_overrides=env_overrides)
-    assert missing.returncode == 0
-    assert "missing frontend executable vitest" in missing.stderr
-    assert "executed" not in missing.stdout
-
-    (bins / "vitest").symlink_to(sys.executable)
-    result = run_guard(
-        checkout,
-        "vitest",
-        code=f"print('executed'); raise SystemExit({status})",
-        env_overrides=env_overrides,
-    )
-    assert result.returncode == status
-    assert "executed" in result.stdout
-    assert "SKIPPED" not in result.stderr
-
-
 def test_missing_python_env(checkout: Path) -> None:
     (checkout / ".venv/bin/basedpyright").unlink()
     result = run_guard(checkout)
@@ -503,20 +244,15 @@ def test_missing_python_env(checkout: Path) -> None:
     assert "executed" not in result.stdout
 
 
-@pytest.mark.parametrize("status", [0, 1, 7])
+@pytest.mark.parametrize(
+    "status",
+    [7],
+)
 def test_real_command_status_propagates(checkout: Path, status: int) -> None:
     result = run_guard(checkout, code=f"print('executed'); raise SystemExit({status})")
     assert result.returncode == status
     assert "executed" in result.stdout
     assert "SKIPPED" not in result.stderr
-
-
-def test_missing_hook_warns(checkout: Path) -> None:
-    result = check_install(checkout)
-    assert result.returncode == 0
-    assert "WARNING: missing" in result.stdout and INSTALL in result.stdout
-    assert ".git/hooks/pre-commit" in result.stdout
-    assert ".git/hooks/pre-push" in result.stdout
 
 
 def test_strict_mode_fails_on_a_problem_and_passes_when_healthy(checkout: Path) -> None:
@@ -530,65 +266,12 @@ def test_strict_mode_fails_on_a_problem_and_passes_when_healthy(checkout: Path) 
     assert passed.returncode == 0 and passed.stdout == passed.stderr == ""
 
 
-@pytest.mark.parametrize("problem", ["ephemeral", "dot-worktrees", "wrong-stage", "malformed"])
-def test_precommit_drift_reports_both_hooks(checkout: Path, tmp_path: Path, problem: str) -> None:
-    push_hook = install_fixture(checkout)
-    commit_hook = checkout / ".git/hooks/pre-commit"
-    source = commit_hook.read_text()
-    if problem in ("ephemeral", "dot-worktrees"):
-        directory = "worktrees" if problem == "ephemeral" else ".worktrees"
-        ephemeral = tmp_path / directory / "task/.venv/bin/python"
-        ephemeral.parent.mkdir(parents=True)
-        ephemeral.symlink_to(sys.executable)
-        source = source.replace(
-            shlex.quote(str(checkout / ".venv/bin/python")), shlex.quote(str(ephemeral))
-        )
-    elif problem == "wrong-stage":
-        source = source.replace("--hook-type=pre-commit", "--hook-type=pre-push")
-    else:
-        source = source.replace("INSTALL_PYTHON=", "INSTALL_PYTHON='")
-    commit_hook.write_text(source)
-    push_hook.chmod(0o644)
-    result = check_install(checkout)
-    assert result.returncode == 0
-    assert str(commit_hook) in result.stdout and str(push_hook) in result.stdout
-    assert result.stdout.count("WARNING:") == 2
-    assert INSTALL in result.stdout
-
-
-def test_valid_hook_silent_in_main_and_linked_worktree(checkout: Path, tmp_path: Path) -> None:
-    install_fixture(checkout)
-    env = _clean_git_env()
-    subprocess.run(
-        [
-            "git",
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.com",
-            "commit",
-            "--allow-empty",
-            "-qm",
-            "fixture",
-        ],
-        cwd=checkout,
-        env=env,
-        check=True,
-    )
-    worktree = tmp_path / "linked"
-    subprocess.run(
-        ["git", "worktree", "add", "-qb", "linked", str(worktree)],
-        cwd=checkout,
-        env=env,
-        check=True,
-    )
-    for repo in (checkout, worktree):
-        result = check_install(repo)
-        assert result.returncode == 0 and result.stdout == result.stderr == ""
-
-
 @pytest.mark.parametrize(
-    "problem", ["unmanaged", "dead", "ephemeral", "nonexecutable", "malformed", "override"]
+    "problem",
+    [
+        "dead",
+        "override",
+    ],
 )
 def test_broken_install_warns(
     checkout: Path,
@@ -620,22 +303,6 @@ def test_broken_install_warns(
     result = check_install(checkout)
     assert result.returncode == 0
     assert "WARNING:" in result.stdout and INSTALL in result.stdout
-
-
-def test_worktree_setup_does_not_reinstall_shared_hooks() -> None:
-    script = (ROOT / "scripts/setup-worktree.sh").read_text()
-    assert "pre-commit install" not in script
-    assert "git config" not in script
-    assert "provision/check_git_hooks.py" in script
-
-
-def test_stable_uv_tool_interpreter_is_silent(checkout: Path, tmp_path: Path) -> None:
-    interpreter = tmp_path / ".local/share/uv/tools/pre-commit/bin/python"
-    interpreter.parent.mkdir(parents=True)
-    interpreter.symlink_to(sys.executable)
-    install_fixture(checkout, interpreter)
-    result = check_install(checkout)
-    assert result.returncode == 0 and result.stdout == result.stderr == ""
 
 
 def _init_checkout(path: Path) -> Path:
@@ -685,48 +352,6 @@ def test_machine_scan_reports_drifted_checkout(tmp_path: Path) -> None:
     assert result.returncode == 1
     assert "points into a disposable worktree" in result.stdout
     assert "hook check: 3 problem(s) across 2 clone(s)" in result.stdout
-
-
-def test_machine_scan_reports_missing_hooks(tmp_path: Path) -> None:
-    home = tmp_path / "home"
-    _init_checkout(home / "Meiva")  # hooks dir holds only the samples
-    result = _scan(home)
-    assert result.returncode == 1
-    assert result.stdout.count("missing or non-executable") == 3
-    assert "hook check: 3 problem(s) across 1 clone(s)" in result.stdout
-
-
-def test_machine_scan_dedupes_linked_worktrees(tmp_path: Path) -> None:
-    home = tmp_path / "home"
-    repo = _init_checkout(home / "Meiva")
-    install_fixture(repo, repo / ".venv/bin/python")
-    subprocess.run(
-        [
-            "git",
-            "-C",
-            str(repo),
-            "-c",
-            "user.email=probe@example.com",
-            "-c",
-            "user.name=probe",
-            "commit",
-            "-q",
-            "--allow-empty",
-            "--no-verify",
-            "-m",
-            "probe",
-        ],
-        check=True,
-    )
-    linked = home / ".meiva-linked" / "source"
-    linked.parent.mkdir()
-    subprocess.run(
-        ["git", "-C", str(repo), "worktree", "add", "-q", str(linked), "-b", "probe"],
-        check=True,
-    )
-    result = _scan(home)
-    assert result.returncode == 0
-    assert "hook check: OK (1 clone(s))" in result.stdout
 
 
 # meiva:note

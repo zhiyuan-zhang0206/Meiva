@@ -21,7 +21,7 @@ It must be the FIRST function-scoped autouse fixture to set up (second plugin in
 so it compares after every function-scoped fixture (monkeypatch included) has restored what it
 recorded, and before any module- or session-scoped fixture finalizes. What a wider-scope fixture
 set up is already in the "before" snapshot, so a module's first and last test are not special.
-`tests/ci/test_leak_guard.py` locks that position and the behavior.
+`tests/ci/test_leak_guard.py` locks the behavior.
 
 `MEIVA_LEAK_GUARD` selects the mode (any other value stops the run):
   fail  (default) put back what the strict checks name, then fail the leaker at its own
@@ -42,7 +42,7 @@ Checks (kind: what is compared). Values are never printed.
 
 Cost: two snapshots a test, so the guard stays in bulk C-level passes (`map` / `compress` / one `==`
 per container) and enters a handful of Python frames; under CI's coverage tracer the frame count,
-not the C work, sets the price. `tests/ci/test_leak_guard_cost.py` counts them.
+not the C work, sets the price.
 
 It does not see an existing module attribute re-assigned (a static lint's job: the agent identity
 is one, and `identity_restore` puts it back instead), a container mutated in place, a module object

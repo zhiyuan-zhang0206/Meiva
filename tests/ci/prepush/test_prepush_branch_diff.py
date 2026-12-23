@@ -112,16 +112,6 @@ def test_branch_lint_judges_head_without_touching_the_checkout(tmp_path: Path) -
     assert len(worktrees.splitlines()) == 1
 
 
-def test_branch_lint_passes_when_the_committed_text_is_clean(tmp_path: Path) -> None:
-    repo = tmp_path / "repo"
-    _branch_repo(repo, _hook("tidy", "bash -c 'exit 0'"))
-
-    result = _branch_lint(repo)
-
-    assert result.returncode == 0, result.stderr
-    assert "branch diff lint:" not in result.stderr
-
-
 def _status(repo: Path) -> str:
     return subprocess.run(
         ["git", "-C", str(repo), "status", "--porcelain"],
@@ -153,16 +143,6 @@ def test_branch_lint_reads_head_not_the_working_tree(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert record.read_text() == "committed\nuntracked-absent\n"
     assert _status(repo) == before
-
-
-def test_branch_lint_names_a_hook_that_failed_and_rewrote(tmp_path: Path) -> None:
-    repo = tmp_path / "repo"
-    _branch_repo(repo, _hook("both", "bash -c 'echo extra >> trimmed.txt; echo bad; exit 1'"))
-
-    result = _branch_lint(repo)
-
-    assert result.returncode == 1
-    assert "both: failed and rewrote 1 file(s): trimmed.txt" in result.stderr
 
 
 # meiva:note

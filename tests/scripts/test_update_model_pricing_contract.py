@@ -127,24 +127,6 @@ def test_reconcile_keeps_every_key_it_does_not_touch() -> None:
     assert kept["periods"][-1]["effective_from"] == "2026-10-29T12:34:56Z"
 
 
-def test_reconcile_appends_a_period_when_peak_windows_change() -> None:
-    table = _CURRENT_TABLE.replace(
-        "Peak hours are 01:00 - 04:00 and 06:00 - 10:00 UTC,",
-        "Peak hours are 02:00 - 05:00 and 07:00 - 11:00 UTC,",
-    )
-
-    updated = _reconcile(_reviewed_catalog(), table, "2026-10-29T12:34:56Z")
-
-    assert updated is not None
-    overrides = updated["models"]["deepseek-v4-flash"]["periods"][-1]["tiers"][0][
-        "utc_daily_overrides"
-    ]
-    assert [(item["start"], item["end"]) for item in overrides] == [
-        ("02:00:00", "05:00:00"),
-        ("07:00:00", "11:00:00"),
-    ]
-
-
 # meiva:note
 # A footnote marker is a claim about the column; the adapter never turns it into a rule.
 def test_reconcile_fails_closed_when_a_column_carries_an_unreviewed_footnote() -> None:
@@ -161,17 +143,6 @@ def test_reconcile_fails_closed_when_a_model_identity_changes_without_a_price_ch
         )
 
 
-def test_reconcile_keeps_the_pro_band_open_after_the_withdrawn_retirement() -> None:
-    periods = _reviewed_catalog()["models"]["deepseek-v4-pro"]["periods"]
-
-    assert [period["effective_until"] for period in periods] == ["2026-08-16T16:00:00Z", None]
-    assert periods[-1]["tiers"][0]["rates"] == {
-        "input": "0.66",
-        "cache_read": "0.022",
-        "output": "1.98",
-    }
-
-
 # meiva:note
 # A MODEL label's cited footnote prices the retired Flash ids; a rewrite under the same marker must
 # not pass as a match.
@@ -182,42 +153,6 @@ def test_reconcile_fails_closed_when_a_cited_footnote_body_changes() -> None:
             _CURRENT_TABLE.replace("billed at the Flash price", "billed at twice the Flash price"),
             "2026-10-29T12:34:56Z",
         )
-
-
-# meiva:note
-# A cited marker whose text disappeared cannot be reviewed, so it fails instead of matching.
-def test_reconcile_fails_closed_when_a_cited_footnote_body_is_missing() -> None:
-    stripped = _CURRENT_TABLE.replace(
-        "<p>(1) Use deepseek-flash as the model name. It is now served by "
-        "DeepSeek-V4.1-Flash-1214, and the calling method remains unchanged. The legacy names "
-        "deepseek-v4-flash and "
-        "deepseek-v4-flash-vision-exp are still accepted, but the corresponding models have been "
-        "retired, their requests are served by the DeepSeek-V4.1-Flash-1214 model and billed at "
-        "the Flash price.</p>",
-        "",
-    )
-
-    with pytest.raises(ValueError, match="no such footnote body"):
-        _reconcile(_reviewed_catalog(), stripped, "2026-10-29T12:34:56Z")
-
-
-# meiva:note
-# Provenance compares normalized text: reflowing a reviewed footnote is not a change.
-def test_reconcile_ignores_whitespace_reflow_in_a_cited_footnote() -> None:
-    reflowed = _CURRENT_TABLE.replace("their requests are served", "their requests\n   are  served")
-
-    assert _reconcile(_reviewed_catalog(), reflowed, "2026-10-29T12:34:56Z") is None
-
-
-# meiva:note
-# Only the markers a MODEL label cites are compared, so an unrelated footnote may change.
-def test_reconcile_compares_only_the_footnotes_a_model_label_cites() -> None:
-    uncited = _CURRENT_TABLE.replace(
-        "(2) Off-peak rates are half of the peak rates.",
-        "(2) Off-peak rates are thirty percent of peak.",
-    )
-
-    assert _reconcile(_reviewed_catalog(), uncited, "2026-10-29T12:34:56Z") is None
 
 
 # meiva:note

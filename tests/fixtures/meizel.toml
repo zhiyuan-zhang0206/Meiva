@@ -5,7 +5,7 @@ exports = ["collection_guard.py", "env_bootstrap.py", "guards.py", "host_platfor
 "leak_guard.py" = ["leak_guard_files.py"]
 "provisioning.py" = ["env_bootstrap.py"]
 "static_environment.py" = ["guards.py"]
-"tests" = ["env_bootstrap.py", "guards.py", "loaded_modules.py", "plugin_registrations.py", "provisioning.py", "static_environment.py"]
+"tests" = ["env_bootstrap.py", "loaded_modules.py", "plugin_registrations.py", "provisioning.py"]
 
 [loads]
 "path_scopes.py" = ["tests/path_scoped"]

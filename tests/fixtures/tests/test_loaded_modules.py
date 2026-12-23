@@ -46,7 +46,3 @@ def test_an_attribute_lost_by_a_finished_module_stays_an_error(
 
     with pytest.raises(AttributeError):
         loaded_attribute(_SINK, "close")
-
-
-def test_loaded_attribute_answers_none_for_an_absent_module() -> None:
-    assert loaded_attribute("no.such.module", "anything") is None

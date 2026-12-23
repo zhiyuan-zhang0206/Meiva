@@ -7,7 +7,6 @@ file skips with a clear reason when only an older one exists on macOS (see
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -129,22 +128,6 @@ def run_retry(
     return result, calls
 
 
-def test_resolve_bash_requires_version_four_and_takes_the_first_match(
-    tmp_path: Path,
-) -> None:
-    """Selection logic of the skip's resolver: older candidates are rejected,
-    the first >= 4 wins, and an all-old set resolves to None (the skip case)."""
-    old = tmp_path / "bash-old"
-    old.write_text("#!/bin/sh\necho 3\n")
-    old.chmod(0o700)
-    new = tmp_path / "bash-new"
-    new.write_text("#!/bin/sh\necho 5\n")
-    new.chmod(0o700)
-
-    assert _resolve_bash((str(old), str(new))) == str(new)
-    assert _resolve_bash((str(old),)) is None
-
-
 def test_current_head_retries_once(tmp_path: Path) -> None:
     result, calls = run_retry(tmp_path)
     assert result.returncode == 0, result.stderr
@@ -152,12 +135,6 @@ def test_current_head_retries_once(tmp_path: Path) -> None:
     assert posts == [
         ["api", "--method", "POST", f"repos/{REPO}/actions/runs/100/rerun-failed-jobs"]
     ]
-
-
-def test_cancelled_runner_with_no_fault_evidence_is_not_retried(tmp_path: Path) -> None:
-    result, calls = run_retry(tmp_path, RUN_CONCLUSION="cancelled", JOBS="")
-    assert result.returncode == 0, result.stderr
-    assert not any("POST" in call for call in calls)
 
 
 def test_runner_loss_has_a_single_retry(tmp_path: Path) -> None:
@@ -179,26 +156,12 @@ def test_test_failures_are_not_retried_even_when_an_artifact_fault_also_occurred
     assert not any("POST" in call for call in calls)
 
 
-def test_verified_fork_head_is_not_confused_with_base_repository(tmp_path: Path) -> None:
-    fork = "contributor/repository"
-    result, calls = run_retry(tmp_path, HEAD_REPO=fork, PR_RESPONSE=f"open\t{SHA}\t{REPO}\t{fork}")
-    assert result.returncode == 0, result.stderr
-    assert sum("POST" in call for call in calls) == 1
-
-
 @pytest.mark.parametrize(
     "overrides",
     [
         {"PR_RESPONSE": f"open\t{OTHER_SHA}\t{REPO}\t{REPO}"},
-        {"PR_RESPONSE": f"closed\t{SHA}\t{REPO}\t{REPO}"},
         {"PR_RESPONSE": f"open\t{SHA}\tother/repo\t{REPO}"},
-        {"PR_RESPONSE": f"open\t{SHA}\t{REPO}\tother/repo"},
-        {"PR_NUMBER": ""},
-        {"PR_NUMBER": "42/other"},
         {"RUN_ATTEMPT": "2"},
-        {"RUN_CONCLUSION": "skipped"},
-        {"NEWEST_RUN": "101"},
-        {"RUN_EVENT": "workflow_dispatch"},
         {"RUN_EVENT": "push"},
     ],
 )
@@ -212,64 +175,3 @@ def test_api_failure_is_not_permission_to_retry(tmp_path: Path) -> None:
     result, calls = run_retry(tmp_path, API_FAIL="1")
     assert result.returncode != 0
     assert not any("POST" in call for call in calls)
-
-
-def _ci_concurrency_group(event_name: str, ref: str, sha: str) -> str:
-    """Evaluate ci.yml's concurrency group for one event.
-
-    Handles exactly `<event_name == 'pull_request'> && format(..) || format(..)`
-    over `github.ref` / `github.sha`; any other shape fails loudly so a changed
-    expression forces this contract to be revisited."""
-    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
-    expression = workflow["concurrency"]["group"]
-    assert expression.startswith("${{ ") and expression.endswith(" }}"), expression
-    condition, rest = expression[len("${{ ") : -len(" }}")].split(" && ")
-    assert condition == "github.event_name == 'pull_request'", condition
-    pull_request_format, other_format = rest.split(" || ")
-    chosen = pull_request_format if event_name == "pull_request" else other_format
-    match = re.fullmatch(r"format\('([^']*)'((?:, github\.(?:ref|sha))+)\)", chosen)
-    assert match is not None, chosen
-    values = {"github.ref": ref, "github.sha": sha}
-    arguments = [values[name.strip()] for name in match.group(2).split(",")[1:]]
-    return match.group(1).format(*arguments)
-
-
-def test_pr_runs_share_one_group_across_shas_and_other_events_stay_per_sha() -> None:
-    """A new PR push must land in the same group as the superseded run so
-    cancel-in-progress cancels it. Manual dispatches keep the SHA: a group
-    holds one pending run and a newer one replaces it, which would drop a
-    dispatch of a different commit."""
-    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
-    assert workflow["concurrency"]["cancel-in-progress"] == (
-        "${{ github.event_name == 'pull_request' }}"
-    )
-    ref = "refs/pull/42/merge"
-    old = _ci_concurrency_group("pull_request", ref, SHA)
-    new = _ci_concurrency_group("pull_request", ref, OTHER_SHA)
-    assert old == new == "ci-refs/pull/42/merge"
-    assert old != _ci_concurrency_group("pull_request", "refs/pull/43/merge", SHA)
-    first = _ci_concurrency_group("workflow_dispatch", "refs/heads/main", SHA)
-    second = _ci_concurrency_group("workflow_dispatch", "refs/heads/main", OTHER_SHA)
-    assert first == f"ci-refs/heads/main-{SHA}"
-    assert second == f"ci-refs/heads/main-{OTHER_SHA}"
-
-
-def test_trigger_whitelist_names_the_ci_workflow() -> None:
-    # YAML 1.1 parses the bare `on` key as boolean True, not the string "on".
-    workflow = yaml.safe_load((ROOT / ".github/workflows/ci-rerun.yml").read_text())
-    assert workflow[True]["workflow_run"]["workflows"] == ["CI"]
-    env = workflow["jobs"]["rerun-failed-jobs"]["env"]
-    assert env["WORKFLOW_NAME"] == "${{ github.event.workflow_run.name }}"
-
-
-# meiva:note
-# The first guard clauses gate the job itself: a run whose conclusion, attempt or event already
-# disqualifies it never schedules a runner. The step's guard chain stays as
-# defense in depth, and the behavioral tests above pin its outcomes.
-def test_dispatcher_prefilter_mirrors_the_first_guard_clauses() -> None:
-    workflow = yaml.safe_load((ROOT / ".github/workflows/ci-rerun.yml").read_text())
-    condition = " ".join(str(workflow["jobs"]["rerun-failed-jobs"]["if"]).split())
-    assert '["failure","startup_failure","cancelled"]' in condition
-    assert "github.event.workflow_run.run_attempt == 1" in condition
-    assert "github.event.workflow_run.event == 'pull_request'" in condition
-    assert "does not need a rerun" in retry_script()

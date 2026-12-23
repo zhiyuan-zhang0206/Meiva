@@ -223,6 +223,10 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "tests the requires_host plugin, tests/fixtures/host_platform.py",
     ),
+    "tests/ci/test_leak_guard.py": (
+        "contract",
+        "tests the root leak guard plugin, tests/fixtures/leak_guard.py, over a synthetic suite",
+    ),
     "tests/ci/test_leak_guard_cost.py": (
         "contract",
         "tests the cost of the root leak guard plugin, tests/fixtures/leak_guard.py",
@@ -251,17 +255,13 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "runs the scripts/prepush-*.sh and precommit-eslint.sh hooks against .pre-commit-config.yaml in throwaway repositories",
     ),
-    "tests/ci/test_pyright_test_environments.py": (
-        "contract",
-        "checks the pyright test environments in pyproject.toml against every tests/ directory",
-    ),
     "tests/ci/test_schedule_identity.py": (
         "contract",
         "scans the tracked Python sources under schedules/ for an identity a script asserted for itself",
     ),
     "tests/ci/test_shard_counts.py": (
         "contract",
-        "checks .github/workflows/ci.yml against scripts/ci/shard_counts.py",
+        "runs the shard_counts.py shard and total steps over JUnit reports",
     ),
     "tests/ci/test_structure_codegen.py": (
         "contract",
@@ -269,7 +269,7 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     ),
     "tests/ci/test_version_pins.py": (
         "contract",
-        "keeps pyproject.toml, the app crate, the frontend package, their lockfiles, the OpenAPI document and the release docs on one product version",
+        "keeps pyproject.toml, the app crate, the frontend package, their lockfiles and the OpenAPI document on one product version",
     ),
     "tests/ci/test_workflow_paths.py": (
         "contract",
@@ -335,21 +335,13 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "the branch-protection audit's required status checks match job names in .github/workflows/ci.yml",
     ),
-    "tests/scripts/test_ci_artifact_policy.py": (
-        "contract",
-        "reads the artifact-publishing steps of .github/workflows/ci.yml",
-    ),
     "tests/scripts/test_ci_secret_scanning.py": (
         "contract",
-        "reads the CI secret-scanning policy: ci.yml, .gitleaks.toml, .gitguardian.yml, .pre-commit-config.yaml",
+        "runs the secret scans of ci.yml and scheduled-audits.yml against the .gitleaks.toml policy",
     ),
     "tests/scripts/test_ci_backend_gate.py": (
         "contract",
         "runs the backend and pull-request verdict steps of .github/workflows/ci.yml",
-    ),
-    "tests/scripts/test_toolchain_uv_pin.py": (
-        "contract",
-        "keeps the workflows and scripts/provision/toolchain.sh on one uv version",
     ),
     "tests/scripts/test_update_model_pricing_contract.py": (
         "contract",
@@ -362,10 +354,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     "tests/components/services/test_helper_child_custody_contract.py": (
         "contract",
         "compiles the permissions helper's Swift source with tests/components/services/helper_child_custody.swift and checks the native reaper cannot race owned signal delivery",
-    ),
-    "tests/harness/test_asyncio_stall_probe.py": (
-        "contract",
-        "tests the CI stall probe, tests/asyncio_stall_probe.py",
     ),
     "tests/harness/test_ci_issue_workflow.py": (
         "contract",
@@ -398,10 +386,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     "tests/contracts/test_lint_marker_contract.py": (
         "contract",
         "scans every system-note writer in meiva_harness/agent/ and meiva_builtins/ for a NoteTag value",
-    ),
-    "tests/contracts/test_workflow_trigger_contract.py": (
-        "contract",
-        "compares every workflow's trigger set with the table this repository declares",
     ),
 }
 

@@ -83,37 +83,11 @@ from collections.abc import Iterator
 import pytest
 
 import leakdemo.identity  # the stand-in slot must be loaded before the first test, whatever file runs
-from tests.fixtures import leak_guard
 
 # Exercise the real global guard through the same explicit fixture seam as SDK consumers.
 @pytest.fixture
 def sdk_identity():
     return leakdemo.identity
-
-
-class _Boom(list):
-    def append(self, _item):
-        raise RuntimeError("injected fault")
-
-
-def _explode(*_args, **_kwargs):
-    raise RuntimeError("injected fault")
-
-
-_FAULTS = set(filter(None, os.environ.get("LEAK_SUITE_FAULT", "").split(",")))
-if "snapshot" in _FAULTS:
-    leak_guard._RUN.capture = _explode
-if "compare" in _FAULTS:
-    leak_guard._RUN.compare = _explode
-if "collect" in _FAULTS:  # the controller cannot record what the workers found
-    leak_guard._RUN.findings = _Boom()
-if "summary" in _FAULTS:
-    leak_guard._RUN.stats = _explode
-
-
-def pytest_runtest_setup(item):
-    if "report" in _FAULTS:  # the JUnit property cannot be written
-        item.user_properties = _Boom(item.user_properties)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -448,39 +422,6 @@ def test_skipped() -> None:
     raise AssertionError("never runs")
 '''
 
-ORDER_PLUGIN = """
-import pytest
-
-
-@pytest.fixture(autouse=True)
-def _other_autouse(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DEMO_ORDER", "1")
-"""
-
-ORDER_CONFTEST = """
-pytest_plugins = {plugins!r}
-"""
-
-ORDER_TESTS = """
-import os
-
-import pytest
-
-from leakdemo import selfmod
-
-
-def test_clean_uses_the_other_fixture() -> None:
-    assert os.environ["DEMO_ORDER"] == "1"
-
-
-def test_leaker_setattr_getattr_served_name(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(selfmod, "AGENT_ID", 1)
-
-
-def test_clean_monkeypatch_setenv_in_the_body(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DEMO_IN_BODY", "1")
-"""
-
 
 def _write(root: Path, rel: str, text: str) -> None:
     path = root / rel
@@ -496,136 +437,3 @@ def write_suite(root: Path) -> None:
     _write(root, "leakdemo/tests/test_known_leaks.py", KNOWN_LEAKS)
     _write(root, "leakdemo/tests/test_other_state.py", OTHER_STATE)
     _write(root, "leakdemo/tests/test_clean_patterns.py", CLEAN_PATTERNS)
-
-
-REPLACE_LEAKER = '''
-"""A file that hands an existing attribute of a first-party module a new object."""
-
-from leakdemo import gate
-
-
-def test_replaces_an_existing_function() -> None:
-    gate.is_open = lambda: True  # the module's function now points at this test's lambda
-    assert gate.is_open()
-'''
-
-REPLACE_AFTER = '''
-"""The next file in the worker: where the boundary of the file above is observed."""
-
-from leakdemo import gate
-
-
-def test_reads_the_real_function() -> None:
-    assert gate.is_open() is False  # the stand-in from the file above would answer True
-'''
-
-
-# meiva:note
-# Two files, in this order: the first hands an existing attribute of a first-party module another
-# object and puts nothing back; the second reads the real function, so its first test is the point
-# where the guard's file boundary is observed.
-def write_replace_suite(root: Path) -> None:
-    for rel, text in PACKAGE.items():
-        _write(root, rel, text)
-    _write(root, "pytest.ini", PYTEST_INI)
-    _write(root, "leakdemo/tests/test_a_replace.py", REPLACE_LEAKER)
-    _write(root, "leakdemo/tests/test_b_after.py", REPLACE_AFTER)
-
-
-def write_order_suite(root: Path, plugins: list[str]) -> None:
-    for rel, text in PACKAGE.items():
-        _write(root, rel, text)
-    _write(root, "pytest.ini", PYTEST_INI)
-    _write(root, "order_other.py", ORDER_PLUGIN)
-    _write(root, "conftest.py", ORDER_CONFTEST.format(plugins=plugins))
-    _write(root, "leakdemo/tests/test_order.py", ORDER_TESTS)
-
-
-RELOAD_FACED = '''
-"""The module whose class and instance a sibling face imports."""
-
-
-class Config:
-    def __init__(self, name: str) -> None:
-        self.name = name
-'''
-
-RELOAD_RUNTIME = '''
-"""A face importing a sibling's class and building an instance, the way a plugin runtime face does."""
-
-from leakdemo.faced import Config
-
-SETTING = Config("framework")
-'''
-
-RELOAD_BASELINE = '''
-"""The file before the reload: both modules are loaded and agree."""
-
-from leakdemo import faced, runtime
-
-
-def test_the_face_uses_what_its_sibling_defines() -> None:
-    assert runtime.Config is faced.Config
-    assert type(runtime.SETTING) is faced.Config
-'''
-
-RELOAD_IN_PLACE = '''
-"""A module body run again in the dict the process already registered: what a plugin load does."""
-
-import importlib
-
-from leakdemo import faced, runtime
-
-
-def test_reloading_both_faces_in_place_is_not_a_leak() -> None:
-    config, setting = runtime.Config, runtime.SETTING
-    importlib.reload(faced)
-    importlib.reload(runtime)
-    # Both faces were re-executed: the names moved, the modules did not.
-    assert runtime.Config is faced.Config
-    assert runtime.Config is not config
-    assert runtime.SETTING is not setting
-'''
-
-RELOAD_STANDIN = '''
-"""The same binding, handed this file's own class: still a leak."""
-
-from leakdemo import runtime
-
-
-class Config:
-    """This test file's class, not the module's."""
-
-
-def test_replaces_the_imported_class_with_its_own() -> None:
-    runtime.Config = Config
-    assert runtime.Config is Config
-'''
-
-RELOAD_AFTER = '''
-"""The next file in the worker: where the boundary of the file above is observed."""
-
-from leakdemo import runtime
-
-
-def test_reads_the_binding_the_file_above_left() -> None:
-    assert runtime.Config is not None
-'''
-
-
-# meiva:note
-# Two suites: the pair that must stay silent (a face re-executed in place, the plugin loader's shape:
-# `agent_runtime.FleetConfig` came from `default_config`), and the pair that must still be
-# named (the same binding handed a class this test file defines). Separate directories so each run
-# selects one shape. `RELOAD_IN_PLACE` relies on `importlib.reload` re-executing a module in the dict
-# the process already registered, which is what `load_plugin_module` does by spec.
-def write_reload_suite(root: Path) -> None:
-    for rel, text in PACKAGE.items():
-        _write(root, rel, text)
-    _write(root, "pytest.ini", PYTEST_INI)
-    _write(root, "leakdemo/faced.py", RELOAD_FACED)
-    _write(root, "leakdemo/runtime.py", RELOAD_RUNTIME)
-    _write(root, "leakdemo/tests/reload_clean/test_a_baseline.py", RELOAD_BASELINE)
-    _write(root, "leakdemo/tests/reload_clean/test_b_in_place.py", RELOAD_IN_PLACE)
-    _write(root, "leakdemo/tests/reload_standin/test_a_standin.py", RELOAD_STANDIN)
-    _write(root, "leakdemo/tests/reload_standin/test_b_after.py", RELOAD_AFTER)

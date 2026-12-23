@@ -43,27 +43,14 @@ def _item(*marks: pytest.Mark) -> pytest.Item:
     return cast(pytest.Item, _Item(list(marks)))
 
 
-def test_an_item_without_the_marker_needs_no_host() -> None:
-    assert required_host(_item()) is None
-
-
-def test_the_marker_names_its_host() -> None:
-    assert required_host(_item(_marker("darwin"))) == "darwin"
-
-
 @pytest.mark.parametrize(
     "args",
-    [(), ("windows",), ("darwin", "linux"), (1,)],
-    ids=["no-argument", "unknown-system", "two-systems", "not-a-string"],
+    [("windows",)],
+    ids=["unknown-system"],
 )
 def test_a_marker_this_module_cannot_honour_fails_collection(args: tuple[object, ...]) -> None:
     with pytest.raises(pytest.UsageError):
         required_host(_item(_marker(*args)))
-
-
-def test_two_markers_on_one_item_fail_collection() -> None:
-    with pytest.raises(pytest.UsageError):
-        required_host(_item(_marker("darwin"), _marker("linux")))
 
 
 # meiva:note

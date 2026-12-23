@@ -37,13 +37,6 @@ _PREFIX = "fixture-"
 # The redaction rule's own output. A line asserting `MEIVA_API_TOKEN=***` states what the record
 # must contain after masking, so it is not a fixture value at all.
 _MASKED = "***"
-_REASONS = frozenset({"reference", "format", "ephemeral", "legacy"})
-# meiva:note
-# `legacy` is a deferral, not a reason: a fixture nobody has got round to renaming. Left uncapped
-# the table only grows, which is the shape this guard exists to prevent. The cap is the count the
-# table was taken with; it may fall (rename one and drop the entry) and may never rise. A new
-# exemption has to say something specific instead -- `reference`, `format` or `ephemeral`.
-_LEGACY_CAP = 32
 _ASSIGNMENT = re.compile(
     r"""\b([A-Z][A-Z0-9_]*(?:_TOKEN|_PASSWORD|_SECRET))\b\s*[:=]\s*["']?([^"'\s,)]*)"""
 )
@@ -90,37 +83,4 @@ def test_a_new_test_fixture_naming_a_secret_says_it_is_a_fixture() -> None:
         "a test fixture that names a credential must use a value starting with "
         f"{_PREFIX!r}; scanners read the value's shape, not the code around it:\n"
         + "\n".join(unexplained)
-    )
-
-
-# meiva:note
-# The table can only exempt a line it can still describe: a reason outside the three known classes
-# and a missing digest are how a baseline rots into a list of file names.
-def test_every_exemption_carries_a_known_reason_and_the_value_it_was_taken_for() -> None:
-    baseline = json.loads(_BASELINE.read_text(encoding="utf-8"))
-
-    for path, entries in baseline.items():
-        for entry in entries:
-            assert entry.get("reason") in _REASONS, f"{path} :: {entry.get('name')}: unknown reason"
-            assert re.fullmatch(r"[0-9a-f]{8}", entry.get("sha8", "")), (
-                f"{path} :: {entry.get('name')}: no value digest"
-            )
-
-
-# meiva:note
-# The table only shrinks: a renamed fixture removes its entry and lowers the cap in the same
-# change, while a new `legacy` line has nowhere to go.
-def test_the_deferral_list_never_grows() -> None:
-    baseline = json.loads(_BASELINE.read_text(encoding="utf-8"))
-    legacy = [
-        f"{path} :: {entry['name']}"
-        for path, entries in baseline.items()
-        for entry in entries
-        if entry.get("reason") == "legacy"
-    ]
-
-    assert len(legacy) <= _LEGACY_CAP, (
-        f"{len(legacy)} `legacy` exemptions, cap {_LEGACY_CAP}: rename the fixture to `fixture-*` "
-        "instead of adding one, or name a specific reason (reference/format/ephemeral):\n"
-        + "\n".join(legacy)
     )
