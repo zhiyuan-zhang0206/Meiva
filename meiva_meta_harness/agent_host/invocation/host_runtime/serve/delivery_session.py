@@ -61,6 +61,10 @@ class SessionDriver(Protocol):
 
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession: ...
 
+    async def broken_by_update(self, session: HarnessSession) -> bool:
+        """Whether an update of its CLI broke the running session."""
+        ...
+
     async def prepare_input(
         self, agent: UUID, session: HarnessSession, batch: HarnessTurn
     ) -> HarnessInput: ...

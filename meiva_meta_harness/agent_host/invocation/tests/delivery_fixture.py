@@ -234,6 +234,10 @@ class GapDriver:
         del agent, session
         return HarnessInput(batch.key, (TextBlock("prompt"),))
 
+    async def broken_by_update(self, session: HarnessSession) -> bool:
+        del session
+        return False
+
     def withdraw_input(self, session: HarnessSession, key: str) -> None:
         del session
         self.withdrawn.append(key)

@@ -32,9 +32,11 @@ built-in it was not told to run.
 - `harness-cli-update` and `claude-auth-keepalive` are per-machine work: enable them on every
   host whose harness CLIs they should keep current. `harness-cli-update` runs native `<cli> update` for installed `claude`, `codex`,
   and `agy` with upgrade-only checks and rollback on verification failure
-  (installing any of the three that is missing), writing non-disruptive update logs to
+  (installing any of the three that is missing), writing update logs to
   `$MEIVA_HOME/onboarding/install-log.jsonl` and emitting `harness_cli_update_round` telemetry
-  without waking agents.
+  without waking agents. It does not wait for running sessions: a Codex turn that runs during the
+  update loses its command tools until it ends
+  ([updates under a running session](../base/lm/harness/docs/cli-convergence.md#updates-under-a-running-session)).
 - `claude-auth-keepalive` runs every six hours (`10 0,6,12,18 * * *`, off the workday peaks). Each
   machine runs one minimal `claude -p` (model `haiku`, no tools, no session persistence, fixed
   prompt on stdin, 120 s timeout) so the CLI refreshes its own login and writes the rotated

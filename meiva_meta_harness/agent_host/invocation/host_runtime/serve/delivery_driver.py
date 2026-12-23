@@ -174,6 +174,10 @@ class HostDrivers:
         adapter = self.harness.sessions.get(session)
         return None if adapter is None else adapter.cli_pid(session)
 
+    async def broken_by_update(self, session: HarnessSession) -> bool:
+        adapter = self.harness.sessions.get(session)
+        return adapter is not None and await adapter.broken_by_update(session)
+
     async def _recall_and_open(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
         built_in = is_built_in(self.harness.active_harness(agent))
         profile = self.meiva.config(agent) if built_in else self.harness.settings[agent]

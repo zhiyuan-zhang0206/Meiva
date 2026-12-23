@@ -835,6 +835,10 @@ class DeliveryService:
         async with state.uncut if restart else nullcontext():
             if self._admit is not None and not await self._admit(agent):
                 return False
+        session = state.session
+        if session is not None and await self._driver.broken_by_update(session) and not state.busy:
+            async with state.uncut:
+                await self._close(agent, state, reason="harness CLI replaced")
         # Admission may switch the runtime and stage its handoff before the next offer.
         await self._drain(agent, state)
         return not (state.exited or state.close)
