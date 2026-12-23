@@ -15,12 +15,16 @@ export interface SettledChatViewOverride {
   readonly seenSeqAtLeast?: SettledField<string>;
   readonly clearedManualRevision?: SettledClearedManualRevision;
   readonly markedUnread?: SettledField<string>;
+  readonly answeredQuestions?: SettledField<true>;
 }
+
+// Answering is not a view write, but it changes the view the same way: the open question is gone.
+export type OptimisticChatViewChange = LiveChatViewChange | { readonly action: "answer_questions" };
 
 export interface PendingChatViewMutation {
   readonly id: number;
   readonly agent: AgentUuid;
-  readonly change: LiveChatViewChange;
+  readonly change: OptimisticChatViewChange;
 }
 
 export interface OptimisticChatViewState {
@@ -67,18 +71,29 @@ export function setReadingAgent(
   return { ...state, readingAgent: agent };
 }
 
+// The override holding the given fields, or nothing when none is left.
+function settledOverride(fields: SettledChatViewOverride): SettledChatViewOverride | undefined {
+  const kept = Object.entries(fields).filter(([, field]) => field !== undefined);
+  return kept.length === 0 ? undefined : Object.fromEntries(kept);
+}
+
 function mergeSettledChange(
   prev: SettledChatViewOverride | undefined,
   entry: PendingChatViewMutation,
-  confirmed: LiveChatViewState,
+  confirmed: LiveChatViewState | null,
   settledAtSeq: number,
 ): SettledChatViewOverride | undefined {
   let hidden = prev?.hidden;
   let seenSeqAtLeast = prev?.seenSeqAtLeast;
   let clearedManualRevision = prev?.clearedManualRevision;
   let markedUnread = prev?.markedUnread;
+  let answeredQuestions = prev?.answeredQuestions;
 
-  switch (entry.change.action) {
+  if (entry.change.action === "answer_questions") {
+    answeredQuestions = { value: true, mutationId: entry.id, settledAtSeq };
+  } else if (confirmed === null) {
+    throw new Error("A view write settles with the confirmed view.");
+  } else switch (entry.change.action) {
     case "set_chat_visibility":
       if (!hidden || entry.id >= hidden.mutationId) {
         hidden = { value: confirmed.hidden, mutationId: entry.id, settledAtSeq };
@@ -129,19 +144,13 @@ function mergeSettledChange(
     }
   }
 
-  if (!hidden && !seenSeqAtLeast && !clearedManualRevision && !markedUnread) return undefined;
-  return {
-    ...(hidden ? { hidden } : {}),
-    ...(seenSeqAtLeast ? { seenSeqAtLeast } : {}),
-    ...(clearedManualRevision ? { clearedManualRevision } : {}),
-    ...(markedUnread ? { markedUnread } : {}),
-  };
+  return settledOverride({ hidden, seenSeqAtLeast, clearedManualRevision, markedUnread, answeredQuestions });
 }
 
 export function settlePendingChatView(
   state: OptimisticChatViewState,
   id: number,
-  confirmed: LiveChatViewState,
+  confirmed: LiveChatViewState | null,
   settledAtSeq: number,
 ): OptimisticChatViewState {
   const entry = state.pending.find((candidate) => candidate.id === id);
@@ -169,6 +178,13 @@ function pruneSettledForView(
   let seenSeqAtLeast = override.seenSeqAtLeast;
   let clearedManualRevision = override.clearedManualRevision;
   let markedUnread = override.markedUnread;
+  let answeredQuestions = override.answeredQuestions;
+
+  // Only a read started after the answer was accepted can tell of a question asked since.
+  if (answeredQuestions && pollStartedAtSeq !== undefined && pollStartedAtSeq >= answeredQuestions.settledAtSeq) {
+    answeredQuestions = undefined;
+    changed = true;
+  }
 
   if (hidden && (
     serverView.hidden === hidden.value ||
@@ -201,13 +217,7 @@ function pruneSettledForView(
   }
 
   if (!changed) return override;
-  if (!hidden && !seenSeqAtLeast && !clearedManualRevision && !markedUnread) return undefined;
-  return {
-    ...(hidden ? { hidden } : {}),
-    ...(seenSeqAtLeast ? { seenSeqAtLeast } : {}),
-    ...(clearedManualRevision ? { clearedManualRevision } : {}),
-    ...(markedUnread ? { markedUnread } : {}),
-  };
+  return settledOverride({ hidden, seenSeqAtLeast, clearedManualRevision, markedUnread, answeredQuestions });
 }
 
 export function pruneSettledRoster(
@@ -234,6 +244,9 @@ function applySettledOverride(
   settled: SettledChatViewOverride,
 ): LiveChatViewState {
   let view = serverView;
+  if (settled.answeredQuestions && view.has_open_question) {
+    view = { ...view, has_open_question: false };
+  }
   if (settled.hidden && view.hidden !== settled.hidden.value) {
     view = { ...view, hidden: settled.hidden.value };
   }
@@ -274,9 +287,11 @@ function applySettledOverride(
 
 function applyPendingChange(
   view: LiveChatViewState,
-  change: LiveChatViewChange,
+  change: OptimisticChatViewChange,
 ): LiveChatViewState {
   switch (change.action) {
+    case "answer_questions":
+      return view.has_open_question ? { ...view, has_open_question: false } : view;
     case "set_chat_visibility":
       return view.hidden === change.hidden ? view : { ...view, hidden: change.hidden };
     case "advance_chat_seen": {

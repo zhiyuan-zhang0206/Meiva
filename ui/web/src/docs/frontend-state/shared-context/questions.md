@@ -103,5 +103,10 @@ immediately without blocking on a spinner, while keeping drafts intact until the
 server confirms `settled`. On `409 questions_changed` or a request failure, the
 open questions are restored immediately with the change notice or error alert,
 still-open drafts stay intact, and a failed retry reuses the same operation key.
+The Agent's row loses its open-question mark at the same moment
+(`app/live-conversation/optimistic-view.ts`): a roster read taken before the
+Host accepted the answer does not bring it back, a later one is authoritative,
+and a refused or failed answer restores it. Unread state is left to the read
+rules.
 A reply or skip appears as part of the Host's ordinary inbound chat after the
 answer batch commits.

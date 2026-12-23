@@ -207,7 +207,25 @@ export function LiveChat({ children, client, attachmentDigest }: {
   const refreshRoster = useCallback(async () => {
     await queryClient.invalidateQueries({ queryKey: rosterPrefixKey }, { cancelRefetch: false });
   }, [queryClient, rosterPrefixKey]);
-  const continuation = useLiveConversation(grant, client, invalidateRoster);
+  // The row loses its open question as soon as the answer is sent. The returned callback keeps it
+  // that way once the Host accepted the answer, and brings it back when it did not.
+  const beginAnswering = useCallback((target: AgentUuid) => {
+    const mutationId = ++mutationIdRef.current;
+    setOptimistic((prev) => addPendingChatView(prev, {
+      id: mutationId, agent: target, change: { action: "answer_questions" },
+    }));
+    void queryClient.cancelQueries({ queryKey: rosterPrefixKey });
+    return (accepted: boolean) => {
+      if (accepted) {
+        const settledAtSeq = ++settledSeqRef.current;
+        setOptimistic((prev) => settlePendingChatView(prev, mutationId, null, settledAtSeq));
+      } else {
+        setOptimistic((prev) => removePendingChatView(prev, mutationId));
+      }
+      void queryClient.invalidateQueries({ queryKey: rosterKeyRef.current, exact: true });
+    };
+  }, [queryClient, rosterPrefixKey]);
+  const continuation = useLiveConversation(grant, client, invalidateRoster, beginAnswering);
   const { run } = continuation;
   // The sidebar and the inspector show the open agent's run state from its conversation, so they
   // change together with it and an older roster read cannot contradict it.
