@@ -143,6 +143,16 @@ def _planner_text(steps: Iterable[PlannerRow]) -> Iterator[tuple[PlannerRow, str
             yield step, text
 
 
+def _held_steps(rows: Sequence[dict[str, object]]) -> set[int]:
+    """The steps these rows hold in full; a model reply is held once it is done."""
+    return {
+        index
+        for row in rows
+        if type(index := row.get("step_index")) is int
+        and (row.get("type") != "PLANNER_RESPONSE" or row.get("status") == "DONE")
+    }
+
+
 @dataclass(slots=True)
 class PromptTurn:
     ticket: ActiveTurn
@@ -293,11 +303,7 @@ class PromptTurn:
         before = transcript.rows[: self.transcript_offset][-1:]
         latest = [row for row in rows if row_input_key(row, self.keys) == self.keys[-1]][-1:]
         last = (latest or before or [{}])[0].get("step_index")
-        held = {
-            row.get("step_index")
-            for row in rows
-            if row.get("type") != "PLANNER_RESPONSE" or row.get("status") == "DONE"
-        }
+        held = _held_steps(rows)
         step = last + 1 if type(last) is int else 0
         while step in held:
             step += 1

@@ -650,6 +650,9 @@ def provider_error(transcript: Path, request: int, command: str) -> None:
         record(transcript, {**tool_result, "step_index": 2})
         steps.append({"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"})
         steps.append({"type": "CORTEX_STEP_TYPE_MCP_TOOL"})
+    elif command in {"provider-error-list-index", "provider-error-true-index"}:
+        index: object = list[int]() if command == "provider-error-list-index" else True
+        record(transcript, {"type": "GENERIC", "status": "DONE", "step_index": index})
     elif command == "provider-error-after-background-reply":
         record(transcript, {**TASK_NOTICE, "step_index": 1})
         record(transcript, {**planner_row("BACKGROUND DONE"), "step_index": 2})

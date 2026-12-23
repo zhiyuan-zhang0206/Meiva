@@ -864,7 +864,13 @@ async def test_provider_transcript_error_is_reported_as_a_turn_fault(tmp_path: P
 @pytest.mark.parametrize("attributed", [False, True])
 @pytest.mark.parametrize(
     "command",
-    ["provider-error", "provider-error-after-tool", "provider-error-after-background-reply"],
+    [
+        "provider-error",
+        "provider-error-after-tool",
+        "provider-error-after-background-reply",
+        "provider-error-list-index",
+        "provider-error-true-index",
+    ],
 )
 async def test_an_error_kept_out_of_the_transcript_fails_the_turn(
     tmp_path: Path, command: str, attributed: bool
