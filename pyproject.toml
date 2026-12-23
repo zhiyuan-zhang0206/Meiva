@@ -583,6 +583,9 @@ root = "meiva_meta_harness/agent_host/invocation/tests"
 root = "meiva_meta_harness/agent_host/lifecycle/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/agent_host/moving/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/agent_host/transfer/tests"
 
 [[tool.pyright.executionEnvironments]]

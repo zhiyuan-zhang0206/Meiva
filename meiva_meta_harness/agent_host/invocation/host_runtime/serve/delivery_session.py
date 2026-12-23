@@ -142,6 +142,8 @@ class SessionClose:
 @dataclass(slots=True)
 class AgentLane:
     wake: asyncio.Event = field(default_factory=asyncio.Event)
+    # The Agent is moving to another Host: its lane ends as at a Host stop.
+    leaving: bool = False
     tasks: asyncio.TaskGroup | None = None
     pending: dict[int, HostInboundFact] = field(default_factory=dict)
     offered: dict[str, HarnessTurn] = field(default_factory=dict)

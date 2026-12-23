@@ -4,7 +4,7 @@ import hashlib
 import logging
 import stat
 import tarfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from os import stat_result
 from pathlib import Path
@@ -40,11 +40,11 @@ class Size:
     bytes: int
 
 
-def measure(items: Sequence[PackItem]) -> Size:
-    """What `pack` will send, to say before it starts."""
+def measure(sources: Iterable[Path]) -> Size:
+    """What packing these will send, to say before it starts."""
     files = total = 0
-    for item in items:
-        for _, _, found in walk(item.source):
+    for source in sources:
+        for _, _, found in walk(source):
             if stat.S_ISREG(found.st_mode):
                 files += 1
                 total += found.st_size

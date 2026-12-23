@@ -1,7 +1,7 @@
 import asyncio
 import json
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -72,6 +72,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     WorkerIdentity,
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
+from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from meiva_meta_harness.agent_host.lifecycle.instance import AlreadyRunningError, HeldInstanceLock
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     alone_alias_at_birth,
@@ -460,22 +461,6 @@ class _FakeProcess:
     config: HostConfig
 
 
-@dataclass(frozen=True, slots=True)
-class _FakeSettings:
-    model: str | None
-
-
-class _RecordingHarness:
-    def __init__(self) -> None:
-        self.registered: list[UUID] = []
-
-    def prepare_birth(self, entry: AgentConfig) -> _FakeSettings:
-        return _FakeSettings(model=entry.model)
-
-    def register_birth(self, entry: AgentConfig, _settings: _FakeSettings) -> None:
-        self.registered.append(entry.agent)
-
-
 class _IdleDelivery:
     async def run_inbox(self, _agent: UUID, _wake: asyncio.Event, stop: asyncio.Event) -> None:
         _ = await stop.wait()
@@ -523,7 +508,30 @@ async def test_birth_workers_register_workspace_for_live_document_and_file_reads
     active: set[UUID] = set(provisioned.local_agents)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
-    harness = _RecordingHarness()
+    clock = Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS)
+
+    def adapter(configs: Mapping[UUID, HostHarnessConfig]) -> HostHarnessAdapter:
+        return HostHarnessAdapter(
+            cast("dict[UUID, HostHarnessConfig]", configs),
+            writes,
+            clock=clock,
+            input_context=input_context(writes, clock),
+        )
+
+    def external_settings(entry: AgentConfig) -> HostHarnessConfig:
+        return HostHarnessConfig(
+            entry.harness,
+            entry.workspace,
+            {"HOME": str(request.home)},
+            Path("/usr/bin/false"),
+            request.home / "provider",
+            meiva_home=request.home,
+            settings=prompt_settings(),
+        )
+
+    harness = RuntimeHarnesses(
+        RuntimeStore(writes, state.config), adapter({}), {}, external_settings, adapter, clock
+    )
     delivery = _IdleDelivery()
     routes = LocalRoutes(
         writes,
@@ -546,7 +554,7 @@ async def test_birth_workers_register_workspace_for_live_document_and_file_reads
             stop=stop,
             active=active,
             inbox=QueueWake(loop),
-            harness=cast(RuntimeHarnesses, harness),
+            harness=harness,
             delivery_service=cast(DeliveryService, delivery),
             roster=roster,
             workers=worker_identities,
@@ -570,7 +578,7 @@ async def test_birth_workers_register_workspace_for_live_document_and_file_reads
         assert _BIRTH_AGENT in active
         assert _BIRTH_AGENT in roster
         assert worker_identities[_BIRTH_AGENT].parent == parent.agent
-        assert harness.registered == [_BIRTH_AGENT]
+        assert _BIRTH_AGENT in harness.settings
         await _assert_child_workspace_reads(routes, _BIRTH_AGENT, workspaces[_BIRTH_AGENT])
         stop.set()
 

@@ -134,6 +134,9 @@ class HostHarnessAdapter:
             raise ValueError("A live birth requires a newly configured Agent and provider session")
         self._configs[agent] = config
 
+    def forget(self, agent: UUID) -> None:
+        _ = self._configs.pop(agent, None)
+
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
         config = self._configs[agent]
         validate_directories(config)

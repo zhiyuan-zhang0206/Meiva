@@ -297,6 +297,7 @@ class HostShells:
         alias: int | None = None,
         workspace: Path | None = None,
     ) -> ShellSessionAllocated:
+        self._writes.require_not_moving(agent)
         created = self._now().astimezone(UTC)
         expires = created + timedelta(seconds=request.ttl_seconds)
         token = (
@@ -395,6 +396,51 @@ class HostShells:
                 """,
                 (now_iso, str(agent), session_id),
             )
+
+    def stop_all(self, agent: UUID) -> tuple[str, ...]:
+        """End every shell of this Agent and say which were running. A finished background task
+        whose result it has not received yet is delivered first."""
+        running: list[str] = []
+        names: set[str] = set()
+        for row in (row for row in self._open_rows() if row.agent == agent):
+            if row.completed_at is None:
+                label = f" {row.label}" if row.label else ""
+                running.append(f"#{row.session_id}{label} in {row.cwd}")
+            else:
+                code = 0 if row.exit_code is None else row.exit_code
+                _ = self.complete_background(agent, row.session_id, code)
+            self.release(agent, row.session_id)
+            self._kill_pty(row.pty_name)
+            names.add(row.pty_name)
+        if names & (self._list_live_pty_names() or set[str]()):
+            raise RuntimeError("A shell of the Agent is still running")
+        return tuple(running)
+
+    def next_session_index(self, agent: UUID) -> int | None:
+        with self._read_tx() as conn:
+            row = object_of(
+                conn.execute(
+                    "SELECT next_session_index FROM agent_shell_counters WHERE agent_uuid = ?",
+                    (str(agent),),
+                ).fetchone
+            )
+        return None if row is None else int(str(_row_tuple(row)[0]))
+
+    def adopt_session_index(self, agent: UUID, next_index: int | None) -> None:
+        """Keep numbering an Agent's shells where the Host it moved from stopped."""
+        if next_index is None:
+            return
+        with self._write_tx() as conn:
+            _ = conn.execute(
+                "INSERT OR REPLACE INTO agent_shell_counters (agent_uuid, next_session_index) "
+                "VALUES (?, ?)",
+                (str(agent), next_index),
+            )
+
+    def forget(self, agent: UUID) -> None:
+        with self._write_tx() as conn:
+            _ = conn.execute("DELETE FROM agent_shells WHERE agent_uuid = ?", (str(agent),))
+            _ = conn.execute("DELETE FROM agent_shell_counters WHERE agent_uuid = ?", (str(agent),))
 
     def list_active(self, agent: UUID) -> ShellSessionsListed:
         with self._read_tx() as conn:
