@@ -74,10 +74,10 @@ rather than re-deriving the choice.
 ## A message the host cannot hand over
 
 The program can end before its session is ready (`HarnessStartError`), or the host itself can fail
-while it prepares the message. The queue sweep wakes the Agent about every second, so each try is
-counted: after four in a row the timeline gets a failed line with the harness and its exit code, or
-with the host's error (`refusal_note.py`). The queued messages stay queued; the next message starts
-four new tries and all of them are delivered together. A host restart tries again too.
+while it prepares the message. The host tries again after 1, 2 and 4 seconds and counts each try:
+after four in a row the timeline gets a failed line with the harness and its exit code, or with the
+host's error (`refusal_note.py`). The queued messages stay queued; the next message starts four new
+tries and all of them are delivered together. A host restart tries again too.
 
 ## Choosing a harness for a new agent
 

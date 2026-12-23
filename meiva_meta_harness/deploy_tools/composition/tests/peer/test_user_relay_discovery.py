@@ -24,6 +24,7 @@ from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixtu
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
+    background,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import HostLocalAPI
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.steps import HostSteps
@@ -66,10 +67,6 @@ class _NoWake:
         _ = agent
 
 
-def _no_schedules(_agent: UUID) -> tuple[()]:
-    return ()
-
-
 def _node(home: Path, name: str) -> HostLocalWrites:
     home.mkdir(parents=True)
     return HostLocalWrites(
@@ -104,7 +101,7 @@ def _relay(
         writes,
         harnesses,
         lambda _agent: None,
-        _no_schedules,
+        background(),
         {},
         {},
         lambda _: 0,

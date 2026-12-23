@@ -790,7 +790,6 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         lambda: _LOCAL_TOKEN,
     )
     b2, router = build_external_mcp_router(
-        state_dir=sub_tmp / "host" / "state",
         local_node="mini",
         darwin=False,
         gateway_token_digest=_TOKEN_DIGEST,

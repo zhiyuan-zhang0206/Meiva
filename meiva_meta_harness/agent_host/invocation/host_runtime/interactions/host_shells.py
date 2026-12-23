@@ -539,7 +539,6 @@ class HostShells:
             decision = decide_inbound(receipt, request)
             if isinstance(decision, Insert):
                 _ = sqlite_store.insert_inbound(conn, request, digest=decision.digest)
-        self._writes.waker.wake(agent)
 
     def _open_rows(self) -> tuple[_StoredShell, ...]:
         with self._read_tx() as conn:

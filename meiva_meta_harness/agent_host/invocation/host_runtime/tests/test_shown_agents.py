@@ -19,6 +19,9 @@ from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixtu
     record_local,
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    background,
+)
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 
 from ..host_local_api import HostLocalAPI, LocalRosterSnapshot, roster_answer
@@ -58,7 +61,7 @@ class _Host:
             self.writes,
             dict.fromkeys(agents, Harness.MEIVA),
             lambda _agent: None,
-            lambda _agent: (),
+            background(),
             {},
             {_CHILD: WorkerIdentity(_PARENT, None, born_displayed, None)},
             birth_displays=lambda agent: agent != _CHILD or born_displayed,

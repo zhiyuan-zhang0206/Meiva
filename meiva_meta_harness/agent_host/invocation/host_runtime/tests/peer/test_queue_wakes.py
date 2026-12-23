@@ -1,29 +1,7 @@
 import asyncio
 from uuid import UUID
 
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers import (
-    QueueWake,
-    sweep_next,
-)
-
-
-async def test_large_roster_repair_visits_a_bounded_number_per_tick() -> None:
-    loop = asyncio.get_running_loop()
-    inbox = QueueWake(loop)
-    agents = {UUID(int=value) for value in range(4_967)}
-    for agent in agents:
-        inbox.register(agent).clear()
-
-    visited: set[UUID] = set()
-    offset = 0
-    for _tick in range(311):
-        offset = sweep_next(inbox, offset)
-        batch = {agent for agent, signal in inbox.pending.items() if signal.is_set()}
-        assert len(batch) == 16
-        for agent in batch:
-            inbox.pending[agent].clear()
-        visited.update(batch)
-    assert visited == agents
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers import QueueWake
 
 
 async def test_commit_from_a_worker_thread_wakes_only_its_registered_agent() -> None:

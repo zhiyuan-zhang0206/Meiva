@@ -118,7 +118,7 @@ class _Lane:
         finally:
             stop.set()
             self.wake.set()
-            self.delivery.cancel_for_shutdown()
+            self.delivery.wake_all()
             await asyncio.wait_for(worker, 10)
 
 

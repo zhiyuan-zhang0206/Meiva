@@ -3,6 +3,7 @@
 import asyncio
 import sqlite3
 import sys
+import time
 from collections import Counter
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, closing, suppress
@@ -26,6 +27,7 @@ from meiva_harness.tests.fake_model import (
     PARALLEL_STEPS,
 )
 from meiva_harness.tests.prefix_checking_api import Say, prefix_checking_api
+from meiva_meta_harness.deploy_tools.composition.tests.watched_host import SLOW_OPENS
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
@@ -660,3 +662,46 @@ async def test_messages_wait_for_a_harness_that_cannot_start(tmp_path: Path) -> 
             ("Do the work", "completed"),
             ("And this", "completed"),
         ]
+
+
+async def test_the_host_answers_at_once_while_every_database_open_takes_two_seconds(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    port, browser_port = lease_fixture_ports(2)
+    config = _configure_meiva(home, port, "meiva_harness.tests.fake_model:make_working_model")
+    base = f"http://127.0.0.1:{browser_port}/api/agents/{AGENT}"
+    timeline = f"{base}/timeline?limit=256"
+    waits: list[float] = []
+
+    async def ask_for_health(client: httpx.AsyncClient) -> None:
+        while True:
+            asked = time.monotonic()
+            answer = await client.get(f"http://127.0.0.1:{browser_port}/healthz")
+            assert answer.status_code == 200
+            waits.append(time.monotonic() - asked)
+            await asyncio.sleep(0.05)
+
+    async with (
+        serve_fixture(
+            home, "host.log", partial(start_host, home, config, browser_port=browser_port)
+        ),
+        httpx.AsyncClient(
+            trust_env=False, timeout=30, headers={"Authorization": f"Bearer {HOST_TOKEN}"}
+        ) as client,
+    ):
+        _ = await get_when(client, timeline, lambda response: response.status_code == 200)
+        slow = home / SLOW_OPENS
+        _ = slow.write_text("2", encoding="utf-8")
+        health = asyncio.create_task(ask_for_health(client))
+        sent = await client.post(
+            f"{base}/inbox", json={"operation_key": user_key("Do the work"), "content": "Do it"}
+        )
+        assert sent.status_code == 200, sent.text
+        # The lane reads the message, admits it and records that it hands it over.
+        await asyncio.sleep(12)
+        assert not health.done()
+        _ = health.cancel()
+        slow.unlink()
+        _ = await get_when(client, timeline, partial(_projected, replies=1))
+    assert max(waits) < 1, sorted(waits)[-5:]

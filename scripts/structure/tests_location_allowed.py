@@ -295,6 +295,10 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "integration",
         "real-process proof of chat_view state across agent_host, user relay, and browser_http",
     ),
+    "tests/integration/browser_http/test_node_entries_off_the_loop.py": (
+        "integration",
+        "real-process proof that no entry of the browser listener or the control socket opens a database on the event loop, across agent_host, user relay, and browser_http",
+    ),
     "tests/integration/browser_http/test_node_file_transfer.py": (
         "integration",
         "real-process proof of user file transfer across agent_host, user relay, and browser_http",

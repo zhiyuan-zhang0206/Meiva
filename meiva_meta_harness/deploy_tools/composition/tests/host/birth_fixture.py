@@ -40,6 +40,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.lifecycl
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
+    background,
     recorded_schedule_engine,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
@@ -443,7 +444,7 @@ async def _start_peer_node(
         writes,
         roster,
         fleet.alias,
-        lambda _agent: (),
+        background(),
         {},
         identities,
         running_turn_id=turns.running_turn_id,

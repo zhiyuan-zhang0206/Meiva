@@ -1,7 +1,7 @@
 import asyncio
 import re
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -57,7 +57,7 @@ _SCHEDULE_KINDS = (BackgroundKind.SCHEDULE, BackgroundKind.CRON, BackgroundKind.
 _SAFE_TOKEN_RE = re.compile(r"[^A-Za-z0-9_.:-]+")
 _MAX_TOKEN_LEN = 112
 
-type LiveScheduleWork = Callable[[UUID], tuple[BackgroundItem, ...]]
+type LiveScheduleWork = Callable[[UUID], Awaitable[tuple[BackgroundItem, ...]]]
 type _WorkerStamp = tuple[int, int, int, int]
 type _CachedWorker = LiveSubagent | None
 type _WorkerCacheEntry = tuple[_WorkerStamp, _CachedWorker, AttachedRunStatus | None]
@@ -138,7 +138,9 @@ class UserActivity:
         )
         if row is None:
             return None
-        harness_items = self.schedule_work(agent) if include_schedules or include_workers else ()
+        harness_items = (
+            await self.schedule_work(agent) if include_schedules or include_workers else ()
+        )
         if include_schedules:
             schedules = _combine_schedules(row.active_schedules, harness_items)
             row = row.model_copy(
@@ -210,7 +212,7 @@ class UserActivity:
     ) -> dict[UUID, LiveSubagent]:
         snapshots = await asyncio.to_thread(self._snapshot_workers, identities)
         return {
-            worker.agent: _with_harness_activity(worker, self.schedule_work(worker.agent))
+            worker.agent: _with_harness_activity(worker, await self.schedule_work(worker.agent))
             for worker in snapshots
             if worker.agent is not None
         }

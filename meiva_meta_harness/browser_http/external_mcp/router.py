@@ -71,8 +71,8 @@ def create_external_mcp_router(
     router.include_router(auth.build_router(service.backend.has_mcp_inbox))
     sessions = McpSessions(auth.config.mint_secret)
 
-    def require_auth(request: Request) -> CloudMcpPrincipal | GatewayMcpPrincipal:
-        raw = auth.verify_bearer(request.headers.get("authorization"))
+    async def require_auth(request: Request) -> CloudMcpPrincipal | GatewayMcpPrincipal:
+        raw = await asyncio.to_thread(auth.verify_bearer, request.headers.get("authorization"))
         if raw is None:
             raise HTTPException(
                 401,
@@ -100,7 +100,7 @@ def create_external_mcp_router(
 
     @router.post(MCP)
     async def mcp_rpc(request: Request) -> Response:
-        principal = require_auth(request)
+        principal = await require_auth(request)
         if principal.agent_uuid is not None and not await service.backend.has_mcp_inbox(
             principal.agent_uuid
         ):
@@ -112,7 +112,7 @@ def create_external_mcp_router(
         request: Request,
         agent_uuid: str | None = Query(None),
     ) -> Response:
-        principal = require_auth(request)
+        principal = await require_auth(request)
         session_id = sessions.current(request, (principal.client_id, principal.agent_uuid))
         caller = request.headers.get("x-meiva-agent-uuid")
         try:
@@ -130,7 +130,7 @@ def create_external_mcp_router(
 
         async def current() -> bool:
             try:
-                fresh = require_auth(request)
+                fresh = await require_auth(request)
                 _ = sessions.current(request, (fresh.client_id, fresh.agent_uuid))
             except HTTPException:
                 return False
@@ -142,7 +142,7 @@ def create_external_mcp_router(
 
     @router.delete(MCP, status_code=204)
     async def mcp_close(request: Request) -> Response:
-        principal = require_auth(request)
+        principal = await require_auth(request)
         return sessions.close(request, (principal.client_id, principal.agent_uuid))
 
     return router

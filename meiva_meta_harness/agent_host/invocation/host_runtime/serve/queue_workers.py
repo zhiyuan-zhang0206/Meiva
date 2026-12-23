@@ -4,8 +4,6 @@ import asyncio
 from dataclasses import dataclass, field
 from uuid import UUID
 
-_SWEEP_AGENTS = 16
-
 
 @dataclass(slots=True)
 class QueueWake:
@@ -38,20 +36,3 @@ async def run_inbox(
 ) -> None:
     run = delivery_service.run_inbox  # type: ignore[attr-defined]
     await run(agent, wake, stop)
-
-
-def sweep_next(inbox: QueueWake, offset: int) -> int:
-    agents = tuple(inbox.pending)
-    for step in range(min(len(agents), _SWEEP_AGENTS)):
-        agent = agents[(offset + step) % len(agents)]
-        inbox.pending[agent].set()
-    return (offset + _SWEEP_AGENTS) % len(agents) if agents else 0
-
-
-async def sweep_queues(inbox: QueueWake, stop: asyncio.Event) -> None:
-    offset = 0
-    while not stop.is_set():
-        try:
-            _ = await asyncio.wait_for(stop.wait(), timeout=1.0)
-        except TimeoutError:
-            offset = sweep_next(inbox, offset)

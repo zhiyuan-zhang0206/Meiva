@@ -1,7 +1,9 @@
 exports = ["session_fixture.py", "test_cross_host_inbox_wake.py"]
 
 [uses]
+"test_abandoned_requests.py" = ["session_fixture.py"]
 "test_cancel.py" = ["session_fixture.py"]
 "test_stop_notes.py" = ["session_fixture.py"]
 "test_cross_host_inbox_wake.py" = ["session_fixture.py"]
 "test_self_capability_bridge.py" = ["test_cross_host_inbox_wake.py"]
+"test_inbox_wakes.py" = ["session_fixture.py"]

@@ -9,6 +9,7 @@ from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness, HarnessAdapterKind, harness_adapter_facts
 from meiva.support.host_sdk import RestartSelf
+from meiva_meta_harness.agent_host.invocation.completion import to_its_end
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     WorkerIdentity,
 )
@@ -94,12 +95,13 @@ class HarnessRestarts:
             decided_at=self.clock(),
             wake=True,
         )
-        await self.queue_restart(
-            agent,
-            PendingHarnessRestart(target=target, transition=transition),
-            request.message,
-        )
-        self.notify(agent)
+        restart = PendingHarnessRestart(target=target, transition=transition)
+
+        async def queue() -> None:
+            await self.queue_restart(agent, restart, request.message)
+            self.notify(agent)
+
+        await to_its_end(queue())
 
 
 def harness_catalogue(process: HostProcess) -> HarnessRestartCatalogue:

@@ -1,0 +1,2 @@
+[uses]
+"test_codex_desktop_bridge.py" = ["codex_bridge_fixture.py"]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractContextManager, suppress
 from pathlib import Path
@@ -153,10 +154,7 @@ class MeivaHarnessSessions:
         config = self._configs(agent)
         if config is None:
             raise SessionClosedError("The configured Meiva Harness is unavailable")
-        with self._writes.local_turn_transaction(agent, write=False) as (_conn, authority):
-            if not authority.writable:
-                raise SessionClosedError("Agent is not active on this host")
-        spec_path, spec = self._materialize(config)
+        spec_path, spec = await asyncio.to_thread(self._materialize, agent, config)
         session = MeivaHarnessSession(
             spec,
             spec_path,
@@ -186,7 +184,7 @@ class MeivaHarnessSessions:
             raise ValueError("Meiva Harness input is bound to a different agent session")
         if self._before_offer is not None:
             await self._before_offer(turn)
-        prompt = self._prompt(turn, session)
+        prompt = await asyncio.to_thread(self._prompt, turn, session)
         lead = await self._input_context.lead(self._given[session], turn, config, _no_record)
         return HarnessInput(turn.key, (TextBlock(lead),) if lead else (), prompt=prompt)
 
@@ -200,7 +198,12 @@ class MeivaHarnessSessions:
         """Release what the session was given after its events have drained."""
         del self._given[session]
 
-    def _materialize(self, config: MeivaHarnessConfig) -> tuple[Path, HarnessLaunchSpec]:
+    def _materialize(
+        self, agent: UUID, config: MeivaHarnessConfig
+    ) -> tuple[Path, HarnessLaunchSpec]:
+        with self._writes.local_turn_transaction(agent, write=False) as (_conn, authority):
+            if not authority.writable:
+                raise SessionClosedError("Agent is not active on this host")
         spec_path = config.host_home / "run" / "meiva_harness" / f"{config.agent}.json"
         socket = None if self._sdk is None else self._sdk.path
         spec = config.launch_spec(host_sdk_socket=socket)

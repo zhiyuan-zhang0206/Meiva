@@ -28,10 +28,10 @@ class SessionCommands:
         del agent
         return "harness-turn"
 
-    def queue_compact(self, agent: UUID, operation_key: str) -> None:
+    async def queue_compact(self, agent: UUID, operation_key: str) -> None:
         self.compactions.append((agent, operation_key))
 
-    def request_cancel(
+    async def request_cancel(
         self, agent: UUID, *, turn_id: str, authorize: HostScopeCheck | None = None
     ) -> bool:
         del agent, authorize

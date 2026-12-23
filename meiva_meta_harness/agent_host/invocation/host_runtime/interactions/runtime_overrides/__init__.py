@@ -17,6 +17,7 @@ from base.clock import Clock
 from base.host.boundary.untyped import object_of
 from base.lm.harness.protocol import HarnessSession
 from base.log import logger
+from meiva_meta_harness.agent_host.invocation.completion import to_its_end
 from meiva_meta_harness.agent_host.invocation.composer.input_context import InputContext
 from meiva_meta_harness.agent_host.invocation.composer.recall import InputRecall
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
@@ -258,6 +259,8 @@ class RuntimeHarnesses:
         self.sessions: dict[HarnessSession, HostHarnessAdapter] = {}
         self.retire_session: Callable[[UUID], Awaitable[None]] | None = None
         self.locks: dict[UUID, asyncio.Lock] = {}
+        # A queued restart and a switch each check the saved runtime, then replace it.
+        self._saving = asyncio.Lock()
         self.models = {
             agent: model
             for agent, profile in settings.items()
@@ -360,13 +363,15 @@ class RuntimeHarnesses:
         if await asyncio.to_thread(self.store.writes.client_owned, agent):
             raise RuntimeConflictError("The current session is owned by the attached client")
         request = await self._prepare_handoff(agent, restart.transition, letter)
-        if self.store.pending(agent) is not None:
-            raise RuntimeConflictError("A harness restart is already queued")
-        if self.active_harness(agent) != restart.transition.from_harness:
-            raise RuntimeConflictError("The caller's harness changed while queuing its restart")
-        inbox_id = record_handoff(self.store.writes, request)
-        transition = restart.transition.model_copy(update={"inbox_id": inbox_id})
-        self.store.queue_restart(agent, restart.model_copy(update={"transition": transition}))
+        async with self._saving:
+            if self.store.pending(agent) is not None:
+                raise RuntimeConflictError("A harness restart is already queued")
+            if self.active_harness(agent) != restart.transition.from_harness:
+                raise RuntimeConflictError("The caller's harness changed while queuing its restart")
+            inbox_id = await asyncio.to_thread(record_handoff, self.store.writes, request)
+            transition = restart.transition.model_copy(update={"inbox_id": inbox_id})
+            queued = restart.model_copy(update={"transition": transition})
+            await asyncio.to_thread(self.store.queue_restart, agent, queued)
 
     async def _activate_pin(
         self,
@@ -382,11 +387,14 @@ class RuntimeHarnesses:
         if switched and transition is not None and transition.inbox_id is None:
             request = await self._prepare_handoff(agent, transition, letter)
         await self._retire_for_switch(agent)
-        if self.store.pending(agent) != pending:
-            raise RuntimeConflictError("A harness restart was queued during writer isolation")
-        if switched:
-            pin = switch_handoff(self.store.writes, agent, pin, request)
-        self.store.save(agent, pin, switched=switched)
+        async with self._saving:
+            if self.store.pending(agent) != pending:
+                raise RuntimeConflictError("A harness restart was queued during writer isolation")
+            if switched:
+                pin = await asyncio.to_thread(
+                    switch_handoff, self.store.writes, agent, pin, request
+                )
+            await asyncio.to_thread(self.store.save, agent, pin, switched=switched)
         if switched and self.notify_handoff is not None:
             self.notify_handoff(agent)
 
@@ -407,10 +415,10 @@ class RuntimeHarnesses:
         return profile
 
     async def _retire_for_switch(self, agent: UUID) -> None:
-        self.store.check_idle(agent)
+        await asyncio.to_thread(self.store.check_idle, agent)
         if self.retire_session is not None:
             await self.retire_session(agent)
-        self.store.check_idle(agent)
+        await asyncio.to_thread(self.store.check_idle, agent)
 
     async def _configure(
         self,
@@ -542,13 +550,13 @@ class RuntimeHarnesses:
             lock = self.locks.setdefault(agent, asyncio.Lock())
             if self.store.pending(agent) is not None:
                 return json_response(409, {"error": "Agent has a running turn or runtime update"})
-            self.store.check_idle(agent)
+            await asyncio.to_thread(self.store.check_idle, agent)
             request = await self._checked(agent, request, roster[agent])
             async with lock:
                 if self.store.pending(agent) is not None:
                     return json_response(409, {"error": "Agent has a queued harness switch"})
-                self.store.check_idle(agent)
-                model = await self._configure(agent, request, roster, workers)
+                await asyncio.to_thread(self.store.check_idle, agent)
+                model = await to_its_end(self._configure(agent, request, roster, workers))
             return json_response(
                 200,
                 {

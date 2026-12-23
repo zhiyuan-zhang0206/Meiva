@@ -3,14 +3,14 @@ from base.lm.harness import TextDelta
 from meiva_meta_harness.agent_host.invocation.provider.reply_stream import ProviderReplyDrafts
 
 
-def test_draft_requires_the_harness_evidence_and_an_explicitly_public_first_line() -> None:
+async def test_draft_requires_the_harness_evidence_and_an_explicitly_public_first_line() -> None:
     received: list[tuple[str, str]] = []
 
-    def publish(block: str, text: str) -> None:
+    async def publish(block: str, text: str) -> None:
         received.append((block, text))
 
     drafts = ProviderReplyDrafts(Harness.CODEX, publish)
-    drafts.observe(
+    await drafts.observe(
         TextDelta("turn", "before input proof", "early", "codex_reply"),
         "turn",
         admitted=False,
@@ -26,15 +26,17 @@ def test_draft_requires_the_harness_evidence_and_an_explicitly_public_first_line
         TextDelta("turn", "PLAY_TO_USER\nfirst ", "final", "codex_reply"),
         TextDelta("turn", "second", "final", "codex_reply"),
     ):
-        drafts.observe(event, "turn", admitted=True)
+        await drafts.observe(event, "turn", admitted=True)
     assert received == [("final", "first "), ("final", "second")]
 
 
-def test_antigravity_flushes_bounded_early_text_only_after_same_block_proof() -> None:
+async def test_antigravity_flushes_bounded_early_text_only_after_same_block_proof() -> None:
     received: list[tuple[str, str]] = []
-    drafts = ProviderReplyDrafts(
-        Harness.ANTIGRAVITY, lambda block, text: received.append((block, text))
-    )
+
+    async def publish(block: str, text: str) -> None:
+        received.append((block, text))
+
+    drafts = ProviderReplyDrafts(Harness.ANTIGRAVITY, publish)
     proof = "agy_foreground_record"
     for event in (
         TextDelta("turn", "MEIVA_DIS", "progress"),
@@ -44,8 +46,8 @@ def test_antigravity_flushes_bounded_early_text_only_after_same_block_proof() ->
         TextDelta("turn", "MEIVA_DISPLAY_TO_USER\nLate", "overflow", proof),
         TextDelta("other", "wrong turn", "progress", proof),
     ):
-        drafts.observe(event, "turn", admitted=True)
+        await drafts.observe(event, "turn", admitted=True)
     assert received == []
-    drafts.observe(TextDelta("turn", "on it", "progress", proof), "turn", admitted=True)
-    drafts.observe(TextDelta("turn", " now.", "progress", proof), "turn", admitted=True)
+    await drafts.observe(TextDelta("turn", "on it", "progress", proof), "turn", admitted=True)
+    await drafts.observe(TextDelta("turn", " now.", "progress", proof), "turn", admitted=True)
     assert received == [("progress", "Working on it"), ("progress", " now.")]

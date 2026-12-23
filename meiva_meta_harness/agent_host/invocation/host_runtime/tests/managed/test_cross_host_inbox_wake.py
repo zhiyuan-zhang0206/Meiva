@@ -354,7 +354,7 @@ async def test_attached_home_round_trip_and_scoped_ack(tmp_path: Path) -> None:
     assert await asyncio.wait_for(queue.get(), timeout=2) is None
     mini.hub.unsubscribe_stream(stream_key, queue)
     with pytest.raises(ClientOwnedError):
-        _ = mini.delivery.request_cancel(AGENT, turn_id="attached-turn")
+        _ = await mini.delivery.request_cancel(AGENT, turn_id="attached-turn")
     _assert_rejects_invalid_attached_payloads(mini.writes)
 
     async with httpx.AsyncClient(
@@ -511,7 +511,7 @@ async def test_record_free_oauth_question_replay_and_local_webhook(tmp_path: Pat
         assert webhooks.empty()
         await _assert_cloud_consumption(bridge, mcp, inbox_id)
     with pytest.raises(ClientOwnedError):
-        _ = bridge.delivery.request_cancel(AGENT, turn_id="record-free-turn")
+        _ = await bridge.delivery.request_cancel(AGENT, turn_id="record-free-turn")
 
 
 async def test_bridge_question_answer_hints_once(tmp_path: Path) -> None:

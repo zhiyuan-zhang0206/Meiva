@@ -110,7 +110,7 @@ async def test_a_harness_that_cannot_start_says_so_and_keeps_the_messages(
     finally:
         stop.set()
         wake.set()
-        delivery.cancel_for_shutdown()
+        delivery.wake_all()
         await asyncio.wait_for(worker, 5)
 
 
@@ -168,5 +168,5 @@ async def test_a_message_the_host_cannot_prepare_has_four_tries_and_then_waits(
     finally:
         stop.set()
         wake.set()
-        delivery.cancel_for_shutdown()
+        delivery.wake_all()
         await asyncio.wait_for(worker, 5)

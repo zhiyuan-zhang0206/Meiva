@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, replace
 from functools import partial
@@ -127,7 +127,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.local_boot impo
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers import (
     QueueWake,
-    sweep_queues,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.standing_context import (
     standing_context,
@@ -231,13 +230,13 @@ def _combined_schedule_work(
     delivery_service: DeliveryService,
     clients: PreparedClients,
     now_epoch: Callable[[], float],
-) -> Callable[[UUID], tuple[BackgroundItem, ...]]:
-    def schedule_work(agent: UUID) -> tuple[BackgroundItem, ...]:
+) -> Callable[[UUID], Awaitable[tuple[BackgroundItem, ...]]]:
+    async def schedule_work(agent: UUID) -> tuple[BackgroundItem, ...]:
         managed = delivery_service.schedule_work(agent)
         if agent not in clients.signals.bridged_agents:
             return managed
         now = now_epoch()
-        attached = clients.status.background_work(agent)
+        attached = await asyncio.to_thread(clients.status.background_work, agent)
         return (*managed, *(item for item in attached if item.pending_at(now)))
 
     return schedule_work
@@ -338,7 +337,9 @@ async def serve_host(
         )
         delivery = AgentMessageDelivery(writes) if peer is None else peer.delivery
         watch = ConversationStreams()
-        shells = HostShells(writes, home, process.clock.now, token_factory=process.read_nonce)
+        shells = await asyncio.to_thread(
+            partial(HostShells, writes, home, process.clock.now, token_factory=process.read_nonce)
+        )
         lifecycle = LifecycleAccess(shells=shells)
         sdk = await _start_sdk(
             serving,
@@ -571,7 +572,6 @@ async def _run_live_services(
             register_process=sdk.register_schedule_process,
         )
         mcp_bridge, mcp_router = build_external_mcp_router(
-            state_dir=home / "state",
             local_node=config.node,
             darwin=process.darwin,
             gateway_token_digest=process.local_token_digest,
@@ -733,7 +733,6 @@ async def _run_live_services(
             tasks,
             workers,
             provisioned,
-            inbox,
             shells,
             live_status,
             mcp_bridge.hub,
@@ -764,7 +763,8 @@ async def _run_live_services(
                 ),
             )
         _ = await stop.wait()
-        quiesce.shutdown(delivery_service.cancel_for_shutdown)
+        _ = quiesce.begin()
+        delivery_service.wake_all()
         await listeners.aclose()
         inbox.stop()
 
@@ -773,7 +773,6 @@ def _start_host_background(
     tasks: asyncio.TaskGroup,
     workers: BirthWorkers,
     provisioned: ProvisionedHost,
-    inbox: QueueWake,
     shells: HostShells,
     live_status: HostStatusService,
     hub: EventHub,
@@ -782,7 +781,6 @@ def _start_host_background(
     stop: asyncio.Event,
 ) -> None:
     workers.start_active(provisioned.attached_agents | provisioned.record_free_agents)
-    _ = tasks.create_task(sweep_queues(inbox, stop))
     _ = tasks.create_task(shells.sweep_loop(stop))
     _ = tasks.create_task(live_status.sync_loop(stop))
     _ = tasks.create_task(hub.run_webhook_worker(stop))

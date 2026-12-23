@@ -1,4 +1,6 @@
+exports = ["host", "watched_host.py"]
 
 [uses]
+"host" = ["watched_host.py"]
 "managed" = ["host"]
 "peer" = ["host", "managed"]

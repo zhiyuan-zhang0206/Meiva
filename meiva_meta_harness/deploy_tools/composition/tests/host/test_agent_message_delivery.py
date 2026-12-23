@@ -371,7 +371,7 @@ def test_peer_inbound_rejects_an_unknown_delivery() -> None:
         _ = PeerInbound.model_validate_json(body)
 
 
-def test_ordinary_commit_hints_once_and_managed_wake_still_handles_replay(tmp_path: Path) -> None:
+def test_a_commit_hints_and_wakes_once_and_its_replay_does_not(tmp_path: Path) -> None:
     _, target, _ = _pair(tmp_path)
     hints: list[UUID] = []
     wakes: list[UUID] = []
@@ -387,7 +387,7 @@ def test_ordinary_commit_hints_once_and_managed_wake_still_handles_replay(tmp_pa
     assert writes.accept(request).inserted
     assert not writes.accept(request).inserted
     assert hints == [AGENT]
-    assert wakes == [AGENT, AGENT]
+    assert wakes == [AGENT]
 
 
 async def test_route_refuses_a_non_member_sender_and_a_packet_for_another_node(

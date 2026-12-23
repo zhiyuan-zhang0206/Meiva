@@ -48,6 +48,15 @@ def read_inbound_replay(conn: Connection, request: InboundRequest) -> DeliveryRe
     return DeliveryResult(receipt, inserted=False)
 
 
+def newest_inbox_id(conn: Connection) -> int:
+    row = conn.execute("SELECT COALESCE(MAX(id), 0) FROM host_inbox")
+    match object_of(row.fetchone):
+        case (int() as inbox_id,):
+            return inbox_id
+        case _:
+            raise ValueError("Invalid inbox high-water mark")
+
+
 def insert_inbound(conn: Connection, request: InboundRequest, *, digest: str) -> DeliveryReceipt:
     operation_id = inbox_operation_id(request.agent, request.principal, request.operation_key)
     query = conn.execute(

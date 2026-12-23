@@ -82,21 +82,35 @@ class LiveTurn:
     members: dict[int, HostInboundFact] = field(default_factory=dict)
     work: dict[str, TimelineItem] = field(default_factory=dict)
     finished: asyncio.Event = field(default_factory=asyncio.Event)
-    cancelled: bool = False
+    # Set once the user stops the turn; done when a crash can no longer resume it.
+    stop_saved: asyncio.Future[None] | None = None
     steps: ProviderWorkSteps | None = None
     drafts: ProviderReplyDrafts | None = None
     stream_revs: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def cancelled(self) -> bool:
+        return self.stop_saved is not None
+
+    @property
+    def provider_turn_id(self) -> str:
+        return self.turn.provider_turn_id or self.turn.turn_id
 
     def open_turn(self, session: HarnessSession | None, at: str) -> OpenTurn:
         return OpenTurn(
             "meiva" if session is None else Harness(session.harness).value,
             None,
-            self.turn.provider_turn_id or self.turn.turn_id,
+            self.provider_turn_id,
             at,
             at,
             # A turn the user stopped is not resumed.
             () if self.cancelled else tuple(sorted(self.members)),
         )
+
+
+# The longest wait between two looks at work that cannot be done yet. One look can start a CLI to
+# ask whether the user is signed in, so it is not cheap enough to repeat every second for long.
+MAX_RETRY_S = 60.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +139,10 @@ class AgentLane:
     lost: set[str] = field(default_factory=set)
     tail_dirty: bool = False
     cursor: int = 0
+    # Which reading of the inbox `cursor` belongs to; closing a session starts another.
+    epoch: int = 0
+    # How many looks in a row left work undone; the next one waits longer.
+    retries: int = 0
     opening: str | None = None
     interrupt: asyncio.Task[None] | None = None
     interrupt_target: str | None = None
@@ -178,6 +196,26 @@ class AgentLane:
         # What a stop interrupted comes before the messages that arrived during it.
         return tuple(sorted(facts, key=lambda fact: not is_stop_note(fact)))
 
+    def offer(self, batch: HarnessTurn, *, opens: bool) -> None:
+        """Take a batch out of the queue for the session; `release` puts it back."""
+        ids = {fact.receipt.inbox_id for fact in batch.members}
+        for inbox_id in ids:
+            _ = self.pending.pop(inbox_id, None)
+        if self.handoff is not None and self.handoff.receipt.inbox_id in ids:
+            self.handoff_wake = False
+        self.offered[batch.key] = batch
+        if opens:
+            self.opening = batch.key
+
+    def reread_inbox(self) -> None:
+        self.cursor = 0
+        self.epoch += 1
+
+    def next_retry(self) -> float:
+        wait = min(2.0 ** min(self.retries, 6), MAX_RETRY_S)
+        self.retries += 1
+        return wait
+
     def release(self, key: str) -> None:
         batch = self.offered.pop(key, None)
         if self.opening == key:
@@ -195,7 +233,7 @@ class AgentLane:
 
     def count_unsent(self, facts: tuple[HostInboundFact, ...]) -> bool:
         """Count a failed try for inputs that no session was offered. After the last try they wait
-        for a newer input: the queue sweep wakes this lane about every second."""
+        for a newer input."""
         ids = {fact.receipt.inbox_id for fact in facts}
         if any(ids & {fact.receipt.inbox_id for fact in b.members} for b in self.offered.values()):
             return False

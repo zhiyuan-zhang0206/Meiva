@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -416,9 +417,11 @@ class McpAuthService:
             request.headers.get("authorization")
         )
         if grant_type == "authorization_code":
-            return self._exchange_authorization_code(params, client_id, headers)
+            return await asyncio.to_thread(
+                self._exchange_authorization_code, params, client_id, headers
+            )
         if grant_type == "refresh_token":
-            return self._exchange_refresh_token(params, client_id, headers)
+            return await asyncio.to_thread(self._exchange_refresh_token, params, client_id, headers)
         _log.warning(
             "External MCP OAuth exchange rejected (unsupported_grant_type=%s) for client %s",
             grant_type or "<missing>",
@@ -447,7 +450,7 @@ class McpAuthService:
             raise HTTPException(400, "Select a provisioned Cloud Personal Agent UUID") from exc
         if not await can_authorize_agent(target):
             raise HTTPException(403, "The Cloud Personal Agent is unavailable")
-        if not self.store.assign_client_agent(client.client_id, target):
+        if not await asyncio.to_thread(self.store.assign_client_agent, client.client_id, target):
             raise HTTPException(409, "OAuth client already has a different provisioned Agent")
 
     def build_router(self, can_authorize_agent: Callable[[str], Awaitable[bool]]) -> APIRouter:
@@ -488,7 +491,7 @@ class McpAuthService:
             )
 
         @router.post(OAUTH_REGISTER, status_code=201)
-        async def register_client(body: _DynamicClientRequest) -> JSONResponse:
+        def register_client(body: _DynamicClientRequest) -> JSONResponse:
             validated_uris = tuple(_validate_redirect_uri(uri) for uri in body.redirect_uris)
             client_id = f"mcp-{self.config.mint_secret()[:16]}"
             client = self.store.register_client(
@@ -514,7 +517,7 @@ class McpAuthService:
             )
 
         @router.get(OAUTH_AUTHORIZE)
-        async def authorize_page(
+        def authorize_page(
             client_id: str = Query(..., min_length=1),
             redirect_uri: str = Query(..., min_length=1),
             response_type: str = Query("code"),
@@ -573,7 +576,7 @@ class McpAuthService:
             agent_uuid: str = Form(""),
             decision: str = Form("approve"),
         ) -> Response:
-            client = self.store.get_client(client_id)
+            client = await asyncio.to_thread(self.store.get_client, client_id)
             if client is None or redirect_uri not in client.redirect_uris:
                 _log.warning(
                     "External MCP OAuth authorize POST rejected (unknown client or redirect) for client %s redirect_uri %s",
@@ -613,7 +616,8 @@ class McpAuthService:
             if agent_uuid.strip() or client.agent_uuid is not None:
                 await self._assign_agent(client, agent_uuid, can_authorize_agent)
             raw_code = self.config.mint_secret()
-            self.store.issue_auth_code(
+            await asyncio.to_thread(
+                self.store.issue_auth_code,
                 code_hash=_sha256_hex(raw_code),
                 client_id=client.client_id,
                 redirect_uri=redirect_uri,

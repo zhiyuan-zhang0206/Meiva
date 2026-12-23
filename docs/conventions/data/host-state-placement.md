@@ -6,7 +6,9 @@ Every piece of Agent Host data belongs to one of two places:
   writes. That covers anything that grows with use, anything that must commit in one
   transaction with other state, and anything that is queried. The Agent registry, aliases,
   registry documents and host authority belong here. The running host is the only writer of
-  both databases; other processes ask it through its capability service.
+  both databases; other processes ask it through its capability service. A repair by hand stops
+  the host first, or restarts it afterwards: a running host does not look for rows it did not
+  write, so an input added behind it stays undelivered.
 - **`host.json`** is the static node bootstrap. Only deploy tooling or the user CLI writes
   it, and the host reads it at startup. It holds only:
   - what must be known before the database opens;

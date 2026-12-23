@@ -44,13 +44,13 @@ async def test_interrupt_while_steer_write_is_outstanding(tmp_path: Path) -> Non
             wake.set()
             await session.writing.wait()
             timeline.clear()
-            assert delivery.request_cancel(AGENT, turn_id=old)
+            assert await delivery.request_cancel(AGENT, turn_id=old)
             assert await session.interrupted.get() == "input"
             while delivery.running_turn_id(AGENT) != "next":
                 await timeline.wait()
                 timeline.clear()
             assert delivery.running_inputs(AGENT) == ()
-            assert not delivery.request_cancel(AGENT, turn_id=old)
+            assert not await delivery.request_cancel(AGENT, turn_id=old)
             assert session.interrupted.empty()
             assert len(session.inputs) == 1
             # The reported end removed the first turn; the next one is in progress.

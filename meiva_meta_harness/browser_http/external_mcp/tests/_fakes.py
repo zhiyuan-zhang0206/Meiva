@@ -51,6 +51,15 @@ def resolve_public(_host: str) -> tuple[str, ...]:
     return ("93.184.216.34",)
 
 
+def _require_thread() -> None:
+    """The real store opens the Host database, which must not happen on the event loop."""
+    try:
+        _ = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    raise AssertionError("the OAuth store was used on the event loop")
+
+
 class MemoryOAuthStore:
     def __init__(self) -> None:
         self.clients: dict[str, OAuthClientInfo] = {}
@@ -60,6 +69,7 @@ class MemoryOAuthStore:
     def register_client(
         self, client_id: str, client_name: str, redirect_uris: tuple[str, ...], now: str
     ) -> OAuthClientInfo:
+        _require_thread()
         del now
         info = OAuthClientInfo(
             client_id=client_id, client_name=client_name, redirect_uris=redirect_uris
@@ -68,9 +78,11 @@ class MemoryOAuthStore:
         return info
 
     def get_client(self, client_id: str) -> OAuthClientInfo | None:
+        _require_thread()
         return self.clients.get(client_id)
 
     def assign_client_agent(self, client_id: str, agent_uuid: str) -> bool:
+        _require_thread()
         client = self.clients.get(client_id)
         if client is None or client.agent_uuid not in {None, agent_uuid}:
             return False
@@ -88,6 +100,7 @@ class MemoryOAuthStore:
         scope: str,
         expires_at: float,
     ) -> None:
+        _require_thread()
         self.codes[code_hash] = (
             client_id,
             redirect_uri,
@@ -101,6 +114,7 @@ class MemoryOAuthStore:
     def consume_auth_code(
         self, *, code_hash: str, client_id: str, redirect_uri: str, now_ts: float
     ) -> tuple[str, str, str] | None:
+        _require_thread()
         rec = self.codes.get(code_hash)
         if rec is None:
             return None
@@ -120,12 +134,14 @@ class MemoryOAuthStore:
         expires_at: float,
         now: str,
     ) -> None:
+        _require_thread()
         del now
         self.tokens[token_hash] = (token_kind, client_id, scope, expires_at, False)
 
     def verify_token(
         self, *, token_hash: str, token_kind: str, now_ts: float
     ) -> tuple[str, str] | None:
+        _require_thread()
         rec = self.tokens.get(token_hash)
         if rec is None:
             return None
@@ -133,6 +149,7 @@ class MemoryOAuthStore:
         return None if (revoked or kind != token_kind or exp <= now_ts) else (cid, scope)
 
     def revoke_token(self, *, token_hash: str) -> None:
+        _require_thread()
         rec = self.tokens.get(token_hash)
         if rec is not None:
             kind, cid, scope, exp, _ = rec
@@ -162,14 +179,9 @@ class MemoryBackend:
         self.oauth.clients[client_id] = OAuthClientInfo(
             client_id, "Test Client", (), agent_uuid, wakeability
         )
-        self.oauth.store_token(
-            token_hash=hashlib.sha256(token.encode()).hexdigest(),
-            token_kind="access",  # noqa: S106
-            client_id=client_id,
-            scope="mcp:cluster",
-            expires_at=(self.hub.clock() + timedelta(days=2)).timestamp(),
-            now=self.hub.clock().isoformat(),
-        )
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        expires_at = (self.hub.clock() + timedelta(days=2)).timestamp()
+        self.oauth.tokens[digest] = ("access", client_id, "mcp:cluster", expires_at, False)
         return {"Authorization": f"Bearer {token}"}
 
     def _require_agent(self, agent_uuid: str) -> dict[str, object]:

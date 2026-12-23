@@ -474,13 +474,12 @@ class HostLocalWrites:
     def accept(self, request: InboundRequest) -> DeliveryResult:
         with self._local_agent_transaction(request.agent) as (conn, _):
             result = self.stage_inbound(conn, request, target=request.agent)
-        self.wake_committed_inbound(
+        self.announce_inbound(
             request.agent, inserted=result.inserted, inbox_id=result.receipt.inbox_id
         )
         return result
 
-    def wake_committed_inbound(self, agent: UUID, *, inserted: bool, inbox_id: int) -> None:
-        self.waker.wake(agent)
+    def announce_inbound(self, agent: UUID, *, inserted: bool, inbox_id: int) -> None:
         if inserted and self.hint_client is not None:
             self.hint_client(agent)
         if inserted and self.notify_delivery is not None:
@@ -510,7 +509,7 @@ class HostLocalWrites:
             result = self.stage_inbound(conn, request, target=request.agent)
             if before_commit is not None and result.inserted:
                 before_commit(conn)
-        self.wake_committed_inbound(
+        self.announce_inbound(
             request.agent, inserted=result.inserted, inbox_id=result.receipt.inbox_id
         )
         return result
@@ -525,7 +524,7 @@ class HostLocalWrites:
             if not database.is_file():
                 raise NotHomeError(agent, None if hosting is None else hosting.host_node)
             transaction = (
-                self._transaction(database)
+                self._transaction(agent)
                 if write
                 else AGENT_DB.read(database, timeout_s=self.node.timeout_s)
             )
@@ -572,7 +571,7 @@ class HostLocalWrites:
     def _local_agent_transaction(self, agent: UUID) -> Generator[tuple[Connection, AuthorityState]]:
         with self.node.commit_gate:
             hosting = self.read_hosting((agent,)).get(agent)
-            with self._transaction(self._agent_database(agent)) as conn:
+            with self._transaction(agent) as conn:
                 yield conn, hosted_authority(self._authority(agent).read(conn), hosting)
 
     def _agent_database(self, agent: UUID) -> Path:
@@ -584,8 +583,21 @@ class HostLocalWrites:
     def _authority(self, agent: UUID) -> AgentAuthorityStore:
         return AgentAuthorityStore(self.node.cluster_id, agent, local_node=self.node.local_node)
 
-    def _transaction(self, database: Path) -> AbstractContextManager[Connection]:
-        return AGENT_DB.write(database, darwin=self.node.darwin, timeout_s=self.node.timeout_s)
+    # meiva:note
+    # Nothing looks for new inputs on its own, so a missed wake would leave an input waiting until
+    # the next one. Every write to an Agent's records goes through here, and here the wake follows
+    # from the row itself: whoever adds an input cannot forget it, and the lane is woken only once
+    # the row can be read.
+    @contextmanager
+    def _transaction(self, agent: UUID) -> Generator[Connection]:
+        with AGENT_DB.write(
+            self._agent_database(agent), darwin=self.node.darwin, timeout_s=self.node.timeout_s
+        ) as conn:
+            before = sqlite_store.newest_inbox_id(conn)
+            yield conn
+            added = sqlite_store.newest_inbox_id(conn) > before
+        if added:
+            self.waker.wake(agent)
 
 
 HOST_DB_FILENAME = "host.db"

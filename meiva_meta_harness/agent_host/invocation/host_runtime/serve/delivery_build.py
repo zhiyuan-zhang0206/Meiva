@@ -40,6 +40,7 @@ from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import RecordProfile
 from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 
+from ...projected_turn import ProjectedTurn
 from ...settlement.projection_store import latest_projected_turn
 from ..birth import fresh_agent
 from .delivery import DeliveryService
@@ -129,13 +130,12 @@ def host_delivery(
     def opening_notes(turn: HarnessTurn) -> tuple[object, ...]:
         return tuple(compose_handoff(turn))
 
-    def frozen(agent: UUID) -> bool:
-        with writes.local_turn_transaction(agent, write=False) as (_conn, state):
-            return not state.writable
-
     async def previous(agent: UUID) -> PreviousTurn | None:
-        with writes.local_turn_transaction(agent, write=False) as (conn, _):
-            turn = latest_projected_turn(conn)
+        def latest() -> ProjectedTurn | None:
+            with writes.local_turn_transaction(agent, write=False) as (conn, _):
+                return latest_projected_turn(conn)
+
+        turn = await asyncio.to_thread(latest)
         if turn is None:
             return None
         text = (
@@ -167,7 +167,6 @@ def host_delivery(
         timeline_changed=timeline_changed,
         admit=admit,
         pending_restart=lambda agent: harness.store.pending(agent) is not None,
-        frozen=frozen,
         block_new_claims=quiesce.is_quiescing,
         on_turn_finished=quiesce.notify_turn_finished,
         deploying=quiesce.updating.is_set,
@@ -182,5 +181,6 @@ def host_delivery(
     }
     for agent in active - provider_roster.keys():
         provider_roster[agent] = DEFAULT_HARNESS
+    quiesce.wake_lanes = service.wake_all
 
     return service, provider_roster, quiesce

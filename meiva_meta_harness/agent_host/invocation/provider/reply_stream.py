@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER
@@ -9,7 +9,7 @@ from base.lm.harness import ArpEvent, AssistantText, TextBlockCompleted, TextDel
 
 _MAX_UNATTRIBUTED_BYTES = 64 << 10
 
-type VisibleDraft = Callable[[str, str], None]
+type VisibleDraft = Callable[[str, str], Awaitable[None]]
 
 
 @dataclass(slots=True)
@@ -53,7 +53,7 @@ class ProviderReplyDrafts:
         state = self._blocks.get((event.turn_id, event.block))
         return state is not None and state.proven and state.visible
 
-    def observe(self, event: ArpEvent, turn_id: str, *, admitted: bool) -> None:
+    async def observe(self, event: ArpEvent, turn_id: str, *, admitted: bool) -> None:
         if not isinstance(event, (TextDelta, TextBlockCompleted)):
             return
         if event.turn_id != turn_id or not event.block or len(event.block) > 256:
@@ -71,7 +71,7 @@ class ProviderReplyDrafts:
             return
         text = self._admit(block, event, admitted=admitted)
         if text and self._publish is not None:
-            self._publish(event.block, text)
+            await self._publish(event.block, text)
 
     def _admit(self, block: _Block, event: TextDelta, *, admitted: bool) -> str:
         if admitted and event.reply_evidence == self._required_evidence:

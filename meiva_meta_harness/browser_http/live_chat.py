@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from uuid import UUID
 
@@ -77,7 +77,8 @@ async def stream_live_chat(
         except ConversationStreamUnavailableError as exc:
             raise HTTPException(exc.status, str(exc)) from exc
         return _ConversationResponse(
-            _frames(upstream, lambda: authorized(request), updating), stack.pop_all()
+            _frames(upstream, lambda: asyncio.to_thread(authorized, request), updating),
+            stack.pop_all(),
         )
 
 
@@ -100,10 +101,11 @@ async def _next_frame(frames: AsyncIterator[bytes], updating: asyncio.Event) -> 
 
 
 async def _frames(
-    frames: AsyncIterator[bytes], authorized: Callable[[], bool], updating: asyncio.Event
+    frames: AsyncIterator[bytes],
+    authorized: Callable[[], Awaitable[bool]],
+    updating: asyncio.Event,
 ) -> AsyncGenerator[bytes]:
-    while authorized():
-        frame = await _next_frame(frames, updating)
-        if not frame or not authorized():
+    while frame := await _next_frame(frames, updating):
+        if not await authorized():
             return
         yield frame

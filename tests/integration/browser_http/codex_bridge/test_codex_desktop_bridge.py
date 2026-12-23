@@ -23,7 +23,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.se
 )
 from meiva_meta_harness.external_bridge.core.codex_driver import CodexDriver
 from meiva_meta_harness.external_bridge.core.codex_sender import CodexSender
-from tests.integration.browser_http.codex_bridge_fixture import HostFixture, host_fixture
+from tests.integration.browser_http.codex_bridge.codex_bridge_fixture import (
+    HostFixture,
+    host_fixture,
+)
 
 
 @asynccontextmanager

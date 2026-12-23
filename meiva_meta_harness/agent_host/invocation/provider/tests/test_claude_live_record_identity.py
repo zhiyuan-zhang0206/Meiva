@@ -59,7 +59,7 @@ async def _live_items(workspace: Path, frames: Path) -> dict[str, TimelineItem]:
                 origin = (event.turn_id, event.generation)
             if origin is None:
                 continue
-            drafts.observe(event, origin[0], admitted=True)
+            await drafts.observe(event, origin[0], admitted=True)
             await steps.observe(
                 event,
                 origin,

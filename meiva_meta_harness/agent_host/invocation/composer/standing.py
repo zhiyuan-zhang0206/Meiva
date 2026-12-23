@@ -49,8 +49,7 @@ async def standing_notes(
 ) -> list[str]:
     """The standing notes of a new context window, in reading order."""
     ancestors = () if turn.hosted_context is None else turn.hosted_context.ancestors()
-    label, alias = (None, None) if turn.sender_lookup is None else turn.sender_lookup(turn.agent)
-    agent = partial(_agent_text, turn, config, node, label or config.label, alias)
+    agent = partial(_agent_text, turn, config, node)
     return await asyncio.to_thread(_compose, turn, config, ancestors, agent, now, inputs)
 
 
@@ -128,13 +127,12 @@ def _agent_text(
     turn: HarnessTurn,
     config: AgentProfile,
     node: str,
-    label: str | None,
-    alias: int | None,
 ) -> str:
+    label, alias = (None, None) if turn.sender_lookup is None else turn.sender_lookup(turn.agent)
     return agent_id_text(
         turn.agent,
         alias=alias,
-        label=label,
+        label=label or config.label,
         machine=node,
         workspace=_workspace(config, config.settings.slices),
         runtime=RuntimeSelection(

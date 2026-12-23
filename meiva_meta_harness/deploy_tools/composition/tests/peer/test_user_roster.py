@@ -25,6 +25,9 @@ from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixtu
     record_local,
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    background,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import (
     HostLocalAPI,
     LocalRosterSnapshot,
@@ -164,7 +167,7 @@ async def test_live_roster_isolates_an_unavailable_host(
         writes,
         local,
         lambda _agent: None,
-        lambda _agent: (),
+        background(),
         {},
         {},
         running_turn_id=lambda _agent: None,
@@ -251,7 +254,7 @@ async def test_route_and_roster_read_committed_snapshots_while_writers_hold_lock
         writes,
         {agent: Harness.MEIVA},
         lambda _agent: None,
-        lambda _agent: (),
+        background(),
         {},
         {},
         running_turn_id=lambda _agent: None,
@@ -292,7 +295,7 @@ async def test_user_activity_caches_unchanged_worker_snapshots(tmp_path: Path) -
         writes,
         {parent: Harness.MEIVA, child: Harness.MEIVA},
         lambda _agent: None,
-        lambda _agent: (),
+        background(),
         {},
         {child: WorkerIdentity(parent, "cached-worker", False, "gemini-4-neon")},
         running_turn_id=lambda _agent: None,
