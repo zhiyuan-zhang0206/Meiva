@@ -3,8 +3,8 @@
 Loaded first by the repo-root `conftest.py`, and it has to stay first: everything
 here runs at IMPORT time, before any project module exists. It redirects
 `MEIVA_HOME` to a per-session tmpfs home, pins every cluster-scope value to a test
-sentinel, scrubs the user's ambient environment, and pins service ports and the fd
-limit. Consumer fixtures build their explicit inputs from the owning defaults. `_assert_env_precedes_project_imports` fails the
+sentinel, removes the launching process's `MEIVA_` variables, and pins service ports and
+the fd limit. Consumer fixtures build their explicit inputs from the owning defaults. `_assert_env_precedes_project_imports` fails the
 run when a project module was imported earlier, i.e. when a plugin that imports
 project code was listed ahead of this one in the root `conftest.py`.
 
@@ -20,7 +20,6 @@ and every other plugin load after this module and read what it established.
 # invariant — that no project module was imported early — which is stricter than
 # what E402 can express here.
 
-import hashlib
 import os
 import random
 import sys
@@ -34,71 +33,11 @@ from pathlib import Path
 import pytest
 
 # meiva:note
-# The credentials this bootstrap found in its own environment, by name and by DIGEST of the
-# value each carried. `survived_credential_names()` is what fails a run in which one of them
-# still holds the launching process's value: the symptom it prevents is two unrelated tests
-# reddening on one developer's box while CI stays green.
-#
-# The value is digested, never kept — a snapshot that kept it would be the leak it guards
-# against. Digested rather than listed, because a list can only name the credentials someone
-# remembered: this way the block below decides each name it recognizes and the rest arrive
-# as one failing test that names them, instead of as a suite that quietly behaves
-# differently where a launcher's environment reached it.
-#
-# A credential is a whole name element, never a substring: `MEIVA_API_TOKEN`,
-# `MEIVA_DB_CAPABILITY_KEY`, `MEIVA_REDIS_PASSWORD` are credentials;
-# `MEIVA_REPLY_SUGGESTION_MAX_INPUT_TOKENS` is a budget — a rule that called
-# it a credential would teach the reader to ignore this one. `MEIVA_PROCESS_PROFILE`
-# is no credential and rides along anyway: it names which profile the LAUNCHER ran, and the
-# suite always runs with none.
-_CREDENTIAL_NAME_ELEMENTS: frozenset[str] = frozenset(
-    {"TOKEN", "SECRET", "PASSWORD", "KEY", "PROFILE"}
+# The variables a person or a CI job sets for the test run itself. Every other `MEIVA_` name
+# belongs to the process that started pytest and is removed below.
+RUNNER_SWITCHES: frozenset[str] = frozenset(
+    {"MEIVA_ALLOW_FULL_PYTEST", "MEIVA_LEAK_GUARD", "MEIVA_LIVE_DASHSCOPE_KEY"}
 )
-
-
-def is_credential_name(name: str) -> bool:
-    return name.startswith("MEIVA_") and not _CREDENTIAL_NAME_ELEMENTS.isdisjoint(name.split("_"))
-
-
-# meiva:note
-# The values this file installs for the credentials it decides about, one entry per name it
-# writes rather than pops. Two readers share the map: the env block below assigns from it, and
-# the snapshot underneath it leaves its own sentinels out. That second reader is what makes the
-# check true under `xdist`: a worker is a child of a controller whose import of this file
-# already cleaned the environment, so what the worker inherits is this suite's sentinel - the
-# state the run is meant to have, not a launcher's secret. Reading it as one reddened the
-# sharded CI run while the same test passed serially.
-SENTINELS: Mapping[str, str] = {
-    "MEIVA_RUNNER_DB_PASSWORD": "test-runner-db-password",
-}
-
-
-# meiva:note
-# Sixteen hex characters tell two real tokens apart and recover neither. `sha256` of the
-# empty string is what an absent or emptied name hashes to, so "replaced with nothing" and
-# "replaced with a sentinel" both read as replaced.
-def _digest(value: str) -> str:
-    return hashlib.sha256(value.encode()).hexdigest()[:16]
-
-
-AMBIENT_CREDENTIAL_DIGESTS: Mapping[str, str] = {
-    name: _digest(value)
-    for name, value in os.environ.items()
-    if value and is_credential_name(name) and value != SENTINELS.get(name)
-}
-
-
-# meiva:note
-# The credential names still holding the value this process started with. Empty is the
-# healthy answer on every machine: the block below replaces each name it knows, and a name
-# it does not know is the leak to name out loud rather than to inherit.
-def survived_credential_names() -> list[str]:
-    return sorted(
-        name
-        for name, digest in AMBIENT_CREDENTIAL_DIGESTS.items()
-        if _digest(os.environ.get(name, "")) == digest
-    )
-
 
 # ═══ THIS BLOCK MUST STAY ABOVE EVERY PROJECT IMPORT ═══════════════════════════
 #
@@ -128,6 +67,17 @@ os.environ["TZ"] = "UTC"
 if hasattr(time, "tzset"):
     time.tzset()
 
+# meiva:note
+# Nothing the launching process carries under `MEIVA_` reaches the suite. An agent session holds
+# the socket of the live Host, its agent id and its desktop sockets; the signed permissions helper
+# stamps its pid; a login shell can export real credentials. A test that inherited one would act
+# on the running deployment, or pass in CI and fail on one machine. The rule is the prefix, not a
+# list of names, so a variable added later is covered. `os.environ` is changed in place, so child
+# processes start clean too. A test that needs one of these variables sets its own afterwards.
+for _name in [name for name in os.environ if name.startswith("MEIVA_")]:
+    if _name not in RUNNER_SWITCHES:
+        del os.environ[_name]
+
 # ── The unit's home: redirected here, before anything can read it ──
 #
 # `base.paths.home.resolve_meiva_home` reads `MEIVA_HOME` (else `~/.meiva`)
@@ -145,44 +95,6 @@ os.environ["MEIVA_HOME"] = str(TEST_MEIVA_HOME)
 _CI_VENDORED_RUNTIME_ROOT = os.environ.get("CI_VENDORED_RUNTIME_ROOT")
 if _CI_VENDORED_RUNTIME_ROOT:
     (TEST_MEIVA_HOME / "runtime").symlink_to(_CI_VENDORED_RUNTIME_ROOT, target_is_directory=True)
-# meiva:note
-# The suite is profile-less, like CI.
-#
-# A local run launched from a fleet agent / runner process inherits the launcher's
-# MEIVA_PROCESS_PROFILE marker; the pytest process has no process kind, so pop it
-# here before any project import so local runs match CI.
-os.environ.pop("MEIVA_PROCESS_PROFILE", None)
-# meiva:note
-# The suite owns its identities. Inheriting a native id would attach SDK reads to the
-# launcher rather than the test's isolated home. A test that needs launch markers supplies its own after this
-# bootstrap.
-os.environ.pop("MEIVA_AGENT_ID", None)
-
-# meiva:note
-# Credentials the launching process carries do not reach the suite. Two ways one arrives
-# here and never arrives in CI: the login shell exports the user's real ~/.meiva/.env
-# into every child process (the 2026-08-04 shell-env leak class), and a launcher hands the process it starts its own machine token. Either way a
-# test that reads one asserts a different world depending on where it ran — green in CI, red
-# on one box, for a reason no diff explains.
-#
-# `MEIVA_API_TOKEN` is popped, never pinned and never replaced by a sentinel: absent is the
-# state CI runs in, and a test that needs a token sets it itself.
-os.environ.pop("MEIVA_API_TOKEN", None)
-# meiva:note
-# Host credentials, including a retired channel's secret, are still scrubbed: removal of a
-# config field does not erase variables inherited from an older installation.
-os.environ.pop("MEIVA_CF_API_TOKEN", None)
-os.environ.pop("MEIVA_FEISHU_APP_SECRET", None)
-os.environ.pop("MEIVA_TELEGRAM_BOT_TOKEN", None)
-os.environ.pop("MEIVA_ALERTS_WEBHOOK_TOKEN", None)
-os.environ.pop("MEIVA_CLUSTER_SECRET", None)
-# meiva:note
-# Pin the runner database password to the suite's sentinel for child fixtures.
-os.environ["MEIVA_RUNNER_DB_PASSWORD"] = SENTINELS["MEIVA_RUNNER_DB_PASSWORD"]
-
-# meiva:note
-# The retired delivered-login marker an older launcher set: absent is the state CI runs in.
-os.environ.pop("MEIVA_DB_GENERATION", None)
 
 # The suite's secret-bearing servers include the e2e ops daemon, which binds
 # non-loopback. The deployment precondition requires a declared mode; overlay
@@ -199,20 +111,8 @@ os.environ["MEIVA_MACHINE_NAME"] = f"test-{_SESSION_SUFFIX}"
 # gateway everywhere instead of inheriting whatever the box happens to be enrolled
 # with.
 os.environ["MEIVA_GATEWAY_URL"] = "http://test-gateway.invalid:8000"
-# meiva:note
-# The signed helper stamps MEIVA_PERMISSIONS_HELPER_PID (its own pid)
-# into every direct child (meiva_meta_harness/desktop/permissions_helper/helper/main.swift),
-# descendants inherit it, and ancestry checks
-# treat a marked process whose ancestor chain lacks the helper as an
-# orphaned child — the agent-host heartbeat then self-terminates with os._exit(70),
-# killing an in-process test run (test_host_turn_progress_publish.py,
-# 2026-09-12; 4 passed then rc=70). Popped, never set empty: an empty value
-# is a MALFORMED marker, i.e. a broken chain. PORT (which helper instance)
-# is stripped with it so the suite carries no helper spawn context at all —
-# the state CI runs in.
-os.environ.pop("MEIVA_PERMISSIONS_HELPER_PID", None)
-os.environ.pop("MEIVA_PERMISSIONS_HELPER_PORT", None)
-
+# The Agent Host home. Unset it would be `~/.meiva/host`, the live Host of a developer's machine.
+os.environ["MEIVA_NODE_HOME"] = str(TEST_MEIVA_HOME / "host")
 
 # Repository providers read the process environment while spawn validation reads
 # the cluster `.env` file. Seed every default provider's inert key through both
