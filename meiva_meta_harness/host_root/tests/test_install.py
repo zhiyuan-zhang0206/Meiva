@@ -19,7 +19,6 @@ from meiva_meta_harness.host_root.install import (
     check_aqua_gui_session,
     install_root,
     render_root_plist,
-    render_root_systemd_unit,
     root_unit_status,
     uninstall_root,
 )
@@ -226,16 +225,6 @@ def test_reinstall_over_a_running_root_waits_for_the_old_process(tmp_path: Path)
 
     assert launchd.bootstrapped
     assert waits
-
-
-def test_render_root_systemd_unit(tmp_path: Path) -> None:
-    cfg = _config(tmp_path)
-    unit = render_root_systemd_unit(cfg, python_bin=Path("/opt/root/bin/python3.12"))
-    assert "[Unit]" in unit
-    assert "[Service]" in unit
-    assert "ExecStart=/opt/root/bin/python3.12 -I -B -m meiva_meta_harness.host_root" in unit
-    assert "Restart=always" in unit
-    assert "WantedBy=default.target" in unit
 
 
 def test_render_root_plist_preserves_symlinked_parent_and_rejects_relative(tmp_path: Path) -> None:

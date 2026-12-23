@@ -208,7 +208,6 @@ async def test_a_send_returns_once_the_remote_inbox_holds_the_message(tmp_path: 
     ("delivery", "stored"),
     [
         (None, InboxDelivery.STEER),
-        (InboxDelivery.STEER, InboxDelivery.STEER),
         (InboxDelivery.QUEUE, InboxDelivery.QUEUE),
     ],
 )

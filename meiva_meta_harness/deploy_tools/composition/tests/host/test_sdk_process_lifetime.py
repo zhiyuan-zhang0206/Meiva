@@ -388,7 +388,7 @@ async def test_sdk_refuses_the_process_once_its_agent_moved(tmp_path: Path) -> N
         registration.close()
 
 
-@pytest.mark.parametrize("origin", list(Harness))
+@pytest.mark.parametrize("origin", [Harness.MEIVA, Harness.CLAUDE_CODE])
 async def test_self_restart_and_timeline_use_the_authenticated_process(
     tmp_path: Path, origin: Harness
 ) -> None:

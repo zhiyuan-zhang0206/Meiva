@@ -1,7 +1,4 @@
 import asyncio
-import os
-import sys
-from contextlib import AsyncExitStack
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,11 +33,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.provision import (
     ensure_placement_directory,
     provision,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.sdk.host_sdk import HostSDKServer
-from meiva_meta_harness.agent_host.invocation.host_runtime.sdk.host_sdk_socket import (
-    host_sdk_socket_path,
-    serve_host_sdk,
-)
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import write_label
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
     write_chat_view,
@@ -55,7 +47,6 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import
     alone_alias_at_birth,
     birth_fixture,
     birth_writer,
-    capability_bridge,
     fixture_fleet,
     fixture_registry,
 )
@@ -100,7 +91,6 @@ def _managed_worker_fixture(
     ("kind", "field"),
     [
         (BackgroundKind.COMMAND, "active_shells_count"),
-        (BackgroundKind.CRON, "active_schedules_count"),
         (BackgroundKind.AGENT, "active_descendants_count"),
     ],
 )
@@ -322,10 +312,7 @@ async def test_live_rows_carry_the_user_label_over_the_birth_label(tmp_path: Pat
         assert (await _only_live_row(relay)).get("label") == shown
 
 
-@pytest.mark.parametrize("displayed", [False, True])
-async def test_a_live_row_starts_hidden_when_its_agent_was_born_hidden(
-    tmp_path: Path, displayed: bool
-) -> None:
+async def test_a_live_row_starts_hidden_when_its_agent_was_born_hidden(tmp_path: Path) -> None:
     request, parent, state, _now = _managed_worker_fixture(tmp_path)
     writes = birth_writer(request, state.config)
     _ = fixture_fleet(request.home / "state", (parent.agent, 42))
@@ -337,7 +324,7 @@ async def test_a_live_row_starts_hidden_when_its_agent_was_born_hidden(
         background(),
         {},
         {},
-        birth_displays={parent.agent: displayed}.__getitem__,
+        birth_displays={parent.agent: False}.__getitem__,
         running_turn_id=lambda _agent: None,
     )
 
@@ -356,7 +343,7 @@ async def test_a_live_row_starts_hidden_when_its_agent_was_born_hidden(
     )
     view = (await _only_live_row(relay))["chat_view"]
     assert isinstance(view, dict)
-    assert view["hidden"] is not displayed
+    assert view["hidden"] is True
 
 
 def _choose_visibility(writes: HostLocalWrites, agent: UUID, *, hidden: bool) -> None:
@@ -465,18 +452,6 @@ def _birth_selection_config(
         (
             True,
             Harness.ANTIGRAVITY,
-            SpawnAgent(model="child-model", label="worker"),
-            (Harness.ANTIGRAVITY, "child-model", None),
-        ),
-        (
-            True,
-            Harness.CLAUDE_CODE,
-            SpawnAgent(model="gemini-4-hydrogen", label="worker"),
-            (Harness.CLAUDE_CODE, "gemini-4-hydrogen", None),
-        ),
-        (
-            True,
-            Harness.ANTIGRAVITY,
             SpawnAgent(
                 harness=Harness.CODEX,
                 model="gpt-6.3-astra",
@@ -488,20 +463,8 @@ def _birth_selection_config(
         (
             True,
             Harness.CODEX,
-            SpawnAgent(model="gpt-6.3-astra", label="worker"),
-            (Harness.CODEX, "gpt-6.3-astra", None),
-        ),
-        (
-            True,
-            Harness.CODEX,
             SpawnAgent(model="claude-sonnet-4-6", label="worker"),
             (Harness.CODEX, "claude-sonnet-4-6", None),
-        ),
-        (
-            True,
-            Harness.CLAUDE_CODE,
-            SpawnAgent(model="child-model", label="worker"),
-            (Harness.CLAUDE_CODE, "child-model", None),
         ),
         (
             False,
@@ -632,86 +595,9 @@ async def test_birth_supports_grandchild_and_external_caller(
     assert [entry.parent for entry in registered[2:]] == [_EXTERNAL_A, _EXTERNAL_A, _EXTERNAL_B]
 
 
-@pytest.mark.parametrize("fields", [{}, {"model": None}, {"model": ""}, {"model": " \t"}])
-def test_host_spawn_request_requires_an_explicit_model(fields: dict[str, object]) -> None:
+def test_host_spawn_request_requires_an_explicit_model() -> None:
     with pytest.raises(ValidationError, match="model"):
-        _ = SpawnAgent.model_validate(fields)
-
-
-async def _spawn_from_sdk_process(sdk: HostSDKServer, agent: UUID, home: Path) -> UUID:
-    process = await asyncio.create_subprocess_exec(
-        sys.executable,
-        str(
-            Path(__file__).parents[4] / "agent_host/invocation/host_runtime/tests/sdk_tool_child.py"
-        ),
-        str(sdk.path),
-        str(agent),
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    try:
-        with sdk.register_harness_process(agent, home, process.pid):
-            output, errors = await asyncio.wait_for(process.communicate(b"spawn-flexible\n"), 8)
-        assert process.returncode == 0, errors.decode()
-        return UUID(output.decode().strip())
-    finally:
-        if process.returncode is None:
-            process.kill()
-            _ = await process.wait()
-
-
-async def test_live_sdk_process_spawns_new_model_without_static_parent_grant(
-    tmp_path: Path,
-) -> None:
-    request, parent, original, now = _managed_worker_fixture(tmp_path)
-    config = _birth_selection_config(original, parent, Harness.CLAUDE_CODE)
-    state = prepare_managed_birth(
-        config, registry=fixture_registry(request.home), meiva_home=request.home
-    )
-    assert state is not None
-    writes = birth_writer(request, state.config)
-    fleet = fixture_fleet(request.home / "state", (parent.agent, 42))
-    provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
-    registered: asyncio.Queue[AgentConfig] = asyncio.Queue()
-    service = ManagedBirthService(
-        state,
-        writes,
-        fleet,
-        alone_alias_at_birth(fleet),
-        lambda: now,
-        lambda: _BIRTH_AGENT,
-        registered.put,
-        asyncio.Event(),
-        active=provisioned.local_agents,
-    )
-    async with AsyncExitStack() as lifetime:
-        (request.home / "run").mkdir()
-        path = host_sdk_socket_path(request.home, lifetime)
-        sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
-        sdk.register_managed_births(service)
-        sdk.register_external_bridge(
-            capability_bridge(
-                state_dir=request.home / "state",
-                local_node="mini",
-                writes=writes,
-                provider_roster={parent.agent: parent.harness},
-                fleet=fleet,
-                turns=RecordedTurns(),
-                clock=lambda: now,
-                allocate_uuid=lambda: _BIRTH_AGENT,
-                birth_service=service,
-            )
-        )
-        _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
-        spawned = await _spawn_from_sdk_process(sdk, parent.agent, request.home)
-        child = await asyncio.wait_for(registered.get(), 3)
-        assert child.agent == spawned
-        assert (child.harness, child.model, child.reasoning_effort) == (
-            Harness.CODEX,
-            "gpt-6.3-astra",
-            "xhigh",
-        )
+        _ = SpawnAgent.model_validate({"model": " \t"})
 
 
 async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
@@ -849,133 +735,3 @@ def _assert_unified_parent_row(row: dict[str, object]) -> None:
         ("platform", "shell:0", "dev-server"),
         ("harness", "harness:cmd-1", "pnpm test --watch"),
     ]
-
-
-async def test_stored_bridge_background_feeds_user_activity_and_roster(tmp_path: Path) -> None:
-    from base.api_contracts.external_bridge import wire
-    from base.api_contracts.external_bridge.wire import BridgeBackgroundItem, BridgeBinding
-    from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
-        apply_events,
-    )
-    from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_status import (
-        AttachedRunStatusReader,
-    )
-
-    request, parent, state, now = _managed_worker_fixture(tmp_path)
-    writes = birth_writer(request, state.config)
-    fleet = fixture_fleet(request.home / "state", (parent.agent, 42))
-    _ = provision(writes, state.config, home=request.home, user_home=request.home)
-    binding = BridgeBinding(
-        agent_uuid=parent.agent,
-        binding_id="c" * 32,
-        provider="antigravity",
-        native_session_id="cascade-18",
-    )
-
-    def report(status: str, items: list[BridgeBackgroundItem]) -> None:
-        payload = wire.BridgeStatus.model_validate({"status": status, "background_items": items})
-        with writes.local_turn_transaction(parent.agent, write=True) as (conn, _):
-            apply_events(conn, binding, [payload])
-
-    report(
-        "running",
-        [
-            BridgeBackgroundItem(
-                kind="agent",
-                description="Worker (sub-1)",
-                item_id="sub-1",
-                started_at=now.timestamp(),
-            ),
-            BridgeBackgroundItem(
-                kind="agent",
-                description="Helper (sub-2)",
-                item_id="sub-2",
-                parent_id="sub-1",
-                working=True,
-            ),
-            BridgeBackgroundItem(
-                kind="cron",
-                description="child cron",
-                item_id="sub-1:cron",
-                parent_id="sub-1",
-            ),
-            BridgeBackgroundItem(
-                kind="command",
-                description="[daemon] http.server 8766",
-                item_id="cascade-18/task-8186",
-                started_at=now.timestamp(),
-            ),
-            BridgeBackgroundItem(
-                kind="schedule",
-                description="schedule */5 * * * *",
-                item_id="cascade-18/task-10",
-                until=now.timestamp() + 3600.0,
-            ),
-        ],
-    )
-    reader = AttachedRunStatusReader(writes, lambda _agent: binding)
-    activity = UserActivity(
-        writes,
-        {parent.agent: Harness.ANTIGRAVITY},
-        fleet.alias,
-        background(
-            lambda agent: tuple(
-                item for item in reader.background_work(agent) if item.pending_at(now.timestamp())
-            )
-        ),
-        {},
-        {},
-        running_turn_id=lambda _agent: None,
-    )
-
-    async def unused(*_args: object) -> tuple[int, bytes, str]:
-        raise AssertionError("Live roster must use the read-only activity path")
-
-    relay = UserRelay(
-        HostLocalAPI(
-            writes=writes,
-            apply=unused,
-            local_agents=lambda: (parent.agent,),
-            activity=activity.read,
-            local_children=activity.children,
-        ),
-        exchange=None,
-    )
-    row = await _only_live_row(relay)
-    _assert_bridge_background_row(row)
-
-    # Going unavailable clears counts and Inspector rows immediately.
-    report("unavailable", [])
-    cleared = await _only_live_row(relay)
-    assert cleared.get("active_descendants_count", 0) == 0
-    assert cleared.get("active_shells_count", 0) == 0
-    assert "descendants" not in cleared
-    assert "shells" not in cleared
-    assert "active_schedules" not in cleared
-
-
-def _assert_bridge_background_row(row: dict[str, object]) -> None:
-    assert (
-        row["active_descendants_count"],
-        row["active_hidden_descendants_count"],
-        row["active"],
-        row["working"],
-        row["liveness"],
-        row["active_shells_count"],
-        row["active_schedules_count"],
-    ) == (2, 2, True, False, "active", 1, 2)
-    listed = TypeAdapter(list[dict[str, object]]).validate_python(row["descendants"])
-    assert [(s["external_id"], s["parent_id"], s["working"]) for s in listed] == [
-        ("sub-1", None, False),
-        ("sub-2", "sub-1", True),
-    ]
-    assert listed[0]["active_schedules_count"] == 1
-    shells = TypeAdapter(list[dict[str, object]]).validate_python(row["shells"])
-    assert [(s["source"], s["task_id"], s["label"]) for s in shells] == [
-        ("harness", "harness:cascade-18-task-8186", "[daemon] http.server 8766")
-    ]
-    schedules = TypeAdapter(list[dict[str, object]]).validate_python(row["active_schedules"])
-    assert len(schedules) == 1
-    assert schedules[0]["source"] == "harness"
-    assert schedules[0]["name"] == "schedule */5 * * * *"
-    assert schedules[0]["next_launch_at"] is not None

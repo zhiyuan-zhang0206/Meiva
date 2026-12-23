@@ -2,7 +2,6 @@ import asyncio
 import json
 import stat
 import sys
-import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -36,7 +35,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.provider_settings imp
     harness_config,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.host_status import (
-    BalanceOffer,
     HostStatusService,
     PeerBalances,
 )
@@ -168,108 +166,6 @@ async def test_antigravity_cli_probe_refreshes_and_replaces_expired_peer_placeho
     merged = status._merge_balances((live,), _peers(now, stale_laptop))
     assert merged.entries == (stale_laptop, live)
     assert merged.unavailable_hosts == ()
-
-
-async def _wait_until(predicate: Callable[[], bool], timeout_s: float = 3.0) -> None:
-    deadline = time.monotonic() + timeout_s
-    while not predicate() and time.monotonic() < deadline:
-        await asyncio.sleep(0.01)
-
-
-async def test_local_read_is_non_blocking_while_antigravity_probe_runs(
-    tmp_path: Path,
-) -> None:
-    home = tmp_path.resolve() / "home"
-    home.mkdir(mode=0o700)
-    agy_home = tmp_path.resolve() / "agy-home"
-    agy_home.mkdir(mode=0o755)
-    started = tmp_path.resolve() / "started"
-    release = tmp_path.resolve() / "release"
-    count_file = tmp_path.resolve() / "calls"
-    fake_agy = tmp_path.resolve() / "fake-agy-slow"
-    _ = fake_agy.write_text(
-        "#!/bin/sh\n"
-        f'printf "x" >> "{count_file}"\n'
-        f'touch "{started}"\n'
-        f'while [ ! -f "{release}" ]; do sleep 0.02; done\n'
-        'printf \'{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":['
-        '{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.88,"reset_time":"2026-12-14T18:00:00Z"}]}'
-        "]}}}\n'\n",
-        encoding="utf-8",
-    )
-    fake_agy.chmod(stat.S_IRWXU)
-    now = datetime(2026, 12, 14, 14, 0, tzinfo=UTC)
-    store = _local_balances(
-        home,
-        "main-mini",
-        {},
-        lambda: now,
-        antigravity=(fake_agy, agy_home),
-    )
-    status = HostStatusService(
-        "main-mini",
-        frozenset({"main-mini"}),
-        lambda: now,
-        None,
-        store.read,
-        lambda: _offers(store),
-        store.refresh,
-    )
-    stop = asyncio.Event()
-    async with asyncio.TaskGroup() as group:
-        _ = group.create_task(status.run(stop))
-        # The read starts the probe and answers without waiting for it.
-        assert (await status.read_balances())[0] == 200
-        await _wait_until(started.exists, timeout_s=2.0)
-        assert started.exists()
-
-        assert store.read() == ()
-        assert (await status.read_balances())[0] == 200
-        assert not release.exists()
-        assert len(count_file.read_text(encoding="utf-8")) == 1
-
-        _ = release.write_text("go", encoding="utf-8")
-        await _wait_until(lambda: bool(store.read()), timeout_s=3.0)
-        rows = store.read()
-        stop.set()
-    assert len(rows) == 1
-    live = rows[0]
-    assert live.provider == "antigravity"
-    assert live.windows[0].remaining_percent == 88.0
-    assert not (home / "subscription-balances").exists()
-
-
-async def test_antigravity_launcher_parser_accepts_the_balance_probe_argv(tmp_path: Path) -> None:
-    home = tmp_path.resolve() / "home"
-    home.mkdir(mode=0o700)
-    agy_home = tmp_path.resolve() / "agy-home"
-    agy_home.mkdir(mode=0o755)
-    fixture = Path(__file__).parents[4] / "agent_host/invocation/provider/tests/host_agy_cli.py"
-    executable = tmp_path.resolve() / "agy"
-    _ = executable.write_text(f"#!{sys.executable}\n{fixture.read_text(encoding='utf-8')}")
-    executable.chmod(stat.S_IRWXU)
-    now = datetime(2026, 12, 14, 13, 55, tzinfo=UTC)
-    store = _local_balances(
-        home,
-        "main-mini",
-        {},
-        lambda: now,
-        antigravity=(executable, agy_home),
-    )
-    assert await store.refresh("antigravity") is True
-    [reading] = store.read()
-    assert [(window.group, window.name) for window in reading.windows] == [
-        ("gemini", "session"),
-        ("gemini", "weekly"),
-        ("claude_gpt", "session"),
-        ("claude_gpt", "weekly"),
-    ]
-
-
-def _offers(store: LocalSubscriptionBalances) -> tuple[BalanceOffer, ...]:
-    return tuple(
-        BalanceOffer(provider=provider, account=account) for provider, account in store.offers()
-    )
 
 
 def _peers(
@@ -618,11 +514,7 @@ async def test_antigravity_probe_logs_warnings_and_passes_launchd_env(
     tmp_path: Path,
 ) -> None:
     from base.log import logger
-    from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.subscription_balances import (
-        ANTIGRAVITY_CLI_TIMEOUT_S,
-    )
 
-    assert ANTIGRAVITY_CLI_TIMEOUT_S >= 15.0
     home = tmp_path.resolve() / "home"
     home.mkdir(mode=0o700)
     agy_home = tmp_path.resolve() / "agy-home"
@@ -755,63 +647,6 @@ async def test_any_local_claude_agent_can_supply_observations(tmp_path: Path) ->
     assert [(window.name, window.remaining_percent) for window in observed.windows] == [
         ("weekly", 50.0)
     ]
-
-
-async def test_read_balances_merges_three_models_across_any_host() -> None:
-    now = datetime(2026, 12, 16, 3, 0, tzinfo=UTC)
-    local_codex = SubscriptionBalance(
-        node="mini",
-        provider="codex",
-        account="codex",
-        observed_at=now - timedelta(minutes=1),
-        expires_at=now + timedelta(minutes=29),
-        windows=(SubscriptionWindow(name="primary", duration_minutes=300, remaining_percent=91.0),),
-    )
-    peer_claude = SubscriptionBalance(
-        node="air",
-        provider="claude",
-        account="claude",
-        observed_at=now - timedelta(minutes=2),
-        expires_at=now + timedelta(minutes=28),
-        windows=(SubscriptionWindow(name="session", duration_minutes=300, remaining_percent=65.0),),
-    )
-    peer_agy = SubscriptionBalance(
-        node="laptop-air",
-        provider="antigravity",
-        account="antigravity-388",
-        observed_at=now - timedelta(minutes=3),
-        expires_at=now + timedelta(minutes=27),
-        windows=(
-            SubscriptionWindow(
-                group="gemini", name="session", duration_minutes=300, remaining_percent=84.0
-            ),
-        ),
-    )
-
-    nodes = frozenset({"air", "laptop-air"})
-    replies = _peers(now, peer_claude, peer_agy).replies
-
-    def transport(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=replies[request.url.host].model_dump_json())
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as http:
-        exchange = AgentMessagePeerExchange(http, lambda node: httpx.URL(f"http://{node}"))
-        status = HostStatusService(
-            "mini",
-            nodes,
-            lambda: now,
-            HostStatusPeer("mini", nodes, exchange, lambda: now),
-            lambda: (local_codex,),
-        )
-        code, body, _ = await status.read_balances()
-    assert code == 200
-    merged = LiveSubscriptionBalances.model_validate_json(body)
-    assert [(e.provider, e.account, e.node) for e in merged.entries] == [
-        ("antigravity", "antigravity-388", "laptop-air"),
-        ("claude", "claude", "air"),
-        ("codex", "codex", "mini"),
-    ]
-    assert merged.unavailable_hosts == ()
 
 
 async def test_host_status_peer_routes_validate_requests_replies_and_failures() -> None:

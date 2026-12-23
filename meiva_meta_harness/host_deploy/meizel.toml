@@ -11,7 +11,7 @@ exports = ["__init__.py", "config.py", "contracts.py", "fs_ops.py", "launchd.py"
 "plist.py" = ["config.py", "contracts.py"]
 "shared_pools.py" = ["config.py", "contracts.py", "deploy_inputs.py"]
 "staging.py" = ["contracts.py", "fs_ops.py"]
-"tests" = ["__init__.py", "config.py", "contracts.py", "deploy_inputs.py", "deploy_prune.py", "fs_ops.py", "launchd.py", "meiva_entry.py", "node_deploy.py", "plist.py", "release_build.py", "shared_pools.py", "staging.py", "updater.py"]
+"tests" = ["__init__.py", "config.py", "contracts.py", "deploy_inputs.py", "deploy_prune.py", "fs_ops.py", "launchd.py", "meiva_entry.py", "node_deploy.py", "plist.py", "shared_pools.py", "staging.py", "updater.py"]
 "updater.py" = ["contracts.py", "deploy_prune.py", "fs_ops.py", "launchd.py", "meiva_entry.py", "node_deploy.py", "plist.py", "release_build.py"]
 
 [roots]

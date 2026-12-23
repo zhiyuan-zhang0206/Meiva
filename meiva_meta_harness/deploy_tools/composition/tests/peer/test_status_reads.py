@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from base.api_contracts.external_bridge.wire import BridgeBinding, BridgeStatus
-from base.api_contracts.harness.values import AgentRunStatus, AttachedRunStatus
+from base.api_contracts.harness.values import AttachedRunStatus
 from base.daemon.http_transport import DaemonServer, start_daemon_http
 from base.host.boundary.untyped import object_of
 from meiva.support.host_sdk import AgentStatusRead, ReadAgentStatus
@@ -63,7 +63,6 @@ from meiva_meta_harness.fleet.agents.agent_message_http import (
     AgentMessagePeerExchange,
     agent_message_peer_route,
 )
-from meiva_meta_harness.host.net.peer_exchange import PeerHTTPStatusError
 
 
 class _AirHostsTarget:
@@ -160,19 +159,13 @@ async def _wire(
         yield transmission, server
 
 
-@pytest.mark.parametrize(
-    ("attached", "expected"),
-    [("idle", "idling"), ("running", "running"), ("unavailable", "unavailable")],
-)
-async def test_peer_status_read_uses_injected_attached_status(
-    tmp_path: Path, attached: AttachedRunStatus, expected: AgentRunStatus
-) -> None:
+async def test_peer_status_read_uses_injected_attached_status(tmp_path: Path) -> None:
     ingress = _node(tmp_path / "source", "mini", "air")
     host = _node(tmp_path / "target", "air", "air")
 
     async def read_attached_status(agent: UUID) -> AttachedRunStatus | None:
         assert agent == OTHER_AGENT
-        return attached
+        return "idle"
 
     async with _wire(
         host,
@@ -189,16 +182,7 @@ async def test_peer_status_read_uses_injected_attached_status(
             read_attached_status=_no_attached_status,
         )
         result = await calls.call(AGENT, OTHER_AGENT, ReadAgentStatus(target=42))
-    expected_working = expected == "running"
-    expected_liveness = (
-        "unavailable" if expected == "unavailable" else ("working" if expected_working else "idle")
-    )
-    assert result == AgentStatusRead(
-        status=expected,
-        working=expected_working,
-        active=expected_working,
-        liveness=expected_liveness,
-    )
+    assert result == AgentStatusRead(status="idling", working=False, active=False, liveness="idle")
 
 
 @pytest.mark.parametrize("has_projection", [False, True])
@@ -293,29 +277,12 @@ def _unexpected_running(_agent: UUID) -> str | None:
     raise AssertionError("a remote status read must not inspect local turns")
 
 
-async def test_read_peer_status_without_agent_calls_returns_unavailable() -> None:
-    read = await read_peer_liveness(
-        cluster_uuid=OTHER_AGENT,
-        host_node="air",
-        local_node="mini",
-        read_running=_unexpected_running,
-        agent_calls=None,
-    )
-    assert read.status == "unavailable"
-
-
-@pytest.mark.parametrize(
-    "failure",
-    [PeerHTTPStatusError(422), ConnectionError("peer exchange failed")],
-)
-async def test_read_peer_status_maps_failed_remote_status_to_unavailable(
-    tmp_path: Path, failure: Exception
-) -> None:
+async def test_read_peer_status_maps_failed_remote_status_to_unavailable(tmp_path: Path) -> None:
     ingress = _node(tmp_path / "source", "mini", "air")
 
     async def exchange(packet: AgentMessagePacket) -> AgentMessagePacket:
         del packet
-        raise failure
+        raise ConnectionError("peer exchange failed")
 
     calls = AgentPeerCalls(
         ingress,

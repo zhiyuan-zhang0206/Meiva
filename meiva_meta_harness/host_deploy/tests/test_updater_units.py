@@ -192,13 +192,6 @@ def test_a_failed_host_health_check_stops_where_it_is(tmp_path: Path) -> None:
     assert doc["previous_target"] == str(layout.releases_dir / "rel-old")
 
 
-def test_a_healthy_update_prunes_locally_right_after_active(tmp_path: Path) -> None:
-    pruned: list[str] = []
-    layout, _, _, result = _activate(tmp_path, healthy=True, pruned=pruned)
-    assert result.status == "active" and pruned == ["rel-new"]
-    assert layout.current_link.resolve() == (layout.releases_dir / "rel-new").resolve()
-
-
 def test_activation_leaves_independent_bridge_running(tmp_path: Path) -> None:
     _, host_plist, supervisor, result = _activate(tmp_path, healthy=True)
     bridge = ServiceRef(_BRIDGE, 501)

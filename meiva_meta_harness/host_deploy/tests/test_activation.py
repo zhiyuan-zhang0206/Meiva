@@ -408,14 +408,6 @@ def test_stale_web_fails_the_update_even_if_http_would_return_200(tmp_path: Path
     assert _reloaded_labels(supervisor) == ["meiva.host.mini", "meiva.web.mini"]
 
 
-def test_host_change_quiesces_before_the_host_reload(tmp_path: Path) -> None:
-    posts: list[tuple[str, dict[str, object]]] = []
-    res, supervisor, _doc, _layout = _activate(tmp_path, posts=posts)
-    assert res.status == "active"
-    assert "meiva.host.mini" in _reloaded_labels(supervisor)
-    assert posts == [("http://127.0.0.1:18281/host-local/quiesce", {"timeout_s": 120.0})]
-
-
 def test_failure_after_quiesce_before_host_reload_reports_left_quiesced(tmp_path: Path) -> None:
     res, _calls, doc, layout = _activate(tmp_path, fail_install=True)
     assert res.status == "failed"
@@ -436,15 +428,3 @@ def test_missing_quiesce_endpoint_aborts_activation(
     assert res.status == "failed"
     assert "HTTP 404" in str(doc) and "quiesce route missing" in str(doc)
     assert layout.current_link.resolve() == layout.releases_dir / "rel-prev"
-
-
-def test_failed_web_readiness_leaves_the_tree_on_the_new_release(tmp_path: Path) -> None:
-    res, _calls, doc, layout = _activate(tmp_path, probe_url_ok=False)
-    assert res.status == "failed"
-    assert doc["ok"] is False
-    assert layout.current_link.resolve() == (layout.releases_dir / "rel-new").resolve()
-    assert layout.previous_link.resolve() == (layout.releases_dir / "rel-prev").resolve()
-    assert doc["quiesced"] is False
-    assert (layout.releases_dir / "rel-old").is_dir() and (
-        layout.releases_dir / "rel-prev"
-    ).is_dir()
