@@ -1,0 +1,2 @@
+[uses]
+"test_entry_access.py" = ["web_fixture.py"]
