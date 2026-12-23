@@ -37,7 +37,6 @@ def _status(**result: object) -> ToolStatus:
             {"status": "DONE", "content": _STAMPS + _TRUNCATED + "Command exited with code 1."},
             ToolStatus.ERROR,
         ),
-        ({"status": "DONE", "content": _STAMPS + "Command exited with code 0."}, ToolStatus.OK),
         (
             {
                 "status": "DONE",

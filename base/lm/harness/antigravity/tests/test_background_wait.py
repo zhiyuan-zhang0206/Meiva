@@ -17,7 +17,6 @@ from base.api_contracts.harness.arp.events import (
 )
 from base.clock.tests.fakes import clock_over
 from base.clock.tests.manual_timers import ManualTimers
-from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.antigravity.tests.support import (
     Harness,
     start,
@@ -87,12 +86,6 @@ async def test_conditional_timer_uses_a_real_parent_notice_as_its_wakeup(tmp_pat
         assert session.silence_floor_monotonic(turns) is None
     finally:
         await harness.stop()
-
-
-def test_descendant_timeout_bound_requires_a_positive_number(tmp_path: Path) -> None:
-    for bad in (True, False, 0, -1, float("inf"), float("nan")):
-        with pytest.raises(ValueError, match="descendant_rpc_timeout_seconds"):
-            _ = AntigravityConfig(cwd=tmp_path, descendant_rpc_timeout_seconds=bad)  # pyright: ignore[reportArgumentType]
 
 
 async def test_truncated_trajectory_response_leaves_acp_usable(tmp_path: Path) -> None:

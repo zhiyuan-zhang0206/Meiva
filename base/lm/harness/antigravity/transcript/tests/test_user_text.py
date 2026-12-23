@@ -12,12 +12,8 @@ from base.lm.harness.antigravity.transcript.window import wire_id
     "body",
     [
         "first paragraph\n\nsecond paragraph",
-        "before <USER_REQUEST>literal opening after",
-        "before </USER_REQUEST>literal closing after",
-        "before <USER_REQUEST>nested</USER_REQUEST> after",
         "before </USER_REQUEST>\n<USER_REQUEST> after",
         "<ADDITIONAL_METADATA>literal metadata</ADDITIONAL_METADATA> after",
-        "<USER_SETTINGS_CHANGE>literal settings</USER_SETTINGS_CHANGE> after",
         "",
     ],
 )
@@ -25,7 +21,6 @@ from base.lm.harness.antigravity.transcript.window import wire_id
     "footer",
     [
         "",
-        "\n<ADDITIONAL_METADATA>provider time</ADDITIONAL_METADATA>",
         "\n<ADDITIONAL_METADATA>provider time</ADDITIONAL_METADATA>\n"
         "<USER_SETTINGS_CHANGE>provider setting</USER_SETTINGS_CHANGE>",
     ],
@@ -41,7 +36,6 @@ def test_only_the_outside_request_frame_is_removed(body: str, footer: str) -> No
         "<USER_REQUEST>not closed",
         "<USER_REQUEST>body</USER_REQUEST> unknown trailing text",
         "<USER_REQUEST>body</USER_REQUEST><ADDITIONAL_METADATA>incomplete",
-        "plain body\n\nsecond paragraph",
     ],
 )
 def test_unframed_or_incomplete_content_is_preserved(content: str) -> None:

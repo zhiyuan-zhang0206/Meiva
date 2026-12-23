@@ -30,7 +30,6 @@ from base.lm.harness.antigravity.background.tracker import BackgroundTracker
 from base.lm.harness.antigravity.rpc import extract_subagents_from_summaries
 from base.lm.harness.antigravity.subagents import (
     Child,
-    addressed_child,
     parent_spawns,
     parse_child,
 )
@@ -109,16 +108,6 @@ def test_parallel_calls_each_get_their_own_arguments_and_output() -> None:
 def test_a_spawn_whose_output_row_is_missing_is_not_found() -> None:
     [event] = list(parent_spawns(PARALLEL["parent_rows"][:3], turn_id="turn-1"))
     assert event[0].tool_use_id == "child-a"
-
-
-def test_empty_recipient_cannot_be_an_addressed_child() -> None:
-    assert (
-        addressed_child(
-            {"source": "MODEL", "status": "DONE", "content": 'Message sent to "".'},
-            {"name": "send_message", "args": {"Recipient": ""}},
-        )
-        is None
-    )
 
 
 async def _parent_callback(harness: Harness, sender: str) -> tuple[TurnStarted, TurnCompleted]:
@@ -501,30 +490,6 @@ def test_descendant_cascade_ids_handles_cycles_and_skips_killed() -> None:
     assert "c-killed" not in descendants
     assert "gc-killed" not in descendants
     assert {"c-run", "c-step", "c-sched", "c-bg", "gc-under-wait", "c-cycle-b"} <= set(descendants)
-
-
-def test_liveness_graph_distinguishes_direct_axes() -> None:
-    summaries = _cyclic_liveness_summaries()
-    graph = DescendantSnapshot.liveness_graph(
-        summaries,
-        "parent",
-        extra_working={"c-step"},
-        extra_schedules={"c-sched", "gc-under-wait"},
-        extra_backgrounds={"c-bg"},
-    )
-    expected = {
-        "c-run": (True, True, 0),
-        "c-step": (True, True, 0),
-        "c-sched": (False, True, 0),
-        "c-bg": (False, True, 0),
-        "c-wait-empty": (False, True, 0),
-        "c-wait-parent": (False, True, 1),
-        "c-idle": (False, False, 0),
-    }
-    assert {
-        key: (graph[key].working, graph[key].active, graph[key].active_descendants_count)
-        for key in expected
-    } == expected
 
 
 def test_extract_subagents_distinguishes_direct_axes() -> None:

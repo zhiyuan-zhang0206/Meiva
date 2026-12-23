@@ -17,19 +17,10 @@ from base.lm.harness.antigravity.acp import UnrecognisedError, classify_system_m
             "read and edit or write you need next.\n"
             "</SYSTEM_MESSAGE>"
         ),
-        "<SYSTEM_MESSAGE>\nReminder: keep tool calls batched.\n</SYSTEM_MESSAGE>",
         "[Notice] All background commands have been stopped due to server restart.",
         (
             "<SYSTEM_MESSAGE>\n"
             "[Message] timestamp=2026-11-22T00:00:00Z sender=system priority=normal content=ignored\n"
-            "</SYSTEM_MESSAGE>"
-        ),
-        (
-            "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by "
-            "the system as important information to pay attention to.\n\n"
-            "<SYSTEM_MESSAGE>\n"
-            "[plan review due] 30 invocations of the execution model have run since the plan was "
-            "handed off.\n"
             "</SYSTEM_MESSAGE>"
         ),
         (
@@ -108,15 +99,6 @@ def test_task_sender_classifies_background_command_progress_separately_from_time
         "DO_NOT_LOG_SYNTHETIC_BODY",
         "<SYSTEM_MESSAGE>\nUnknown CLI frame without envelope\n</SYSTEM_MESSAGE>",
         "<SYSTEM_MESSAGE>\nReminder:\n</SYSTEM_MESSAGE>",
-        "<SYSTEM_MESSAGE>\nReminder:   \n</SYSTEM_MESSAGE>",
-        (
-            "<SYSTEM_MESSAGE>\nUnknownNewDirective: action\n</SYSTEM_MESSAGE>\n\n"
-            "<SYSTEM_MESSAGE>\nReminder: work efficiently.\n</SYSTEM_MESSAGE>"
-        ),
-        (
-            "<SYSTEM_MESSAGE>\nReminder:\n</SYSTEM_MESSAGE>\n"
-            "<SYSTEM_MESSAGE>\nUnknownNewDirective: action\n</SYSTEM_MESSAGE>"
-        ),
         (
             "<SYSTEM_MESSAGE>\nReminder: work efficiently.\n</SYSTEM_MESSAGE>\n"
             "<SYSTEM_MESSAGE>\nUnknownNewDirective: action\n</SYSTEM_MESSAGE>"

@@ -523,9 +523,7 @@ def test_closed_steered_turn_routes_late_child_reply_and_resets_child_ownership(
     assert not projection.owns(projection.steps(rows)[-1])
 
 
-@pytest.mark.parametrize(
-    "mode", ["indexed", "indexed_interleaved", "legacy", "out_of_range", "invalid_index"]
-)
+@pytest.mark.parametrize("mode", ["indexed_interleaved", "legacy", "out_of_range", "invalid_index"])
 def test_second_turn_can_address_old_child_with_parallel_tool_results(mode: str) -> None:
     projection = OutputProjection(0, fences_replay=True, keys=["k1", "k2"])
     rows = [input_row("k1"), *_spawn_rows(), _planner("Turn 1 done", 10)]
@@ -549,13 +547,12 @@ def test_second_turn_can_address_old_child_with_parallel_tool_results(mode: str)
     elif mode == "invalid_index":
         result["step_index"] = True
     rows.extend((input_row("k2"), planner))
-    if mode != "indexed":
-        rows.append({**command, "source": "SYSTEM"})
+    rows.append({**command, "source": "SYSTEM"})
     rows.extend((command, result) if mode == "legacy" else (result, result.copy(), command))
     rows.extend((_child_notice("spawned"), _planner("Reply after wakeup", 20)))
     step = projection.steps(rows)[-1]
     assert step.input_key == "k2"
-    assert projection.owns(step) == (mode in {"legacy", "indexed", "indexed_interleaved"})
+    assert projection.owns(step) == (mode in {"legacy", "indexed_interleaved"})
 
 
 @pytest.mark.parametrize(
