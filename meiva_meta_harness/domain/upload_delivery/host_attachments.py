@@ -1,9 +1,11 @@
 import base64
+import fcntl
 import hashlib
 import os
 import stat
-from collections.abc import Generator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager, suppress
+from dataclasses import dataclass
 from pathlib import Path
 from sqlite3 import Blob, Connection
 from typing import Annotated, Literal
@@ -190,20 +192,47 @@ def discard_attachment(conn: Connection, file_id: UUID) -> None:
     _ = conn.execute("DELETE FROM host_chat_attachments WHERE rowid = ? AND claimed = 0", (row[0],))
 
 
-def _info(file_id: UUID, row: _FileRow) -> AttachmentInfo:
+@dataclass(frozen=True, slots=True)
+class StoredFile:
+    """A fully received attachment."""
+
+    id: UUID
+    name: str
+    sha256: str
+    size: int
+
+
+def attachment_info(file: StoredFile) -> AttachmentInfo:
     return AttachmentInfo(
-        id=file_id, name=row[1], size=row[3], content_type=passive_content_type(row[1])
+        id=file.id, name=file.name, size=file.size, content_type=passive_content_type(file.name)
     )
 
 
-def chat_attachment_info(conn: Connection, ids: AttachmentIds) -> list[AttachmentInfo]:
-    return [_info(file_id, _ready(conn, file_id)) for file_id in ids]
+def stored_file(conn: Connection, file_id: UUID) -> StoredFile:
+    _, name, digest, size, _, _ = _ready(conn, file_id)
+    return StoredFile(file_id, name, digest, size)
+
+
+def read_stored(conn: Connection, file: StoredFile, offset: int) -> bytes:
+    """The next bytes of `file`, at most `READ_BYTES`; none at its end."""
+    rowid = _unchanged(conn, file)
+    with conn.blobopen("host_chat_attachments", "data", rowid, readonly=True) as blob:
+        blob.seek(offset)
+        return blob.read(READ_BYTES)
+
+
+def _unchanged(conn: Connection, file: StoredFile) -> int:
+    if stored_file(conn, file.id) != file:
+        raise AttachmentConflictError("The attachment was replaced while it was sent")
+    return _ready(conn, file.id)[0]
 
 
 @contextmanager
 def _child_directory(directory: int, name: str) -> Generator[int]:
     with suppress(FileExistsError):
         os.mkdir(name, mode=0o700, dir_fd=directory)
+    # Also when it was there: the attempt that made it may have ended before this.
+    os.fsync(directory)
     child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
     try:
         yield child
@@ -225,9 +254,11 @@ def _same_file(directory: int, name: str, size: int, expected: str) -> bool:
     return True
 
 
+_TEMP_NAMES = tuple(f".meiva-upload-{slot}" for slot in range(32))
+
+
 def _private_temp(directory: int) -> tuple[str, int]:
-    for slot in range(32):
-        name = f".meiva-upload-{slot}"
+    for name in _TEMP_NAMES:
         try:
             fd = os.open(
                 name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory
@@ -238,30 +269,57 @@ def _private_temp(directory: int) -> tuple[str, int]:
     raise AttachmentConflictError("No private assembly slot is available for this upload")
 
 
-def _copy_to_workspace(directory: int, row: _FileRow, blob: Blob) -> None:
-    _, name, digest, size, _, _ = row
-    if _same_file(directory, name, size, digest):
+def _drop_second_name(directory: int, name: str) -> None:
+    """Remove the temporary name that an attempt left on the file when it was killed right after
+    it had given the file its own name."""
+    with os.scandir(directory) as entries:
+        found = {entry.name: entry.stat(follow_symlinks=False) for entry in entries}
+    placed = found.pop(name, None)
+    for temp in _TEMP_NAMES:
+        if placed is not None and temp in found and os.path.samestat(found[temp], placed):
+            os.unlink(temp, dir_fd=directory)
+
+
+def _copy_to(directory: int, file: StoredFile, read: Callable[[StoredFile, int], bytes]) -> None:
+    _drop_second_name(directory, file.name)
+    if _same_file(directory, file.name, file.size, file.sha256):
         return
     temp, handle = _private_temp(directory)
     try:
         with os.fdopen(handle, "wb") as stream:
-            while data := blob.read(READ_BYTES):
+            while data := read(file, stream.tell()):
                 _ = stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        os.link(temp, name, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
+        os.link(temp, file.name, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
     finally:
         os.unlink(temp, dir_fd=directory)
-    os.fsync(directory)
+
+
+# meiva:note
+# The files are on disk before the message that names them is committed, so a message never names a
+# file that a crash can still lose. A crash between the two leaves files without a message: sending
+# again finds them complete and commits, and without that nothing names them. `read` takes the lock
+# of the database for one block at a time, never while a file is written. Two attempts to send the
+# same file go one after the other; the lock of a killed one ends with it.
+def copy_to_workspace(
+    workspace: Path, files: Sequence[StoredFile], read: Callable[[StoredFile, int], bytes]
+) -> None:
+    with open_workspace_directory(workspace) as root, _child_directory(root, "uploads") as uploads:
+        for file in files:
+            with _child_directory(uploads, str(file.id)) as directory:
+                fcntl.flock(directory, fcntl.LOCK_EX)
+                _copy_to(directory, file, read)
+                os.fsync(directory)
 
 
 def read_claimed_attachment(conn: Connection, info: AttachmentInfo) -> bytes:
-    row = _ready(conn, info.id)
-    if not row[5] or _info(info.id, row) != info:
+    row, file = _ready(conn, info.id), stored_file(conn, info.id)
+    if not row[5] or attachment_info(file) != info:
         raise AttachmentConflictError("The attachment no longer matches the accepted input")
     with conn.blobopen("host_chat_attachments", "data", row[0], readonly=True) as blob:
         data = blob.read(info.size)
-    if hashlib.sha256(data).hexdigest() != row[2]:
+    if hashlib.sha256(data).hexdigest() != file.sha256:
         raise AttachmentConflictError("The accepted attachment failed its stored digest")
     return data
 
@@ -270,27 +328,11 @@ def attachment_path(file: AttachmentInfo) -> str:
     return f"uploads/{file.id}/{file.name}"
 
 
-def claim_chat_attachments(conn: Connection, ids: AttachmentIds) -> tuple[AttachmentInfo, ...]:
-    files = [(file_id, _ready(conn, file_id)) for file_id in ids]
-    infos: list[AttachmentInfo] = []
-    for file_id, row in files:
-        _ = conn.execute("UPDATE host_chat_attachments SET claimed = 1 WHERE rowid = ?", (row[0],))
-        infos.append(_info(file_id, row))
-    return tuple(infos)
-
-
-def commit_chat_attachments(conn: Connection, workspace: Path, ids: AttachmentIds) -> None:
-    files = [(file_id, _ready(conn, file_id)) for file_id in ids]
-    with open_workspace_directory(workspace) as root, _child_directory(root, "uploads") as uploads:
-        for file_id, row in files:
-            with (
-                _child_directory(uploads, str(file_id)) as directory,
-                conn.blobopen("host_chat_attachments", "data", row[0], readonly=True) as blob,
-            ):
-                _copy_to_workspace(directory, row, blob)
-            _ = conn.execute(
-                "UPDATE host_chat_attachments SET claimed = 1 WHERE rowid = ?", (row[0],)
-            )
+def claim_chat_attachments(conn: Connection, files: Sequence[StoredFile]) -> None:
+    """Keep these files for the message this transaction accepts."""
+    for file in files:
+        rowid = _unchanged(conn, file)
+        _ = conn.execute("UPDATE host_chat_attachments SET claimed = 1 WHERE rowid = ?", (rowid,))
 
 
 _JSON: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])

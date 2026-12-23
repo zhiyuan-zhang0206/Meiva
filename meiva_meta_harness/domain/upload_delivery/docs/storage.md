@@ -1,10 +1,22 @@
 # Attachment storage
 
 `host_attachments` owns browser attachments. The browser sends a file in windows,
-and the Host keeps the bytes in the `host_chat_attachments` table until the send
-claims them. A claimed file is copied to `uploads/<attachment id>/<name>` inside
-the Agent's workspace: create-only, verified against its SHA-256, then fsynced.
-One Agent's stored attachments are capped in total bytes and file count.
+and the Host keeps the bytes in the `host_chat_attachments` table. A send first
+copies each file to `uploads/<attachment id>/<name>` inside the Agent's workspace,
+create-only and fsynced, and then accepts the message and claims its files in one
+transaction. The copy holds no database lock while it writes, so a slow disk does
+not hold up other reads of the Host. One Agent's stored attachments are capped in
+total bytes and file count.
+
+What a crash or a failed step leaves:
+
+- Files without a message: the send was not accepted. Sending again finds the
+  complete files, checks their SHA-256 and accepts the message. Without that, no
+  message names them and nothing removes them.
+- An unfinished copy: it has only a temporary name, which the next copy leaves
+  alone. The finished file never has part of the bytes.
+- A message without its files cannot happen: it is committed only after the files
+  and their directories are on disk.
 
 `naming` owns the file name. The person's name is kept, except that control
 characters are replaced, path components are dropped and a name beyond the
