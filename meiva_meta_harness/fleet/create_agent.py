@@ -13,8 +13,8 @@ from base.api_contracts.host.create_agent import (
     PeerCreateAgentRequest,
 )
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
+from meiva_meta_harness.fleet.ask import ask_all, ask_owner
 from meiva_meta_harness.fleet.listener import PeerRoute
-from meiva_meta_harness.fleet.pull import pull
 from meiva_meta_harness.host.net.peer_exchange import CATALOGUE_CHECK_TIMEOUT_S, PeerErrorReply
 from meiva_meta_harness.host.net.read_snapshot import PeerRead
 
@@ -38,7 +38,7 @@ async def pull_create_agent_options(
     exchange: AgentMessagePeerExchange | None,
     nodes: frozenset[str],
 ) -> PeerRead[CreateAgentMachineOptions]:
-    return await pull(
+    return await ask_all(
         exchange,
         nodes,
         CREATE_AGENT_OPTIONS_PEER_PATH,
@@ -57,12 +57,14 @@ async def post_remote_create_agent(
     submission: CreateAgentSubmission,
 ) -> CreateAgentResult:
     packet = PeerCreateAgentRequest(ingress=ingress, submission=submission)
-    raw = await exchange.post_peer(
+    raw = await ask_owner(
+        exchange,
         target_node,
         CREATE_AGENT_PEER_PATH,
         packet.model_dump_json().encode("utf-8"),
         limit=_RESULT_LIMIT,
-        timeout_s=CATALOGUE_CHECK_TIMEOUT_S,
+        timeout=CATALOGUE_CHECK_TIMEOUT_S,
+        total=False,
     )
     result = CreateAgentResult.model_validate_json(raw)
     if result.node != target_node:

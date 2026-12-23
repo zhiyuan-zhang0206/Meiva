@@ -681,6 +681,9 @@ root = "meiva_meta_harness/entrypoints/tests"
 root = "meiva_meta_harness/external_bridge/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/fleet/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/fleet/user/tests"
 
 [[tool.pyright.executionEnvironments]]

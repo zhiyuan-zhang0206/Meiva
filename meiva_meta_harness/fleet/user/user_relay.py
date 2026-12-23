@@ -42,8 +42,8 @@ from meiva_meta_harness.domain.peer_contract.trust import (
     canonical_json,
 )
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
+from meiva_meta_harness.fleet.ask import PULL_TIMEOUT_S, ask_all, ask_owner
 from meiva_meta_harness.fleet.listener import PeerRoute
-from meiva_meta_harness.fleet.pull import PULL_TIMEOUT_S, pull
 from meiva_meta_harness.fleet.user.directory import PeerDirectory
 from meiva_meta_harness.fleet.user.user_wire import (
     MAX_USER_REPLY,
@@ -65,6 +65,7 @@ from meiva_meta_harness.host.net.peer_exchange import (
     PeerErrorReply,
     PeerHTTPStatusError,
     PeerTimeoutError,
+    PeerUnconfirmedError,
     PeerUnreachableError,
 )
 
@@ -178,10 +179,15 @@ class UserRelay:
             raise ConnectionError("user relay has no enrolled peer exchange")
         if len(body) > request_limit:
             raise ValueError("user relay request exceeds its limit")
-        async with asyncio.timeout(timeout_s if total else None):
-            return await self.exchange.post_peer(
-                node, path, body, limit=MAX_USER_REPLY, timeout_s=timeout_s
-            )
+        return await ask_owner(
+            self.exchange,
+            node,
+            path,
+            body,
+            limit=MAX_USER_REPLY,
+            timeout=timeout_s,
+            total=total,
+        )
 
     async def _remote_exchange(
         self, route: AgentRoute, action: UserAction, values: dict[str, JsonValue]
@@ -241,7 +247,7 @@ class UserRelay:
         except UserReplyVerificationError:
             return _peer_refused() if action == "workspace_files" else _unavailable()
         except (OSError, SQLiteError, ValueError) as error:
-            return file_peer_failure(error) if action in _FILE_ACTIONS else _unavailable()
+            return _lost_answer(error, action)
 
     async def _forward_remote(
         self,
@@ -268,7 +274,7 @@ class UserRelay:
         try:
             local, remote = await asyncio.gather(
                 self.local.local_roster(focus),
-                pull(
+                ask_all(
                     self.exchange,
                     self._remote_hosts(),
                     USER_ROSTER_PATH,
@@ -299,7 +305,7 @@ class UserRelay:
     async def _peer_subtrees(
         self, roots: tuple[UUID, ...], skip: frozenset[str], timeout: float
     ) -> tuple[tuple[LocalRosterSnapshot, ...], tuple[str, ...]]:
-        remote = await pull(
+        remote = await ask_all(
             self.exchange,
             self._remote_hosts() - skip,
             USER_SUBTREE_PATH,
@@ -352,7 +358,7 @@ class UserRelay:
         return 200, reply, _JSON_CONTENT
 
     async def peer_notifications(self) -> tuple[tuple[NotificationSnapshot, ...], tuple[str, ...]]:
-        remote = await pull(
+        remote = await ask_all(
             self.exchange,
             self._remote_hosts(),
             USER_NOTIFICATIONS_PATH,
@@ -400,11 +406,14 @@ class UserRelay:
         return request if self._trusted_ingress(request.ingress) else None
 
     async def receive_directory(self, raw: bytes) -> JSONAnswer:
-        if await self._member(raw) is None or self.local.agent_rows is None:
+        request = await self._member(raw)
+        if request is None or self.local.agent_rows is None:
             return _peer_refused()
         try:
             async with asyncio.timeout(PULL_TIMEOUT_S):
                 rows = await self.local.agent_rows()
+            if (target := request.target) is not None:
+                rows = tuple(row for row in rows if target in (row.agent, row.alias))
             reply = HostDirectorySnapshot(node=self._this_host, agents=rows).wire()
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _unavailable()
@@ -450,6 +459,15 @@ class UserRelay:
         if len(response) > MAX_USER_REPLY:
             return _unavailable()
         return 200, response, _JSON_CONTENT
+
+
+def _lost_answer(error: Exception, action: UserAction) -> JSONAnswer:
+    """The answer when the peer gave none to rely on; an error status it did send is passed on."""
+    if isinstance(error, PeerUnconfirmedError):
+        error = error.error
+        if isinstance(error, PeerHTTPStatusError):
+            return _peer_refusal(error, action)
+    return file_peer_failure(error) if action in _FILE_ACTIONS else _unavailable()
 
 
 def _peer_refusal(exc: PeerHTTPStatusError, action: UserAction) -> JSONAnswer:

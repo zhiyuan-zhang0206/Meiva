@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator
-from contextlib import AsyncExitStack, asynccontextmanager
+from collections.abc import AsyncGenerator, Generator
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from typing import Annotated, Final
 
 import httpx
@@ -72,6 +72,38 @@ class PeerTimeoutError(ConnectionError):
 class PeerReplyTooLargeError(ValueError): ...
 
 
+class PeerRefusedError(PeerHTTPStatusError):
+    """The peer answered that it took nothing."""
+
+
+class PeerUnconfirmedError(ConnectionError):
+    """The request may have reached the peer and taken effect; `error` says what happened."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__(str(error) or type(error).__name__)
+        self.error = error
+
+
+# The statuses with which a host-local route says it took nothing.
+_REFUSALS = frozenset({400, 403, 404, 409, 413, 422, 503})
+
+
+@contextmanager
+def classified_send() -> Generator[None]:
+    """Turn a failed send into one of three answers: not delivered (`PeerUnreachableError`),
+    refused (`PeerRefusedError`) or unconfirmed (`PeerUnconfirmedError`). Nothing is sent again."""
+    try:
+        yield
+    except PeerUnreachableError:
+        raise
+    except PeerHTTPStatusError as error:
+        if error.status in _REFUSALS:
+            raise PeerRefusedError(error.status, error.body) from error
+        raise PeerUnconfirmedError(error) from error
+    except (OSError, ValueError) as error:
+        raise PeerUnconfirmedError(error) from error
+
+
 def peer_headers(bearer_token: str | None) -> dict[str, str]:
     """The one header set every peer request carries; sender identity rides the body."""
     headers = {"Content-Type": "application/json", "Accept-Encoding": "identity"}
@@ -116,7 +148,11 @@ async def post_peer_bytes(
             content=payload,
             headers=peer_headers(bearer_token),
             follow_redirects=False,
-            timeout=USE_CLIENT_DEFAULT if timeout_s is None else httpx.Timeout(5, read=timeout_s),
+            timeout=USE_CLIENT_DEFAULT
+            if timeout_s is None
+            # Connecting gives up first, so a caller's deadline of `timeout_s` cannot turn
+            # "no connection" into "maybe delivered".
+            else httpx.Timeout(5, connect=min(5.0, 0.75 * timeout_s), read=timeout_s),
         ) as response:
             if response.status_code != 200:
                 body = await read_peer_error_body(response, limit)

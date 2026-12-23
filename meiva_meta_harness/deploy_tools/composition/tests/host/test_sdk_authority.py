@@ -443,8 +443,8 @@ async def _assert_point_collision(
             last_active_at=None,
         ),
     )
-    collision = await _request(caller, b"alias-status:42")
-    assert "ambiguous" in collision and str(AGENT) in collision and str(OTHER_AGENT) in collision
+    # The number stays with the Agent this Host runs.
+    assert await _request(caller, b"alias-status:42") == str(AGENT)
     assert await _request(caller, f"alias-status:{OTHER_AGENT}".encode()) == str(OTHER_AGENT)
 
 

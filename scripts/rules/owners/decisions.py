@@ -87,6 +87,19 @@ def _sqlite_connections(tree: ast.Module, _roots: tuple[str, ...]) -> list[int]:
     return sorted(lines)
 
 
+_PEER_SENDS = {"post_peer", "stream_peer"}
+
+
+def _peer_sends(tree: ast.Module, _roots: tuple[str, ...]) -> list[int]:
+    return sorted(
+        {
+            node.lineno
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Attribute) and node.attr in _PEER_SENDS
+        }
+    )
+
+
 # meiva:note
 # `why` is why the decision has one owner at all and what a site that decides it again takes on.
 # The message prints it after the repair, so a bypass teaches instead of only forbidding.
@@ -117,6 +130,7 @@ _DOC = "docs/conventions/python-conventions.md (Rule 5, single decision owners)"
 def decision_table(policy: allowances.Policy) -> dict[str, Decision]:
     return {
         **_sqlite_owner_decision(policy),
+        **_peer_request_decision(policy),
     }
 
 
@@ -131,6 +145,22 @@ def _sqlite_owner_decision(policy: allowances.Policy) -> dict[str, Decision]:
             fix="open platform SQLite transactions through base/db/sqlite/write.py",
             why="all authority database writers must validate durability and share transaction control",
             allowed=policy.reasons("single-owner", "sqlite-connect"),
+        ),
+    }
+
+
+def _peer_request_decision(policy: allowances.Policy) -> dict[str, Decision]:
+    owners = _state_owners(policy, "peer-request-owners")
+    if not owners:
+        return {}
+    return {
+        "peer-request": Decision(
+            owners=owners,
+            find=_peer_sends,
+            fix="ask other Hosts through meiva_meta_harness/fleet/ask.py",
+            why="the function a request goes through says which kind of fleet operation it is and "
+            "how its failures read",
+            allowed=policy.reasons("single-owner", "peer-request"),
         ),
     }
 

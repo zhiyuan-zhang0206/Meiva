@@ -20,6 +20,9 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
     RosterCache,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
+    one_per_key,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
     display_name,
     effective_label,
@@ -259,23 +262,14 @@ def merge_snapshots(
     *,
     unavailable_hosts: tuple[str, ...] = (),
 ) -> NotificationSnapshot:
-    """Merge peer snapshots after the local one; the first snapshot owning a tag wins.
-
-    Peers reach this function in stable node order, so a tag conflict resolves to the local
-    host first and then the first node in sorted node order; the conflict is logged.
-    """
-    merged: dict[str, Notification] = {}
-    for snapshot in (local, *peers):
-        for item in snapshot.notifications:
-            previous = merged.get(item.tag)
-            if previous is None:
-                merged[item.tag] = item
-            elif previous != item:
-                _log.warning(
-                    "Notification tag %s conflicts across snapshots; keeping the earlier one",
-                    item.tag,
-                )
+    """Merge the local and peer snapshots; a tag two of them claim is shown once."""
+    merged = one_per_key(
+        (item for snapshot in (local, *peers) for item in snapshot.notifications),
+        key=lambda item: item.tag,
+        content=lambda item: item.model_dump_json(),
+        what="notification",
+    )
     return NotificationSnapshot(
-        notifications=tuple(merged[tag] for tag in sorted(merged)),
+        notifications=tuple(sorted(merged, key=lambda item: item.tag)),
         unavailable_hosts=unavailable_hosts,
     )

@@ -1,4 +1,5 @@
 from collections.abc import Callable, Collection
+from datetime import UTC
 from uuid import UUID
 
 from base.api_contracts.host.agent_roster import (
@@ -13,6 +14,7 @@ from base.api_contracts.host.agent_roster import (
     encode_directory_cursor,
 )
 
+from ..user_views.agent_directory import one_per_key
 from ..user_views.agent_label import ReadRosterFacts
 
 type _Entry = tuple[AgentDirectoryRow, bool, DirectoryPosition]
@@ -29,19 +31,25 @@ def _matches(entry: _Entry, query: AgentDirectoryQuery, before: DirectoryPositio
 
 
 def _merged(local: dict[str, _Entry], peers: tuple[RosterAgent, ...]) -> list[_Entry]:
-    """This host's entries and its peers'. An Agent two hosts claim is left out."""
-    roster = dict(local)
-    conflicts: set[str] = set()
-    for peer in peers:
-        uid = str(peer.agent)
-        if uid in roster:
-            conflicts.add(uid)
-        roster[uid] = (
-            AgentDirectoryRow(uuid=uid, alias=peer.alias, label=peer.label),
-            peer.display_to_user,
-            directory_position(peer.agent, peer.last_active_at),
-        )
-    return [entry for uid, entry in roster.items() if uid not in conflicts]
+    """This host's entries and its peers'; an Agent two hosts claim is listed once."""
+    claims = [
+        *local.values(),
+        *(
+            (
+                AgentDirectoryRow(uuid=str(peer.agent), alias=peer.alias, label=peer.label),
+                peer.display_to_user,
+                directory_position(peer.agent, peer.last_active_at),
+            )
+            for peer in peers
+        ),
+    ]
+    return one_per_key(
+        claims,
+        key=lambda entry: entry[0].uuid,
+        freshness=lambda entry: entry[2][0].astimezone(UTC).isoformat(timespec="microseconds"),
+        content=lambda entry: f"{entry[0].model_dump_json()}{entry[1]}",
+        what="Agent",
+    )
 
 
 def collect_agents_page(

@@ -37,6 +37,7 @@ from meiva.support.host_sdk import (
     ReadAgentStatus,
     SpawnAgent,
 )
+from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentHome
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import (
     LatestReplyReader,
 )
@@ -123,6 +124,7 @@ class PeerDelivery(Protocol):
         kind: InboxKind,
         payload_json: str | None = None,
         delivery: InboxDelivery | None = None,
+        home: AgentHome | None = None,
     ) -> object: ...
 
 

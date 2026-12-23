@@ -68,10 +68,10 @@ from base.api_contracts.host.self_capability import (
 from base.api_contracts.identity import try_parse_agent_alias
 from base.api_contracts.memory_search import MemoryContextBlock, MemorySearchPurpose
 from meiva.support.host_sdk import AgentInterruptResult, InterruptAgent, SpawnAgent
+from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentHome
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
-    AmbiguousAgentAliasError,
     DirectoryUnavailableError,
-    find_agent,
+    SilentHostsError,
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules import HostScheduleEngine, ScheduleRow
 from meiva_meta_harness.domain.inbox.host_write import (
@@ -131,6 +131,17 @@ class MemoryAccess:
     http_client: httpx.AsyncClient | None = None
     cluster_token: str | None = field(default=None, repr=False)
     timeout_s: float = DEFAULT_SEARCH_TIMEOUT_S
+
+
+def _agent_reference(value: int | str) -> int | UUID | None:
+    """The alias or UUID `value` spells, or None."""
+    alias = try_parse_agent_alias(value)
+    if alias is not None:
+        return alias
+    try:
+        return UUID(str(value))
+    except ValueError:
+        return None
 
 
 class HostCapabilityService(LifecycleOperations, UserOperations):
@@ -313,36 +324,42 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
     ) -> tuple[UUID, RosterAgent | None, tuple[str, ...]]:
         """The Agent `target` names, the row of the peer that hosts it, and the silent peers.
 
-        A number this Host knows still names its Agent while that Agent's peer is unavailable.
+        Peers are asked only about an Agent this Host does not run. A number this Host knows
+        still names its Agent while that Agent's peer is unavailable.
         """
         value = str(target) if isinstance(target, UUID) else target
         known = await asyncio.to_thread(self._routing.resolve_target, value)
         if known is not None and (not isinstance(value, int) and not value.isdecimal()):
             return known, None, ()
-        reference = try_parse_agent_alias(value)
+        if known is not None and await asyncio.to_thread(self._runs_here, known):
+            return known, None, ()
+        reference = _agent_reference(value)
         if reference is None:
+            raise UnknownAgentError(f"Unknown agent: {target}")
+        directory = self._peer.directory
+        peer = None
+        if directory is not None:
             try:
-                reference = UUID(str(value))
-            except ValueError:
-                raise UnknownAgentError(f"Unknown agent: {target}") from None
-        peers, unavailable = await self._read_directory()
-        peer = find_agent(peers, reference, unavailable if known is None else ())
+                peer = await directory.find(known or reference)
+            except SilentHostsError as error:
+                if known is None:
+                    raise
+                return known, None, error.hosts
         if peer is None:
             if known is None:
                 raise UnknownAgentError(f"Unknown agent: {target}")
-            await self._require_still_named(target, known, unavailable)
-            return known, None, unavailable
-        if known is not None and isinstance(reference, int) and peer.agent != known:
-            raise AmbiguousAgentAliasError(reference, [str(known), str(peer.agent)])
-        return peer.agent, peer, unavailable
+            await self._require_still_named(target, known)
+            return known, None, ()
+        return peer.agent, peer, ()
 
-    async def _require_still_named(
-        self, target: int | str | UUID, known: UUID, unavailable: tuple[str, ...]
-    ) -> None:
-        """For a number this Host knows, whose Agent no answering host has: it names nothing once
-        this Host forgot it too and no peer is silent."""
-        here = await asyncio.to_thread(self._routing.resolve_target, str(known))
-        if here is None and not unavailable:
+    def _runs_here(self, agent: UUID) -> bool:
+        hosted = self._peer.writes.read_hosted((agent,)).get(agent)
+        return hosted is not None and hosted.active
+
+    async def _require_still_named(self, target: int | str | UUID, known: UUID) -> None:
+        """For a number this Host knows, whose Agent no Host has: it names nothing once this
+        Host forgot it too."""
+        if await asyncio.to_thread(self._routing.resolve_target, str(known)) is None:
             raise UnknownAgentError(f"Unknown agent: {target}")
 
     async def _peer_details(self, target: int | str | UUID) -> tuple[UUID, AgentDirectoryRow, str]:
@@ -378,6 +395,16 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             with suppress(ValueError):
                 return UUID(target)
         return await self.resolve_agent(target)
+
+    async def _message_target(self, target: int | str | UUID) -> tuple[UUID, AgentHome | None]:
+        """The Agent `target` names, and its Host when finding the Agent already found that."""
+        if isinstance(target, UUID):
+            return target, None
+        if isinstance(target, str):
+            with suppress(ValueError):
+                return UUID(target), None
+        agent, peer, _ = await self._find(target)
+        return agent, None if peer is None else AgentHome(peer.node)
 
     def _peer_source(self, caller: AgentCaller | ExternalCaller) -> UUID | None:
         return caller.agent if isinstance(caller, AgentCaller) else None
@@ -453,7 +480,7 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             if isinstance(caller, AgentCaller):
                 raise ValueError("An agent message requires an operation key")
             operation_key = spawn_op_key(self._peer.allocate_uuid, "ext-mcp")
-        resolved = await self._agent_peer_target(target)
+        resolved, home = await self._message_target(target)
         _ = await sender.send(
             source,
             resolved,
@@ -461,6 +488,7 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             content,
             kind=InboxKind.PEER,
             delivery=delivery,
+            home=home,
         )
 
     def _message_source(self, caller: AgentCaller | ExternalCaller) -> UUID:

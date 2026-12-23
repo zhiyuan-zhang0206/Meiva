@@ -21,6 +21,7 @@ rename them, and explains the lint that keeps retired names from growing.
 | The orchestration, event projection, scheduling, and API layer above every harness | **Meiva Meta Harness (MMH)** | — |
 | The operations and snapshots of a single Host | **Host Local API** | — |
 | The optional MMH layer that connects Hosts | **Fleet** (`meiva_meta_harness/fleet/`) | — |
+| The four kinds of cross-Host operation, named by the function in `fleet/ask.py` | **owner** (`ask_owner`), **gather** (`ask_all`), **any** (`ask_any`), **all required** (`require_all`); see the [Fleet contract](../../../meiva_meta_harness/fleet/README.md#the-four-kinds-of-cross-host-operation) | broadcast, fan-out |
 | The program that runs one agent's loop | **harness** | — |
 | The built-in agent CLI (`harness="meiva"`) and a peer of Claude Code, Codex, and Antigravity | **Meiva Harness (MH)** (`MeivaHarness*`, `meiva_harness_*`) | native |
 | The shared command and event contract for Meiva Harness, Claude Code, Codex, and Antigravity | **Agent Runtime Protocol (ARP)** | — |

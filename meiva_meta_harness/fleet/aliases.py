@@ -13,6 +13,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases
     FleetAliasError,
     FleetAliasStore,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
+    SilentHostsError,
+)
 from meiva_meta_harness.domain.peer_contract.fleet_aliases import (
     FLEET_ALIAS_REQUEST,
     FleetAliasReply,
@@ -24,8 +27,8 @@ from meiva_meta_harness.domain.peer_contract.fleet_aliases import (
     alias_to_claim,
 )
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
+from meiva_meta_harness.fleet.ask import ask_all, require_all
 from meiva_meta_harness.fleet.listener import PeerRoute
-from meiva_meta_harness.fleet.pull import pull
 from meiva_meta_harness.host.net.peer_exchange import FLEET_ALIASES_PEER_PATH, PeerErrorReply
 from meiva_meta_harness.host.net.read_snapshot import PeerRead
 
@@ -99,6 +102,7 @@ class FleetAliasSync:
 
     async def _claim(self, agent: UUID) -> int:
         replies = await self._every_host(ReadAliases())
+        self._require_same_members(replies)
         settled, reserved = await asyncio.to_thread(self.store.snapshot)
         for reply in replies:
             settled |= reply.settled
@@ -135,14 +139,43 @@ class FleetAliasSync:
         await asyncio.to_thread(self.store.record, aliases)
         _ = await self._ask(RecordAliases(aliases=aliases))
 
+    def _members(self) -> tuple[str, ...]:
+        return tuple(sorted({self.store.node, *self._peers}))
+
+    def _require_same_members(self, replies: Sequence[FleetAliasReply]) -> None:
+        """An alias is unique only among Hosts that all know each other."""
+        mine = set(self._members())
+        differences = [
+            f"{lacking} lacks {', '.join(sorted(missing))}"
+            for reply in replies
+            for lacking, missing in (
+                (reply.node, mine - set(reply.members)),
+                (self.store.node, set(reply.members) - mine),
+            )
+            if missing
+        ]
+        if differences:
+            raise FleetAliasError(
+                "Hosts are configured with different members, so no alias can be claimed: "
+                + "; ".join(sorted(set(differences)))
+            )
+
     async def _every_host(self, request: FleetAliasRequest) -> list[FleetAliasReply]:
-        read = await self._ask(request)
-        if read.unavailable_hosts:
-            raise FleetAliasError(f"{', '.join(read.unavailable_hosts)} did not answer")
-        return list(read.replies.values())
+        try:
+            return await require_all(
+                self._exchange,
+                self._peers,
+                FLEET_ALIASES_PEER_PATH,
+                FLEET_ALIAS_REQUEST.dump_json(request),
+                FleetAliasReply.model_validate_json,
+                limit=_LIMIT,
+                log_level=logging.DEBUG,
+            )
+        except SilentHostsError as error:
+            raise FleetAliasError(f"{', '.join(error.hosts)} did not answer") from error
 
     async def _ask(self, request: FleetAliasRequest) -> PeerRead[FleetAliasReply]:
-        return await pull(
+        return await ask_all(
             self._exchange,
             self._peers,
             FLEET_ALIASES_PEER_PATH,
@@ -231,6 +264,10 @@ class FleetAliasSync:
                 pass
         settled, reserved = await asyncio.to_thread(self.store.snapshot)
         reply = FleetAliasReply(
-            node=self.store.node, settled=settled, reserved=reserved, accepted=accepted
+            node=self.store.node,
+            members=self._members(),
+            settled=settled,
+            reserved=reserved,
+            accepted=accepted,
         )
         return 200, reply.model_dump_json().encode(), _JSON

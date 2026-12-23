@@ -21,6 +21,10 @@ from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.host.create_agent import CreateAgentSubmission
 from base.api_contracts.host.status import HostUsageRequest
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
+    one_per_key,
+    roster_freshness,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
     effective_label,
     write_label,
@@ -61,15 +65,13 @@ from .contracts import (
     user_json,
 )
 
-type LocalRoster = tuple[list[tuple[RosterAgent, dict[str, object]]], list[str]]
+type LocalRoster = list[tuple[RosterAgent, dict[str, object]]]
 type ScheduleAction = Literal["get", "start", "stop", "run_now", "delete"]
 type FilesAction = Literal["workspace_document", "workspace_files", "attachment"]
 
 
 class UserRosterSource(Protocol):
-    async def __call__(
-        self,
-    ) -> tuple[list[tuple[RosterAgent, dict[str, object]]], list[str]]: ...
+    async def __call__(self) -> LocalRoster: ...
 
 
 class UserHostSchedules(Protocol):
@@ -139,16 +141,18 @@ def _merge_roster(
     local: list[tuple[RosterAgent, dict[str, object]]],
     peers: dict[str, tuple[RosterAgent, ...]],
 ) -> list[dict[str, object]]:
-    seen = {row.agent for row, _ in local}
-    agents: list[dict[str, object]] = [
-        {**details, **row.model_dump(mode="json")} for row, details in local
+    claims: LocalRoster = list(local)
+    claims += [(row, {}) for rows in peers.values() for row in rows]
+    return [
+        {**details, **row.model_dump(mode="json")}
+        for row, details in one_per_key(
+            claims,
+            key=lambda claim: claim[0].agent,
+            freshness=lambda claim: roster_freshness(claim[0]),
+            content=lambda claim: claim[0].model_dump_json(),
+            what="Agent",
+        )
     ]
-    for node in sorted(peers):
-        for row in peers[node]:
-            if row.agent not in seen:
-                seen.add(row.agent)
-                agents.append(row.model_dump(mode="json"))
-    return agents
 
 
 class UserCapability:
@@ -186,7 +190,7 @@ class UserCapability:
         read = self._access.roster
         if read is None:
             raise _missing("roster")
-        local, archived = await read()
+        local = await read()
         if self._access.peer_roster is None:
             peers, failed = {}, set[str]()
         else:
@@ -195,8 +199,6 @@ class UserCapability:
             "agents": _merge_roster(local, peers),
             "unavailable_hosts": sorted(failed),
         }
-        if archived:
-            payload["archived_agents"] = archived
         return user_json(200, payload)
 
     async def timeline(self, caller: UserCaller, request: UserTimelinePage) -> JSONAnswer:

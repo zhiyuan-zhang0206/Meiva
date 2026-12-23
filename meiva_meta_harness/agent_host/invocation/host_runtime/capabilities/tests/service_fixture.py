@@ -34,6 +34,7 @@ from meiva.support.host_sdk import (
     ReadAgentStatus,
     SpawnAgent,
 )
+from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentHome
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
@@ -374,6 +375,7 @@ class RecordedDelivery:
     sent: list[tuple[UUID, UUID, OperationKey, str, str, InboxDelivery | None]] = field(
         default_factory=list[tuple[UUID, UUID, OperationKey, str, str, InboxDelivery | None]]
     )
+    homes: list[AgentHome | None] = field(default_factory=list[AgentHome | None])
 
     async def send(
         self,
@@ -385,8 +387,10 @@ class RecordedDelivery:
         kind: InboxKind,
         payload_json: str | None = None,
         delivery: InboxDelivery | None = None,
+        home: AgentHome | None = None,
     ) -> object:
         del payload_json
+        self.homes.append(home)
         self.sent.append((source, target, operation_key, content, kind, delivery))
         return None
 
@@ -426,6 +430,11 @@ class RecordedDirectory:
             },
             (),
         )
+
+    async def find(self, target: UUID | int) -> RosterAgent | None:
+        snapshot = await self.snapshot()
+        rows = (row for reply in snapshot.replies.values() for row in reply.agents)
+        return next((row for row in rows if target in (row.agent, row.alias)), None)
 
 
 @dataclass

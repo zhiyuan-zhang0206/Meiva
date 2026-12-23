@@ -21,8 +21,8 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.status_con
     HostStatusAck,
 )
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
+from meiva_meta_harness.fleet.ask import PULL_TIMEOUT_S, ask_all
 from meiva_meta_harness.fleet.listener import PeerRoute
-from meiva_meta_harness.fleet.pull import PULL_TIMEOUT_S, pull
 from meiva_meta_harness.host.net.peer_exchange import PeerErrorReply
 from meiva_meta_harness.host.net.read_snapshot import PeerRead
 
@@ -121,7 +121,7 @@ class HostStatusPeer:
         return None
 
     async def observations(self, nodes: frozenset[str]) -> PeerRead[HostStatusAck]:
-        return await pull(
+        return await ask_all(
             self.exchange,
             nodes,
             HOST_STATUS_PEER_PATH,
@@ -131,7 +131,7 @@ class HostStatusPeer:
         )
 
     async def balances(self, nodes: frozenset[str]) -> PeerRead[PeerBalances]:
-        return await pull(
+        return await ask_all(
             self.exchange,
             nodes,
             HOST_BALANCES_PEER_PATH,

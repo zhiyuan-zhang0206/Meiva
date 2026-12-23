@@ -55,6 +55,8 @@ class FleetAliasReply(_Wire):
     """The answering host's settled and reserved aliases; `accepted` answers a reserve."""
 
     node: HostName
+    # The Hosts the answering one is configured with, itself included.
+    members: tuple[HostName, ...]
     settled: Aliases
     reserved: Aliases
     accepted: bool = True

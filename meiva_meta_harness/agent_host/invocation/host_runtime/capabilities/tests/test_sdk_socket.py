@@ -46,6 +46,7 @@ from meiva.support.host_sdk import (
     SetSteps,
     SpawnAgent,
 )
+from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentHome
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities import sdk_routes
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.bindings import (
     ScheduleProcessCaller,
@@ -498,8 +499,9 @@ class _InternalLookupDelivery(RecordedDelivery):
         kind: InboxKind,
         payload_json: str | None = None,
         delivery: InboxDelivery | None = None,
+        home: AgentHome | None = None,
     ) -> object:
-        del source, target, operation_key, content, kind, payload_json, delivery
+        del source, target, operation_key, content, kind, payload_json, delivery, home
         raise LookupError("internal delivery failure")
 
 

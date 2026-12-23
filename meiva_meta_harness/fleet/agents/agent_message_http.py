@@ -27,6 +27,7 @@ from meiva_meta_harness.host.net.peer_exchange import (
     PeerErrorReply,
     PeerReplyTooLargeError,
     PeerUnreachableError,
+    classified_send,
     open_peer_stream,
     post_peer_bytes,
 )
@@ -59,13 +60,15 @@ class AgentMessagePeerExchange:
     bearer_token: str | None = None
 
     async def __call__(self, packet: AgentMessagePacket) -> AgentMessagePacket:
-        raw = await self.post_peer(
-            packet.audience,
-            AGENT_MESSAGE_PEER_PATH,
-            encode_agent_message(packet),
-            limit=MAX_AGENT_MESSAGE_PACKET_BYTES,
-            timeout_s=(CATALOGUE_CHECK_TIMEOUT_S if packet.action in SPAWN_ACTIONS else None),
-        )
+        """Send one packet to the Host it names; fails as `classified_send` says."""
+        with classified_send():
+            raw = await self.post_peer(
+                packet.audience,
+                AGENT_MESSAGE_PEER_PATH,
+                encode_agent_message(packet),
+                limit=MAX_AGENT_MESSAGE_PACKET_BYTES,
+                timeout_s=(CATALOGUE_CHECK_TIMEOUT_S if packet.action in SPAWN_ACTIONS else None),
+            )
         return decode_agent_message(raw)
 
     async def _url(self, node: str, path: str) -> httpx.URL:
