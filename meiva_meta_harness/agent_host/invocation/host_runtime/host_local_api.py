@@ -4,7 +4,6 @@ from collections import defaultdict
 from collections.abc import Awaitable, Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import datetime
-from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from typing import Literal, Protocol, Self
 from uuid import UUID
@@ -30,7 +29,6 @@ from base.api_contracts.conversation.live_chat import (
 from base.api_contracts.identity import parse_agent_uuid
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
-    RosterCache,
     not_started,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
@@ -39,7 +37,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_dire
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import no_alias
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
     on_user_roster,
-    read_user_choice,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.contracts import (
     RosterFocus,
@@ -63,7 +60,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     WorkerIdentity,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roster import (
-    AgentRoute,
     ClusterLiveness,
     ReadWorkerObservations,
     solve_agent,
@@ -140,6 +136,17 @@ class ReadActivity(Protocol):
         include_schedules: bool,
         include_workers: bool = False,
     ) -> LiveUserAgent | None: ...
+
+
+class ReadActivities(Protocol):
+    async def __call__(
+        self,
+        agents: Sequence[UUID],
+        capabilities: LiveOperations,
+        *,
+        include_schedules: bool,
+        include_workers: bool = False,
+    ) -> tuple[LiveUserAgent, ...]: ...
 
 
 _JSON_OBJECT: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
@@ -238,14 +245,13 @@ class HostLocalAPI:
     apply: ApplyUser
     local_agents: Callable[[], Sequence[UUID]]
     activity: ReadActivity
+    activities: ReadActivities
+    choices: Callable[[Sequence[UUID]], Awaitable[Mapping[UUID, bool | None]]]
     local_children: ReadWorkerObservations
     workers: Mapping[UUID, WorkerIdentity] = field(default_factory=dict[UUID, WorkerIdentity])
     alias_for: Callable[[UUID], int | None] = no_alias
     agent_rows: ReadAgentRows | None = None
     local_notifications: LocalNotificationSnapshot | None = None
-    roster_choices: RosterCache[tuple[UUID, bool | None]] = field(
-        default_factory=RosterCache[tuple[UUID, bool | None]], init=False
-    )
 
     @property
     def node(self) -> str:
@@ -285,7 +291,7 @@ class HostLocalAPI:
         except ValueError:
             return _error_answer(400, "user live roster takes only a focus")
         try:
-            local = await self.local_roster(focus)
+            local = await self.local_roster(*(() if focus is None else (focus,)))
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return roster_unavailable()
         return roster_answer(focus, (local,), ())
@@ -387,22 +393,15 @@ class HostLocalAPI:
     # A roster answer grows with what it shows, not with the registry: it carries the birth
     # edges above the Agents it mentions, and every nesting (the user writes those one by one).
     # A chain that leaves this Host is finished by the reader, which asks `local_births`.
-    async def local_roster(self, focus: RosterFocus | None) -> LocalRosterSnapshot:
-        slots = asyncio.Semaphore(8)
-
-        async def row(route: AgentRoute) -> LiveUserAgent | None:
-            async with slots:
-                return await self.activity(
-                    route.agent,
-                    live_operations(),
-                    include_schedules=True,
-                    include_workers=True,
-                )
-
+    async def local_roster(self, *focuses: RosterFocus) -> LocalRosterSnapshot:
+        """This Host's own rows; `focuses` are listed even if hidden."""
         async with asyncio.timeout(SNAPSHOT_TIMEOUT_S):
-            routes = await self._local_routes(focus)
-            results = await asyncio.gather(*(row(route) for route in routes))
-            agents = tuple(item for item in results if item is not None)
+            agents = await self.activities(
+                await self._listed_agents(focuses),
+                live_operations(),
+                include_schedules=True,
+                include_workers=True,
+            )
             birth, nested = await asyncio.to_thread(self._local_links)
             linked = effective_parents(birth, nested)
             tops = set(linked.values()) - linked.keys() - {a.agent for a in agents}
@@ -440,33 +439,18 @@ class HostLocalAPI:
     # meiva:note
     # The roster's own rows: every local Agent except hidden workers, which reach the roster as
     # their parent's worker observations instead. A host carries thousands of finished hidden
-    # workers; reading each one's activity row overran the roster deadline, so the local node
-    # reported itself incomplete in its own answer. The user's choice is therefore read in the
-    # cached roster pass. The user's focus is listed even if hidden.
-    async def _local_routes(self, focus: RosterFocus | None) -> list[AgentRoute]:
-        agents = self._agents_here()
-
-        def project(agent: UUID, conn: Connection, _state: object) -> tuple[UUID, bool | None]:
-            return agent, read_user_choice(conn)
-
-        choices = await asyncio.to_thread(
-            lambda: list(
-                self.writes.read_roster_snapshots(agents, project, cache=self.roster_choices)
-            )
-        )
+    # workers, so only the listed ones get a row. The user's focus is listed even if hidden.
+    async def _listed_agents(self, focuses: Sequence[RosterFocus]) -> tuple[UUID, ...]:
+        choices = await self.choices(self._agents_here())
 
         def listed(agent: UUID, *, choice: bool | None) -> bool:
             identity = self.workers.get(agent)
             born = identity is None or identity.born_displayed
             if on_user_roster(born_displayed=born, choice=choice):
                 return True
-            return focus is not None and focus.matches(agent, self.alias_for(agent))
+            return any(focus.matches(agent, self.alias_for(agent)) for focus in focuses)
 
-        return [
-            AgentRoute(agent, self.node)
-            for agent, choice in choices
-            if listed(agent, choice=choice)
-        ]
+        return tuple(agent for agent, choice in choices.items() if listed(agent, choice=choice))
 
 
 def _solve_nested(
@@ -580,6 +564,8 @@ def build_local_api(
         apply,
         local_agents,
         activity.read,
+        activity.read_many,
+        activity.choices,
         activity.children,
         workers=activity.workers,
         alias_for=activity.alias_for,

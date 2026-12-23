@@ -322,7 +322,7 @@ class UserRelay:
         deadline = asyncio.get_running_loop().time() + PULL_TIMEOUT_S
         try:
             local, remote = await asyncio.gather(
-                self.local.local_roster(focus),
+                self.local.local_roster(*(() if focus is None else (focus,))),
                 ask_all(
                     self.exchange,
                     self._remote_hosts(),
@@ -534,7 +534,9 @@ class UserRelay:
         if request is None:
             return _peer_refused()
         try:
-            reply = (await self.local.local_roster(request.focus)).wire()
+            reply = (
+                await self.local.local_roster(*(() if request.focus is None else (request.focus,)))
+            ).wire()
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _unavailable()
         return (200, reply, _JSON_CONTENT) if len(reply) <= MAX_USER_REPLY else _unavailable()

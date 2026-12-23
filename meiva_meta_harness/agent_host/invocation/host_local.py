@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from collections.abc import Callable, Container, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
@@ -245,19 +246,22 @@ type _FileStamp = tuple[int, int, int]
 type DatabaseStamp = tuple[_FileStamp, _FileStamp | None]
 
 
-def _file_stamp(path: Path) -> _FileStamp | None:
+def _file_stamp(path: str) -> _FileStamp | None:
     try:
-        st = path.stat()
+        st = os.stat(path)  # noqa: PTH116 (the comment above `_db_stamp`)
     except FileNotFoundError:
         return None
     return st.st_ino, st.st_mtime_ns, st.st_size
 
 
-def _db_stamp(database: Path) -> DatabaseStamp | None:
+# Strings, not `Path`: a roster takes thousands of these in one pass.
+def _db_stamp(database: str) -> DatabaseStamp | None:
     main = _file_stamp(database)
     if main is None:
         return None
-    return main, _file_stamp(database.with_name(f"{database.name}-wal"))
+    wal = _file_stamp(f"{database}-wal")
+    # A reader may create the WAL; an empty one holds nothing.
+    return main, None if wal is None or wal[2] == 0 else wal
 
 
 @dataclass(frozen=True, slots=True)
@@ -370,22 +374,31 @@ class HostLocalWrites:
         so a roster over thousands of finished workers costs file stats, not database opens.
         `project` must then depend only on the database and on facts fixed for the Agent.
         """
-        if not agents:
-            return
-        rows = self.read_hosted(agents)
+        if agents:
+            for _, row in self.read_keyed(agents, project, cache, self.read_hosted(agents)):
+                yield row
+
+    def read_keyed[Row](
+        self,
+        agents: Sequence[UUID],
+        project: Callable[[UUID, Connection, Hosted], Row | None],
+        cache: RosterCache[Row] | None,
+        rows: Mapping[UUID, Hosted],
+    ) -> Generator[tuple[UUID, Row]]:
+        """`read_roster_snapshots` over registry rows already read, with each Agent's ID."""
+        state = str(self.node.agent_state_dir)
         for agent in agents:
             found = rows.get(agent)
             if found is None:
                 continue
-            database = self._agent_database(agent)
-            stamp = _db_stamp(database)
+            stamp = _db_stamp(f"{state}/{agent}/agent.db")
             if stamp is None:
                 continue
             if cache is not None and (hit := cache.get(agent, stamp)) is not None:
                 row = hit.row
             else:
                 try:
-                    row = self._read_roster_row(agent, database, found, project)
+                    row = self._read_roster_row(agent, self._agent_database(agent), found, project)
                 except (NotCurrentHostError, OSError, SQLiteError, ValueError) as error:
                     _log.debug(
                         "Roster snapshot unavailable for agent %s: %s", agent, type(error).__name__
@@ -394,7 +407,7 @@ class HostLocalWrites:
                 if cache is not None:
                     cache.put(agent, stamp, row)
             if row is not None:
-                yield row
+                yield agent, row
 
     def _read_roster_row[Row](
         self,

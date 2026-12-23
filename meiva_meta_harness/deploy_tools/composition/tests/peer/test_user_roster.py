@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -192,6 +192,8 @@ async def test_live_roster_isolates_an_unavailable_host(
                 apply=_unused,
                 local_agents=lambda: fleet.mini,
                 activity=activity.read,
+                activities=activity.read_many,
+                choices=activity.choices,
                 local_children=children,
             ),
             exchange=exchange,
@@ -249,6 +251,8 @@ async def test_route_and_roster_read_committed_snapshots_while_writers_hold_lock
             apply=_unused,
             local_agents=lambda: (agent,),
             activity=activity.read,
+            activities=activity.read_many,
+            choices=activity.choices,
             local_children=activity.children,
         ),
         exchange=None,
@@ -285,11 +289,13 @@ async def test_the_roster_keeps_an_agent_held_for_a_move(tmp_path: Path) -> None
         apply=_unused,
         local_agents=lambda: (),
         activity=activity.read,
+        activities=activity.read_many,
+        choices=activity.choices,
         local_children=activity.children,
     )
     writes.pause(agent)
 
-    assert [row.agent for row in (await api.local_roster(None)).agents] == [agent]
+    assert [row.agent for row in (await api.local_roster()).agents] == [agent]
 
 
 async def test_user_activity_caches_unchanged_worker_snapshots(tmp_path: Path) -> None:
@@ -358,6 +364,28 @@ def _hidden_worker_relay(
             parent=LiveAgentParent(agent=parent) if agent == hidden else None,
         )
 
+    async def activities(
+        agents: Sequence[UUID],
+        capabilities: LiveOperations,
+        *,
+        include_schedules: bool,
+        include_workers: bool = False,
+    ) -> tuple[LiveUserAgent, ...]:
+        return tuple(
+            [
+                await activity(
+                    agent,
+                    capabilities,
+                    include_schedules=include_schedules,
+                    include_workers=include_workers,
+                )
+                for agent in agents
+            ]
+        )
+
+    async def choices(agents: Sequence[UUID]) -> dict[UUID, bool | None]:
+        return dict.fromkeys(agents)
+
     async def children(*_roots: UUID, include_visible: bool = False) -> tuple[()]:
         del include_visible
         return ()
@@ -368,6 +396,8 @@ def _hidden_worker_relay(
             apply=_unused,
             local_agents=lambda: (parent, hidden),
             activity=activity,
+            activities=activities,
+            choices=choices,
             local_children=children,
             workers={hidden: WorkerIdentity(parent, "worker", False, None)},
             alias_for={hidden: 77}.get,
@@ -436,6 +466,11 @@ async def test_roster_skips_missing_ancestors_across_hosts(tmp_path: Path) -> No
             parent=LiveAgentParent(agent=archived) if agent == child else None,
         )
 
+    async def activities(
+        agents: Sequence[UUID], capabilities: LiveOperations, **_kw: object
+    ) -> tuple[LiveUserAgent, ...]:
+        return tuple([await activity(agent, capabilities) for agent in agents])
+
     async def transport(request: httpx.Request) -> httpx.Response:
         requests.append(request.url.path)
         reply = LocalRosterSnapshot(
@@ -448,7 +483,7 @@ async def test_roster_skips_missing_ancestors_across_hosts(tmp_path: Path) -> No
     ) as client:
         relay = replace(
             relay,
-            local=replace(relay.local, activity=activity, workers={}),
+            local=replace(relay.local, activity=activity, activities=activities, workers={}),
             exchange=AgentMessagePeerExchange(client, lambda node: httpx.URL(f"http://{node}")),
             peer_nodes=frozenset({"air"}),
         )

@@ -72,6 +72,8 @@ class _Host:
             apply=_unused,
             local_agents=lambda: agents,
             activity=activity.read,
+            activities=activity.read_many,
+            choices=activity.choices,
             local_children=activity.children,
             workers=activity.workers,
         )
@@ -85,7 +87,7 @@ class _Host:
             )
 
     async def roster(self, *peers: LocalRosterSnapshot) -> dict[UUID, Mapping[str, JsonValue]]:
-        snapshot = await self.api.local_roster(None)
+        snapshot = await self.api.local_roster()
         status, body, _ = roster_answer(None, (snapshot, *peers), ())
         assert status == 200
         rows = _ROWS.validate_python(_REPLY.validate_json(body)["agents"])

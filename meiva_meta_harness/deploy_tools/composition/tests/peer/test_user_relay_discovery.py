@@ -121,6 +121,8 @@ def _relay(
             apply=routes.apply_user,
             local_agents=lambda: tuple(hosted),
             activity=activity.read,
+            activities=activity.read_many,
+            choices=activity.choices,
             local_children=activity.children,
             agent_rows=routes.read_agent_rows,
         ),

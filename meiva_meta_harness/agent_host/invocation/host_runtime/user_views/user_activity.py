@@ -1,14 +1,11 @@
 import asyncio
 import re
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from hashlib import sha256
-from pathlib import Path
 from sqlite3 import Connection
-from sqlite3 import Error as SQLiteError
-from threading import Lock
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
@@ -17,7 +14,6 @@ from base.api_contracts.agent_liveness import (
 )
 from base.api_contracts.conversation.live_chat import (
     ActiveSchedule,
-    ChatViewState,
     LiveAgentParent,
     LiveContextUsage,
     LiveDescendant,
@@ -31,22 +27,19 @@ from base.api_contracts.harness.values import AttachedRunStatus
 from base.lm.harness import ContextUsage
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from meiva.support.host_sdk import ShellSessionRow
-from meiva_meta_harness.agent_host.invocation.directory_activity import read_last_activity
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
+    RosterCache,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
-    effective_label,
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_record import (
+    AgentRecord,
+    read_record,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
     on_user_roster,
-    read_chat_view,
-    read_user_choice,
 )
-from meiva_meta_harness.agent_host.invocation.host_schedules.store import read_schedules
 from meiva_meta_harness.agent_host.invocation.hosted.rows import Hosted, Runner
-from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 
 _STATUS_ORDER = {"running": 0, "error": 1, "scheduled": 2, "stopped": 3}
 
@@ -55,23 +48,7 @@ _SAFE_TOKEN_RE = re.compile(r"[^A-Za-z0-9_.:-]+")
 _MAX_TOKEN_LEN = 112
 
 type LiveScheduleWork = Callable[[UUID], Awaitable[tuple[BackgroundItem, ...]]]
-type _WorkerStamp = tuple[int, int, int, int]
-type _CachedWorker = LiveDescendant | None
-type _WorkerCacheEntry = tuple[_WorkerStamp, _CachedWorker, AttachedRunStatus | None]
-
-
-def _worker_db_stamp(agent_state_dir: Path, agent: UUID) -> _WorkerStamp | None:
-    db = agent_state_dir / str(agent) / "agent.db"
-    try:
-        db_stat = db.stat()
-    except OSError:
-        return None
-    try:
-        wal_stat = db.with_name("agent.db-wal").stat()
-        wal = (wal_stat.st_mtime_ns, wal_stat.st_size)
-    except OSError:
-        wal = (0, 0)
-    return (db_stat.st_mtime_ns, db_stat.st_size, wal[0], wal[1])
+type _WorkerKey = tuple[AgentRecord, WorkerIdentity, Runner, int | None, int, bool, bool]
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +78,16 @@ def worker_identity(entry: AgentConfig) -> WorkerIdentity | None:
 
 
 @dataclass(frozen=True, slots=True)
+class _Read:
+    """What one pass reads before it builds rows."""
+
+    hosted: Mapping[UUID, Hosted]
+    records: Mapping[UUID, AgentRecord]
+    shells: Mapping[UUID, int]
+    children: Mapping[UUID, Mapping[UUID, WorkerIdentity]]
+
+
+@dataclass(frozen=True, slots=True)
 class UserActivity:
     writes: HostLocalWrites
     agents: Mapping[UUID, Harness]
@@ -120,10 +107,12 @@ class UserActivity:
     running_turn_id: Callable[[UUID], str | None] = field(kw_only=True)
     has_workspace: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
     last_contact: Callable[[UUID], datetime | None] | None = field(default=None, kw_only=True)
-    _worker_cache: dict[UUID, _WorkerCacheEntry] = field(
+    records: RosterCache[AgentRecord] = field(
+        default_factory=RosterCache[AgentRecord], init=False, repr=False, compare=False
+    )
+    _workers_built: dict[UUID, tuple[_WorkerKey, LiveDescendant]] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
-    _cache_lock: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
 
     async def read(
         self,
@@ -133,194 +122,207 @@ class UserActivity:
         include_schedules: bool,
         include_workers: bool = False,
     ) -> LiveUserAgent | None:
-        row = await asyncio.to_thread(
-            self._read,
-            agent,
+        rows = await self.read_many(
+            (agent,),
             capabilities,
             include_schedules=include_schedules,
-            include_shells=include_workers,
+            include_workers=include_workers,
         )
-        if row is None:
-            return None
-        harness_items = (
-            await self.schedule_work(agent) if include_schedules or include_workers else ()
+        return rows[0] if rows else None
+
+    # meiva:note
+    # One pass for a whole list: one registry query, one query for all shell counts, one index of
+    # who is below whom, and an agent.db is opened only when it changed. The Agent list is
+    # rebuilt on every change, so a cost paid once per row is paid hundreds of times a second.
+    async def read_many(
+        self,
+        agents: Sequence[UUID],
+        capabilities: LiveOperations,
+        *,
+        include_schedules: bool,
+        include_workers: bool = False,
+    ) -> tuple[LiveUserAgent, ...]:
+        """The rows of those of `agents` this Host runs as active."""
+        read, rows, workers = await asyncio.to_thread(
+            self._read_rows,
+            agents,
+            capabilities,
+            include_schedules=include_schedules,
+            include_workers=include_workers,
         )
+        items: dict[UUID, tuple[BackgroundItem, ...]] = {}
+        wanted = (
+            {row.agent for row in rows} if include_schedules or include_workers else set[UUID]()
+        )
+        for agent in wanted | {one for found in workers.values() for one in found}:
+            items[agent] = await self.schedule_work(agent)
+        return tuple(
+            self._complete(
+                row,
+                items,
+                read,
+                workers.get(row.agent),
+                include_schedules=include_schedules,
+                include_workers=include_workers,
+            )
+            for row in rows
+        )
+
+    def _complete(
+        self,
+        row: LiveUserAgent,
+        items: Mapping[UUID, tuple[BackgroundItem, ...]],
+        read: _Read,
+        workers: Mapping[UUID, WorkerIdentity] | None,
+        *,
+        include_schedules: bool,
+        include_workers: bool,
+    ) -> LiveUserAgent:
+        """Add what the Agent's harness and the Agents below it run."""
+        harness_items = items.get(row.agent, ())
         if include_schedules:
             schedules = _combine_schedules(row.active_schedules, harness_items)
             row = row.model_copy(update={"active_schedules": schedules})
-        if include_workers:
-            harness_shells = _harness_shells(harness_items, harness=row.harness)
-            combined_shells = (*(row.shells or ()), *harness_shells)
-            own_descendants = _harness_descendants(
-                harness_items, harness=row.harness, node=row.node
-            )
-            row = row.model_copy(
-                update={
-                    "shells": combined_shells or None,
-                    "active_shells_count": row.active_shells_count + len(harness_shells),
-                    "has_live_background": _has_turn(harness_items),
-                    "descendants": own_descendants or None,
-                }
-            )
-            return await self._with_workers(row)
-        return row
-
-    async def _with_workers(self, row: LiveUserAgent) -> LiveUserAgent:
-        identities = self._descendant_identities((row.agent,))
+        if not include_workers:
+            return row
+        harness_shells = _harness_shells(harness_items, harness=row.harness)
+        combined_shells = (*(row.shells or ()), *harness_shells)
+        own_descendants = _harness_descendants(harness_items, harness=row.harness, node=row.node)
+        identities = dict(workers or {})
         own_identity = self.workers.get(row.agent)
         if own_identity is not None:
             identities[row.agent] = own_identity
-        workers, harness = await self._read_workers(identities)
-        own_worker = workers.pop(row.agent, None)
+        below, harness = self._with_harness(identities, read, items)
+        own_worker = below.pop(row.agent, None)
         # The row carries its own harness's descendants itself.
         _ = harness.pop(row.agent, None)
         return row.model_copy(
             update={
-                "worker_observations": _observations(workers, harness, identities) or None,
+                "shells": combined_shells or None,
+                "active_shells_count": row.active_shells_count + len(harness_shells),
+                "has_live_background": _has_turn(harness_items),
+                "descendants": own_descendants or None,
+                "worker_observations": _observations(below, harness, identities) or None,
                 "worker": own_worker,
             }
         )
 
+    async def choices(self, agents: Sequence[UUID]) -> dict[UUID, bool | None]:
+        """Whether the user showed or hid each of `agents`; one without a database is absent."""
+
+        def read() -> dict[UUID, bool | None]:
+            hosted = self.writes.read_hosted(agents)
+            return {a: record.choice for a, record in self._records(agents, hosted).items()}
+
+        return await asyncio.to_thread(read)
+
     async def children(
         self, *roots: UUID, include_visible: bool = False
     ) -> tuple[WorkerObservation, ...]:
-        identities = self._descendant_identities(roots, include_visible=include_visible)
-        workers, harness = await self._read_workers(identities)
+        def read() -> tuple[dict[UUID, WorkerIdentity], _Read]:
+            index = self._children_index(include_visible=include_visible)
+            identities = _below(roots, index)
+            hosted = self.writes.read_hosted(tuple(identities))
+            return identities, _Read(
+                hosted,
+                self._records(tuple(identities), hosted),
+                self._running_shells(identities),
+                index,
+            )
+
+        identities, found = await asyncio.to_thread(read)
+        items = {agent: await self.schedule_work(agent) for agent in identities}
+        workers, harness = self._with_harness(identities, found, items)
         return _observations(workers, harness, identities)
 
-    def _descendant_identities(
-        self, roots: tuple[UUID, ...], *, include_visible: bool = False
-    ) -> dict[UUID, WorkerIdentity]:
+    def _children_index(
+        self, *, include_visible: bool = False
+    ) -> Mapping[UUID, Mapping[UUID, WorkerIdentity]]:
         children: defaultdict[UUID, dict[UUID, WorkerIdentity]] = defaultdict(dict)
         for agent, identity in tuple(self.workers.items()):
             if include_visible or not identity.born_displayed:
                 for above in identity.above:
                     children[above][agent] = identity
+        return children
 
-        found: dict[UUID, WorkerIdentity] = {}
-        visited = set(roots)
-        pending = list(roots)
-        while pending:
-            for agent, identity in children.pop(pending.pop(), {}).items():
-                if agent not in visited:
-                    found[agent] = identity
-                    visited.add(agent)
-                    pending.append(agent)
-        return found
+    def _records(
+        self, agents: Sequence[UUID], hosted: Mapping[UUID, Hosted]
+    ) -> dict[UUID, AgentRecord]:
+        def project(agent: UUID, conn: Connection, row: Hosted) -> AgentRecord:
+            attached = (
+                None
+                if self.read_attached_in_conn is None
+                else self.read_attached_in_conn(agent, conn, row.runner)
+            )
+            return read_record(conn, attached)
 
-    async def _read_workers(
+        return dict(self.writes.read_keyed(agents, project, self.records, hosted))
+
+    def _read_rows(
+        self,
+        agents: Sequence[UUID],
+        capabilities: LiveOperations,
+        *,
+        include_schedules: bool,
+        include_workers: bool,
+    ) -> tuple[_Read, tuple[LiveUserAgent, ...], dict[UUID, dict[UUID, WorkerIdentity]]]:
+        run = tuple(agent for agent in agents if agent in self.agents)
+        index: Mapping[UUID, Mapping[UUID, WorkerIdentity]] = (
+            self._children_index() if include_workers else {}
+        )
+        workers = {agent: _below((agent,), index) for agent in run} if include_workers else {}
+        below = {
+            one: identity
+            for found in workers.values()
+            for one, identity in found.items()
+            if one in self.agents
+        }
+        # A worker's own row entry is built from its identity, also when nothing is above it here.
+        below |= {
+            agent: identity
+            for agent in run
+            if include_workers and (identity := self.workers.get(agent)) is not None
+        }
+        every = tuple(dict.fromkeys((*run, *below)))
+        hosted = self.writes.read_hosted(every)
+        read = _Read(hosted, self._records(every, hosted), self._running_shells(every), index)
+        rows = tuple(
+            self._project_activity(
+                agent,
+                read,
+                self.agents[agent],
+                capabilities,
+                include_schedules=include_schedules,
+                include_shells=include_workers,
+            )
+            for agent in run
+            if (found := hosted.get(agent)) is not None and found.active and agent in read.records
+        )
+        return read, rows, workers
+
+    def _with_harness(
         self,
         identities: Mapping[UUID, WorkerIdentity],
+        read: _Read,
+        items: Mapping[UUID, tuple[BackgroundItem, ...]],
     ) -> tuple[dict[UUID, LiveDescendant], dict[UUID, tuple[LiveDescendant, ...]]]:
         """The worker Agents, and what each one's own harness runs below it."""
-        snapshots = await asyncio.to_thread(self._snapshot_workers, identities)
         workers: dict[UUID, LiveDescendant] = {}
         harness: dict[UUID, tuple[LiveDescendant, ...]] = {}
-        for worker in snapshots:
-            if worker.agent is None:
+        for agent, identity in identities.items():
+            hosted, record = read.hosted.get(agent), read.records.get(agent)
+            if hosted is None or not hosted.active or record is None:
                 continue
-            items = await self.schedule_work(worker.agent)
+            worker = self._worker(agent, identity, record, hosted.runner, read.shells.get(agent, 0))
+            work = items.get(agent, ())
             listed = worker
             if worker.active_shells_count and self.shell_rows is not None:
-                shells = tuple(_platform_shell(row) for row in self.shell_rows(worker.agent))
+                shells = tuple(_platform_shell(row) for row in self.shell_rows(agent))
                 listed = worker.model_copy(update={"shells": shells})
-            provenance = self.agents[worker.agent]
-            workers[worker.agent] = _with_harness_activity(listed, items, harness=provenance)
-            harness[worker.agent] = _harness_descendants(
-                items, harness=provenance, node=worker.node
-            )
+            provenance = self.agents[agent]
+            workers[agent] = _with_harness_activity(listed, work, harness=provenance)
+            harness[agent] = _harness_descendants(work, harness=provenance, node=worker.node)
         return workers, harness
-
-    def _snapshot_workers(
-        self,
-        identities: Mapping[UUID, WorkerIdentity],
-    ) -> tuple[LiveDescendant, ...]:
-        agents = [agent for agent in identities if agent in self.agents]
-        if not agents:
-            return ()
-        state_dir = self.writes.node.agent_state_dir
-        hits, misses = self._partition_cached_workers(agents, state_dir)
-        # One read for all of them: a Host can have thousands of hidden workers.
-        shells = self._running_shells(agents)
-        if misses:
-            hits.update(self._populate_worker_cache(misses, identities, state_dir, shells))
-        return self._collect_worker_results(agents, hits, identities, shells)
-
-    def _partition_cached_workers(
-        self, agents: list[UUID], state_dir: Path
-    ) -> tuple[
-        dict[UUID, tuple[_CachedWorker, AttachedRunStatus | None]], dict[UUID, _WorkerStamp]
-    ]:
-        hits: dict[UUID, tuple[_CachedWorker, AttachedRunStatus | None]] = {}
-        misses: dict[UUID, _WorkerStamp] = {}
-        with self._cache_lock:
-            for agent in agents:
-                stamp = _worker_db_stamp(state_dir, agent)
-                if stamp is None:
-                    continue
-                cached = self._worker_cache.get(agent)
-                if cached is not None and cached[0] == stamp:
-                    hits[agent] = (cached[1], cached[2])
-                else:
-                    misses[agent] = stamp
-        return hits, misses
-
-    def _populate_worker_cache(
-        self,
-        misses: Mapping[UUID, _WorkerStamp],
-        identities: Mapping[UUID, WorkerIdentity],
-        state_dir: Path,
-        shells: Mapping[UUID, int],
-    ) -> dict[UUID, tuple[_CachedWorker, AttachedRunStatus | None]]:
-        loaded = self._load_uncached_workers(tuple(misses), identities, shells)
-        with self._cache_lock:
-            for agent, (entry, attached) in loaded.items():
-                stamp = _worker_db_stamp(state_dir, agent) or misses[agent]
-                self._worker_cache[agent] = (stamp, entry, attached)
-        return loaded
-
-    def _collect_worker_results(
-        self,
-        agents: list[UUID],
-        hits: Mapping[UUID, tuple[_CachedWorker, AttachedRunStatus | None]],
-        identities: Mapping[UUID, WorkerIdentity],
-        shells: Mapping[UUID, int],
-    ) -> tuple[LiveDescendant, ...]:
-        results: list[LiveDescendant] = []
-        for agent in agents:
-            worker, attached = hits.get(agent, (None, None))
-            if worker is not None:
-                results.append(
-                    self._refresh_worker_identity(
-                        worker, identities[agent], attached, shells=shells.get(agent, 0)
-                    )
-                )
-        return tuple(results)
-
-    def _load_uncached_workers(
-        self,
-        agents: tuple[UUID, ...],
-        identities: Mapping[UUID, WorkerIdentity],
-        shells: Mapping[UUID, int],
-    ) -> dict[UUID, tuple[_CachedWorker, AttachedRunStatus | None]]:
-        loaded: dict[UUID, tuple[_CachedWorker, AttachedRunStatus | None]] = {}
-
-        def project(
-            agent: UUID, conn: Connection, hosted: Hosted
-        ) -> tuple[UUID, tuple[_CachedWorker, AttachedRunStatus | None]]:
-            if not hosted.active:
-                return agent, (None, None)
-            worker = self._worker(
-                agent, identities[agent], conn, hosted.runner, shells=shells.get(agent, 0)
-            )
-            return agent, worker
-
-        try:
-            for agent, entry in self.writes.read_roster_snapshots(agents, project):
-                loaded[agent] = entry
-        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-            return loaded
-        return loaded
 
     def _running_shells(self, agents: Iterable[UUID]) -> Mapping[UUID, int]:
         return {} if self.shell_counts is None else self.shell_counts(agents)
@@ -337,118 +339,51 @@ class UserActivity:
             return effective != "unavailable", effective == "running"
         return True, self.running_turn_id(agent) is not None
 
-    def _refresh_worker_identity(
-        self,
-        worker: LiveDescendant,
-        identity: WorkerIdentity,
-        attached: AttachedRunStatus | None,
-        *,
-        shells: int,
-    ) -> LiveDescendant:
-        if worker.agent is None:
-            return worker
-        reachable, working = self._foreground_state(worker.agent, attached)
-        status = "running" if working else "idling"
-        is_active = working or shells > 0 or worker.active_schedules_count > 0
-        liveness = derive_state(reachable=reachable, working=working, active=is_active)
-        if (
-            worker.status == status
-            and worker.working == working
-            and worker.active == is_active
-            and worker.liveness == liveness
-            and worker.active_shells_count == shells
-            and worker.model == identity.model
-        ):
-            return worker
-        return worker.model_copy(
-            update={
-                "model": identity.model,
-                "active_shells_count": shells,
-                "status": status,
-                "working": working,
-                "active": is_active,
-                "liveness": liveness,
-            }
-        )
-
     def _worker(
         self,
         agent: UUID,
         identity: WorkerIdentity,
-        conn: Connection,
+        record: AgentRecord,
         runner: Runner,
-        *,
         shells: int,
-    ) -> tuple[LiveDescendant, AttachedRunStatus | None]:
+    ) -> LiveDescendant:
         alias = self.alias_for(agent)
-        node = self.writes.node.local_node
-        platform = None if alias is None else _read_agent_schedules(conn)
-        attached = (
-            None
-            if self.read_attached_in_conn is None
-            else self.read_attached_in_conn(agent, conn, runner)
-        )
-        reachable, working = self._foreground_state(agent, attached)
+        reachable, working = self._foreground_state(agent, record.attached)
+        key = (record, identity, runner, alias, shells, reachable, working)
+        if (built := self._workers_built.get(agent)) is not None and built[0] == key:
+            return built[1]
+        platform = None if alias is None else record.schedules
         schedules = len(platform or ())
         is_active = working or shells > 0 or schedules > 0
-        return (
-            LiveDescendant(
-                agent=agent,
-                alias=None if alias is None else str(alias),
-                label=effective_label(conn, identity.label),
-                status="running" if working else "idling",
-                harness=self.agents[agent],
-                node=node,
-                model=identity.model,
-                last_active_at=read_last_activity(conn),
-                display_to_user=on_user_roster(
-                    born_displayed=identity.born_displayed, choice=read_user_choice(conn)
-                ),
-                active_schedules=platform or None,
-                active_shells_count=shells,
-                active_schedules_count=schedules,
-                working=working,
-                active=is_active,
-                liveness=derive_state(reachable=reachable, working=working, active=is_active),
+        worker = LiveDescendant(
+            agent=agent,
+            alias=None if alias is None else str(alias),
+            label=record.label_or(identity.label),
+            status="running" if working else "idling",
+            harness=self.agents[agent],
+            node=self.writes.node.local_node,
+            model=identity.model,
+            last_active_at=record.last_activity,
+            display_to_user=on_user_roster(
+                born_displayed=identity.born_displayed, choice=record.choice
             ),
-            attached,
+            active_schedules=platform or None,
+            active_shells_count=shells,
+            active_schedules_count=schedules,
+            working=working,
+            active=is_active,
+            liveness=derive_state(reachable=reachable, working=working, active=is_active),
         )
-
-    def _read(
-        self,
-        agent: UUID,
-        capabilities: LiveOperations,
-        *,
-        include_schedules: bool,
-        include_shells: bool = False,
-    ) -> LiveUserAgent | None:
-        harness = self.agents.get(agent)
-        if harness is None:
-            return None
-
-        def project(_agent: UUID, conn: Connection, hosted: Hosted) -> LiveUserAgent | None:
-            if not hosted.active:
-                return None
-            return self._project_activity(
-                agent,
-                conn,
-                hosted,
-                harness,
-                capabilities,
-                include_schedules=include_schedules,
-                include_shells=include_shells,
-            )
-
-        rows = tuple(self.writes.read_roster_snapshots((agent,), project))
-        return rows[0] if rows else None
+        self._workers_built[agent] = (key, worker)
+        return worker
 
     def _project_shells(
-        self, agent: UUID, *, include_shells: bool
+        self, agent: UUID, count: int, *, include_shells: bool
     ) -> tuple[tuple[LiveShell, ...], int]:
-        if include_shells and self.shell_rows is not None:
+        if include_shells and count and self.shell_rows is not None:
             platform_shells = tuple(_platform_shell(item) for item in self.shell_rows(agent))
             return platform_shells, len(platform_shells)
-        return (), self._running_shells((agent,)).get(agent, 0)
+        return (), count
 
     def _parent(self, agent: UUID) -> LiveAgentParent | None:
         identity = self.workers.get(agent)
@@ -461,34 +396,27 @@ class UserActivity:
         identity = self.workers.get(agent)
         return None if identity is None else identity.nested_under
 
-    def _chat_view_for(self, agent: UUID, conn: Connection) -> ChatViewState:
-        born_displayed = self.birth_displays is None or self.birth_displays(agent)
-        return read_chat_view(conn, born_displayed=born_displayed)
-
     def _project_activity(
         self,
         agent: UUID,
-        conn: Connection,
-        hosted: Hosted,
+        read: _Read,
         harness: Harness,
         capabilities: LiveOperations,
         *,
         include_schedules: bool,
-        include_shells: bool = False,
+        include_shells: bool,
     ) -> LiveUserAgent:
+        hosted, record = read.hosted[agent], read.records[agent]
         alias = self.alias_for(agent)
         node = self.writes.node.local_node
-        runner = hosted.runner
-        capabilities = self._effective_capabilities(agent, runner, capabilities)
-        attached = (
-            None
-            if self.read_attached_in_conn is None
-            else self.read_attached_in_conn(agent, conn, runner)
+        capabilities = self._effective_capabilities(agent, hosted.runner, capabilities)
+        reachable, working = self._foreground_state(agent, record.attached)
+        platform_shells, shell_count = self._project_shells(
+            agent, read.shells.get(agent, 0), include_shells=include_shells
         )
-        reachable, working = self._foreground_state(agent, attached)
-        platform_shells, shell_count = self._project_shells(agent, include_shells=include_shells)
-        schedules = _read_agent_schedules(conn) if include_schedules and alias is not None else None
+        schedules = record.schedules if include_schedules and alias is not None else None
         birth = None if self.birth_labels is None else self.birth_labels(agent)
+        born_displayed = self.birth_displays is None or self.birth_displays(agent)
         return LiveUserAgent(
             agent=agent,
             harness=harness,
@@ -500,9 +428,9 @@ class UserActivity:
             last_seen_at=(
                 None if reachable or self.last_contact is None else self.last_contact(agent)
             ),
-            chat_view=self._chat_view_for(agent, conn),
+            chat_view=record.chat_view(born_displayed=born_displayed),
             alias=None if alias is None else str(alias),
-            label=effective_label(conn, birth),
+            label=record.label_or(birth),
             parent=self._parent(agent),
             host_model=self.models.get(agent),
             context_usage=self._context_reading(agent),
@@ -541,6 +469,21 @@ class UserActivity:
         return LiveContextUsage(
             used_tokens=reading.used_tokens, window_tokens=reading.window_tokens
         )
+
+
+def _below(
+    roots: tuple[UUID, ...], children: Mapping[UUID, Mapping[UUID, WorkerIdentity]]
+) -> dict[UUID, WorkerIdentity]:
+    found: dict[UUID, WorkerIdentity] = {}
+    visited = set(roots)
+    pending = list(roots)
+    while pending:
+        for agent, identity in children.get(pending.pop(), {}).items():
+            if agent not in visited:
+                found[agent] = identity
+                visited.add(agent)
+                pending.append(agent)
+    return found
 
 
 def _observations(
@@ -721,32 +664,6 @@ def _harness_descendant(
         active_schedules_count=len(schedules or ()),
         working=item.working,
         has_live_background=any(one.kind is BackgroundKind.TURN for one in own),
-    )
-
-
-def _read_agent_schedules(conn: Connection) -> tuple[ActiveSchedule, ...] | None:
-    try:
-        rows = read_schedules(conn)
-    except (SQLiteError, ValueError):
-        return None
-    if not rows:
-        return None
-    return tuple(
-        ActiveSchedule(
-            id=row.id,
-            external_id=None,
-            source="platform",
-            name=row.name,
-            status="scheduled",
-            trigger_kind=row.trigger.kind,
-            cron_expr=row.trigger.cron_expr,
-            interval_seconds=row.trigger.interval_seconds,
-            run_at=row.trigger.run_at,
-            timezone=row.trigger.timezone,
-            next_launch_at=row.next_fire_at,
-        )
-        for row in rows
-        if row.enabled
     )
 
 

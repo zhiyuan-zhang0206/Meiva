@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import logging
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -109,6 +109,22 @@ async def _unused_activity(
     include_workers: bool = False,
 ) -> LiveUserAgent | None:
     del agent, capabilities, include_schedules, include_workers
+    raise AssertionError("notification relay never reads live activity")
+
+
+async def _unused_activities(
+    agents: Sequence[UUID],
+    capabilities: LiveOperations,
+    *,
+    include_schedules: bool,
+    include_workers: bool = False,
+) -> tuple[LiveUserAgent, ...]:
+    del agents, capabilities, include_schedules, include_workers
+    raise AssertionError("notification relay never reads live activity")
+
+
+async def _unused_choices(agents: Sequence[UUID]) -> dict[UUID, bool | None]:
+    del agents
     raise AssertionError("notification relay never reads live activity")
 
 
@@ -220,6 +236,8 @@ class _Host:
                 apply=_unused_apply,
                 local_agents=lambda: tuple(self.active),
                 activity=_unused_activity,
+                activities=_unused_activities,
+                choices=_unused_choices,
                 local_children=_unused_children,
                 local_notifications=self._local_snapshot_for_peer,
             ),
@@ -453,6 +471,8 @@ def _bare_relay(
             apply=_unused_apply,
             local_agents=tuple,
             activity=_unused_activity,
+            activities=_unused_activities,
+            choices=_unused_choices,
             local_children=_unused_children,
             local_notifications=local_notifications,
         ),
