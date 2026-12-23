@@ -732,9 +732,6 @@ root = "scripts/host_ops/release/tests"
 root = "scripts/host_ops/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "scripts/host_ops/worktree_gc/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "scripts/lint/diagnostics/tests"
 
 [[tool.pyright.executionEnvironments]]
