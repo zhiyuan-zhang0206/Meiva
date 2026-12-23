@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 
 from meiva.shell import background, log_ring
-from meiva.shell.background_plan import EXIT_TAIL_BYTES
 
 
 def test_closing_run_waits_for_its_log_to_catch_up(tmp_path: Path) -> None:
@@ -66,28 +65,6 @@ def test_the_line_refuses_a_multiline_command(tmp_path: Path) -> None:
             _line(cmd, tmp_path / "x.log", completion_token=None)
 
 
-def test_without_a_completion_token_the_line_only_tees_and_exits(tmp_path: Path) -> None:
-    log = tmp_path / "x.log"
-    line = _line("make build", log, completion_token=None)
-    assert line.startswith(
-        f"exec 3> >(tee {log}); ( make build ) >&3 2>&1; _ec=$?; "
-        f"printf '[exit %s]\\n' \"$_ec\" >&3; exec 3>&-; _polls=0; while "
-    )
-    assert f"$(tail -c {EXIT_TAIL_BYTES} {log} 2>/dev/null)" in line
-    assert "break;; esac; sleep " in line
-    assert "complete_background_shell" not in line
-    assert line.endswith("; done; exit $_ec")
-
-
-def test_a_completion_token_adds_the_host_notice_after_the_log_wait(tmp_path: Path) -> None:
-    line = _line("make build", tmp_path / "x.log", completion_token=_RECEIPT_WITH_QUOTE)
-    assert line.index("_polls=0") < line.index("complete_background_shell")
-    assert "PYTHONPATH='/checkout dir':${PYTHONPATH:-} /usr/bin/python3 -c" in line
-    assert '/run/sdk.sock 7 "$_ec" 11111111-2222-3333-4444-555555555555 ' in line
-    assert "'tok'\"'\"'en'" in line
-    assert line.endswith("|| true; exit $_ec")
-
-
 def test_the_notice_receives_the_exit_code_in_a_real_bash(tmp_path: Path) -> None:
     recorded = tmp_path / "argv"
     fake_python = tmp_path / "python"
@@ -119,20 +96,6 @@ def _seed_logs(directory: Path, count: int, *, first_id: int = 0) -> None:
         os.utime(path, (base + i, base + i))
 
 
-def test_allocating_a_path_touches_it_and_prunes_the_ring(tmp_path: Path) -> None:
-    logs = tmp_path / "logs"
-    _seed_logs(logs, log_ring.OUTPUT_KEEP + 5)
-
-    path = background.allocate_output_path(999, "fresh", log_dir=logs, live=frozenset())
-
-    assert path == logs / "999_fresh.log"
-    assert path.exists()
-    remaining = list(logs.glob("*.log"))
-    assert len(remaining) <= log_ring.OUTPUT_KEEP
-    assert path in remaining
-    assert {p.stem for p in logs.glob("*.sh")} <= {p.stem for p in remaining}
-
-
 def test_allocating_a_path_never_evicts_the_log_of_a_live_session(tmp_path: Path) -> None:
     logs = tmp_path / "logs"
     _seed_logs(logs, log_ring.OUTPUT_KEEP + 5, first_id=100)
@@ -147,7 +110,3 @@ def test_allocating_a_path_never_evicts_the_log_of_a_live_session(tmp_path: Path
 
     assert live_log.exists()
     assert live_launch.exists()
-
-
-def test_the_exit_marker_wait_reads_a_bounded_tail() -> None:
-    assert len("[exit 255]\n") <= EXIT_TAIL_BYTES

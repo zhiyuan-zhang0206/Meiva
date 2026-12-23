@@ -8,7 +8,7 @@ exports = ["index.py", "scan.py"]
 "package_scan_plan.py" = ["index_plan.py", "scan.py"]
 "project_roots.py" = ["project_root_plan.py"]
 "skill_tree.py" = ["index.py", "tree_builder.py"]
-"tests" = ["index.py", "index_plan.py", "package_scan.py", "package_scan_plan.py", "project_root_plan.py", "project_roots.py", "scan.py"]
+"tests" = ["index.py", "index_plan.py", "package_scan.py", "package_scan_plan.py", "project_roots.py", "scan.py"]
 "tree_builder.py" = ["index_plan.py"]
 
 [purity]

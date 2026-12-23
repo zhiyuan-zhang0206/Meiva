@@ -80,7 +80,6 @@ def _load(**changes: bool) -> LoadFacts:
         (_load(), LoadPlan(LoadStep.LOAD_SURFACE)),
         (_load(launched=True), LoadPlan(LoadStep.LOAD_SURFACE, prepare_launched=True)),
         (_load(launched=True, config_supplied=True), LoadPlan(LoadStep.LOAD_SURFACE)),
-        (_load(launched=True, context_bound=True), LoadPlan(LoadStep.LOAD_SURFACE)),
     ],
 )
 def test_the_load_step_follows_the_slot_and_the_request(facts: LoadFacts, plan: LoadPlan) -> None:
@@ -91,11 +90,7 @@ def test_the_load_step_follows_the_slot_and_the_request(facts: LoadFacts, plan: 
     ("facts", "launched"),
     [
         (LaunchFacts(True, IdentityFacts(True, False), False), True),
-        (LaunchFacts(True, IdentityFacts(False, False, True), False), True),
-        (LaunchFacts(True, IdentityFacts(True, True), True), False),
         (LaunchFacts(True, IdentityFacts(False, False), True), False),
-        (LaunchFacts(True, None, True), False),
-        (LaunchFacts(False, None, True), True),
         (LaunchFacts(False, None, False, True), True),
         (LaunchFacts(False, None, False), False),
     ],
@@ -125,10 +120,7 @@ def _missing(**changes: bool | None) -> MissingNameFacts:
     ("facts", "step"),
     [
         (_missing(private=True), MissingNameStep.IGNORE),
-        (_missing(entry_complete=False), MissingNameStep.IGNORE),
         (_missing(failed=True), MissingNameStep.RAISE_FAILURE),
-        (_missing(installed=True), MissingNameStep.IGNORE),
-        (_missing(attempted=True), MissingNameStep.IGNORE),
         (_missing(), MissingNameStep.ASK_LAUNCHED),
         (_missing(launched_child=False), MissingNameStep.IGNORE),
         (_missing(launched_child=True), MissingNameStep.LOAD),

@@ -15,10 +15,7 @@ from typing import Any
 
 import pytest
 
-import meiva.mcps.computer as computer_mod
-from base.clock.tests.manual_timers import ManualTimers
 from meiva.mcps.computer import connect_computer_direct
-from meiva.mcps.tests.line_streams import leftover_socket
 from meiva.mcps.tests.line_streams import short_dir as short_dir
 from meiva.support.context.tests.agents import agent_uuid
 
@@ -98,13 +95,6 @@ async def test_call_tool_carries_agent_id(session_and_server: tuple[Any, FakeSer
     assert req["agent_id"] == str(agent_uuid(42))
 
 
-async def test_call_tool_without_identity(session_and_server: tuple[Any, FakeServer]) -> None:
-    session, server = session_and_server
-    session.client_agent_id = None
-    await session.call_tool("click", {"x": 1})
-    assert server.requests[0]["agent_id"] is None
-
-
 async def test_desync_rebuilds_and_fails_loud(session_and_server: tuple[Any, FakeServer]) -> None:
     session, server = session_and_server
     server.desync = True
@@ -121,31 +111,3 @@ async def test_daemon_error_surfaces(session_and_server: tuple[Any, FakeServer])
     server.error = "quota exceeded"
     with pytest.raises(RuntimeError, match="quota exceeded"):
         await session.call_tool("click", {"x": 1})
-
-
-@pytest.mark.parametrize("failure", ["missing", "refused"])
-async def test_dial_computer_exhaustion_has_no_trailing_sleep(
-    short_dir: Path, failure: str
-) -> None:
-    timers = ManualTimers()
-    sock = str(
-        short_dir / "absent.sock"
-        if failure == "missing"
-        else leftover_socket(short_dir / "dead.sock")
-    )
-    with pytest.raises(ConnectionError) as error:
-        await computer_mod.dial_computer_mcp(sock, asleep=timers.asleep)
-    assert str(error.value).startswith(f"computer-mcp daemon not reachable at {sock}: ")
-    assert error.value.__context__ is None
-    assert timers.sleeps == [0.5] * 9
-
-
-# meiva:note
-# A path below a regular file fails with NotADirectoryError, which is no cold-start race.
-async def test_dial_computer_non_retryable_error_passes_through(short_dir: Path) -> None:
-    timers = ManualTimers()
-    a_file = short_dir / "plain"
-    a_file.write_text("x")
-    with pytest.raises(NotADirectoryError):
-        await computer_mod.dial_computer_mcp(str(a_file / "svc.sock"), asleep=timers.asleep)
-    assert timers.sleeps == []

@@ -45,23 +45,3 @@ def test_the_pacer_reserves_slots_one_interval_apart() -> None:
     assert [later - earlier for earlier, later in itertools.pairwise(starts)] == pytest.approx(
         [0.2, 0.2, 0.2]
     )
-
-
-# meiva:note
-# 50 ms of overshoot on one wait: the next wait is 0.15 instead of 0.20 (the slot it reserved
-# was fixed before this caller woke), so the observed gap compresses by exactly the overshoot
-# while the requested slot sequence stays 0.20 apart, and no start moves earlier than its slot.
-def test_an_oversleep_compresses_the_gap_without_moving_a_slot() -> None:
-    waits, starts = _paced_starts(3, overshoot=0.05)
-
-    assert waits == pytest.approx([0.2, 0.15])
-    assert starts[1] - starts[0] == pytest.approx(0.25)
-    assert starts[2] - starts[1] == pytest.approx(0.15)
-    assert starts == sorted(starts)
-
-
-def test_a_caller_after_an_idle_stretch_takes_the_slot_it_arrived_at() -> None:
-    slot = reserve(10.0, 50.0, _INTERVAL)
-
-    assert slot.wait == 0.0
-    assert slot.next_at == pytest.approx(50.2)

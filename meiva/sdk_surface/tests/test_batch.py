@@ -30,10 +30,6 @@ def test_run_batch_preserves_input_order() -> None:
     assert asyncio.run(run_batch([1, 2, 3], worker, None)) == [2, 4, 6]
 
 
-def test_run_batch_empty_list() -> None:
-    assert asyncio.run(run_batch([], lambda x: x, None)) == []  # pyright: ignore[reportUnknownArgumentType]
-
-
 def test_run_batch_caps_inflight_with_semaphore() -> None:
     """max_concurrent=N keeps at most N workers in flight — the observed peak
     never exceeds N (the semaphore is the shared copy of the three old

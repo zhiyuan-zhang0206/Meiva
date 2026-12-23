@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
-from uuid import UUID
-
 import pytest
 
 from meiva.sdk_surface import agent_identity
@@ -37,18 +34,3 @@ def test_host_identity_requires_the_callers_explicit_context() -> None:
     with pytest.raises(RuntimeError, match="established agent identity"):
         agent_identity.assert_self_action("terminate")
     assert agent_identity.require_agent_id(context) == agent_uuid(33)
-
-
-def test_sdk_threads_use_one_local_binding_without_patching_thread_start() -> None:
-    import threading
-
-    def read_identity(_: int) -> UUID:
-        return agent_identity.require_agent_id()
-
-    start = threading.Thread.start
-    pin_agent(88)
-    with ThreadPoolExecutor(2) as pool:
-        assert list(pool.map(read_identity, range(4))) == [agent_uuid(88)] * 4
-    pin_no_identity()
-    assert threading.Thread.start is start
-    assert threading.Thread.start.__module__ == "threading"

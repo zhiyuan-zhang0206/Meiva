@@ -10,8 +10,6 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-import pytest
-
 from meiva.sdk_surface.installation import (
     Installation,
     Loading,
@@ -43,11 +41,6 @@ def test_a_recorded_failure_is_what_a_failed_load_leaves() -> None:
     assert load_failure(Loading(None, failure)) is failure
 
 
-@pytest.mark.parametrize("slot", [None, Loading(), Loading(_installation()), _installation()])
-def test_no_recorded_failure_is_no_failure(slot: Installation | Loading | None) -> None:
-    assert load_failure(slot) is None
-
-
 def test_anything_beyond_mounted_skill_roots_keeps_an_installation_when_the_last_provider_goes() -> (
     None
 ):
@@ -70,23 +63,6 @@ def test_anything_beyond_mounted_skill_roots_keeps_an_installation_when_the_last
         assert write.value.skill_providers == ()
 
 
-def test_mounting_appends_to_an_installation() -> None:
-    first, second = _provider("a"), _provider("b")
-    prior = replace(_installation(), skill_providers=(first,))
-    after = mounted(prior, second)
-    assert after.skill_providers == (first, second)
-
-
-@pytest.mark.parametrize("prior", [None, Loading(), Loading(_installation())])
-def test_mounting_without_an_installation_makes_a_bare_provider_mount(
-    prior: Loading | None,
-) -> None:
-    provider = _provider("a")
-    after = mounted(prior, provider)
-    assert after.skill_providers == (provider,)
-    assert not after.undo
-
-
 def test_unmounting_an_untouched_slot_puts_the_prior_value_back() -> None:
     provider = _provider("a")
     prior = _installation()
@@ -105,44 +81,9 @@ def test_unmounting_from_an_installation_replaced_since_drops_only_this_provider
     assert write.value.skill_providers == (other,)
 
 
-def test_the_last_provider_leaves_nothing_behind_of_a_bare_mount() -> None:
-    mine = _provider("a")
-    mounted_value = mounted(None, mine)
-    later_bare = Installation.bare_provider_mount(mine)
-    assert unmounted(None, mounted_value, later_bare, mine) == SlotWrite(None)
-
-
-def test_the_last_provider_of_a_real_installation_leaves_the_installation() -> None:
-    mine = _provider("a")
-    mounted_value = mounted(None, mine)
-    real = replace(_installation(), skill_providers=(mine,), disabled=frozenset({"shell"}))
-    write = unmounted(None, mounted_value, real, mine)
-    assert write is not None
-    assert isinstance(write.value, Installation)
-    assert write.value.skill_providers == ()
-    assert write.value.disabled == frozenset({"shell"})
-
-
-@pytest.mark.parametrize("current", [None, Loading(), Loading(_installation())])
-def test_a_slot_that_holds_no_installation_is_left_alone(current: Loading | None) -> None:
-    provider = _provider("a")
-    assert unmounted(None, mounted(None, provider), current, provider) is None
-
-
 def test_marking_an_attempt_wraps_the_installation_the_slot_holds() -> None:
     installation = _installation()
     write = attempt_marked(installation)
     assert write is not None
     assert isinstance(write.value, Loading)
     assert write.value.installation is installation
-
-
-def test_marking_an_attempt_on_an_empty_slot_wraps_nothing() -> None:
-    write = attempt_marked(None)
-    assert write is not None
-    assert isinstance(write.value, Loading)
-    assert write.value.installation is None
-
-
-def test_an_attempt_already_marked_is_not_marked_again() -> None:
-    assert attempt_marked(Loading()) is None

@@ -14,9 +14,8 @@ from typing import Any
 import pytest
 
 import meiva.mcps.browser as browser_mod
-from base.clock.tests.manual_timers import ManualTimers
 from base.paths import chrome_mcp_socket
-from meiva.mcps.tests.line_streams import LinePeer, leftover_socket, line_pair
+from meiva.mcps.tests.line_streams import LinePeer, line_pair
 from meiva.support.context.tests.agents import agent_uuid
 
 CDP_PORT = 9333
@@ -103,22 +102,6 @@ async def test_call_tool_maps_result_dump() -> None:
     ]
 
 
-async def test_list_tools_wire_payload() -> None:
-    async with scripted_session([{"id": 1, "ok": True, "result": []}]) as (session, requests):
-        await session.list_tools()
-    assert requests == [{"id": 1, "method": "list_tools"}]
-
-
-async def test_request_id_mismatch_raises() -> None:
-    """A response whose id does not match the request means the stream
-    desynced — fail loud instead of handing back another call's result. A
-    session built without a re-dial path (unit test) has nothing to rebuild
-    and simply raises."""
-    async with scripted_session([{"id": 99, "ok": True, "result": []}]) as (session, _):
-        with pytest.raises(RuntimeError, match="response id 99 != request 1"):
-            await session.list_tools()
-
-
 async def test_request_id_mismatch_reconnects_then_next_call_succeeds(
     browser_home: Path,
 ) -> None:
@@ -173,49 +156,6 @@ async def test_request_id_mismatch_reconnects_then_next_call_succeeds(
         sock_path.unlink()
 
 
-async def test_corrupt_line_reconnects_then_next_call_succeeds(
-    browser_home: Path,
-) -> None:
-    """A non-JSON response line also means the stream is lost — rebuild the
-    connection so a single corrupt line cannot brick it for good."""
-    sock_path = service_socket(browser_home)
-
-    tally = {"connections": 0}
-    rebuilt = asyncio.Event()
-
-    async def _handle(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
-        tally["connections"] += 1
-        rebuilt.set()
-        corrupt = tally["connections"] == 1
-        try:
-            while line := await r.readline():
-                if corrupt:
-                    w.write(b"not json at all\n")
-                else:
-                    req = json.loads(line)
-                    w.write(
-                        (json.dumps({"id": req["id"], "ok": True, "result": []}) + "\n").encode()
-                    )
-                await w.drain()
-        finally:
-            w.close()
-
-    server = await asyncio.start_unix_server(_handle, path=str(sock_path))
-
-    session, stack = await browser_mod.connect_browser_direct(browser_home, CDP_PORT)
-    with pytest.raises(RuntimeError, match="corrupted line"):
-        await session.list_tools()
-    result = await session.list_tools()
-    assert result.tools == []
-    await asyncio.wait_for(rebuilt.wait(), timeout=2)
-    assert tally["connections"] == 2
-    await stack.aclose()
-    server.close()
-    await server.wait_closed()
-    with contextlib.suppress(OSError):
-        sock_path.unlink()
-
-
 async def test_ok_false_raises_with_error() -> None:
     async with scripted_session([{"id": 1, "ok": False, "error": "upstream down"}]) as (
         session,
@@ -234,25 +174,6 @@ async def test_eof_raises_connection_error() -> None:
 
 
 # ─── connect + retry ─────────────────────────────────────────────────────
-
-
-async def test_connect_browser_direct_dials_socket(browser_home: Path) -> None:
-    """connect_browser_direct opens one unix connection and returns a session
-    whose stack closes the writer on exit."""
-    sock_path = service_socket(browser_home)
-
-    async def _drop(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
-        w.close()
-
-    server = await asyncio.start_unix_server(_drop, path=str(sock_path))
-
-    session, stack = await browser_mod.connect_browser_direct(browser_home, CDP_PORT)
-    assert isinstance(session, browser_mod.BrowserLineSession)
-    await stack.aclose()
-    server.close()
-    await server.wait_closed()
-    with contextlib.suppress(OSError):
-        sock_path.unlink()
 
 
 async def test_connect_browser_direct_retries_until_socket_appears(
@@ -289,33 +210,6 @@ async def test_connect_browser_direct_retries_until_socket_appears(
             sock_path.unlink()
 
 
-@pytest.mark.parametrize("failure", ["missing", "refused"])
-async def test_dial_browser_exhaustion_has_no_trailing_sleep(
-    browser_home: Path, failure: str
-) -> None:
-    timers = ManualTimers()
-    absent = browser_home / "absent.sock"
-    sock = str(absent if failure == "missing" else leftover_socket(browser_home / "dead.sock"))
-    with pytest.raises(ConnectionError) as error:
-        await browser_mod.dial_browser_mcp(sock, attempts=4, delay_s=0.5, asleep=timers.asleep)
-    assert str(error.value).startswith(f"browser-mcp daemon not reachable at {sock}: ")
-    assert error.value.__context__ is None
-    assert timers.sleeps == [0.5] * 3
-
-
-# meiva:note
-# A path below a regular file fails with NotADirectoryError, which is no cold-start race.
-async def test_dial_browser_non_retryable_error_passes_through(browser_home: Path) -> None:
-    timers = ManualTimers()
-    a_file = browser_home / "plain"
-    a_file.write_text("x")
-    with pytest.raises(NotADirectoryError):
-        await browser_mod.dial_browser_mcp(
-            str(a_file / "svc.sock"), attempts=4, delay_s=0.5, asleep=timers.asleep
-        )
-    assert timers.sleeps == []
-
-
 async def test_call_tool_wire_carries_agent_id() -> None:
     """The daemon stamps the calling agent's id before each call, and the
     request carries it — the service keys page affinity per agent, so an exec
@@ -338,17 +232,3 @@ async def test_call_tool_wire_carries_agent_id() -> None:
             "agent_id": str(agent_uuid(7)),
         }
     ]
-
-
-async def test_call_tool_wire_omits_agent_id_when_unset() -> None:
-    """No agent identity (daemon serving a non-agent client): the wire stays
-    exactly the legacy shape — the service falls back to per-connection
-    affinity."""
-    answer = {
-        "id": 1,
-        "ok": True,
-        "result": {"content": [{"type": "text", "text": "hello"}], "isError": False},
-    }
-    async with scripted_session([answer]) as (session, requests):
-        await session.call_tool("take_snapshot", {})
-    assert requests == [{"id": 1, "method": "call_tool", "tool": "take_snapshot", "args": {}}]

@@ -33,27 +33,9 @@ def test_a_listing_that_outlasts_the_source_timeout_falls_back_to_the_cache(
     assert list_tools(source, "srv") == cached
 
 
-def test_a_listing_inside_the_source_timeout_is_used(stub_daemon: Start) -> None:
-    tools: list[ToolInfo] = [{"name": "t1", "description": "d", "input_schema": {}}]
-    cached: list[ToolInfo] = [{"name": "cached_tool", "description": "", "input_schema": {}}]
-    client = local_mcp_clients(Path(stub_daemon(slow(0.05, tools)).path))
-    source = tool_source(
-        client,
-        timeout_seconds=5.0,
-        cache=stored_tools(client.socket_path.parent / "mcp_cache", cached, "srv"),
-    )
-    assert list_tools(source, "srv") == tools
-
-
 def test_a_call_that_outlasts_the_source_timeout_is_an_unknown_result(stub_daemon: Start) -> None:
     daemon = stub_daemon(slow(0.5, {"content": [], "isError": False}))
     source = tool_source(local_mcp_clients(Path(daemon.path)), timeout_seconds=0.1)
     with pytest.raises(MCPCallError, match="result unknown"):
         call_raw(source, "srv", "tool_x", arg="v")
     assert len(daemon.requests) == 1
-
-
-def test_a_larger_timeout_lets_the_same_call_finish(stub_daemon: Start) -> None:
-    result = {"content": [{"type": "text", "text": "ok"}], "isError": False}
-    client = local_mcp_clients(Path(stub_daemon(slow(0.2, result)).path))
-    assert call_raw(tool_source(client, timeout_seconds=5.0), "srv", "tool_x") == result

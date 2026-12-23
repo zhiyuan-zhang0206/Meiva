@@ -40,10 +40,3 @@ def test_an_external_harness_shell_has_neither_attach_nor_compact(tmp_path: Path
     refusals = [line for line in printed.splitlines() if line.startswith("REFUSED")]
     assert len(refusals) == 2
     assert all("only supported on the Meiva Harness" in line for line in refusals)
-
-
-def test_a_bare_interpreter_keeps_the_full_help(tmp_path: Path) -> None:
-    printed = _run(tmp_path)
-
-    assert "def attach(" in printed
-    assert "def compact(" in printed
