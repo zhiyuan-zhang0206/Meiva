@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Callable, Hashable, Iterable, Sequence
+from collections.abc import Callable, Hashable, Iterable
 from datetime import UTC
 from hashlib import sha256
 from typing import Protocol, Self
@@ -14,15 +14,6 @@ from meiva_meta_harness.domain.peer_contract.trust import canonical_json
 from meiva_meta_harness.host.net.read_snapshot import PeerRead
 
 _log = logging.getLogger(__name__)
-
-
-class AmbiguousAgentAliasError(ValueError):
-    def __init__(self, alias: int, candidates: Sequence[str]) -> None:
-        self.alias = alias
-        self.candidates = tuple(sorted(set(candidates)))
-        super().__init__(
-            f"Alias {alias} is ambiguous across multiple agents: {', '.join(self.candidates)}; address by UUID."
-        )
 
 
 class DirectoryUnavailableError(ConnectionError):

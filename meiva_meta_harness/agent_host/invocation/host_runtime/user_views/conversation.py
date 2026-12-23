@@ -19,7 +19,7 @@ from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 from meiva_meta_harness.domain.to_user.questions import open_question_ids
 from meiva_meta_harness.domain.to_user.steps.host_store import read_agent_steps
 
-from .agent_directory import AmbiguousAgentAliasError, DirectoryUnavailableError
+from .agent_directory import DirectoryUnavailableError
 from .live_chat import ConversationReplay, ConversationStreams
 
 _STORE = TimelineStoreV4()
@@ -42,8 +42,6 @@ class LocalConversation:
     async def agent(self, address: UUID | int) -> UUID:
         try:
             agent = await self.resolve_alias(address) if isinstance(address, int) else address
-        except AmbiguousAgentAliasError as exc:
-            raise ConversationStreamUnavailableError(409) from exc
         except DirectoryUnavailableError as exc:
             raise ConversationStreamUnavailableError(503) from exc
         if agent is None:

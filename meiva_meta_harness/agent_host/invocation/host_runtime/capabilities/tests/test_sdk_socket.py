@@ -55,9 +55,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.service 
     AgentCaller,
     MemoryAccess,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
-    AmbiguousAgentAliasError,
-)
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError, OperationKey
 
 from .service_fixture import (
@@ -137,8 +134,6 @@ async def _serving(
             )
         except PermissionError:
             answer = HostSDKRefusal(reason="unauthorized")
-        except AmbiguousAgentAliasError as exc:
-            answer = HostSDKRefusal(reason="ambiguous_alias", candidates=exc.candidates)
         except LookupError:
             answer = HostSDKRefusal(reason="unavailable")
         except NotCurrentHostError:
@@ -307,12 +302,9 @@ async def test_a_remote_peer_read_requires_its_live_source_claim(
     assert (source, target, type(request)) == (GRANDCHILD, GRANDCHILD, request_type)
 
 
-async def test_peer_reads_refuse_unknown_and_ambiguous_aliases(tmp_path: Path) -> None:
-    async with _serving(tmp_path) as (path, host):
-        host.agents.ambiguous.add(305)
+async def test_peer_reads_refuse_unknown_aliases(tmp_path: Path) -> None:
+    async with _serving(tmp_path) as (path, _host):
         client = HostSDKClient(path)
-        with pytest.raises(HostSDKError, match="ambiguous"):
-            _ = await asyncio.to_thread(client.agent_status, 305)
         with pytest.raises(HostSDKError, match="unknown_alias"):
             _ = await asyncio.to_thread(client.agent_last_message, 999)
         assert (await asyncio.to_thread(client.agent_status, ROOT)).uuid == str(ROOT)
@@ -424,7 +416,7 @@ async def test_peer_effects_refuse_schedule_processes(tmp_path: Path) -> None:
         )
 
 
-async def test_peer_effects_refuse_unknown_and_ambiguous_aliases_and_bad_machines(
+async def test_peer_effects_refuse_unknown_aliases_and_bad_machines(
     tmp_path: Path,
 ) -> None:
     births = RecordedBirths(machines={None: "mini"})
@@ -433,7 +425,7 @@ async def test_peer_effects_refuse_unknown_and_ambiguous_aliases_and_bad_machine
         delivery=RecordedDelivery(),
         calls=RecordedCalls(interrupted=True),
     )
-    async with _serving(tmp_path, peer=peer) as (path, host):
+    async with _serving(tmp_path, peer=peer) as (path, _host):
         client = HostSDKClient(path)
         with pytest.raises(HostSDKError, match="unknown_alias"):
             _ = await asyncio.to_thread(client.send, 999, "hi", operation_key="k")
@@ -443,11 +435,6 @@ async def test_peer_effects_refuse_unknown_and_ambiguous_aliases_and_bad_machine
             _ = await asyncio.to_thread(
                 client.spawn, SpawnAgent(model="m", label="worker", machine="no-such-machine")
             )
-        host.agents.ambiguous.add(305)
-        with pytest.raises(HostSDKError, match="ambiguous"):
-            _ = await asyncio.to_thread(client.send, 305, "hi", operation_key="k")
-        with pytest.raises(HostSDKError, match="ambiguous"):
-            _ = await asyncio.to_thread(client.interrupt, 305, "stop")
 
 
 async def test_peer_effects_report_unavailable_without_their_service_handles(

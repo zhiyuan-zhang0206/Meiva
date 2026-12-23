@@ -14,9 +14,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.file_rou
     LocalFileStreams,
     file_error,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
-    AmbiguousAgentAliasError,
-)
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 from meiva_meta_harness.domain.to_user.file_stream import (
     FileStream,
@@ -109,8 +106,6 @@ class FileEndpoint:
             if self.relay is None:
                 return await stack.enter_async_context(self.local.open(request))
             return await self._open_at_home(stack, self.relay, request)
-        except AmbiguousAgentAliasError:
-            return fixed_stream(*file_error(409, "agent_ambiguous"))
         except NotCurrentHostError:
             return fixed_stream(*file_error(409, "file_placement_changed"))
         except PeerHTTPStatusError as error:
