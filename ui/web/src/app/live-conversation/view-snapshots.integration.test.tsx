@@ -103,6 +103,7 @@ function setupLiveHarness(
   const rosterQueue: Deferred<LiveChatAgent[]>[] = [];
   let autoRoster = true;
   const viewCalls: ViewCall[] = [];
+  const answerCalls: ViewCall[] = [];
   const scope = { roster: null };
 
   const client = createLiveChatClient(
@@ -119,6 +120,11 @@ function setupLiveHarness(
       if (path.endsWith("/view")) {
         const reply = deferred<unknown>();
         viewCalls.push({ body: body as Record<string, unknown>, reply });
+        return reply.promise;
+      }
+      if (path.endsWith("/questions/answers")) {
+        const reply = deferred<unknown>();
+        answerCalls.push({ body: body as Record<string, unknown>, reply });
         return reply.promise;
       }
       if (path.endsWith("/questions")) return Promise.resolve({ open: [] });
@@ -144,7 +150,17 @@ function setupLiveHarness(
           data-hidden={String(row?.chat_view?.hidden ?? "")}
           data-seen-seq={row?.chat_view?.seen_seq ?? ""}
           data-manual-rev={row?.chat_view?.manual_unread_revision ?? "null"}
+          data-open-question={String(row?.chat_view?.has_open_question ?? "")}
         />
+        <button
+          type="button"
+          onClick={() => {
+            void continuation?.answerQuestions?.({ expected_ids: [1], results: [{ id: 1 }] }, "answer-1")
+              .catch((err: unknown) => onUpdateError?.(err));
+          }}
+        >
+          Answer
+        </button>
         <div data-testid="can-unhide">{String(Boolean(continuation?.unhide))}</div>
         <div data-testid="has-continuation">{String(Boolean(continuation))}</div>
         <div data-testid="can-read-document">{String(Boolean(continuation?.readDocument))}</div>
@@ -186,6 +202,7 @@ function setupLiveHarness(
   return {
     client,
     viewCalls,
+    answerCalls,
     rosterQueue,
     setAutoRoster: (enabled: boolean) => {
       autoRoster = enabled;
@@ -807,4 +824,29 @@ it("commits agent rename optimistically at 0ms, resists stale roster polls, and 
   });
   await waitFor(() => expect(errors).toHaveLength(1));
   expect(screen.getByRole("button", { name: "#42 · New Name" })).toBeTruthy();
+});
+
+it("drops the open question as soon as it is answered, and brings it back when the answer fails", async () => {
+  useStore.getState().setActiveId(AGENT_ID);
+  const initial = { hidden: false, unread: false, seen_seq: "11", manual_unread_revision: null, has_open_question: true };
+  const harness = setupLiveHarness(initial);
+  const errors: unknown[] = [];
+  renderWithProviders(
+    <LiveChat client={harness.client}>
+      <harness.Surface onUpdateError={(err) => errors.push(err)} />
+    </LiveChat>,
+    { wallNow: Date.now },
+  );
+  await waitFor(() => expect(screen.getByTestId("has-continuation").textContent).toBe("true"));
+  const view = screen.getByTestId("agent-view");
+
+  fireEvent.click(screen.getByRole("button", { name: "Answer" }));
+  expect(view.getAttribute("data-open-question")).toBe("false");
+  await waitFor(() => expect(harness.answerCalls).toHaveLength(1));
+  await act(async () => {
+    harness.answerCalls[0].reply.reject(new ApiError(500, "Server error"));
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(errors).toHaveLength(1));
+  expect(view.getAttribute("data-open-question")).toBe("true");
 });

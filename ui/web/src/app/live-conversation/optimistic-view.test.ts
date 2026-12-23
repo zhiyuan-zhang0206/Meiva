@@ -253,4 +253,18 @@ describe("optimistic-view", () => {
     const newerManual = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "5", has_open_question: false };
     expect(projectOne(AGENT_A, newerManual, state, null, 1)).toEqual(newerManual);
   });
+
+  it("keeps an answered question gone until a read started after the answer was accepted", () => {
+    const asking: LiveChatViewState = { ...base, has_open_question: true };
+    let state = addPendingChatView(EMPTY_OPTIMISTIC_CHAT_VIEW, {
+      id: 1,
+      agent: AGENT_A,
+      change: { action: "answer_questions" },
+    });
+    state = settlePendingChatView(state, 1, null, 2);
+
+    expect(projectOne(AGENT_A, asking, state, null, 1)).toEqual(base);
+    // A later read that still has one was asked after the answer.
+    expect(projectOne(AGENT_A, asking, state, null, 2)).toEqual(asking);
+  });
 });

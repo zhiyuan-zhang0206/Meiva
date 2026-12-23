@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { errMsg } from "@/lib/contracts/errors";
-import { isHostQuote, type AnswerQuestions, type ChatQuote, type QuestionDisplay } from "@/lib/contracts/types";
+import { isHostQuote, type AgentUuid, type AnswerQuestions, type ChatQuote, type QuestionDisplay } from "@/lib/contracts/types";
 import { CONVERSATION_RETENTION_MS } from "@/lib/layout/switch-budget";
 import { useStore } from "@/lib/state/store";
 import type { LiveChatClient, LiveChatFrame } from "@/lib/transport/host/live";
@@ -37,6 +37,7 @@ export function useLiveConversation(
   row: LiveChatAgent | undefined,
   client: LiveChatClient,
   refreshRoster: () => void = () => undefined,
+  beginAnswering: (agent: AgentUuid) => (accepted: boolean) => void = () => () => undefined,
 ) {
   const wallNow = useWallNow();
   const { page } = usePage();
@@ -187,8 +188,10 @@ export function useLiveConversation(
       });
     };
 
+    const finishAnswering = beginAnswering(targetRow.agent);
     try {
       const result = await client.answerQuestions(targetRow, body, operationKey);
+      finishAnswering(result.kind !== "changed");
       clearInFlight();
       if (result.kind === "changed") {
         queryClient.setQueryData<QuestionDisplay[]>(targetKey, result.open);
@@ -202,6 +205,7 @@ export function useLiveConversation(
       useStore.getState().clearQuestionDrafts(targetRow.agent, submittedIds);
       return result;
     } catch (error: unknown) {
+      finishAnswering(false);
       clearInFlight();
       queryClient.setQueryData<QuestionDisplay[]>(targetKey, (current) => {
         if (!previous) return current ?? [];
@@ -222,7 +226,7 @@ export function useLiveConversation(
       });
       throw error;
     }
-  }, [client, queryClient, questionsKey, row, scope]);
+  }, [beginAnswering, client, queryClient, questionsKey, row, scope]);
 
   const stop = useMutation({
     mutationFn: ({ grant, turnId }: { grant: LiveChatAgent; turnId: string }) => client.stop(grant, turnId),
