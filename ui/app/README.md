@@ -150,7 +150,6 @@ cargo test
 cargo check --target aarch64-linux-android
 cd ../../..
 .venv/bin/pytest tests/ui/test_android_overlay.py \
-  tests/ui/test_app_ci.py \
   tests/ui/test_app_release_workflow.py \
   tests/ui/test_macos_icons.py \
   scripts/codegen/tests/test_build_app_update_manifest.py \

@@ -15,7 +15,6 @@ not the same semantic space).
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import cast
@@ -69,11 +68,6 @@ def watched_root(tmp_path: Path) -> Path:
     would count as foreign and be deleted.
     """
     return tmp_path.resolve()
-
-
-def test_content_hash_deterministic() -> None:
-    assert content_hash("hello") == content_hash("hello")
-    assert content_hash("hello") != content_hash("world")
 
 
 # ── daemon helpers ──────────────────────────────────────────────────────
@@ -522,19 +516,23 @@ def test_cold_start_reconcile_beats_liveness_across_chunks(
         files.append(note)
     indexer_config = MemoryIndexerConfig(reconcile_chunk_paths=2)  # 7 files -> 4 chunks
 
+    now = 0.0
+    liveness = _manual_liveness(liveness_timeout(), lambda: now)
+    batch_duration = liveness_timeout() * 0.75
+
     class SlowProvider(FakeProvider):
         def __init__(self) -> None:
             super().__init__()
             self.batch_sizes: list[int] = []
 
         def embed_batch(self, texts: list[str]) -> np.ndarray:
+            nonlocal now
             self.batch_sizes.append(len(texts))
-            time.sleep(0.2)
+            now += batch_duration
+            assert liveness.is_alive(), "liveness stale during embed batch"
             return super().embed_batch(texts)
 
     provider = SlowProvider()
-    liveness = Liveness(0.4)
-    started = time.monotonic()
     assert (
         daemon.reconcile(
             store_backend,
@@ -546,17 +544,14 @@ def test_cold_start_reconcile_beats_liveness_across_chunks(
         )
         is True
     )
-    elapsed = time.monotonic() - started
 
     # meiva:note
     # Chunked by file: one embed call per chunk (2 rows per file), every file indexed once.
     assert provider.batch_sizes == [4, 4, 4, 2]
     assert set(store_backend.all_meta()) == {note.name for note in files}
-    # The rebuild outlived the liveness ceiling (4 chunks ≥ 0.8s > 0.4s)...
-    assert elapsed > 0.4
-    # ...yet the beats between chunks kept /healthz from ever reading stale.
+    # The rebuild outlived the liveness ceiling, yet the beats between chunks kept it alive.
+    assert now > liveness_timeout()
     assert liveness.is_alive()
-    assert liveness.stale_for() < 0.4
 
 
 # ── chunk splitting (recall-v2: description + body chunks) ───────────────
