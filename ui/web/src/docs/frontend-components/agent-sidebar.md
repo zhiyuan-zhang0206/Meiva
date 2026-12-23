@@ -166,7 +166,8 @@ An empty roster replaces the list with one explanatory line.
 Siblings are sorted by alias, highest first, at every level of the tree and in the search results; Agents without an alias follow, newest birth (the UUIDv7) first. Status or activity changes never re-sort the list. Each row renders as a compact inset Crisp Card pill
 (`.agent-row-item` / `.agent-row-pill`) with softened charcoal active text
 (`#3B3B3B` light / `#E2E4E8` dark at `font-weight: 450`) and readable mid-gray
-idle text (`#525252` light / `#A8ABB0` dark). A `working` agent's title keeps its normal row color and weight; the working ring
+idle text (`#525252` light / `#A8ABB0` dark). The row (`AgentRow` and `AgentRowName`,
+`components/agents/agent-row.tsx`) is also the Descendants tree's; a change to it changes both. A `working` agent's title keeps its normal row color and weight; the working ring
 (`WorkingRing`, `components/ui/working-ring.tsx`) lights in a 12px slot at the
 row's right edge, left of the attention bar. Every row reserves that slot,
 working or not, so starting or stopping work moves neither the title, the

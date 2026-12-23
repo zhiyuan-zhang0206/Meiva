@@ -48,15 +48,18 @@ export function DescendantsSection({ descendants, total, onInspectActivity }: {
 
   return (
     <Section icon={<Icon className="size-3" aria-hidden />} title={title} focusTarget={section} badge={String(total)}>
-      <DescendantTree
-        nodes={descendants}
-        total={total}
-        onSelect={select}
-        onInspect={(agent, target) => {
-          select(agent);
-          onInspectActivity?.(agent, target);
-        }}
-      />
+      {/* Outdented so the rows' names and right column sit on the section's edges. */}
+      <div className="-mx-2.5">
+        <DescendantTree
+          nodes={descendants}
+          total={total}
+          onSelect={select}
+          onInspect={(agent, target) => {
+            select(agent);
+            onInspectActivity?.(agent, target);
+          }}
+        />
+      </div>
     </Section>
   );
 }

@@ -544,7 +544,8 @@
 }
 
 .agent-row-pill {
-  --agent-row-background: var(--sidebar);
+  /* A list on another surface than the sidebar names it, for the count badges. */
+  --agent-row-background: var(--agent-row-surface, var(--sidebar));
   padding-top: 4px;
   padding-bottom: 4px;
   border-radius: 6px;
