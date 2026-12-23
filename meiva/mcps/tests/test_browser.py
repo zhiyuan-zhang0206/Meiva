@@ -352,37 +352,3 @@ async def test_call_tool_wire_omits_agent_id_when_unset() -> None:
     async with scripted_session([answer]) as (session, requests):
         await session.call_tool("take_snapshot", {})
     assert requests == [{"id": 1, "method": "call_tool", "tool": "take_snapshot", "args": {}}]
-
-
-async def test_release_agent_chrome_pages_sends_release_and_reports_ok(
-    browser_home: Path,
-) -> None:
-    """The exit-hook release dials the service once and sends the release
-    request carrying the agent id; a truthful `ok` is returned."""
-    sock_path = service_socket(browser_home)
-    received: list[dict[str, Any]] = []
-
-    async def _answer(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
-        line = await r.readline()
-        received.append(json.loads(line))
-        w.write((json.dumps({"id": 1, "ok": True, "result": {"page_id": 1}}) + "\n").encode())
-        await w.drain()
-        w.close()
-
-    server = await asyncio.start_unix_server(_answer, path=str(sock_path))
-    try:
-        assert await browser_mod.release_agent_chrome_pages(agent_uuid(7), browser_home) is True
-    finally:
-        server.close()
-        await server.wait_closed()
-        with contextlib.suppress(OSError):
-            sock_path.unlink()
-    assert received == [{"id": 1, "method": "release_agent_page", "agent_id": str(agent_uuid(7))}]
-
-
-async def test_release_agent_chrome_pages_no_service_returns_false(
-    browser_home: Path,
-) -> None:
-    """No browser service on this machine (socket absent) must degrade to a
-    clean False — the exit path never raises on the cleanup nicety."""
-    assert await browser_mod.release_agent_chrome_pages(agent_uuid(7), browser_home) is False

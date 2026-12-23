@@ -74,8 +74,8 @@ async def test_reap_expired_pages_closes_only_expired_stack_pages() -> None:
         99: "https://user.example.com/mine",
     }
     assert len(chrome(d).closed) == 1
-    assert d.pages.get_agent_page(agent_uuid(7)) is None
-    assert d.pages.get_agent_page(agent_uuid(8)) == 2
+    assert d.pages.affinity.get(agent_uuid(7)) is None
+    assert d.pages.affinity.get(agent_uuid(8)) == 2
     assert d.pages.record_for_page(1) is None
     assert d.pages.record_for_page(2) is not None
 
@@ -94,7 +94,7 @@ async def test_reap_expired_pages_closes_titled_isolated_page() -> None:
     assert up.pages == {}
     assert len(chrome(d).closed) == 1
     assert d.pages.record_for_page(1) is None
-    assert d.pages.get_agent_page(agent_uuid(7)) is None
+    assert d.pages.affinity.get(agent_uuid(7)) is None
 
 
 async def test_reap_expired_pages_never_touches_unregistered_page() -> None:
@@ -218,7 +218,7 @@ async def test_ttl_expiry_surfaces_native_no_page_red_green() -> None:
     )
     assert not nav.is_error
     assert up.pages == {2: "https://example.com/app"}
-    assert d.pages.get_agent_page(agent_uuid(7)) == 2
+    assert d.pages.affinity.get(agent_uuid(7)) == 2
     assert d.pages.record_for_page(2) is not None
     assert d.pages.record_for_page(1) is None
 
@@ -253,13 +253,6 @@ async def test_close_page_drops_ttl_slot() -> None:
     await d.call_tool_for_agent("new_page", {"url": "x"}, agent_uuid(7))
     res = await d.call_tool_for_agent("close_page", {"pageId": 1}, agent_uuid(7))
     assert not res.is_error
-    assert d.pages.records == {}
-
-
-async def test_release_agent_page_drops_ttl_slot() -> None:
-    d, _up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "x"}, agent_uuid(7))
-    await page_lifecycle.release_agent_page(d, agent_uuid(7))
     assert d.pages.records == {}
 
 

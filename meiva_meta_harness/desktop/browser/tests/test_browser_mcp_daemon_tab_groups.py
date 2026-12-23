@@ -176,8 +176,8 @@ async def test_grouping_failure_leaves_the_page_created_and_selected_without_a_t
 
     assert not explicit.is_error and not auto.is_error
     assert text_of(explicit) == "  1: https://a.example/ [selected]"
-    assert d.pages.get_agent_page(agent_uuid(7)) == 1
-    assert d.pages.get_agent_page(agent_uuid(8)) == 2
+    assert d.pages.affinity.get(agent_uuid(7)) == 1
+    assert d.pages.affinity.get(agent_uuid(8)) == 2
     assert d.pages.records == {}
     warnings = [r for r in loguru_records if r["level"].name == "WARNING"]
     assert warnings, "a grouping failure must leave a trace"
@@ -270,15 +270,6 @@ async def _agent_with_one_page(
     return d, up, chrome
 
 
-async def test_release_closes_every_page_of_the_agent_by_target_not_through_close_page() -> None:
-    d, up, chrome = await _agent_with_one_page()
-    await d.call_tool_for_agent("new_page", {"url": "http://localhost:9/dev-2"}, agent_uuid(7))
-    up.calls.clear()
-    assert await page_lifecycle.release_agent_page(d, agent_uuid(7)) == 2
-    assert len(chrome.closed) == 2
-    assert [name for name, _args, _sel in up.calls] == []
-
-
 async def test_hard_ttl_reaper_closes_by_target() -> None:
     d, up, chrome = await _agent_with_one_page()
     assert d.pages.record_for_page(1) is not None
@@ -333,26 +324,6 @@ async def test_close_page_ungroups_the_last_tab_before_the_upstream_closes_it() 
 
     assert not result.is_error
     assert order == ["release:T2", "close_page"], order
-
-
-async def test_release_of_an_agents_pages_closes_each_through_the_target_door() -> None:
-    # meiva:note
-    # `release_agent_page` (the termination hook) closes by target through
-    # `AgentTabGroups.close_target`, which ungroups the last tab itself (see the
-    # tab_groups tests); the upstream's `close_page` is not involved.
-    # meiva:link meiva_meta_harness/desktop/browser/docs/tab-groups.md
-    order: list[str] = []
-    groups = RecordingGroups(order=order)
-    up = FakeUpstream()
-    d = new_daemon(up, tab_groups=groups)
-    await d.call_tool_for_agent("new_page", {"url": "https://a.example/"}, agent_uuid(7))
-    await d.call_tool_for_agent("new_page", {"url": "https://b.example/"}, agent_uuid(7))
-    up.calls.clear()
-
-    await page_lifecycle.release_agent_page(d, agent_uuid(7))
-
-    assert order == ["close_target:T2", "close_target:T3"], order
-    assert up.calls == []
 
 
 # meiva:note

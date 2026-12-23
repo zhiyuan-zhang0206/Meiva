@@ -43,7 +43,7 @@ during the brief interval when the new group had no title.
 | --- | --- |
 | every page creation | `meivaGroup(targetId, title)` converges that title across the browser before filing (`AgentTabGroups.group_new_page`) |
 | daemon start and every upstream reconnect | `AgentTabGroups.converge_all()` -> `meivaConvergeAll()` (`mcp_daemon._serve_generation`) |
-| page ledger reconciliation (first sweep, every sweep, every release) | read-only `meivaGroupedTargets()` -> `AgentTabGroups.tab_state()` |
+| page ledger reconciliation (first sweep and every sweep) | read-only `meivaGroupedTargets()` -> `AgentTabGroups.tab_state()` |
 | Chrome start and extension update/install | `chrome.runtime.onStartup` / `onInstalled` call `meivaConvergeAll()` inside the worker |
 
 All four run the same stateless pass, and inside `browser-mcp` one shared
@@ -78,7 +78,7 @@ for the life of the Chrome process -- and nothing this process remembers:
   `/json/list`, and only a URL that singles the page out on both sides counts.
   An ambiguous or vanished page is closed anyway with a WARNING (its group, if
   it was the last tab, stays saved).
-- the page release and the TTL sweep: `AgentTabGroups.close_target`, the
+- the TTL sweep: `AgentTabGroups.close_target`, the
   by-target-id close.
 
 The decision about which tab may be ungrouped lives in the extension and reads
@@ -137,7 +137,7 @@ longer in that group is the user's now -- its record is dropped and it is never
 closed. An ungrouped record whose page shows up in **any** group that is not its
 owner's (the user's own `Work` group, another agent's) is taken the same way; in its
 owner's group it becomes `grouped`. A record that never became `grouped` (an isolated context, a grouping that
-failed) is closed at its deadline. Every sweep and release first reconciles the file
+failed) is closed at its deadline. Every sweep first reconciles the file
 with Chrome's tabs (`AgentTabGroups.tab_state()`: `/json/list` plus
 `meivaGroupedTargets()`, group titles parsed by `agent_id_of_title`, which accepts
 an exact `Meiva #<uuid>` title).

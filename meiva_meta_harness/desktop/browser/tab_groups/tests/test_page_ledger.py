@@ -13,7 +13,6 @@ from meiva_meta_harness.desktop.browser.tab_groups.page_ledger import (
     PageRecord,
     Reconciled,
     TabState,
-    agent_pages,
     is_taken,
     may_close,
     reconcile,
@@ -195,10 +194,9 @@ def test_may_close_rechecks_presence_group_and_the_last_page() -> None:
     assert not may_close(grouped, "T1", _tabs({"T1": "a", "T2": "b"}, {"T1": agent_uuid(9)}))
 
 
-def test_agent_pages_returns_every_recorded_open_page_of_the_agent() -> None:
+def test_only_the_expired_record_of_two_open_pages_is_due() -> None:
     tabs = _tabs({"T1": "a", "T2": "b", "U": "u"}, {"T1": agent_uuid(7), "T2": agent_uuid(7)})
     records = {"T1": _rec(), "T2": PageRecord(agent_uuid(7), NOW, grouped=True)}
-    assert [p.target_id for p in agent_pages(records, tabs, agent_uuid(7))] == ["T1", "T2"]
     assert [p.target_id for p in _reconcile(records, tabs, now=NOW + 1).due] == ["T2"]
 
 
@@ -226,15 +224,6 @@ def test_a_page_in_any_group_is_not_a_user_tab_in_no_group() -> None:
     tabs = _tabs({"T1": "a", "U": "u"})
     assert not is_taken(_rec(grouped=False), "T1", tabs)
     assert not is_taken(_rec(grouped=False), "GONE", tabs)
-    tabs = _tabs({"T1": "a", "T2": "b", "T3": "c"}, {"T1": agent_uuid(7)})
-    records = {
-        "T1": _rec(),
-        "T2": _rec(grouped=False),
-        "T3": _rec(owner=agent_uuid(8)),
-        "T9": _rec(),
-    }
-    assert [p.target_id for p in agent_pages(records, tabs, agent_uuid(7))] == ["T1", "T2"]
-    assert agent_pages(records, tabs, agent_uuid(99)) == []
 
 
 def test_target_of_url_needs_exactly_one_match_among_the_agents_own_recorded_pages() -> None:

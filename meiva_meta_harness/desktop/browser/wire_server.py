@@ -13,7 +13,7 @@ from base.api_contracts.identity import parse_agent_uuid
 from base.host.boundary.json_values import is_object_dict
 from meiva_meta_harness.desktop.browser import page_lifecycle
 from meiva_meta_harness.desktop.browser.mcp_upstream import UPSTREAM_DOWN_MSG
-from meiva_meta_harness.desktop.browser.page_lifecycle import PageDaemon, handle_release_agent_page
+from meiva_meta_harness.desktop.browser.page_lifecycle import PageDaemon
 from meiva_meta_harness.desktop.browser.protocol import WIRE_REQUEST, Response, WireRequest
 
 
@@ -65,8 +65,6 @@ async def _respond(
             return {"id": req_id, "ok": True, "result": await daemon.list_tools()}, conn_page
         if method == "call_tool":
             return await _call_tool_response(daemon, req, req_id, conn_page)
-        if method == "release_agent_page":
-            return await handle_release_agent_page(daemon, req, req_id), conn_page
         return {"id": req_id, "ok": False, "error": f"Unknown method: {method}"}, conn_page
     except Exception as e:
         return {"id": req_id, "ok": False, "error": f"{type(e).__name__}: {e}"}, conn_page

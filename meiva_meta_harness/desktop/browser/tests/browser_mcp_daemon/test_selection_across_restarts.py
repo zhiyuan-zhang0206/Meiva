@@ -44,7 +44,7 @@ async def test_a_page_the_agent_created_is_selected_again_after_a_restart() -> N
 
     assert not result.is_error
     assert _selected_url(up2) == "https://mine.example/"
-    assert d2.pages.get_agent_page(AGENT) == rig.browser.page_id_of("https://mine.example/")
+    assert d2.pages.affinity.get(AGENT) == rig.browser.page_id_of("https://mine.example/")
     assert [c[0] for c in up2.calls] == ["list_pages", "select_page", "take_snapshot"]
 
 
@@ -63,10 +63,9 @@ async def test_a_tab_the_agent_selected_is_restored_without_any_right_to_close_i
     assert _selected_url(up2) == "https://users.example/"
 
     # meiva:note
-    # no record, so neither a release nor a sweep may close it
+    # no record, so no sweep may close it
     assert rig.store.records == {}
     rig.wall.advance(100 * TTL)
-    assert await page_lifecycle.release_agent_page(d2, AGENT) is None
     assert await page_lifecycle.reap_expired_pages(d2) == 0
     assert user_tab in rig.browser.targets and rig.browser.closed == []
 
@@ -114,7 +113,7 @@ async def test_closing_the_selected_page_forgets_the_selection() -> None:
     rig = Rig()
     d1, _ = rig.start()
     await open_page(d1, AGENT, "https://mine.example/")
-    page = d1.pages.get_agent_page(AGENT)
+    page = d1.pages.affinity.get(AGENT)
     await d1.call_tool_for_agent("close_page", {"pageId": page}, AGENT)
 
     assert rig.selection.selected == {}
