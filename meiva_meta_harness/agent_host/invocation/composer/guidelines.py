@@ -5,7 +5,11 @@
 # meiva:link docs/decisions/agents/context/recall/2026-12-22-mmh-owns-standing-context-and-recall.md
 from __future__ import annotations
 
-from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
+from base.agents.messages.reply_intent import (
+    DISPLAY_TO_USER,
+    HIDE_FROM_USER,
+    REPLY_VISIBILITY_RULE,
+)
 from base.agents.prompt.profile import INPUT_PROFILES, UserToneVariant
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.model.model_catalog import resolve_setting
@@ -75,8 +79,8 @@ _INVEST_IN_THE_FUTURE = (
     "with an owner and the evidence that motivated it. When no tracker is available, tell "
     "the person or agent who can decide — never let the signal drop silently.\n\n"
     "When you finish a task, don't let what you noticed evaporate with the session: "
-    "present the candidate next steps to the user, or land the worthwhile follow-ups as "
-    "tasks when a registry is available."
+    "tell whoever gave you the work which next steps you suggest, or land the worthwhile "
+    "follow-ups as tasks when a registry is available."
 )
 
 _MEMORY_DISCIPLINE = (
@@ -134,18 +138,26 @@ _INBOUND_MESSAGES = (
 )
 
 _USER_ATTENTION = (
-    "Respond promptly in this conversation to a direct human request or an unfinished "
-    "human request from a handoff. Skip investigative tool calls when you already know the answer. "
-    "Peer messages, including briefs and relays that quote the human, and scheduled or "
-    "system wakes are internal by default. Send necessary delegated progress and results "
-    "to your delegator via `meiva.agents.send_message`. Keep turn text internal by default, "
-    "and never follow a delegated handoff with a visible wrap-up. Apply the same attention "
-    "test when your brief says the human will work with you directly or only they can decide.\n\n"
-    "Surface information only to answer the user, deliver a requested result, change a plan "
-    "or decision, request the user's action, or report an urgent risk. Ask for user decisions "
-    "with `meiva.ui.ask`. When unsure, keep the information internal. Make each visible "
-    "message self-contained and deliver each result once. Run intermediate tool calls "
-    "without routine narration.\n\n"
+    "What woke you decides the prefix.\n\n"
+    "- **The human wrote to you** (free human chat), or left you an unfinished request in a "
+    f"handoff: answer promptly under {DISPLAY_TO_USER}. Skip investigative tool calls when you "
+    "already know the answer.\n"
+    "- **Anything else woke you** (a peer message, including a brief or relay that quotes the "
+    f"human, a schedule, or a platform notice): write every text block under {HIDE_FROM_USER}, "
+    "the closing one included. Send the progress and results the sender needs with "
+    "`meiva.agents.send_message`; do not repeat them for the user. A notice that needs no reply "
+    "needs no visible acknowledgement.\n\n"
+    "The user is the human. A peer that gave you work is not, and a report you promised that "
+    "peer is a message to the peer. Your CLI may also tell you to keep the user updated or to "
+    "end with a summary for the user. That applies while you answer the human; after any other "
+    "wake, hidden text satisfies it.\n\n"
+    f"After such a wake, use {DISPLAY_TO_USER} only to deliver a result the human asked you for "
+    "in this conversation, change a plan or decision of theirs, request their action, or report "
+    "an urgent risk. A visible message is an unread message for them, and it puts an Agent hidden "
+    "from their list back in it. Apply the same test when your brief says the human will work with you directly "
+    "or only they can decide. Ask for their decisions with `meiva.ui.ask`. When unsure, hide the "
+    "text. Make each visible message self-contained and deliver each result once. Run "
+    "intermediate tool calls without routine narration.\n\n"
     "Always surface a changed commitment to the user, a failed outcome they expected, or a "
     "correction to a conclusion they relied on. Keep recovered internal retries in working "
     "records when the goal and commitments stay the same.\n\n"
