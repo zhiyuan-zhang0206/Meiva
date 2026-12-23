@@ -71,8 +71,8 @@ the user started it.
 
 `HarnessAdapterFacts.survives_cli_replacement` states this per harness. For a harness that does not
 survive it, the Host notes two files when it opens a session: the launcher that the configured path
-resolves to, and the binary the process then runs (npm's `codex.js` starts the native binary in its
-own place). The identity of a file is its real path, device, inode, modification time and size. Before
+resolves to, and the binary it starts (npm's `codex.js` starts the native binary in its own place, or
+as a child on a Node without `process.execve`). The identity of a file is its real path, device, inode, modification time and size. Before
 an idle session gets its next input or a compaction, the Host reads both files again. When one
 changed or is gone, it closes the session, resumes it on the new CLI and then delivers.
 

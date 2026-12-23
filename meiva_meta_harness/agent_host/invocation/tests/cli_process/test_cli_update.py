@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import shutil
+import signal
 import subprocess
 import sys
+import time
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from uuid import UUID
 
@@ -159,25 +162,39 @@ async def test_background_work_ends_and_the_agent_is_told(tmp_path: Path) -> Non
 
 
 @pytest.mark.parametrize("replaced", ["launcher", "binary"])
-def test_both_the_launcher_and_the_binary_it_becomes_are_watched(
-    tmp_path: Path, replaced: str
+@pytest.mark.parametrize("start", ['exec "$0.binary" "$@"', '"$0.binary" "$@"; exit $?'])
+def test_both_the_launcher_and_the_binary_it_starts_are_watched(
+    tmp_path: Path, start: str, replaced: str
 ) -> None:
-    sleep = shutil.which("sleep")
-    assert sleep is not None
-    binary, launcher = tmp_path / "binary", tmp_path / "launcher"
-    _ = shutil.copy(sleep, binary)
-    real = binary.resolve()
-    _ = launcher.write_text(f'#!/bin/sh\nexec "{binary}" 300\n', encoding="utf-8")
-    with subprocess.Popen(["/bin/sh", "launcher"], cwd=tmp_path) as process:
+    # Any native program would do, but macOS kills a copy of one of its own.
+    python = Path(sys.executable).resolve()
+    home = {"PYTHONHOME": sys.base_prefix, "LD_LIBRARY_PATH": f"{sys.base_prefix}/lib"}
+    paths = {"launcher": tmp_path / "launcher", "binary": tmp_path / "launcher.binary"}
+    _ = shutil.copy(python, paths["binary"])
+    _ = paths["launcher"].write_text(f"{start}\n", encoding="utf-8")
+    real = paths["binary"].resolve()
+    with subprocess.Popen(
+        ["/bin/sh", "./launcher", "-c", "import time; time.sleep(300)"],
+        cwd=tmp_path,
+        env=home,
+        start_new_session=True,
+    ) as process:
         try:
-            while (running := running_binary(process.pid)) is None or running.path != real:
-                assert process.poll() is None
-            files = {"launcher": FileIdentity.of(launcher), "binary": running}
+            running = running_binary(process.pid)
+            for _ in range(250):
+                if running is not None and running.path == real:
+                    break
+                time.sleep(0.02)
+                running = running_binary(process.pid)
+            assert running is not None
+            assert running.path == real
+            files = {"launcher": FileIdentity.of(paths["launcher"]), "binary": running}
             assert not any(file.replaced for file in files.values())
-            staged = Path(shutil.copy(tmp_path / replaced, tmp_path / "new"))
-            _ = staged.replace(tmp_path / replaced)
+            staged = Path(shutil.copy(paths[replaced], tmp_path / "new"))
+            _ = staged.replace(paths[replaced])
             assert [name for name, file in files.items() if file.replaced] == [replaced]
-            (tmp_path / replaced).unlink()
+            paths[replaced].unlink()
             assert files[replaced].replaced
         finally:
-            process.kill()
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
