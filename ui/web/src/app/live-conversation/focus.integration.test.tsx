@@ -5,12 +5,12 @@ import { createLiveChatClient } from "@/lib/transport/host/live";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 import { useLiveChatView } from "@/lib/transport/transport-context";
 import { useStore } from "@/lib/state/store";
+import { fakeAgentList, type ListSnapshot } from "@/lib/transport/tests/agent-list";
 import { resetTransport } from "@/lib/transport/tests/fake-api";
 import { renderWithProviders } from "@/test-support/render";
 
 import { LiveChat } from "./index";
 
-const ROSTER = "/api/chat/live/agents";
 const PARENT: LiveChatAgent = {
   agent: "0190a000-0000-7000-8000-000000000001", alias: "305", node: "mini",
   harness: "claude_code", capabilities: { stop: true },
@@ -20,22 +20,21 @@ const HIDDEN: LiveChatAgent = {
   harness: "claude_code", capabilities: { stop: true },
 };
 
-function harness(answer: (path: string) => { agents: LiveChatAgent[]; unavailable_hosts?: string[] }) {
-  const paths: string[] = [];
+function harness(answer: (focus: string | null) => ListSnapshot) {
+  const list = fakeAgentList(answer);
   const scope = { roster: null };
   const client = createLiveChatClient(
     () => scope,
     (path) => {
-      paths.push(path);
-      if (path.startsWith(ROSTER)) return Promise.resolve({ unavailable_hosts: [], ...answer(path) });
-      if (path.endsWith("/questions")) return Promise.resolve({ open: [] });
-      if (path.endsWith("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
+      if (path.split("?")[0].endsWith("/questions")) return Promise.resolve({ open: [] });
+      if (path.split("?")[0].endsWith("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
       if (path.includes("/timeline?")) return Promise.resolve({ entries: [], next_cursor: null });
       throw new Error(`Unexpected request: ${path}`);
     },
     (_path, signal) => new Promise<void>((resolve) => {
       signal.addEventListener("abort", () => resolve(), { once: true });
     }),
+    list.open,
   );
   function Surface() {
     const live = useLiveChatView();
@@ -47,7 +46,7 @@ function harness(answer: (path: string) => { agents: LiveChatAgent[]; unavailabl
     );
   }
   renderWithProviders(<LiveChat client={client}><Surface /></LiveChat>, { wallNow: Date.now });
-  return paths;
+  return list;
 }
 
 let previousActiveId: ReturnType<typeof useStore.getState>["activeId"];
@@ -63,20 +62,17 @@ afterEach(() => {
 });
 
 // meiva:note
-// The focused roster asks for the opened alias immediately so the host can include hidden workers.
-it("opens a hidden worker the plain roster does not list by asking for it as the focus", async () => {
+// A hidden Agent is listed only for the stream that names it.
+it("opens a hidden worker the plain list does not have by naming it on the stream", async () => {
   useStore.getState().setActiveId(11001);
-  const paths = harness((path) => ({ agents: path.endsWith("?focus=11001") ? [PARENT, HIDDEN] : [PARENT] }));
+  const list = harness((focus) => ({ agents: focus === "11001" ? [PARENT, HIDDEN] : [PARENT] }));
   await waitFor(() => expect(screen.getByTestId("continuing").textContent).toBe(HIDDEN.agent));
-  expect(paths.filter((path) => path.startsWith(ROSTER))).toEqual([`${ROSTER}?focus=11001`]);
+  expect(list.paths.at(-1)).toContain("?focus=11001");
+  expect(list.held).toBe(1);
   expect(screen.getByTestId("loading").textContent).toBe("false");
 });
 
-// meiva:note
-// An Agent no host answers for, while a node stays incomplete, used to keep the view loading
-// forever. The wait is bounded: the view then reports the conversation unavailable.
-it("settles the focused request with unavailable hosts", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+it("stops loading when the open Agent is not listed and a Host is unreachable", async () => {
   useStore.getState().setActiveId(99999);
   harness(() => ({ agents: [PARENT], unavailable_hosts: ["air"] }));
   await waitFor(() => expect(screen.getByTestId("loading").textContent).toBe("false"));

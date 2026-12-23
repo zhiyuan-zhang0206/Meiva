@@ -17,11 +17,11 @@ import {
   AGENT_TIMELINE,
   AGENT_VIEW,
   AGENT_WORKSPACE_DOCUMENT,
-  CHAT_LIVE_AGENTS,
+  CHAT_LIVE_AGENTS_STREAM,
   COMMANDS,
   USER_SEND_OPERATION_PREFIX,
 } from "@/lib/contracts/constants-generated";
-import { isAgentUuid, type AgentUuid, type AgentInspectStatistics, type AgentStepsSnapshot, type AnswerQuestions, type ChatQuote, type ConversationAddress, type CommandItem, type HostQuoteInput, type InboxDelivery, type InboxSubmissionWire, type LabelSubmissionWire, type QuestionSubmissionWire, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
+import { isAgentUuid, type AgentUuid, type AgentInspectStatistics, type AgentStepsSnapshot, type AnswerQuestions, type ChatQuote, type CommandItem, type HostQuoteInput, type InboxDelivery, type InboxSubmissionWire, type LabelSubmissionWire, type QuestionSubmissionWire, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 
 import { ApiError } from "../api-error";
 import { fillRoute, record } from "./wire-values";
@@ -31,31 +31,44 @@ import type { LiveChatFrame } from "./live-stream";
 import { attachmentFileBlob, readWorkspaceFile, readWorkspaceList, stageHostAttachment, type HostAttachmentUpload, type HostWorkspace } from "./host-files";
 import { validateAgentInspectStatistics, validateAttachmentDiscarded, validateCommandsResponse, validateLabelResult, validateLabelSubmission, validateQuestionAnswerReceipt, validateQuote } from "./wire-validators-generated.cjs";
 import {
-  carryUnansweredRows,
+  applyListFrame,
   checkLiveSubmission,
   readLiveCancellation,
-  readLiveRosterResult,
   readTimelinePageV4,
   readLiveWorkspaceDocument,
+  type AgentList,
   type LiveChatAgent,
-  type LiveRosterSnapshot,
 } from "./live-wire";
+import { createListFollower, LIST_IDLE_MS, readListStream, type ListSubscriber, type ListSubscription } from "./live-list";
 
 import { checkChatViewReceipt } from "./view-wire";
 
 export type { HostAttachmentUpload, HostWorkspace } from "./host-files";
 export type { LiveChatFrame } from "./live-stream";
+export type { ListChange, ListState, ListSubscriber, ListSubscription } from "./live-list";
 
-export const LIVE_ROSTER = CHAT_LIVE_AGENTS;
+/** The Host that applied a write and how far it had written: the list shows it from there on. */
+export interface AppliedAt {
+  readonly node: string;
+  readonly seq: number;
+}
+
+function appliedAt(reply: unknown): AppliedAt {
+  const applied = record(reply) ? reply.applied : undefined;
+  if (!record(applied) || typeof applied.node !== "string" || !Number.isSafeInteger(applied.seq)) {
+    throw new ApiError(502, "Invalid write receipt.");
+  }
+  return { node: applied.node, seq: Number(applied.seq) };
+}
 
 export const INBOX_REJECTED_BEFORE_ADMISSION = "rejected-before-admission";
 
 interface LiveSession {
-  roster: LiveRosterSnapshot | null;
+  roster: AgentList | null;
 }
 
 // meiva:note
-// The one roster failure that revokes what the session already holds. Any other (a timeout, a 5xx,
+// The one list failure that revokes what the session already holds. Any other (a timeout, a 5xx,
 // a dropped connection) leaves the last rows and their action grants standing.
 export function isSessionRefusal(error: unknown): boolean {
   return error instanceof ApiError && (error.status === 401 || error.status === 403);
@@ -75,8 +88,10 @@ function resource(
   params: Readonly<Record<string, string>> = {},
 ): string {
   const path = fillRoute(template, { agent: row.agent, ...params });
-  const parameters = query.size === 0 ? "" : `?${query}`;
-  return `${path}${parameters}`;
+  const parameters = new URLSearchParams(query);
+  // The serving Host asks the row's Host straight away.
+  parameters.set("host", row.node);
+  return `${path}?${parameters}`;
 }
 
 export function readLiveCommands(payload: unknown): CommandItem[] {
@@ -86,9 +101,43 @@ export function readLiveCommands(payload: unknown): CommandItem[] {
 
 type Stream = (path: string, signal: AbortSignal, emit: (frame: LiveChatFrame) => void, onActivity?: () => void) => Promise<void>;
 
+type Open = (path: string, signal: AbortSignal) => Promise<Response>;
+
 const SEND_TIMEOUT_MS = 30_000;
 
-export function createLiveChatClient(authorize: () => LiveSession, request: Request, stream: Stream) {
+export function createLiveChatClient(authorize: () => LiveSession, request: Request, stream: Stream, open: Open) {
+  const follower = createListFollower({
+    current() {
+      try {
+        return authorize().roster;
+      } catch {
+        return null;
+      }
+    },
+    async read(focus, signal, emit) {
+      const session = authorize();
+      const path = focus === null ? CHAT_LIVE_AGENTS_STREAM
+        : `${CHAT_LIVE_AGENTS_STREAM}?${new URLSearchParams({ focus: String(focus) })}`;
+      // A connection that never answers is given up like one that fell silent.
+      const connect = new AbortController();
+      const timer = setTimeout(() => connect.abort(new Error("The Agent list did not answer.")), LIST_IDLE_MS);
+      try {
+        const response = await open(path, AbortSignal.any([signal, connect.signal]));
+        clearTimeout(timer);
+        await readListStream(response, (event) => {
+          if (authorize() !== session) throw new ApiError(409, "The live Chat session changed.");
+          if (event.type === "roster") session.roster = applyListFrame(session.roster, event);
+          emit(event);
+        });
+      } catch (error: unknown) {
+        if (!signal.aborted && isSessionRefusal(error)) session.roster = null;
+        throw error;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  });
+
   function requireRow(row: LiveChatAgent) {
     const current = authorize().roster?.agents.find(({ agent }) => agent === row.agent);
     if (!current || !sameGrant(current, row)) throw new ApiError(403, "The live Chat action is unavailable.");
@@ -159,22 +208,9 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       return attachmentFileBlob((offset) => scoped(AGENT_ATTACHMENT, signal, undefined,
         new URLSearchParams({ offset: String(offset) }), { attachment: encodeURIComponent(id) }));
     },
-    // A focused hidden Agent is included by its home Host.
-    async roster(signal: AbortSignal, focus: ConversationAddress | null = null) {
-      const session = authorize();
-      const path = focus === null ? LIVE_ROSTER : `${LIVE_ROSTER}?${new URLSearchParams({ focus: String(focus) })}`;
-      try {
-        const answer = readLiveRosterResult(await request(path, signal));
-        signal.throwIfAborted();
-        if (authorize() !== session) throw new ApiError(409, "The live Chat session changed.");
-        const snapshot = carryUnansweredRows(session.roster, answer);
-        session.roster = snapshot;
-        return snapshot;
-      } catch (error: unknown) {
-        if (!signal.aborted && authorize() === session && isSessionRefusal(error)) session.roster = null;
-        throw error;
-      }
-    },
+    /** The held Agent list: pushed while a subscriber wants it open. */
+    followList: (subscriber: ListSubscriber): ListSubscription => follower.follow(subscriber),
+    retryList: (): void => follower.retry(),
     async timeline(
       row: LiveChatAgent,
       options: { beforeSeq?: string; afterSeq?: string; limit?: number },
@@ -229,7 +265,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
           reply.operation_key !== operationKey) {
         throw new ApiError(502, "Invalid question response receipt.");
       }
-      return { kind: "settled" } as const;
+      return { kind: "settled", applied: appliedAt(reply) } as const;
     },
     async workspaceDocument(row: LiveChatAgent, kind: LiveWorkspaceDocumentKind, signal: AbortSignal) {
       const session = authorize();
@@ -283,9 +319,9 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       const current = requireRow(row);
       const reply = await request(resource(current, AGENT_VIEW), undefined, change);
       requireScope(session, row);
-      return checkChatViewReceipt(reply, row);
+      return { view: checkChatViewReceipt(reply, row), applied: appliedAt(reply) };
     },
-    async setLabel(row: LiveChatAgent, label: string): Promise<string | null> {
+    async setLabel(row: LiveChatAgent, label: string): Promise<{ label: string | null; applied: AppliedAt }> {
       const session = authorize();
       requireScope(session, row);
       const body: LabelSubmissionWire = { label };
@@ -297,10 +333,10 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       if (!validateLabelResult(reply) || reply.agent !== row.agent) {
         throw new ApiError(502, "Invalid agent label receipt.");
       }
-      return reply.label;
+      return { label: reply.label, applied: appliedAt(reply) };
     },
     /** Nest an Agent under another, or with null put it back where it was born. */
-    async nest(row: LiveChatAgent, nestedUnder: AgentUuid | null): Promise<void> {
+    async nest(row: LiveChatAgent, nestedUnder: AgentUuid | null): Promise<AppliedAt> {
       const session = authorize();
       requireScope(session, row);
       const reply = await request(resource(row, AGENT_NEST), undefined, { nested_under: nestedUnder });
@@ -308,6 +344,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       if (!record(reply) || !("agent" in reply) || reply.agent !== row.agent) {
         throw new ApiError(502, "Invalid agent nesting receipt.");
       }
+      return appliedAt(reply);
     },
     async stop(row: LiveChatAgent, turnId: string) {
       const current = requireGrant(row, "stop");

@@ -12,7 +12,7 @@ import { CONVERSATION_RETENTION_MS } from "@/lib/layout/switch-budget";
 import { seedHostFile } from "@/lib/context/host-file-url";
 import { useLocalSends } from "@/lib/state/local-sends";
 import { useStore } from "@/lib/state/store";
-import type { LiveChatClient, LiveChatFrame } from "@/lib/transport/host/live";
+import type { LiveChatClient, LiveChatFrame, AppliedAt } from "@/lib/transport/host/live";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 import { questionBatchIntent, usePage, useWallNow, type QuestionSubmitFeedback } from "@/lib/transport/transport-context";
 
@@ -58,8 +58,7 @@ export function sendFailureReason(error: unknown): string {
 export function useLiveConversation(
   row: LiveChatAgent | undefined,
   client: LiveChatClient,
-  refreshRoster: () => void = () => undefined,
-  beginAnswering: (agent: AgentUuid) => (accepted: boolean) => void = () => () => undefined,
+  beginAnswering: (agent: AgentUuid) => (applied: AppliedAt | undefined) => void = () => () => undefined,
 ) {
   const wallNow = useWallNow();
   const { page } = usePage();
@@ -138,8 +137,7 @@ export function useLiveConversation(
     } else {
       queryClient.setQueryData<CachedTimeline>(timelineKey, (current) => current && applyLiveFrame(current, frame));
     }
-    if (frame.type !== "item_delta") refreshRoster();
-  }, [queryClient, refreshRoster, scope, timelineKey]);
+  }, [queryClient, scope, timelineKey]);
 
   useLiveStream(
     cached ? row : undefined,
@@ -228,7 +226,7 @@ export function useLiveConversation(
     const finishAnswering = beginAnswering(targetRow.agent);
     try {
       const result = await client.answerQuestions(targetRow, body, operationKey);
-      finishAnswering(result.kind !== "changed");
+      finishAnswering(result.kind === "changed" ? undefined : result.applied);
       clearInFlight();
       if (result.kind === "changed") {
         queryClient.setQueryData<QuestionDisplay[]>(targetKey, result.open);
@@ -242,7 +240,7 @@ export function useLiveConversation(
       useStore.getState().clearQuestionDrafts(targetRow.agent, submittedIds);
       return result;
     } catch (error: unknown) {
-      finishAnswering(false);
+      finishAnswering(undefined);
       clearInFlight();
       queryClient.setQueryData<QuestionDisplay[]>(targetKey, (current) => {
         if (!previous) return current ?? [];
@@ -267,10 +265,7 @@ export function useLiveConversation(
 
   const stop = useMutation({
     mutationFn: ({ grant, turnId }: { grant: LiveChatAgent; turnId: string }) => client.stop(grant, turnId),
-    onSuccess: () => {
-      reloadSnapshot();
-      refreshRoster();
-    },
+    onSuccess: reloadSnapshot,
     onError: (error) => console.warn("[live-chat] stop failed", error),
   });
 
@@ -388,7 +383,6 @@ export function useLiveConversation(
         return false;
       }
     }
-    refreshRoster();
     return true;
   }
 

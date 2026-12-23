@@ -11,6 +11,7 @@ import type { AgentStepsSnapshot, PendingQuestion } from "@/lib/contracts/types"
 import { useLocalSends } from "@/lib/state/local-sends";
 import { useStagedUploads } from "@/lib/state/staged-uploads";
 import { useStore } from "@/lib/state/store";
+import { noAgentList } from "@/lib/transport/tests/agent-list";
 import { createLiveChatClient, type LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent, TimelineItemV4, TimelinePageV4 } from "@/lib/transport/host/live-wire";
 import { FakePage } from "@/lib/transport/tests/fake-page";
@@ -112,7 +113,7 @@ function renderHarness(
 
 describe("useLiveConversation v4 single-track flow", () => {
   it("cold-loads GET /timeline, opens SSE with after_rev=head_rev, applies item_upsert/item_delta, and reloads on resync", async () => {
-    const scope = { roster: { agents: [row], unavailableHosts: [] } };
+    const scope = { roster: { agents: [row], unavailableHosts: [], pendingHosts: [], hosts: {}, carried: new Set<never>() } };
     const calls: string[] = [];
     let emitFrame: ((frame: LiveChatFrame) => void) | undefined;
     let loadCount = 0;
@@ -145,6 +146,7 @@ describe("useLiveConversation v4 single-track flow", () => {
         emitFrame = emit;
         return new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
       },
+    noAgentList,
     );
 
     renderHarness(client);
@@ -185,7 +187,7 @@ describe("useLiveConversation v4 single-track flow", () => {
   });
 
   it("reads the questions and the steps again when the stream names others than it holds", async () => {
-    const scope = { roster: { agents: [row], unavailableHosts: [] } };
+    const scope = { roster: { agents: [row], unavailableHosts: [], pendingHosts: [], hosts: {}, carried: new Set<never>() } };
     const question = (id: number): PendingQuestion => ({
       id, title: `Question ${id}`, content: null, created_at: "2026-12-21T00:00:00Z", question: { type: "text" },
     });
@@ -211,6 +213,7 @@ describe("useLiveConversation v4 single-track flow", () => {
         emitFrame = emit;
         return new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
       },
+    noAgentList,
     );
     renderHarness(client, (next) => { conv = next; });
     const names = (ids: number[], at: string | null) =>
@@ -244,7 +247,7 @@ describe("useLiveConversation v4 single-track flow", () => {
   });
 
   it("submits with hardcoded steer delivery and cancels active_turn_id", async () => {
-    const scope = { roster: { agents: [row], unavailableHosts: [] } };
+    const scope = { roster: { agents: [row], unavailableHosts: [], pendingHosts: [], hosts: {}, carried: new Set<never>() } };
     const sentBodies: unknown[] = [];
     const client = createLiveChatClient(
       () => scope,
@@ -254,7 +257,7 @@ describe("useLiveConversation v4 single-track flow", () => {
         if (path.includes("/timeline?")) {
           return Promise.resolve(v4Page([], { active_turn_id: "turn-99", run_status: "running" }));
         }
-        if (path.endsWith("/inbox")) {
+        if (path.split("?")[0].endsWith("/inbox")) {
           sentBodies.push(body);
           return Promise.resolve({ agent: AGENT, operation_key: "node-send-v2:msg-1", inbox_id: 1, inserted: true });
         }
@@ -265,6 +268,7 @@ describe("useLiveConversation v4 single-track flow", () => {
         return Promise.reject(new Error(`unexpected ${path}`));
       },
       (_path, signal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true })),
+    noAgentList,
     );
 
     renderHarness(client);
@@ -279,7 +283,7 @@ describe("useLiveConversation v4 single-track flow", () => {
   });
 
   it("offers Stop and shows Working from the start of a turn to its end, without reading the page again", async () => {
-    const scope = { roster: { agents: [row], unavailableHosts: [] } };
+    const scope = { roster: { agents: [row], unavailableHosts: [], pendingHosts: [], hosts: {}, carried: new Set<never>() } };
     let emitFrame: ((frame: LiveChatFrame) => void) | undefined;
     let pages = 0;
     const client = createLiveChatClient(
@@ -299,6 +303,7 @@ describe("useLiveConversation v4 single-track flow", () => {
         emitFrame = emit;
         return new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
       },
+    noAgentList,
     );
     let state: ReturnType<typeof useLiveConversation> | undefined;
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -328,7 +333,7 @@ describe("useLiveConversation v4 single-track flow", () => {
   });
 
   it("renders a pending user_message exclusively in the dock Pending tab until promoted to completed", async () => {
-    const scope = { roster: { agents: [row], unavailableHosts: [] } };
+    const scope = { roster: { agents: [row], unavailableHosts: [], pendingHosts: [], hosts: {}, carried: new Set<never>() } };
     let emitFrame: ((frame: LiveChatFrame) => void) | undefined;
     const pendingItem = v4Item({
       item_id: "inbox:55",
@@ -362,6 +367,7 @@ describe("useLiveConversation v4 single-track flow", () => {
         emitFrame = emit;
         return new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
       },
+    noAgentList,
     );
 
     const { container } = renderHarness(client);
@@ -391,7 +397,7 @@ describe("useLiveConversation v4 single-track flow", () => {
   it("derives canStop from active_turn_id and shows Send vs Stop in Composer", async () => {
     const idleAgent: LiveChatAgent = { ...row, agent: "0190a000-0000-7000-8000-000000450111", alias: "111" };
     const busyAgent: LiveChatAgent = { ...row, agent: "0190a000-0000-7000-8000-000000450222", alias: "222" };
-    const scope = { roster: { agents: [idleAgent, busyAgent], unavailableHosts: [] } };
+    const scope = { roster: { agents: [idleAgent, busyAgent], unavailableHosts: [], pendingHosts: [], hosts: {}, carried: new Set<never>() } };
     const idlePageReply = deferred<TimelinePageV4>();
     const client = createLiveChatClient(
       () => scope,
@@ -407,6 +413,7 @@ describe("useLiveConversation v4 single-track flow", () => {
         return Promise.reject(new Error(`unexpected ${path}`));
       },
       (_path, signal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true })),
+    noAgentList,
     );
 
     const diagnostics = { warn: () => undefined, error: () => undefined };
@@ -458,7 +465,7 @@ describe("useLiveConversation v4 single-track flow", () => {
 
 // A host whose every new stream sends the rows after the cursor and then the current state.
 function resumableHost() {
-  const scope = { roster: { agents: [row], unavailableHosts: [] } };
+  const scope = { roster: { agents: [row], unavailableHosts: [], pendingHosts: [], hosts: {}, carried: new Set<never>() } };
   const user = v4Item({ item_id: "inbox:1", seq: "1", rev: "1", kind: "user_message", source: "user", inbox_id: 1, payload: "6*7?" });
   const host = { rows: [user], turn: null as string | null, open: [] as PendingQuestion[], pages: 0 };
   let live: ((frame: LiveChatFrame) => void) | undefined;
@@ -481,6 +488,7 @@ function resumableHost() {
       for (const item of host.rows) if (BigInt(item.rev) > after) emit({ type: "item_upsert", rev: item.rev, item });
       sendState();
     }),
+    noAgentList,
   );
   return { host, client, sendState, streaming: () => live !== undefined };
 }
@@ -555,13 +563,13 @@ describe("useLiveConversation optimistic question submission", () => {
   }
 
   function renderQuestionHarness(initialOpen: PendingQuestion[]) {
-    const scope = { roster: { agents: [row], unavailableHosts: [] } };
+    const scope = { roster: { agents: [row], unavailableHosts: [], pendingHosts: [], hosts: {}, carried: new Set<never>() } };
     const answers: { body: unknown; reply: Deferred<unknown> }[] = [];
     const client = createLiveChatClient(
       () => scope,
       (path, _signal, body) => {
-        if (path.endsWith("/questions")) return Promise.resolve({ open: initialOpen });
-        if (path.endsWith("/questions/answers")) {
+        if (path.split("?")[0].endsWith("/questions")) return Promise.resolve({ open: initialOpen });
+        if (path.split("?")[0].endsWith("/questions/answers")) {
           const reply = deferred<unknown>();
           answers.push({ body, reply });
           return reply.promise;
@@ -571,6 +579,7 @@ describe("useLiveConversation optimistic question submission", () => {
         return Promise.reject(new Error(`unexpected ${path}`));
       },
       (_path, signal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true })),
+    noAgentList,
     );
 
     function QuestionHarness() {
@@ -615,7 +624,7 @@ describe("useLiveConversation optimistic question submission", () => {
 
     await act(async () => {
       const submitted = answers[0].body as { operation_key: string };
-      answers[0].reply.resolve({ agent: AGENT, operation_key: submitted.operation_key, inbox_id: 1 });
+      answers[0].reply.resolve({ agent: AGENT, operation_key: submitted.operation_key, inbox_id: 1, applied: { node: "mini", seq: 2 } });
       await Promise.resolve();
     });
 
@@ -670,7 +679,7 @@ describe("useLiveConversation optimistic question submission", () => {
   function sendingHost(run: Partial<TimelinePageV4>) {
     const posted: { content: string; body: unknown; answer: Deferred<unknown> }[] = [];
     const stream: { emit?: (frame: LiveChatFrame) => void } = {};
-    const scope = { roster: { agents: [row], unavailableHosts: [] } };
+    const scope = { roster: { agents: [row], unavailableHosts: [], pendingHosts: [], hosts: {}, carried: new Set<never>() } };
     const client = createLiveChatClient(
       () => scope,
       (path, _signal, body) => {
@@ -685,6 +694,7 @@ describe("useLiveConversation optimistic question submission", () => {
         stream.emit = emit;
         return new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
       },
+    noAgentList,
     );
     const receipt = (id: string) => ({
       agent: AGENT, operation_key: `node-send-v2:${id}`, digest: "d", inbox_id: 7, inbox_operation_id: "o", inserted: true,

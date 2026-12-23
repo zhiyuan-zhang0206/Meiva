@@ -55,7 +55,7 @@ activity data is unavailable.
 
 ## Core principles
 
-- **Stream hints, Query reads**: the selected conversation's stream carries drafts and change hints; durable state is always refetched through Query. The roster and snapshot-only surfaces poll while visible/enabled.
+- **Stream hints, Query reads**: the selected conversation's stream carries drafts and change hints; durable state is always refetched through Query. The Agent list is pushed over its own stream; snapshot-only surfaces poll while visible/enabled.
 - **Single writer**: each cache/flag has exactly one writer.
 
 ## Deeper topics
@@ -63,7 +63,7 @@ activity data is unavailable.
 - [Provider composition](provider-composition.md) — root provider tree (`QueryClient`, root hosts, `VisualViewportHeightSync`)
 - [Mobile, tablet and coarse-pointer UX](mobile-and-tablet-ux.md) — orthogonal geometry vs. input/viewport physics contract across phones, iPads, and WebKit
 - [State management](frontend-state/frontend-state.md) — three mechanisms division of labor + timeline view anchor
-- [Data flow](frontend-data-flow/frontend-data-flow.md) — roster polling, conversation stream, attachments + hook directory
+- [Data flow](frontend-data-flow/frontend-data-flow.md) — the held Agent list, conversation stream, attachments + hook directory
 - [Components](frontend-components/frontend-components.md) — chat view / settings page components
 - [Loading states](frontend-components/loading-states.md) — the one loading indicator (a bare turning ring), no loading sentence, no skeleton
 

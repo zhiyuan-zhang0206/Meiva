@@ -1,4 +1,5 @@
 import type { AgentUuid } from "@/lib/contracts/types";
+import type { AppliedAt } from "@/lib/transport/host/live";
 
 export interface PendingLabelMutation {
   readonly id: number;
@@ -9,7 +10,7 @@ export interface PendingLabelMutation {
 export interface SettledLabelOverride {
   readonly value: string | null;
   readonly mutationId: number;
-  readonly settledAtSeq: number;
+  readonly at: AppliedAt;
 }
 
 export interface OptimisticLabelState {
@@ -21,21 +22,6 @@ export const EMPTY_OPTIMISTIC_LABELS: OptimisticLabelState = {
   pending: [],
   settled: new Map(),
 };
-
-function normalizeLabel(label: string | null | undefined): string | null {
-  return label ?? null;
-}
-
-function shouldPruneSettledLabel(
-  override: SettledLabelOverride,
-  serverLabel: string | null | undefined,
-  pollStartedAtSeq?: number,
-): boolean {
-  return (
-    normalizeLabel(serverLabel) === override.value ||
-    (pollStartedAtSeq !== undefined && pollStartedAtSeq >= override.settledAtSeq)
-  );
-}
 
 export function addPendingLabel(
   state: OptimisticLabelState,
@@ -57,7 +43,7 @@ export function settlePendingLabel(
   state: OptimisticLabelState,
   id: number,
   confirmed: string | null,
-  settledAtSeq: number,
+  at: AppliedAt,
 ): OptimisticLabelState {
   const entry = state.pending.find((candidate) => candidate.id === id);
   if (!entry) return state;
@@ -67,30 +53,21 @@ export function settlePendingLabel(
     return { ...state, pending };
   }
   const settled = new Map(state.settled);
-  settled.set(entry.agent, { value: confirmed, mutationId: id, settledAtSeq });
+  settled.set(entry.agent, { value: confirmed, mutationId: id, at });
   return { pending, settled };
 }
 
 export function pruneSettledLabels(
   state: OptimisticLabelState,
-  agents: readonly { readonly agent: AgentUuid; readonly label?: string | null }[],
-  pollStartedAtSeq?: number,
+  covered: (at: AppliedAt) => boolean,
 ): OptimisticLabelState {
-  if (state.settled.size === 0) return state;
-  let nextSettled: Map<AgentUuid, SettledLabelOverride> | null = null;
-  for (const row of agents) {
-    const override = state.settled.get(row.agent);
-    if (!override || !shouldPruneSettledLabel(override, row.label, pollStartedAtSeq)) continue;
-    nextSettled ??= new Map(state.settled);
-    nextSettled.delete(row.agent);
-  }
-  return nextSettled ? { ...state, settled: nextSettled } : state;
+  const kept = [...state.settled].filter(([, override]) => !covered(override.at));
+  return kept.length === state.settled.size ? state : { ...state, settled: new Map(kept) };
 }
 
 export function projectRosterLabels<T extends { readonly agent: AgentUuid; readonly label?: string | null }>(
   agents: readonly T[],
   state: OptimisticLabelState,
-  pollStartedAtSeq?: number,
 ): readonly T[] {
   if (state.pending.length === 0 && state.settled.size === 0) return agents;
   let projected: T[] | null = null;
@@ -106,7 +83,7 @@ export function projectRosterLabels<T extends { readonly agent: AgentUuid; reado
     let nextLabel = row.label;
     if (latestPending && (!settled || latestPending.id >= settled.mutationId)) {
       nextLabel = latestPending.label ?? undefined;
-    } else if (settled && !shouldPruneSettledLabel(settled, row.label, pollStartedAtSeq)) {
+    } else if (settled) {
       nextLabel = settled.value ?? undefined;
     }
     if (nextLabel === row.label) {

@@ -72,7 +72,6 @@ export interface HomePageProps {
   selectedAddress: ConversationAddress | null;
   liveAgents?: readonly LiveConversationLink[];
   liveRoster?: LiveRosterState;
-  refreshRoster?: () => Promise<void>;
   bfcacheId: string;
   sidebar: { open: boolean; setOpen: (open: boolean) => void };
   contextPanel: { open: boolean; setOpen: (open: boolean) => void };
@@ -95,7 +94,6 @@ export function HomePageView(props: HomePageProps) {
     selectedAddress,
     liveAgents,
     liveRoster,
-    refreshRoster,
     AgentSidebar,
     bfcacheId,
     breakpoint,
@@ -181,8 +179,7 @@ export function HomePageView(props: HomePageProps) {
         onOpenSidebar={() => store.setMobileSidebarOpen(true)}
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={() => sidebar.setOpen(true)}
-        onCreated={async (created) => {
-          await refreshRoster?.();
+        onCreated={(created) => {
           store.setActiveId?.(isAgentUuid(created.agent) ? created.agent : created.alias);
         }}
       />

@@ -1,6 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
+import { noAgentList } from "@/lib/transport/tests/agent-list";
 import { createLiveChatClient, type LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 import { FakePage } from "@/lib/transport/tests/fake-page";
@@ -18,7 +19,7 @@ const row: LiveChatAgent = {
 // Every stream stays open until the page closes it.
 function openStreams() {
   const streams: { url: string; signal: AbortSignal; emit: (frame: LiveChatFrame) => void }[] = [];
-  const scope = { roster: { agents: [row], unavailableHosts: [] } };
+  const scope = { roster: { agents: [row], unavailableHosts: [], pendingHosts: [], hosts: {}, carried: new Set<never>() } };
   const client = createLiveChatClient(
     () => scope,
     () => Promise.reject(new Error("unexpected request")),
@@ -26,6 +27,7 @@ function openStreams() {
       streams.push({ url, signal, emit });
       signal.addEventListener("abort", () => reject(new Error("aborted")));
     }),
+    noAgentList,
   );
   return { client, streams, open: () => streams.filter(({ signal }) => !signal.aborted) };
 }
@@ -85,9 +87,9 @@ it("does not reconnect a failed stream while the page is hidden", async () => {
   const page = new FakePage();
   vi.useFakeTimers();
   try {
-    const scope = { roster: { agents: [row], unavailableHosts: [] } };
+    const scope = { roster: { agents: [row], unavailableHosts: [], pendingHosts: [], hosts: {}, carried: new Set<never>() } };
     const connect = vi.fn(() => Promise.reject(new Error("offline")));
-    const client = createLiveChatClient(() => scope, () => Promise.reject(new Error("unexpected request")), connect);
+    const client = createLiveChatClient(() => scope, () => Promise.reject(new Error("unexpected request")), connect, noAgentList);
     renderHook(() => useLiveStream(row, client, page, "3", () => undefined, () => undefined));
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(connect).toHaveBeenCalledOnce();
@@ -104,12 +106,12 @@ it("does not reconnect a failed stream while the page is hidden", async () => {
 it("reconnects from the last received revision after the Host closes the stream", async () => {
   vi.useFakeTimers();
   try {
-    const scope = { roster: { agents: [row], unavailableHosts: [] } };
+    const scope = { roster: { agents: [row], unavailableHosts: [], pendingHosts: [], hosts: {}, carried: new Set<never>() } };
     const connect = vi.fn((url: string, _signal: AbortSignal, emit: (frame: LiveChatFrame) => void) => {
       if (url.includes("after_rev=3")) emit(upsert("7"));
       return Promise.resolve();
     });
-    const client = createLiveChatClient(() => scope, () => Promise.reject(new Error("unexpected request")), connect);
+    const client = createLiveChatClient(() => scope, () => Promise.reject(new Error("unexpected request")), connect, noAgentList);
     renderHook(() => useLiveStream(row, client, new FakePage(), "3", () => undefined, () => undefined));
     await act(() => vi.advanceTimersByTimeAsync(1_000));
     expect(connect).toHaveBeenCalledTimes(2);
@@ -122,11 +124,12 @@ it("reconnects from the last received revision after the Host closes the stream"
 it("does not open a stream before afterRev is loaded", () => {
   const page = new FakePage();
   const streamSpy = vi.fn();
-  const scope = { roster: { agents: [row], unavailableHosts: [] } };
+  const scope = { roster: { agents: [row], unavailableHosts: [], pendingHosts: [], hosts: {}, carried: new Set<never>() } };
   const client = createLiveChatClient(
     () => scope,
     () => Promise.reject(new Error("unexpected request")),
     streamSpy,
+    noAgentList,
   );
   renderHook(() => useLiveStream(row, client, page, undefined, () => undefined, () => undefined));
   expect(streamSpy).not.toHaveBeenCalled();

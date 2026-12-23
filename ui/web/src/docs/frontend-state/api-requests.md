@@ -33,28 +33,25 @@ or `usePage()`, which throw outside their provider. The live roster and the
 selected conversation's view reach the home route through `useLiveChatView()`,
 provided by `app/live-conversation/index.tsx`.
 
-The browser authenticates before fetching the live roster. The query refreshes
-every five seconds while visible and on focus. A poll says nothing about what it
-did not answer:
+The browser authenticates before opening the
+[Agent list stream](../frontend-data-flow/frontend-data-flow.md#the-held-agent-list).
+The page shows what the Hosts say now and keeps no rows for a Host that is silent:
 
-- A successful snapshot replaces the rows and action grants of every Host that
-  answered. For a Host named in `unavailable_hosts` the page keeps its own rows
-  from the last read; for Agents it never read, such as after a reload, it takes
-  the rows the serving Host remembers, which carry no activity and say when that
-  Host last answered. The sidebar marks both, and `unavailable_hosts` is shown
-  above the current conversation.
-- A failed request (timeout, 5xx, dropped connection) keeps the whole last
-  snapshot and its grants, and shows a retry action.
+- A Host that stops answering is named in `unavailable_hosts`: its rows go, and the
+  line above the conversation names it. Attachments staged for its Agents stay.
+- A failed stream (dropped connection, 5xx, silence) keeps the rows and their action
+  grants, shows a retry action and reconnects.
 - A 401 or 403 revokes them: rows, grants and staged attachments are dropped.
 
-The sidebar, the open conversation and its in-flight uploads therefore survive a
-missed poll. A slow Host is routine: it misses the shared pull deadline while it
-is busy, for example while it receives an upload.
+A conversation at an address the list does not have is named on the stream with
+`?focus=<alias|uuid>`, which includes hidden workers. Its own Host answering such a
+stream without it confirms that the conversation is unavailable; its staged
+attachments are dropped.
 
-A selected conversation omitted from the plain roster is requested with
-`?focus=<alias|uuid>`, which includes hidden workers. A successful focused read
-whose owning Host answered without it confirms that the conversation is
-unavailable; its staged attachments are dropped.
+Every request about a row carries `host`, the Host that listed it, which the serving
+Host asks first. A write's receipt carries `applied` (that Host and how far it had
+written). The optimistic value stands until the list says that Host's rows reach that
+far, or a new whole list arrives; values are never compared.
 
 ## Test boundary
 

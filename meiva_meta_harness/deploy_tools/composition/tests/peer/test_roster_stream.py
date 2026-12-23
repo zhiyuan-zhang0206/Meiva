@@ -187,6 +187,14 @@ class _Page:
                 if frame["reset"]:
                     self.resets.append(set(self.rows))
                 self.unavailable = frame["unavailable_hosts"]
+                # A Host whose rows are missing is named: either not answered yet or unreachable.
+                named = TypeAdapter(list[str]).validate_python(
+                    [*frame["unavailable_hosts"], *frame["pending_hosts"]]
+                    if isinstance(frame["unavailable_hosts"], list)
+                    and isinstance(frame["pending_hosts"], list)
+                    else []
+                )
+                assert str(_THEIRS) in self.rows or _THERE in named
 
     def has(self, *agents: UUID) -> bool:
         return set(self.rows) == {str(agent) for agent in agents}

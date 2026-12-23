@@ -66,9 +66,17 @@ function reset(fake: Record<string, unknown>, prefix: string): void {
 }
 
 // meiva:note
+// Every page holds the Agent list; a test that is not about it gets one that never says anything.
+function holdNoList(): void {
+  transport.liveChat.followList.mockImplementation(() => ({ update: () => undefined, close: () => undefined }));
+}
+holdNoList();
+
+// meiva:note
 // Clear every answer and recorded call, and put the unanswered call back.
 export function resetTransport(): void {
   reset(transport as unknown as Record<string, unknown>, "");
+  holdNoList();
 }
 
 // meiva:note

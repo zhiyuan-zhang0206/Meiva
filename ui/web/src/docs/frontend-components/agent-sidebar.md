@@ -16,7 +16,7 @@ opens the minimalist `New Agent` creation view in the center pane
 (`ui/web/src/components/new-agent/`) with direct 1-click inline selectors for
 `Machine`, `Harness`, `Model`, and `Effort`, an optional single-line `Label`
 input, and a primary `Create` button backed by `GET /api/agents/create-options`
-and `POST /api/agents`. On success, the roster refreshes and the new agent opens
+and `POST /api/agents`. On success, the new agent opens
 directly in its conversation view.
 
 ## Footer icon row
@@ -152,7 +152,7 @@ subtle hairline shadow (`.agent-row-pill-editing`) while editing. Focus moves
 into the input inside `ContextMenuContent`'s `onCloseAutoFocus` (via
 `requestAnimationFrame`) so Radix does not restore focus to the trigger and
 immediately blur the editor. Submissions commit optimistically in `LiveChat`
-(`optimistic-view.ts`) — guarded against stale in-flight roster polls and
+(`optimistic-view.ts`) — held over rows from before the write and against
 out-of-order responses — and roll back with a toast on failure. Pressing
 `Enter` or blurring commits trimmed text (empty string clears the custom label;
 control characters and labels longer than 256 code points are rejected);
@@ -174,7 +174,7 @@ working or not, so starting or stopping work moves neither the title, the
 activity icons nor the bar, and the rings of all working rows share one column. **`WorkingRing` strictly means `working`** (foreground streaming LLM output, streaming a tool call, or executing a foreground tool call) across the Timeline, Sidebar, and Inspector; `active && !working` (held schedules, background commands/tasks, or active descendants) never spins the ring and is shown via the schedule/background/descendant indicators and the `Active` state label. Every ring locks its CSS animation `startTime` to `0`,
 so all rings on the page turn in phase, and under reduced motion it breathes in
 place instead of turning. `unavailable` (offline/unreachable) agents show no ring and report their unavailable
-state in the hover peek card's status slot (never collapsed to `idle`). A row whose Host did not answer the last roster read is dimmed and shows a crossed-out cloud in the ring's slot, because whether its Agent works is not known; the peek card gives the last contact when the serving Host remembers it. A cloud agent, which no host can observe, shows `Last contact 5m ago` there from `last_seen_at`. Positive active shell, hidden
+state in the hover peek card's status slot (never collapsed to `idle`). A cloud agent, which no host can observe, shows `Last contact 5m ago` there from `last_seen_at`. Positive active shell, hidden
 descendant, and schedule activity renders left-to-right as SquareTerminal, Bot, and
 Clock icons in the row's trailing controls. Every trailing icon sits in the same
 20px cell, so each row's trailing icons line up on one grid whatever mix a row
