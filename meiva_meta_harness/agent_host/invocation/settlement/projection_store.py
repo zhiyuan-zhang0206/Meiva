@@ -110,6 +110,35 @@ def _turn_reply_item_id(turn: ProjectedTurn, source_key: str) -> str:
     return f"turn:{turn.turn_key}:reply:{sha256(source_key.encode()).hexdigest()[:16]}"
 
 
+def later_turn_place(conn: Connection, turn_key: str, ended_at: str | None) -> int | None:
+    """The first timeline row of the turns that ended after this one, if there are any.
+
+    A turn first read after a later one is history: its rows belong before that row."""
+    ended = normalize_projected_timestamp(ended_at, "ended_at")
+    if ended is None:
+        return None
+    found = conn.execute(
+        """
+        WITH later AS MATERIALIZED (
+            SELECT turn_key FROM host_projected_turns
+            WHERE COALESCE(ended_at, started_at) > ? AND turn_key <> ?
+        )
+        SELECT MIN(seq) FROM timeline_items
+        WHERE turn_id IN (SELECT turn_key FROM later) OR inbox_id IN (
+            SELECT i.inbox_id FROM host_projected_turn_inputs i JOIN later USING (turn_key)
+        )
+        """,
+        (ended, turn_key),
+    )
+    match object_of(found.fetchone):
+        case (None,):
+            return None
+        case (int() as seq,):
+            return seq
+        case _:
+            raise RuntimeError("Malformed timeline_items seq")
+
+
 def _validate_inputs(conn: Connection, turn_key: str, inbox_ids: Sequence[int]) -> None:
     if len(set(inbox_ids)) != len(inbox_ids):
         raise ValueError("A projected turn cannot list the same inbox input twice")
@@ -195,7 +224,9 @@ def _accept_closed(
     return replace(stored, reply_item_id=existing.reply_item_id or stored.reply_item_id)
 
 
-def _record_turn_status_note(conn: Connection, stored: ProjectedTurn) -> None:
+def _record_turn_status_note(
+    conn: Connection, stored: ProjectedTurn, before_seq: int | None
+) -> None:
     status = (
         TimelineItemStatus.FAILED
         if stored.status is ProjectedTurnStatus.FAILED
@@ -231,6 +262,7 @@ def _record_turn_status_note(conn: Connection, stored: ProjectedTurn) -> None:
             ended_at=stored.ended_at,
             meta=TimelineItemMeta.model_validate(meta_fields),
         ),
+        before_seq=before_seq,
     )
 
 
@@ -322,7 +354,10 @@ def _with_measured_span(conn: Connection, item: TimelineItem, item_id: str) -> T
 
 
 def _write_work_steps_v4(
-    conn: Connection, stored: ProjectedTurn, work_steps: Sequence[TimelineItem]
+    conn: Connection,
+    stored: ProjectedTurn,
+    work_steps: Sequence[TimelineItem],
+    before_seq: int | None,
 ) -> None:
     calls_by_suffix: dict[str, str] = {}
     last_call: str | None = None
@@ -364,6 +399,7 @@ def _write_work_steps_v4(
                 session_id=stored.result.session_id,
                 provider_turn_id=stored.result.provider_turn_id,
             ),
+            before_seq=before_seq,
         )
 
 
@@ -396,9 +432,11 @@ def write_projected_turn(
     inbox_ids: Sequence[int] = (),
     work_steps: Sequence[TimelineItem] = (),
     status_note: bool = True,
+    before_seq: int | None = None,
 ) -> ProjectedTurn:
     """Insert a closed turn and project its work steps into `timeline_items`.
 
+    Its new rows go at the end, or into the room made before the row at `before_seq`.
     `status_note=False` is for a turn whose timeline already is the provider's record."""
     _require_transaction(conn, "A projected turn")
     stored = _normalized_turn(turn)
@@ -428,9 +466,9 @@ def write_projected_turn(
         )
     _mark_inputs_settled(conn, stored, inbox_ids)
     if status_note and stored.status is not ProjectedTurnStatus.COMPLETED:
-        _record_turn_status_note(conn, stored)
+        _record_turn_status_note(conn, stored, before_seq)
     if work_steps:
-        _write_work_steps_v4(conn, stored, work_steps)
+        _write_work_steps_v4(conn, stored, work_steps, before_seq)
     return stored
 
 
@@ -458,6 +496,7 @@ def attach_projected_reply_publication(
     created_at: datetime,
     reply_text: str | None = None,
     preferred_item_id: str | None = None,
+    before_seq: int | None = None,
 ) -> ProjectedTurn:
     """Materialize a completed turn's reply directly into `timeline_items`."""
     _require_transaction(conn, "A projected reply publication")
@@ -493,6 +532,7 @@ def attach_projected_reply_publication(
             status=TimelineItemStatus.COMPLETED,
             body_state=TimelineBodyState.AVAILABLE if available else TimelineBodyState.UNAVAILABLE,
         ),
+        before_seq=before_seq,
     )
     _ = conn.execute(
         "UPDATE host_projected_turns SET reply_item_id = ? WHERE turn_key = ?",

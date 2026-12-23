@@ -123,6 +123,19 @@ def _next_seq(conn: sqlite3.Connection) -> int:
             raise RuntimeError("Invalid sqlite_sequence row for timeline_items")
 
 
+def _free_seq_before(conn: sqlite3.Connection, before_seq: int) -> int:
+    row = object_of(
+        conn.execute(
+            "SELECT COALESCE(MAX(seq), 0) + 1 FROM timeline_items WHERE seq < ?", (before_seq,)
+        ).fetchone
+    )
+    match row:
+        case (int() as seq,) if seq < before_seq:
+            return seq
+        case _:
+            raise ValueError("No free place was made before this timeline row")
+
+
 def _next_rev(conn: sqlite3.Connection) -> int:
     row = object_of(
         conn.execute(
@@ -430,22 +443,51 @@ class TimelineStoreV4:
         item, _ = _row_to_item(raw)
         return item
 
-    def append_item(self, conn: sqlite3.Connection, item: TimelineItemWrite) -> TimelineItemV4:
+    def make_room(self, conn: sqlite3.Connection, before_seq: int, places: int) -> int:
+        """Leave `places` free places before the row at `before_seq`, and return its new place.
+
+        The rows from it on move down, and what the user has seen moves with them, so a row
+        written there does not count as new."""
+        _require_write_transaction(conn)
+        base = _next_rev(conn) - before_seq
+        _ = conn.execute("UPDATE timeline_items SET seq = -seq WHERE seq >= ?", (before_seq,))
+        _ = conn.execute(
+            "UPDATE timeline_items SET seq = ? - seq, rev = ? - seq WHERE seq < 0", (places, base)
+        )
+        _ = conn.execute(
+            "UPDATE timeline_meta SET rev = MAX(rev, (SELECT MAX(rev) FROM timeline_items))"
+        )
+        _ = conn.execute(
+            "UPDATE publication_read_state SET seen_seq = seen_seq + ? WHERE seen_seq >= ?",
+            (places, before_seq),
+        )
+        return before_seq + places
+
+    def append_item(
+        self,
+        conn: sqlite3.Connection,
+        item: TimelineItemWrite,
+        *,
+        before_seq: int | None = None,
+    ) -> TimelineItemV4:
+        """Add a row at the end, or at the last free place before the row at `before_seq`."""
         _require_write_transaction(conn)
         meta_json = _validate_write(item)
+        place = None if before_seq is None else _free_seq_before(conn, before_seq)
         rev = _next_rev(conn)
         row = object_of(
             conn.execute(
                 """
                 INSERT INTO timeline_items (
-                    rev, item_id, turn_id, parent_item_id, kind, status,
+                    seq, rev, item_id, turn_id, parent_item_id, kind, status,
                     note_type, note_harness, source, show_timestamp,
                     payload, body_state, created_at, started_at, ended_at,
                     inbox_id, source_key, meta_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 RETURNING seq
                 """,
                 (
+                    place,
                     rev,
                     item.item_id,
                     item.turn_id,
@@ -519,7 +561,9 @@ class TimelineStoreV4:
         item: TimelineItemWrite,
         *,
         promote_to_tail: bool = False,
+        before_seq: int | None = None,
     ) -> TimelineItemV4:
+        """Write a row in its place; `before_seq` is only for a row that has none yet."""
         _require_write_transaction(conn)
         meta_json = _validate_write(item)
         raw = object_of(
@@ -529,7 +573,7 @@ class TimelineStoreV4:
             ).fetchone
         )
         if raw is None:
-            return self.append_item(conn, item)
+            return self.append_item(conn, item, before_seq=before_seq)
 
         existing, existing_source_key = _row_to_item(raw)
         if existing.kind is not item.kind:

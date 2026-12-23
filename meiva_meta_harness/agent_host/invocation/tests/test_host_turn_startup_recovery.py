@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
 from uuid import UUID, uuid5
@@ -27,6 +27,9 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection import (
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import external_driver
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
+    read_chat_view,
+)
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurn,
@@ -67,6 +70,10 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
     CLUSTER,
     OTHER_AGENT,
 )
+from meiva_meta_harness.domain.timeline.user_view import write_user_choice
+from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
+from meiva_meta_harness.domain.to_user.delivery.read_state import AdvanceSeen, apply_read_state
+from meiva_meta_harness.domain.to_user.delivery.sqlite_store import timeline_head_seq
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 _SESSION = "00000000-0000-4000-b000-00000000f028"
@@ -103,6 +110,12 @@ def _inbound(text: str) -> InboundRequest:
     )
 
 
+def _from_user(text: str) -> InboundRequest:
+    return InboundRequest(
+        AGENT, OriginPrincipal("user:fixture"), OperationKey(text), InboxKind.USER, text
+    )
+
+
 def _record_row(
     kind: str,
     uuid: str,
@@ -112,8 +125,10 @@ def _record_row(
     message_id: str,
     stop_reason: str | None = None,
     block: int = 0,
+    at: datetime | None = None,
 ) -> dict[str, object]:
-    common = {"sessionId": _SESSION, "isSidechain": False, "timestamp": _now().isoformat()}
+    stamp = (at or _now()).isoformat()
+    common = {"sessionId": _SESSION, "isSidechain": False, "timestamp": stamp}
     message: dict[str, object] = {
         "role": "assistant" if kind == "assistant" else "user",
         "content": content,
@@ -142,10 +157,12 @@ def _write_turn(
     text: str,
     *,
     closed: bool = True,
+    marker: str = f"{DISPLAY_TO_USER}\n",
+    at: datetime | None = None,
 ) -> None:
     input_id = key_uuid(input_key)
     rows: list[dict[str, object]] = [
-        _record_row("user", input_id, None, [{"type": "text", "text": text}], message_id="")
+        _record_row("user", input_id, None, [{"type": "text", "text": text}], message_id="", at=at)
     ]
     if closed:
         final_id, end_id = (str(uuid5(UUID(input_id), suffix)) for suffix in ("final", "end"))
@@ -156,8 +173,9 @@ def _write_turn(
                     "assistant",
                     final_id,
                     input_id,
-                    [{"type": "text", "text": f"{DISPLAY_TO_USER}\n{text} reply"}],
+                    [{"type": "text", "text": f"{marker}{text} reply"}],
                     message_id=message_id,
+                    at=at,
                 ),
                 _record_row(
                     "assistant",
@@ -167,6 +185,7 @@ def _write_turn(
                     message_id=message_id,
                     stop_reason="end_turn",
                     block=1,
+                    at=at,
                 ),
             )
         )
@@ -362,6 +381,55 @@ async def test_startup_replays_a_reply_at_its_record_time(tmp_path: Path) -> Non
             "WHERE kind = 'assistant_message' AND source_key IS NOT NULL"
         ).fetchall()
     assert [datetime.fromisoformat(at) for (at,) in created] == [_now()]
+
+
+def _accept_batch(writes: HostLocalWrites, request: InboundRequest) -> tuple[int, str]:
+    inbox_id = writes.accept(request).receipt.inbox_id
+    key = combined_input_key(AGENT, [inbox_id])
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        record_delivery_batch(conn, key, [inbox_id], agent=AGENT, created_at=_now().isoformat())
+        _ = TimelineStoreV4().mark_inbox_completed(conn, inbox_id, promote_to_tail=True)
+    return inbox_id, key
+
+
+@pytest.mark.parametrize("marker", [f"{DISPLAY_TO_USER}\n", ""])
+async def test_a_turn_read_after_a_later_one_is_history(tmp_path: Path, marker: str) -> None:
+    """An upgrade can teach the reader a turn that an older Host skipped."""
+    home = tmp_path.resolve()
+    writes = _host(home, _Wake())
+    config = _config(home)
+    record = _record_path(config)
+    skipped, skipped_key = _accept_batch(writes, _from_user("Skipped"))
+    _, later_key = _accept_batch(writes, _from_user("Later"))
+    _write_turn(record, later_key, "Later", at=_now() + timedelta(minutes=5))
+    await _recover(writes, config)
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        head = timeline_head_seq(conn)
+        apply_read_state(conn, AdvanceSeen(head), timeline_head_seq=timeline_head_seq)
+        write_user_choice(conn, shown=False)
+
+    known = record.read_text(encoding="utf-8")
+    record.unlink()
+    _write_turn(record, skipped_key, "Skipped", marker=marker)
+    with record.open("a", encoding="utf-8") as stream:
+        _ = stream.write(known)
+    await _recover(writes, config)
+
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert read_projected_turn_for_inbox(conn, skipped) is not None
+        rows = TimelineStoreV4().read_page(conn, limit=20).items
+        view = read_chat_view(conn, born_displayed=True)
+        inbox = read_inbound_facts(conn, AGENT, after_id=0, limit=8)
+    said = [item.payload.removeprefix(f"{DISPLAY_TO_USER}\n") for item in rows]
+    assert [text for text in said if text != "private"] == [
+        "Skipped",
+        "Skipped reply",
+        "Later",
+        "Later reply",
+    ]
+    assert (view.unread, view.hidden) == (False, True)
+    # Nor is the Agent asked to say an old reply again.
+    assert [fact.content for fact in inbox] == ["Skipped", "Later"]
 
 
 async def test_startup_keeps_a_batch_with_its_canonical_turn_when_the_record_splits_it(
