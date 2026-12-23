@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import partial
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness, is_built_in
@@ -110,6 +112,11 @@ class HostDrivers:
     # meiva:link meiva_meta_harness/docs/agents/harness/availability.md
     config_halts: dict[UUID, MeivaHarnessConfig | HostHarnessConfig] = field(default_factory=dict)
     _verified: set[tuple[UUID, Harness]] = field(default_factory=set)
+    # Lanes that wait for a harness to end can hold every shared worker thread, and only the kill
+    # ends their wait. So it has threads of its own, which start when they are needed.
+    _killers: ThreadPoolExecutor = field(
+        default_factory=partial(ThreadPoolExecutor, thread_name_prefix="harness-kill")
+    )
     _settling: asyncio.Semaphore = field(
         default_factory=lambda: asyncio.Semaphore(_SETTLING_AT_ONCE)
     )
@@ -260,6 +267,10 @@ class HostDrivers:
             await self._close(session, reason=reason)
         finally:
             await asyncio.to_thread(HarnessProcessRecord(self.writes).reap, agent)
+
+    async def kill_harness(self, agent: UUID) -> None:
+        kill = partial(HarnessProcessRecord(self.writes).reap, agent, at_once=True)
+        await asyncio.get_running_loop().run_in_executor(self._killers, kill)
 
     async def _close(self, session: HarnessSession, *, reason: str) -> None:
         if session.harness == "meiva":
@@ -555,10 +566,11 @@ class HostDrivers:
         because that record cannot be read."""
         # Before the commit: projecting the record closes the turn an unclean stop left open.
         stop = await asyncio.to_thread(self._mark_crashed, agent)
+        held = frozenset(await asyncio.to_thread(self._unsettled_batches, agent))
         committed = await self._commit(agent, scan, analyses)
         unread = replace(scan, gaps=committed.gaps)
-        offered = await asyncio.to_thread(self._unsettled_batches, agent)
-        return await asyncio.to_thread(self._settle, agent, stop, unread, frozenset(offered))
+        offered = frozenset(await asyncio.to_thread(self._unsettled_batches, agent))
+        return await asyncio.to_thread(self._settle, agent, stop, unread, offered, held=held)
 
     def _mark_crashed(self, agent: UUID) -> TurnStop | None:
         """The stop of the turn the previous Host left open, when it did not settle it."""
@@ -578,6 +590,7 @@ class HostDrivers:
         unread: RecordScan,
         offered: frozenset[int],
         *,
+        held: frozenset[int] = frozenset(),
         noted: frozenset[int] = frozenset(),
     ) -> frozenset[int]:
         """Settle what `unread` leaves open of `offered`, on the timeline too; the inputs that
@@ -588,7 +601,9 @@ class HostDrivers:
             told = (
                 ()
                 if stop is None
-                else settle_stop(conn, agent, stop, uncertain=uncertain, undecided=undecided)
+                else settle_stop(
+                    conn, agent, stop, uncertain=uncertain, undecided=undecided, held=held
+                )
             )
             settle_uncertain_inputs(conn, agent, uncertain, now, told=told)
             note_undecided_inputs(conn, agent, undecided - noted, now)

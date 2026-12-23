@@ -48,12 +48,17 @@ cutover from a release that already includes it.
 **The agent host settles its own turns.** On SIGTERM it refuses new turns and interrupts each
 running one. An external CLI gets its in-band interrupt first; closing the session then ends its
 stdin, and the SDK terminates the process only if it has not exited after its grace. A Meiva Harness
-turn ends while its session closes. Before the interrupt the host marks the turn in progress
+turn ends while its session closes. A step that is waiting for a harness, such as a write or a start,
+is cancelled first; the harness's record tells whether the input arrived. All Agents share one
+deadline, counted from the signal: a harness that still runs after 18 s is killed, and after 25 s the
+rest is left to the next host, before launchd kills this one at 30 s
+([decision](../../decisions/runtime/processes/2026-12-23-a-stopping-host-has-one-deadline.md)).
+Before the interrupt the host marks the turn in progress
 (`host_open_turn` in `agent.db`) with the cause and the time.
 
 A turn cut short after it had read its input leaves the Agent one System Note
 (`invocation/settlement/stop_note.py`). The note gives the cause (restart, deploy, or an end without
-a clean stop), the time, the input, the last recorded tool call and the background work the stop
+a clean stop), the time, every input it cut off, the last recorded tool call and the background work the stop
 ended. The input is not replayed. The next host delivers the note, first in one batch with the
 messages that arrived meanwhile. A turn that completed and a turn the user stopped leave no note,
 even when the stop came while the Host was already closing the session.
@@ -65,7 +70,8 @@ says so. See [the decision](../../decisions/runtime/processes/2026-12-23-every-s
 
 A close can fail halfway, for example when the database refuses a write. While the Host runs, the
 Agent gets no input and no other session until the close is done; its lane tries again with the delay
-it uses for every failed step, or at the next message. A Host that is stopping tries once more and
+it uses for every failed step, or at the next message. After four failures in a row the timeline says
+once why the session does not close; the lane goes on trying. A Host that is stopping tries once more and
 then leaves the turn to the next Host, which settles it as after a crash (below). It never holds up
 or ends the other Agents.
 

@@ -1,4 +1,4 @@
-"""The timeline note of a session that could not open."""
+"""The timeline notes of a session that could not open, and of one that could not close."""
 
 from __future__ import annotations
 
@@ -46,6 +46,24 @@ def _text(error: Exception) -> str:
     )
 
 
+def record_unfinished_close(conn: Connection, error: Exception, began: str, at: datetime) -> None:
+    """Say why the Agent gets nothing: the session whose close `began` does not end."""
+    if isinstance(error, HarnessStillRunningError):
+        pids = ", ".join(str(pid) for pid in error.pids)
+        reason = f"its harness process is still running (PID {pids})"
+    else:
+        reason = mask_keys(f"{type(error).__name__}: {error}")
+    _write_failure(
+        conn,
+        f"session-not-closed:{began}",
+        f"The Agent's session could not be closed ({reason}). The host tried "
+        f"{MAX_STOP_NOTES_IN_A_ROW + 1} times and keeps trying, at least once a minute. "
+        "host.jsonl on this machine has the reason. Queued messages wait until the session is "
+        "closed.",
+        at,
+    )
+
+
 def record_session_refusal(conn: Connection, error: Exception, at: datetime) -> None:
     """Say why the queued input waits. A host restart that meets the same refusal before new
     input arrives updates the note it left."""
@@ -55,16 +73,20 @@ def record_session_refusal(conn: Connection, error: Exception, at: datetime) -> 
         case _:
             raise ValueError("Invalid inbox high-water mark")
     key = sha256(f"{latest}:{error}".encode()).hexdigest()
+    _write_failure(conn, f"session-refused:{key}", _text(error), at)
+
+
+def _write_failure(conn: Connection, item_id: str, payload: str, at: datetime) -> None:
     _ = TimelineStoreV4().upsert_item(
         conn,
         TimelineItemWrite(
-            item_id=f"session-refused:{key}",
+            item_id=item_id,
             kind=TimelineItemKind.SYSTEM_NOTE,
             status=TimelineItemStatus.FAILED,
             note_type="platform_notice",
             source="status:failed",
             show_timestamp=True,
-            payload=_text(error),
+            payload=payload,
             created_at=at.isoformat(),
         ),
     )

@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import signal
 import subprocess
 import sys
 from collections.abc import AsyncGenerator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
+from threading import Event
 from uuid import UUID
 
 import pytest
@@ -137,6 +140,28 @@ async def test_every_harness_stops_the_recorded_process_and_records_its_own(
                 )
                 assert old.poll() is not None
             assert lane.recorded_pid() is None
+        finally:
+            old.kill()
+
+
+async def test_a_kill_needs_no_shared_thread_and_no_consent(tmp_path: Path) -> None:
+    """The lanes that wait for their harness to end can hold every shared worker thread."""
+    lane, gone = _Lane(tmp_path.resolve(), Harness.CODEX), Event()
+    loop = asyncio.get_running_loop()
+    loop.set_default_executor(ThreadPoolExecutor(1))
+    stubborn = "trap '' TERM; echo ready; while :; do sleep 1; done"
+    # A fixed command.
+    with subprocess.Popen(["/bin/sh", "-c", stubborn], stdout=subprocess.PIPE) as old:  # noqa: S603
+        try:
+            assert old.stdout is not None and old.stdout.readline() == b"ready\n"
+            HarnessProcessRecord(lane.writes).install(AGENT, old.pid)
+            waiting = asyncio.ensure_future(asyncio.to_thread(gone.wait, 10))
+            async with asyncio.timeout(3):
+                await lane.driver.kill_harness(AGENT)
+            assert old.poll() == -signal.SIGKILL
+            assert lane.recorded_pid() is None
+            gone.set()
+            assert await waiting
         finally:
             old.kill()
 

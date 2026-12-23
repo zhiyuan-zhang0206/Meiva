@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from uuid import UUID
 
 from base.host.env.harness.owned_tree import (
@@ -41,14 +42,18 @@ class HarnessProcessRecord:
                 (tree.pid, tree.pgid, tree.started_at),
             )
 
-    def reap(self, agent: UUID) -> None:
-        """Stop the recorded process and its children, or raise `HarnessStillRunningError`."""
+    def reap(self, agent: UUID, *, at_once: bool = False) -> None:
+        """Stop the recorded process and its children, or raise `HarnessStillRunningError`.
+
+        `at_once` kills them without asking first."""
         with self._writes.local_turn_transaction(agent, write=False) as (conn, _):
             tree = read_harness_process(conn)
         if tree is None:
             return
         # The signals and their waits are the same for every harness.
         plan = stop_plan(ProcessKind.EXTERNAL_CLI, harness="antigravity")
+        if at_once:
+            plan = replace(plan, signal=plan.kill_signal)
         try:
             stopped = stop_owned_tree(tree, plan=plan, process_control=SYSTEM_PROCESS_CONTROL)
         except OwnedTreeSurvivedError as error:

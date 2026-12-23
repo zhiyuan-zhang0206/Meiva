@@ -43,6 +43,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
 )
 from meiva_meta_harness.agent_host.invocation.settlement.refusal_note import (
     record_session_refusal,
+    record_unfinished_close,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.settled_input import (
     is_settled,
@@ -94,7 +95,7 @@ class StoppedTurn:
 
 def _stop_turn(conn: Connection, turn: StoppedTurn, at: str | None) -> bool:
     """Settle the inputs of `turn` for good; False when the stop comes too late."""
-    cancelled = cancel_open_turn(conn, turn.provider_turn_id)
+    cancelled = cancel_open_turn(conn, turn.provider_turn_id, turn.inputs)
     if turn.closing and not cancelled:
         return False
     settle_without_record(conn, turn.inputs, at)
@@ -114,8 +115,9 @@ class LaneRecords:
     _thread: ThreadPoolExecutor = field(
         default_factory=partial(ThreadPoolExecutor, 1, "lane-records"), init=False
     )
-    # The open turn that a message stopped, by Agent. A step asked before the lane heard of it still
-    # names the turn's inputs and must not bring them back. Only the thread uses this.
+    # The open turn that a message stopped, by Agent, until the turn or its session is over. A step
+    # asked before the lane heard of it still names the turn's inputs and must not bring them back.
+    # Only the thread uses this.
     _stopped: dict[UUID, str] = field(default_factory=dict[UUID, str], init=False)
 
     async def _run[T](self, step: Callable[[], T]) -> T:
@@ -217,20 +219,30 @@ class LaneRecords:
         *,
         uncertain: frozenset[int],
         undecided: frozenset[int] = frozenset(),
-        lost: tuple[str, ...],
+        held: frozenset[int] = frozenset(),
+        lost: tuple[str, ...] = (),
     ) -> None:
         """Tell the Agent what a stop ended, settle the inputs whose outcome is uncertain, and name
         those that wait for a readable record."""
         at = self.now()
 
-        def settle(conn: Connection) -> None:
-            told = settle_stop(
-                conn, agent, stop, uncertain=uncertain, undecided=undecided, lost=lost
-            )
-            settle_uncertain_inputs(conn, agent, uncertain, at, told=told)
-            note_undecided_inputs(conn, agent, undecided, at)
+        def settle() -> None:
+            with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
+                told = settle_stop(
+                    conn,
+                    agent,
+                    stop,
+                    uncertain=uncertain,
+                    undecided=undecided,
+                    held=held,
+                    lost=lost,
+                )
+                settle_uncertain_inputs(conn, agent, uncertain, at, told=told)
+                note_undecided_inputs(conn, agent, undecided, at)
+            # The session is over, and the next one may use the names of its turns again.
+            _ = self._stopped.pop(agent, None)
 
-        await self._write(agent, settle)
+        await self._run(settle)
 
     async def settle_uncertain(
         self, agent: UUID, uncertain: frozenset[int], *, undecided: frozenset[int]
@@ -246,6 +258,10 @@ class LaneRecords:
     async def note_refusal(self, agent: UUID, error: Exception) -> None:
         at = self.now()
         await self._write(agent, lambda conn: record_session_refusal(conn, error, at))
+
+    async def note_unfinished_close(self, agent: UUID, error: Exception, began: str) -> None:
+        at = self.now()
+        await self._write(agent, lambda conn: record_unfinished_close(conn, error, began, at))
 
     async def publish_inline(self, agent: UUID, key: str, message: str) -> None:
         at = self.now()

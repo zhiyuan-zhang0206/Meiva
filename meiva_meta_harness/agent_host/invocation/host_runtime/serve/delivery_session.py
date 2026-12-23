@@ -9,6 +9,8 @@ from typing import Protocol
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import DELIVERABLE_INBOX_KINDS, InboxKind
 from base.api_contracts.harness.arp.events import ArpEvent, TurnCompleted, TurnFaulted, TurnStarted
 from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness.delivery import HarnessInput
@@ -87,6 +89,10 @@ class SessionDriver(Protocol):
 
     async def close_session(self, agent: UUID, session: HarnessSession, *, reason: str) -> None: ...
 
+    async def kill_harness(self, agent: UUID) -> None:
+        """End the harness process of `agent` at once, whatever it does."""
+        ...
+
 
 @dataclass(slots=True)
 class LiveTurn:
@@ -135,15 +141,31 @@ class Compact:
 
 
 @dataclass(slots=True)
+class SessionStop:
+    """Why the Host ends what the session does, from the moment it decides so. The first cause
+    stands until the session is closed and settled."""
+
+    stop: TurnStop
+    # The inputs the session had then. It gets no more, but it can still read one of these.
+    held: frozenset[int]
+    # The inputs whose outcome its record did not tell when one of its last turns ended, and those
+    # it did not decide about.
+    uncertain: frozenset[int] = frozenset()
+    undecided: frozenset[int] = frozenset()
+
+
+@dataclass(slots=True)
 class SessionClose:
     """A close of the session that has begun.
 
     It stays on the lane until all of it is done. When a step fails, the lane begins again at the
-    first one that is not done, for the cause and with the time of the first try."""
+    first one that is not done."""
 
     reason: str
-    stop: TurnStop
     failed: bool
+    # How many tries failed, and whether the timeline says so.
+    failures: int = 0
+    told: bool = False
     # The background work that ends with the session, until the Agent is told.
     lost: tuple[str, ...] | None = None
     # The harness is gone and its record was read for the last time. Neither can be done twice.
@@ -158,8 +180,13 @@ class SessionClose:
 @dataclass(slots=True)
 class AgentLane:
     wake: asyncio.Event = field(default_factory=asyncio.Event)
-    # The Agent is moving to another Host: its lane ends as at a Host stop.
-    leaving: bool = False
+    # The lane ends: the Host stops, or the Agent moves to another one.
+    leaving: asyncio.Event = field(default_factory=asyncio.Event)
+    # Held for what the lane does itself and an end of the lane must not cut in two: a close, or a
+    # switch of the harness.
+    uncut: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # When a stopping Host kills the harness, on the clock of the event loop.
+    kill_at: float | None = None
     tasks: asyncio.TaskGroup | None = None
     pending: dict[int, HostInboundFact] = field(default_factory=dict)
     offered: dict[str, HarnessTurn] = field(default_factory=dict)
@@ -195,6 +222,7 @@ class AgentLane:
     flush: bool = False
     exited: bool = False
     compacting: bool = False
+    stop: SessionStop | None = None
     # Until it is done the session gets nothing, and no other session opens.
     close: SessionClose | None = None
     # What the previous Host left is settled. Nothing is offered or switched before that.
@@ -258,6 +286,28 @@ class AgentLane:
         # What a stop interrupted comes before the messages that arrived during it.
         return tuple(sorted(facts, key=lambda fact: not is_stop_note(fact)))
 
+    @property
+    def can_compact(self) -> bool:
+        if not self.controls or self.active is not None:
+            return False
+        through = self.controls[0].through
+        return not any(
+            fact.receipt.inbox_id <= through
+            for batch in self.offered.values()
+            for fact in batch.members
+        )
+
+    def stage(self, fact: HostInboundFact, active_handoff: tuple[int | None, bool]) -> None:
+        """Queue an input that the inbox holds; of the handoffs, only the active one."""
+        inbox_id = fact.receipt.inbox_id
+        if fact.kind is InboxKind.HARNESS_HANDOFF:
+            if active_handoff[0] == inbox_id:
+                self.handoff, self.handoff_wake = fact, active_handoff[1]
+        elif fact.kind in DELIVERABLE_INBOX_KINDS:
+            self.pending[inbox_id] = fact
+            if fact.delivery is InboxDelivery.STEER:
+                self.flush = True
+
     def offer(self, batch: HarnessTurn, *, opens: bool) -> None:
         """Take a batch out of the queue for the session; `release` puts it back."""
         ids = {fact.receipt.inbox_id for fact in batch.members}
@@ -272,6 +322,34 @@ class AgentLane:
     def reread_inbox(self) -> None:
         self.cursor = 0
         self.epoch += 1
+
+    def begin_to_decide(self) -> bool:
+        """Whether to read the record again for the undecided inputs: once after each session, and
+        before a newer input opens the next one. A session that is open writes to its record, so
+        the reading waits for its end."""
+        if not self.undecided or self.session is not None:
+            return False
+        if self.decided_in == self.epoch and not self.eligible():
+            return False
+        self.decided_in = self.epoch
+        return True
+
+    def recheck_after(self, *, blocked: bool, restart: bool, idle_left: float) -> float | None:
+        """Seconds until the lane looks again although nothing woke it; None to only wait.
+
+        Everything that can change what a lane does wakes it, except time and what happens outside
+        this process: a refused start that would now work, a CLI the user signed in to."""
+        if self.busy:
+            self.retries = 0
+        if self.busy or self.close is not None or blocked:
+            return None
+        if self.controls or restart or (self.eligible() and not self.held):
+            return self.next_retry()
+        self.retries = 0
+        if self.session is None:
+            return None
+        # Background work of the session holds an idle session open past its time.
+        return idle_left if idle_left > 0 else MAX_RETRY_S
 
     def next_retry(self) -> float:
         wait = min(2.0 ** min(self.retries, 6), MAX_RETRY_S)
@@ -320,6 +398,29 @@ class AgentLane:
             if any(self.unread[inbox_id] > MAX_STOP_NOTES_IN_A_ROW for inbox_id in ids):
                 spent.append(key)
         return tuple(spent)
+
+    def session_closed(self) -> None:
+        """Forget what belonged to a session that is closed and settled."""
+        self.session = self.reader = self.projection = None
+        self.pending.clear()
+        self.offered.clear()
+        self.terminals.clear()
+        self.lost.clear()
+        self.handoff, self.handoff_wake = None, False
+        self.opening = None
+        self.reread_inbox()
+        self.exited = self.tail_dirty = False
+        self.close = self.stop = self.ending = None
+
+    def end_by(self, kill_at: float) -> None:
+        """The Host stops, and kills the harness at `kill_at`."""
+        self.kill_at = kill_at
+        self.leaving.set()
+
+    def begin_stop(self, stop: TurnStop) -> SessionStop:
+        if self.stop is None:
+            self.stop = SessionStop(stop, self.members_of(self.offered))
+        return self.stop
 
     def members_of(self, keys: Iterable[str]) -> frozenset[int]:
         """The inputs of the batches of `keys` that the session still holds."""

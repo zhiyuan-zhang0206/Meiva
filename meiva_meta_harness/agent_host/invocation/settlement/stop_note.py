@@ -27,7 +27,10 @@ from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_for_inbox,
 )
-from meiva_meta_harness.agent_host.invocation.settlement.settled_input import named_inputs
+from meiva_meta_harness.agent_host.invocation.settlement.settled_input import (
+    is_stopped,
+    named_inputs,
+)
 from meiva_meta_harness.domain.inbox import sqlite_store
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -170,18 +173,21 @@ def _note_text(
 
 
 def _interrupted_inputs(
-    conn: Connection, turn: OpenTurn, open_ones: Collection[int]
+    conn: Connection, taken: Collection[int], held: Collection[int], open_ones: Collection[int]
 ) -> tuple[int, ...]:
-    """The inputs of `turn` that are not answered: a closed turn says so, or they are among the
-    `open_ones`, of which the record does not tell."""
+    """The inputs that a turn had `taken` or the session `held`, and that are not answered.
+
+    A closed turn says so. Of the `open_ones` the record does not tell, so only a turn can."""
 
     def interrupted(inbox_id: int) -> bool:
+        if is_stopped(conn, inbox_id):
+            return False
         closed = read_projected_turn_for_inbox(conn, inbox_id)
         if closed is None:
-            return inbox_id in open_ones
+            return inbox_id in open_ones and inbox_id in taken
         return closed.status is ProjectedTurnStatus.INTERRUPTED
 
-    return tuple(inbox_id for inbox_id in sorted(turn.inbox_ids) if interrupted(inbox_id))
+    return tuple(inbox_id for inbox_id in sorted({*taken, *held}) if interrupted(inbox_id))
 
 
 def _notes_since_a_completed_turn(conn: Connection) -> int:
@@ -232,19 +238,21 @@ def settle_stop(
     *,
     uncertain: Collection[int],
     undecided: Collection[int] = (),
+    held: Collection[int] = (),
     lost: tuple[str, ...] = (),
 ) -> tuple[int, ...]:
     """Queue the note a stop owes the Agent, and drop the stopped turn it was owed for.
 
     `uncertain` are the inputs whose outcome the record does not tell, and `undecided` those that
-    wait for a readable record. `lost` is the background work the stop ended. Returns the inputs that
-    the note, or the end of the notes, names.
+    wait for a readable record. `held` are the inputs the session held when the stop began: it may
+    have read one in a turn that it did not report. `lost` is the background work the stop ended.
+    Returns the inputs that the note, or the end of the notes, names.
     """
     turn = read_open_turn(conn)
     stopped = turn if turn is not None and turn.stop is not None else None
     stop = stop if stopped is None or stopped.stop is None else stopped.stop
-    open_ones = {*uncertain, *undecided}
-    interrupted = () if stopped is None else _interrupted_inputs(conn, stopped, open_ones)
+    taken = () if stopped is None else stopped.inbox_ids
+    interrupted = _interrupted_inputs(conn, taken, held, {*uncertain, *undecided})
     drop_stopped_turn(conn)
     if not interrupted and not lost:
         return ()

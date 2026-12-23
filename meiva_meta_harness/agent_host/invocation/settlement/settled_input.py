@@ -51,6 +51,15 @@ def is_settled(conn: Connection, inbox_id: int) -> bool:
     return row is not None
 
 
+def is_stopped(conn: Connection, inbox_id: int) -> bool:
+    """Whether the input was settled without a turn that holds it: the user stopped its turn, or
+    the timeline has named it as uncertain."""
+    row = object_of(
+        conn.execute("SELECT 1 FROM host_stopped_input WHERE inbox_id = ?", (inbox_id,)).fetchone
+    )
+    return row is not None
+
+
 def named_inputs(inbox_ids: Collection[int]) -> str:
     return "inbox " + ", ".join(f"#{inbox_id}" for inbox_id in inbox_ids)
 
