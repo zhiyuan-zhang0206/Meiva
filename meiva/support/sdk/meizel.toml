@@ -1,8 +1,7 @@
-exports = ["tally.py", "telemetry.py", "tests"]
+exports = ["tally.py", "tests"]
 
 [uses]
-"telemetry.py" = ["tally.py"]
-"tests" = ["tally.py", "telemetry.py"]
+"tests" = ["tally.py"]
 
 [purity]
 "tally.py" = "strict"

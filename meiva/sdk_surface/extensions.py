@@ -32,7 +32,7 @@ class LoadExtensionsOptions(InstallOptions, total=False):
 # installation carries that installation's clock over unless the caller names its own.
 # ``external_caller`` is the opt-in external tool profile its root read from the process once;
 # none means the process declared no external caller. ``resolve_properties`` is False for a
-# process that must not evaluate a dynamic namespace's property surface while metering.
+# process that must not evaluate a dynamic namespace's property surface while wrapping it.
 def load_extensions(
     surface: SdkSurface = NO_SURFACE, **options: Unpack[LoadExtensionsOptions]
 ) -> None:

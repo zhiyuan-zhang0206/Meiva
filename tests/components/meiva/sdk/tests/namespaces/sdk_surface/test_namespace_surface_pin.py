@@ -1,6 +1,6 @@
 """The names each core `meiva` namespace shows to the agent do not change by accident.
 
-`help()`, SDK-expand and the metering wrappers all read the same list
+`help()`, SDK-expand and the call-counting wrappers all read the same list
 (`agent_visible_names`). A helper that moves between modules, or a submodule that gains a
 public name, must not widen what an agent sees. These literals are the surface as reviewed; a
 deliberate change to a namespace edits its list here in the same PR.

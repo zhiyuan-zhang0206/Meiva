@@ -7,9 +7,9 @@ process's own log ([logging](../log/docs/log.md)).
 ## Events
 
 `emit(category, event_name, *, level="info", agent_id=None, source="system",
-target_agent_id=None, attributes=None)` writes one log record through `base.log`. The record's
+attributes=None)` writes one log record through `base.log`. The record's
 message is the event name followed by its fields as one JSON object; its `extra` carries `event`,
-`event_category`, `event_source` and `event_attributes`, plus `agent_id` and `target_agent_id`
+`event_category`, `event_source` and `event_attributes`, plus `agent_id`
 when given (otherwise the record keeps the process's own `agent_id` binding), so the file sink serializes them with the rest of the
 record. An unknown `category` or `level`, or an empty name, raises `ValueError`: a call site states
 what it writes. There is no registry, queue, worker or exporter, so an event costs one logging

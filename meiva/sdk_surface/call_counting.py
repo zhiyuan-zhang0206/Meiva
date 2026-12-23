@@ -1,24 +1,19 @@
-"""Per-call SDK usage metering — the wrapping half of the SDK Usage instrumentation
-(the call-local admission and emit path live in ``meiva/support/sdk/telemetry.py``).
+"""Per-call SDK call counting.
 
 Every public ``meiva.*`` callable is wrapped, once, by a transparent recorder installed by
 the SDK installation (``meiva.sdk_surface.install``) over the final surface — after the plugin
-load, outermost of any plugin wrap layer. On each public entry the recorder (via ``run_metered``) writes one ``sdk_call``
-event to the host log with the dotted function name in ``attributes.fn``.
+load, outermost of any plugin wrap layer. The recorder counts each public entry, including one
+whose body raises, in the tally of the execution it was admitted under.
 
 Transparency contract — the recorder MUST NOT perturb the SDK surface:
   - ``functools.wraps(original)`` copies name / qualname / module / doc / ``__dict__``
     and sets ``__wrapped__``, so ``inspect.signature`` (and therefore ``meiva.help``)
     resolves the original signature byte-for-byte, and function-attached members
     (``meiva.understand.UnderstandError``) survive via the ``__dict__`` copy.
-  - An emitter error after a successful body propagates without retrying the body.
-    If the body already failed, its original exception and cause remain primary;
-    the emitter failure is attached as an exception note, including cancellation
-    and lifecycle exceptions.
+  - Return values, exceptions and cancellation pass through unchanged.
 
-Every public call is metered, including bare Python, CLI and external attachments.
 Nested public entries count independently. The process-local execution context
-holds an optional tally; recorders pass that owner explicitly to each call.
+holds an optional tally; a process without one counts nothing.
 Static functions are wrapped by the installation; dynamic
 MCP calls are wrapped at their common call funnel.
 """
@@ -35,20 +30,17 @@ from typing import TypeGuard, assert_never
 from base.host.boundary.untyped import object_of
 from meiva.sdk_surface import process_context
 from meiva.sdk_surface.discovery import agent_visible_names
-from meiva.sdk_surface.installation import installed
-from meiva.sdk_surface.pure.plans.metering.meter_plan import (
-    MemberKind,
-    call_identity,
-    mcp_call_name,
-    member_kind,
-)
-from meiva.sdk_surface.pure.plans.metering.recorder_plan import (
+from meiva.sdk_surface.pure.plans.call_counting.recorder_plan import (
     RECORDER_MARK,
     is_recorder,
     restore_target,
 )
+from meiva.sdk_surface.pure.plans.call_counting.surface_plan import (
+    MemberKind,
+    mcp_call_name,
+    member_kind,
+)
 from meiva.support.sdk.tally import SdkCallTally
-from meiva.support.sdk.telemetry import run_metered, run_metered_async
 
 
 def _recorder[F: Callable[..., object]](fn: F) -> F:
@@ -56,69 +48,58 @@ def _recorder[F: Callable[..., object]](fn: F) -> F:
     return fn
 
 
-def _caller() -> tuple[dict[str, object], SdkCallTally | None]:
-    """Snapshot this call's provenance; invalid identity rejects admission."""
-    bound = process_context.ambient_context()
-    installation = installed()
-    identity = call_identity(
-        None if bound is None else bound.identity,
-        None if installation is None else installation.external_caller,
-    )
-    return identity, None if bound is None else bound.sdk_calls
-
-
 # meiva:note
-# The callable its own `async def` returned. `run_metered_async` meters through the awaited result
-# type, which a `Callable[..., object]` does not carry; the check is the same one that picks which
-# recorder to build.
-def _coroutine_callable(
-    fn: Callable[..., object],
-) -> TypeGuard[Callable[..., Coroutine[object, object, object]]]:
-    return inspect.iscoroutinefunction(fn)
+# The tally is read when the call is admitted, so changing context during the call cannot move
+# the count to another execution.
+def _tally() -> SdkCallTally | None:
+    bound = process_context.ambient_context()
+    return None if bound is None else bound.sdk_calls
 
 
 def make_recorder(
     original: Callable[..., object],
     fq: str,
 ) -> Callable[..., object]:
-    """Transparent proxy around ``original`` that meters the call as ``fq`` (the call /
-    tally / emit logic lives in ``meiva.support.sdk.telemetry.run_metered``)."""
+    """Transparent proxy around ``original`` that counts the call as ``fq``."""
 
     @functools.wraps(original)
     def recorder(*args: object, **kwargs: object) -> object:
-        identity, tally = _caller()
-        return run_metered(
-            fq,
-            original,
-            args,
-            kwargs,
-            identity=identity,
-            tally=tally,
-        )
+        tally = _tally()
+        try:
+            return original(*args, **kwargs)
+        finally:
+            if tally is not None:
+                tally.add(fq)
 
     if _coroutine_callable(original):
 
         @functools.wraps(original)
         async def async_recorder(*args: object, **kwargs: object) -> object:
-            identity, tally = _caller()
-            return await run_metered_async(
-                fq,
-                original,
-                args,
-                kwargs,
-                identity=identity,
-                tally=tally,
-            )
+            tally = _tally()
+            try:
+                return await original(*args, **kwargs)
+            finally:
+                if tally is not None:
+                    tally.add(fq)
 
         return _recorder(async_recorder)
 
     return _recorder(recorder)
 
 
+# meiva:note
+# The callable its own `async def` returned, which is the check that picks which recorder to
+# build.
+def _coroutine_callable(
+    fn: Callable[..., object],
+) -> TypeGuard[Callable[..., Coroutine[object, object, object]]]:
+    return inspect.iscoroutinefunction(fn)
+
+
 # meiva.mcps exposes its tools dynamically (the servers come from configuration), so the namespace
 # walk cannot reach them. Every MCP tool call - text form `meiva.mcps.<server>.<tool>(...)` and the
 # `raw` form - funnels through `meiva.mcps.call_funnel.call_raw(source, server, tool, ...)`, so one
-# wrapper there meters them all, keyed by the runtime server + tool. `meiva.mcps.call_funnel` is
+# wrapper there counts them all, keyed by the runtime server + tool. `meiva.mcps.call_funnel` is
 # the module that holds it.
 _MCP_CALL_FUNNEL = "call_raw"
 
@@ -130,15 +111,12 @@ def make_mcp_recorder(
 
     @functools.wraps(original)
     def recorder(source: object, server: str, tool: str, *args: object, **kwargs: object) -> object:
-        identity, tally = _caller()
-        return run_metered(
-            mcp_call_name(server, tool),
-            original,
-            (source, server, tool, *args),
-            kwargs,
-            identity=identity,
-            tally=tally,
-        )
+        tally = _tally()
+        try:
+            return original(source, server, tool, *args, **kwargs)
+        finally:
+            if tally is not None:
+                tally.add(mcp_call_name(server, tool))
 
     return _recorder(recorder)
 
@@ -147,7 +125,7 @@ def make_mcp_recorder(
 # Walk the namespace tree under `root` → ``(parent, attr, fq)`` for every public callable.
 #
 # ``fq`` is the dotted path under ``meiva`` (``files.read``, ``shell.sessions.new``,
-# ``understand``) — the key space the metric reports. Recurses into sub-namespaces (modules /
+# ``understand``) — the key space the tally reports. Recurses into sub-namespaces (modules /
 # SimpleNamespace); targets routines; skips classes, constants, and dynamic namespaces served by
 # ``__getattr__``.
 def _instrument_targets(root: object, *, resolve_properties: bool) -> list[tuple[object, str, str]]:
@@ -189,20 +167,20 @@ def _instrument_targets(root: object, *, resolve_properties: bool) -> list[tuple
 
 
 # meiva:note
-# What an installation meters: every public routine under the `meiva` module (the walk) and the
+# What an installation counts: every public routine under the `meiva` module (the walk) and the
 # module that holds the MCP call funnel, whose dynamic tool calls the walk cannot reach. Read once
-# from the module the installer writes; `install` takes the value, so a test meters a namespace
+# from the module the installer writes; `install` takes the value, so a test counts over a namespace
 # it builds.
 @dataclass(frozen=True)
-class MeterSurface:
+class CountedSurface:
     routines: tuple[tuple[object, str, str], ...]
     funnel_module: object | None
 
 
-def read_surface(root: ModuleType, *, resolve_properties: bool = True) -> MeterSurface:
+def read_surface(root: ModuleType, *, resolve_properties: bool = True) -> CountedSurface:
     mcps = object_of(inspect.getattr_static, root, "mcps", None)
     funnel_module = object_of(inspect.getattr_static, mcps, "call_funnel", None)
-    return MeterSurface(
+    return CountedSurface(
         routines=tuple(_instrument_targets(root, resolve_properties=resolve_properties)),
         funnel_module=funnel_module,
     )
@@ -218,14 +196,14 @@ _MISSING = object()
 # Wrap every public ``meiva.*`` callable of `surface` with the recording proxy. Idempotent.
 #
 # Called by ``meiva.sdk_surface.install`` after plugins load, so plugin namespaces / members /
-# declared wrap layers are all present and get metered too (the recorder sits outermost of any
+# declared wrap layers are all present and get counted too (the recorder sits outermost of any
 # plugin wrap). Re-running only wraps targets whose current top callable is not already a
 # recorder, so it is safe to call on every plugin reload — a newly plugin-wrapped target gets a
 # fresh outermost recorder.
 #
 # Returns the restore ledger: the ``(parent, attr)`` pairs this call actually wrapped, in wrap
 # order. The installation carries it; ``uninstall(ledger)`` restores from it.
-def install(*, surface: MeterSurface) -> tuple[tuple[object, str], ...]:
+def install(*, surface: CountedSurface) -> tuple[tuple[object, str], ...]:
     funnel_mod = surface.funnel_module
     funnel = None if funnel_mod is None else object_of(getattr, funnel_mod, _MCP_CALL_FUNNEL, None)
     wrapped: list[tuple[object, str]] = []
@@ -248,13 +226,13 @@ def install(*, surface: MeterSurface) -> tuple[tuple[object, str], ...]:
 
 
 def uninstall(ledger: tuple[tuple[object, str], ...]) -> None:
-    """Restore every metered target in `ledger` to the callable the recorder wraps — test
+    """Restore every counted target in `ledger` to the callable the recorder wraps — test
     teardown, so a test that installs the recorders does not leak them into the
     shared ``meiva`` singleton the rest of the suite imports.
 
     ``ledger`` is the record ``install()`` returned — the ``(parent, attr)`` pairs it
     actually wrapped, in wrap order; the Installation carries it
-    (``installation.installed().metered``), and the consumer-local SDK restore
+    (``installation.installed().counted``), and the consumer-local SDK restore
     (``meiva/tests/fixtures/sdk.py``) passes that ledger. Direct callers own their
     returned ledger and restore it in their own ``finally``.
 

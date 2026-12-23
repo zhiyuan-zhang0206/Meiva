@@ -7,10 +7,10 @@ Each module holds one cohesive slice of the entry-point machinery:
 - `sdk_disable` — the `MEIVA_SDK_DISABLE` machinery (parse + sentinel swap);
 - `discovery` — kind predicates, `_Constant`, and the module/class child
   walkers behind `agent_visible_names` (the single source of truth shared by
-  help rendering, SDK-expand discovery, doc linting, and metering);
+  help rendering, SDK-expand discovery, doc linting, and call counting);
 - `help` — the `meiva.help()` renderer (stub-format docs for SDK targets);
 - `installation` — the frozen `Installation` value (project-context reader, skill
-  providers, metering ledger, applied-disable set, faces flag), the single slot
+  providers, call-counting ledger, applied-disable set, faces flag), the single slot
   on the `meiva` module that holds it, and `installed()`, the read every other SDK
   piece shares;
 - `install` — the one writer of the `meiva` module: installs a registry's SDK
@@ -33,8 +33,8 @@ The per-call plumbing the namespaces (`meiva.files`, `meiva.web`, ...) share:
   entry point;
 - `batch` — the bounded concurrent executor behind the SDK batch APIs
   (`meiva.web.search` / `meiva.web.fetch` / `meiva.understand`);
-- `metering` — the transparent per-call recorder that emits one `sdk_call`
-  event per top-level `meiva.*` call.
+- `call_counting` — the transparent per-call recorder that counts each public
+  `meiva.*` call in the execution tally.
 
 `meiva/__init__.py` re-exports the framework entry points (`meiva.help`, ...). The
 agent kernel drives rendering by passing `help()` its render parameters, and reads

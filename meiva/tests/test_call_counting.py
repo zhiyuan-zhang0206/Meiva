@@ -1,14 +1,9 @@
 # meiva:note
-# Unit tests for meiva/sdk_surface/metering.py — the per-call SDK usage recorder.
+# Unit tests for meiva/sdk_surface/call_counting.py — the per-call SDK recorder.
 #
-# The recorder wraps every public `meiva.*` callable to emit one `sdk_call` event per public
-# entry (summed by the Grafana call-frequency ranking). These tests pin the two things that make
-# it safe to bolt onto the whole SDK surface: it is byte-for-byte transparent to `meiva.help` /
-# signatures, and records each entry independently. Emitter failures preserve an already-raised
-# body exception as the primary outcome.
-#
-# Events are read from the real emitter's capture (`emitted_events`); the recorder takes the
-# client set it meters through.
+# The recorder wraps every public `meiva.*` callable to count each public entry in the execution's
+# tally. These tests pin the two things that make it safe to bolt onto the whole SDK surface: it
+# is byte-for-byte transparent to `meiva.help` / signatures, and records each entry independently.
 
 
 from __future__ import annotations
@@ -26,25 +21,19 @@ from typing import TypeGuard
 import pytest
 
 import meiva
-from base.api_contracts.host.caller_identity import CallerIdentity
 from base.api_contracts.machine_identity import MachineFacts
+from base.host.boundary.untyped import object_of
 from base.paths import meiva_home
-from base.telemetry.tests.capture.event_capture import EmittedEvents
-from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
-from meiva.sdk_surface import meiva_module, metering, process_context
-from meiva.sdk_surface.installation import Installation
-from meiva.sdk_surface.pure.plans.metering.recorder_plan import is_recorder
-from meiva.sdk_surface.tests.installation_holder import held_installation
+from meiva.sdk_surface import call_counting, meiva_module, process_context
+from meiva.sdk_surface.pure.plans.call_counting.recorder_plan import is_recorder
 from meiva.support.context import MeivaContext
 from meiva.support.context.clients import ClientSet
-from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.sdk.tally import SdkCallTally
-from meiva.tests.fixtures.pin_agent import pin_agent
 
 
 @pytest.fixture
-def capture(emitted_events: EmittedEvents) -> Iterator[ClientSet]:
-    """Bind a fresh context while the events are captured, and put the previous one back."""
+def capture() -> Iterator[ClientSet]:
+    """Bind a fresh context for the test, and put the previous one back."""
     clients = ClientSet()
     previous = process_context.unbind_context()
     process_context.bind_context(
@@ -77,19 +66,9 @@ def _coroutine(value: object) -> TypeGuard[Coroutine[object, object, object]]:
     return inspect.iscoroutine(value)
 
 
-# meiva:note
-# (fn, duration) of every `sdk_call` event emitted so far, in emit order.
-def _calls(events: EmittedEvents) -> list[tuple[str, float | None]]:
-    return [
-        (row["fn"], row.get("duration"))
-        for row in events.attributes("sdk_call")
-        if isinstance(row.get("fn"), str)
-    ]
-
-
 def _install_recorders(root: ModuleType | None = None) -> tuple[tuple[object, str], ...]:
-    surface = metering.read_surface(root if root is not None else meiva_module())
-    return metering.install(surface=surface)
+    surface = call_counting.read_surface(root if root is not None else meiva_module())
+    return call_counting.install(surface=surface)
 
 
 def _help(*targets: object) -> str:
@@ -107,15 +86,14 @@ def _installed() -> Iterator[None]:
     try:
         yield
     finally:
-        metering.uninstall(ledger)
+        call_counting.uninstall(ledger)
 
 
 # ── transparency ──────────────────────────────────────────────────────────────
 
 
-@pytest.mark.usefixtures("sdk_model_owner")
 def test_help_is_byte_identical_across_install() -> None:
-    """Acceptance for the transparency contract: metering must not change a single
+    """Acceptance for the transparency contract: call counting must not change a single
     byte of what the agent sees via `meiva.help`."""
     before_root = _help(meiva)
     before_ns = _help(meiva.files)
@@ -127,7 +105,7 @@ def test_help_is_byte_identical_across_install() -> None:
         assert _help(meiva.files) == before_ns
         assert _help(meiva.files.read) == before_fn
     finally:
-        metering.uninstall(ledger)
+        call_counting.uninstall(ledger)
 
 
 def test_signature_and_identity_metadata_preserved() -> None:
@@ -141,7 +119,7 @@ def test_signature_and_identity_metadata_preserved() -> None:
         assert read.__doc__ == before_doc
         assert inspect.signature(read) == before_sig
     finally:
-        metering.uninstall(ledger)
+        call_counting.uninstall(ledger)
 
 
 def test_function_attached_members_survive(_installed: None) -> None:
@@ -160,7 +138,7 @@ def test_install_is_idempotent(_installed: None) -> None:
 
 
 def test_instrument_targets_selects_routines_not_classes_or_constants() -> None:
-    fqs = {fq for _parent, _attr, fq in metering.read_surface(meiva_module()).routines}
+    fqs = {fq for _parent, _attr, fq in call_counting.read_surface(meiva_module()).routines}
     # plain functions, nested-namespace functions, and top-level functions
     assert {"files.read", "shell.run", "shell.sessions.new", "self.compact", "understand"} <= fqs
     assert not {fq for fq in fqs if fq.startswith("mcps.")}
@@ -194,7 +172,7 @@ def test_instrument_targets_does_not_evaluate_raising_dynamic_member() -> None:
         with pytest.raises(base.api_contracts.machine_identity.MachineNameMissing):
             _ = meiva.self.MACHINE_SPEC
 
-        fqs = {fq for _parent, _attr, fq in metering.read_surface(meiva_module()).routines}
+        fqs = {fq for _parent, _attr, fq in call_counting.read_surface(meiva_module()).routines}
         assert "self.compact" in fqs  # real functions still enumerated
         assert "self.MACHINE_SPEC" not in fqs  # dynamic constant skipped, not evaluated
     finally:
@@ -219,21 +197,18 @@ def test_instrument_targets_does_not_evaluate_a_dynamic_namespace_directory() ->
     root = ModuleType("probe_root")
     root.__dict__.update(top=top, dynamic=dynamic, __all_for_meiva__=["top", "dynamic"])
 
-    assert {fq for _parent, _attr, fq in metering.read_surface(root).routines} == {
+    assert {fq for _parent, _attr, fq in call_counting.read_surface(root).routines} == {
         "top",
         "dynamic.inner",
     }
 
 
-# ── recorder wrapping (agent side; call / emit logic is in test_sdk_telemetry) ───
+# ── recorder wrapping ────────────────────────────────────────────────────────
 
 
-def test_wrapped_signature_survives_and_counts_once(
-    capture: ClientSet,
-    emitted_events: EmittedEvents,
-) -> None:
+def test_wrapped_signature_survives_and_counts_once(capture: ClientSet) -> None:
     """A member already wrapped by a feature (extra kwarg, custom __signature__) stays
-    transparent under the recorder and still emits exactly one event."""
+    transparent under the recorder and still counts exactly once."""
 
     def core(a: int, b: int) -> tuple[int, int]:
         return (a, b)
@@ -247,22 +222,20 @@ def test_wrapped_signature_survives_and_counts_once(
     plugin_wrapped.__module__ = "meiva.agents"
     plugin_wrapped.__signature__ = inspect.signature(plugin_wrapped)  # type: ignore[attr-defined]
 
-    rec = metering.make_recorder(plugin_wrapped, "agents.spawn")
+    rec = call_counting.make_recorder(plugin_wrapped, "agents.spawn")
     assert rec.__name__ == "spawn"
     assert rec.__module__ == "meiva.agents"
     assert "label" in inspect.signature(rec).parameters
-    with _execution_tally():
+    with _execution_tally() as tally:
         assert rec(1, 2, label="x") == (1, 2)
-    [(fn, duration)] = _calls(emitted_events)
-    assert fn == "agents.spawn"
-    assert duration is not None and duration >= 0
+    assert tally.snapshot() == {"agents.spawn": 1}
 
 
 def test_recorder_feeds_the_execution_tally(
     capture: ClientSet,
 ) -> None:
     """The wrapped surface bumps the execution's full tally (two calls count two)."""
-    rec = metering.make_recorder(lambda: "ok", "ns.fn")
+    rec = call_counting.make_recorder(lambda: "ok", "ns.fn")
     with _execution_tally() as tally:
         assert rec() == "ok"
         assert rec() == "ok"
@@ -271,38 +244,43 @@ def test_recorder_feeds_the_execution_tally(
 
 def test_recorder_recognized_by_identity_not_copied_dict() -> None:
     """A copied recorder attribute cannot turn another callable into that recorder."""
-    rec = metering.make_recorder(lambda: None, "ns.fn")
+    rec = call_counting.make_recorder(lambda: None, "ns.fn")
     assert is_recorder(rec)
 
     def plugin_wrapper() -> object:
         return rec()
 
     # Simulate a wrapper carrying copied function attributes.
-    for k, v in rec.__dict__.items():
-        plugin_wrapper.__dict__.setdefault(k, v)
+    plugin_wrapper.__dict__.update(rec.__dict__)
     assert not is_recorder(plugin_wrapper)
 
 
-def test_mcp_recorder_derives_fq_from_runtime_args(
-    capture: ClientSet,
-    emitted_events: EmittedEvents,
-) -> None:
+def test_mcp_recorder_derives_fq_from_runtime_args(capture: ClientSet) -> None:
     """MCP tools are dynamic, so the funnel recorder builds the fq from server/tool at
-    call time, both inside and outside an execution tally."""
+    call time."""
 
     def _fake_call(source: object, server: str, tool: str, **_kw: object) -> dict[str, str]:
         return {"server": server, "tool": tool}
 
-    rec = metering.make_mcp_recorder(_fake_call)
-    with _execution_tally():
+    rec = call_counting.make_mcp_recorder(_fake_call)
+    with _execution_tally() as tally:
         assert rec(None, "chrome", "navigate", url="x") == {"server": "chrome", "tool": "navigate"}
-    [(fn, duration)] = _calls(emitted_events)
-    assert fn == "mcps.chrome.navigate"
-    assert duration is not None and duration >= 0
+    assert tally.snapshot() == {"mcps.chrome.navigate": 1}
 
-    emitted_events.clear()
-    rec(None, "chrome", "navigate")  # without an execution tally
-    assert [fn for fn, _duration in _calls(emitted_events)] == ["mcps.chrome.navigate"]
+
+def test_install_wraps_and_restores_the_mcp_call_funnel() -> None:
+    """install()/uninstall() wrap the meiva.mcps.call_funnel.call_raw funnel, which the namespace
+    walk cannot reach, and restore it."""
+    import meiva.mcps
+
+    before = meiva.mcps.call_funnel.call_raw
+    ledger = _install_recorders()
+    try:
+        assert meiva.mcps.call_funnel.call_raw is not before
+        assert is_recorder(meiva.mcps.call_funnel.call_raw)
+    finally:
+        call_counting.uninstall(ledger)
+    assert meiva.mcps.call_funnel.call_raw is before
 
 
 # meiva:note
@@ -317,87 +295,77 @@ def test_uninstall_restores_from_the_install_record_without_a_namespace_walk() -
         return "ok"
 
     target = SimpleNamespace(demo=demo)
-    surface = metering.MeterSurface(routines=((target, "demo", "demo"),), funnel_module=None)
-    ledger = metering.install(surface=surface)
+    surface = call_counting.CountedSurface(routines=((target, "demo", "demo"),), funnel_module=None)
+    ledger = call_counting.install(surface=surface)
     try:
-        assert target.demo is not demo
-        assert is_recorder(target.demo)
+        current = object_of(getattr, target, "demo")
+        assert current is not demo
+        assert callable(current) and is_recorder(current)
     finally:
-        metering.uninstall(ledger)
-    assert target.demo is demo
+        call_counting.uninstall(ledger)
+    assert object_of(getattr, target, "demo") is demo
 
 
 # meiva:note
 # A member the surface enumerated but the namespace no longer carries (`MEIVA_SDK_DISABLE` deletes
 # the global) is skipped, as before — absence is the normal disabled-surface state. A member that
 # is still there and stopped being callable is not absence: something replaced a routine, so
-# `install` refuses instead of leaving that entry unmetered without a word.
+# `install` refuses instead of leaving that entry uncounted without a word.
 def test_install_skips_a_routine_the_namespace_no_longer_carries() -> None:
     target = SimpleNamespace()
-    surface = metering.MeterSurface(routines=((target, "demo", "demo"),), funnel_module=None)
-    assert metering.install(surface=surface) == ()
+    surface = call_counting.CountedSurface(routines=((target, "demo", "demo"),), funnel_module=None)
+    assert call_counting.install(surface=surface) == ()
 
 
 def test_install_refuses_a_routine_that_stopped_being_callable() -> None:
     target = SimpleNamespace(demo="not callable")
-    surface = metering.MeterSurface(routines=((target, "demo", "demo"),), funnel_module=None)
+    surface = call_counting.CountedSurface(routines=((target, "demo", "demo"),), funnel_module=None)
     with pytest.raises(TypeError, match="no longer callable"):
-        metering.install(surface=surface)
+        call_counting.install(surface=surface)
 
 
-def test_install_meters_the_funnel_module_it_is_given() -> None:
+def test_install_counts_the_funnel_module_it_is_given() -> None:
     def call_raw(source: object, server: str, tool: str) -> str:
         return f"{server}.{tool}"
 
     funnel = SimpleNamespace(call_raw=call_raw)
-    surface = metering.MeterSurface(routines=(), funnel_module=funnel)
-    ledger = metering.install(surface=surface)
+    surface = call_counting.CountedSurface(routines=(), funnel_module=funnel)
+    ledger = call_counting.install(surface=surface)
     try:
         assert ledger == ((funnel, "call_raw"),)
-        assert is_recorder(funnel.call_raw)
+        current = object_of(getattr, funnel, "call_raw")
+        assert callable(current) and is_recorder(current)
     finally:
-        metering.uninstall(ledger)
-    assert funnel.call_raw is call_raw
+        call_counting.uninstall(ledger)
+    assert object_of(getattr, funnel, "call_raw") is call_raw
 
 
-@pytest.mark.asyncio
-async def test_async_calls_measure_each_concurrent_entry(
+@pytest.mark.parametrize("failure", [ValueError, asyncio.CancelledError])
+async def test_a_call_that_raises_still_counts(
+    capture: ClientSet, failure: type[BaseException]
+) -> None:
+    def body() -> None:
+        raise failure("boom")
+
+    async def async_body() -> None:
+        body()
+
+    sync = call_counting.make_recorder(body, "probe.sync")
+    pending = call_counting.make_recorder(async_body, "probe.async")
+    with _execution_tally() as tally:
+        with pytest.raises(failure):
+            sync()
+        awaitable = pending()
+        assert _coroutine(awaitable)
+        with pytest.raises(failure):
+            await awaitable
+    assert tally.snapshot() == {"probe.sync": 1, "probe.async": 1}
+
+
+async def test_an_awaited_call_counts_in_the_tally_it_was_admitted_under(
     capture: ClientSet,
-    emitted_events: EmittedEvents,
 ) -> None:
-    async def body(label: str) -> str:
-        await asyncio.sleep(0)
-        return label
-
-    wrapped = metering.make_recorder(body, "plugin.async_call")
-    assert inspect.iscoroutinefunction(wrapped)
-    a, b = wrapped("a"), wrapped("b")
-    assert _calls(emitted_events) == []
-    assert await asyncio.gather(a, b) == ["a", "b"]
-    calls = _calls(emitted_events)
-    assert [fn for fn, _duration in calls] == ["plugin.async_call", "plugin.async_call"]
-    assert all(duration is not None for _fn, duration in calls)
-
-
-def test_the_installations_external_profile_is_stamped_on_sdk_events(
-    emitted_events: EmittedEvents,
-) -> None:
-    pin_agent(42, clients=ClientSet())
-    profile = CallerIdentity(kind="external_agent", subject="codex")
-    installation = replace(Installation.bare(), external_caller=profile)
-    wrapped = metering.make_recorder(lambda: "ok", "files.read")
-    assert wrapped() == "ok"
-    with held_installation(installation):
-        assert wrapped() == "ok"
-    [without, with_profile] = emitted_events
-    assert (without.agent_id, without.source) == (agent_uuid(42), f"agent:{agent_uuid(42)}")
-    assert (with_profile.agent_id, with_profile.source) == (agent_uuid(42), "external_agent:codex")
-
-
-async def test_awaited_calls_retain_their_entry_identity(
-    emitted_events: EmittedEvents,
-) -> None:
-    """A later attachment cannot relabel an already-admitted async SDK call."""
+    """A later context change cannot move an already-admitted async SDK call."""
     entered = asyncio.Event()
     release = asyncio.Event()
 
@@ -405,50 +373,32 @@ async def test_awaited_calls_retain_their_entry_identity(
         entered.set()
         await release.wait()
 
-    first_host_identity = MachineFacts.of(name="first", host="", description=None)
-    second_host_identity = MachineFacts.of(name="second", host="", description=None)
-    clients = ClientSet()
-    pin_agent(41, host_identity=first_host_identity, clients=clients)
-    first_tally = SdkCallTally()
-    process_context.bind_context(replace(meiva.context, sdk_calls=first_tally))
-    pending = metering.make_recorder(held, "probe.held")()
-    assert _coroutine(pending)
-    first = asyncio.create_task(pending)
-    try:
-        await asyncio.wait_for(entered.wait(), timeout=5)
-        pin_agent(42, host_identity=second_host_identity, clients=clients)
-        second_tally = SdkCallTally()
-        process_context.bind_context(replace(meiva.context, sdk_calls=second_tally))
-        metering.make_recorder(lambda: None, "probe.next")()
-        release.set()
-        await first
-    finally:
-        release.set()
-        await first
+    with _execution_tally() as first_tally:
+        pending = call_counting.make_recorder(held, "probe.held")()
+        assert _coroutine(pending)
+        first = asyncio.create_task(pending)
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=5)
+            with _execution_tally() as second_tally:
+                call_counting.make_recorder(lambda: None, "probe.next")()
+                release.set()
+                await first
+        finally:
+            release.set()
+            await first
     assert first_tally.snapshot() == {"probe.held": 1}
     assert second_tally.snapshot() == {"probe.next": 1}
-    assert [(event.attributes["fn"], event.agent_id, event.source) for event in emitted_events] == [
-        ("probe.next", agent_uuid(42), f"agent:{agent_uuid(42)}"),
-        ("probe.held", agent_uuid(41), f"agent:{agent_uuid(41)}"),
-    ]
 
 
-def test_public_fanout_counts_each_entry(
-    capture: ClientSet,
-    emitted_events: EmittedEvents,
-) -> None:
-    inner = metering.make_recorder(lambda: "done", "probe.inner")
-    outer = metering.make_recorder(inner, "probe.outer")
+def test_public_fanout_counts_each_entry(capture: ClientSet) -> None:
+    inner = call_counting.make_recorder(lambda: "done", "probe.inner")
+    outer = call_counting.make_recorder(inner, "probe.outer")
     with _execution_tally() as tally:
         assert outer() == "done"
     assert tally.snapshot() == {"probe.inner": 1, "probe.outer": 1}
-    assert [fn for fn, _duration in _calls(emitted_events)] == ["probe.inner", "probe.outer"]
 
 
-def test_recursive_public_entry_counts_each_invocation(
-    capture: ClientSet,
-    emitted_events: EmittedEvents,
-) -> None:
+def test_recursive_public_entry_counts_each_invocation(capture: ClientSet) -> None:
     def body(depth: int) -> int:
         if not depth:
             return 0
@@ -456,8 +406,7 @@ def test_recursive_public_entry_counts_each_invocation(
         assert isinstance(nested, int)
         return nested + 1
 
-    recursive = metering.make_recorder(body, "probe.recursive")
+    recursive = call_counting.make_recorder(body, "probe.recursive")
     with _execution_tally() as tally:
         assert recursive(2) == 2
     assert tally.snapshot() == {"probe.recursive": 3}
-    assert len(_calls(emitted_events)) == 3

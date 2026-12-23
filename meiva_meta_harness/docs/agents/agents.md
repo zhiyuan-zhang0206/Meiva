@@ -12,6 +12,6 @@ Its component nodes describe the current contracts and implementation.
 - [Agent inbox](../../domain/inbox/README.md) — Agent inbox.
 - [External Caller Profiles](../../../base/agents/messages/docs/external_caller.md) — External Caller Profiles.
 - [Message Metadata Contract](../../../base/agents/messages/docs/kwargs.md) — Message Metadata Contract.
-- [SDK-call metering](../../../meiva/support/sdk/docs/metering.md) — One `sdk_call` event per public SDK call, and the execution tally.
+- [SDK-call counting](../../../meiva/support/sdk/docs/call-counting.md) — The per-execution tally of public SDK calls.
 
 - [Attachment storage](../../domain/upload_delivery/docs/storage.md) — How browser attachments are stored and copied to a workspace.

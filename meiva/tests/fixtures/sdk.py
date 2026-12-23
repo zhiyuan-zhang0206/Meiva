@@ -13,13 +13,13 @@ from base.api_contracts.machine_identity import MachineIdentityReader
 from base.clock.system_zone import system_clock
 from base.cluster.tests.machine_identity import machine_identity as machine_identity
 from base.paths.home import resolve_meiva_home
-from meiva.sdk_surface import metering, process_context
+from meiva.sdk_surface import call_counting, process_context
 from meiva.sdk_surface.installation import installed
 from meiva.support.context import MeivaContext
 from meiva.support.context.tests.agents import fixture_identity
 from meiva.tests.fixtures.sdk_clients import default_clients
 
-__all__ = ["sdk_environment", "sdk_identity", "sdk_metering"]
+__all__ = ["sdk_call_counting", "sdk_environment", "sdk_identity"]
 
 
 @pytest.fixture
@@ -27,7 +27,7 @@ def sdk_environment(machine_identity: MachineIdentityReader) -> Iterator[MeivaCo
     """Own one SDK root for this test; repinning borrows its clients and machine.
 
     The prepared configuration remains independent of the test's bare home.
-    Identity and metering guards finish before these clients are closed.
+    Identity and call-counting guards finish before these clients are closed.
     """
     try:
         previous = meiva.context
@@ -63,9 +63,9 @@ def sdk_identity(sdk_environment: MeivaContext) -> ModuleType:
 
 
 @pytest.fixture
-def sdk_metering(sdk_environment: MeivaContext) -> Iterator[None]:
+def sdk_call_counting(sdk_environment: MeivaContext) -> Iterator[None]:
     """Remove only the installation's recorded outermost usage recorders."""
     yield
     current = installed()
-    if current is not None and current.metered:
-        metering.uninstall(current.metered)
+    if current is not None and current.counted:
+        call_counting.uninstall(current.counted)

@@ -3,7 +3,7 @@
 #
 # Lightweight autouse fixtures forbid real host effects at their execution
 # boundaries (helper converge and os.exec*) or restore
-# process-global state (metering, existing telemetry and stdlib logger state).
+# process-global state (call counting, existing telemetry and stdlib logger state).
 # CLI and Gateway owners request their heavier readiness, native helper and
 # schedule-control guards through ordinary fixture dependencies.
 # A leaked environment key,
@@ -114,17 +114,17 @@ def mcp_oauth_sdk_is_unpatched() -> Iterator[None]:
 
 
 @pytest.fixture
-def sdk_metering() -> Iterator[None]:
+def sdk_call_counting() -> Iterator[None]:
     """An unrelated test has no SDK recorder ledger; consumers override this locally."""
     yield
 
 
 @pytest.fixture(autouse=True)
-def _restore_metering(sdk_metering: None) -> None:
-    """Per-test isolation for the process-global `meiva` singleton's metering state:
+def _restore_call_counting(sdk_call_counting: None) -> None:
+    """Per-test isolation for the process-global `meiva` singleton's call-counting state:
     whatever a test wrapped, the next test sees the bare callables again.
 
-    `meiva.sdk_surface.extensions.load_extensions()` installs the SDK-usage recorder as part of
+    `meiva.sdk_surface.extensions.load_extensions()` installs the call-counting recorder as part of
     the SDK installation (`meiva.sdk_surface.install`), which replaces every public
     `meiva.*` callable — plus the `meiva.mcps._call_raw` MCP funnel — with a recording
     proxy, and nothing ever put them back. `load_extensions()` is reached directly
@@ -141,8 +141,8 @@ def _restore_metering(sdk_metering: None) -> None:
 
     Restores from the installation that holds the recorder ledger; a test that
     installs the recorders directly restores its own (``install()`` returns the
-    ledger). Free for the tests that never metered: with nothing installed there is
-    no ledger and nothing runs. Consumer-local `sdk_metering` carries the SDK
+    ledger). Free for the tests that never installed recorders: with nothing installed there is
+    no ledger and nothing runs. Consumer-local `sdk_call_counting` carries the SDK
     dependency and teardown; the global default never imports the SDK.
     """
     # The ordinary yield-fixture dependency owns the recorder teardown.

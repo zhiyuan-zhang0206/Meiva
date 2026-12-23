@@ -1,2 +1,0 @@
-[uses]
-"test_sdk_cold_import.py" = ["_sdk_cold_child.py"]

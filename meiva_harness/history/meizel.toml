@@ -1,4 +1,4 @@
-exports = ["checkpoint_serde.py", "closing_request.py", "live_events.py", "live_items.py", "sdk_calls.py", "timeline.py"]
+exports = ["checkpoint_serde.py", "closing_request.py", "live_events.py", "live_items.py", "timeline.py"]
 
 [purity]
 "sdk_calls.py" = "strict"
@@ -11,5 +11,5 @@ exports = ["checkpoint_serde.py", "closing_request.py", "live_events.py", "live_
 [uses]
 "live_events.py" = ["live_items.py"]
 "live_items.py" = ["meiva_harness_source.py", "timeline.py"]
-"tests" = ["checkpoint_serde.py", "timeline.py"]
+"tests" = ["checkpoint_serde.py", "sdk_calls.py", "timeline.py"]
 "timeline.py" = ["meiva_harness_source.py", "sdk_calls.py"]

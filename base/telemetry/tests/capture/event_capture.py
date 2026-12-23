@@ -44,7 +44,6 @@ class CapturedEvent:
     level: str
     source: str
     agent_id: UUID | None
-    target_agent_id: str | None
     attributes: dict[str, Any] = field(default_factory=dict[str, Any])
 
 
@@ -57,7 +56,6 @@ def _captured(record: loguru.Record) -> CapturedEvent:
         level=_LEVELS[record["level"].name],
         source=extra["event_source"],
         agent_id=UUID(str(agent_id)) if agent_id not in (None, "-") else None,
-        target_agent_id=extra.get("target_agent_id"),
         attributes=dict(extra["event_attributes"]),
     )
 

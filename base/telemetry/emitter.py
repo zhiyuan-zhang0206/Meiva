@@ -64,7 +64,6 @@ def emit(
     level: Level = "info",
     agent_id: UUID | None = None,
     source: str = "system",
-    target_agent_id: int | UUID | None = None,
     attributes: Mapping[str, object] | None = None,
 ) -> None:
     if category not in _CATEGORIES:
@@ -83,8 +82,6 @@ def emit(
     }
     if agent_id is not None:
         extra["agent_id"] = str(agent_id)
-    if target_agent_id is not None:
-        extra["target_agent_id"] = str(target_agent_id)
     body = json.dumps(fields, default=str, ensure_ascii=False, sort_keys=True)
     logger.bind(**extra).opt(depth=1).log(log_level, "{} {}", event_name, body)
 

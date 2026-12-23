@@ -517,7 +517,7 @@ repos:
         # A package's own tests/ directory is never a schema source: the directory
         # sources below exclude it (`(?!(?:.*/)?tests/)`).
         # The model catalog schema comes from base/api_contracts/harness/model/.
-        files: ^(?!(?:.*/)?tests/)(scripts/codegen/|base/api_contracts/|base/host/env/agent_slices\.py$|base/agents/(messages|to_user)/|meiva_meta_harness/(browser_http|domain|desktop/permissions_helper)/|meiva_meta_harness/agent_host/invocation/host_runtime/(capabilities/user/contracts|config)\.py$|meiva_harness/history/timeline\.py$|meiva/support/sdk/telemetry\.py$|ui/web/(openapi\.json|src/lib/contracts/types-generated\.ts|src/lib/transport/host/wire-validators-generated\.(cjs|d\.cts)))
+        files: ^(?!(?:.*/)?tests/)(scripts/codegen/|base/api_contracts/|base/host/env/agent_slices\.py$|base/agents/(messages|to_user)/|meiva_meta_harness/(browser_http|domain|desktop/permissions_helper)/|meiva_meta_harness/agent_host/invocation/host_runtime/(capabilities/user/contracts|config)\.py$|meiva_harness/history/timeline\.py$|ui/web/(openapi\.json|src/lib/contracts/types-generated\.ts|src/lib/transport/host/wire-validators-generated\.(cjs|d\.cts)))
         pass_filenames: false
       - id: constants-codegen-fresh
         name: "constants-generated.ts in sync with its backend owners (drift: run ./scripts/codegen/dump_frontend_constants.py)"

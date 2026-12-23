@@ -1,4 +1,4 @@
-exports = ["batch_plan.py", "installation", "load_plan.py", "metering"]
+exports = ["batch_plan.py", "call_counting", "installation", "load_plan.py"]
 
 [purity]
 "." = "strict"

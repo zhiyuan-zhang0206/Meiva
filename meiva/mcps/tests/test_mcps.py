@@ -187,7 +187,7 @@ def test_module_dir_lists_servers(machine_config: Path) -> None:
 
 
 # meiva:note
-# `__all_for_meiva__` is declared on the module class and computed live, so `help()` and the metering wrappers see exactly each configured server, however many names the module itself gains.
+# `__all_for_meiva__` is declared on the module class and computed live, so `help()` and the call-counting wrappers see exactly each configured server, however many names the module itself gains.
 def test_the_agent_visible_surface_is_the_configured_servers_alone(
     machine_config: Path, builtin_servers: list[str]
 ) -> None:

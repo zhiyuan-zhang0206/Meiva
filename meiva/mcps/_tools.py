@@ -1,6 +1,6 @@
 """The tool plumbing behind `meiva.mcps`. Private on purpose: `meiva.mcps.<name>` resolves to an MCP server
 proxy, so a public submodule would shadow the server of the same name; only the `meiva/mcps` package
-and its tests import it (the metering wrapper reaches it through `meiva.mcps.call_funnel`)."""
+and its tests import it (the call-counting wrapper reaches it through `meiva.mcps.call_funnel`)."""
 
 # meiva:note
 # `meiva/mcps/__init__.py` is the facade (the agent-visible helpers and the module `__getattr__`); it reads the bound context once, builds a `ToolSource` of plain values from it and hands it to everything here, so a test passes a source over a real daemon socket (or a client of its own), a cache directory under `tmp_path` and the identity it wants.

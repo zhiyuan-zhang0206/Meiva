@@ -13,9 +13,6 @@ from meiva.sdk_surface.pure.caller.identity_plan import (
     actor_before_external,
     self_action_refusal,
 )
-from meiva.sdk_surface.pure.caller.usage_plan import (
-    usage_identity,
-)
 from meiva.sdk_surface.pure.plans.load_plan import (
     IdentityFacts,
     LaunchFacts,
@@ -106,25 +103,6 @@ def test_an_external_harness_self_action_refusal_uses_the_adapter_kind() -> None
     assert compact is not None
     assert "/compact" in compact
     assert "compact()" in compact
-
-
-@pytest.mark.parametrize(
-    ("own", "external", "expected"),
-    [
-        (None, None, {"agent_id": None, "source": "system"}),
-        (_caller(42), None, {"agent_id": agent_uuid(42), "source": f"agent:{agent_uuid(42)}"}),
-        (_caller(None, actor="schedule:7"), None, {"agent_id": None, "source": "schedule:7"}),
-        (
-            _caller(42),
-            "external_agent:codex",
-            {"agent_id": agent_uuid(42), "source": "external_agent:codex"},
-        ),
-    ],
-)
-def test_the_identity_an_sdk_usage_event_carries(
-    own: CallerFacts | None, external: str | None, expected: dict[str, object]
-) -> None:
-    assert usage_identity(own, external) == expected
 
 
 # meiva:note

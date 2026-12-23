@@ -48,7 +48,7 @@ from meiva.sdk_surface import attachment_transport, process_context
 from meiva.support.lifecycle import release_agent_chrome_pages as release_agent_chrome_pages
 
 # The module whose `call_raw` every tool call funnels through, text form and `raw` form alike.
-# The SDK metering wrapper replaces that attribute (`meiva/sdk_surface/metering.py`), so it reaches
+# The SDK call-counting wrapper replaces that attribute (`meiva/sdk_surface/call_counting.py`), so it reaches
 # the module through this name instead of importing the private `_tools`.
 call_funnel = _tools
 
@@ -227,7 +227,7 @@ class _McpsModule(types.ModuleType):
     Carries `__all_for_meiva__` as a property, like `meiva.skills`: the agent-visible members are
     every configured server (`meiva.mcps.<server>`, served by the module `__getattr__`), and the servers come from `$MEIVA_HOME/mcp.json` and the plugins'
     bundled `.mcp.json`, so the list is live rather than a literal. Only this list decides what
-    `help()` and the metering wrappers see; a new public name or submodule here widens nothing.
+    `help()` and the call-counting wrappers see; a new public name or submodule here widens nothing.
     """
 
     @property

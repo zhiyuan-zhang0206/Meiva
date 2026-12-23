@@ -14,21 +14,6 @@ def no_context_for_bare_script() -> None:
     print(hasattr(meiva, "context"))
 
 
-def plain_import_sdk_events(target: str) -> None:
-    import json
-
-    import meiva
-    from base.telemetry.tests.capture.event_capture import capturing_events
-
-    with capturing_events() as events:
-        assert meiva.files.read(target) == "hello"
-        rows = [
-            {"agent_id": str(event.agent_id), "attributes": event.attributes}
-            for event in events.named("sdk_call")
-        ]
-    print(json.dumps(rows))
-
-
 def non_agent_import_unbound_context() -> None:
     import importlib
     import os
@@ -194,7 +179,6 @@ def unreadable_external_profile() -> None:
 
 SCENARIOS = {
     "no_context_for_bare_script": no_context_for_bare_script,
-    "plain_import_sdk_events": plain_import_sdk_events,
     "non_agent_import_unbound_context": non_agent_import_unbound_context,
     "launched_identity": launched_identity,
     "launched_context_stays_cold": launched_context_stays_cold,

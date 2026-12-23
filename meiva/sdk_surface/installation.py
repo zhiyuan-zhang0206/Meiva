@@ -1,7 +1,7 @@
 """The installed SDK surface as a value, and the one slot on the `meiva` module that holds it.
 
 `Installation` is what `meiva.sdk_surface.install` put into the process: the project-context reader, skill
-providers, the metering ledger and the SDK-disable entries. It is frozen: a change builds a new value
+providers, the call-counting ledger and the SDK-disable entries. It is frozen: a change builds a new value
 and swaps the holder. The holder is a single attribute on the `meiva` module (`__sdk_installation__`);
 `installed()` reads it.
 
@@ -59,11 +59,11 @@ class SDKDisabled:
 
 
 @dataclass(frozen=True)
-class MeteringAdded:
+class CallCountingAdded:
     targets: tuple[tuple[object, str], ...]
 
 
-type Reversal = SDKDisabled | MeteringAdded
+type Reversal = SDKDisabled | CallCountingAdded
 
 
 # meiva:note
@@ -93,7 +93,7 @@ class InstallOptions(TypedDict, total=False):
 @dataclass(frozen=True)
 class Installation:
     skill_providers: tuple[SkillProvider, ...]
-    metered: tuple[tuple[object, str], ...]
+    counted: tuple[tuple[object, str], ...]
     disabled: frozenset[str]
     undo: tuple[Reversal, ...]
     read_project_context: Callable[[Path], None] | None = None
@@ -119,7 +119,7 @@ class Installation:
     ) -> Installation:
         return cls(
             skill_providers=(),
-            metered=(),
+            counted=(),
             disabled=frozenset(),
             undo=(),
             catalog=catalog,
