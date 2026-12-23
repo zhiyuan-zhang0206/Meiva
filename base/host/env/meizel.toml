@@ -9,7 +9,7 @@ exports = ["agent_env.py", "agent_slices.py", "credential_contract.py", "harness
 "lifecycle.py" = ["process_lifecycle.py", "processes.py"]
 "processes.py" = ["agent_env.py", "credential_contract.py", "harness_paths.py", "process_lifecycle.py", "pty_lifecycle.py"]
 "pty_lifecycle.py" = ["process_lifecycle.py"]
-"tests" = ["agent_env.py", "agent_slices.py", "health_ports.py", "port_table.py"]
+"tests" = ["agent_env.py", "agent_slices.py", "port_table.py"]
 
 [roots]
 "lifecycle.py" = { kinds = ["clock", "environ", "home"], why = "local command boundaries snapshot the account environment and home for process recipes, stop real children using a monotonic deadline" }

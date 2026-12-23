@@ -4,7 +4,7 @@ exports = ["background_work.py", "code_version.py", "kernel_identity.py", "loade
 "loaded_commit.py" = ["untyped.py"]
 "ownership.py" = ["kernel_identity.py", "os_platform.py", "pidfd.py", "untyped.py"]
 "pidfd.py" = ["os_platform.py", "untyped.py"]
-"tests" = ["background_work.py", "code_version.py", "loaded_commit.py", "os_platform.py", "ownership.py", "pidfd.py", "process_control.py"]
+"tests" = ["code_version.py", "loaded_commit.py", "os_platform.py", "ownership.py", "pidfd.py", "process_control.py"]
 "unix_peer.py" = ["os_platform.py"]
 
 [roots]

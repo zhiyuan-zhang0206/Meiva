@@ -2,7 +2,7 @@ exports = ["emitter.py", "process_logging.py", "tests"]
 
 [uses]
 "__init__.py" = ["emitter.py"]
-"tests" = ["__init__.py", "process_logging.py"]
+"tests" = ["process_logging.py"]
 
 [roots]
 "process_logging.py" = { kinds = ["pid"], why = "the service_started announce record names the process that is announcing itself (`os.getpid()`)" }
