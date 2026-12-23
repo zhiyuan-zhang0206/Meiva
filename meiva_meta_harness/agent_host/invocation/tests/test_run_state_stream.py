@@ -110,7 +110,7 @@ class _Host:
             case "failed":
                 await self.session._events.put(TurnFaulted(_TURN, "The provider refused"))
             case "stopped":
-                assert self.delivery.request_cancel(AGENT, turn_id=_FIRST)
+                assert await self.delivery.request_cancel(AGENT, turn_id=_FIRST)
             case _:
                 await self.session._events.put(SessionFailed("The harness exited"))
 

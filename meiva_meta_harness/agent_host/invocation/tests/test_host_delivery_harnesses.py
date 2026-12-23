@@ -117,7 +117,7 @@ async def test_antigravity_delivery_batches_pending_rows(tmp_path: Path) -> None
     finally:
         stop.set()
         wake.set()
-        delivery.cancel_for_shutdown()
+        delivery.wake_all()
         await asyncio.wait_for(worker, 5)
 
 
@@ -167,7 +167,7 @@ async def test_a_failed_turn_shows_its_reason_and_does_not_run_again(tmp_path: P
     finally:
         stop.set()
         wake.set()
-        delivery.cancel_for_shutdown()
+        delivery.wake_all()
         await asyncio.wait_for(worker, 5)
     with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
         rows = [
@@ -249,7 +249,7 @@ async def test_a_harness_that_always_dies_before_it_reads_is_not_started_forever
     finally:
         stop.set()
         wake.set()
-        delivery.cancel_for_shutdown()
+        delivery.wake_all()
         await asyncio.wait_for(worker, 5)
     with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
         notes = [
@@ -324,7 +324,7 @@ async def test_antigravity_refused_model_halts_admission_until_the_model_changes
     finally:
         stop.set()
         wake.set()
-        delivery.cancel_for_shutdown()
+        delivery.wake_all()
         await asyncio.wait_for(worker, 5)
 
 
@@ -421,7 +421,7 @@ async def test_inbound_marks_completed_on_delivery_despite_projection_gap(tmp_pa
     finally:
         stop.set()
         wake.set()
-        delivery.cancel_for_shutdown()
+        delivery.wake_all()
         await asyncio.wait_for(worker, 5)
 
 
@@ -559,7 +559,7 @@ async def test_managed_steer_and_queued_inputs_promote_to_tail_on_llm_entry(
     finally:
         stop.set()
         fx.wake.set()
-        fx.delivery.cancel_for_shutdown()
+        fx.delivery.wake_all()
         await asyncio.wait_for(worker, 5)
 
 
@@ -585,5 +585,5 @@ async def test_an_input_the_session_did_not_take_is_withdrawn_and_sent_again(
     finally:
         stop.set()
         fx.wake.set()
-        fx.delivery.cancel_for_shutdown()
+        fx.delivery.wake_all()
         await asyncio.wait_for(worker, 5)

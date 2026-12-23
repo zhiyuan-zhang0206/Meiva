@@ -39,6 +39,7 @@ class FixtureSession:
         self.output: asyncio.Queue[ArpEvent | None] = asyncio.Queue()
         self.started: asyncio.Queue[str] = asyncio.Queue()
         self.interrupted: list[str | None] = []
+        self.closed = False
 
     async def start(self, *, resume: str | None = None) -> None:
         del resume
@@ -49,6 +50,7 @@ class FixtureSession:
 
     async def close(self, *, reason: str = "closed") -> None:
         del reason
+        self.closed = True
         self.output.put_nowait(None)
 
     def _start_background(self, key: str) -> None:

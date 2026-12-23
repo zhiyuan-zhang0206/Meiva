@@ -19,6 +19,7 @@ from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixtu
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
+    background,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import HostLocalAPI
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_call_contracts import (
@@ -82,7 +83,7 @@ def _host(
         writes,
         dict.fromkeys(agents, Harness.CLAUDE_CODE),
         lambda _agent: None,
-        lambda _agent: (),
+        background(),
         {},
         workers,
         lambda _agent: 0,

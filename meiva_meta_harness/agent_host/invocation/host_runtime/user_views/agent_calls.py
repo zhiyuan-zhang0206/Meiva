@@ -126,9 +126,9 @@ class LocalAgentCalls:
                 raise RuntimeError("Agent peer last message requires the Host projection reader")
             text = await self.projection.read_latest_output(target, authorize=authorize)
             return LastMessageResult(text=text)
-        return self._interrupt_selected(target, operation, principal, authorize)
+        return await self._interrupt_selected(target, operation, principal, authorize)
 
-    def _interrupt_selected(
+    async def _interrupt_selected(
         self,
         target: UUID,
         operation: Interrupt,
@@ -138,10 +138,10 @@ class LocalAgentCalls:
         turn_id = operation.turn_id
         if operation.message is None:
             if turn_id is None:
-                _ = self._snapshot(target, authorize)
+                _ = await asyncio.to_thread(self._snapshot, target, authorize)
                 return InterruptResult(interrupted=False, inbox_id=None)
             inbox_id = self.turns.running_inbox(target)
-            stopped = self.turns.request_cancel(target, turn_id=turn_id, authorize=authorize)
+            stopped = await self.turns.request_cancel(target, turn_id=turn_id, authorize=authorize)
             return InterruptResult(interrupted=stopped, inbox_id=inbox_id if stopped else None)
         key = sha256(operation.operation_key.encode()).hexdigest()
         request = InboundRequest(
@@ -151,7 +151,7 @@ class LocalAgentCalls:
             InboxKind.PEER,
             operation.message,
         )
-        interrupted, inbox_id = self.turns.interrupt_with_reason(
+        interrupted, inbox_id = await self.turns.interrupt_with_reason(
             request, selected=turn_id, authorize=authorize
         )
         return InterruptResult(interrupted=interrupted, inbox_id=inbox_id)

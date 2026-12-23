@@ -6,6 +6,7 @@ import socket
 from collections.abc import Callable, Mapping
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
+from functools import partial
 from ipaddress import ip_address
 from pathlib import Path
 
@@ -195,8 +196,15 @@ async def maybe_start_browser_server(
 ) -> None:
     if browser is None:
         return
-    app = build_browser_listener_app(
-        browser, routes, mcp_router=mcp_router, clock=clock, open_conversation=open_conversation
+    app = await asyncio.to_thread(
+        partial(
+            build_browser_listener_app,
+            browser,
+            routes,
+            mcp_router=mcp_router,
+            clock=clock,
+            open_conversation=open_conversation,
+        )
     )
     release = f"rel-{browser.commit_sha}" if browser.commit_sha is not None else "unknown"
     config = uvicorn.Config(

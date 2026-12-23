@@ -358,7 +358,7 @@ async def interrupt_external_agent(
         turn_id = turns.running_turn_id(cluster_uuid)
         if reason is None:
             inbox_id = turns.running_inbox(cluster_uuid)
-            interrupted = turn_id is not None and turns.request_cancel(
+            interrupted = turn_id is not None and await turns.request_cancel(
                 cluster_uuid, turn_id=turn_id
             )
             return InterruptResult(
@@ -373,7 +373,7 @@ async def interrupt_external_agent(
             InboxKind.PEER,
             reason,
         )
-        interrupted, inbox_id = turns.interrupt_with_reason(
+        interrupted, inbox_id = await turns.interrupt_with_reason(
             request, selected=turn_id, authorize=lambda _state: None
         )
         return InterruptResult(interrupted=interrupted, inbox_id=inbox_id)

@@ -351,7 +351,7 @@ class MeivaHarnessSession:
             frame = CompactFrame(
                 command_id=self._compact_id,
                 claimed_at=self._clock.now(),
-                open_questions=self.questions(),
+                open_questions=await asyncio.to_thread(self.questions),
             )
             try:
                 await self._send_control(frame)

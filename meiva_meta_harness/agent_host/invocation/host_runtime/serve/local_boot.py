@@ -167,7 +167,7 @@ async def prepare_host(
         notify_delivery=signals.committed,
     )
     await asyncio.to_thread(ensure_existing_agent_dbs, writes)
-    runtime = RuntimeStore(writes, config)
+    runtime = await asyncio.to_thread(RuntimeStore, writes, config)
     resume_config = await asyncio.to_thread(runtime.load)
     balance_db = await asyncio.to_thread(
         prepare_host_balances,

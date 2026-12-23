@@ -39,6 +39,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import
     registry_database,
     upsert_rows,
 )
+from meiva_meta_harness.deploy_tools.composition.tests.watched_host import (
+    assert_opened_off_the_loop,
+    watched_host,
+)
 from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
     CLUSTER,
@@ -233,11 +237,7 @@ async def start_host(
 ) -> asyncio.subprocess.Process:
     browser = () if browser_port is None else ("--browser-port", str(browser_port))
     return await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-m",
-        "meiva_meta_harness.deploy_tools.composition.host_runtime",
-        "--home",
-        str(home),
+        *watched_host(home),
         "--config",
         str(config),
         *browser,
@@ -278,6 +278,8 @@ async def serve_fixture(
                 except TimeoutError:
                     process.kill()
                     _ = await process.wait()
+    # An open on the event loop stops every request, stream and peer of the Host until it returns.
+    assert_opened_off_the_loop(home)
 
 
 async def get_when(

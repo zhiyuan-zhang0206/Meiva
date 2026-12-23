@@ -125,7 +125,7 @@ class _Host:
     async def close(self) -> None:
         self.stop.set()
         self.wake.set()
-        self.delivery.cancel_for_shutdown()
+        self.delivery.wake_all()
         await asyncio.wait_for(self.worker, 5)
 
     def record_text(self) -> str:
@@ -420,7 +420,7 @@ async def test_compact_drains_earlier_chat_only(tmp_path: Path) -> None:
         root_id = host.accept("fixture stream reply", InboxDelivery.STEER)
         await _wait_record(host, "fixture stream reply")
         before = host.accept("Queued before compact", InboxDelivery.QUEUE)
-        host.delivery.queue_compact(AGENT, "compact-fixture")
+        await host.delivery.queue_compact(AGENT, "compact-fixture")
         after = host.accept("Queued after compact", InboxDelivery.QUEUE)
         host.release("release-stream-fixture")
         before_turn = await _wait_turn(host.writes, before)

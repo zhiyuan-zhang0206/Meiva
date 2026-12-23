@@ -8,6 +8,9 @@ from threading import Lock
 from typing import TYPE_CHECKING, Never
 from uuid import UUID
 
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    background,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import HostLocalAPI
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.scope import local_host_scope
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
@@ -87,10 +90,6 @@ class _NoWake:
         _ = agent
 
 
-def _no_schedules(_agent: UUID) -> tuple[()]:
-    return ()
-
-
 class _NoDelivery:
     def __init__(self) -> None:
         self.compactions: list[tuple[UUID, str]] = []
@@ -99,10 +98,10 @@ class _NoDelivery:
         del agent
         return None
 
-    def queue_compact(self, agent: UUID, operation_key: str) -> None:
+    async def queue_compact(self, agent: UUID, operation_key: str) -> None:
         self.compactions.append((agent, operation_key))
 
-    def request_cancel(
+    async def request_cancel(
         self, agent: UUID, *, turn_id: str, authorize: HostScopeCheck | None = None
     ) -> bool:
         del agent, turn_id, authorize
@@ -214,7 +213,7 @@ def _build_remote_host_relay(
         writes_b,
         {_RELAY_AGENT: harness},
         lambda _agent: None,
-        _no_schedules,
+        background(),
         {},
         {},
         lambda _: 0,
@@ -316,7 +315,7 @@ async def _relay_http(
             writes_a,
             {},
             lambda _agent: None,
-            _no_schedules,
+            background(),
             {},
             {},
             lambda _: 0,
@@ -626,7 +625,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
         writes_b,
         {_RELAY_AGENT: Harness.CODEX},
         lambda _agent: None,
-        _no_schedules,
+        background(),
         {},
         {},
         lambda _: 0,
@@ -674,7 +673,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
             writes_a,
             {},
             lambda _agent: None,
-            _no_schedules,
+            background(),
             {},
             {},
             lambda _: 0,

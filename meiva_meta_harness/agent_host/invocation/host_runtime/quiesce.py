@@ -23,6 +23,8 @@ class QuiesceGate:
         self.ready_at: datetime = now()
         self._now = now
         self.quiesce_started_at: datetime | None = None
+        # Wakes the delivery lanes: each closes its idle session, and nothing else tells them.
+        self.wake_lanes: Callable[[], None] = lambda: None
         self.updating = asyncio.Event()
         self._changed = asyncio.Event()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -33,11 +35,8 @@ class QuiesceGate:
     def begin(self) -> datetime:
         if self.quiesce_started_at is None:
             self.quiesce_started_at = self._now()
+            self.wake_lanes()
         return self.quiesce_started_at
-
-    def shutdown(self, cancel_turns: Callable[[], None]) -> None:
-        _ = self.begin()
-        cancel_turns()
 
     def notify_turn_finished(self) -> None:
         loop = self._loop

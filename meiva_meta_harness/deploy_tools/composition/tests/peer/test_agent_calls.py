@@ -269,7 +269,7 @@ async def test_agent_peer_interrupt_replay_leaves_a_new_harness_turn_running(
     wake, stop = asyncio.Event(), asyncio.Event()
     task = asyncio.create_task(turns.run_inbox(OTHER_AGENT, wake, stop))
     try:
-        turns.queue_compact(OTHER_AGENT, "test-open-session")
+        await turns.queue_compact(OTHER_AGENT, "test-open-session")
         assert await asyncio.wait_for(session.started.get(), 3) == "background-first"
         stopped_id = turns.running_turn_id(OTHER_AGENT)
         assert stopped_id is not None and turns.running_inbox(OTHER_AGENT) is None

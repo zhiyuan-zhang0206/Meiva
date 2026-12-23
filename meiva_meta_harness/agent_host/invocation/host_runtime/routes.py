@@ -414,7 +414,7 @@ class LocalRoutes(UserRouteActions):
                 query = UserCancelTurn.model_validate_json(raw)
                 if query.agent != agent:
                     raise ValueError("user cancellation targets a different Agent")
-                return self._commit_cancel(query, authorize=authorize)
+                return await self._commit_cancel(query, authorize=authorize)
 
             return await _errors(cancel)(body)
 
@@ -458,14 +458,17 @@ class LocalRoutes(UserRouteActions):
         operation_key = OperationKey(message.operation_key)
         delivery = message.delivery
         if message.quote is None and is_compact_composer_command(message.content):
-            with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
-                conn,
-                state,
-            ):
-                if not state.writable:
-                    raise NotCurrentHostError("Compaction requires the agent's current host")
-                require_managed(conn)
-            self.delivery.queue_compact(agent, operation_key.value)
+
+            def check() -> None:
+                with self.writes.local_turn_transaction(
+                    agent, write=False, authorize=authorize
+                ) as (conn, state):
+                    if not state.writable:
+                        raise NotCurrentHostError("Compaction requires the agent's current host")
+                    require_managed(conn)
+
+            await asyncio.to_thread(check)
+            await self.delivery.queue_compact(agent, operation_key.value)
             receipt = CompactQueuedReceipt(
                 kind="compact_queued", agent=agent, operation_key=operation_key.value
             )
@@ -536,7 +539,7 @@ class LocalRoutes(UserRouteActions):
             if self.watch is not None and item is not None:
                 self.watch.publish_upsert(agent, item)
             if self.on_user_send is not None:
-                self.on_user_send(agent)
+                await asyncio.to_thread(self.on_user_send, agent)
         return _json(
             200, send_receipt(result.receipt, inserted=result.inserted).model_dump(mode="json")
         )
@@ -556,13 +559,15 @@ class LocalRoutes(UserRouteActions):
         return RunStateFrame(run_status=attached or "idle")
 
     async def cancel_turn(self, body: bytes) -> JSONAnswer:
-        return self._commit_cancel(UserCancelTurn.model_validate_json(body))
+        return await self._commit_cancel(UserCancelTurn.model_validate_json(body))
 
-    def _commit_cancel(
+    async def _commit_cancel(
         self, query: UserCancelTurn, *, authorize: HostScopeCheck | None = None
     ) -> JSONAnswer:
         agent = self.require_agent(query.agent)
-        canceled = self.delivery.request_cancel(agent, turn_id=query.turn_id, authorize=authorize)
+        canceled = await self.delivery.request_cancel(
+            agent, turn_id=query.turn_id, authorize=authorize
+        )
         return _json(
             200,
             CancelTurnReceipt(

@@ -334,7 +334,7 @@ async def test_bridge_status_and_interrupt_read_the_delivery_loop(tmp_path: Path
         wake, stop = asyncio.Event(), asyncio.Event()
         worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
         try:
-            delivery.queue_compact(AGENT, "test-open-session")
+            await delivery.queue_compact(AGENT, "test-open-session")
             assert await asyncio.wait_for(session.started.get(), 3) == "background-first"
             row = await bridge.capabilities.read_peer_status(305, ExternalCaller(None))
             assert row.status == "running"

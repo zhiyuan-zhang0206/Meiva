@@ -34,6 +34,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer imp
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
+    background,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.contracts import (
     UserTimelinePage,
@@ -135,7 +136,7 @@ async def test_depth4_transitive_bubbling_across_visible_child(tmp_path: Path) -
         writes,
         roster,
         numbers.get,
-        lambda agent: harness_work.get(agent, ()),
+        background(lambda agent: harness_work.get(agent, ())),
         {},
         identities,
         running_turn_id=lambda _agent: None,
@@ -245,7 +246,7 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
         writes,
         {_ROOT_211: Harness.ANTIGRAVITY},
         {_ROOT_211: 211}.get,
-        schedule_work,
+        background(schedule_work),
         {},
         {},
         read_attached_in_conn=reader.read_in_conn,
@@ -367,7 +368,7 @@ async def test_a_stopped_main_loop_with_background_work_is_active_not_working(
         writes,
         {_ROOT_211: Harness.CLAUDE_CODE},
         {_ROOT_211: 211}.get,
-        reader.background_work,
+        background(reader.background_work),
         {},
         {},
         read_attached_in_conn=reader.read_in_conn,
@@ -432,7 +433,7 @@ async def test_roster_gives_the_last_contact_of_a_cloud_agent_only(tmp_path: Pat
         writes,
         {_ROOT_211: Harness.CODEX, _CHILD_2101: Harness.CODEX},
         {_ROOT_211: 211, _CHILD_2101: 2101}.get,
-        lambda _agent: (),
+        background(),
         {},
         {},
         read_attached_in_conn=AttachedRunStatusReader(writes, lambda _agent: None).read_in_conn,
@@ -478,7 +479,7 @@ async def test_harness_schedule_preserves_description_until_scheduled_at_and_fal
         writes,
         {_ROOT_211: Harness.ANTIGRAVITY},
         lambda _agent: None,
-        lambda _agent: items,
+        background(lambda _agent: items),
         {},
         {},
         running_turn_id=lambda _agent: None,

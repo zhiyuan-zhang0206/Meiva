@@ -47,6 +47,11 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import
     birth_writer,
     write_host_config,
 )
+from meiva_meta_harness.deploy_tools.composition.tests.host.boot_fixture import signed_in_codex
+from meiva_meta_harness.deploy_tools.composition.tests.watched_host import (
+    assert_opened_off_the_loop,
+    watched_host,
+)
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
@@ -59,8 +64,6 @@ from meiva_meta_harness.storage.schemas.runtime_overrides import RUNTIME_OVERRID
 
 _TOKEN = "fixture-only-local-token-aaaaaaaaaaaaaaaa"  # noqa: S105
 _RUNTIME = "/host-local/agents/runtime"
-_HOST = "meiva_meta_harness.deploy_tools.composition.host_runtime"
-_CODEX_MODELS = {"gpt-6.3-astra": ("high", "xhigh"), "gpt-6.2-sol": ("low", "high")}
 _HOST_LOG_LINE = TypeAdapter(dict[str, str | int | None])
 
 
@@ -68,11 +71,7 @@ _HOST_LOG_LINE = TypeAdapter(dict[str, str | int | None])
 async def _host(home: Path, config: Path, port: int) -> AsyncGenerator[httpx.AsyncClient]:
     with (home / "host.log").open("wb") as log:
         process = await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-m",
-            _HOST,
-            "--home",
-            str(home),
+            *watched_host(home),
             "--config",
             str(config),
             stdout=log,
@@ -109,39 +108,7 @@ async def _host(home: Path, config: Path, port: int) -> AsyncGenerator[httpx.Asy
                     process.kill()
                     _ = await process.wait()
                     raise
-
-
-def _fixture_codex(tmp_path: Path) -> Path:
-    """A codex that is signed in and lists its models, and exits when asked to run a turn."""
-    models = [
-        {"id": model, "supportedReasoningEfforts": [{"reasoningEffort": e} for e in efforts]}
-        for model, efforts in _CODEX_MODELS.items()
-    ]
-    replies = {
-        "initialize": {},
-        "account/read": {"account": {"type": "chatgpt"}},
-        "model/list": {"data": models},
-    }
-    executable = tmp_path / "codex"
-    _ = executable.write_text(
-        f"#!{sys.executable}\nREPLIES = {replies!r}\n"
-        """import json
-import sys
-
-if sys.argv[1:] == ["login", "status"]:
-    print("Logged in using ChatGPT")
-    sys.exit(0)
-for line in sys.stdin:
-    frame = json.loads(line)
-    if "id" not in frame:
-        continue
-    if frame["method"] not in REPLIES:
-        sys.exit(1)
-    print(json.dumps({"id": frame["id"], "result": REPLIES[frame["method"]]}), flush=True)
-"""
-    )
-    executable.chmod(0o700)
-    return executable
+    assert_opened_off_the_loop(home)
 
 
 async def _assert_roster(
@@ -168,7 +135,7 @@ async def test_host_runtime_changes_live_and_survives_restart(
         update={
             "agents": [entry.model_copy(update={"model": "claude-fixture"})],
             "port": unused_tcp_port,
-            "codex": _fixture_codex(tmp_path),
+            "codex": signed_in_codex(tmp_path),
         }
     )
     write_host_config(request, config)
@@ -240,7 +207,7 @@ async def test_configure_refuses_what_the_harness_does_not_offer(
         update={
             "agents": [entry.model_copy(update=retired)],
             "port": unused_tcp_port,
-            "codex": _fixture_codex(tmp_path),
+            "codex": signed_in_codex(tmp_path),
         }
     )
     write_host_config(request, config)
@@ -287,7 +254,7 @@ async def test_host_restarts_after_the_first_turn_on_a_new_harness_was_interrupt
     raw = read_config(request.config, home=request.home)
     _ = meiva_token_file(request.home).write_text(_TOKEN)
     meiva_token_file(request.home).chmod(0o600)
-    config = raw.model_copy(update={"port": unused_tcp_port, "codex": _fixture_codex(tmp_path)})
+    config = raw.model_copy(update={"port": unused_tcp_port, "codex": signed_in_codex(tmp_path)})
     write_host_config(request, config)
     agent = str(entry.agent)
     async with _host(request.home, request.config, config.port) as client:

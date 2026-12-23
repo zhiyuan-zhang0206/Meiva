@@ -22,6 +22,7 @@ from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.host.status import LiveHostState
 from base.clock import SYSTEM_TIMERS
 from base.host.env.processes import ProcessHomes
+from base.native_process.background_work import BackgroundItem
 from meiva.support.host_sdk import (
     AgentInterruptResult,
     AgentLastMessageRead,
@@ -75,6 +76,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_labe
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.status_contracts import (
     HostStatusAck,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
+    LiveScheduleWork,
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules import (
     HostScheduleEngine,
@@ -186,6 +190,15 @@ class _NoWake:
         del agent
 
 
+def background(
+    work: Callable[[UUID], tuple[BackgroundItem, ...]] = lambda _agent: (),
+) -> LiveScheduleWork:
+    async def read(agent: UUID) -> tuple[BackgroundItem, ...]:
+        return work(agent)
+
+    return read
+
+
 @dataclass
 class RecordedTurns:
     replies: dict[UUID, str | None] = field(default_factory=dict[UUID, str | None])
@@ -201,7 +214,7 @@ class RecordedTurns:
         del authorize
         return self.replies.get(agent)
 
-    def queue_compact(self, agent: UUID, operation_key: str) -> None:
+    async def queue_compact(self, agent: UUID, operation_key: str) -> None:
         raise AssertionError(f"Unexpected compact request for {agent}: {operation_key}")
 
     async def read_reply(
@@ -216,14 +229,14 @@ class RecordedTurns:
     def running_turn_id(self, agent: UUID) -> str | None:
         return self.active_turns.get(agent)
 
-    def interrupt_with_reason(
+    async def interrupt_with_reason(
         self, request: InboundRequest, *, selected: str | None, authorize: HostScopeCheck
     ) -> tuple[bool, int | None]:
         del authorize
         self.interrupts.append((request, selected))
         return selected is not None, self.stopped_inbox
 
-    def request_cancel(
+    async def request_cancel(
         self, agent: UUID, *, turn_id: str, authorize: HostScopeCheck | None = None
     ) -> bool:
         del authorize

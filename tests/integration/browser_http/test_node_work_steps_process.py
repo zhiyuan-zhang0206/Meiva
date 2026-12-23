@@ -279,6 +279,8 @@ async def test_work_steps_use_scoped_sse_and_survive_host_restart(
                 await _send(client, ingress, "fixture legacy work")
                 before = _items(await get_when(client, f"{ingress}{_TIMELINE}", _settled))
                 assert any(item["source"] == "WebSearch" for item in _calls(before))
+            elif agy_home is not None:
+                before = _items(await get_when(client, f"{ingress}{_TIMELINE}", _agy_recorded))
             else:
                 before = _items(await client.get(f"{ingress}{_TIMELINE}"))
 
@@ -291,6 +293,15 @@ async def test_work_steps_use_scoped_sse_and_survive_host_restart(
             assert (
                 await client.get(f"{ingress}/api/agents/{OTHER_AGENT}/timeline")
             ).status_code == 404
+
+
+def _agy_recorded(response: httpx.Response) -> bool:
+    """The turn reads as over before its record replaces the rows seen live."""
+    return any(
+        "fixture AGY final reply" in str(item["payload"])
+        and str(item["turn_id"]).startswith("antigravity:")
+        for item in _items(response)
+    )
 
 
 async def _wait_agy_terminal(

@@ -619,21 +619,17 @@ async def test_host_shutdown_interrupts_active_turn_and_preserves_queued_input(
         )
         assert pending.status_code == 200, pending.text
         queued = _RECEIPT.validate_json(pending.content)
-        _ = await get_when(
-            web,
-            f"{_AGENT_ROUTE}/timeline",
-            lambda reply: (
-                reply.status_code == 200
-                and any(file.stat().st_size for file in provider.glob("projects/*/*.jsonl"))
-            ),
-        )
-        page = _PAGE.validate_json((await web.get(f"{_AGENT_ROUTE}/timeline")).content)
-        users = [row for row in page["items"] if row["inbox_id"] is not None]
-        assert page["run_status"] == "running"
-        assert [(row["inbox_id"], row["status"]) for row in users] == [
-            (first["inbox_id"], "completed"),
-            (queued["inbox_id"], "pending"),
-        ]
+
+        def taken(reply: httpx.Response) -> bool:
+            if not any(file.stat().st_size for file in provider.glob("projects/*/*.jsonl")):
+                return False
+            page = _PAGE.validate_json(reply.content)
+            users = [row for row in page["items"] if row["inbox_id"] is not None]
+            return page["run_status"] == "running" and [
+                (row["inbox_id"], row["status"]) for row in users
+            ] == [(first["inbox_id"], "completed"), (queued["inbox_id"], "pending")]
+
+        _ = await get_when(web, f"{_AGENT_ROUTE}/timeline", taken)
         host.terminate()
         await _until_browser_listener_stops(web, roster)
         assert await asyncio.wait_for(host.wait(), timeout=10) == 0

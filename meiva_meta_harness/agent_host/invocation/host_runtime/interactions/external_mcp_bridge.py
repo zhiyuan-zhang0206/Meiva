@@ -61,7 +61,6 @@ from ..capabilities.service import HostCapabilityService, MemoryAccess, UnknownA
 from ..capabilities.user.capability import UserAccess
 from ..config import AgentConfig
 from ..host_db import (
-    ensure_host_db,
     host_db_connection,
 )
 from ..host_db.bridge_identity import BridgeIdentityStore
@@ -254,7 +253,6 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
 
 def build_external_mcp_router(
     *,
-    state_dir: Path,
     local_node: str,
     darwin: bool,
     gateway_token_digest: str,
@@ -294,12 +292,11 @@ def build_external_mcp_router(
     workspaces: Mapping[UUID, Path] | None = None,
     claim_alias: Callable[[UUID], Awaitable[int]] | None = None,
 ) -> tuple[HostExternalMcpBridge, APIRouter]:
-    host_db_path = ensure_host_db(state_dir, darwin=darwin)
     hub = hub or EventHub(
         clock=clock, allow_fake_ip_webhooks=allow_fake_ip_webhooks, mint_secret=mint_secret
     )
     bridge = HostExternalMcpBridge(
-        host_db_path=host_db_path,
+        host_db_path=writes.node.host_db,
         local_node=local_node,
         darwin=darwin,
         clock=clock,

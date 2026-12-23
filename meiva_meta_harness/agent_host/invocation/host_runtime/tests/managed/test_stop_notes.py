@@ -1,7 +1,7 @@
 """What each Host stop leaves for the Agent whose turn it cut short."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from sqlite3 import Connection
@@ -159,7 +159,7 @@ async def _stop_during_a_turn(
     driver: _Driver,
     *,
     deploying: bool = False,
-    before_stop: Callable[[DeliveryService], None] = lambda _: None,
+    before_stop: Callable[[DeliveryService], Awaitable[None]] | None = None,
 ) -> None:
     turns = iter(range(1000))
     service = DeliveryService(
@@ -174,9 +174,10 @@ async def _stop_during_a_turn(
     async with asyncio.timeout(5):
         while not service.running_inputs(AGENT):
             await asyncio.sleep(0.01)
-        before_stop(service)
+        if before_stop is not None:
+            await before_stop(service)
         stop.set()
-        service.cancel_for_shutdown()
+        service.wake_all()
         await worker
 
 
@@ -229,10 +230,10 @@ async def test_a_turn_the_user_stopped_is_not_resumed(tmp_path: Path) -> None:
     _ = submit_chat(writes, "unwanted work")
     recorded: list[OpenTurn | None] = []
 
-    def user_stops(service: DeliveryService) -> None:
+    async def user_stops(service: DeliveryService) -> None:
         selected = service.running_turn_id(AGENT)
         assert selected is not None
-        assert service.request_cancel(AGENT, turn_id=selected)
+        assert await service.request_cancel(AGENT, turn_id=selected)
         recorded.append(_open_turn(writes))
 
     await _stop_during_a_turn(
@@ -248,12 +249,14 @@ async def test_the_note_comes_first_in_one_batch_with_waiting_messages(tmp_path:
     writes = fixture_host(tmp_path)
     first = submit_chat(writes, "long work")
     waiting: list[int] = []
+
+    async def queue_news(_service: DeliveryService) -> None:
+        waiting.append(writes.accept(inbound_request("news", InboxDelivery.QUEUE)).receipt.inbox_id)
+
     await _stop_during_a_turn(
         writes,
         _Driver(writes, _Session("codex", "on interrupt")),
-        before_stop=lambda _: waiting.append(
-            writes.accept(inbound_request("news", InboxDelivery.QUEUE)).receipt.inbox_id
-        ),
+        before_stop=queue_news,
     )
     successor = _Driver(writes, _Session("codex", "on interrupt"))
     await _stop_during_a_turn(writes, successor)

@@ -27,6 +27,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
+    background,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
@@ -141,7 +142,7 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
         writes,
         roster,
         fleet.alias,
-        lambda agent: work.get(agent, ()),
+        background(lambda agent: work.get(agent, ())),
         {},
         identities,
         running_turn_id=turns.running_turn_id,
@@ -271,7 +272,7 @@ async def test_user_live_agents_reports_running_and_idling_status(tmp_path: Path
         writes,
         roster,
         fleet.alias,
-        lambda _agent: (),
+        background(),
         {},
         {},
         running_turn_id=turns.running_turn_id,
@@ -308,7 +309,7 @@ async def test_live_rows_carry_the_user_label_over_the_birth_label(tmp_path: Pat
         writes,
         {parent.agent: parent.harness},
         lambda _agent: None,
-        lambda _a: (),
+        background(),
         {},
         {},
         birth_labels=births,
@@ -347,7 +348,7 @@ async def test_a_live_row_starts_hidden_when_its_agent_was_born_hidden(
         writes,
         {parent.agent: parent.harness},
         lambda _agent: None,
-        lambda _a: (),
+        background(),
         {},
         {},
         birth_displays={parent.agent: displayed}.__getitem__,
@@ -812,7 +813,7 @@ async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
         writes,
         roster,
         fleet.alias,
-        lambda agent: work.get(agent, ()),
+        background(lambda agent: work.get(agent, ())),
         {},
         identities,
         shells.active_count,
@@ -922,8 +923,10 @@ async def test_stored_bridge_background_feeds_user_activity_and_roster(tmp_path:
         writes,
         {parent.agent: Harness.ANTIGRAVITY},
         fleet.alias,
-        lambda agent: tuple(
-            item for item in reader.background_work(agent) if item.pending_at(now.timestamp())
+        background(
+            lambda agent: tuple(
+                item for item in reader.background_work(agent) if item.pending_at(now.timestamp())
+            )
         ),
         {},
         {},

@@ -333,7 +333,7 @@ async def test_codex_delivery_batches_pending_rows(tmp_path: Path) -> None:
     finally:
         stop.set()
         wake.set()
-        delivery.cancel_for_shutdown()
+        delivery.wake_all()
         await asyncio.wait_for(worker, 5)
 
 
@@ -370,7 +370,7 @@ async def test_codex_offers_a_skill_once_per_context_window(tmp_path: Path) -> N
     finally:
         stop.set()
         wake.set()
-        delivery.cancel_for_shutdown()
+        delivery.wake_all()
         await asyncio.wait_for(worker, 5)
 
 
@@ -407,7 +407,7 @@ async def test_recall_runs_while_the_session_opens(tmp_path: Path) -> None:
     finally:
         stop.set()
         wake.set()
-        delivery.cancel_for_shutdown()
+        delivery.wake_all()
         await asyncio.wait_for(worker, 5)
 
 
@@ -442,7 +442,7 @@ async def test_codex_gets_its_context_inside_the_turn_that_compacted(tmp_path: P
     finally:
         stop.set()
         wake.set()
-        delivery.cancel_for_shutdown()
+        delivery.wake_all()
         await asyncio.wait_for(worker, 5)
 
 
@@ -472,7 +472,7 @@ async def test_codex_offers_a_skill_again_when_its_input_was_rejected(tmp_path: 
     finally:
         stop.set()
         wake.set()
-        delivery.cancel_for_shutdown()
+        delivery.wake_all()
         await asyncio.wait_for(worker, 5)
 
 
@@ -551,5 +551,5 @@ async def test_codex_rejected_flush_returns_the_steer_row_to_the_next_turn(
     finally:
         stop.set()
         wake.set()
-        delivery.cancel_for_shutdown()
+        delivery.wake_all()
         await asyncio.wait_for(worker, 5)

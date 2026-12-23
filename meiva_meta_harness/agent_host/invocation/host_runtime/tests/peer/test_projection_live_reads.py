@@ -69,10 +69,10 @@ class _IdleDelivery:
     def running_turn_id(self, agent: UUID) -> str | None:
         return None
 
-    def queue_compact(self, agent: UUID, operation_key: str) -> None:
+    async def queue_compact(self, agent: UUID, operation_key: str) -> None:
         raise AssertionError("Read routes never queue compaction")
 
-    def request_cancel(
+    async def request_cancel(
         self, agent: UUID, *, turn_id: str, authorize: HostScopeCheck | None = None
     ) -> bool:
         raise AssertionError("Read routes never interrupt")

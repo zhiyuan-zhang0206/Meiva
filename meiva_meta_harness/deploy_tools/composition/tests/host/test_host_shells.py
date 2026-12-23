@@ -41,6 +41,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.lifecycl
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
+    background,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.host_shells import (
     HostShells,
@@ -262,7 +263,7 @@ async def test_codeact_shells_lifecycle_and_active_counts(short_tmp: Path) -> No
         writes,
         {AGENT: Harness.MEIVA},
         lambda _agent: None,
-        lambda _agent: (),
+        background(),
         {},
         {
             AGENT: WorkerIdentity(

@@ -15,10 +15,10 @@ class TurnCancelPort(Protocol):
 
     def running_turn_id(self, agent: UUID) -> str | None: ...
 
-    def interrupt_with_reason(
+    async def interrupt_with_reason(
         self, request: InboundRequest, *, selected: str | None, authorize: HostScopeCheck
     ) -> tuple[bool, int | None]: ...
 
-    def request_cancel(
+    async def request_cancel(
         self, agent: UUID, *, turn_id: str, authorize: HostScopeCheck | None = None
     ) -> bool: ...

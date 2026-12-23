@@ -11,9 +11,14 @@ import httpx
 import pytest
 
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import HostConfig, NodeConfig
+from meiva_meta_harness.deploy_tools.composition.tests.watched_host import (
+    assert_opened_off_the_loop,
+    watched_host,
+)
 
 TOKEN = "fixture-only-local-token-bbbbbbbbbbbbbbbb"  # noqa: S105
-_MODULE = "meiva_meta_harness.deploy_tools.composition.host_runtime"
+
+CODEX_MODELS = {"gpt-6.3-astra": ("high", "xhigh"), "gpt-6.2-sol": ("low", "high")}
 
 
 def write_bootstrap(path: Path, config: HostConfig) -> None:
@@ -45,11 +50,7 @@ async def booted_host(
     )
     with (home / log).open("wb") as output:
         process = await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-m",
-            _MODULE,
-            "--home",
-            str(home),
+            *watched_host(home),
             "--config",
             str(config),
             *browser_args,
@@ -93,3 +94,37 @@ async def booted_host(
                     process.kill()
                     _ = await process.wait()
                     raise
+    assert_opened_off_the_loop(home)
+
+
+def signed_in_codex(tmp_path: Path) -> Path:
+    """A codex that is signed in and lists its models, and exits when asked to run a turn."""
+    models = [
+        {"id": model, "supportedReasoningEfforts": [{"reasoningEffort": e} for e in efforts]}
+        for model, efforts in CODEX_MODELS.items()
+    ]
+    replies = {
+        "initialize": {},
+        "account/read": {"account": {"type": "chatgpt"}},
+        "model/list": {"data": models},
+    }
+    executable = tmp_path / "codex"
+    _ = executable.write_text(
+        f"#!{sys.executable}\nREPLIES = {replies!r}\n"
+        """import json
+import sys
+
+if sys.argv[1:] == ["login", "status"]:
+    print("Logged in using ChatGPT")
+    sys.exit(0)
+for line in sys.stdin:
+    frame = json.loads(line)
+    if "id" not in frame:
+        continue
+    if frame["method"] not in REPLIES:
+        sys.exit(1)
+    print(json.dumps({"id": frame["id"], "result": REPLIES[frame["method"]]}), flush=True)
+"""
+    )
+    executable.chmod(0o700)
+    return executable

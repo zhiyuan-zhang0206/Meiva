@@ -1,7 +1,6 @@
 import asyncio
 import os
 import stat
-import sys
 from collections.abc import AsyncIterator, Callable
 from functools import partial
 from pathlib import Path
@@ -10,6 +9,7 @@ from typing import BinaryIO
 import httpx
 from pydantic import JsonValue, TypeAdapter
 
+from meiva_meta_harness.deploy_tools.composition.tests.watched_host import watched_host
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
@@ -47,11 +47,7 @@ async def _start_consolidated_agent_host(
     if pythonpath := os.environ.get("PYTHONPATH"):
         child_env["PYTHONPATH"] = pythonpath
     return await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-m",
-        "meiva_meta_harness.deploy_tools.composition.host_runtime",
-        "--home",
-        str(home),
+        *watched_host(home),
         "--config",
         str(config),
         "--browser-host",

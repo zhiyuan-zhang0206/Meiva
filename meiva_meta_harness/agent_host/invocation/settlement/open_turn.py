@@ -141,6 +141,16 @@ def stop_open_turn(conn: Connection, stop: TurnStop) -> None:
     )
 
 
+def cancel_open_turn(conn: Connection, provider_turn_id: str) -> None:
+    """The user stopped `provider_turn_id`, so its inputs are not resumed. A turn that ended
+    meanwhile stays closed."""
+    _ = conn.execute(
+        "UPDATE host_open_turn SET inbox_ids = '[]' "
+        "WHERE provider_turn_id = ? AND stop_cause IS NULL",
+        (provider_turn_id,),
+    )
+
+
 def drop_stopped_turn(conn: Connection) -> None:
     _ = conn.execute("DELETE FROM host_open_turn WHERE stop_cause IS NOT NULL")
 

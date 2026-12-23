@@ -1,0 +1,320 @@
+"""What a delivery lane reads and writes in its Agent's `agent.db`, off the event loop."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+from functools import partial
+from sqlite3 import Connection
+from uuid import UUID
+
+from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.timeline_v4 import (
+    TimelineItemKind,
+    TimelineItemMeta,
+    TimelineItemStatus,
+    TimelineItemV4,
+)
+from base.api_contracts.harness.values import TimelineItem
+from meiva_meta_harness.agent_host.invocation.host_local import (
+    HarnessTurn,
+    HostLocalWrites,
+    HostScopeCheck,
+    client_owned_home,
+    require_managed,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
+    read_delivery_interrupt,
+    record_delivery_batch,
+    record_delivery_interrupt,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
+    OpenTurn,
+    TurnStop,
+    cancel_open_turn,
+    clear_open_turn,
+    record_open_turn,
+    stop_open_turn,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    has_final_row,
+    read_projected_turn_for_inbox,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.refusal_note import (
+    record_session_refusal,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.stop_note import settle_stop
+from meiva_meta_harness.domain.inbox.host_write import InboundRequest
+from meiva_meta_harness.domain.inbox.sqlite_store import (
+    HostInboundFact,
+    newest_inbox_id,
+    read_inbound_facts,
+)
+from meiva_meta_harness.domain.timeline.mapping import (
+    normalize_utc_iso,
+    timeline_item_write_from_item,
+)
+from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
+from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
+
+_PAGE = 128
+
+
+@dataclass(frozen=True, slots=True)
+class NewInputs:
+    """The inbox rows after a cursor: the newest id seen, and those no turn has taken."""
+
+    cursor: int
+    open: tuple[HostInboundFact, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class StoppedTurn:
+    """The turn a message stops, the first input it had taken, and its name in the open turn."""
+
+    selection: str
+    member: int | None
+    provider_turn_id: str
+
+
+# meiva:note
+# SQLite creates the `-shm` file again whenever nobody else has a database open, and on a busy disk
+# that one call has taken seconds. A lane therefore never opens a database on the event loop, where
+# it would stop every request, stream and peer of the Host. One thread runs the steps of all lanes
+# in the order they were asked, so an older state of a turn never replaces a newer one, also when
+# the caller of a step went away. More threads would only wait for each other at `commit_gate`.
+@dataclass(frozen=True, slots=True)
+class LaneRecords:
+    writes: HostLocalWrites
+    now: Callable[[], datetime]
+    _thread: ThreadPoolExecutor = field(
+        default_factory=partial(ThreadPoolExecutor, 1, "lane-records"), init=False
+    )
+    # The open turn that a message stopped, by Agent. A step asked before the lane heard of it still
+    # names the turn's inputs and must not bring them back. Only the thread uses this.
+    _stopped: dict[UUID, str] = field(default_factory=dict[UUID, str], init=False)
+
+    async def _run[T](self, step: Callable[[], T]) -> T:
+        return await asyncio.get_running_loop().run_in_executor(self._thread, step)
+
+    async def _write[T](self, agent: UUID, step: Callable[[Connection], T]) -> T | None:
+        """`step` in one write transaction, or None where this Host may not write the Agent."""
+
+        def write() -> T | None:
+            with self.writes.local_turn_transaction(agent, write=True) as (conn, authority):
+                return step(conn) if authority.writable else None
+
+        return await self._run(write)
+
+    async def new_inputs(self, agent: UUID, after: int) -> NewInputs:
+        def read() -> NewInputs:
+            cursor, found = after, list[HostInboundFact]()
+            with self.writes.local_turn_transaction(agent, write=False) as (conn, authority):
+                if not authority.writable or client_owned_home(conn):
+                    return NewInputs(after, ())
+                while rows := read_inbound_facts(conn, agent, after_id=cursor, limit=_PAGE):
+                    cursor = rows[-1].receipt.inbox_id
+                    found.extend(
+                        fact
+                        for fact in rows
+                        if read_projected_turn_for_inbox(conn, fact.receipt.inbox_id) is None
+                    )
+            return NewInputs(cursor, tuple(found))
+
+        return await self._run(read)
+
+    async def newest_input(self, agent: UUID) -> int:
+        def read() -> int:
+            with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
+                require_managed(conn)
+                return newest_inbox_id(conn)
+
+        return await self._run(read)
+
+    async def offer(self, agent: UUID, batch: HarnessTurn) -> bool:
+        """Record that a session is about to get `batch`; False when it must not."""
+        ids = tuple(fact.receipt.inbox_id for fact in batch.members)
+        at = self.now().isoformat()
+
+        def record(conn: Connection) -> bool:
+            if client_owned_home(conn):
+                return False
+            record_delivery_batch(conn, batch.key, ids, agent=agent, created_at=at)
+            return True
+
+        return await self._write(agent, record) or False
+
+    async def mark_delivered(
+        self, agent: UUID, inbox_ids: Sequence[int]
+    ) -> tuple[TimelineItemV4, ...]:
+        ids, at = tuple(dict.fromkeys(inbox_ids)), normalize_utc_iso(self.now().isoformat())
+
+        def mark(conn: Connection) -> tuple[TimelineItemV4, ...]:
+            if client_owned_home(conn):
+                return ()
+            store = TimelineStoreV4()
+            marked = (
+                store.mark_inbox_completed(conn, inbox_id, ended_at=at, promote_to_tail=True)
+                for inbox_id in ids
+            )
+            return tuple(item for item in marked if item is not None)
+
+        return (await self._write(agent, mark) or ()) if ids else ()
+
+    async def open_turn(self, agent: UUID, turn: OpenTurn) -> None:
+        await self._write(agent, lambda conn: self._record_open(conn, agent, turn))
+
+    def _record_open(self, conn: Connection, agent: UUID, turn: OpenTurn) -> None:
+        stopped = self._stopped.get(agent) == turn.provider_turn_id
+        record_open_turn(conn, replace(turn, inbox_ids=()) if stopped else turn)
+
+    async def cancel_turn(self, agent: UUID, provider_turn_id: str) -> None:
+        await self._write(agent, lambda conn: cancel_open_turn(conn, provider_turn_id))
+
+    async def end_turn(self, agent: UUID, provider_turn_id: str) -> None:
+        def end(conn: Connection) -> None:
+            clear_open_turn(conn, provider_turn_id)
+            if self._stopped.get(agent) == provider_turn_id:
+                del self._stopped[agent]
+
+        await self._write(agent, end)
+
+    async def mark_stopped(self, agent: UUID, stop: TurnStop) -> None:
+        await self._write(agent, lambda conn: stop_open_turn(conn, stop))
+
+    async def settle_stop(
+        self, agent: UUID, stop: TurnStop, *, parked: frozenset[int], lost: tuple[str, ...]
+    ) -> None:
+        await self._write(
+            agent, lambda conn: settle_stop(conn, agent, stop, parked=parked, lost=lost)
+        )
+
+    async def note_refusal(self, agent: UUID, error: Exception) -> None:
+        at = self.now()
+        await self._write(agent, lambda conn: record_session_refusal(conn, error, at))
+
+    async def publish_inline(self, agent: UUID, key: str, message: str) -> None:
+        at = self.now()
+
+        def publish(conn: Connection) -> None:
+            if not client_owned_home(conn):
+                _ = append_inline_publication(conn, key, message, created_at=at)
+
+        await self._write(agent, publish)
+
+    async def close_steps(
+        self, agent: UUID, running_turn: str | None
+    ) -> tuple[TimelineItemV4, ...]:
+        """Close the steps that a turn other than `running_turn` left open."""
+
+        def close(conn: Connection) -> tuple[TimelineItemV4, ...]:
+            if client_owned_home(conn):
+                return ()
+            return tuple(TimelineStoreV4().interrupt_streaming(conn, running_turn=running_turn))
+
+        return await self._write(agent, close) or ()
+
+    async def save_step(
+        self,
+        agent: UUID,
+        item: TimelineItem,
+        *,
+        turn_id: str,
+        harness: Harness | None,
+        open_turn: OpenTurn | None,
+    ) -> TimelineItemV4 | None:
+        """Save one step of a turn, and that the turn still runs when `open_turn` says so."""
+        status = (
+            TimelineItemStatus.STREAMING if item.activity_pending else TimelineItemStatus.COMPLETED
+        )
+
+        def save(conn: Connection) -> TimelineItemV4 | None:
+            if open_turn is not None:
+                self._record_open(conn, agent, open_turn)
+            if has_final_row(conn, item.item_id):
+                return None
+            return TimelineStoreV4().upsert_item(
+                conn,
+                timeline_item_write_from_item(
+                    item,
+                    item_id=item.item_id,
+                    turn_id=turn_id,
+                    parent_item_id=None,
+                    status=status,
+                    harness=harness,
+                ),
+            )
+
+        return await self._write(agent, save)
+
+    async def open_reply(
+        self, agent: UUID, item_id: str, *, turn_id: str, harness: Harness | None
+    ) -> TimelineItemV4 | None:
+        """The empty row that a streamed reply grows in; None when its text is already final."""
+        row = TimelineItemWrite(
+            item_id=item_id,
+            turn_id=turn_id,
+            kind=TimelineItemKind.ASSISTANT_MESSAGE,
+            status=TimelineItemStatus.STREAMING,
+            show_timestamp=True,
+            payload="",
+            created_at=self.now().astimezone(UTC).isoformat(),
+            meta=TimelineItemMeta(harness=harness, reply_mode="naive")
+            if harness is not None
+            else TimelineItemMeta(reply_mode="naive"),
+        )
+
+        def save(conn: Connection) -> TimelineItemV4 | None:
+            return (
+                None if has_final_row(conn, item_id) else TimelineStoreV4().upsert_item(conn, row)
+            )
+
+        return await self._write(agent, save)
+
+    async def check_managed(self, agent: UUID, authorize: HostScopeCheck | None) -> None:
+        def check() -> None:
+            with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
+                conn,
+                _,
+            ):
+                require_managed(conn)
+
+        await self._run(check)
+
+    async def accept_interrupt(
+        self,
+        request: InboundRequest,
+        running: Callable[[], StoppedTurn | None],
+        *,
+        authorize: HostScopeCheck,
+    ) -> tuple[str | None, int | None]:
+        """Take a message that stops the turn `running` names, once. A crash from then on does not
+        resume that turn.
+
+        Returns the turn to stop and the input it had taken, also for a repeated request."""
+
+        def accept() -> tuple[str | None, int | None]:
+            agent = request.agent
+            with self.writes.local_turn_transaction(agent, write=True, authorize=authorize) as (
+                conn,
+                _,
+            ):
+                require_managed(conn)
+                accepted = self.writes.stage_inbound(conn, request, target=agent)
+                inbox_id = accepted.receipt.inbox_id
+                if not accepted.inserted:
+                    _, stopped, member = read_delivery_interrupt(conn, inbox_id)
+                    return stopped, member
+                turn = running()
+                if turn is None:
+                    record_delivery_interrupt(conn, inbox_id, None, None)
+                    return None, None
+                record_delivery_interrupt(conn, inbox_id, turn.selection, turn.member)
+                cancel_open_turn(conn, turn.provider_turn_id)
+            self._stopped[agent] = turn.provider_turn_id
+            return turn.selection, turn.member
+
+        return await self._run(accept)
