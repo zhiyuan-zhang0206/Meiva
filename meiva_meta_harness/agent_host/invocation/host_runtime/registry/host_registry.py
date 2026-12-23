@@ -14,6 +14,7 @@ from meiva_meta_harness.storage.schemas.host import HOST_DB
 
 from ..config import AgentConfig, Move
 from ..host_db import ensure_host_db
+from ..host_db.fleet_aliases import record_in
 from ..registry_store import (
     RegistryConflictError,
     RegistryRow,
@@ -134,13 +135,16 @@ class HostRegistry:
         with self.write() as conn:
             return transfer_verdict(conn, transfer_id)
 
-    def accept_move(self, entry: AgentConfig, transfer_id: str) -> None:
-        """Register an Agent a transfer brought, and record that this Host accepted it."""
+    def accept_move(self, entry: AgentConfig, transfer_id: str, alias: int | None) -> None:
+        """Register an Agent a transfer brought, with its alias, and record that this Host
+        accepted the transfer."""
         with self.write() as conn:
             decide_transfer(
                 conn, transfer_id, TransferVerdict.ACCEPTED, recorded_at=self.recorded_at()
             )
             self.register_in(conn, entry)
+            if alias is not None:
+                _ = record_in(conn, {entry.agent: alias})
 
     def give_up_move(self, agent: UUID, transfer_id: str) -> bool:
         """Never accept this transfer; False when it already was, or the Agent is here."""

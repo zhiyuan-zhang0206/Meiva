@@ -12,6 +12,9 @@ from typing import Self
 from uuid import UUID
 
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import HostConfig
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
+    FleetAliasStore,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.host_shells import (
     HostShells,
 )
@@ -85,6 +88,7 @@ class TargetHost:
     roots: Roots
     commit: str | None
     config: HostConfig
+    aliases: FleetAliasStore
     _activating: dict[UUID, asyncio.Lock] = field(default_factory=dict[UUID, asyncio.Lock])
 
     def _record(self, transfer_id: str) -> Path:
@@ -220,7 +224,8 @@ class TargetHost:
         agent = request.entry.agent
         self.workers.harness.store.adopt(agent, request.runtime)
         self.shells.adopt_session_index(agent, request.next_shell)
-        self.registry.accept_move(request.entry, request.transfer_id)
+        self.registry.accept_move(request.entry, request.transfer_id, request.alias)
+        self.aliases.reload()
 
     async def _run(self, agent: UUID) -> None:
         entry = await asyncio.to_thread(self.registry.entry, agent)

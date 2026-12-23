@@ -20,11 +20,16 @@ class _Wire(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
 
-class ReadAliases(_Wire):
+class _Request(_Wire):
+    # The asking Host: one that did not answer before is back when it asks.
+    sender: HostName
+
+
+class ReadAliases(_Request):
     kind: Literal["read"] = "read"
 
 
-class ReserveAlias(_Wire):
+class ReserveAlias(_Request):
     """Hold `alias` for `agent` until the claim is settled, released or too old."""
 
     kind: Literal["reserve"] = "reserve"
@@ -33,12 +38,12 @@ class ReserveAlias(_Wire):
     claim: ClaimToken
 
 
-class ReleaseClaim(_Wire):
+class ReleaseClaim(_Request):
     kind: Literal["release"] = "release"
     claim: ClaimToken
 
 
-class RecordAliases(_Wire):
+class RecordAliases(_Request):
     """Aliases that are settled: every host that hears of them keeps them."""
 
     kind: Literal["record"] = "record"

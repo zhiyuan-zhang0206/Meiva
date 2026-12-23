@@ -15,6 +15,9 @@ from uuid import UUID
 
 from meiva_meta_harness.agent_host.invocation.external.harness_process import HarnessProcessRecord
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig, Move
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
+    FleetAliasStore,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.host_shells import (
     HostShells,
 )
@@ -108,6 +111,7 @@ class SourceHost:
     roots: Roots
     commit: str | None
     new_transfer_id: Callable[[], UUID]
+    aliases: FleetAliasStore
     tree: Tree = walk
     _busy: set[UUID] = field(default_factory=set[UUID])
 
@@ -347,6 +351,7 @@ class SourceHost:
                     entry=AgentConfig.model_validate(data),
                     runtime=await asyncio.to_thread(self.workers.harness.store.row, agent),
                     next_shell=await asyncio.to_thread(self.shells.next_session_index, agent),
+                    alias=self.aliases.alias(agent),
                 )
             )
             if reply.outcome is Activation.ACTIVATED:
