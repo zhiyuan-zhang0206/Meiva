@@ -31,7 +31,6 @@ export interface ResolvedNoteVisual {
   readonly descriptor: HarnessNoteDescriptorWire;
   readonly icon: LucideIcon;
   readonly title: string;
-  readonly senderBadge: string | null;
 }
 
 function isHarnessKey(
@@ -65,7 +64,7 @@ export function lookupNoteDescriptor(
   return TIMELINE_NOTE_REGISTRY.default;
 }
 
-export function peerSenderBadge(item: BackendTimelineItem, roster?: SenderRoster): string | null {
+function peerSenderName(item: BackendTimelineItem, roster?: SenderRoster): string | null {
   if (item.note_type !== "peer_message") return null;
   if (item.source?.startsWith(AGENT_PREFIX)) {
     return agentSenderName(item.source, roster, item.input_sender_alias);
@@ -76,7 +75,7 @@ export function peerSenderBadge(item: BackendTimelineItem, roster?: SenderRoster
 export function resolveSystemNoteVisual(item: BackendTimelineItem, roster?: SenderRoster): ResolvedNoteVisual {
   const descriptor = lookupNoteDescriptor(item.note_type, item.note_harness);
   const icon = NOTE_ICONS[descriptor.icon] ?? StickyNote;
-  const senderBadge = peerSenderBadge(item, roster);
-  const title = senderBadge ? `${descriptor.label} · ${senderBadge}` : descriptor.label;
-  return { descriptor, icon, title, senderBadge };
+  const sender = peerSenderName(item, roster);
+  const title = sender ? `${descriptor.label} · ${sender}` : descriptor.label;
+  return { descriptor, icon, title };
 }
