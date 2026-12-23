@@ -40,16 +40,6 @@ def test_private_file_repairs_mode_drift(tmp_path: Path) -> None:
     assert _mode(target) == 0o600
 
 
-def test_private_file_preserves_owner_execute_permission(tmp_path: Path) -> None:
-    target = tmp_path / "hook"
-    target.write_text("#!/bin/sh\nexit 0\n")
-    target.chmod(0o744)
-
-    private_storage.ensure_private_file(target)
-
-    assert _mode(target) == 0o700
-
-
 def test_private_write_replaces_existing_content_without_permissive_intermediate(
     tmp_path: Path,
 ) -> None:

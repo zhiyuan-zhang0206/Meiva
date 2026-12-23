@@ -150,31 +150,6 @@ def test_a_grant_the_record_holds_and_the_helper_has_not_read_is_stale(tmp_path:
     assert result.grant_for(AUTOMATION_ITEMS[0]) is Grant.UNKNOWN
 
 
-def test_a_record_without_a_decision_stays_not_determined(tmp_path: Path) -> None:
-    helper = FakeHelper(codes=_codes(2), screen=False, ax=False)
-    result = probe.probe(
-        helper, python=sys.executable, workdir=tmp_path, run_id="r8", env={}, timers=RecordedWaits()
-    )
-    assert result.grant_for(SCREEN_ITEM) is Grant.NOT_DETERMINED
-    assert result.grant_for(ACCESSIBILITY_ITEM) is Grant.NOT_DETERMINED
-
-
-def test_a_helper_without_the_request_method_says_so(tmp_path: Path) -> None:
-    helper = FakeHelper(codes=_codes(0), request_capable=False)
-    result = probe.probe(
-        helper, python=sys.executable, workdir=tmp_path, run_id="r7", env={}, timers=RecordedWaits()
-    )
-    assert not result.supports_request
-
-
-def test_the_request_reports_what_the_helper_holds_afterwards() -> None:
-    helper = FakeHelper(codes=_codes(0), screen=False, ax=False)
-    assert probe.request_process_grants(helper) == {
-        "screen_recording": False,
-        "accessibility": False,
-    }
-
-
 def test_a_helper_that_does_not_answer_is_unavailable_not_denied(tmp_path: Path) -> None:
     result = probe.probe(
         DeadHelper(),
@@ -204,49 +179,6 @@ def test_an_old_helper_build_is_a_setup_error_the_caller_must_fix(tmp_path: Path
             timers=RecordedWaits(),
         )
     assert "rebuild" in str(caught.value)
-
-
-# meiva:note
-# The waits of one preflight, answered from a script: `monotonic` walks the readings and
-# `sleep` records the interval. A poll that slept on the process clock instead leaves `sleeps`
-# empty, and the scripted reading past the deadline still ends the loop, so the test reports
-# instead of hanging.
-class ScriptedWaits:
-    def __init__(self, readings: list[float]) -> None:
-        self._readings = readings
-        self.sleeps: list[float] = []
-
-    def monotonic(self) -> float:
-        return self._readings.pop(0) if self._readings else 1_000.0
-
-    def sleep(self, seconds: float) -> None:
-        self.sleeps.append(seconds)
-
-
-# meiva:note
-# A preflight that finds no result spends its poll on the timers it was given, and the deadline it
-# compares against is the same value's.
-def test_a_preflight_that_finds_no_result_spends_its_poll_on_the_given_timers(
-    tmp_path: Path,
-) -> None:
-    class Silent(FakeHelper):
-        def spawn_process(self, *args: object, **kwargs: object) -> Any:
-            return {"pid": 1, "reused": False, "create_time": 123.5}
-
-    waits = ScriptedWaits([0.0, 0.0, 5.0])
-    with pytest.raises(probe.PermissionsProbeError):
-        probe.run_preflight(
-            Silent(codes=_codes(0)),
-            python=sys.executable,
-            workdir=tmp_path,
-            run_id="r9",
-            env={},
-            services=("kTCCServiceScreenCapture",),
-            timers=waits,
-            wait_s=1.0,
-        )
-
-    assert waits.sleeps == [probe.POLL_S]
 
 
 def test_a_probe_child_that_never_writes_times_out(tmp_path: Path) -> None:

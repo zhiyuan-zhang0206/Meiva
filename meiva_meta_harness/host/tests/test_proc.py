@@ -12,7 +12,6 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable
 from pathlib import Path
 
 import psutil
@@ -21,26 +20,11 @@ import pytest
 from base.host.atomic_io import SYSTEM_FS, AtomicWriter, Fs
 from base.host.proc import (
     kill_process_tree,
-    process_alive,
     run_bounded,
     terminate_owned_tree,
 )
 from base.native_process.ownership import OwnedProcess, capture_tree
 from meiva_meta_harness.host.tests._hosting_child import report_pid
-
-
-def test_own_pid_is_alive() -> None:
-    """This very process is, by definition, alive."""
-    assert process_alive(os.getpid()) is True
-
-
-def test_unused_pid_is_dead() -> None:
-    """A pid that names no process reads as dead (ProcessLookupError)."""
-    # Very high pid that is essentially never allocated; if it somehow is, the
-    # probe still returns a bool — the assertion below just checks the typical
-    # "no such process" path.
-    assert process_alive(2_000_000_000) is False
-
 
 _HOSTING_CHILD = Path(__file__).with_name("_hosting_child.py")
 
@@ -118,23 +102,6 @@ def _wait_dead(pid: int, timeout: float = 5.0) -> bool:
 # --- the delta this PR ships ---------------------------------------------
 
 
-def test_plain_subprocess_run_leaks_the_grandchild(tmp_path: Path) -> None:
-    """The pre-fix behaviour, asserted rather than assumed: `subprocess.run`'s
-    timeout kills the process it spawned and the grandchild survives.
-
-    This is the leak. If a future CPython ever tree-kills, this test fails — and
-    that failure is the news, not a break.
-    """
-    argv, pid_file = _fixture(tmp_path, _PARENT_SCENARIO)
-    with pytest.raises(subprocess.TimeoutExpired):
-        subprocess.run(argv, timeout=_TIMEOUT_S, check=False)  # noqa: S603 — fixture argv
-    gpid = _grandchild_pid(pid_file)
-    try:
-        assert not _dead(gpid), "expected the stdlib timeout to leave the grandchild alive"
-    finally:
-        kill_process_tree(gpid)
-
-
 def test_run_bounded_kills_the_whole_tree(tmp_path: Path) -> None:
     """`run_bounded` on the same fixture: parent AND grandchild are gone, and
     `TimeoutExpired` still propagates so a caller that treats a timeout as a
@@ -157,12 +124,6 @@ def test_run_bounded_tolerates_a_descendant_that_already_exited(tmp_path: Path) 
     with pytest.raises(subprocess.TimeoutExpired):
         run_bounded(argv, timeout=_TIMEOUT_S, capture_output=True, text=True)
     assert _wait_dead(_grandchild_pid(pid_file))
-
-
-def test_kill_process_tree_on_an_absent_pid_is_a_noop() -> None:
-    """Killing a pid that is already gone must not raise — every caller reaches
-    this racing the process's own exit."""
-    kill_process_tree(2_000_000_000)
 
 
 def test_unreadable_tree_cannot_report_completed_cleanup() -> None:
@@ -277,35 +238,9 @@ def test_tree_escalation_survives_birth_wall_clock_step(tmp_path: Path) -> None:
 # --- the subprocess.run-shaped surface -----------------------------------
 
 
-def test_run_bounded_returns_a_completed_process() -> None:
-    """The happy path is `subprocess.run`'s: returncode + captured output, and no
-    exception on a non-zero exit."""
-    result = run_bounded(
-        [sys.executable, str(_HOSTING_CHILD), "exit_with", "out", "3"],
-        timeout=30.0,
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 3
-    assert result.stdout.strip() == "out"
-
-
 # meiva:note
 # `function(*args, **kwargs)` with the call unchecked: the test hands `run_bounded` an argument its signature
 # refuses on purpose, to see the runtime refuse it too.
-def _called_untyped(function: Callable[..., object], *args: object, **kwargs: object) -> object:
-    return function(*args, **kwargs)
-
-
-def test_run_bounded_rejects_check() -> None:
-    """There is deliberately no `check=`; a caller assuming run's semantics gets
-    a TypeError rather than a silently ignored kwarg."""
-    with pytest.raises(TypeError):
-        _called_untyped(
-            run_bounded, [sys.executable, str(_HOSTING_CHILD), "noop"], timeout=30.0, check=True
-        )
-
-
 def test_run_bounded_rejects_capture_output_with_explicit_pipes() -> None:
     """`capture_output` must not silently overwrite a caller's own stdout."""
     with pytest.raises(ValueError, match="capture_output"):

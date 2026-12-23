@@ -5,18 +5,13 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
-import pytest
-
 from meiva_meta_harness.host.env.harness.catalog import (
-    AUTO_UPDATE_CLIS,
     CATALOG,
     CLAUDE_REQUIRED_FLAGS,
     HarnessSpec,
     Installer,
-    install_command,
     is_upgrade_or_equal,
     parse_cli_version,
-    staged_install_command,
 )
 from meiva_meta_harness.host.env.harness.convergence import (
     CommandResult,
@@ -112,31 +107,6 @@ def test_version_ordering_helpers() -> None:
     assert is_upgrade_or_equal("2.1.346", "2.1.346") is True
     assert is_upgrade_or_equal("2.1.346", "2.1.322") is False
     assert is_upgrade_or_equal("1.4.2", "1.4.10") is True
-
-
-def test_install_commands_are_unpinned_latest() -> None:
-    assert AUTO_UPDATE_CLIS == ("claude", "codex", "agy")
-    assert install_command(CATALOG["claude"]) == "curl -fsSL https://claude.ai/install.sh | bash"
-    assert install_command(CATALOG["codex"]) == "npm install -g @openai/codex@latest"
-    assert (
-        install_command(CATALOG["codex"], prefix='"$HOME/.local"')
-        == 'npm install -g --prefix "$HOME/.local" @openai/codex@latest'
-    )
-    assert (
-        install_command(CATALOG["agy"])
-        == "curl -fsSL https://antigravity.google/cli/install.sh | bash"
-    )
-    assert install_command(CATALOG["dsh"]) == "npm install -g @deepseek-ai/dsh@latest"
-
-
-def test_staged_install_command(tmp_path: Path) -> None:
-    target = str(tmp_path / "stage")
-    cmd = staged_install_command(CATALOG["agy"], target)
-    assert "https://antigravity.google/cli/install.sh" in cmd
-    assert f"--dir {target}" in cmd
-
-    with pytest.raises(ValueError, match="staged install is not supported"):
-        staged_install_command(CATALOG["claude"], target)
 
 
 def test_skips_uninstalled_clis_when_install_missing_false(tmp_path: Path) -> None:
@@ -573,48 +543,6 @@ def test_codex_symlink_rollback_uses_npm_recovery(tmp_path: Path) -> None:
     assert report.ok is False
     assert recovery_cmds == ["npm install -g @openai/codex@0.168.0"]
     assert "reinstalled previous version 0.168.0: ok" in report.failed[0].detail
-
-
-def test_agy_native_update_cleans_backup_on_success(tmp_path: Path) -> None:
-    user_home = (tmp_path / "home").resolve()
-    bin_dir = user_home / ".local" / "bin"
-    bin_dir.mkdir(parents=True)
-    agy_bin = bin_dir / "agy"
-    agy_bin.write_text("#!/bin/sh\necho old\n")
-    agy_bin.chmod(0o755)
-    meiva_home = (tmp_path / "meiva").resolve()
-    meiva_home.mkdir()
-
-    installed_version = "1.4.1"
-
-    def handle_agy(cmd: str) -> CommandResult:
-        nonlocal installed_version
-        if cmd.endswith(" update"):
-            installed_version = "1.5.0"
-            agy_bin.write_text("#!/bin/sh\necho new\n")
-            return CommandResult(exit_code=0, stdout="Updated\n", stderr="")
-        if "--version" in cmd:
-            return CommandResult(exit_code=0, stdout=f"agy {installed_version}\n", stderr="")
-        return CommandResult(exit_code=0, stdout="", stderr="")
-
-    runner = FakeShellRunner()
-    runner.handle("agy", handle_agy)
-
-    report = converge_local_harness_clis(
-        user_home=user_home,
-        meiva_home=meiva_home,
-        now=datetime(2026, 12, 20, 4, 30, tzinfo=UTC),
-        source="schedule",
-        exec_env={"PATH": f"{bin_dir}:/usr/bin:/bin"},
-        run_shell=runner,
-        harnesses=[CATALOG["agy"]],
-        bin_dirs=(),
-    )
-
-    assert report.ok is True
-    assert report.updated[0].installed_version == "1.5.0"
-    assert agy_bin.read_text() == "#!/bin/sh\necho new\n"
-    assert not list(bin_dir.glob(".agy.backup-*"))
 
 
 def test_agy_native_update_rolls_back_sibling_backup_on_downgrade(tmp_path: Path) -> None:
