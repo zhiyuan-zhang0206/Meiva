@@ -1,9 +1,9 @@
 # Host-local subscription balances
 
-Each Host collects subscription windows for its local logins. Codex and
-Antigravity have one background collector each. Claude Code contributes
-observations from ordinary local Agent turns, and a background login check
-keeps its stored reading tied to the current login.
+Each Host collects subscription windows for its local logins, when a page asks
+for them. Claude Code also contributes observations from ordinary local Agent
+turns. There is no background collector: a Host that nobody reads probes
+nothing.
 
 ## Configuration
 
@@ -28,8 +28,8 @@ switching a login whose official client cannot identify the account.
 ## Collection
 
 - **Codex** starts `codex app-server` over stdio and sends `account/read` with
-  `refreshToken: false`. The collector keys the account by its ChatGPT user
-  ID. Older CLIs omit that ID, so the collector reads the `chatgpt_user_id`
+  `refreshToken: false`. The probe keys the account by its ChatGPT user
+  ID. Older CLIs omit that ID, so it reads the `chatgpt_user_id`
   and `email` claims of the stored login's `id_token` in `~/.codex/auth.json`
   (the probe runs without `CODEX_HOME`) and uses that ID only when the email
   matches the one `account/read` reports; this gives mixed CLI versions one
@@ -45,33 +45,37 @@ switching a login whose official client cannot identify the account.
   normalizes and hashes it via `subscription_account_key(..., kind="email")`,
   and deletes the log immediately. That live identity overrides any static
   `subscription_account_aliases` entry; when the log line is absent or
-  unparseable, the collector fails closed to the configured alias or a
-  Host-specific key. Once a Host's own `id-*` sample reaches the 30-minute
-  freshness limit, it probes again instead of deferring indefinitely so a local
-  account switch on a non-preferred Host is still detected.
+  unparseable, the probe fails closed to the configured alias or a
+  Host-specific key.
 - **Claude Code** records five-hour and all-model weekly windows reported by
   the official SDK during ordinary turns on any active local Claude Code Agent.
   If the SDK's existing initialization response supplies an account email,
   the adapter uses it to derive the key. A newly initialized SDK session can
   report a changed login. A merged reading keeps the older observation time.
-  About every five minutes the collector also runs `claude auth status --json`.
+  A requested reading runs `claude auth status --json`, at most once in five
+  minutes, so that the stored reading stays tied to the current login.
   A confirmed sign-out discards the stored Claude reading; a signed-in login
   that reports an email discards readings stored under any other account key,
   including a configured alias. An unknown login state changes nothing.
 
-Meiva derives account keys before persisting or sharing a reading. The
-collectors use the official CLI and SDK and leave login credentials in those
-clients' ownership; the Codex collector only reads identity claims from the
-stored login.
+Meiva derives account keys before persisting or sharing a reading. The probes
+use the official CLI and SDK and leave login credentials in those clients'
+ownership; the Codex probe only reads identity claims from the stored login.
 
-A collector skips usage requests when a compatible sample is less than five
-minutes old and its expiry and known reset times are still in the future. When a
-reachable peer supplies that sample for the same account, the collector
-checks again after one minute. Other scheduled refreshes run about every five
-minutes. A failed usage request retains the same account's previous reading.
-A provider error that may hide upstream rate limiting cools down that
-provider for five minutes. A local transport or storage failure can retry
-after one minute.
+## Reading
+
+A browser snapshot returns the stored readings at once and then, in the
+background, refreshes each account whose reading is five minutes old or
+missing. It asks one Host logged into that account, chosen at random, and the
+next one if that Host cannot be reached or cannot read it. Accounts are matched
+by the key each Host already knows; a changed login is found when that Host is
+asked. A second request for the same account joins the probe in flight.
+
+A Host answers a request with a reading younger than five minutes without
+probing again. A failed usage request retains the same account's previous
+reading. A provider error that may hide upstream rate limiting cools down that
+provider for five minutes. A local transport or storage failure can retry after
+one minute.
 
 ## Storage and reads
 
@@ -83,5 +87,5 @@ times.
 
 The browser snapshot pulls cached readings from enrolled Hosts under a
 shared 4-second deadline. The ingress merges exact provider/account keys
-and reports unavailable Hosts separately. Browser and peer reads never
-launch a provider probe or wake a collector.
+and reports unavailable Hosts separately. Reading another Host's stored
+readings never launches a provider probe; only a refresh request does.

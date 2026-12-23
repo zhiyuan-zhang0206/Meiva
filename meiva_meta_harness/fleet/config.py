@@ -21,7 +21,6 @@ class PeerConfig(StrictJSON):
     port: Port
     endpoints: dict[str, str]
     protected_peer_network: IPv4Network | IPv6Network | None = None
-    preferred_probe_hosts: tuple[str, ...] = ()
 
     def admits_plaintext(self, address: IPv4Address | IPv6Address) -> bool:
         network = self.protected_peer_network
@@ -37,10 +36,6 @@ class PeerConfig(StrictJSON):
             raise ValueError(
                 "Plaintext peer listener must bind to loopback or its protected peer network"
             )
-        if any(not host or not host.strip() for host in self.preferred_probe_hosts):
-            raise ValueError("peer.preferred_probe_hosts must contain only non-empty host names")
-        if len(set(self.preferred_probe_hosts)) != len(self.preferred_probe_hosts):
-            raise ValueError("peer.preferred_probe_hosts must not contain duplicate host names")
         return self
 
 

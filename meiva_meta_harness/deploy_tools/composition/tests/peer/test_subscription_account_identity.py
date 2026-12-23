@@ -109,7 +109,7 @@ def _login_claims(user_id: str, email: str) -> dict[str, object]:
 
 async def _probed_codex_account(codex: tuple[Path, Path], node: str) -> str:
     store = _balances(codex[1], node, codex=codex)
-    assert await store.refresh_codex_once()
+    assert await store.refresh("codex")
     [reading] = store.read()
     return reading.account
 
@@ -218,7 +218,7 @@ async def test_claude_sign_out_discards_the_stale_aliased_reading(tmp_path: Path
     [reading] = store.read()
     assert reading.account == "claude-managed"
 
-    assert await store.refresh_claude_login_once()
+    assert await store.refresh("claude")
     assert store.read() == ()
     assert (
         prepare_host_balances(tmp_path / "meiva", "main-mini", darwin=False).local_host_balances()
@@ -232,12 +232,12 @@ async def test_claude_login_identity_replaces_another_accounts_reading(tmp_path:
     store = _balances(tmp_path, "main-mini", aliases={"claude": "claude-managed"}, claude=host)
     await _observe_weekly(store, None)
 
-    assert await store.refresh_claude_login_once()
+    assert await store.refresh("claude")
     assert store.read() == ()
 
     live = subscription_account_key(_EMAIL, kind="email")
     await _observe_weekly(store, live)
-    assert await store.refresh_claude_login_once()
+    assert await store.refresh("claude")
     [reading] = store.read()
     assert reading.account == live
 
@@ -250,5 +250,5 @@ async def test_claude_unknown_login_state_keeps_the_reading(tmp_path: Path) -> N
         claude=_claude_host(tmp_path, {"authMethod": "none"}),
     )
     await _observe_weekly(store, None)
-    assert not await store.refresh_claude_login_once()
+    assert not await store.refresh("claude")
     assert [row.account for row in store.read()] == ["claude-managed"]
