@@ -51,13 +51,16 @@ A loading ring waits on a read. **`WorkingRing`** (`components/ui/working-ring.t
 strictly means **`working`** — foreground execution on this node itself (streaming LLM
 output, streaming a tool call, or executing a foreground tool call), as defined in the
 [canonical liveness vocabulary](../../../../../../docs/conventions/architecture/vocabulary.md#agent-liveness-and-descendant-vocabulary).
-It applies uniformly across the Timeline, Sidebar, and Inspector. The composer
-dock's Steps list draws it on the `in_progress` row: turning while the timeline
-shows its Working header, and as the same ring held still (`still`) otherwise.
+It applies uniformly across the Timeline, Sidebar, and Inspector.
 
-- **`active && !working` does NOT spin `WorkingRing`.** Held schedules, background
-  commands/tasks, and active descendants are represented by their schedule, background,
-  and descendant indicators and by the `Active` state label instead.
+The composer dock's Steps list is the one other use, and there the ring shows a step's
+status, not that the agent is running. The icon follows `step.status` alone:
+`in_progress` always turns the ring and `pending` shows the pause icon, whatever the
+agent, its background shells, or its descendants are doing.
+
+- **`active && !working` does NOT spin `WorkingRing`** as an agent indicator. Held
+  schedules, background commands/tasks, and active descendants are represented by their
+  schedule, background, and descendant indicators and by the `Active` state label instead.
 - **`unavailable`** (unreachable host, bridge, or session) never spins `WorkingRing`
   and is never collapsed to `idle`.
 
