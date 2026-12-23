@@ -118,8 +118,8 @@ def main(
         "--diagnose",
         action="store_true",
         help="diagnose why the PR's CI failed: reads the check rollup + job log "
-        "tails and the queue-era synthetic test PRs, then prints classifications "
-        "with suggested actions (--json for the machine-readable report). "
+        "tails, then prints classifications with suggested actions "
+        "(--json for the machine-readable report). "
         "Diagnosis only — no repair action is executed.",
     )
     p.add_argument(

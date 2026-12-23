@@ -1,8 +1,8 @@
 """Repo change classification — which side (frontend / backend) a set of changed
 file paths touches.
 
-CI's change-class gating (the `classify` job in `.github/workflows/ci.yml`) and the
-PR test selector (`scripts/ci/test_selector.py`) both classify a diff through it.
+CI's change-class gating (the `classify` job in `.github/workflows/ci.yml`) classifies a
+diff through it.
 """
 
 from __future__ import annotations

@@ -626,7 +626,7 @@ def test_irrelevant_and_empty_diffs_skip_visibly() -> None:
         assert output == "run=false\n"
         assert log.splitlines() == [
             "STEP SKIPPED: codegen freshness — no codegen inputs changed in this PR; "
-            "manual dispatch always runs it; the merge queue re-runs the combined tree."
+            "manual dispatch and the nightly run always run it."
         ]
 
 

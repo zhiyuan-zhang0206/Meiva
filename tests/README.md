@@ -141,8 +141,7 @@ in the CI coverage report and `coverage.xml`, not here.
 Push/PR → CI
   ├── backend: pytest + pyright + coverage
   │   coverage output to CI log + xml (can be integrated with external services)
-  ├── frontend: eslint + tsc + vitest
-  └── e2e gate: Node gateway process tests (accepts success or skipped)
+  └── frontend: eslint + tsc + vitest
 ```
 
 Pre-commit runs lint and codegen checks; pre-push runs pyright and frontend

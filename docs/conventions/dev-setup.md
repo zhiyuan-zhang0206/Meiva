@@ -138,7 +138,7 @@ it is not a production update mechanism.
 - A DB/SDK script needs a home that has been explicitly named with
   `MEIVA_HOME`; a throwaway home starts with empty SQLite state. Imports, lint
   scripts and codegen hooks work there as they do in CI.
-- End-to-end agent/frontend behavior runs in CI's e2e job (a real agent-host
+- End-to-end agent/frontend behavior runs in CI (a real agent-host
   subprocess and browser against throwaway SQLite homes).
 - A preview someone looks at (a frontend build, an API route) is a whole host
   of its own: a fresh `MEIVA_HOME` with that home's own SQLite state, agent host and

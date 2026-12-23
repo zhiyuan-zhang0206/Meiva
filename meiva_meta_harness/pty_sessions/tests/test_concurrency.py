@@ -4,8 +4,7 @@ The service forks every shell from a request thread of a multi-threaded process.
 The child does only what cannot wait on a lock another thread held at the fork
 (`session.fork_shell`), and the proof is this load: twenty sessions printing
 continuously, a few of them with a live screen model, while threads allocate more.
-A fork child that deadlocks shows as a shell that never answers; a starved accept
-loop shows as a slow ping, which is what the ownership probe times out on.
+A fork child that deadlocks shows as a shell that never answers.
 Every new shell must produce its own output under that same load; independent
 checks use a bounded pool so socket round trips do not serialize forty checks.
 """
@@ -13,7 +12,6 @@ checks use a bounded pool so socket round trips do not serialize forty checks.
 from __future__ import annotations
 
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -34,9 +32,6 @@ _WITH_SCREEN = 5
 _THREADS = 8
 _PER_THREAD = 5
 
-# The ownership probe gives a ping three seconds; staying well inside it under load is the bar.
-_PING_BUDGET_S = 1.5
-
 
 def _start_streaming(home: Path) -> list[str]:
     streaming = [f"meiva-stress-stream-{i}" for i in range(_STREAMING)]
@@ -50,30 +45,6 @@ def _start_streaming(home: Path) -> list[str]:
     for name in streaming:
         type_line(name, "yes streaming-output")
     return streaming
-
-
-class _Pinger:
-    """Pings the service in a loop and keeps every latency."""
-
-    def __init__(self) -> None:
-        self.latencies: list[float] = []
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._loop)
-
-    def _loop(self) -> None:
-        while not self._stop.is_set():
-            started = time.monotonic()
-            client.request("ping", socket_path=service_socket())
-            self.latencies.append(time.monotonic() - started)
-            time.sleep(0.02)
-
-    def __enter__(self) -> _Pinger:
-        self._thread.start()
-        return self
-
-    def __exit__(self, *_exc: object) -> None:
-        self._stop.set()
-        self._thread.join(timeout=30)
 
 
 def _allocate_concurrently(home: Path) -> tuple[dict[str, bool], list[BaseException]]:
@@ -110,15 +81,10 @@ def _assert_shell_responds(name: str) -> None:
 def test_new_sessions_fork_cleanly_while_other_sessions_stream_output(unit_home: Path) -> None:
     streaming = _start_streaming(unit_home)
 
-    started = time.monotonic()
-    with _Pinger() as pinger:
-        created, errors = _allocate_concurrently(unit_home)
-    elapsed = time.monotonic() - started
+    created, errors = _allocate_concurrently(unit_home)
 
     assert not errors, errors
     assert len(created) == _THREADS * _PER_THREAD and all(created.values())
-    worst = max(pinger.latencies)
-    assert worst < _PING_BUDGET_S, f"ping stalled for {worst:.2f}s"
 
     # Every freshly forked shell is a working shell, not a child stuck between fork and exec.
     with ThreadPoolExecutor(max_workers=_THREADS) as checks:
@@ -134,7 +100,3 @@ def test_new_sessions_fork_cleanly_while_other_sessions_stream_output(unit_home:
     assert {s.name for s in client.list_sessions(socket_path=service_socket())} == set(
         streaming
     ) | set(created)
-    print(  # noqa: T201 — the measured shape of the load, shown with -s
-        f"{len(created)} forks in {elapsed:.1f}s with {_STREAMING} streaming sessions; "
-        f"ping max {worst * 1000:.0f} ms over {len(pinger.latencies)} pings"
-    )

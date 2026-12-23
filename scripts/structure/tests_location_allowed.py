@@ -331,10 +331,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "scans the tests of every tool under scripts/ for the home of their sample trees",
     ),
-    "tests/scripts/test_ci_static_only_subset.py": (
-        "contract",
-        "runs the selected-subset step of .github/workflows/ci.yml for a static-only selection",
-    ),
     "tests/scripts/test_audit_branch_protection_contract.py": (
         "contract",
         "the branch-protection audit's required status checks match job names in .github/workflows/ci.yml",
@@ -347,17 +343,9 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "reads the CI secret-scanning policy: ci.yml, .gitleaks.toml, .gitguardian.yml, .pre-commit-config.yaml",
     ),
-    "tests/scripts/test_ci_native_classify.py": (
+    "tests/scripts/test_ci_backend_gate.py": (
         "contract",
-        "runs the native classify step of .github/workflows/ci.yml over scratch repositories",
-    ),
-    "tests/scripts/test_ci_test_selection.py": (
-        "contract",
-        "reads the test-selection wiring of .github/workflows/ci.yml",
-    ),
-    "tests/scripts/test_test_selector_contract.py": (
-        "contract",
-        "every lint-family test file on disk is pinned in the selector, and no pin is stale",
+        "runs the backend and pull-request verdict steps of .github/workflows/ci.yml",
     ),
     "tests/scripts/test_toolchain_uv_pin.py": (
         "contract",
@@ -398,10 +386,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     "tests/contracts/test_desktop_mcp_launcher_environment.py": (
         "contract",
         "audits launcher source in both meiva/ and meiva_meta_harness/ for explicit process environments",
-    ),
-    "tests/contracts/test_meizel_data.py": (
-        "contract",
-        "pins this repository's checker data (meizel.toml roles against pyproject.toml, the meizel.policy.toml allowance counts, approved patch sites and TypeScript test doubles); the checker is an installed dependency",
     ),
     "tests/contracts/test_lint_contextvars_allowlist.py": (
         "contract",

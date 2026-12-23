@@ -2,8 +2,7 @@
 
 `scripts/ci/file_shards.py` is a pytest plugin that splits one complete test
 collection into whole-file groups. Loading it without its options leaves
-collection unchanged. The full backend shards and the enforced selected subset
-both use it.
+collection unchanged. The backend shards use it.
 
 ## Plan, check, run
 
@@ -16,11 +15,8 @@ retry. There is no shared planner job, discovery cache or artifact dependency, s
 grouping assumes that identical source, dependencies and configuration collect
 identically on every runner.
 
-The selected subset plans the same way over only its selected files
-(`plan_file_shards --files-from`), with as many groups as the selector chose (see
-[CI test selection](../../../../.github/test-selection.md)). With
-`--file-shard-shrink`, files whose every test is skipped on this platform are not
-planned.
+`--files-from` plans only the listed test files, and `--file-shard-shrink` leaves out
+files whose every test is skipped on this platform.
 
 ## Rules of a plan
 

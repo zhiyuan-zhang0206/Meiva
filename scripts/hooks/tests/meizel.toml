@@ -1,2 +1,0 @@
-[uses]
-"test_affected_tests.py" = ["child_process.py"]

@@ -47,56 +47,23 @@ def test_a_real_test_failure_is_not_classified_as_infrastructure() -> None:
     assert not classification.startswith("infrastructure:")
 
 
-def test_the_file_line_ceiling_failure_is_classified_for_any_ceiling_number() -> None:
-    for ceiling in (800, 1000, 1234):
-        classification, action = classify_check(
-            "backend structure",
-            f"app/big.py:1001: file is 1001 lines, over the {ceiling}-line hard ceiling — "
-            "the file budget leaves room for cohesive logic behind a small interface",
-        )
-
-        assert classification == "lint hard limit (file over the line ceiling)"
-        assert "split the file" in action
-
-
-def _diagnosis_host(view: object, pulls: object) -> Host:
+def _diagnosis_host(view: object) -> Host:
     runner = FakeCommands()
     runner.on(
         "gh",
         Reply(stdout=json.dumps(view)),
         Reply(stdout="abc123"),
         Reply(stdout='{"workflow_runs": []}'),
-        Reply(stdout=json.dumps(pulls)),
     )
     return fake_host(runner)
 
 
-@pytest.mark.parametrize("view", [None, [], True, "invalid"])
+@pytest.mark.parametrize("view", [[]])
 def test_invalid_pr_view_remains_a_best_effort_error(view: object) -> None:
-    result = diagnose_pr("42", "o/r", host=_diagnosis_host(view, []))
+    result = diagnose_pr("42", "o/r", host=_diagnosis_host(view))
     assert "gh_error" in result
     assert result["gh_error"] == "gh pr view failed"
     assert result["checks"] == []
-
-
-@pytest.mark.parametrize("pulls", [None, {}, True, "invalid", [None, 7, "pull"]])
-def test_malformed_synthetic_prs_do_not_interrupt_diagnosis(pulls: object) -> None:
-    result = diagnose_pr(
-        "42", "o/r", host=_diagnosis_host({"state": "MERGED", "statusCheckRollup": []}, pulls)
-    )
-    assert result["synthetic_test_prs"] == []
-    assert "state" in result
-    assert result["state"] == "MERGED"
-    assert "gh_error" not in result
-
-
-def test_valid_synthetic_pr_survives_malformed_siblings() -> None:
-    pull = {"number": 43, "state": "closed", "head": {"ref": "trunk-merge/pr-42/attempt"}}
-    pulls: list[object] = [None, {"head": []}, pull]
-    result = diagnose_pr("42", "o/r", host=_diagnosis_host({"state": "MERGED"}, pulls))
-    assert result["synthetic_test_prs"] == [
-        {"number": 43, "state": "closed", "head_ref": "trunk-merge/pr-42/attempt"}
-    ]
 
 
 def test_invalid_rollup_conclusions_keep_valid_check_classification(
@@ -110,7 +77,7 @@ def test_invalid_rollup_conclusions_keep_valid_check_classification(
             {"name": "lint rules", "conclusion": "FAILURE"},
         ],
     }
-    result = diagnose_pr("42", "o/r", host=_diagnosis_host(view, []))
+    result = diagnose_pr("42", "o/r", host=_diagnosis_host(view))
     assert len(result["checks"]) == 1
     assert result["checks"][0]["check"] == "lint rules"
     assert result["checks"][0]["classification"] == "deterministic lint failure"

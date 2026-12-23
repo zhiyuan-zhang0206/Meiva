@@ -1,15 +1,17 @@
 # The ci.yml workflow
 
 [`ci.yml`](workflows/ci.yml) gates ready pull requests with `PR CI result`.
-The Linux job runs the diff checks, bounded Gitleaks scan, and short Python
-work. Frontend tests and the broader backend checks run only when their paths
-apply. See [CI test selection](test-selection.md) for the selection policy.
+The `classify` job runs the diff checks and a bounded Gitleaks scan, and
+[decides which side a change touches](../scripts/ci/pull_requests/classify_paths.py).
+A backend change runs the whole backend suite, a frontend change runs the whole
+frontend suite, and documentation-only changes run neither. No test is chosen
+from the diff. The macOS helper and host-mark smoke jobs run when their paths change.
 
-The nightly run of `main` owns whole-tree type checks, full static and native
-pytest, frontend coverage and host smoke.
+The nightly run of `main` owns whole-tree Ruff and BasedPyright, the coverage
+gates and every smoke job.
 
 Backend execution and coverage evidence come from [the CI test gate](test-gate.md).
-The protected PR result includes the applicable frontend and Node gateway
+The protected PR result includes the applicable backend and frontend
 verdicts. GitGuardian is the separate required app check.
 
 Parent: [.github](README.md).

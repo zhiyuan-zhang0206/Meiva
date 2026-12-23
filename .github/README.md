@@ -85,7 +85,7 @@ branch-protection drift loop are detailed in
   coverage data retries once and records any missing shard explicitly.
 - **CI owns the merge gate.** Structural checks, code-comment migration and
   conditional codegen are described in [Structure and documentation gates](structure-gates.md).
-- PR `classify` chooses suites, then [CI test selection](test-selection.md) governs
-  backend subsets. Conservative fallbacks retain the full suite.
+- PR `classify` chooses the backend and frontend sides; each runs its whole suite
+  ([CI workflow](ci-workflow.md)).
 - Job names are surfaced to reviewers as check names; renaming one silently
   changes what a branch-protection rule matches.

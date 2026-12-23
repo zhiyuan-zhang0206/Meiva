@@ -43,12 +43,6 @@ change directly, one heavy command at a time across every agent on the machine; 
 .venv/bin/pytest -n 0 <hand-picked-test-files-or-node-ids>
 ```
 
-When a wider local run is worth its load, for example to reproduce a CI failure, run what the CI
-selector maps from your branch's changes (commits, edits and untracked files since the merge-base
-with `origin/main`): `.venv/bin/python scripts/hooks/affected_tests.py`. It
-bounds workers and wall time and never runs the whole suite; see
-[contributing](../contributing.md#local-checks-before-a-push).
-
 For the owned audit, content lint, lint, structure, CI, path and PTY screen
 unit contracts, run
 `.venv/bin/pytest --test-environment=static`. This scoped process accepts its component directories, descendant paths
@@ -73,8 +67,8 @@ For an incompletely typed dependency, describe the callable surface actually
 used rather than casting its entire module or receiver to `Any`.
 
 The `tool.pytest.ini_options.testpaths` configuration in `pyproject.toml` owns
-the test host directories. The CI selector, generated pyright test environments
-and fixture-scope lint read that configuration rather than separate directory lists.
+the test host directories. Generated pyright test environments
+and the fixture-scope lint read that configuration rather than separate directory lists.
 Use `tests` or `<host>/**/tests`; regenerate pyright environments after changing
 the configured hosts or their tracked test directories.
 
@@ -191,9 +185,8 @@ a deliberately inverted assertion alone does not demonstrate that property.
 
 It becomes a test, and the test's failure message says what it protects, why, and
 what breaks, so that a reader who has only that output can fix the cause. If an
-existing check would have caught it and simply was not run, run it (the selector
-`scripts/ci/test_selector.py` maps a change to its tests) instead of adding a
-second test.
+existing check would have caught it and simply was not run, run it instead of
+adding a second test.
 
 ## Checks and evidence
 
@@ -202,13 +195,10 @@ imports, types and generated-artifact freshness. The branch-diff re-run executes
 in a throwaway checkout of HEAD, so a fixing hook never rewrites your working
 tree and only failures that survive against HEAD's own text count (see
 [the decision](../decisions/engineering/tooling/2026-10-17-branch-diff-scratch-checkout.md)).
-Pull requests run the [one-hop test gate](engineering/test-selection.md) on changed
-tests, direct importers, and neighboring test directories. The explicit shared
-schema and fixtures, gateway and history ownership, host lifecycle, and release
-wiring paths retain broader pre-merge checks. Documentation-only changes run
-diff and content checks. The required `PR CI result` and GitGuardian checks decide
-admission. The full matrix runs on the merged revision of `main` and a red
-result is fixed forward. Full suites remain CI-only on shared development hosts.
+Pull requests run the [whole suite of each side they change](../../.github/ci-workflow.md).
+The required `PR CI result` and GitGuardian checks decide admission. A nightly run of
+`main` adds the whole-tree and coverage checks, and a red result is fixed forward.
+Full suites remain CI-only on shared development hosts.
 
 The generated HTTP OpenAPI schema and TypeScript declarations have no runtime
 Vitest imports. Their changes retain project typechecking, codegen freshness and
