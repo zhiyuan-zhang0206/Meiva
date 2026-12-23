@@ -7,6 +7,10 @@ import type { PageHandle } from "@/lib/transport/transport";
 
 const BACKOFF_MS = [1000, 2000, 4000, 8000, 15_000, 30_000];
 
+export function reconnectDelay(attempt: number): number {
+  return BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)];
+}
+
 export function useLiveStream(
   row: LiveChatAgent | undefined,
   client: LiveChatClient,
@@ -64,7 +68,7 @@ export function useLiveStream(
         lastRevRef.current ?? afterRev,
       ).catch(() => {
         if (!active) return;
-        const delay = BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)];
+        const delay = reconnectDelay(attempt);
         attempt += 1;
         timer = setTimeout(connect, delay);
       });

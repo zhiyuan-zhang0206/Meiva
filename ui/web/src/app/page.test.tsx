@@ -159,6 +159,57 @@ it("keeps a remote conversation through an outage and closes it once its Host an
   }
 });
 
+it("retries a failed first read of a conversation on the reconnect schedule, then says so and offers a retry", async () => {
+  const row = {
+    agent: "0190a000-0000-7000-8000-00000045a121", alias: "305", node: "main-mini",
+    harness: "claude_code", capabilities: { stop: true },
+  };
+  let reachable = false;
+  const timeline = vi.fn(() => Promise.resolve(reachable
+    ? Response.json({ head_seq: "0", head_rev: "0", items: [], next_before_seq: null, next_after_seq: null, active_turn_id: null, run_status: "idle", server_now: "2026-12-21T00:00:00Z" })
+    : Response.json({}, { status: 503 })));
+  const api = liveRosterApi(() => Promise.resolve(Response.json({ agents: [row], unavailable_hosts: [] })), (path) => {
+    if (path.includes("/timeline?")) return timeline();
+    if (path.endsWith("/questions")) return Promise.resolve(Response.json({ open: [] }));
+    if (path.endsWith("/steps")) return Promise.resolve(Response.json({ goal: null, steps: [], updated_at: null, max_visible_items: 6 }));
+    return Promise.resolve(new Response(null, { status: 403 }));
+  });
+  await api.checkAuth();
+  const previousSelection = useStore.getState().activeId;
+  useStore.getState().setActiveId(305);
+
+  function SelectedChat() {
+    const live = useLiveChatView();
+    const continuation = live?.continuation;
+    return <HomePageView {...homePageProps()} selectedAddress={305}
+      continuation={continuation && { ...continuation, answerQuestions: undefined }}
+      liveRoster={live ?? undefined} />;
+  }
+
+  vi.useFakeTimers();
+  try {
+    wrap(<ApiProvider api={api}>
+      <LiveChat client={api.liveChat}><SelectedChat /></LiveChat>
+    </ApiProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    expect(timeline).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(timeline).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000 + 4_000); });
+    expect(timeline).toHaveBeenCalledTimes(4);
+    expect(screen.getByText("Could not load this conversation.")).toBeTruthy();
+
+    reachable = true;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    expect(timeline).toHaveBeenCalledTimes(5);
+    expect(screen.queryByText("Could not load this conversation.")).toBeNull();
+  } finally {
+    useStore.getState().setActiveId(previousSelection);
+    vi.useRealTimers();
+  }
+});
+
 it("opens a reply file from Inspector and remembers it when toggling Inspector", async () => {
   const agent = "0190a000-0000-7000-8000-00000045a121";
   const openWorkspaceFile = vi.fn();
