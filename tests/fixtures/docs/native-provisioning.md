@@ -1,10 +1,12 @@
 # Native test resource isolation
 
 Each pytest process gets its own temporary `MEIVA_HOME`. The first bootstrap
-drops inherited native agent IDs and external harness handles before project
-imports. Tests that exercise attachment inject their own isolated
-registration/launch markers after bootstrap; the suite never borrows the
-launching agent's identity.
+removes every inherited `MEIVA_` variable before project imports, except the
+test-run switches in `RUNNER_SWITCHES`, and points `MEIVA_NODE_HOME` at the
+temporary home. A run started inside an agent session therefore never reaches
+its live Host. Tests that need a Host or an identity set their own variables
+after bootstrap. A new test-run switch must be added to `RUNNER_SWITCHES`, or it
+is removed too.
 
 The full-run guard resolves positional arguments against the invocation
 directory as well as the repository and recognizes options that consume values.

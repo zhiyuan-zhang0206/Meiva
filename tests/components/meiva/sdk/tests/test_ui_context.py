@@ -110,22 +110,8 @@ async def test_ui_set_steps_validates_requires_host_socket_and_routes_via_host_s
     with pytest.raises(TypeError, match="list of dicts"):
         _ = ui.set_steps(cast(list[dict[str, object]], cast(object, "not-a-list")), goal="Goal")
 
-    if HOST_SDK_SOCKET_ENV not in os.environ:
-        with pytest.raises(RuntimeError, match="node host SDK socket"):
-            _ = ui.set_steps([{"title": "Phase 1", "status": "in_progress"}], goal="Ship phase 1")
-    else:
-        missing_env = {k: v for k, v in os.environ.items() if k != HOST_SDK_SOCKET_ENV}
-        proc_missing = await asyncio.create_subprocess_exec(
-            sys.executable,
-            __file__,
-            "missing",
-            env=missing_env,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        _, stderr_bytes = await asyncio.wait_for(proc_missing.communicate(), 5)
-        assert proc_missing.returncode != 0
-        assert "node host SDK socket" in stderr_bytes.decode()
+    with pytest.raises(RuntimeError, match="node host SDK socket"):
+        _ = ui.set_steps([{"title": "Phase 1", "status": "in_progress"}], goal="Ship phase 1")
 
     received: list[dict[str, object]] = []
     obj_adapter = TypeAdapter(dict[str, object])
