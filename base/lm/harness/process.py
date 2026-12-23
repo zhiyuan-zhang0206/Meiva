@@ -320,6 +320,10 @@ class ProcessFamily:
         self._uid = uid
         self._pipe_peers = MacOSPipePeers(pipe_readers)
 
+    @property
+    def root_pid(self) -> int:
+        return self._root
+
     def observe(self) -> None:
         if self._same_root():
             self._capture(self._probe.descendants(self._root))

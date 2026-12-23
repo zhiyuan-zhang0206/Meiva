@@ -34,14 +34,24 @@ async def _capture_failure[T](work: Awaitable[T]) -> T | Exception:
 
 
 class SessionCleanup:
+    """Runs a cleanup until it succeeds once. Callers join the attempt in progress; the next call
+    after a failed attempt starts another."""
+
     def __init__(self) -> None:
         self._task: asyncio.Task[Exception | None] | None = None
 
+    async def _attempt(self, close: Callable[[], Awaitable[None]]) -> Exception | None:
+        error = await _capture_failure(close())
+        if error is not None:
+            self._task = None
+        return error
+
     async def run(self, close: Callable[[], Awaitable[None]]) -> None:
         async with asyncio.TaskGroup() as group:
-            if self._task is None:
-                self._task = group.create_task(_capture_failure(close()))
-            error = await _join_cleanup(self._task)
+            task = self._task
+            if task is None:
+                task = self._task = group.create_task(self._attempt(close))
+            error = await _join_cleanup(task)
         if error is not None:
             raise error
 

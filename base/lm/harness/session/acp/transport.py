@@ -36,7 +36,7 @@ from base.lm.harness.process import (
 )
 from base.lm.harness.session import ResumeIdentityMismatchError, SessionClosedError
 from base.lm.harness.session.acp.frames import validate_envelope
-from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
+from base.native_process.process_control import SYSTEM_PROCESS_CONTROL, ProcessControl
 
 # meiva:link base/lm/harness/session/acp/README.md
 MAX_FRAME_BYTES = 256 * 1024 * 1024
@@ -166,7 +166,9 @@ class AcpTransport:
         executable_label: str,
         max_frame_bytes: int = MAX_FRAME_BYTES,
         oom_score_adj: int | None = None,
+        process_control: ProcessControl = SYSTEM_PROCESS_CONTROL,
     ) -> None:
+        self._process_control = process_control
         self._cwd = cwd
         self._environ = dict(environ)
         self._owner_uid = owner_uid
@@ -246,7 +248,7 @@ class AcpTransport:
         process = asyncio.subprocess.Process(io, protocol, loop)
         self._process = process
         self._stdio = io
-        self._owned = capture_owned_tree(process.pid, process_control=SYSTEM_PROCESS_CONTROL)
+        self._owned = capture_owned_tree(process.pid, process_control=self._process_control)
         probe = PsutilChildProbe()
         _ = apply_process_oom_score_adj(process.pid, self._oom_score_adj, probe=probe)
         self._family = ProcessFamily(
@@ -399,42 +401,51 @@ class AcpTransport:
             await self._close_process(broken=broken)
 
     async def _close_process(self, *, broken: bool) -> None:
-        process, io, family = self._process, self._stdio, self._family
-        if process is None or io is None:
+        """Stop the processes and close the streams. When a process is left, this raises, and the
+        next call stops what is left."""
+        process, io = self._process, self._stdio
+        if process is None and self._family is None:
             return
+        try:
+            await self._stop_processes(process, broken=broken)
+        finally:
+            if process is not None and io is not None:
+                await close_after_exit(process, io, timeout_s=self._settle_seconds)
+                await self._close_streams(process)
+        self.close_isolated = self._owned is not None and self._returncode is not None
+
+    async def _stop_processes(
+        self, process: asyncio.subprocess.Process | None, *, broken: bool
+    ) -> None:
+        family = self._family
+        stdin = None if process is None else process.stdin
         loop = asyncio.get_running_loop()
         plan = stop_plan(ProcessKind.EXTERNAL_CLI, harness="antigravity")
 
         def eof() -> None:
-            if process.stdin is not None:
-                _ = loop.call_soon_threadsafe(process.stdin.close)
+            if stdin is not None:
+                _ = loop.call_soon_threadsafe(stdin.close)
 
-        try:
-            if family is not None:
-                family.observe()
-            if self._owned is not None:
-                await asyncio.to_thread(
-                    stop_owned_tree,
-                    self._owned,
-                    plan=plan,
-                    # An unusable ACP stream can have a full stdin buffer. EOF
-                    # would wait behind those writes, so retire the owned session directly.
-                    request=None if broken else eof,
-                    process_control=SYSTEM_PROCESS_CONTROL,
-                )
-            if family is not None:
-                family.observe_session(include_marked=broken)
-                await self._stop_observed(family, process.pid)
-        finally:
-            if family is not None:
-                family.close()
-                self._family = None
-            await close_after_exit(process, io, timeout_s=self._settle_seconds)
-            await self._close_streams(process)
-        self.close_isolated = self._owned is not None and self._returncode is not None
+        if family is not None:
+            family.observe()
+        if self._owned is not None:
+            await asyncio.to_thread(
+                stop_owned_tree,
+                self._owned,
+                plan=plan,
+                # An unusable ACP stream can have a full stdin buffer. EOF
+                # would wait behind those writes, so retire the owned session directly.
+                request=None if broken else eof,
+                process_control=self._process_control,
+            )
+        if family is not None:
+            family.observe_session(include_marked=broken)
+            await self._stop_observed(family)
+            family.close()
+            self._family = None
 
     @staticmethod
-    async def _stop_observed(family: ProcessFamily, pid: int) -> None:
+    async def _stop_observed(family: ProcessFamily) -> None:
         members = family.owned()
         if not members:
             return
@@ -443,7 +454,7 @@ class AcpTransport:
             request=StopRequest.NONE,
             target=StopTarget.OBSERVED_TREE,
         )
-        result = await asyncio.to_thread(stop_process, pid, plan=plan, observed=members)
+        result = await asyncio.to_thread(stop_process, family.root_pid, plan=plan, observed=members)
         if result.outcome is StopOutcome.SURVIVED:
             raise RuntimeError(f"Antigravity descendants did not stop: {result.survivors}")
 

@@ -29,6 +29,8 @@ class FakeProcessControl:
         self._forward_to = forward_to
         self._on_signal = on_signal
         self._refused: dict[int, OSError] = {}
+        self.session_error: Exception | None = None
+        """While set, no session id can be read."""
 
     def refuse(self, target: int, error: OSError) -> None:
         self._refused[target] = error
@@ -51,6 +53,8 @@ class FakeProcessControl:
         raise ProcessLookupError(pid)
 
     def getsid(self, pid: int, /) -> int:
+        if self.session_error is not None:
+            raise self.session_error
         if pid in self._sessions:
             return self._sessions[pid]
         if self._forward_to is not None:
