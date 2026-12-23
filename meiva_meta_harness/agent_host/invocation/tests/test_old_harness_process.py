@@ -144,8 +144,9 @@ async def test_every_harness_stops_the_recorded_process_and_records_its_own(
             old.kill()
 
 
-async def test_a_kill_needs_no_shared_thread_and_no_consent(tmp_path: Path) -> None:
-    """The lanes that wait for their harness to end can hold every shared worker thread."""
+async def test_a_kill_needs_no_shared_thread_no_lock_and_no_consent(tmp_path: Path) -> None:
+    """The lanes that wait for their harness to end can hold every shared worker thread, and a
+    write that hangs holds the commit gate of the whole Host."""
     lane, gone = _Lane(tmp_path.resolve(), Harness.CODEX), Event()
     loop = asyncio.get_running_loop()
     loop.set_default_executor(ThreadPoolExecutor(1))
@@ -154,14 +155,17 @@ async def test_a_kill_needs_no_shared_thread_and_no_consent(tmp_path: Path) -> N
     with subprocess.Popen(["/bin/sh", "-c", stubborn], stdout=subprocess.PIPE) as old:  # noqa: S603
         try:
             assert old.stdout is not None and old.stdout.readline() == b"ready\n"
-            HarnessProcessRecord(lane.writes).install(AGENT, old.pid)
+            lane.driver.processes.install(AGENT, old.pid)
             waiting = asyncio.ensure_future(asyncio.to_thread(gone.wait, 10))
-            async with asyncio.timeout(3):
-                await lane.driver.kill_harness(AGENT)
-            assert old.poll() == -signal.SIGKILL
-            assert lane.recorded_pid() is None
+            with lane.writes.node.commit_gate:
+                async with asyncio.timeout(3):
+                    await lane.driver.kill_harness(AGENT)
+                assert old.poll() == -signal.SIGKILL
             gone.set()
             assert await waiting
+            assert lane.recorded_pid() == old.pid
+            lane.driver.processes.reap(AGENT)
+            assert lane.recorded_pid() is None
         finally:
             old.kill()
 

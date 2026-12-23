@@ -50,8 +50,9 @@ running one. An external CLI gets its in-band interrupt first; closing the sessi
 stdin, and the SDK terminates the process only if it has not exited after its grace. A Meiva Harness
 turn ends while its session closes. A step that is waiting for a harness, such as a write or a start,
 is cancelled first; the harness's record tells whether the input arrived. All Agents share one
-deadline, counted from the signal: a harness that still runs after 18 s is killed, and after 25 s the
-rest is left to the next host, before launchd kills this one at 30 s
+deadline, counted from the signal: a harness that still runs after 18 s is killed. After 25 s the host
+process leaves by itself with exit code 1, whatever it still waits for, and the next host settles the
+rest. launchd would kill it at 30 s
 ([decision](../../decisions/runtime/processes/2026-12-23-a-stopping-host-has-one-deadline.md)).
 Before the interrupt the host marks the turn in progress
 (`host_open_turn` in `agent.db`) with the cause and the time.

@@ -112,6 +112,7 @@ class HostDrivers:
     # meiva:link meiva_meta_harness/docs/agents/harness/availability.md
     config_halts: dict[UUID, MeivaHarnessConfig | HostHarnessConfig] = field(default_factory=dict)
     _verified: set[tuple[UUID, Harness]] = field(default_factory=set)
+    processes: HarnessProcessRecord = field(init=False)
     # Lanes that wait for a harness to end can hold every shared worker thread, and only the kill
     # ends their wait. So it has threads of its own, which start when they are needed.
     _killers: ThreadPoolExecutor = field(
@@ -120,6 +121,9 @@ class HostDrivers:
     _settling: asyncio.Semaphore = field(
         default_factory=lambda: asyncio.Semaphore(_SETTLING_AT_ONCE)
     )
+
+    def __post_init__(self) -> None:
+        self.processes = HarnessProcessRecord(self.writes)
 
     async def ready(self, agent: UUID) -> bool:
         active = self.harness.active_harness(agent)
@@ -150,12 +154,11 @@ class HostDrivers:
 
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
         """Open a session once no earlier harness process can write to it."""
-        processes = HarnessProcessRecord(self.writes)
-        await asyncio.to_thread(processes.reap, agent)
+        await asyncio.to_thread(self.processes.reap, agent)
         session = await self._recall_and_open(agent, first)
         try:
             if (pid := self._cli_pid(session)) is not None:
-                await asyncio.to_thread(processes.install, agent, pid)
+                await asyncio.to_thread(self.processes.install, agent, pid)
         except BaseException as error:
             await self._close(session, reason="session startup failed")
             if session.harness != "meiva":
@@ -266,11 +269,11 @@ class HostDrivers:
         try:
             await self._close(session, reason=reason)
         finally:
-            await asyncio.to_thread(HarnessProcessRecord(self.writes).reap, agent)
+            await asyncio.to_thread(self.processes.reap, agent)
 
     async def kill_harness(self, agent: UUID) -> None:
-        kill = partial(HarnessProcessRecord(self.writes).reap, agent, at_once=True)
-        await asyncio.get_running_loop().run_in_executor(self._killers, kill)
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(self._killers, self.processes.kill, agent)
 
     async def _close(self, session: HarnessSession, *, reason: str) -> None:
         if session.harness == "meiva":

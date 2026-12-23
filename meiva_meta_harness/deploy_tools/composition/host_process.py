@@ -124,6 +124,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.harness_restart
     harness_catalogue,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.host_process import HostProcess
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.host_stop import serve_until
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.local_boot import (
     PreparedClients,
     prepare_host,
@@ -810,7 +811,7 @@ async def _run_live_services(
                     *moves.peer_routes(),
                 ),
             )
-        _ = await stop.wait()
+        await serve_until(stop)
         _ = quiesce.begin()
         delivery_service.wake_all()
         await listeners.aclose()

@@ -70,12 +70,11 @@ from .delivery_session import (
     SessionDriver,
     SessionStop,
 )
-from .host_stop import StopTiming, run_until_stopped
+from .host_stop import HARNESS_KILL_S, run_until_stopped
 from .lane_records import LaneRecords
 
 _PAGE = 128
 _DEFAULT_POLICY = ResidentPolicy()
-_DEFAULT_TIMING = StopTiming()
 
 
 class DeliveryService:
@@ -101,7 +100,7 @@ class DeliveryService:
         deploying: Callable[[], bool] | None = None,
         agent_lock: Callable[[UUID], asyncio.Lock] | None = None,
         policy: ResidentPolicy = _DEFAULT_POLICY,
-        timing: StopTiming = _DEFAULT_TIMING,
+        kill_after_s: float = HARNESS_KILL_S,
     ) -> None:
         self._writes, self._clock, self._driver = writes, clock, driver
         self._records = LaneRecords(writes, clock.now)
@@ -114,7 +113,7 @@ class DeliveryService:
         self._admit, self._pending_restart = admit, pending_restart
         self._block_new_claims, self._on_turn_finished = block_new_claims, on_turn_finished
         self._agent_lock, self._policy = agent_lock, policy
-        self._deploying, self._timing = deploying, timing
+        self._deploying, self._kill_after_s = deploying, kill_after_s
         self._agents: dict[UUID, AgentLane] = {}
 
     @property
@@ -904,7 +903,9 @@ class DeliveryService:
         state.wake = wake
         wake.set()
         live = self._live(agent, state)
-        await run_until_stopped(agent, live, stop, self._timing, end=state.end_by, kill=self._kill)
+        await run_until_stopped(
+            agent, live, stop, self._kill_after_s, end=state.end_by, kill=self._kill
+        )
 
     async def _live(self, agent: UUID, state: AgentLane) -> None:
         """The lane until it is told to leave, and its end."""

@@ -6,6 +6,7 @@ import secrets
 import signal
 import sqlite3
 import sys
+import threading
 from collections.abc import Callable, Coroutine, Mapping
 from datetime import UTC, timedelta
 from functools import partial
@@ -57,6 +58,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.host_process im
     HostProcess,
     MeivaHarnessConfigs,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.host_stop import HOST_EXIT_S
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.launch_args import (
     HostArguments,
     build_arg_parser,
@@ -100,14 +102,40 @@ def apply_external_runtime_overrides(
     return config.model_copy(update=updates) if updates else config
 
 
+def _leave_unfinished(after_s: float) -> None:
+    _log.error(
+        "The Host still had work %.0f s after it began to stop. It leaves now, and the next Host "
+        "settles the rest.",
+        after_s,
+    )
+    hard_exit(1)
+
+
+# meiva:note
+# The one limit of a stop. Lanes, listeners, background tasks and the drain of the loop all wait for
+# their own work without one. The timer has a thread of its own, so it also ends a Host whose loop is
+# blocked. Nothing disarms it: the process ends earlier when all of that is done in time. A write that
+# is cut off is a transaction that never committed, as after a crash.
+async def leave_in_time(stop: asyncio.Event, after_s: float) -> None:
+    """End the process `after_s` seconds after `stop`, whatever still runs then."""
+    _ = await stop.wait()
+    timer = threading.Timer(after_s, _leave_unfinished, (after_s,))
+    timer.daemon = True
+    timer.start()
+
+
 async def _run(instance: HeldInstanceLock, process: HostProcess, peer: PeerConfig | None) -> None:
     stop = asyncio.Event()
+    leaving = asyncio.create_task(leave_in_time(stop, HOST_EXIT_S))
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
     try:
         await serve_host(instance, process, stop, peer_config=peer)
     finally:
+        # Also when serving failed: what is left to end has the same limit.
+        stop.set()
+        await leaving
         for sig in (signal.SIGINT, signal.SIGTERM):
             _ = loop.remove_signal_handler(sig)
 

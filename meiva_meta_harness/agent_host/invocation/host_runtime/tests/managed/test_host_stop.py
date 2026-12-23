@@ -34,8 +34,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_sessio
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.host_stop import (
     HARNESS_KILL_S,
-    LANES_END_S,
-    StopTiming,
+    HOST_EXIT_S,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.lane_records import (
     LaneRecords,
@@ -195,7 +194,7 @@ async def _running(
     *,
     first: str | None = "first",
     stop: asyncio.Event | None = None,
-    timing: StopTiming | None = None,
+    kill_after_s: float = HARNESS_KILL_S,
     restarting: Callable[[], bool] = lambda: False,
     admit: Callable[[], Awaitable[None]] = _nothing,
 ) -> AsyncGenerator[_Lane]:
@@ -213,7 +212,7 @@ async def _running(
         driver,
         mint_selection=lambda: f"selection-{next(selections)}",
         policy=ResidentPolicy(interrupt_seconds=0.2),
-        timing=timing or StopTiming(),
+        kill_after_s=kill_after_s,
         pending_restart=lambda _agent: restarting(),
         admit=admitted,
     )
@@ -231,7 +230,7 @@ async def _running(
 
 
 def test_a_stopping_host_is_done_before_launchd_kills_it() -> None:
-    assert ResidentPolicy().interrupt_seconds < HARNESS_KILL_S < LANES_END_S < STOP_UNIT_GRACE_S
+    assert ResidentPolicy().interrupt_seconds < HARNESS_KILL_S < HOST_EXIT_S < STOP_UNIT_GRACE_S
 
 
 @pytest.mark.parametrize("outcome", ["absent", "completed", "interrupted", "uncertain"])
@@ -399,13 +398,9 @@ async def test_a_stop_lets_a_harness_switch_reach_its_end(tmp_path: Path) -> Non
         assert switched.is_set()
 
 
-@pytest.mark.parametrize("ends", [True, False])
-async def test_lanes_that_are_stuck_at_the_same_time_share_one_deadline(
-    tmp_path: Path, ends: bool
-) -> None:
-    """Every close holds a shared worker thread until its harness is gone. With `ends` false a
-    harness does not even end when it is killed."""
-    loop, stop, timing = asyncio.get_running_loop(), asyncio.Event(), StopTiming(0.4, 1.5)
+async def test_lanes_that_are_stuck_at_the_same_time_are_killed_together(tmp_path: Path) -> None:
+    """Every close holds a shared worker thread until its harness is gone."""
+    loop, stop, kill_after_s = asyncio.get_running_loop(), asyncio.Event(), 0.4
     loop.set_default_executor(ThreadPoolExecutor(2))
     gone = [Event() for _ in range(6)]
     lanes: list[_Lane] = []
@@ -413,15 +408,14 @@ async def test_lanes_that_are_stuck_at_the_same_time_share_one_deadline(
     async def stuck(number: int) -> None:
         directory = tmp_path / str(number)
         directory.mkdir()
-        async with _running(directory, stop=stop, timing=timing) as lane:
+        async with _running(directory, stop=stop, kill_after_s=kill_after_s) as lane:
 
             async def close() -> None:
                 _ = await asyncio.to_thread(gone[number].wait, 10)
 
             lane.session.on_close = close
             lane.driver.interrupted = tuple(lane.inputs)
-            if ends:
-                lane.driver.on_kill = gone[number].set
+            lane.driver.on_kill = gone[number].set
             lanes.append(lane)
             _ = await stop.wait()
 
@@ -438,15 +432,26 @@ async def test_lanes_that_are_stuck_at_the_same_time_share_one_deadline(
         for event in gone:
             event.set()
     assert [lane.driver.killed for lane in lanes] == [1] * len(lanes)
-    if ends:
-        assert timing.kill_s <= took < timing.end_s
-        assert all(len(stop_notes(lane.writes)) == 1 for lane in lanes)
-        return
-    assert timing.end_s <= took < timing.end_s + 1
-    for lane in lanes:
+    assert kill_after_s <= took < kill_after_s + 1.5
+    assert all(len(stop_notes(lane.writes)) == 1 for lane in lanes)
+
+
+async def test_the_cause_of_a_stop_is_recorded_before_the_harness_ends(tmp_path: Path) -> None:
+    """The Host may leave while a harness still runs. The next one then tells the Agent why."""
+    async with _running(tmp_path) as lane:
+        closing, go_on = asyncio.Event(), asyncio.Event()
+
+        async def close() -> None:
+            closing.set()
+            _ = await go_on.wait()
+
+        lane.session.on_close = close
+        lane.stop.set()
+        _ = await asyncio.wait_for(closing.wait(), 5)
         row = open_turn(lane.writes)
-        assert row is not None and row.stop is not None, "the next Host tells the Agent why"
-        assert row.stop.cause is StopCause.RESTART and row.inbox_ids == tuple(lane.inputs)
+        assert row is not None and row.stop is not None and row.inbox_ids == tuple(lane.inputs)
+        assert row.stop.cause is StopCause.RESTART
+        go_on.set()
 
 
 async def test_a_harness_whose_close_fails_is_killed_before_the_host_ends(tmp_path: Path) -> None:
