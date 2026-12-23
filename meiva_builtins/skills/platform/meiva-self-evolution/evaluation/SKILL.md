@@ -19,7 +19,7 @@ usage is exactly what makes them valuable, and exactly what makes them hard:
 
 - **Real data, no ground truth.** A real trace carries no answer key. The
   labeler (`meiva_builtins/skills/platform/meiva-self-evolution/scripts/label.py`) only detects visible breakage (corrections,
-  re-prompts, exec failures), not correctness. Nothing in a trace says
+  re-prompts, tool failures), not correctness. Nothing in a trace says
   "this was the right output".
 - **Representative cases are naturally scarce.** Real usage is long-tailed:
   most runs exercise a few common patterns; the interesting ones — the

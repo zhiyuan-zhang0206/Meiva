@@ -1,30 +1,67 @@
 # Self-evolution collection
 
-`record.py` turns each run's inbounds, events and transcript into the
-dataset record, which feeds the loop described on the
-[skill page](meiva-self-evolution.md). A run's task text is the
-instruction it was working from, not merely the message that happened to land
-inside the collection window — most runs wake from a resurrect, a heartbeat,
-or a long-lived brief written days before the window opened.
-
-`record_inputs` captures each kind of fact before assembling immutable `RunInputs`:
-`event_facts`, `inbound_facts` and `transcript_facts` each own one conversion. Telemetry retains event names, scalar usage/code/duration facts and
-feature activation labels; unknown event names still contribute to evidence counts.
-Audit inputs retain names only, after loaded-skill validation used their raw payloads.
-Inbound and transcript rows become tuples of text and boolean facts. Skills and
-receipt counts are tuples too. Later changes to source dictionaries or rendered
-JSON cannot change that retained input or the result of building it again. Numeric
-conversion keeps the existing missing-field defaults and rejects malformed counts.
+`collect.py` builds the dataset that feeds the loop described on the
+[skill page](meiva-self-evolution.md). It reads through the `meiva` CLI only:
+`meiva agents ls` names every Agent in the cluster, and
+`meiva agents timeline` is paged from the start for each Agent that was active
+since the window opened. An Agent whose label starts with `TEST-` is left out
+unless `--agent` names it.
 
 Parent: [meiva-self-evolution skill — Mining regressions from real runs](meiva-self-evolution.md).
 
-Every record carries the instruction its run works from. A human source (`user`, plus the pre-2026-06-19 web console `ui:web`) outranks the agent's own spawner, which outranks a `schedule:` sender; the earliest message of the winning kind supplies the text verbatim, and `task_prompt_source` names the winner. Resurrect, heartbeat and restart inbounds are empty by construction, so a run driven by one falls through to the transcript's first human-authored message that is not the engine's system preamble — the inherited task, marked `transcript`. A task taken from a human message consumes exactly that message: every later human message is a follow-up or a correction, never a second task. `task_prompt_of` applies the transcript fallback at read time, so records written before this rule still expose the task their conversation shows.
+## Arguments
 
-`_inbounds_by_agent` merges two row sets in `created_at` order: the earliest chat from each source that can carry a task — the agent's spawner from `agents_meta`, a human source, any `schedule:` sender — which may predate the window, as a long-lived agent's brief always does; and every chat inbound inside `[window_from, window_to)` from a human or `agent:` source. Both queries take the caller's window instead of `now()`: a backfilled tile must read its own dates, not the day the backfill ran. Reading only those few historical rows keeps `corrections` and `peer_feedback` window-scoped instead of counting lifetime history, and a broadcast instruction stays visible without counting as a per-agent correction. Runtime notices from `shell:`, `watcher:` and `system` are not task origins and are never read as one.
+`--days N` (default 7) or `--from DATE`, with `--to DATE` (default now);
+`--agent ALIAS_OR_UUID` (repeatable); `--skill NAME` keeps only the runs that
+read that skill.
 
+## Output
 
-An idle agent's historical episode can still be complete after status
-normalization. A completed terminate command or a historical terminate audit
-must belong to the sampled window and end the latest admission. A completed
-turn and final output are required for an idle episode, including an episode
-closed by resource release.
+Each call writes two new files under `$MEIVA_HOME/self_evolution/dataset/`,
+readable by their owner only:
+
+- `<stamp>.jsonl`, one record per Agent that replied or called a tool inside
+  the window;
+- `<stamp>.coverage.json`, the window and everything that could not be read.
+
+The dataset holds real conversations and whatever secrets they contain. It
+stays in that directory.
+
+## Coverage
+
+Collection sums over hosts, so a missing part is named and never treated as
+normal. A host that does not answer, a roster row the CLI skipped, an Agent
+whose timeline cannot be read and an `--agent` name that matches nothing are
+listed in the coverage file, printed to stderr under `INCOMPLETE`, and make the
+command exit 1. The records that were read are still written.
+`incomplete_bodies` counts items of the recorded Agents whose body the timeline
+did not hold in full.
+
+## Record
+
+The fields are owned by `scripts/record_shape.py`.
+
+- The task is the first message that reached the Agent (from a person, a peer or
+  a schedule), however long before the window it arrived. A run with no such
+  message has `unknown_reason = "no_task"`.
+- Everything else comes from the items inside the window. Later messages from a
+  person are follow-ups, or corrections when they match a redirection keyword.
+  A peer other than the sender of the task counts as peer feedback when its
+  message matches such a keyword.
+- `tool_failures` and `ended_in_failure` use the timeline's `tool_is_error`. A
+  tool output that does not say is not counted either way.
+- `skills_touched` names the skills a tool call read: a suspicion, not proof the
+  Agent followed them.
+- `transcript` leaves reasoning out and cuts each line at 4000 characters.
+
+## Label
+
+`scripts/label.py` applies these rules in order:
+
+1. `unknown`: the record has an `unknown_reason`.
+2. `failed`: the last thing the Agent did was a failed turn or a failed tool
+   call, with no reply after it.
+3. `fumbled`: a correction, peer feedback, two or more follow-ups, tool
+   failures numbering at least three and at least a tenth of the turns, or three
+   or more compactions.
+4. `ok`: none of the above. It does not mean the work was good.
