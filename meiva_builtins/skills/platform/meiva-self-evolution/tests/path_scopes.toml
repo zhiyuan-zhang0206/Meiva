@@ -1,2 +1,2 @@
-"base.cluster.tests.machine_identity" = ["test_self_evolution_aggregate.py", "test_self_evolution_audit.py", "test_self_evolution_events_window.py", "test_self_evolution_label.py", "test_self_evolution_record.py", "test_self_evolution_report_unavailable.py", "test_self_evolution_rubric.py", "test_self_evolution_window_records.py"]
-"meiva.tests.fixtures.sdk" = ["test_self_evolution_aggregate.py", "test_self_evolution_audit.py", "test_self_evolution_events_window.py", "test_self_evolution_label.py", "test_self_evolution_record.py", "test_self_evolution_report_unavailable.py", "test_self_evolution_rubric.py", "test_self_evolution_window_records.py"]
+"base.cluster.tests.machine_identity" = ["test_self_evolution_label.py", "test_self_evolution_record.py"]
+"meiva.tests.fixtures.sdk" = ["test_self_evolution_label.py", "test_self_evolution_record.py"]

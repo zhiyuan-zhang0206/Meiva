@@ -145,9 +145,8 @@ is available through Meiva's capability index, not bundled with an external
 Guide copy; confirm its availability before choosing replay. It requires dataset trace
 records and a live agent identity for launch; it does not ingest the case JSON
 above, install a candidate skill snapshot, or resolve a bundle comparison for
-you. Its completion and efficiency scores are proxies, so also grade the
-task-specific checks. Respect its replay and leak-audit gates and the documented
-limits of isolation.
+you. It gives no score, so grade the task-specific checks yourself. Respect its
+replay and leak-audit gates and the documented limits of isolation.
 
 For authored cases or side-effecting workflows that this harness cannot replay,
 use the available execution surface with explicit test fixtures and equivalent

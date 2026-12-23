@@ -8,7 +8,6 @@ import pytest
 from meiva_builtins.skills.tests.skill_script import load_skill_script
 
 record_module = load_skill_script("platform", "meiva-self-evolution", "scripts", "record.py")
-rubric_module = load_skill_script("platform", "meiva-self-evolution", "scripts", "rubric.py")
 
 
 @pytest.fixture()
@@ -112,7 +111,7 @@ def _build(
     ("turns", "exec_failed", "expected"),
     [
         pytest.param(5, 3, "fumbled", id="short-worker-keeps-three-failure-floor"),
-        pytest.param(204, 13, "ok", id="agent-4731-iteration-failures-are-not-a-fumble"),
+        pytest.param(204, 13, "ok", id="long-worker-iteration-failures-are-not-a-fumble"),
     ],
 )
 def test_exec_failure_fumble_threshold_scales_with_turns(
@@ -402,7 +401,6 @@ def test_legacy_record_without_evidence_keeps_downstream_reads(record: Any) -> N
     assert legacy.get("evidence_grade") is None
     assert legacy.get("unknown_reason") is None
     assert record.label(legacy) == rec["label"]
-    assert rubric_module.scores(legacy) == rubric_module.scores(rec)
 
 
 def test_evidence_block_reports_prompt_source_and_inbound_counts(record: Any) -> None:

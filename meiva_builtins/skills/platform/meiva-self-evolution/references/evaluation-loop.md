@@ -11,9 +11,9 @@ The report tells the user what regressed. The evaluation loop goes further: it
 
 ```
 dataset  = training data      (real tasks + traces)
-rubric   = loss function      (completion + efficiency, in meiva_builtins/skills/platform/meiva-self-evolution/scripts/rubric.py)
+judgment = loss function      (a person reading before and after on the same tasks)
 skill    = the weights        (the SKILL.md text under test)
-iterate  = backpropagation    (measure -> propose edit -> re-measure -> keep the best)
+iterate  = backpropagation    (run -> propose edit -> re-run -> keep the better)
 ```
 
 For each skill that changed in the batch (or the full week on Monday), run this loop (2-3 rounds):
@@ -24,27 +24,19 @@ For each skill that changed in the batch (or the full week on Monday), run this 
    The case-selection standard (**strong / diverse / representative**) and the
    fine-grained anti-cheat trace audit are in the `evaluation` sub-skill — read
    it before setting up or scoring a case set.
-2. **Baseline.** Score the current skill by re-running those tasks with fresh
-   agents (see the async mechanics below). Record the mean `completion` /
-   `efficiency` / `overall`.
-3. **Propose.** Spawn an analysis worker to read the lowest-scoring traces plus
+2. **Baseline.** Re-run those tasks with fresh agents under the current skill
+   (see the async mechanics below) and keep the traces.
+3. **Propose.** Spawn an analysis worker to read the worst traces plus
    the skill text, and propose one concrete edit to the SKILL.md.
 4. **Edit.** Apply the proposed edit to the skill text (in a worktree).
-5. **Re-measure.** Re-run the same tasks with fresh agents. If the mean
-   `overall` went up, the edit is an improvement; if down, discard it.
-6. **Iterate.** Repeat 3-5 for 2-3 rounds, keeping the best-scoring version.
+5. **Compare.** Re-run the same tasks with fresh agents. Read before and after
+   side by side, task by task: was the task done correctly, and with how much
+   detour? Discard an edit that is not clearly better.
+6. **Iterate.** Repeat 3-5 for 2-3 rounds, keeping the best version.
    Open that as a PR for the user to review — never auto-merge.
 
 ### Running the replays (async — spawn then gather)
 
 A task run takes minutes, longer than one code block may run, so evaluation is two phases with a
 wait in between: spawn a fresh agent per task prompt with `meiva.agents.spawn`, launch a
-goal-watch watcher on them, and when they have idled score each run's record with `rubric.py`.
-
-Compare the mean `overall` before vs after your edit. `rubric.py`
-scores two dimensions in [0, 1]: **completion** (output produced,
-clean exec) and **efficiency** (few tokens/turns, no exec failures, no
-compaction, no re-prompts); `overall` weights completion higher.
-
-A run whose evidence grades below `complete` abstains instead of scoring — the
-rule is [score abstention](../docs/meiva-self-evolution.md).
+goal-watch watcher on them, and when they have idled read their timelines.

@@ -23,11 +23,11 @@ Run artifacts stay outside the package.
   pushy. Implicit activation is evaluated separately from an explicitly loaded
   or preloaded skill's task behavior.
 - **Harness boundary**: the case-file convention is not a new runtime API.
-  The existing self-evolution harness accepts replay-safe dataset records and
-  produces proxy scores; task correctness needs its own checks.
+  The existing self-evolution replay takes replay-safe dataset records and is
+  judged by reading the runs; task correctness needs its own checks.
 
 ## Key dependencies
 - [Skills index](../../README.md) — full skills catalog
 - [Skill System](../../../../meiva/skills/README.md) — created things land in this mechanism
 - [Extensions](../../../../docs/extensions/extensions.md) — boundary between skills and MCP servers
-- [Self-evolution](../meiva-self-evolution/docs/meiva-self-evolution.md) — existing trace replay, isolation limits, and proxy scoring
+- [Self-evolution](../meiva-self-evolution/docs/meiva-self-evolution.md) — existing trace replay and isolation limits

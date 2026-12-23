@@ -1,14 +1,8 @@
 [roots]
-"aggregate.py" = { kinds = ["clock", "argv"], why = "CLI entry passes current UTC timestamp into main(); it also reads its command line (argv) once, as the process entry" }
 "mine.py" = { kinds = ["clock", "home", "argv"], why = "CLI entry passes current UTC timestamp and the Meiva home it resolves into main() for default dataset resolution; it also reads its command line (argv) once, as the process entry" }
-"render_report.py" = { kinds = ["argv"], why = "Skill script entry: its __main__ block hands the process command line (sys.argv[1:]) to main()" }
 
 [purity]
-"audit.py" = "strict"
-"events_window.py" = "strict"
 "label.py" = "strict"
 "record.py" = "strict"
 "record_inputs.py" = "strict"
 "record_shape.py" = "strict"
-"scan_report.py" = "strict"
-"window_records.py" = "strict"

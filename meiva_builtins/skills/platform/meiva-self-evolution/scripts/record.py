@@ -17,7 +17,6 @@ from typing import NamedTuple, TypedDict
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from audit import LeakPaths, invalidated, scan
 from label import label
 from record_inputs import AgentMeta as AgentMeta
 from record_inputs import (
@@ -29,7 +28,7 @@ from record_inputs import (
 from record_inputs import event_facts as event_facts
 from record_inputs import inbound_facts as inbound_facts
 from record_inputs import transcript_facts as transcript_facts
-from record_shape import Evidence, LeakAuditEntry, PeerFeedback, Record, RecordBody
+from record_shape import Evidence, PeerFeedback, Record, RecordBody
 
 from base.lm.system_note import SYSTEM_NOTE_OPEN
 
@@ -290,17 +289,6 @@ def _event_stats(events: Sequence[EventFact]) -> _EventStats:
     )
 
 
-def _leak_fields(
-    code_bodies: list[str], agent_id: int, leak_paths: LeakPaths
-) -> tuple[list[LeakAuditEntry], bool]:
-    findings = scan(code_bodies, agent_id=agent_id, leak_paths=leak_paths)
-    audit = [
-        LeakAuditEntry(surface=finding.surface, evidence=finding.evidence, tool=finding.tool)
-        for finding in findings
-    ]
-    return audit, invalidated(findings)
-
-
 # meiva:note
 # The task prompt and its source, the follow-ups and corrections the user sent, and the peer
 # messages the label counts as corrective. `RecordBody` carries them as record fields.
@@ -397,10 +385,6 @@ def build_record(run: RunInputs) -> Record:
         "terminated": run.meta.status == "terminated",
         "duration_s": stats.duration_s,
     }
-    if run.leak_paths is not None:
-        record["leak_audit"], record["invalidated"] = _leak_fields(
-            stats.code_bodies, agent_id, run.leak_paths
-        )
     evidence = _evidence_block(run, stats, prompts, record["final_output"])
     record["evidence"] = evidence
     record["evidence_grade"], record["unknown_reason"] = _grade(
