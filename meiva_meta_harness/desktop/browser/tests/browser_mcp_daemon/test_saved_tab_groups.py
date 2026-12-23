@@ -6,6 +6,7 @@ from typing import Any
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser import page_lifecycle
 from meiva_meta_harness.desktop.browser.tests.browser_mcp_daemon.test_page_ledger_across_restarts import (
+    TTL,
     Rig,
     open_page,
 )
@@ -68,7 +69,8 @@ async def test_a_ledger_close_ungroups_a_page_whose_grouping_landed_after_the_la
             rig.browser.titles[target] = f"Meiva #{agent_uuid(7)}"
 
     rig.browser.on_state_read = grouping_lands
-    await page_lifecycle.release_agent_page(d, agent_uuid(7))
+    rig.wall.advance(TTL + 1)
+    assert await page_lifecycle.reap_expired_pages(d) == 1
 
     assert rig.browser.closed == [target]
     assert rig.browser.saved_groups == []

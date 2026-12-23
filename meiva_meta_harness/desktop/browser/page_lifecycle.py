@@ -1,15 +1,12 @@
 # meiva:note
-# Agent-owned page lifecycle: release on terminate + TTL sweep, across restarts.
+# Agent-owned page lifecycle: TTL sweep, across restarts.
 #
 # The browser-mcp daemon (``meiva_meta_harness.desktop.browser.mcp_daemon``) keys one Chrome page
 # per agent (``PageRegistry.affinity``). A worker agent opens a tab on its first
-# navigate; when the agent terminates it must not leave that tab (usually a dev
-# server pointing at a dead localhost port) in the user's shared Chrome. Two
-# mechanisms, both scoped to pages this stack created:
+# navigate; that tab (usually a dev server that later points at a dead localhost port)
+# must not stay in the user's shared Chrome for ever. The mechanism is scoped to pages
+# this stack created:
 #
-# - ``release_agent_page`` -- the deterministic close: the agent's process-exit
-#   hook sends a ``release_agent_page`` wire request and the daemon closes every
-#   page that agent created (wire handler ``handle_release_agent_page``).
 # - ``expired_page_reaper`` / ``reap_expired_pages`` -- the hard deadline and the
 #   only safety net: every page this stack CREATES (an
 #   explicit new_page, the auto-created page on a page-less first navigate, an
@@ -17,9 +14,7 @@
 #   ``now + DEFAULT_PAGE_TTL_SECONDS`` (24h), and the sweep
 #   closes the page once that deadline passes. Activity never extends the
 #   deadline; ``renew_agent_page`` (the ``renew_page`` tool) moves it to
-#   ``now + ttl`` explicitly, at most 24h per call. It is the only cleanup for the
-#   deaths that never reach the exit hook (SIGKILL / OOM / force-terminate) or a
-#   dev server that died under a live agent.
+#   ``now + ttl`` explicitly, at most 24h per call.
 #
 # The records outlive the daemon: the daemon restarts on every cluster update and
 # every upstream death while Chrome keeps running, so ``PageRegistry`` keeps one
@@ -70,15 +65,12 @@ from uuid import UUID
 from mcp import types
 
 from base import telemetry
-from base.api_contracts.identity import parse_agent_uuid
 from base.log import logger
-from meiva_meta_harness.desktop.browser.protocol import Response, WireRequest
 from meiva_meta_harness.desktop.browser.tab_groups.page_ledger import (
     MAX_GRANT_SECONDS,
     ExpiredPage,
     Reconciled,
     TabState,
-    agent_pages,
     is_taken,
     may_close,
     reconcile,
@@ -319,57 +311,6 @@ async def _close(daemon: PageDaemon, page: ExpiredPage) -> bool:
 
 
 # meiva:note
-# Drop affinity, closing every page this agent created. Called when the agent
-# terminates (wire method `release_agent_page`, sent by the termination cleanup
-# hook). Idempotent. A borrowed page is deselected without closing; every recorded
-# page owned by `agent_id` goes through `_close`, including pages created before a
-# daemon restart. The returned id is the closed current page (or the last closed page
-# this process knew the id of), or None. When Chrome's tabs cannot be read nothing is
-# closed and the affinity stays; the expiry sweep owns what is left.
-async def release_agent_page(daemon: PageDaemon, agent_id: UUID) -> int | None:
-    async with daemon._lock:
-        current_id = daemon.pages.get_agent_page(agent_id)
-        refreshed = await _reconciled(daemon)
-        if refreshed is None:
-            return None
-        closed_ids: list[int] = []
-        for page in agent_pages(daemon.pages.records, refreshed[1], agent_id):
-            page_id = daemon.pages.page_of_target(page.target_id)
-            try:
-                closed = await _close(daemon, page)
-            except _ChromeUnreadableError:
-                break
-            if closed and page_id is not None:
-                closed_ids.append(page_id)
-        daemon.pages.set_agent_page(agent_id, None)
-        if current_id in closed_ids:
-            return current_id
-        return closed_ids[-1] if closed_ids else None
-
-
-async def handle_release_agent_page(
-    daemon: PageDaemon, req: WireRequest, req_id: int | None
-) -> Response:
-    """Release affinity, closing created pages, on a ``release_agent_page`` request.
-
-    The request is a terminated agent's exit hook telling the service it is
-    done with the browser; the reply names the page that was closed (None for
-    a borrowed page or no affinity). A missing/aliased agent id is rejected at the protocol
-    edge — same guard as the daemon's ``call_tool``, so a JSON ``true`` can
-    never alias another agent's slot.
-    """
-    agent_id = req.get("agent_id")
-    if isinstance(agent_id, str):
-        page_id = await release_agent_page(daemon, parse_agent_uuid(agent_id))
-        return {"id": req_id, "ok": True, "result": {"page_id": page_id}}
-    return {
-        "id": req_id,
-        "ok": False,
-        "error": "release_agent_page requires a valid 'agent_id'",
-    }
-
-
-# meiva:note
 # The agent's current page. The first call of a daemon process for an agent restores the
 # page it had selected before the restart: its saved target is looked up in Chrome and in
 # the new upstream's listing, and re-selected only when both name exactly one tab with that
@@ -593,8 +534,8 @@ async def renew_agent_page(
 # Close recorded pages whose TTL deadline has passed. The pass reconciles the ledger
 # with Chrome first (`page_ledger.reconcile`: pages the user took, the due list),
 # then closes each due page through `_close` (fresh re-check, by target id). The
-# whole pass runs under the serial lock, so it cannot interleave with a renewal or
-# a release. Expiry is surfaced to the agent only by the page being gone: the next
+# whole pass runs under the serial lock, so it cannot interleave with a renewal.
+# Expiry is surfaced to the agent only by the page being gone: the next
 # page-scoped call hits the daemon's existing no-page path. Returns the number of
 # pages closed.
 async def reap_expired_pages(daemon: PageDaemon) -> int:

@@ -45,7 +45,6 @@ from meiva.mcps.config import (
     load_mcp_config,
 )
 from meiva.sdk_surface import attachment_transport, process_context
-from meiva.support.lifecycle import release_agent_chrome_pages as release_agent_chrome_pages
 
 # The module whose `call_raw` every tool call funnels through, text form and `raw` form alike.
 # The SDK call-counting wrapper replaces that attribute (`meiva/sdk_surface/call_counting.py`), so it reaches

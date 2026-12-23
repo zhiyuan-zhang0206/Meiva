@@ -384,7 +384,7 @@ async def test_socket_in_use_true_when_listener_present() -> None:
 async def test_agent_affinity_shares_page_across_connections() -> None:
     d, up = browser_daemon_with_fake_upstream()
     await d.call_tool_for_agent("new_page", {"url": "a"}, agent_uuid(7))
-    assert d.pages.get_agent_page(agent_uuid(7)) == 1
+    assert d.pages.affinity.get(agent_uuid(7)) == 1
     res = await d.call_tool_for_agent("take_snapshot", {}, agent_uuid(7))
     assert res.is_error is False
     assert ("select_page", {"pageId": 1}, 1) in up.calls
@@ -407,18 +407,18 @@ async def test_agent_affinity_repin_failure_drops_slot() -> None:
     up.selected = None
     res = await d.call_tool_for_agent("take_snapshot", {}, agent_uuid(7))
     assert res.is_error is True
-    assert d.pages.get_agent_page(agent_uuid(7)) is None
+    assert d.pages.affinity.get(agent_uuid(7)) is None
 
 
 async def test_agent_affinity_management_tools_update_slot() -> None:
     d, _up = browser_daemon_with_fake_upstream()
     await d.call_tool_for_agent("new_page", {"url": "a"}, agent_uuid(7))
     await d.call_tool_for_agent("new_page", {"url": "b"}, agent_uuid(7))
-    assert d.pages.get_agent_page(agent_uuid(7)) == 2
+    assert d.pages.affinity.get(agent_uuid(7)) == 2
     await d.call_tool_for_agent("select_page", {"pageId": 1}, agent_uuid(7))
-    assert d.pages.get_agent_page(agent_uuid(7)) == 1
+    assert d.pages.affinity.get(agent_uuid(7)) == 1
     await d.call_tool_for_agent("close_page", {"pageId": 1}, agent_uuid(7))
-    assert d.pages.get_agent_page(agent_uuid(7)) is None
+    assert d.pages.affinity.get(agent_uuid(7)) is None
 
 
 async def test_agent_affinity_accepts_integral_float_page_id() -> None:
@@ -426,7 +426,7 @@ async def test_agent_affinity_accepts_integral_float_page_id() -> None:
     await d.call_tool_for_agent("new_page", {"url": "a"}, agent_uuid(7))
     await d.call_tool_for_agent("new_page", {"url": "b"}, agent_uuid(7))
     await d.call_tool_for_agent("select_page", {"pageId": 1.0}, agent_uuid(7))
-    assert d.pages.get_agent_page(agent_uuid(7)) == 1
+    assert d.pages.affinity.get(agent_uuid(7)) == 1
 
 
 async def test_isolated_context_page_is_selected_and_recorded_without_a_group() -> None:
@@ -439,7 +439,7 @@ async def test_isolated_context_page_is_selected_and_recorded_without_a_group() 
         {"url": "https://discord.com/app", "isolatedContext": f"reg-{agent_uuid(7)}"},
         agent_uuid(7),
     )
-    assert d.pages.get_agent_page(agent_uuid(7)) == 1
+    assert d.pages.affinity.get(agent_uuid(7)) == 1
     record = d.pages.record_for_page(1)
     assert record is not None and record.owner == agent_uuid(7) and not record.grouped
     assert chrome(d).titles == {}
@@ -498,96 +498,6 @@ async def test_handle_client_agent_id_adopts_agent_page(tmp_path: Path) -> None:
     assert resp2["ok"] is True
     text = resp2["result"]["content"][0]["text"]
     assert "page 1" in text
-
-    server.close()
-    await server.wait_closed()
-    sock_path.unlink(missing_ok=True)
-
-
-async def test_release_agent_page_closes_only_that_agent() -> None:
-    d, up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "a1"}, agent_uuid(7))
-    await d.call_tool_for_agent("new_page", {"url": "a2"}, agent_uuid(7))
-    await d.call_tool_for_agent("new_page", {"url": "b"}, agent_uuid(8))
-    up.calls.clear()
-
-    page_id = await page_lifecycle.release_agent_page(d, agent_uuid(7))
-
-    assert page_id == 2
-    # meiva:note
-    # closed by target id, not through the upstream's close_page
-    assert up.calls == []
-    assert len(chrome(d).closed) == 2
-    assert 1 not in up.pages and 2 not in up.pages
-    assert up.pages == {3: "b"}
-    assert d.pages.get_agent_page(agent_uuid(7)) is None
-    assert d.pages.get_agent_page(agent_uuid(8)) == 3
-
-
-async def test_release_agent_page_idempotent_and_no_slot() -> None:
-    d, up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "a"}, agent_uuid(7))
-    up.calls.clear()
-
-    assert await page_lifecycle.release_agent_page(d, agent_uuid(7)) == 1
-    assert await page_lifecycle.release_agent_page(d, agent_uuid(7)) is None
-    assert await page_lifecycle.release_agent_page(d, agent_uuid(99)) is None
-    assert len(chrome(d).closed) == 1
-
-
-async def test_release_agent_page_keeps_slot_when_chrome_tabs_cannot_be_read() -> None:
-    d, up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "a"}, agent_uuid(7))
-    chrome(d).read_error = TimeoutError("wedged")
-    assert await page_lifecycle.release_agent_page(d, agent_uuid(7)) is None
-    assert d.pages.get_agent_page(agent_uuid(7)) == 1
-    assert up.pages == {1: "a"}
-    assert chrome(d).closed == []
-
-
-async def test_release_agent_page_wire_method() -> None:
-    import contextlib
-
-    up = FakeUpstream()
-    wire_daemon = new_daemon(up)
-    daemon_ref: list[ChromeMcpDaemon | None] = [wire_daemon]
-    sock_path = Path(tempfile.gettempdir()) / f"meiva-bmd-{uuid4().hex}.sock"
-    server = await asyncio.start_unix_server(
-        lambda r, w: handle_client(r, w, daemon_ref), path=sock_path
-    )
-    assert sock_path.exists()
-
-    async def roundtrip(payload: dict[str, Any]) -> dict[str, Any]:
-        reader, writer = await asyncio.open_unix_connection(path=sock_path)
-        writer.write((json.dumps(payload) + "\n").encode())
-        await writer.drain()
-        line = await reader.readline()
-        writer.close()
-        with contextlib.suppress(Exception):
-            await writer.wait_closed()
-        return json.loads(line)
-
-    await roundtrip(
-        {
-            "id": 1,
-            "method": "call_tool",
-            "tool": "new_page",
-            "args": {"url": "a"},
-            "agent_id": str(agent_uuid(7)),
-        }
-    )
-    resp = await roundtrip(
-        {"id": 2, "method": "release_agent_page", "agent_id": str(agent_uuid(7))}
-    )
-    assert resp["ok"] is True
-    assert resp["result"]["page_id"] == 1
-    released_daemon = daemon_ref[0]
-    assert released_daemon is not None
-    assert released_daemon.pages.get_agent_page(agent_uuid(7)) is None
-
-    bad = await roundtrip({"id": 3, "method": "release_agent_page"})
-    assert bad["ok"] is False
-    assert "agent_id" in bad["error"]
 
     server.close()
     await server.wait_closed()

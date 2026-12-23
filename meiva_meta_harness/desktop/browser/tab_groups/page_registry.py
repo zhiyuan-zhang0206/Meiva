@@ -60,9 +60,6 @@ class PageRegistry:
     def now(self) -> float:
         return self._clock.now().timestamp()
 
-    def get_agent_page(self, agent_id: UUID) -> int | None:
-        return self.affinity.get(agent_id)
-
     # meiva:note
     # A page of None also forgets the saved selection: there is nothing to restore.
     def set_agent_page(self, agent_id: UUID, page_id: int | None) -> None:

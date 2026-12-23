@@ -70,7 +70,7 @@ class PageRecord:
 
 
 # meiva:note
-# A recorded page that is past its deadline (or is being released).
+# A recorded page that is past its deadline.
 @dataclass(frozen=True)
 class ExpiredPage:
     target_id: str
@@ -168,18 +168,6 @@ def may_close(record: PageRecord, target_id: str, tabs: TabState) -> bool:
     if target_id not in tabs.pages or len(tabs.pages) <= 1:
         return False
     return not is_taken(record, target_id, tabs)
-
-
-# meiva:note
-# Every page ``agent_id`` created that Chrome still has.
-def agent_pages(
-    records: Mapping[str, PageRecord], tabs: TabState, agent_id: UUID
-) -> list[ExpiredPage]:
-    return [
-        ExpiredPage(t, agent_id, r.url, r.grouped)
-        for t, r in records.items()
-        if r.owner == agent_id and t in tabs.pages
-    ]
 
 
 # meiva:note

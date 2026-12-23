@@ -55,7 +55,7 @@ async def test_a_slow_call_costs_its_agent_the_call_and_nobody_the_browser() -> 
     assert not d.dead.is_set()
     # meiva:note
     # the page stays selected
-    assert d.pages.get_agent_page(agent_uuid(7)) == 1
+    assert d.pages.affinity.get(agent_uuid(7)) == 1
     assert not (await d.call_tool_for_agent("take_snapshot", {}, agent_uuid(7))).is_error
 
 
