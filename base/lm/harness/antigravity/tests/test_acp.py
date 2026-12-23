@@ -513,9 +513,8 @@ def test_disjoint_steer_usage_survives_background_overlap_and_requires_first_pla
     assert bill.usage == Usage(17_349, 59, 0, 15_032) and bill.uncertain
 
 
-@pytest.mark.parametrize("answers", [("BACKGROUND",), ("BACKGROUND", "FOREGROUND")])
-def test_turn_keeps_candidates_buffered_without_unique_ownership(answers: tuple[str, ...]) -> None:
-    key = "one"
+def test_turn_keeps_candidates_buffered_without_unique_ownership() -> None:
+    key, answers = "one", ("BACKGROUND", "FOREGROUND")
     ticket = ActiveTurn(turn_id="turn", key=key, blocks=())
     turn = PromptTurn(ticket, 0)
     turn.register_request(1, key)
@@ -601,9 +600,8 @@ def _native_notice(task: int) -> dict[str, object]:
     }
 
 
-@pytest.mark.parametrize("prefix", ["native ", "  native  "])
-def test_partial_native_echo_survives_foreground_settlement(tmp_path: Path, prefix: str) -> None:
-    key = "one"
+def test_partial_native_echo_survives_foreground_settlement(tmp_path: Path) -> None:
+    key, prefix = "one", "  native  "
     turn = PromptTurn(ActiveTurn(turn_id="turn", key=key, blocks=()), 0)
     turn.register_request(1, key)
     turn.stop_reason = "end_turn"

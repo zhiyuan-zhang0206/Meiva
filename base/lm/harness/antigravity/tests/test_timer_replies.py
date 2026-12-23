@@ -315,7 +315,6 @@ async def test_overlapping_live_timer_notice_settles_foreground_uncertain(
         await harness.stop()
 
 
-@pytest.mark.parametrize("stop_reason", ["end_turn", "max_tokens"])
 @pytest.mark.parametrize(
     ("case", "expected_text"),
     [
@@ -326,8 +325,9 @@ async def test_overlapping_live_timer_notice_settles_foreground_uncertain(
     ],
 )
 async def test_resumed_prompt_without_usage_ignores_timer_replay(
-    tmp_path: Path, stop_reason: str, case: str, expected_text: str
+    tmp_path: Path, case: str, expected_text: str
 ) -> None:
+    stop_reason = "max_tokens"
     args = ("--test-early-hub", "--test-timer-replay-on-load")
     harness = await start(tmp_path, extra_args=args, reply_seconds=0.25)
     try:

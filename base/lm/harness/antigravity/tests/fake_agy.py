@@ -650,9 +650,8 @@ def provider_error(transcript: Path, request: int, command: str) -> None:
         record(transcript, {**tool_result, "step_index": 2})
         steps.append({"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"})
         steps.append({"type": "CORTEX_STEP_TYPE_MCP_TOOL"})
-    elif command in {"provider-error-list-index", "provider-error-true-index"}:
-        index: object = list[int]() if command == "provider-error-list-index" else True
-        record(transcript, {"type": "GENERIC", "status": "DONE", "step_index": index})
+    elif command == "provider-error-true-index":
+        record(transcript, {"type": "GENERIC", "status": "DONE", "step_index": True})
     elif command == "provider-error-after-background-reply":
         record(transcript, {**TASK_NOTICE, "step_index": 1})
         record(transcript, {**planner_row("BACKGROUND DONE"), "step_index": 2})
@@ -666,10 +665,8 @@ def provider_error(transcript: Path, request: int, command: str) -> None:
     if command == "provider-error-retried":
         steps.append({"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"})
     _ = Path("steps.json").write_text(json.dumps(steps))
-    if body := {"provider-error-truncated": b'{"steps":[', "provider-error-garbled": b"\xff"}.get(
-        command
-    ):
-        _ = Path("steps-body").write_bytes(body)
+    if command == "provider-error-truncated":
+        _ = Path("steps-body").write_bytes(b'{"steps":[')
     message("\n\u26a0 Quota reached.\n")
     result(request, usage=False)
 

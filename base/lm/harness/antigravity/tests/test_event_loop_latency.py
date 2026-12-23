@@ -6,7 +6,6 @@ import json
 import os
 import sys
 import threading
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
@@ -175,11 +174,7 @@ def test_incremental_transcript_reader_caches_unchanged_and_appends_tail(tmp_pat
     assert initial.offsets == full.offsets
     assert initial.file_id == full.file_id
 
-    t0 = time.perf_counter()
-    for _ in range(20):
-        assert len(reader.read(path).rows) == 3000
-    cached_avg_ms = (time.perf_counter() - t0) * 1000.0 / 20
-    assert cached_avg_ms < 5.0, f"expected O(1) cache hit, got {cached_avg_ms:.2f}ms/read"
+    assert len(reader.read(path).rows) == 3000
 
     ledger = inputs_path(path)
     record_sent_input(

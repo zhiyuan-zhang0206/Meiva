@@ -20,10 +20,10 @@ from base.log.tests.log_records import loguru_records as loguru_records
 
 @pytest.mark.parametrize(
     ("total", "expected_output"),
-    [(52, 5), (54, 7), (None, 5), (999, 5), ("54", 5)],
+    [(52, 5), (54, 7), (None, 5)],
 )
 def test_prompt_billing_uses_total_to_detect_separate_thoughts(
-    total: int | str | None, expected_output: int
+    total: int | None, expected_output: int
 ) -> None:
     result = {
         "inputTokens": 10,

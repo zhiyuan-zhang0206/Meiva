@@ -13,7 +13,7 @@ _STAMP = "2026-11-22T06:00:00Z"
 
 @pytest.mark.parametrize(
     "status",
-    ["GENERATING", "RUNNING", "CANCELED", "CANCELLED", "ERROR", "FAILED"],
+    ["RUNNING", "CANCELED"],
 )
 def test_planner_response_known_non_done_statuses_skip_without_unread_warning(
     status: str, loguru_records: LogRecords

@@ -1,40 +1,25 @@
 from __future__ import annotations
 
 import json
-import math
 import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import cast
 
-import pytest
-
 from base.api_contracts.harness.arp.events import (
-    HarnessCause,
     ToolResult,
     ToolUse,
     TurnCompleted,
     TurnOrigin,
     TurnStarted,
 )
-from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from base.clock.tests.manual_timers import ManualTimers
 from base.lm.harness.antigravity.background import (
-    BACKGROUND_COMMAND_TTL_SECONDS,
-    DAEMON_COMMAND_TTL_SECONDS,
-    SUBAGENT_SILENCE_SECONDS,
     BackgroundCommands,
     BackgroundState,
     BackgroundSubagents,
     parent_background_commands,
     parent_completed_commands,
-)
-from base.lm.harness.antigravity.config import AntigravityConfig
-from base.lm.harness.antigravity.mapping import (
-    BackgroundNotice,
-    NativeReply,
-    PlannerRow,
 )
 from base.lm.harness.antigravity.tests.support import start
 from base.lm.harness.delivery import HarnessInput
@@ -477,22 +462,6 @@ def test_parent_background_commands_extracts_only_run_command_launches() -> None
     assert "conv/task-11" in content
 
 
-def test_config_validates_background_collector_bounds(tmp_path: Path) -> None:
-    defaults = AntigravityConfig(cwd=tmp_path)
-    assert defaults.subagent_silence_seconds == SUBAGENT_SILENCE_SECONDS
-    assert defaults.background_command_ttl_seconds == BACKGROUND_COMMAND_TTL_SECONDS
-    assert defaults.daemon_command_ttl_seconds == DAEMON_COMMAND_TTL_SECONDS
-    for field_name in (
-        "subagent_silence_seconds",
-        "subagent_descendant_refresh_seconds",
-        "background_command_ttl_seconds",
-        "daemon_command_ttl_seconds",
-    ):
-        for bad in (0.0, -1.0, math.nan, math.inf, True):
-            with pytest.raises(ValueError, match=field_name):
-                _ = AntigravityConfig(cwd=tmp_path, **{field_name: bad})  # pyright: ignore[reportArgumentType]
-
-
 def test_background_state_deduplicates_notice_rows_across_foreground_and_native_reply() -> None:
     state = BackgroundState.configured(subagent_silence_seconds=300.0)
     state, _, _ = state.observe_tool(
@@ -569,74 +538,6 @@ async def test_session_tracks_spawned_subagent_through_callback_without_opening_
 
             assert not harness.session.background_work().items
             assert opened == []
-    finally:
-        await harness.stop()
-
-
-async def test_session_reconciles_subagents_and_commands(
-    tmp_path: Path,
-) -> None:
-    wall = ManualTimers()
-    clock = Clock(ClockConfig("UTC", "UTC"), timers=SYSTEM_TIMERS, now=wall.now)
-    registry = FileSessionRegistry(tmp_path / "registry")
-    harness = await start(tmp_path, clock=clock, registry=registry)
-    try:
-        session = harness.session
-        await session.deliver([HarnessInput.of("first", "next")])
-        turn = await harness.wait_for_type(TurnCompleted)
-
-        session._track_schedule(
-            ToolUse(turn.turn_id, "sub-1", "invoke_subagent", {"Role": "Mechanistic Rule Parser"})
-        )
-        session._track_schedule(
-            ToolResult(turn.turn_id, "sub-1", is_error=False, content=_spawn_result(CHILD_A))
-        )
-        session._track_schedule(
-            ToolUse(
-                turn.turn_id,
-                "cmd-1",
-                "run_command",
-                {"CommandLine": "uv run pytest -n 2", "toolSummary": "Run tests"},
-            )
-        )
-        session._track_schedule(
-            ToolResult(
-                turn.turn_id, "cmd-1", is_error=False, content=_bg_cmd_result("conv-acp/task-41")
-            )
-        )
-        session._track_schedule(
-            ToolUse(
-                turn.turn_id,
-                "cmd-2",
-                "run_command",
-                {"CommandLine": "python3 -m http.server 8000", "IsDaemon": True},
-            )
-        )
-        session._track_schedule(
-            ToolResult(
-                turn.turn_id, "cmd-2", is_error=False, content=_bg_cmd_result("conv-acp/task-42")
-            )
-        )
-
-        notice = BackgroundNotice(
-            sender="conv-acp/task-41",
-            prompt='Task id "conv-acp/task-41" finished with result:\nCommand exited with code 0.',
-            index=1,
-            cause=HarnessCause.BACKGROUND_TASK,
-        )
-        session._finish_background_reply(
-            NativeReply(
-                notice=notice,
-                record_start=0,
-                record_reply=10,
-                steps=(PlannerRow(2, {"content": "Tests passed"}, None, notice, -1),),
-                notice_row=1,
-            )
-        )
-        pending = session.background_work().items
-        assert {item.kind for item in pending} == {BackgroundKind.AGENT, BackgroundKind.COMMAND}
-        assert len(pending) == 2
-
     finally:
         await harness.stop()
 

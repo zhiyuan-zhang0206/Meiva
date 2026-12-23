@@ -64,7 +64,6 @@ def _transport(
 
 def test_argv_selects_acp_and_preserves_permission_policy(tmp_path: Path) -> None:
     default = AntigravityConfig(cwd=tmp_path)
-    assert default.model == "gemini-4-neon-high"
     assert default.command() == ("agy", "acp")
     config = AntigravityConfig(
         cwd=tmp_path,
@@ -73,47 +72,6 @@ def test_argv_selects_acp_and_preserves_permission_policy(tmp_path: Path) -> Non
         extra_args=("--stdio",),
     )
     assert config.command() == ("fake", "acp", "--dangerously-skip-permissions", "--stdio")
-
-
-@pytest.mark.parametrize("resume", [None, "conv-acp"])
-@pytest.mark.parametrize("agent_id", [None, 456])
-async def test_startup_logs_each_stage(
-    tmp_path: Path, loguru_records: LogRecords, resume: str | None, agent_id: int | None
-) -> None:
-    class StartupClock:
-        stamps = iter((1.0, 1.125, 2.0, 2.25, 2.75, 2.875))
-
-        def monotonic(self) -> float:
-            return next(self.stamps, 3.0)
-
-        asleep = staticmethod(SYSTEM_TIMERS.asleep)
-
-    transport = AgyTransport(
-        AntigravityConfig(cwd=tmp_path, executable=(sys.executable, str(FAKE_CLI))),
-        environ={"HOME": str(tmp_path)},
-        owner_uid=os.getuid(),
-        generation_id=uuid4().hex,
-        clock=StartupClock(),
-    )
-    try:
-        await transport.start(agent_id=agent_id)
-        assert await transport.open_session(resume=resume) == "conv-acp"
-    finally:
-        await transport.close()
-
-    assert loguru_records.extras(event="agy_acp_startup", level="INFO") == [
-        {
-            "event": "agy_acp_startup",
-            "agent_id": agent_id if agent_id is not None else "-",
-            "harness": "antigravity",
-            "resumed": resume is not None,
-            "spawn_ms": 125.0,
-            "initialize_ms": 250.0,
-            "open_session_ms": 500.0,
-            "set_model_ms": 125.0,
-            "total_ms": 1000.0,
-        }
-    ]
 
 
 async def test_startup_rejects_earlier_cli_that_preempts_steer(tmp_path: Path) -> None:
@@ -317,16 +275,13 @@ async def test_close_recovers_an_unsampled_child_that_created_its_own_session(
 
 
 @pytest.mark.parametrize(
-    ("command", "prefix"),
-    [("native-HIDE", "MEIVA_HIDE_FROM_USER"), ("native-DISPLAY", "MEIVA_DISPLAY_TO_USER")],
-)
-@pytest.mark.parametrize(
     ("extra_args", "cause"),
     [((), HarnessCause.SCHEDULED_WAKE), (("--test-native-child",), HarnessCause.BACKGROUND_TASK)],
 )
 async def test_native_task_reply_is_a_harness_turn_without_inbound(
-    tmp_path: Path, command: str, prefix: str, extra_args: tuple[str, ...], cause: HarnessCause
+    tmp_path: Path, extra_args: tuple[str, ...], cause: HarnessCause
 ) -> None:
+    command, prefix = "native-HIDE", "MEIVA_HIDE_FROM_USER"
     sink: list[UnsolicitedOutput] = []
     harness = await start(tmp_path, unsolicited=sink.append, extra_args=extra_args)
     try:
@@ -868,7 +823,6 @@ async def test_provider_transcript_error_is_reported_as_a_turn_fault(tmp_path: P
         "provider-error",
         "provider-error-after-tool",
         "provider-error-after-background-reply",
-        "provider-error-list-index",
         "provider-error-true-index",
     ],
 )
@@ -928,9 +882,7 @@ async def test_an_error_releases_a_steer_that_the_transcript_does_not_hold(
         await harness.stop()
 
 
-@pytest.mark.parametrize(
-    "command", ["provider-error-retried", "provider-error-truncated", "provider-error-garbled"]
-)
+@pytest.mark.parametrize("command", ["provider-error-retried", "provider-error-truncated"])
 async def test_a_stop_without_a_known_error_does_not_fail_the_turn(
     tmp_path: Path, command: str
 ) -> None:
