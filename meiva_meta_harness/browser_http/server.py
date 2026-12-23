@@ -13,6 +13,8 @@ from pathlib import Path
 import uvicorn
 from fastapi import APIRouter, FastAPI, HTTPException, Response
 from pydantic import TypeAdapter, ValidationError
+from uvicorn.protocols.http.h11_impl import H11Protocol
+from uvicorn.protocols.http.httptools_impl import HttpToolsProtocol
 
 from base.api_contracts.conversation.open_question import QuestionsChanged
 from base.clock import Clock
@@ -22,10 +24,12 @@ from meiva_meta_harness.browser_http.contracts.user_capability import HostLocalA
 from meiva_meta_harness.host.net.browser_origins import local_browser_origins
 
 from .app import CallHost, build_browser_fastapi_app, with_release_header
+from .file_media import OpenFileStream
 from .live_chat import OpenConversationStream
 
 _log = logging.getLogger(__name__)
 _SHUTDOWN_TIMEOUT_S = 5.0
+_SHUTDOWN_POLL_S = 0.05
 # Enough for any error a Host route writes; a longer body is not one.
 _LOGGED_FAILURE_BYTES = 1000
 
@@ -149,15 +153,38 @@ class EmbeddedUvicornServer(uvicorn.Server):
             ) from error
 
 
-async def _stop_browser_server(server: uvicorn.Server, task: asyncio.Task[None]) -> None:
+def _streaming(connection: object) -> bool:
+    """The answer has begun and its end is not known: a file, a live chat or a proxied page."""
+    if not isinstance(connection, (H11Protocol, HttpToolsProtocol)):
+        return False
+    cycle = connection.cycle
+    # A connection that has asked nothing yet has no cycle, whatever its type says.
+    return bool(cycle and cycle.response_started and not cycle.response_complete)
+
+
+async def stop_browser_server(
+    server: uvicorn.Server, task: asyncio.Task[None], *, drain_s: float = _SHUTDOWN_TIMEOUT_S
+) -> None:
+    """Cut the streams, give other answers `drain_s` to finish, then cut those too.
+
+    A cut connection is what a browser that went away looks like: the answer ends and releases what
+    it holds, also when its reader had paused and nothing could be written.
+    """
     server.should_exit = True
-    try:
-        await asyncio.wait_for(task, timeout=_SHUTDOWN_TIMEOUT_S)
-    except TimeoutError:
-        server.force_exit = True
-        _ = task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+    state = server.server_state
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout(drain_s):
+            while not task.done():
+                for connection in filter(_streaming, tuple(state.connections)):
+                    connection.transport.abort()
+                _ = await asyncio.wait({task}, timeout=_SHUTDOWN_POLL_S)
+    for connection in tuple(state.connections):
+        connection.transport.abort()
+    requests = tuple(state.tasks)
+    for request in requests:
+        _ = request.cancel()
+    _ = await asyncio.gather(*requests, return_exceptions=True)
+    await task
 
 
 def build_browser_listener_app(
@@ -167,6 +194,7 @@ def build_browser_listener_app(
     mcp_router: APIRouter,
     clock: Clock,
     open_conversation: OpenConversationStream | None = None,
+    open_file: OpenFileStream | None = None,
 ) -> FastAPI:
     return build_browser_fastapi_app(
         local_route_caller(routes),
@@ -181,6 +209,7 @@ def build_browser_listener_app(
         web_upstream_port=browser.web_upstream_port,
         updating=browser.updating,
         open_conversation=open_conversation,
+        open_file=open_file,
     )
 
 
@@ -193,6 +222,7 @@ async def maybe_start_browser_server(
     mcp_router: APIRouter,
     clock: Clock,
     open_conversation: OpenConversationStream | None = None,
+    open_file: OpenFileStream | None = None,
 ) -> None:
     if browser is None:
         return
@@ -204,6 +234,7 @@ async def maybe_start_browser_server(
             mcp_router=mcp_router,
             clock=clock,
             open_conversation=open_conversation,
+            open_file=open_file,
         )
     )
     release = f"rel-{browser.commit_sha}" if browser.commit_sha is not None else "unknown"
@@ -226,5 +257,5 @@ async def maybe_start_browser_server(
                 f"Browser HTTP listener failed to bind {browser.host}:{browser.port}"
             )
         await asyncio.sleep(0.01)
-    _ = listeners.push_async_callback(_stop_browser_server, server, task)
+    _ = listeners.push_async_callback(stop_browser_server, server, task)
     _log.info("Agent Host browser HTTP ready on %s:%s", browser.host, browser.port)

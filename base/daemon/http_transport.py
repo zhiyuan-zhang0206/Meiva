@@ -13,9 +13,11 @@ import json
 import logging
 import math
 import re
+import socket
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import partial
+from typing import Self
 
 from base.host.net.auth import verify_bearer_digest
 
@@ -27,6 +29,9 @@ RouteHandler = Callable[[bytes], Awaitable[tuple[int, bytes, str]]]
 class IteratorBody:
     chunks: AsyncIterator[bytes]
     close: Callable[[], Awaitable[None]]
+    # How long one write may stay blocked; None keeps the transport's own limit. A reader that
+    # pauses on purpose (a paused video) needs longer. A closed connection ends the stream anyway.
+    write_timeout_s: float | None = None
 
 
 # meiva:note
@@ -47,6 +52,7 @@ _log = logging.getLogger("base.daemon.http_transport")
 _HEAD_TIMEOUT_S = 2.0
 _BODY_TIMEOUT_S = 10.0
 _WRITE_BLOCKED_TIMEOUT_S = 30.0
+_DRAIN_TIMEOUT_S = 5.0
 
 GZIP_MIN_BYTES = 1024
 GZIP_LEVEL = 5
@@ -141,7 +147,7 @@ class _Served:
     body_slots: Mapping[tuple[str, str], asyncio.Semaphore]
     keep_alive: KeepAlive | None
     gzip_routes: frozenset[tuple[str, str]]
-    serving: Callable[[], bool]
+    stopping: asyncio.Event
 
 
 def _header_value(header_lines: list[bytes], name: bytes) -> str | None:
@@ -307,9 +313,9 @@ async def _read_and_dispatch(
     return _Response(answer.status, answer.body, answer.content_type, answer.headers, drained=True)
 
 
-async def _write(writer: asyncio.StreamWriter, data: bytes) -> None:
+async def _write(writer: asyncio.StreamWriter, data: bytes, timeout_s: float | None = None) -> None:
     writer.write(data)
-    await asyncio.wait_for(writer.drain(), timeout=_WRITE_BLOCKED_TIMEOUT_S)
+    await asyncio.wait_for(writer.drain(), timeout=timeout_s or _WRITE_BLOCKED_TIMEOUT_S)
 
 
 async def _send(writer: asyncio.StreamWriter, response: _Response, *, keep_alive: bool) -> bool:
@@ -321,8 +327,9 @@ async def _send(writer: asyncio.StreamWriter, response: _Response, *, keep_alive
     await _write(writer, head)
     async for chunk in body.chunks:
         if chunk:
-            await _write(writer, f"{len(chunk):x}\r\n".encode("ascii") + chunk + b"\r\n")
-    await _write(writer, b"0\r\n\r\n")
+            framed = f"{len(chunk):x}\r\n".encode("ascii") + chunk + b"\r\n"
+            await _write(writer, framed, body.write_timeout_s)
+    await _write(writer, b"0\r\n\r\n", body.write_timeout_s)
     return True
 
 
@@ -355,7 +362,7 @@ def _reusable(request: _Request, response: _Response, served: _Served, *, nth: i
         and not isinstance(response.body, IteratorBody)
         and response.status < 400
         and nth + 1 < keep_alive.max_requests
-        and served.serving()
+        and not served.stopping.is_set()
         and request.wants_keep_alive
         and (response.drained or request.content_length == 0)
     )
@@ -377,37 +384,41 @@ async def _exchange(
         response = _json_response(400, {"error": str(exc)})
         reusable = False
     if isinstance(response.body, IteratorBody):
-        await _send_iterator(reader, writer, response, response.body, serving=served.serving)
+        await _send_iterator(reader, writer, response, response.body, stopping=served.stopping)
         return False
     return await _send(writer, response, keep_alive=reusable) and reusable
 
 
-async def _stopped(serving: Callable[[], bool]) -> None:
-    while serving():
-        await asyncio.sleep(_POLL_S)
+async def _stream(writer: asyncio.StreamWriter, response: _Response) -> None:
+    _ = await _send(writer, response, keep_alive=False)
+    writer.close()
+    await writer.wait_closed()
 
 
 # meiva:note
-# A stream has no end of its own, so it also ends when the server stops: closing the server waits for every open connection, and one viewer would keep the process from exiting.
+# A stream may have no end of its own, and its reader may have paused, so it is cut when the server
+# stops: closing the server waits for every open connection, and one viewer would keep the process
+# from exiting. Until the last byte has left, the stream is not over.
 async def _send_iterator(
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
     response: _Response,
     body: IteratorBody,
     *,
-    serving: Callable[[], bool],
+    stopping: asyncio.Event,
 ) -> None:
     try:
         async with asyncio.TaskGroup() as tasks:
             disconnect = tasks.create_task(reader.read(1))
-            send = tasks.create_task(_send(writer, response, keep_alive=False))
-            stopped = tasks.create_task(_stopped(serving))
+            send = tasks.create_task(_stream(writer, response))
+            stopped = tasks.create_task(stopping.wait())
             running = (disconnect, send, stopped)
             _ = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
+            sent = send.done()
             for task in running:
                 _ = task.cancel()
-    except* (ConnectionError, TimeoutError) as error:
-        _log.debug("Stream connection ended: %s", error)
+        if not sent:
+            raise ConnectionAbortedError("the stream was cut off")
     finally:
         await body.close()
 
@@ -423,10 +434,45 @@ async def _serve_connection(
             timeout_s=keep_alive.idle_seconds
             if waiting_for_next and keep_alive
             else _HEAD_TIMEOUT_S,
-            serving=served.serving if waiting_for_next else _always,
+            serving=(lambda: not served.stopping.is_set()) if waiting_for_next else _always,
         )
         if head is None or not await _exchange(reader, writer, head, served, nth=nth):
             return
+
+
+@dataclass(frozen=True, slots=True)
+class DaemonServer:
+    """A bound listener and the connections it accepted, which end with it."""
+
+    listener: asyncio.Server
+    connections: set[asyncio.Task[None]]
+    stopping: asyncio.Event
+    drain_s: float
+
+    @property
+    def sockets(self) -> tuple[socket.socket, ...]:
+        return self.listener.sockets
+
+    def close(self) -> None:
+        """Accept nothing more, and cut the streams and the idle connections."""
+        self.listener.close()
+        self.stopping.set()
+
+    async def wait_closed(self) -> None:
+        """After `close`: give the answers in progress `drain_s` to finish, then cut them too."""
+        if self.connections:
+            _, late = await asyncio.wait(self.connections, timeout=self.drain_s)
+            for connection in late:
+                _ = connection.cancel()
+            _ = await asyncio.gather(*late, return_exceptions=True)
+        await self.listener.wait_closed()
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        self.close()
+        await self.wait_closed()
 
 
 async def start_daemon_http(
@@ -441,9 +487,11 @@ async def start_daemon_http(
     body_slots: Mapping[tuple[str, str], asyncio.Semaphore] | None = None,
     keep_alive: KeepAlive | None = None,
     gzip_routes: frozenset[tuple[str, str]] = frozenset(),
-) -> asyncio.Server:
+    drain_s: float = _DRAIN_TIMEOUT_S,
+) -> DaemonServer:
     """Bind only the explicitly supplied routes and health response."""
-    server: asyncio.Server | None = None
+    stopping = asyncio.Event()
+    connections: set[asyncio.Task[None]] = set()
     served = _Served(
         routes=dict(extra_routes) if extra_routes else {},
         bearer_routes=dict(bearer_routes or {}),
@@ -453,32 +501,36 @@ async def start_daemon_http(
         body_slots=dict(body_slots or {}),
         keep_alive=keep_alive,
         gzip_routes=gzip_routes,
-        serving=lambda: server is None or server.is_serving(),
+        stopping=stopping,
     )
 
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        clean = False
+        closed = False
         try:
             # Client disconnected early / did not send valid HTTP — silent drop;
-            # the caller (healthcheck / SDK) takes the outer fallback. The
-            # finally still closes our writer.
+            # the caller (healthcheck / SDK) takes the outer fallback.
             with contextlib.suppress(
                 TimeoutError,
                 asyncio.IncompleteReadError,
                 ConnectionError,
                 asyncio.LimitOverrunError,
             ):
-                await _serve_connection(reader, writer, served)
-                clean = True
+                if not stopping.is_set():
+                    await _serve_connection(reader, writer, served)
+                    writer.close()
+                    await writer.wait_closed()
+                    closed = True
         finally:
-            if not clean:
+            if not closed:
                 writer.transport.abort()
-            writer.close()
-            with contextlib.suppress(ConnectionError):
-                await writer.wait_closed()
+
+    def accept(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        connection = asyncio.create_task(handle(reader, writer))
+        connections.add(connection)
+        connection.add_done_callback(connections.discard)
 
     # Default bind 127.0.0.1 — healthcheck / local RPC; no LAN port. The
     # ops server overrides host=0.0.0.0 so the gateway can
     # reach its POST /ops route over the private network (same posture as the gateway).
-    server = await asyncio.start_server(handle, host=host, port=port)
-    return server
+    listener = await asyncio.start_server(accept, host=host, port=port)
+    return DaemonServer(listener, connections, stopping, drain_s)

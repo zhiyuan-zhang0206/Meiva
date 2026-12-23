@@ -97,13 +97,16 @@ async function readSigned(
       response.headers.get("X-Meiva-Inbox-Disposition") === INBOX_REJECTED_BEFORE_ADMISSION;
     const details = validateBrowserError(issue) ? issue : undefined;
     const code = details?.code ?? undefined;
-    const files = /\/files\/(?:list|content|raw)\?/.test(path);
+    const files = /\/files\/(?:list|content)\?/.test(path);
     const schedules = path.startsWith(SCHEDULES_API);
     const createAgent = path === AGENTS && body !== undefined;
     const message = code === "file_is_directory" ? "Directories cannot be opened as a file." :
       code === "file_unreadable" ? "This file is not readable." :
       code === "file_invalid_request" ? "This file path or request is invalid." :
       code === "file_changed" ? "The file changed while it was being read. Try again." :
+      code === "file_host_timeout" ? "The agent's host did not answer in time. Try again." :
+      code === "file_host_failed" ? "The agent's host could not read the file." :
+      code === "agent_not_found" ? "This agent was not found on any machine." :
       code === "request_verification_failed" ? "The node could not verify the Chat request." :
       code === "open_question" ? "Answer or skip the open question before hiding the agent." :
       createAgent && details?.error ? details.error :

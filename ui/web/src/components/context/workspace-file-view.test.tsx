@@ -1,4 +1,4 @@
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
@@ -26,15 +26,14 @@ function response(fields: Omit<WorkspaceFileResponse, "root" | "modified_at"> & 
   return { root, modified_at: "2026-11-07T12:00:00Z", ...fields };
 }
 
-function show(path: string, read: () => Promise<WorkspaceFileResponse>, { lineRange, file }: {
+function show(path: string, read: () => Promise<WorkspaceFileResponse>, { lineRange }: {
   lineRange?: string;
-  file?: () => Promise<Blob>;
 } = {}) {
   return renderWithBrowser(
     <WorkspaceFileView
       target={{ path, lineRange }}
       user={{ scope: "agent:node:1", choose: vi.fn(), workspace: {
-        list: vi.fn(), content: vi.fn(read), file: vi.fn(file ?? (() => Promise.resolve(new Blob(["media"])))),
+        list: vi.fn(), content: vi.fn(read), url: vi.fn((target: string) => `/media?path=${target}`),
       } }}
     />,
     { wrapper: TestWrapper },
@@ -100,7 +99,7 @@ describe("WorkspaceFileView", () => {
     const show = (scope: string, sourceItemId: string, content: typeof firstRead) => (
       <WorkspaceFileView key={scope}
         target={{ path: resource, sourceItemId, anchor: "real-heading" }}
-        user={{ scope, workspace: { list: vi.fn(), file: vi.fn(), content }, choose: vi.fn() }} />
+        user={{ scope, workspace: { list: vi.fn(), url: vi.fn(), content }, choose: vi.fn() }} />
     );
     const view = renderWithBrowser(show("agent-a:node-a:3", "old-reply", firstRead), { wrapper: TestWrapper });
     const firstSignal = firstRead.mock.calls[0][1];
@@ -135,7 +134,7 @@ describe("WorkspaceFileView", () => {
 
     await waitFor(() => {
       const img = screen.getByRole("img", { name: "logo.png" });
-      expect(img.getAttribute("src")).toMatch(/^blob:/);
+      expect(img.getAttribute("src")).toContain("/media?path=assets/logo.png&v=");
     });
 
     expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
@@ -149,8 +148,47 @@ describe("WorkspaceFileView", () => {
 
     await waitFor(() => {
       const video = screen.getByTestId("workspace-video-player");
-      expect(video.getAttribute("src")).toMatch(/^blob:/);
+      expect(video.getAttribute("src")).toContain("/media?path=media/demo.mp4&v=");
     });
+  });
+
+  it("ends a video's request when its view goes away", async () => {
+    const load = vi.fn();
+    const view = show("media/demo.mp4", () => Promise.resolve(response({
+      path: "media/demo.mp4", name: "demo.mp4", extension: ".mp4", content: "", size: 10240, binary: true,
+    })));
+    const video = await screen.findByTestId("workspace-video-player");
+    Object.assign(video, { load });
+    view.unmount();
+    expect(video.getAttribute("src")).toBeNull();
+    expect(load).toHaveBeenCalled();
+  });
+
+  it("shows the node's reason when a video's bytes cannot be read, and loads it again on Refresh", async () => {
+    const video = response({
+      path: "media/demo.mp4", name: "demo.mp4", extension: ".mp4", content: "", size: 10240, binary: true,
+    });
+    const read = vi.fn<() => Promise<WorkspaceFileResponse>>()
+      .mockResolvedValueOnce(video)
+      .mockRejectedValueOnce(new Error("The agent's host is temporarily unreachable."))
+      .mockResolvedValue(video);
+    show("media/demo.mp4", read);
+
+    fireEvent.error(await screen.findByTestId("workspace-video-player"));
+    expect(await screen.findByText("The agent's host is temporarily unreachable.")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByTestId("workspace-video-player")).toBeTruthy();
+  });
+
+  it("says the bytes could not be played when the node can still read the file", async () => {
+    show("media/demo.mp4", () => Promise.resolve(response({
+      path: "media/demo.mp4", name: "demo.mp4", extension: ".mp4", content: "", size: 10240, binary: true,
+    })));
+
+    fireEvent.error(await screen.findByTestId("workspace-video-player"));
+
+    expect(await screen.findByText("This file could not be loaded or played.")).toBeTruthy();
   });
 
   it.each([".html", ".htm"])("renders %s files as source code", async (extension) => {

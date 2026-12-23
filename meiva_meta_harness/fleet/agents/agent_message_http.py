@@ -86,10 +86,14 @@ class AgentMessagePeerExchange:
         return endpoint.copy_with(path=path, query=None, fragment=None)
 
     async def stream_peer(
-        self, node: str, path: str, payload: bytes
+        self, node: str, path: str, payload: bytes, *, statuses: frozenset[int] = frozenset({200})
     ) -> AbstractAsyncContextManager[httpx.Response]:
         return open_peer_stream(
-            self.client, await self._url(node, path), payload, self.bearer_token
+            self.client,
+            await self._url(node, path),
+            payload,
+            self.bearer_token,
+            statuses=statuses,
         )
 
     async def post_peer(

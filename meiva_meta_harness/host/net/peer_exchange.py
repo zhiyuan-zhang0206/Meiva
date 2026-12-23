@@ -79,6 +79,10 @@ class PeerUnreachableError(ConnectionError):
     """No connection to the peer was made, so it received nothing."""
 
 
+class PeerTimeoutError(ConnectionError):
+    """The peer was reached but did not answer in time."""
+
+
 class PeerReplyTooLargeError(ValueError): ...
 
 
@@ -137,6 +141,8 @@ async def post_peer_bytes(
                 raw.extend(part)
     except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
         raise PeerUnreachableError(str(exc) or type(exc).__name__) from exc
+    except httpx.TimeoutException as exc:
+        raise PeerTimeoutError(str(exc) or type(exc).__name__) from exc
     except httpx.RequestError as exc:
         raise ConnectionError(str(exc) or type(exc).__name__) from exc
     return bytes(raw)
@@ -148,6 +154,8 @@ async def open_peer_stream(
     url: httpx.URL,
     payload: bytes,
     bearer_token: str | None,
+    *,
+    statuses: frozenset[int] = frozenset({200}),
 ) -> AsyncGenerator[httpx.Response]:
     try:
         async with AsyncExitStack() as stack:
@@ -162,9 +170,13 @@ async def open_peer_stream(
                         timeout=httpx.Timeout(5, read=25),
                     )
                 )
-                if response.status_code != 200:
+                if response.status_code not in statuses:
                     body = await read_peer_error_body(response, 4096)
                     raise PeerHTTPStatusError(response.status_code, body)
             yield response
+    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+        raise PeerUnreachableError(str(exc) or type(exc).__name__) from exc
+    except httpx.TimeoutException as exc:
+        raise PeerTimeoutError(str(exc) or type(exc).__name__) from exc
     except httpx.RequestError as exc:
-        raise ConnectionError(str(exc)) from exc
+        raise ConnectionError(str(exc) or type(exc).__name__) from exc

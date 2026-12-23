@@ -1,5 +1,8 @@
+import asyncio
 import base64
-from collections.abc import Callable
+import os
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager, suppress
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
@@ -7,6 +10,7 @@ from typing import Literal
 from uuid import UUID
 
 import httpx
+import psutil
 import pytest
 from pydantic import BaseModel
 
@@ -14,7 +18,6 @@ from base.agents.to_user.models import WorkspaceDirListing, WorkspaceFileRespons
 from base.api_contracts.conversation.quote import HostChatQuote
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
-from meiva_meta_harness.domain.to_user.host_workspace import WorkspaceFileChunk
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
@@ -131,19 +134,17 @@ async def _exercise_workspace(client: httpx.AsyncClient, directory: Path) -> Non
         assert WorkspaceFileResponse.model_validate_json(allowed.content).content == expected
     data = b"report content\0" * 230_000
     _ = (directory / "download.bin").write_bytes(data)
-    path = f"{route}/raw"
-    first = await client.get(path, params={"path": "download.bin"})
-    page = WorkspaceFileChunk.model_validate_json(first.content)
-    assert page.next_offset == 3 << 20
-    after = {
-        "path": "download.bin",
-        "offset": page.next_offset,
-        "version": page.version,
-    }
-    tail = WorkspaceFileChunk.model_validate_json((await client.get(path, params=after)).content)
-    assert base64.b64decode(page.content_base64) + base64.b64decode(tail.content_base64) == data
+    path = f"{route}/media"
+    whole = await client.get(path, params={"path": "download.bin"})
+    assert whole.content == data
+    tail = await client.get(
+        path, params={"path": "download.bin"}, headers={"Range": f"bytes={3 << 20}-"}
+    )
+    assert tail.status_code == 206 and tail.content == data[3 << 20 :]
     _ = (directory / "download.bin").write_bytes(data + b"x")
-    assert (await client.get(path, params=after)).status_code == 409
+    stale = {"Range": "bytes=1-", "If-Range": whole.headers["etag"]}
+    changed = await client.get(path, params={"path": "download.bin"}, headers=stale)
+    assert changed.status_code == 200 and changed.content == data + b"x"
 
 
 async def _exercise_message(
@@ -368,3 +369,210 @@ def _seed_prior_item(database: Path, item_id: str, content: str) -> None:
             "INSERT INTO timeline_meta (singleton, rev) VALUES (1, 1) "
             "ON CONFLICT(singleton) DO UPDATE SET rev = MAX(timeline_meta.rev, 1)"
         )
+
+
+# The bytes of a file: streamed, with ranges, over a slow link.
+_MEDIA = f"{_AGENT}/files/media"
+_SIZE = 25 << 20
+_SLOW_BYTES_PER_S = 500_000
+_STALL_LIMIT_S = 1.0
+
+
+class _Link:
+    """The path to the second Host's peer port, optionally slow from it to us."""
+
+    def __init__(self, target: int) -> None:
+        self.target = target
+        self.bytes_per_s: int | None = None
+
+    async def pipe(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, *, back: bool
+    ) -> None:
+        with suppress(ConnectionError):
+            while block := await reader.read(16 << 10):
+                if back and self.bytes_per_s:
+                    await asyncio.sleep(len(block) / self.bytes_per_s)
+                writer.write(block)
+                await writer.drain()
+        writer.close()
+
+    async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            upstream, sender = await asyncio.open_connection("127.0.0.1", self.target)
+        except OSError:
+            writer.close()
+            return
+        _ = await asyncio.gather(
+            self.pipe(reader, sender, back=False),
+            self.pipe(upstream, writer, back=True),
+        )
+
+
+@asynccontextmanager
+async def _probing(ports: tuple[int, ...]) -> AsyncGenerator[list[float]]:
+    """Time a light request to each Host every 50 ms while the body runs."""
+    waits: list[float] = []
+
+    async def probe(port: int) -> None:
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", trust_env=False) as http:
+            while True:
+                started = asyncio.get_running_loop().time()
+                _ = await http.get("/healthz")
+                waits.append(asyncio.get_running_loop().time() - started)
+                await asyncio.sleep(0.05)
+
+    tasks = [asyncio.create_task(probe(port)) for port in ports]
+    try:
+        yield waits
+    finally:
+        for task in tasks:
+            _ = task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+
+async def _slice(client: httpx.AsyncClient, name: str, header: str) -> httpx.Response:
+    return await client.get(_MEDIA, params={"path": name}, headers={"Range": header})
+
+
+async def _ranges(client: httpx.AsyncClient, data: bytes) -> None:
+    # A player of an MP4 whose index is at the end asks for the tail, then starts from the head.
+    size = len(data)
+    for header, start, stop in (
+        (f"bytes={size - 70_000}-", size - 70_000, size),
+        ("bytes=0-99999", 0, 100_000),
+        ("bytes=-10", size - 10, size),
+        ("bytes=1000000-1000000", 1_000_000, 1_000_001),
+    ):
+        reply = await _slice(client, "clip.mp4", header)
+        assert reply.status_code == 206, reply.text
+        assert reply.headers["content-range"] == f"bytes {start}-{stop - 1}/{size}"
+        assert reply.headers["content-type"] == "video/mp4"
+        assert reply.content == data[start:stop]
+    beyond = await _slice(client, "clip.mp4", f"bytes={size}-")
+    assert beyond.status_code == 416
+    assert beyond.headers["content-range"] == f"bytes */{size}"
+
+
+async def _whole_file(client: httpx.AsyncClient, data: bytes) -> None:
+    whole = await client.get(_MEDIA, params={"path": "clip.mp4"})
+    assert whole.status_code == 200, whole.text
+    assert int(whole.headers["content-length"]) == len(data) and whole.content == data
+    assert whole.headers["accept-ranges"] == "bytes"
+    assert whole.headers["content-disposition"].startswith("inline;")
+    again = await client.get(
+        _MEDIA, params={"path": "clip.mp4"}, headers={"If-None-Match": whole.headers["etag"]}
+    )
+    assert again.status_code == 304 and again.content == b""
+    assert "content-length" not in again.headers, again.headers
+    saved = await client.get(
+        _MEDIA, params={"path": "clip.mp4", "download": "1"}, headers={"Range": "bytes=0-9"}
+    )
+    assert saved.headers["content-disposition"].startswith("attachment;")
+
+
+async def _slow_link(client: httpx.AsyncClient, link: _Link, data: bytes, attachment: str) -> None:
+    link.bytes_per_s = _SLOW_BYTES_PER_S
+    # Each takes well over the five seconds one exchange between Hosts used to get.
+    part = await _slice(client, "clip.mp4", "bytes=0-3999999")
+    assert part.status_code == 206 and part.content == data[:4_000_000]
+    window = await client.get(attachment)
+    assert window.status_code == 200, window.text
+    link.bytes_per_s = None
+
+
+def _holds(pid: int, name: str) -> bool:
+    return any(Path(opened.path).name == name for opened in psutil.Process(pid).open_files())
+
+
+async def _released(pids: tuple[int, int], name: str) -> None:
+    async with asyncio.timeout(10):
+        while any(_holds(pid, name) for pid in pids):
+            await asyncio.sleep(0.05)
+
+
+async def _closing_stops_the_read(
+    client: httpx.AsyncClient, link: _Link, pids: tuple[int, int]
+) -> None:
+    link.bytes_per_s = _SLOW_BYTES_PER_S
+    async with client.stream("GET", _MEDIA, params={"path": "clip.mp4"}) as reply:
+        parts = reply.aiter_bytes()
+        _ = await anext(parts)
+        assert _holds(pids[1], "clip.mp4")
+    # The seek or the closed panel: the Host of the file lets go of it long before it is sent.
+    await _released(pids, "clip.mp4")
+    link.bytes_per_s = None
+
+
+async def _refusals(client: httpx.AsyncClient, workspace: Path) -> None:
+    locked = workspace / "locked.mp4"
+    _ = locked.write_bytes(b"x")
+    locked.chmod(0)
+    (workspace / "folder").mkdir()
+    for name, status, code in (
+        ("missing.mp4", 404, "file_not_found"),
+        ("locked.mp4", 403, "file_unreadable"),
+        ("folder", 400, "file_is_directory"),
+    ):
+        for path in (_MEDIA, f"{_AGENT}/files/content"):
+            reply = await client.get(path, params={"path": name})
+            assert (reply.status_code, reply.json()["code"]) == (status, code), (path, name)
+
+
+async def _attach(client: httpx.AsyncClient) -> str:
+    data = os.urandom(3 << 20)
+    blob = f"{_AGENT}/attachments/{UUID('0190a000-0000-4000-9000-00000000f00a')}"
+    for offset in range(0, len(data), 24 << 10):
+        reply = await client.post(
+            f"{blob}/parts",
+            json={
+                "name": "report.bin",
+                "sha256": sha256(data).hexdigest(),
+                "size": len(data),
+                "offset": offset,
+                "data": base64.b64encode(data[offset : offset + (24 << 10)]).decode(),
+            },
+        )
+        assert reply.status_code == 200, reply.text
+    return blob
+
+
+async def test_a_large_file_of_another_host_is_read_in_pieces(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    air, mini = tmp_path.resolve() / "air", tmp_path.resolve() / "mini"
+    air.mkdir()
+    mini.mkdir()
+    air_port, mini_port, air_peer, mini_peer, proxy, gateway = (
+        unused_tcp_port_factory() for _ in range(6)
+    )
+    ingress, target = configure_user_relay(
+        air, mini, air_port, mini_port, air_peer, mini_peer, proxy
+    )
+    link = _Link(mini_peer)
+    data = os.urandom(_SIZE)
+    async with (
+        await asyncio.start_server(link.handle, "127.0.0.1", proxy),
+        serve_fixture(
+            air, "ingress.log", partial(start_host, air, ingress, browser_port=gateway)
+        ) as near,
+        httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{gateway}",
+            trust_env=False,
+            timeout=60,
+            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
+        ) as client,
+    ):
+        async with serve_fixture(mini, "host.log", partial(start_host, mini, target)) as far:
+            _ = (mini / "workspace" / "clip.mp4").write_bytes(data)
+            _ = await get_when(client, f"{_AGENT}/files/list", lambda r: r.status_code == 200)
+            async with _probing((air_port, mini_port)) as waits:
+                await _whole_file(client, data)
+                await _ranges(client, data)
+                attachment = await _attach(client)
+                await _slow_link(client, link, data, attachment)
+                await _closing_stops_the_read(client, link, (near.pid, far.pid))
+            assert waits and max(waits) < _STALL_LIMIT_S, max(waits)
+            await _refusals(client, mini / "workspace")
+        gone = await client.get(_MEDIA, params={"path": "clip.mp4"})
+        assert (gone.status_code, gone.json()["code"]) == (503, "file_host_unreachable")

@@ -1,11 +1,10 @@
-import base64
 import hashlib
 import mimetypes
 import os
 import posixpath
 import stat
-from collections.abc import Generator, Iterator
-from contextlib import contextmanager
+from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from heapq import nsmallest
 from pathlib import Path
@@ -19,14 +18,13 @@ from base.agents.to_user.models import (
     WorkspaceDirListing,
     WorkspaceFileResponse,
 )
+from meiva_meta_harness.domain.to_user.file_hold import FileHold
 from meiva_meta_harness.domain.to_user.host_links import (
     LinkedFilePolicy,
     written_path,
 )
 
-_FILE_LIMIT = 50 << 20
 _TEXT_LIMIT = 1 << 20
-_CHUNK_LIMIT = 3 << 20
 _ENTRY_LIMIT = 200
 _MIME = frozenset(
     {
@@ -52,27 +50,34 @@ class WorkspaceDirectoryError(ValueError):
     pass
 
 
-class HostWorkspaceRead(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid")
-    agent: UUID7
-    mode: Literal["list", "content", "raw"]
-    path: Annotated[str, Field(max_length=2048)] = ""
-    offset: Annotated[int, Field(ge=0, le=_FILE_LIMIT)] = 0
-    version: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
-    source_item_id: Annotated[str, Field(min_length=1, max_length=200)] | None = None
+class HostFileTarget(BaseModel):
+    """The one file a request names, as the link that led to it wrote it."""
 
+    model_config = ConfigDict(strict=True, extra="forbid")
+    path: Annotated[str, Field(max_length=2048)] = ""
+    source_item_id: Annotated[str, Field(min_length=1, max_length=200)] | None = None
     via: Annotated[
         list[Annotated[str, Field(min_length=1, max_length=2048)]], Field(max_length=8)
     ] = Field(default_factory=list)
 
 
-class WorkspaceFileChunk(BaseModel):
-    content_base64: str
-    name: str
-    size: int
-    content_type: str
-    version: str
-    next_offset: int | None
+class HostWorkspaceRead(HostFileTarget):
+    agent: UUID7
+    mode: Literal["list", "content"]
+
+
+class FileMediaQuery(HostFileTarget):
+    """A file's bytes, with the HTTP conditions the browser sent."""
+
+    range: str | None = None
+    if_range: str | None = None
+    if_none_match: str | None = None
+    # Saved rather than shown: the browser never renders the answer in place of the page.
+    download: bool = False
+
+
+class HostFileMediaRead(FileMediaQuery):
+    agent: UUID7
 
 
 def passive_content_type(name: str) -> str:
@@ -112,25 +117,20 @@ def _entries(
             )
 
 
-@contextmanager
-def _open_file(target: Path) -> Generator[tuple[Path, int, os.stat_result]]:
+def _open_regular(target: Path, file: FileHold) -> tuple[Path, os.stat_result]:
     try:
         resolved = target.resolve(strict=True)
     except RuntimeError as exc:
         raise ValueError("The file has an invalid symbolic link") from exc
-    handle = os.open(resolved, os.O_RDONLY | os.O_NONBLOCK)
-    try:
-        info = os.fstat(handle)
-        if stat.S_ISDIR(info.st_mode):
-            raise WorkspaceDirectoryError("Directories cannot be opened as a file")
-        if not stat.S_ISREG(info.st_mode):
-            raise ValueError("Only regular files can be opened")
-        yield resolved, handle, info
-    finally:
-        os.close(handle)
+    info = file.open(resolved)
+    if stat.S_ISDIR(info.st_mode):
+        raise WorkspaceDirectoryError("Directories cannot be opened as a file")
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("Only regular files can be opened")
+    return resolved, info
 
 
-def _version(info: os.stat_result) -> str:
+def file_version(info: os.stat_result) -> str:
     return hashlib.sha256(
         f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}".encode()
     ).hexdigest()
@@ -141,37 +141,18 @@ def _assert_unchanged(resolved: Path, version: str) -> None:
         current = resolved.stat()
     except FileNotFoundError as exc:
         raise WorkspaceFileChangedError("The workspace entry changed during the read") from exc
-    if not stat.S_ISREG(current.st_mode) or _version(current) != version:
+    if not stat.S_ISREG(current.st_mode) or file_version(current) != version:
         raise WorkspaceFileChangedError("The workspace entry changed during the read")
 
 
-def _text(handle: int, size: int) -> str | None:
+def _text(file: FileHold, size: int) -> str | None:
     if size > _TEXT_LIMIT:
         return None
-    data = os.pread(handle, size, 0)
+    data, _ = file.read(size, 0)
     try:
         return None if b"\x00" in data else data.decode()
     except UnicodeDecodeError:
         return None
-
-
-def _chunk(
-    handle: int, name: str, info: os.stat_result, request: HostWorkspaceRead, version: str
-) -> WorkspaceFileChunk:
-    if info.st_size > _FILE_LIMIT or request.offset > info.st_size:
-        raise ValueError("Workspace download exceeds the file window")
-    if (request.offset or request.version is not None) and request.version != version:
-        raise WorkspaceFileChangedError("The workspace entry changed after the previous window")
-    block = os.pread(handle, min(_CHUNK_LIMIT, info.st_size - request.offset), request.offset)
-    end = request.offset + len(block)
-    return WorkspaceFileChunk(
-        content_base64=base64.b64encode(block).decode(),
-        name=name,
-        size=info.st_size,
-        content_type=passive_content_type(name),
-        version=version,
-        next_offset=end if end < info.st_size else None,
-    )
 
 
 def _resolve_href(
@@ -192,7 +173,7 @@ def _resolve_href(
 
 def _resolve_target(
     workspace: Path,
-    request: HostWorkspaceRead,
+    request: HostFileTarget,
     *,
     policy: LinkedFilePolicy | None,
 ) -> Path:
@@ -221,7 +202,7 @@ def _file_root(
 
 def read_host_workspace(
     workspace: Path, request: HostWorkspaceRead, *, policy: LinkedFilePolicy | None = None
-) -> WorkspaceDirListing | WorkspaceFileResponse | WorkspaceFileChunk:
+) -> WorkspaceDirListing | WorkspaceFileResponse:
     effective_workspace = workspace if policy is None else policy.target(workspace, ".")
     target = _resolve_target(effective_workspace, request, policy=policy)
     root, shown_path, inside_workspace = _file_root(effective_workspace, target, policy)
@@ -251,23 +232,15 @@ def read_host_workspace(
             truncated=len(entries) > _ENTRY_LIMIT,
         )
 
-    return _read_file(target, shown_path, root, request)
+    return _read_file(target, shown_path, root)
 
 
-def _read_file(
-    target: Path,
-    shown_path: str,
-    root: FileRoot,
-    request: HostWorkspaceRead,
-) -> WorkspaceFileResponse | WorkspaceFileChunk:
+def _read_file(target: Path, shown_path: str, root: FileRoot) -> WorkspaceFileResponse:
     name = Path(shown_path).name or target.name
-    with _open_file(target) as (resolved, handle, info):
-        version = _version(info)
-        if request.mode == "raw":
-            result = _chunk(handle, name, info, request, version)
-            _assert_unchanged(resolved, version)
-            return result
-        content = _text(handle, info.st_size)
+    with FileHold() as file:
+        resolved, info = _open_regular(target, file)
+        version = file_version(info)
+        content = _text(file, info.st_size)
         _assert_unchanged(resolved, version)
         return WorkspaceFileResponse(
             path=shown_path,
@@ -279,3 +252,27 @@ def _read_file(
             binary=content is None,
             modified_at=_modified(info),
         )
+
+
+@dataclass(frozen=True, slots=True)
+class OpenedFile:
+    """An open regular file, in the hold of whoever asked for it."""
+
+    file: FileHold
+    name: str
+    size: int
+    version: str
+
+
+def open_host_file(
+    workspace: Path,
+    request: HostFileTarget,
+    file: FileHold,
+    *,
+    policy: LinkedFilePolicy | None = None,
+) -> OpenedFile:
+    effective_workspace = workspace if policy is None else policy.target(workspace, ".")
+    target = _resolve_target(effective_workspace, request, policy=policy)
+    _, shown_path, _ = _file_root(effective_workspace, target, policy)
+    _, info = _open_regular(target, file)
+    return OpenedFile(file, Path(shown_path).name or target.name, info.st_size, file_version(info))

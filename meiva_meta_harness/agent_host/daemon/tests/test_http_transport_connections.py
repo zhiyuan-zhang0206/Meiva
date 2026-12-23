@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import gzip
 import os
+import socket
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 
 import pytest
 
 from base.daemon.http_transport import (
+    DaemonServer,
     IteratorBody,
     KeepAlive,
     start_daemon_http,
@@ -51,7 +54,8 @@ async def _serving(
     *,
     keep_alive: KeepAlive | None = _REUSE,
     gzip_routes: frozenset[tuple[str, str]] = frozenset(),
-) -> AsyncGenerator[tuple[asyncio.Server, int]]:
+    drain_s: float = 5.0,
+) -> AsyncGenerator[tuple[DaemonServer, int]]:
     server = await start_daemon_http(
         host="127.0.0.1",
         port=0,
@@ -59,6 +63,7 @@ async def _serving(
         extra_routes=routes,  # pyright: ignore[reportArgumentType]
         keep_alive=keep_alive,
         gzip_routes=gzip_routes,
+        drain_s=drain_s,
     )
     async with server:
         yield server, server.sockets[0].getsockname()[1]
@@ -429,3 +434,105 @@ async def test_chunked_body_releases_on_disconnect_and_leaves_other_routes_avail
             writer.close()
             await writer.wait_closed()
             _ = await closed.wait()
+
+
+async def _stream_to_a_reader_that_stopped(
+    server_port: int,
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    reader, writer = await asyncio.open_connection("127.0.0.1", server_port, limit=4096)
+    writer.write(_request("/file"))
+    _ = await reader.readuntil(b"\r\n\r\n")
+    await asyncio.sleep(0.1)
+    return reader, writer
+
+
+@pytest.mark.parametrize("blocks", [1000, 3], ids=["still sending", "all handed to the socket"])
+async def test_stopping_cuts_a_stream_whose_reader_paused(blocks: int) -> None:
+    closed = asyncio.Event()
+
+    async def chunks() -> AsyncGenerator[bytes]:
+        for _ in range(blocks):
+            yield b"A" * (256 << 10)
+
+    async def close() -> None:
+        closed.set()
+
+    async def route(_body: bytes) -> tuple[int, IteratorBody, str]:
+        return 200, IteratorBody(chunks(), close, 3600.0), "application/octet-stream"
+
+    async with _serving({("POST", "/file"): route}) as (server, port):
+        _, writer = await _stream_to_a_reader_that_stopped(port)
+        async with asyncio.timeout(1):
+            server.close()
+            await server.wait_closed()
+        assert closed.is_set()
+        writer.transport.abort()
+
+
+async def test_stopping_lets_an_answer_in_progress_finish() -> None:
+    entered = asyncio.Event()
+
+    async def route(_body: bytes) -> tuple[int, bytes, str]:
+        entered.set()
+        await asyncio.sleep(0.3)
+        return 200, b"done", "text/plain"
+
+    async with _serving({("POST", "/slow"): route}) as (server, port):
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(_request("/slow"))
+        _ = await entered.wait()
+        server.close()
+        await server.wait_closed()
+        assert (await _read_reply(reader))[2] == b"done"
+        writer.close()
+
+
+async def test_stopping_does_not_wait_forever_for_an_answer() -> None:
+    entered, released = asyncio.Event(), asyncio.Event()
+
+    async def route(_body: bytes) -> tuple[int, bytes, str]:
+        entered.set()
+        try:
+            await asyncio.Future[None]()
+        finally:
+            released.set()
+        return 200, b"", "text/plain"
+
+    async with _serving({("POST", "/stuck"): route}, drain_s=0.2) as (server, port):
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(_request("/stuck"))
+        _ = await entered.wait()
+        async with asyncio.timeout(1):
+            server.close()
+            await server.wait_closed()
+        assert released.is_set()
+        with pytest.raises((ConnectionError, asyncio.IncompleteReadError)):
+            _ = await reader.readexactly(1)
+        writer.close()
+
+
+async def test_a_reader_slower_than_the_answer_gets_all_of_it_and_nothing_fails() -> None:
+    failures: list[object] = []
+    asyncio.get_running_loop().set_exception_handler(
+        lambda _loop, context: failures.append(context)
+    )
+    body = b"x" * 80_000
+
+    async def route(_body: bytes) -> tuple[int, bytes, str]:
+        return 200, body, "text/plain"
+
+    async with _serving({("POST", "/file"): route}, keep_alive=None) as (server, port):
+        # Small buffers leave the end of the answer unsent when the server closes the connection.
+        server.sockets[0].setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        client = socket.socket()
+        client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        client.setblocking(False)
+        await asyncio.get_running_loop().sock_connect(client, ("127.0.0.1", port))
+        reader, writer = await asyncio.open_connection(sock=client, limit=1024)
+        writer.write(_request("/file"))
+        await asyncio.sleep(0.1)
+        assert (await _read_reply(reader))[2] == body
+        assert await _at_eof(reader)
+        writer.close()
+    _ = gc.collect()
+    assert not failures

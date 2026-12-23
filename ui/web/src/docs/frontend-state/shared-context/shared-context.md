@@ -126,6 +126,11 @@ The panel is a file viewer (decision record
 - **Labels.** File names show without a type icon.
 - **Linked files.** A file the to-user document links to opens like any other file, under the same
   reach.
+- **File bytes.** Images, video, audio, PDF and downloads point the browser at
+  `/api/agents/{agent}/files/media`, on this Host or the Agent's Host. The answer is streamed
+  with `Range` support, so a video plays and seeks while it arrives, and there is no size limit.
+  A transfer between Hosts has no total deadline; it fails when no byte arrives for 30 s. The
+  session cookie admits these requests, from the same origin only.
 Normal Markdown links are directly clickable in conversation messages and `to_user.md`;
 explicit `.meiva/workspaces/<id>/...` references keep the viewer attached to the
 active conversation's panel while routing content/raw reads and nested relative

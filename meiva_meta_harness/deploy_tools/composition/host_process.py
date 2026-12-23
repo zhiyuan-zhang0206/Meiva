@@ -75,6 +75,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.external
     HostExternalMcpBridge,
     build_external_mcp_router,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.file_routes import (
+    LocalFileStreams,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.host_shells import (
     HostShells,
 )
@@ -170,6 +173,7 @@ from meiva_meta_harness.fleet.listener import PeerRoute, StreamPeerRoute
 from meiva_meta_harness.fleet.runtime import PeerWorker, serve_peer_worker, start_peer_worker
 from meiva_meta_harness.fleet.schedules import bind_schedule_peers
 from meiva_meta_harness.fleet.user.conversation import ConversationEndpoint
+from meiva_meta_harness.fleet.user.file_stream import FileEndpoint
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
 from meiva_meta_harness.host.net.peer_exchange import HOST_QUIESCE_PATH
 
@@ -562,11 +566,14 @@ async def _run_live_services(
         )
         if peer is not None:
             peer = replace(peer, status=live_status.peer)
-        builtins = await _reconcile_builtins(process, writes)
         engine = HostScheduleEngine(
             HostScheduleDatabases(writes, lambda: tuple(active)),
             HostScheduleSink(delivery, asyncio.get_running_loop()),
-            script_launch(process.schedules, sdk_socket=sdk.path, builtins=builtins),
+            script_launch(
+                process.schedules,
+                sdk_socket=sdk.path,
+                builtins=await _reconcile_builtins(process, writes),
+            ),
             process.clock.now,
             timers=process.clock.timers,
             register_process=sdk.register_schedule_process,
@@ -718,6 +725,11 @@ async def _run_live_services(
             writes, watch, local_routes.agent_by_alias, local_routes.read_run
         )
         conversation = _relay_conversation(op_relay, local_conversation)
+        files = FileEndpoint(
+            LocalFileStreams(writes, workers.workspaces, process.linked_files),
+            local_routes.agent_by_alias,
+            op_relay,
+        )
         browser_cfg = _updating_browser(process, quiesce)
         await maybe_start_browser_server(
             tasks,
@@ -727,6 +739,7 @@ async def _run_live_services(
             mcp_router=mcp_router,
             clock=process.clock,
             open_conversation=(conversation or local_conversation).open,
+            open_file=files.open,
         )
         _log.info("Agent Host ready on 127.0.0.1:%s", config.port)
         _start_host_background(
@@ -760,6 +773,7 @@ async def _run_live_services(
                     alias_sync.route(),
                     *create_agent_peers,
                     conversation.route(),
+                    files.route(),
                 ),
             )
         _ = await stop.wait()

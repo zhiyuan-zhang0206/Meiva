@@ -20,7 +20,6 @@ import { MermaidCode, ScrollCodeBlock } from "../mermaid-code";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { PythonCode } from "@/components/content/python-code";
 import { MarkdownZoomableImage } from "../zoomable-image";
-import { useHostFileUrl } from "@/lib/context/host-file-url";
 import type { HostWorkspace } from "@/lib/transport/host/live";
 import { MIN_W_0 } from "@/lib/layout/layout";
 import {
@@ -170,9 +169,9 @@ export interface UserImages {
 function UserImage({ src, alt, user }: { src: string; alt?: string; user: UserImages }) {
   const path = hostResourcePath(user, src);
   const workspace = user.workspace;
-  const preview = useHostFileUrl(user.scope, JSON.stringify([path, user.sourceItemId, user.via]), path !== null && workspace
-    ? (signal) => workspace.file(path, signal, user.sourceItemId, user.via) : undefined);
-  return preview.url ? <MarkdownZoomableImage src={preview.url} alt={alt} /> : <span>{alt}</span>;
+  return path !== null && workspace
+    ? <MarkdownZoomableImage src={workspace.url(path, user.sourceItemId, user.via)} alt={alt} />
+    : <span>{alt}</span>;
 }
 
 function hostResourcePath(user: UserImages, reference: string): string | null {

@@ -304,13 +304,12 @@ describe("live Chat transport", () => {
     }));
   });
 
-  it("carries the reply and original href on every file window for only the current Agent", async () => {
+  it("carries the reply and original href on every file read for only the current Agent", async () => {
     const scoped = { ...live, capabilities: { ...live.capabilities, workspace_files: true } };
     const other = { ...scoped, agent: "0190a000-0000-7000-8000-00000045a122", alias: "43", node: "node-y" };
     const source = `host-prior:${live.agent}:${"b".repeat(64)}`;
     const href = "file:///tmp/%E6%8A%A5%E5%91%8A%20draft.md#L2";
     const forbidden = "/Users/other/.meiva/workspaces/43/report.md";
-    const version = "a".repeat(64);
     const { client, fetch } = await connected((path) => {
       if (path === rosterPath) return Promise.resolve(Response.json({ agents: [scoped, other], unavailable_hosts: [] }));
       const url = new URL(path, "http://gateway");
@@ -323,25 +322,22 @@ describe("live Chat transport", () => {
           extension: ".md", content: "ab", binary: false, size: 2, modified_at: "2026-12-13T10:00:00Z",
         }));
       }
-      const first = url.searchParams.get("offset") === "0";
-      return Promise.resolve(Response.json({
-        name: "draft.md", content_base64: first ? "YQ==" : "Yg==", size: 2, content_type: "text/plain",
-        next_offset: first ? 1 : null, version,
-      }));
+      throw new Error(`unexpected request: ${path}`);
     });
     const [row] = (await client.roster(signalled)).agents;
     const workspace = client.workspace(row);
     expect(await workspace.content(href, signalled, source)).toMatchObject({ root: { kind: "machine" }, content: "ab" });
-    expect(await (await workspace.file(href, signalled, source)).text()).toBe("ab");
+    const media = new URL(workspace.url(href, source), "http://gateway");
+    expect(media.pathname).toBe(`/api/agents/${live.agent}/files/media`);
+    expect([media.searchParams.get("path"), media.searchParams.get("source_item_id")]).toEqual([href, source]);
     await expect(workspace.content(forbidden, signalled, source)).rejects.toMatchObject({ status: 404 });
     expect(await workspace.content(href, signalled)).toMatchObject({ root: { kind: "machine" }, content: "ab" });
     expect(fetch.mock.calls.slice(1).map(([path]) => {
       const url = new URL(path, "http://gateway");
       expect(url.pathname).toContain(`/api/agents/${live.agent}/files/`);
-      return ["path", "source_item_id", "offset", "version"].map((name) => url.searchParams.get(name));
+      return ["path", "source_item_id"].map((name) => url.searchParams.get(name));
     })).toEqual([
-      [href, source, null, null], [href, source, "0", null], [href, source, "1", version],
-      [forbidden, source, null, null], [href, null, null, null],
+      [href, source], [forbidden, source], [href, null],
     ]);
   });
 

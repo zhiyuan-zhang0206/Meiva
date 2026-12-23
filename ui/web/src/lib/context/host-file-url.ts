@@ -66,21 +66,22 @@ function retainObjectUrl(objectUrls: BrowserObjectUrls, cacheKey: string, entry:
   };
 }
 
-export function useHostFileUrl(scope: string, key: string, download?: (signal: AbortSignal) => Promise<Blob>) {
+// meiva:note
+// One key, one way to read it: every observer passes the reader, and `wanted` only says whether
+// this one asks for the bytes. Observers of a key share its query, so a placeholder reader in one
+// of them would be run by another one's refetch.
+export function useHostFileUrl(scope: string, id: string, read: (signal: AbortSignal) => Promise<Blob>, wanted: boolean) {
   const { objectUrls } = useBrowser();
   const query = useQuery({
-    queryKey: ["host-file", scope, key],
-    queryFn: ({ signal }) => {
-      if (!download) throw new Error("File action is unavailable.");
-      return download(signal);
-    },
-    enabled: download !== undefined,
+    queryKey: ["host-file", scope, id],
+    queryFn: ({ signal }) => read(signal),
+    enabled: wanted,
     staleTime: Infinity,
     gcTime: 10 * 60_000,
     retry: false,
   });
-  const cacheKey = `${scope}\0${key}`;
-  const entry = download && query.data ? readObjectUrl(objectUrls, cacheKey, query.data) : null;
+  const cacheKey = `${scope}\0${id}`;
+  const entry = query.data ? readObjectUrl(objectUrls, cacheKey, query.data) : null;
   useLayoutEffect(() => {
     if (entry) return retainObjectUrl(objectUrls, cacheKey, entry);
   }, [cacheKey, entry, objectUrls]);

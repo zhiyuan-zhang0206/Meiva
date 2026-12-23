@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { renderWithBrowser, renderWithProviders } from "@/test-support/render";
+import { renderWithBrowser } from "@/test-support/render";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PythonCodeHighlighterProvider } from "./python-code";
@@ -38,35 +38,23 @@ function renderMarkdown(
 afterEach(cleanup);
 
 describe("ChatMarkdown", () => {
-  it("keeps a host image mounted across renders and reuses its URL on remount", async () => {
-    const workspace = { list: vi.fn(), content: vi.fn(), file: vi.fn(() => Promise.resolve(new Blob(["plot"]))) };
-    const markdown = () => (
+  it("shows a host image from the file's own address, without reading it first", async () => {
+    const workspace = { list: vi.fn(), content: vi.fn(), url: vi.fn((path: string) => `/media?path=${path}`) };
+    renderMarkdown(
       <ChatMarkdown
         content="![plot](./plot.png)"
         userImages={{ workspace, scope: "agent:node:1", base: "" }}
         onOpenFile={() => undefined}
-      />
+      />,
     );
-    const view = renderWithProviders(markdown());
     const image = await screen.findByRole("img", { name: "plot" });
-    const url = image.getAttribute("src");
-    expect(url).toMatch(/^blob:/);
-
-    view.rerender(markdown());
-    expect(screen.getByRole("img", { name: "plot" })).toBe(image);
-
-    view.rerender(<></>);
-    expect(screen.queryByRole("img", { name: "plot" })).toBeNull();
-    view.rerender(markdown());
-    expect(screen.getByRole("img", { name: "plot" }).getAttribute("src")).toBe(url);
-    expect(workspace.file).toHaveBeenCalledTimes(1);
-    expect(view.browser.actions.createdUrls).toEqual([url]);
-    expect(view.browser.actions.revokedUrls).toEqual([]);
+    expect(image.getAttribute("src")).toBe("/media?path=./plot.png");
+    expect(workspace.content).not.toHaveBeenCalled();
   });
 
   it("opens one reply-authored file in place with its original href and line range", () => {
     const onOpenFile = vi.fn();
-    const workspace = { list: vi.fn(), content: vi.fn(), file: vi.fn() };
+    const workspace = { list: vi.fn(), content: vi.fn(), url: vi.fn() };
     const href = "file:///tmp/%E6%8A%A5%E5%91%8A%20draft.md#L2-L4";
     renderMarkdown(
       <ChatMarkdown

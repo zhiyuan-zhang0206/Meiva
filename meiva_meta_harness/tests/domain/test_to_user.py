@@ -19,11 +19,12 @@ from meiva_meta_harness.domain.to_user import (
     read_resource,
     resolve_file,
 )
+from meiva_meta_harness.domain.to_user.file_hold import FileHold
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 from meiva_meta_harness.domain.to_user.host_workspace import (
+    HostFileTarget,
     HostWorkspaceRead,
-    WorkspaceFileChangedError,
-    WorkspaceFileChunk,
+    open_host_file,
     read_host_workspace,
 )
 
@@ -342,28 +343,25 @@ def test_owner_linked_file_rechecks_the_exact_regular_file_and_allows_links(tmp_
     target = home / "published.txt"
     _ = target.write_bytes(b"first")
     policy = _linked_policy(home)
-    request = _linked_request(str(target)).model_copy(update={"mode": "raw"})
-    chunk = read_host_workspace(workspace, request, policy=policy)
-    assert isinstance(chunk, WorkspaceFileChunk) and chunk.content_base64 == "Zmlyc3Q="
+    request = HostFileTarget(path=str(target))
+
+    def opened(path: str) -> tuple[str, bytes, str]:
+        with FileHold() as file:
+            found = open_host_file(workspace, HostFileTarget(path=path), file, policy=policy)
+            return found.name, file.read(found.size, 0)[0], found.version
+
+    _, first, version = opened(request.path)
+    assert first == b"first"
     replaced = home / "replacement.txt"
     _ = replaced.write_bytes(b"second")
     _ = replaced.replace(target)
-    with pytest.raises(WorkspaceFileChangedError):
-        _ = read_host_workspace(
-            workspace,
-            request.model_copy(update={"version": chunk.version}),
-            policy=policy,
-        )
+    assert opened(request.path)[2] != version
     alias = home / "alias.txt"
     alias.symlink_to(target)
-    linked = read_host_workspace(
-        workspace, request.model_copy(update={"path": str(alias)}), policy=policy
-    )
-    assert isinstance(linked, WorkspaceFileChunk) and linked.name == alias.name
+    assert opened(str(alias))[:2] == (alias.name, b"second")
     hardlink = alias.with_suffix(".hardlink")
     os.link(target, hardlink)
-    shared = read_host_workspace(workspace, request, policy=policy)
-    assert isinstance(shared, WorkspaceFileChunk) and shared.content_base64 == "c2Vjb25k"
+    assert opened(request.path)[1] == b"second"
 
 
 def test_owner_linked_file_reads_symlink_target_anywhere(tmp_path: Path) -> None:

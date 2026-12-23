@@ -1,3 +1,5 @@
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from hashlib import sha256
 from pathlib import Path
 from random import SystemRandom
@@ -277,3 +279,74 @@ async def test_session_cookie_survives_app_restart_and_fails_on_token_rotation(
         assert check.status_code == 200
         assert check.json() == {"authenticated": False}
         assert (await browser.get("/api/commands", headers=headers)).status_code == 401
+
+
+@asynccontextmanager
+async def _media_browser(tmp_path: Path, *origins: str) -> AsyncGenerator[httpx.AsyncClient]:
+    sessions = NodeSessions(
+        sha256(_BEARER.encode()).hexdigest(),
+        origins,
+        lambda: 0.0,
+        lambda: new_session_id(SystemRandom()),
+        session_db_path=tmp_path / "sessions.sqlite3",
+        wall_clock=lambda: 0.0,
+    )
+    app = FastAPI()
+    app.include_router(sessions.router())
+
+    @app.get("/api/media", dependencies=[Depends(sessions.authenticate_media)])
+    async def media() -> dict[str, bool]:
+        return {"ok": True}
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url=origins[0]) as browser:
+        yield browser
+
+
+async def test_a_file_address_is_read_with_the_same_site_cookie_alone(tmp_path: Path) -> None:
+    async with _media_browser(tmp_path, _FIRST) as browser:
+        assert (await browser.get("/api/media")).status_code == 401
+        _ = await browser.post(f"{_AUTH}/login", headers=_headers(_FIRST, bearer=_BEARER))
+        # A media element or a download link sends the cookie and no header of ours.
+        for headers, status in (
+            ({}, 200),
+            ({"Sec-Fetch-Site": "same-origin"}, 200),
+            ({"Sec-Fetch-Site": "none"}, 200),
+            ({"Sec-Fetch-Site": "same-site"}, 403),
+            ({"Sec-Fetch-Site": "cross-site"}, 403),
+            ({"Origin": "https://other.test"}, 401),
+        ):
+            assert (await browser.get("/api/media", headers=headers)).status_code == status, headers
+        _ = browser.cookies.clear()
+        bearer = {"Authorization": f"Bearer {_BEARER}"}
+        assert (await browser.get("/api/media", headers=bearer)).status_code == 200
+
+
+async def test_a_file_is_read_only_with_the_session_of_the_address_it_was_asked_at(
+    tmp_path: Path,
+) -> None:
+    here, port, public = "http://127.0.0.1:8290", "http://127.0.0.1:3000", "https://meiva.test"
+    async with _media_browser(tmp_path, here, port, public) as browser:
+
+        async def status(url: str, **forwarded: str) -> int:
+            headers = {f"X-Forwarded-{name}": value for name, value in forwarded.items()}
+            return (await browser.get(f"{url}/api/media", headers=headers)).status_code
+
+        # Cookies ignore the port, so a browser sends this session to every port of the host.
+        login = await browser.post(f"{_AUTH}/login", headers=_headers(here, bearer=_BEARER))
+        browser.headers["Cookie"] = login.headers["set-cookie"].split(";", 1)[0]
+        assert await status(here) == 200
+        assert await status(port) == 401
+        assert await status("http://127.0.0.1:9999") == 401
+        # The web server and a TLS front pass on the address the browser used.
+        backend = "http://127.0.0.1:8280"
+        assert await status(backend, Host="127.0.0.1:8290") == 200
+        assert await status(backend, Host="127.0.0.1:3000") == 401
+        assert await status(backend, Host="127.0.0.1:8290", Proto="https") == 401
+
+        login = await browser.post(f"{_AUTH}/login", headers=_headers(public, bearer=_BEARER))
+        browser.headers["Cookie"] = login.headers["set-cookie"].split(";", 1)[0]
+        assert await status(backend, Host="meiva.test", Proto="https") == 200
+        assert await status("http://meiva.test", Proto="https") == 200
+        assert await status("http://meiva.test") == 401
+        assert await status(here) == 401

@@ -53,7 +53,6 @@ from meiva_meta_harness.browser_http.contracts.schedules import (
     HostSchedulesSnapshot,
     schedule_key,
 )
-from meiva_meta_harness.domain.to_user.host_workspace import WorkspaceFileChunk
 from meiva_meta_harness.domain.upload_delivery.host_attachments import (
     AttachmentDiscarded,
     AttachmentStaged,
@@ -247,14 +246,6 @@ def _file_examples(attachment: AttachmentInfo) -> dict[str, Example]:
         binary=False,
         modified_at=_AT,
     )
-    chunk = WorkspaceFileChunk(
-        content_base64="YQ==",
-        name="a.txt",
-        size=1,
-        content_type="text/plain",
-        version="fixture",
-        next_offset=None,
-    )
     window = AttachmentWindow(
         id=attachment.id,
         name=attachment.name,
@@ -271,7 +262,6 @@ def _file_examples(attachment: AttachmentInfo) -> dict[str, Example]:
         ),
         "workspace_listing": (listing, "entries", {}),
         "workspace_file": (file, "root", {}),
-        "workspace_chunk": (chunk, "content_base64", {}),
         "attachment_info": (attachment, "size", 0),
         "attachment_window": (window, "data", {}),
         "attachment_staged": (AttachmentStaged(received=1), "received", -1),

@@ -1,4 +1,3 @@
-import base64
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from functools import partial
@@ -11,7 +10,6 @@ from pydantic import BaseModel
 from base.agents.to_user.models import WorkspaceFileResponse
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
-from meiva_meta_harness.domain.to_user.host_workspace import WorkspaceFileChunk
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
@@ -181,18 +179,10 @@ async def _assert_prior_source(
     assert WorkspaceFileResponse.model_validate_json(page.content).content == _SHOWN
 
     path = {**params, "path": str(download)}
-    raw = await client.get(f"{_FILES}/raw", params=path)
-    assert raw.is_success, raw.text
-    first = WorkspaceFileChunk.model_validate_json(raw.content)
-    assert first.next_offset is not None
-    cursor = {**path, "offset": first.next_offset, "version": first.version}
-    tail = await client.get(f"{_FILES}/raw", params=cursor)
-    assert tail.is_success, tail.text
-    last = WorkspaceFileChunk.model_validate_json(tail.content)
-    assert last.next_offset is None
-    assert base64.b64decode(first.content_base64) + base64.b64decode(last.content_base64) == data
-    _ = download.write_bytes(data + b"changed")
-    assert (await client.get(f"{_FILES}/raw", params=cursor)).status_code == 409
+    media = await client.get(f"{_FILES}/media", params=path)
+    assert media.is_success and media.content == data, media.text
+    tail = await client.get(f"{_FILES}/media", params=path, headers={"Range": "bytes=-100"})
+    assert tail.status_code == 206 and tail.content == data[-100:]
 
 
 async def _assert_refused_sources(client: httpx.AsyncClient, report: Path, unlinked: Path) -> None:
@@ -317,7 +307,7 @@ async def test_host_documents_authorize_nested_links_and_images(
         )
         assert opened.status_code == 200, opened.text
         png = await client.get(
-            f"{_FILES}/raw",
+            f"{_FILES}/media",
             params={
                 "path": "./plot.png",
                 "source_item_id": source,
@@ -325,7 +315,7 @@ async def test_host_documents_authorize_nested_links_and_images(
             },
         )
         assert png.status_code == 200, png.text
-        assert WorkspaceFileChunk.model_validate_json(png.content).content_type == "image/png"
+        assert png.headers["content-type"] == "image/png"
         deepest = await client.get(
             f"{_FILES}/content",
             params={

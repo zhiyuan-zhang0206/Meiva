@@ -4920,51 +4920,6 @@
         "title": "WorkspaceDocumentResponse",
         "type": "object"
       },
-      "WorkspaceFileChunk": {
-        "properties": {
-          "content_base64": {
-            "title": "Content Base64",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "size": {
-            "title": "Size",
-            "type": "integer"
-          },
-          "content_type": {
-            "title": "Content Type",
-            "type": "string"
-          },
-          "version": {
-            "title": "Version",
-            "type": "string"
-          },
-          "next_offset": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Offset"
-          }
-        },
-        "required": [
-          "content_base64",
-          "name",
-          "size",
-          "content_type",
-          "version",
-          "next_offset"
-        ],
-        "title": "WorkspaceFileChunk",
-        "type": "object"
-      },
       "WorkspaceFileResponse": {
         "additionalProperties": false,
         "properties": {

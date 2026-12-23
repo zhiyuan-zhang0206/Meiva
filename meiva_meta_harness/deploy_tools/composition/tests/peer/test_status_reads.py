@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -15,7 +14,7 @@ import pytest
 
 from base.api_contracts.external_bridge.wire import BridgeBinding, BridgeStatus
 from base.api_contracts.harness.values import AgentRunStatus, AttachedRunStatus
-from base.daemon.http_transport import start_daemon_http
+from base.daemon.http_transport import DaemonServer, start_daemon_http
 from base.host.boundary.untyped import object_of
 from meiva.support.host_sdk import AgentStatusRead, ReadAgentStatus
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import (
@@ -129,7 +128,7 @@ async def _wire(
     ] = _no_attached_status,
     last_contact: Callable[[UUID], datetime | None] | None = None,
     http_timeout: float = 3.0,
-) -> AsyncGenerator[tuple[PeerMessageExchange, asyncio.Server]]:
+) -> AsyncGenerator[tuple[PeerMessageExchange, DaemonServer]]:
     receiver = AgentMessageDelivery(host)
     service = AgentPeerCalls(
         host,

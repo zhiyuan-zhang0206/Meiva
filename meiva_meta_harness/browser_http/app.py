@@ -34,6 +34,7 @@ from meiva_meta_harness.browser_http.contracts.routes import (
     AGENT_CANCEL,
     AGENT_COMMANDS,
     AGENT_CREATE_OPTIONS,
+    AGENT_FILE_MEDIA,
     AGENT_FILES,
     AGENT_INBOX,
     AGENT_LABEL,
@@ -52,10 +53,12 @@ from meiva_meta_harness.browser_http.contracts.routes import (
 )
 from meiva_meta_harness.browser_http.contracts.session import BrowserError
 from meiva_meta_harness.browser_http.contracts.user_capability import HostLocalAction, UserAction
+from meiva_meta_harness.domain.to_user.host_workspace import FileMediaQuery
 from meiva_meta_harness.domain.upload_delivery.browser_submission import InboxSubmission
 from meiva_meta_harness.domain.upload_delivery.host_attachments import AttachmentChunk
 
 from .chat_view import node_chat_view_router
+from .file_media import OpenFileStream, stream_file
 from .live_chat import OpenConversationStream, stream_live_chat
 from .notifications import node_notifications_router
 from .schedules import node_schedules_router
@@ -76,13 +79,6 @@ type LiveRosterFocus = Annotated[
 type _InvokeFn = Callable[[UserAction, AgentRef, dict[str, object]], Awaitable[Response]]
 
 
-async def _workspace_read(read: Awaitable[Response]) -> Response:
-    reply = await read
-    if reply.status_code != 503:
-        return reply
-    return JSONResponse(BrowserError(code="file_host_unreachable").wire(), status_code=503)
-
-
 def _register_question_and_display_routes(router: APIRouter, invoke: _InvokeFn) -> None:
     @router.get(AGENT_QUESTIONS)
     async def questions(agent: AgentRef) -> Response:
@@ -99,6 +95,33 @@ def _register_question_and_display_routes(router: APIRouter, invoke: _InvokeFn) 
     @router.post(AGENT_QUESTION_ANSWERS)
     async def answer_questions(agent: AgentRef, submission: QuestionSubmission) -> Response:
         return await invoke("answer_questions", agent, submission.model_dump(mode="json"))
+
+
+def _file_media_router(
+    authenticate: Callable[[Request], None],
+    open_file: OpenFileStream | None,
+    updating: asyncio.Event,
+) -> APIRouter:
+    router = APIRouter(dependencies=[Depends(authenticate)])
+
+    @router.get(AGENT_FILE_MEDIA)
+    async def file_media(
+        request: Request,
+        agent: AgentRef,
+        path: Annotated[str, Query(min_length=1, max_length=2048)],
+        source_item_id: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
+        via: Annotated[
+            list[Annotated[str, Field(min_length=1, max_length=2048)]] | None, Query(max_length=8)
+        ] = None,
+        *,
+        download: bool = False,
+    ) -> Response:
+        query = FileMediaQuery(
+            path=path, source_item_id=source_item_id, via=via or [], download=download
+        )
+        return await stream_file(request, open_file, agent, query, updating)
+
+    return router
 
 
 def _agent_routes(
@@ -184,28 +207,22 @@ def _agent_routes(
     @router.get(AGENT_FILES)
     async def workspace_files(
         agent: AgentRef,
-        mode: Literal["list", "content", "raw"],
+        mode: Literal["list", "content"],
         path: Annotated[str, Query(max_length=2048)] = "",
-        offset: Annotated[int, Query(ge=0, le=50 << 20)] = 0,
-        version: Annotated[str | None, Query(pattern=r"^[0-9a-f]{64}$")] = None,
         source_item_id: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
         via: Annotated[
             list[Annotated[str, Field(min_length=1, max_length=2048)]] | None, Query(max_length=8)
         ] = None,
     ) -> Response:
-        return await _workspace_read(
-            invoke(
-                "workspace_files",
-                agent,
-                {
-                    "mode": mode,
-                    "path": path,
-                    "offset": offset,
-                    "version": version,
-                    **({"source_item_id": source_item_id} if source_item_id is not None else {}),
-                    **({"via": via} if via else {}),
-                },
-            )
+        return await invoke(
+            "workspace_files",
+            agent,
+            {
+                "mode": mode,
+                "path": path,
+                **({"source_item_id": source_item_id} if source_item_id is not None else {}),
+                **({"via": via} if via else {}),
+            },
         )
 
     @router.post(AGENT_ATTACHMENT_PARTS)
@@ -329,6 +346,7 @@ def create_browser_app(
     web_upstream_port: int | None = None,
     updating: asyncio.Event | None = None,
     open_conversation: OpenConversationStream | None = None,
+    open_file: OpenFileStream | None = None,
 ) -> ASGIApp:
     app = build_browser_fastapi_app(
         call_host,
@@ -344,6 +362,7 @@ def create_browser_app(
         web_upstream_port=web_upstream_port,
         updating=updating,
         open_conversation=open_conversation,
+        open_file=open_file,
     )
     return with_release_header(app, f"rel-{commit_sha}" if commit_sha is not None else "unknown")
 
@@ -363,6 +382,7 @@ def build_browser_fastapi_app(
     web_upstream_port: int | None = None,
     updating: asyncio.Event | None = None,
     open_conversation: OpenConversationStream | None = None,
+    open_file: OpenFileStream | None = None,
 ) -> FastAPI:
     sessions = NodeSessions(
         gateway_token_digest,
@@ -374,11 +394,14 @@ def build_browser_fastapi_app(
     )
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.include_router(sessions.router())
+    updating = updating if updating is not None else asyncio.Event()
+    # Before the Agent routes: `files/media` would otherwise match `files/{mode}`.
+    app.include_router(_file_media_router(sessions.authenticate_media, open_file, updating))
     app.include_router(
         _agent_routes(
             sessions,
             call_host,
-            updating if updating is not None else asyncio.Event(),
+            updating,
             open_conversation,
         )
     )

@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from base.host.net.auth import verify_bearer_digest
 from meiva_meta_harness.browser_http.contracts.routes import AUTH_CHECK, AUTH_LOGIN, AUTH_LOGOUT
 from meiva_meta_harness.browser_http.contracts.session import AuthAck, AuthCheck
-from meiva_meta_harness.host.net.browser_origins import parse_node_browser_origin
+from meiva_meta_harness.host.net.browser_origins import browser_origin_of, parse_node_browser_origin
 from meiva_meta_harness.storage.schemas.browser_sessions import BROWSER_SESSIONS_DB
 
 # Browser session and bearer admission is the user transport's principal gate: an
@@ -187,6 +187,35 @@ class NodeSessions:
     def authenticate(self, request: Request) -> None:
         if not self.authorized(request):
             raise _unauthenticated()
+
+    # meiva:note
+    # A `<video>`, `<img>` or download link cannot send a header of ours, so a file's bytes are
+    # admitted by the session cookie alone. The cookie is `SameSite=Strict`, and a browser that
+    # says the request comes from another origin, same site included, is refused. Saying nothing is
+    # allowed: WebKit sends neither `Origin` nor `Sec-Fetch-Site` for a download link.
+    # Cookies ignore the port, so only the session of the address the request was sent to counts.
+    def authenticate_media(self, request: Request) -> None:
+        if "Authorization" in request.headers or _BROWSER_ORIGIN in request.headers:
+            self.authenticate(request)
+            return
+        if request.headers.get("Sec-Fetch-Site") not in (None, "none", "same-origin"):
+            raise HTTPException(403, "Node browser origin is not allowed", headers=_NO_CACHE)
+        scope = self._addressed(request)
+        if (
+            scope is None
+            or request.headers.getlist("Origin") not in ([], [scope.value])
+            or not self._is_valid(request, scope)
+        ):
+            raise _unauthenticated()
+
+    # meiva:note
+    # The origin the browser sent the request to. The web server's rewrite and a TLS front replace
+    # `Host` or the scheme and pass on the original as `X-Forwarded-*`. A page of another origin
+    # cannot forge these: a media element or link sets no headers, and `fetch` needs a preflight.
+    def _addressed(self, request: Request) -> _BrowserOrigin | None:
+        scheme = request.headers.get("X-Forwarded-Proto") or request.url.scheme
+        host = request.headers.get("X-Forwarded-Host") or request.headers.get("Host", "")
+        return self._origins.get(browser_origin_of(f"{scheme}://{host}") or "")
 
     def _revoke(self, request: Request, scope: _BrowserOrigin) -> None:
         key = self._key(request, scope)

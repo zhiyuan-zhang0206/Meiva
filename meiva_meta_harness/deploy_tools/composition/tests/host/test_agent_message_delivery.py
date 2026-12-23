@@ -1,6 +1,5 @@
 import json
 import sqlite3
-from asyncio import Server
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, closing
 from dataclasses import dataclass, field, replace
@@ -14,7 +13,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.daemon.http_transport import start_daemon_http
+from base.daemon.http_transport import DaemonServer, start_daemon_http
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import (
     AgentHome,
@@ -155,7 +154,7 @@ def _move(previous: AgentMessageDelivery, successor: AgentMessageDelivery) -> No
     record_local(successor.writes.node.host_db, successor.writes.node.local_node, AGENT)
 
 
-def _port(server: Server) -> int:
+def _port(server: DaemonServer) -> int:
     address = object_of(server.sockets[0].getsockname)
     match address:
         case (str(), int() as port):
@@ -165,7 +164,7 @@ def _port(server: Server) -> int:
 
 
 @asynccontextmanager
-async def _serve(delivery: AgentMessageDelivery, *, port: int = 0) -> AsyncGenerator[Server]:
+async def _serve(delivery: AgentMessageDelivery, *, port: int = 0) -> AsyncGenerator[DaemonServer]:
     route = ("POST", AGENT_MESSAGE_PEER_PATH)
     server = await start_daemon_http(
         host="127.0.0.1",

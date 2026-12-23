@@ -200,13 +200,13 @@ it("opens Host document references, keeps tree folders and file tabs, and restor
   const root = { kind: "workspace", path: "", agent_id: null } as const;
   const source = `host-doc:${agent}:0:to-user`;
   const report = { path: "reports/a.md", name: "a.md", kind: "file", size: 11, modified_at } as const;
-  const loadImage = vi.fn(() => Promise.resolve(new Blob(["image"], { type: "image/png" })));
+  const loadImage = vi.fn((path: string) => `/media?path=${encodeURIComponent(path)}`);
   const workspace: NonNullable<LiveContinuationView["workspace"]> = {
     list: (path) => Promise.resolve({ path: path ?? "", root, parent: path ? "" : null, truncated: false,
       entries: path ? [report] : [{ path: "reports", name: "reports", kind: "dir", size: null, modified_at }] }),
     content: (path) => Promise.resolve({ path: path.replace(/^\.\//, "").split("#", 1)[0], root,
       name: "a.md", extension: ".md", size: 11, binary: false, content: "# Report", modified_at }),
-    file: loadImage,
+    url: loadImage,
   };
   const readDocument: NonNullable<LiveContinuationView["readDocument"]> = () => Promise.resolve({
     modified_at,
@@ -232,7 +232,7 @@ it("opens Host document references, keeps tree folders and file tabs, and restor
   renderPanel(<Panel />);
   const image = await screen.findByRole("img", { name: "Plot" });
   expect(image.className).toContain("cursor-zoom-in");
-  expect(loadImage).toHaveBeenCalledWith("./plot.png", expect.anything(), source, undefined);
+  expect(loadImage).toHaveBeenCalledWith("./plot.png", source, undefined);
   readingArea().scrollTop = 240;
   fireEvent.click(screen.getByRole("link", { name: "Read report" }));
   expect(open).toHaveBeenLastCalledWith("./reports/a.md#L2", "2", source, undefined);
@@ -288,7 +288,7 @@ it("resizes the desktop file tree with pointer drag and keyboard and persists wi
       content: "# Notes",
       modified_at,
     }),
-    file: () => Promise.resolve(new Blob(["# Notes"], { type: "text/markdown" })),
+    url: (path: string) => `/media?path=${encodeURIComponent(path)}`,
   };
   const view = renderPanel(
     <CurrentSharedContextPanel
@@ -409,7 +409,7 @@ it("expands breadcrumb folders in place with indentation and no parent back row,
       content: "export {};",
       modified_at,
     }),
-    file: () => Promise.resolve(new Blob(["export {}"])),
+    url: (path: string) => `/media?path=${encodeURIComponent(path)}`,
   };
 
   renderPanel(
@@ -518,7 +518,7 @@ it("refreshes both the active file preview and directory tree from the path bar 
   const workspace: NonNullable<LiveContinuationView["workspace"]> = {
     list,
     content,
-    file: () => Promise.resolve(new Blob(["report"])),
+    url: (path: string) => `/media?path=${encodeURIComponent(path)}`,
   };
 
   renderPanel(
@@ -576,7 +576,7 @@ it("refreshes the directory tree from the Refresh button while browsing Files", 
         : [{ path: "new.txt", name: "new.txt", kind: "file" as const, size: 2, modified_at }],
     })),
     content: vi.fn(),
-    file: vi.fn(),
+    url: vi.fn(() => "/media"),
   };
 
   renderPanel(
@@ -610,7 +610,7 @@ it("shows delayed static loading text without a spinner if a cold folder fetch i
     const workspace: NonNullable<LiveContinuationView["workspace"]> = {
       list: () => new Promise(() => undefined),
       content: vi.fn(),
-      file: vi.fn(),
+      url: vi.fn(() => "/media"),
     };
     renderPanel(
       <CurrentSharedContextPanel
@@ -687,7 +687,7 @@ function createFileTabWorkspace(agent: AgentUuid) {
         modified_at,
       });
     },
-    file: () => Promise.resolve(new Blob(["image"], { type: "image/png" })),
+    url: (path: string) => `/media?path=${encodeURIComponent(path)}`,
   };
   const readDocument: NonNullable<LiveContinuationView["readDocument"]> = () => Promise.resolve({
     modified_at,
@@ -813,7 +813,7 @@ it("keeps the workspace file tree on the right while previewing a file on the le
   const modified_at = "2026-12-13T08:00:00Z";
   const root = { kind: "workspace", path: "", agent_id: null } as const;
   const deepPath = "packages/frontend/components/context/shared-context-panel.tsx";
-  const loadFile = vi.fn(() => Promise.resolve(new Blob(["export {}"], { type: "text/plain" })));
+  const loadFile = vi.fn(() => "/media?path=report");
   const workspace: NonNullable<LiveContinuationView["workspace"]> = {
     list: (path) => Promise.resolve({
       path: path ?? "",
@@ -834,7 +834,7 @@ it("keeps the workspace file tree on the right while previewing a file on the le
       content: "export const ok = true;\n",
       modified_at,
     }),
-    file: loadFile,
+    url: loadFile,
   };
   function DeepPanel({ mobile = false }: { mobile?: boolean }) {
     const [active, setActive] = useState<LiveContinuationView["workspaceFile"]>();
@@ -896,11 +896,10 @@ it("keeps the workspace file tree on the right while previewing a file on the le
   const downloadButton = screen.getByTestId("file-download-button");
   expect(screen.getByTestId("path-bar").contains(downloadButton)).toBe(true);
   expect(downloadButton.getAttribute("aria-label")).toBe("Download file");
-  fireEvent.click(downloadButton);
-  expect(loadFile).toHaveBeenCalledTimes(1);
-  await waitFor(() => {
-    expect(screen.getByTestId("file-download-button").tagName).toBe("A");
-  });
+  // A plain download link: the browser fetches the file and shows its own progress.
+  expect(downloadButton.tagName).toBe("A");
+  expect(downloadButton.getAttribute("href")).toBe("/media?path=report&download=1");
+  expect(downloadButton.getAttribute("download")).toBe("shared-context-panel.tsx");
 
   fireEvent.click(screen.getByTestId("file-tree-toggle"));
   expect(screen.getByTestId("file-tree").parentElement?.hasAttribute("hidden")).toBe(true);
