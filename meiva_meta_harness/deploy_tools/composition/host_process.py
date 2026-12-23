@@ -738,9 +738,7 @@ async def _run_live_services(
             peer,
             create_agent_service,
         )
-        moves = await compose_moves(
-            workers, shells, mcp_bridge.resolve_alias, None if peer is None else peer.exchange
-        )
+        moves = await compose_moves(workers, shells, mcp_bridge.resolve_alias, peer, fleet)
         extra_routes = _live_extra_routes(
             local_routes, delivery, op_relay, local_api, quiesce, delivery_service
         )

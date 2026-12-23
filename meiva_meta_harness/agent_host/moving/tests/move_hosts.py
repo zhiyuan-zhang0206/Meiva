@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import time
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -25,6 +26,9 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     PreviousTurn,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig, HostConfig
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
+    FleetAliasStore,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.host_shells import (
     HostShells,
 )
@@ -204,6 +208,9 @@ def _machine(root: Path, name: str, tasks: asyncio.TaskGroup, stop: asyncio.Even
         set(),
     )
     shells = HostShells(writes, home, clock.now)
+    aliases = FleetAliasStore(
+        home / "state" / "host.db", name, darwin=False, timeout_s=5, clock=time.time
+    )
     roots = {
         Root.HOST_HOME: home,
         Root.MEIVA_HOME: meiva_home,
@@ -219,8 +226,8 @@ def _machine(root: Path, name: str, tasks: asyncio.TaskGroup, stop: asyncio.Even
         workers,
         shells,
         delivery,
-        SourceHost(workers, registry, shells, roots, "commit", uuid4),
-        TargetHost(workers, registry, shells, roots, "commit", config),
+        SourceHost(workers, registry, shells, roots, "commit", uuid4, aliases),
+        TargetHost(workers, registry, shells, roots, "commit", config, aliases),
     )
 
 

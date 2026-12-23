@@ -16,7 +16,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases
     FleetAliasStore,
 )
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
-from meiva_meta_harness.fleet.aliases import SYNC_INTERVAL_S, FleetAliasSync
+from meiva_meta_harness.fleet.aliases import FleetAliasSync
 
 
 def _agent(index: int) -> UUID:
@@ -171,21 +171,31 @@ async def test_a_round_copies_missed_aliases_and_names_the_waiting_agents(
     assert fleet.tables() == [({_agent(1): 1, _agent(2): 2}, {})] * 2
 
 
-async def test_a_host_that_starts_a_moment_later_is_asked_again_soon(tmp_path: Path) -> None:
-    fleet = _Fleet(tmp_path, "air", "mini")
-    fleet.hosts["mini"].store.record({_agent(1): 1})
-    fleet.down.add("mini")
-    air = fleet.hosts["air"]
-
-    waits = [await air.sync() for _ in range(8)]
-    assert waits == [1, 2, 4, 8, 16, 32, SYNC_INTERVAL_S, SYNC_INTERVAL_S]
-
+async def test_a_host_that_missed_another_waits_until_that_one_asks(tmp_path: Path) -> None:
+    fleet = _Fleet(tmp_path, "air", "mini", "studio")
+    air, mini, studio = (fleet.hosts[name] for name in ("air", "mini", "studio"))
+    fleet.down.add("studio")
+    fleet.unnamed["air"].append(_agent(1))
+    assert await air.sync() is None  # no timer to ask again
+    with pytest.raises(FleetAliasError):
+        _ = await air.claim_alias(_agent(1))
+    stop = asyncio.Event()
+    running = asyncio.create_task(air.run(stop))
+    await asyncio.sleep(0.2)
     fleet.down.clear()
-    assert await air.sync() == SYNC_INTERVAL_S
-    assert air.store.alias(_agent(1)) == 1
 
-    fleet.down.add("mini")
-    assert await air.sync() == 1
+    # A Host that had answered asks: not a reason to try again.
+    _ = await mini.sync()
+    await asyncio.sleep(0.2)
+    assert air.store.alias(_agent(1)) is None
+
+    _ = await studio.sync()
+
+    async with asyncio.timeout(10):
+        while air.store.alias(_agent(1)) is None:
+            await asyncio.sleep(0.01)
+    stop.set()
+    await running
 
 
 async def test_a_host_alone_needs_no_one(tmp_path: Path) -> None:

@@ -77,7 +77,8 @@ check. `peer.node_key_file` and `peer.node_key_home` do not exist.
 that decide a claim. Each host keeps its table in `host.db`
 ([host registry](../../../agent_host/lifecycle/docs/host-registry.md#fleet-aliases)).
 
-One peer route, `/host-local/fleet-aliases`, takes one of four requests and always answers
+One peer route, `/host-local/fleet-aliases`, takes one of four requests, each naming its `sender`,
+and always answers
 `{node, settled, reserved, accepted}`:
 
 | `kind` | The receiving host |
@@ -91,6 +92,9 @@ A claim asks every peer within the 4-second deadline, reserves on its own host a
 peer, and settles on its own host only while its reservation is still there. A reservation older
 than 60 s on the holding host's clock may be overwritten. A claim for an Agent that already has an
 alias returns that alias.
+
+No host polls another. A request from a host that had not answered tells the receiver that it is
+back, and the receiver then retries the claims of its waiting Agents.
 
 ## Live snapshots
 

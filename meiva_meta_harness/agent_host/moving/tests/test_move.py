@@ -87,6 +87,8 @@ async def test_the_agent_leaves_one_host_and_resumes_its_session_on_the_other(
 ) -> None:
     async with two_hosts(tmp_path) as (alpha, beta):
         await _answered(alpha, "before the move")
+        # A number that `beta` never heard of.
+        alpha.source.aliases.record({AGENT: 7})
         old = alpha.registry.entry(AGENT)
         assert old is not None
         _ = (old.workspace / "notes.txt").write_text("kept")
@@ -96,6 +98,7 @@ async def test_the_agent_leaves_one_host_and_resumes_its_session_on_the_other(
         await alpha.source.move(AGENT, "beta", "more disk there", Direct(beta.target), said.append)
 
         new = _only_on(beta, alpha, old.workspace)
+        assert beta.target.aliases.agent(7) == AGENT
         [notice] = _notices(beta)
         assert "more disk there" in notice and str(new.workspace) in notice
         # The provider's record is where the CLI looks for the new workspace, and it is resumed.

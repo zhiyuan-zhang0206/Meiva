@@ -13,7 +13,8 @@ Until a move is finished, the roster lists the Agent on the Host it is leaving, 
 
 The Agent's database (conversation, inbox, schedules), its workspace, its harness directory, the
 session records its Claude Code and Codex CLIs keep, and its runtime settings. The Agent keeps
-its UUID. On the target it reads a notice with the old and new workspace paths, the shells that
+its UUID and its [number](../../lifecycle/docs/host-registry.md#fleet-aliases), which the target
+records as it registers the Agent. On the target it reads a notice with the old and new workspace paths, the shells that
 were stopped, and the `--message`.
 
 Shell processes do not move; they are stopped. Browser tabs the Agent opened on the source need
