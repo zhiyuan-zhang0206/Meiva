@@ -91,37 +91,14 @@ def _assert_gitleaks_policy_allowlists() -> None:
     with _POLICY.open("rb") as policy_file:
         policy = tomllib.load(policy_file)
     assert policy["extend"]["useDefault"] is True
-    allowlists = policy["allowlists"]
-    fixture_allowlist = allowlists[0]
-    allowlisted_regexes = "\n".join(fixture_allowlist["regexes"])
+    fixtures, extension_key = policy["allowlists"]
+    allowlisted_regexes = "\n".join(fixtures["regexes"])
     for fixture in ("meiva_dev_only", "pw123", "s3cr3t", "new-db", "new-runner-db"):
         assert fixture in allowlisted_regexes
-    assert set(fixture_allowlist["commits"]) == {
-        "e0270b05d28524401b6caf5b0a300ab91a4d1c6a",
-        "14e008cd0f9ab4b791330f16d098d8155726d392",
-        "c15f00344d4805b82ed2e0cda824a7527cc0b943",
-    }
-    assert allowlists[1] == {
-        "description": "Weekly planner demo localStorage key",
-        "condition": "AND",
-        "commits": [
-            "357ce4483f24c7a6fed606079c6543d8a8598675",
-            "40a3e60c3cea5994c402634bde54a5898debe62e",
-        ],
-        "regexTarget": "match",
-        "regexes": [r"STORAGE_KEY = 'weekly-planner\.v1'"],
-    }
-    assert allowlists[3] == {
-        "description": "Historical empty Telegram bot-token placeholder in .env.example",
-        "condition": "AND",
-        "commits": [
-            "40a3e60c3cea5994c402634bde54a5898debe62e",
-            "ded34bf876d97fb6c6538bf4c903554ad7e1bb04",
-        ],
-        "paths": [r"^\.env\.example$"],
-        "regexTarget": "match",
-        "regexes": [r"(?s)[A-Z]{3,5}_TELEGRAM_BOT_TOKEN=\n[A-Z]{3,5}_TELEGRAM_OWNER_ID=0"],
-    }
+    assert extension_key["condition"] == "AND"
+    assert extension_key["paths"] == [r"(^|/)desktop/browser/tab_groups/extension/manifest\.json$"]
+    # Exceptions name a value, never a commit: a commit entry can hide everything else in it.
+    assert all("commits" not in allowlist for allowlist in policy["allowlists"])
 
 
 def test_ci_secret_scans_are_wired_to_one_policy() -> None:
