@@ -12,7 +12,6 @@ afterEach(cleanup);
 const SAMPLE_START = 1_700_000_000_000;
 
 const sampleSummary: TurnSummary = {
-  total: 3,
   thinking: 1,
   code: 1,
   output: 1,

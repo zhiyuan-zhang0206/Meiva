@@ -5,16 +5,12 @@
 The three home columns — Agent Tree, Timeline, right panel — each carry a title
 bar `BAR_HEIGHT_PX` (36px) tall that paints `BAR_DIVIDER_CLASS`: a 1px rule inset
 4px from both ends, so the three read as three separate rules on one line rather
-than as one page-wide divider. The right panel's document bar (the "Updated …"
-strip) is such a bar, not a section header — it takes the wrapping variant
-(`COLUMN_TITLE_BAR_WRAP_CLASS`: the same 36px as a minimum, allowed to grow only
-when its content cannot fit one line), so at desktop widths its rule ends on the
-same line as its neighbours. A bar stays at its column's top while the column's
+than as one page-wide divider. A bar stays at its column's top while the column's
 content scrolls beneath it: the right panel's bar sits above its reading area
-rather than inside it, so a scroll never carries it away. Both variants are `relative`: the rule is the bar's own
+rather than inside it, so a scroll never carries it away. The bar is `relative`: the rule is the bar's own
 `after` element, painted against the bar and not against the section around it.
 
-Every home column title bar is BAR_HEIGHT_PX tall and paints BAR_DIVIDER_CLASS's inset rule, so the Agent Tree, Timeline and right-panel dividers sit on one line; the right panel's document bar takes the wrapping variant (36px minimum, growing only when its content cannot fit one line) and its notice header takes the fixed variant — neither draws a border on its section.
+Every home column title bar is BAR_HEIGHT_PX tall and paints BAR_DIVIDER_CLASS's inset rule, so the Agent Tree, Timeline and right-panel dividers sit on one line; the right panel's notice header takes the same bar — it draws no border on its section.
 
 A notice above the conversation (the roster could not be read, some Hosts did not
 answer, this conversation is gone) starts below the bar, which would otherwise

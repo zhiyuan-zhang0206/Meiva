@@ -187,7 +187,6 @@ describe("Node mode multi-host schedules", () => {
           },
         ],
       }),
-      get: vi.fn(),
       start: vi.fn().mockResolvedValue(airMachine),
       stop: stopMock,
       runNow: runNowMock,

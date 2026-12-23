@@ -119,7 +119,6 @@ export function classifyItem(item: BackendTimelineItem): ItemClass {
 }
 
 export interface TurnSummary {
-  readonly total: number;
   readonly thinking: number;
   readonly code: number;
   readonly output: number;
@@ -205,7 +204,6 @@ export function summarizeTurn(
   prompt?: BackendTimelineItem,
   closed = false,
 ): TurnSummary {
-  let total = 0;
   let thinking = 0;
   let code = 0;
   let output = 0;
@@ -218,7 +216,6 @@ export function summarizeTurn(
 
   for (const it of items) {
     if (it.runtimeTurnBoundary) continue;
-    total += 1;
     if (it.llmWaiting) continue;
     if (it.kind === "reasoning") {
       thinking += 1;
@@ -253,7 +250,6 @@ export function summarizeTurn(
   const { startedAtMs, endedAtMs } = summarizeBlockTiming(items, prompt, closed);
 
   return {
-    total,
     thinking,
     code,
     output,

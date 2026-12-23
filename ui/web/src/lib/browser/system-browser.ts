@@ -627,8 +627,8 @@ export function reloadPage(): void {
   window.location.reload();
 }
 
-export function watchNextAssetFailures(onFailure: () => void, page: Window = window): () => void {
-  const origin = page.location.origin;
+export function watchNextAssetFailures(onFailure: () => void): () => void {
+  const origin = window.location.origin;
 
   function onError(event: Event) {
     const resource = event.target;
@@ -644,11 +644,11 @@ export function watchNextAssetFailures(onFailure: () => void, page: Window = win
 
   // Resource errors only reach a capturing listener.
   assetFailureListeners.add(onFailure);
-  page.addEventListener("error", onError, true);
-  page.addEventListener("unhandledrejection", onRejection);
+  window.addEventListener("error", onError, true);
+  window.addEventListener("unhandledrejection", onRejection);
   return () => {
     assetFailureListeners.delete(onFailure);
-    page.removeEventListener("error", onError, true);
-    page.removeEventListener("unhandledrejection", onRejection);
+    window.removeEventListener("error", onError, true);
+    window.removeEventListener("unhandledrejection", onRejection);
   };
 }

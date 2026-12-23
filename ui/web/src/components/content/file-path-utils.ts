@@ -105,7 +105,6 @@ export interface FilePathMatch {
   isPath: boolean;
   path: string;
   lineRange?: string;
-  filename: string;
   extension: string;
 }
 
@@ -122,7 +121,6 @@ export function isFilePath(text: string, { replyReference = false } = {}): FileP
   const notPath: FilePathMatch = {
     isPath: false,
     path: "",
-    filename: "",
     extension: "",
   };
 
@@ -179,7 +177,6 @@ export function isFilePath(text: string, { replyReference = false } = {}): FileP
     isPath: true,
     path: pathPart,
     lineRange,
-    filename,
     extension: ext,
   };
 }

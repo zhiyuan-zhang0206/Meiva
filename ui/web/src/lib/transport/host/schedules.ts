@@ -1,7 +1,6 @@
 import {
   SCHEDULES,
   SCHEDULES_DELETE,
-  SCHEDULES_ITEM,
   SCHEDULES_LOGS,
   SCHEDULES_RUN_NOW,
   SCHEDULES_RUNS,
@@ -28,7 +27,6 @@ import {
 
 export interface NodeSchedulesClient {
   list(signal?: AbortSignal): Promise<NodeSchedulesSnapshot>;
-  get(target: NodeScheduleTarget, signal?: AbortSignal): Promise<ScheduleSummary>;
   start(target: NodeScheduleTarget): Promise<ScheduleSummary>;
   stop(target: NodeScheduleTarget): Promise<ScheduleSummary>;
   runNow(target: NodeScheduleTarget): Promise<ScheduleSummary>;
@@ -109,9 +107,6 @@ export function createNodeSchedulesClient(requestLive: RequestLive): NodeSchedul
   return {
     async list(signal) {
       return readNodeSchedulesSnapshot(await requestLive(SCHEDULES, signal));
-    },
-    async get(target, signal) {
-      return readEntry(await requestLive(`${SCHEDULES_ITEM}?${targetQuery(target)}`, signal));
     },
     async start(target) {
       return readEntry(await requestLive(SCHEDULES_START, undefined, targetBody(target)));

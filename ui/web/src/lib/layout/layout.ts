@@ -18,14 +18,12 @@ export {
   BAR_DIVIDER_CLASS,
   BAR_HEIGHT_CLASS,
   BAR_HEIGHT_PX,
-  BAR_MIN_HEIGHT_CLASS,
   BAR_STICKY_TOP_CLASS,
   BAR_STICKY_TOP_GAP_PX,
   BAR_STICKY_TOP_MASK_CLASS,
   COLUMN_TITLE_BAR_CLASS,
-  COLUMN_TITLE_BAR_WRAP_CLASS,
 } from "./primitives/bars";
-export { ICON_SIZE_CLASS, ICON_SIZE_PX } from "./primitives/icons";
+export { ICON_SIZE_CLASS } from "./primitives/icons";
 export {
   FLEX,
   FLEX_1,

@@ -20,4 +20,3 @@
 // meiva:link ui/web/src/docs/frontend-components/inspector/queries-and-refresh.md
 export const INSPECTOR_RETENTION_MS = 30 * 60_000;
 export const CONVERSATION_RETENTION_MS = 30 * 60_000;
-export const BACK_VISIT_REVALIDATE_MAX = 2;

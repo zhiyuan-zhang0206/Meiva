@@ -10,4 +10,3 @@
 // optical size, because 16px would break the line it sits in.
 // meiva:link ui/web/src/docs/frontend-components/home-shell-chrome/home-shell-chrome.md
 export const ICON_SIZE_CLASS = "size-4";
-export const ICON_SIZE_PX = 16;

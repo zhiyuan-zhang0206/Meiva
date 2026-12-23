@@ -16,7 +16,7 @@ import type { NewAgentView } from "@/components/new-agent";
 import { useConversationSelection } from "@/lib/agents/use-conversation-selection";
 import { BrowserProvider } from "@/lib/browser/browser-provider";
 import type { LiveConversationLink } from "@/lib/contracts/types";
-import { BREAKPOINT_LG_PX, BREAKPOINT_MD_PX, BREAKPOINT_WIDE_PX } from "@/lib/layout/breakpoint";
+import { BREAKPOINT_LG_PX, BREAKPOINT_MD_PX } from "@/lib/layout/breakpoint";
 import { fakeBrowser } from "@/test-support/browser";
 import { HeaderBar } from "@/components/shell/header-bar";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
@@ -288,7 +288,6 @@ describe("New Agent address", () => {
   const DESKTOP_MEDIA = {
     [`(min-width: ${BREAKPOINT_MD_PX}px)`]: true,
     [`(min-width: ${BREAKPOINT_LG_PX}px)`]: true,
-    [`(min-width: ${BREAKPOINT_WIDE_PX}px)`]: true,
   };
 
   function NewAgentStandIn({ onCreated }: ComponentProps<typeof NewAgentView>) {

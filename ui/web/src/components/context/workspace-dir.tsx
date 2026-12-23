@@ -104,11 +104,10 @@ export function prefetchChildDirs(
   workspace: HostWorkspace,
   scope: string,
   entries: readonly WorkspaceDirListing["entries"][number][],
-  limit = PREFETCH_CHILD_DIR_LIMIT,
 ): Promise<void> {
   const childPaths = entries
     .filter((entry) => entry.kind === "dir")
-    .slice(0, limit)
+    .slice(0, PREFETCH_CHILD_DIR_LIMIT)
     .map((entry) => entry.path);
   return prefetchDirPaths(queryClient, workspace, scope, childPaths);
 }

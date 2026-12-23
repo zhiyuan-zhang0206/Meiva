@@ -198,11 +198,6 @@ describe("Node Schedules adapter", () => {
     expect(listed.schedules[0]?.created_at).toBeNull();
     expect(listed.schedules[0]?.schedule_key).toBe("laptop-air:machine::1");
 
-    await expect(api.nodeSchedules.get(target)).resolves.toMatchObject({
-      id: 1,
-      created_at: null,
-      updated_at: null,
-    });
     const stopped = await api.nodeSchedules.stop(target);
     expect(stopped.enabled).toBe(false);
     await expect(api.nodeSchedules.start(target)).resolves.toMatchObject({ id: 1 });
@@ -213,7 +208,6 @@ describe("Node Schedules adapter", () => {
 
     expect(fetch.mock.calls.map(([path, init]) => [path, init.method])).toEqual([
       ["/api/schedules", "GET"],
-      ["/api/schedules/item?host=laptop-air&scope=machine&id=1", "GET"],
       ["/api/schedules/stop", "POST"],
       ["/api/schedules/start", "POST"],
       ["/api/schedules/run-now", "POST"],
@@ -225,13 +219,13 @@ describe("Node Schedules adapter", () => {
 
   it("rejects duplicate schedule_key entries and invalid timestamps with 502", async () => {
     const { api } = setup((path) => {
-      if (path.includes("/item?")) {
+      if (path.includes("/stop")) {
         return Promise.resolve(Response.json({ ...entry, created_at: "not-a-timestamp" }));
       }
       return Promise.resolve(Response.json({ ...snapshot, schedules: [entry, entry] }));
     });
     await api.login("fixture");
     await expect(api.nodeSchedules.list()).rejects.toMatchObject({ status: 502 });
-    await expect(api.nodeSchedules.get(target)).rejects.toMatchObject({ status: 502 });
+    await expect(api.nodeSchedules.stop(target)).rejects.toMatchObject({ status: 502 });
   });
 });

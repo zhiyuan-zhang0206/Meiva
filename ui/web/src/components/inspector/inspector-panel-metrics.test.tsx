@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { AgentCost, AgentInspectStatistics, AgentUuid } from "@/lib/contracts/types";
+import type { AgentCostWire, AgentInspectStatistics, AgentUuid } from "@/lib/contracts/types";
 import {
   LiveChatViewProvider,
   WallClockProvider,
@@ -70,7 +70,7 @@ function makeLiveContinuation(
 }
 
 describe("CurrentInspector Activity section", () => {
-  const activityCost = (overrides: Partial<AgentCost>) => fixture({
+  const activityCost = (overrides: Partial<AgentCostWire>) => fixture({
     cost: {
       cost_usd: 0,
       cost_usd_api: 0,

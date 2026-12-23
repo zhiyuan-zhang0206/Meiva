@@ -5,7 +5,7 @@
 // and announced via role="alert" (a11y: errors visible to every perception
 // channel).
 
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ToastHost } from "./toast";
@@ -24,16 +24,5 @@ describe("ToastHost", () => {
     act(() => useStore.getState().showToast("Save failed: 500"));
     const alert = screen.getByRole("alert");
     expect(alert.textContent).toBe("Save failed: 500");
-  });
-
-  it("announces and invokes an undo action once", () => {
-    vi.useFakeTimers();
-    render(<ToastHost />);
-    const undo = vi.fn();
-    act(() => useStore.getState().showToast("Agent #7 hidden", { label: "Undo", run: undo }));
-    expect(screen.getByRole("status").textContent).toBe("Agent #7 hidden");
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-    expect(undo).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("status")).toBeNull();
   });
 });

@@ -91,7 +91,6 @@ describe("summarizeTurn / formatTurnSummary", () => {
       item("system_note", "heartbeat"),
     ];
     const s = summarizeTurn(run);
-    expect(s.total).toBe(6);
     expect(s.thinking).toBe(2);
     expect(s.code).toBe(1);
     expect(s.output).toBe(1);
