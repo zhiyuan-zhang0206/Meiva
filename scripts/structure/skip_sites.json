@@ -35,9 +35,6 @@
   "meiva_meta_harness/desktop/permissions_helper/tests/permissions_helper/test_grant_prompt_once.py": [
     "skip('swiftc is unavailable')"
   ],
-  "tests/components/meiva/sdk/tests/namespaces/sdk_surface/test_help_profile.py": [
-    "skip('no model declares a help doc style yet')"
-  ],
   "tests/components/services/test_helper_child_custody_contract.py": [
     "skipif(sys.platform != 'darwin' or shutil.which('swiftc') is None)"
   ],
