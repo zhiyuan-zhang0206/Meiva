@@ -1,11 +1,11 @@
-from collections.abc import Awaitable, Mapping
+from collections.abc import Awaitable
 from types import SimpleNamespace
 from typing import Protocol, TypedDict
 
 from langchain_core.messages import HumanMessage
 
 from base.host.boundary.json_values import is_object_dict
-from base.host.boundary.untyped import object_mapping, object_of
+from base.host.boundary.untyped import object_of
 from base.tests.langgraph_views import AsyncGraph, NodeGraphBuilder
 from meiva_harness.agent.execution.child import import_runtime
 from meiva_harness.agent.state import BaseAgentState
@@ -29,21 +29,8 @@ def _namespace(value: object) -> SimpleNamespace:
 
 
 # meiva:note
-# `meiva.state.meiva_code`, `meiva.state.plugin` and `meiva.state.nonexistent`: the namespace views
-# the state class builds, read through the `__getattr__` that `build_agent_state` puts on it. One
-# reader per plugin name the tests use, so every attribute name is a literal.
-def meiva_code_namespace() -> Mapping[str, object]:
-    return object_mapping(vars(_namespace(object_of(getattr, sdk.state, "meiva_code"))))
-
-
-def plugin_namespace_object() -> SimpleNamespace:
-    return _namespace(object_of(getattr, sdk.state, "plugin"))
-
-
-def plugin_namespace() -> Mapping[str, object]:
-    return object_mapping(vars(plugin_namespace_object()))
-
-
+# `meiva.state.nonexistent`: a namespace view the state class builds, read through the
+# `__getattr__` that `build_agent_state` puts on it.
 def nonexistent_namespace() -> SimpleNamespace:
     return _namespace(object_of(getattr, sdk.state, "nonexistent"))
 

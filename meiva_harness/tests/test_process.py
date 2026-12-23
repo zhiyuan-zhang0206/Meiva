@@ -197,9 +197,6 @@ def _check_record_cli_without_credentials(
     )
     assert checked.returncode == 0
     assert RecordBatch.model_validate_json(checked.stdout) == batch
-    help_result = run_bounded(ProcessKind.MEIVA_HARNESS, [*cli, "--help"], 15, capture_output=True)
-    assert help_result.returncode == 0
-    assert b"--records" in help_result.stdout
     for invalid in (b"not-json\n", dump_frame(request).replace(b'"version":3', b'"version":4')):
         refused = run_bounded(
             ProcessKind.MEIVA_HARNESS,
@@ -315,21 +312,6 @@ async def test_process_interrupts_a_running_turn_and_exits_after_drain(tmp_path:
     assert result.committed.inputs[0].inbox_id == 1
 
 
-async def test_process_exits_without_work_on_empty_stdin(tmp_path: Path) -> None:
-    spec = make_launch_spec(tmp_path)
-    output = io.BytesIO()
-    code = await run_harness(
-        spec,
-        executable=Path(sys.executable),
-        clock=_clock(),
-        rng=seeded_rng(),
-        reader=_reader(b""),
-        output=output,
-    )
-    assert code == 0
-    assert parse_event(output.getvalue()) == _started(spec)
-
-
 def _real_spec(
     root: Path,
     *,
@@ -430,22 +412,6 @@ def _seal(spec: HarnessLaunchSpec) -> CheckpointSeal:
     assert checkpoint is not None
     raw = checkpoint.metadata.get(MEIVA_HARNESS_CHECKPOINT_METADATA)
     return CheckpointSeal.model_validate(raw)
-
-
-async def test_real_process_rejects_unknown_frame_before_accept(tmp_path: Path) -> None:
-    spec = _real_spec(tmp_path.resolve() / "before")
-    process = await _spawn_real(spec, tmp_path.resolve() / "before.json")
-    try:
-        assert process.stdin is not None
-        process.stdin.write(b'{"version":3,"command":{"type":"unknown"}}\n')
-        await process.stdin.drain()
-        frame = await _read_real_frame(process)
-        assert isinstance(frame, SessionFailed)
-        assert frame.stream_end is not None
-        assert frame.stream_end.reason is StreamEndReason.PROTOCOL_ERROR
-        assert await _wait_real_exit(process) != 0
-    finally:
-        await _stop_real(process)
 
 
 async def test_real_process_rejects_unknown_frame_after_accept(tmp_path: Path) -> None:

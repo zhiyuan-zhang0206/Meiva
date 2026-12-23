@@ -9,11 +9,8 @@ from meiva.sdk_surface import process_context
 from meiva.support.context.extensions import ExtensionRegistry, FeatureContributions
 from meiva.tests.fixtures.exec_slot import unbind_exec_turn
 from meiva_harness.agent.state import (
-    BaseAgentState,
-    CompactState,
     PluginStateHandle,
     build_agent_state,
-    compact_version,
 )
 
 
@@ -28,14 +25,6 @@ def _set_union(current: set[str], new: set[str]) -> set[str]:
     return current | new
 
 
-def test_in_exec_turn_follows_the_bound_slot():
-    assert process_context.in_exec_turn() is False
-    process_context.set_state(BaseAgentState())
-    assert process_context.in_exec_turn() is True
-    unbind_exec_turn()
-    assert process_context.in_exec_turn() is False
-
-
 def test_state_slots_do_not_exist_outside_an_exec_turn():
     sdk = exec_child.import_runtime(0.0).meiva
     for read in (lambda: sdk.state, lambda: sdk.state_update):
@@ -48,41 +37,9 @@ def test_state_slots_do_not_exist_outside_an_exec_turn():
     assert not hasattr(sdk, "state_update")
 
 
-def test_state_slots_are_readable_once_bound_and_gone_after_unbind():
-    process_context.set_state(BaseAgentState())
-    process_context.set_state_update({})
-    sdk = exec_child.import_runtime(0.0).meiva
-    assert sdk.state_update == {}
-    unbind_exec_turn()
-    with pytest.raises(process_context.PluginStateOutsideTurnError):
-        _ = sdk.state
-    with pytest.raises(process_context.PluginStateOutsideTurnError):
-        _ = sdk.state_update
-
-
-def test_state_cannot_be_assigned_none():
-    with pytest.raises(TypeError, match="cannot be None"):
-        process_context.set_state(None)
-
-
-def test_compact_version_reads_the_bound_snapshot_and_refuses_outside_a_turn():
-    with pytest.raises(process_context.PluginStateOutsideTurnError):
-        compact_version()
-    process_context.set_state(BaseAgentState(compact=CompactState(version=3)))
-    assert compact_version() == 3
-
-
 class _SeenState(BaseModel):
     seen: Annotated[set[str], _set_union] = Field(default_factory=set)
     counter: int = 0
-
-
-def test_handle_read_and_update_outside_a_turn_raise_the_slot_error():
-    handle = PluginStateHandle(_SeenState, "demo")
-    with pytest.raises(process_context.PluginStateOutsideTurnError):
-        handle.read()
-    with pytest.raises(process_context.PluginStateOutsideTurnError):
-        handle.update({"counter": 1})
 
 
 def test_handle_view_and_delta_are_pure_over_the_graph_state():

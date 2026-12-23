@@ -1,4 +1,4 @@
-exports = ["skill_index.py", "skill_proxies.py"]
+exports = ["skill_index.py"]
 
 [uses]
 "__init__.py" = ["skill_index.py", "skill_proxies.py"]

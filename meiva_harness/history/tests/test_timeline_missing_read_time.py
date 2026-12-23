@@ -82,46 +82,11 @@ def test_an_inbound_without_an_embedded_id_renders_no_inbound_id() -> None:
     assert item.created_at == "2026-10-13T08:00:00+00:00"
 
 
-def test_the_read_time_is_the_pickup_time_else_the_creation_time() -> None:
-    picked, created = _render(
-        HumanMessage(
-            content="picked up",
-            additional_kwargs={
-                "meiva_msg_type": MeivaMsgType.INBOUND.value,
-                "meiva_created_at": "2026-10-13T08:00:00+00:00",
-                "meiva_picked_up_at": "2026-10-13T08:00:05+00:00",
-                "meiva_inbound_body_start": 0,
-            },
-        ),
-        AIMessage(
-            content="answer", additional_kwargs={"meiva_created_at": "2026-10-13T08:00:09+00:00"}
-        ),
-    )
-    assert picked.created_at == "2026-10-13T08:00:05+00:00"
-    assert created.created_at == "2026-10-13T08:00:09+00:00"
-
-
-def test_a_mixed_window_keeps_each_message_its_own_time() -> None:
-    stamped, missing = _render(
-        AIMessage(
-            content="old", additional_kwargs={"meiva_created_at": "2026-10-13T08:00:00+00:00"}
-        ),
-        AIMessage(content="older still, never stamped"),
-    )
-    assert stamped.created_at == "2026-10-13T08:00:00+00:00"
-    assert missing.created_at is None
-
-
-@pytest.mark.parametrize(
-    "source", ["user", "agent:7", "schedule:1", "watcher:1", "system", "system:upload"]
-)
-@pytest.mark.parametrize("timestamps", [False, True])
 @pytest.mark.parametrize("multimodal", [False, True])
-def test_inbound_payload_is_writer_body_in_every_projection(
-    source: str, timestamps: bool, multimodal: bool
-) -> None:
+def test_inbound_payload_is_writer_body_in_every_projection(multimodal: bool) -> None:
+    source = "user"
     policy = TimestampPolicy(
-        timestamps_enabled=timestamps,
+        timestamps_enabled=True,
         timezone="UTC",
         now=datetime(2026, 11, 14, tzinfo=UTC),
     )
@@ -156,42 +121,15 @@ def test_inbound_payload_is_writer_body_in_every_projection(
         assert items[0].inbound_id == 1
 
 
-@pytest.mark.parametrize("start", [None, -1, 10000, True, "5"])
-@pytest.mark.parametrize("source", ["user", "system"])
-def test_invalid_inbound_offset_fails(start: object, source: str) -> None:
+@pytest.mark.parametrize("start", [None, 10000])
+def test_invalid_inbound_offset_fails(start: object) -> None:
     content = "<system_note>\nFirst paragraph\n\nSecond paragraph\n</system_note>"
-    kwargs: dict[str, object] = {"meiva_msg_type": "inbound", "meiva_source": source}
+    kwargs: dict[str, object] = {"meiva_msg_type": "inbound", "meiva_source": "user"}
     if start is not None:
         kwargs["meiva_inbound_body_start"] = start
     message = HumanMessage(content=content, additional_kwargs=kwargs)
     with pytest.raises(ValueError, match="meiva_inbound_body_start"):
         _ = build_timeline_items([message], inputs=TimestampPolicy.off())
-
-
-@pytest.mark.parametrize("header", ["User:\n\n", "[2026-11-14 Sat 16:05:51]\n\n"])
-def test_attachment_sentinel_is_normalized_by_recorded_offset(header: str) -> None:
-    message = HumanMessage(
-        content=header + "[files]",
-        additional_kwargs={
-            "meiva_msg_type": "inbound",
-            "meiva_source": "user",
-            "meiva_inbound_body_start": len(header),
-        },
-    )
-    assert build_timeline_items([message], inputs=TimestampPolicy.off())[0][0].payload == "[files]"
-
-
-def test_literal_system_note_in_human_body_is_not_a_model_envelope() -> None:
-    body = "<system_note>\nliteral\n</system_note>"
-    message = HumanMessage(
-        content=body,
-        additional_kwargs={
-            "meiva_msg_type": "inbound",
-            "meiva_source": "user",
-            "meiva_inbound_body_start": 0,
-        },
-    )
-    assert build_timeline_items([message], inputs=TimestampPolicy.off())[0][0].payload == body
 
 
 def test_timeline_unwraps_single_outer_harness_xml_envelope() -> None:

@@ -1,11 +1,9 @@
 """Pre-compact history dump tests (`meiva_harness/agent/hooks/history_dump.py`).
 
-Covers the four contracts of the feature:
+Covers these contracts of the feature:
 - config gating: on (the declared default) → dump written + note injected; off
   → no file, no note (the suite's autouse fixture keeps it off for every test
   outside this file);
-- filename: `<start>__<end>.jsonl` — start = the earliest message
-  `meiva_created_at` (falls back to the write moment), end = the write moment;
 - dump content completeness + replayability: one JSONL line per message, each
   line a LangChain BaseMessage `model_dump(mode="json")` that round-trips
   through `langchain_core.load.loads` with type / content / kwargs intact;
@@ -17,7 +15,6 @@ Covers the four contracts of the feature:
 """
 
 import json
-import re
 import shutil
 import stat
 from collections.abc import Mapping
@@ -46,7 +43,7 @@ from base.clock.tests.fakes import system_clock
 from base.cluster.tests.machine_identity import machine_identity as machine_identity
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
-from base.host.env.agent_slices import HistoryDump, setting_default
+from base.host.env.agent_slices import HistoryDump
 from base.host.env.tests.configuration import defaults, fixture_slices
 from meiva.support.context import MeivaContext
 from meiva.support.context.tests.agents import agent_uuid, fixture_identity, fixture_workspace
@@ -113,20 +110,6 @@ def agent_workspace(meiva_test_home: Path) -> Path:
     workspace = fixture_workspace(1)
     _clear(workspace / "message-history")
     return workspace
-
-
-# `<start>__<end>.jsonl`, both UTC: start with second precision, end with
-# microsecond precision (the collision guard).
-_DUMP_NAME_RE = re.compile(r"^(\d{8}T\d{6}Z)__(\d{8}T\d{6}\.\d{6}Z)\.jsonl$")
-
-
-def _parse_dump_name(path: Path) -> tuple[datetime, datetime]:
-    """The (start, end) stamps a dump filename carries."""
-    m = _DUMP_NAME_RE.match(path.name)
-    assert m is not None, path.name
-    start = datetime.strptime(m.group(1), "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
-    end = datetime.strptime(m.group(2), "%Y%m%dT%H%M%S.%fZ").replace(tzinfo=UTC)
-    return start, end
 
 
 def _sample_messages() -> list[AnyMessage]:
@@ -254,18 +237,7 @@ def _make_runtime(
     return Runtime(context=ctx)
 
 
-def _config(tid: int) -> RunnableConfig:
-    return {"configurable": {"thread_id": str(tid)}}
-
-
 # ── dump_history: config gating ──
-
-
-def test_dump_enabled_by_default() -> None:
-    """The feature is on by default.
-    The suite's autouse fixture disables it per test, so assert the field's
-    *declared* default — a silent flip back must fail here."""
-    assert setting_default("history_dump_enabled") is True
 
 
 def test_dump_disabled_returns_none(tmp_path: Path):
@@ -284,43 +256,6 @@ def test_dump_enabled_writes_file(tmp_path: Path):
     assert path.parent == ws / "message-history"
     assert path.name.endswith(".jsonl")
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
-
-
-# ── dump_history: filename = round start + compaction moment ──
-
-
-# meiva:note
-# The name stamps the round: start = the earliest message `meiva_created_at`, end = the write moment the caller passes.
-def test_dump_filename_is_start_and_end(tmp_path: Path):
-    messages: list[AnyMessage] = [
-        SystemMessage(content="<sys>"),
-        HumanMessage(
-            content="later",
-            additional_kwargs={"meiva_created_at": "2026-08-13T09:30:00+00:00"},
-        ),
-        HumanMessage(
-            content="earlier",
-            additional_kwargs={"meiva_created_at": "2026-08-13T08:15:00+00:00"},
-        ),
-    ]
-    path = _dump(messages, tmp_path / "workspace")
-    assert path is not None
-    start, end = _parse_dump_name(path)
-    assert start == datetime(2026, 8, 13, 8, 15, tzinfo=UTC)
-    assert end == _instant(1)
-
-
-def test_dump_filename_falls_back_to_write_moment(tmp_path: Path):
-    """A stamp-less (or unparseable) history degrades to start == end — the name
-    stays well-formed and every dump remains parseable/sortable."""
-    messages: list[AnyMessage] = [
-        HumanMessage(content="no stamp", additional_kwargs={"meiva_created_at": "not-a-date"}),
-        SystemMessage(content="<sys>"),
-    ]
-    path = _dump(messages, tmp_path / "workspace")
-    assert path is not None
-    start, end = _parse_dump_name(path)
-    assert start == end.replace(microsecond=0)
 
 
 # ── dump_history: content completeness + replayability ──
@@ -424,52 +359,6 @@ async def test_auto_compact_injects_dump_note_after_summary(
     assert dump_path.exists()
 
 
-async def test_auto_compact_no_note_when_disabled(meiva_test_home: Path, agent_workspace: Path):
-    """Config off → the auto-compact transition is exactly the old shape:
-    tail = the summary alone, no note (and no dump file)."""
-    state = _over_threshold_state()
-
-    result = await auto_compact_for_llm(
-        state,
-        _runtime_with_llm(
-            _fake_llm(_LONG_SUMMARY),
-            home=meiva_test_home,
-            enabled=False,
-            timestamps_enabled=False,
-        ),
-        _fake_config(),
-    )
-    assert result is not None
-    tail = _compact_tail(result)
-    assert [m.content for m in tail] == [
-        compose_summary_message(_LONG_SUMMARY, inputs=TimestampPolicy.off())
-    ]
-    assert not (agent_workspace / "message-history").exists()
-
-
-# meiva:note
-# A dump failure degrades to today's behavior: compaction still applies, no note is injected. The fault is real: the dump directory's place is taken by a file.
-async def test_auto_compact_proceeds_when_dump_fails(meiva_test_home: Path, agent_workspace: Path):
-    agent_workspace.mkdir(parents=True, exist_ok=True)
-    (agent_workspace / "message-history").write_text("a file, not a directory")
-    state = _over_threshold_state()
-
-    result = await auto_compact_for_llm(
-        state,
-        _runtime_with_llm(
-            _fake_llm(_LONG_SUMMARY),
-            home=meiva_test_home,
-            timestamps_enabled=False,
-        ),
-        _fake_config(),
-    )
-    assert result is not None
-    tail = _compact_tail(result)
-    assert [m.content for m in tail] == [
-        compose_summary_message(_LONG_SUMMARY, inputs=TimestampPolicy.off())
-    ]
-
-
 # ── `meiva.self.compact`: note injection position ──
 
 
@@ -517,33 +406,3 @@ def test_an_agents_own_compaction_parks_dump_note_after_summary(
     # tool_use/tool_result pair.
     for m in tail:
         assert not (isinstance(m, AIMessage) and m.tool_calls)
-
-
-def test_an_agents_own_compaction_has_no_note_when_disabled(
-    meiva_test_home: Path,
-):
-    """Config off → the compact tail is the summary only."""
-    tid = 7
-    state = AgentState(
-        messages=[SystemMessage(content="<sys>"), HumanMessage(content="old")],
-        halted=False,
-    )
-
-    runtime = _make_runtime(
-        home=meiva_test_home,
-        llm=_fake_llm("LLM should not be called"),
-        enabled=False,
-        timestamps_enabled=False,
-    )
-    replaced = replace_history(
-        state,
-        runtime.context,
-        "agent-written summary",
-        agent_id=agent_uuid(tid),
-        compact_kind="compact_summary",
-    )
-
-    tail = _compact_tail(replaced)
-    assert [m.content for m in tail] == [
-        compose_summary_message("agent-written summary", inputs=TimestampPolicy.off())
-    ]

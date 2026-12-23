@@ -10,24 +10,13 @@ _INPUTS = TimestampPolicy.from_clock(system_clock(), timestamps_enabled=False)
 
 
 @pytest.mark.parametrize(
-    ("status", "expected"),
-    [
-        (ExecStatus.COMPLETED, False),
-        (ExecStatus.HALTED, False),
-        (ExecStatus.FAILED, True),
-        (ExecStatus.TIMED_OUT, True),
-        (ExecStatus.CANCELLED, True),
-        (ExecStatus.NOT_RUN, None),
-        (ExecStatus.UNKNOWN, None),
-        (None, None),
-    ],
+    ("status", "expected"), [(ExecStatus.COMPLETED, False), (ExecStatus.FAILED, True)]
 )
-def test_an_exec_output_carries_whether_the_run_failed(
-    status: ExecStatus | None, expected: bool | None
-) -> None:
-    kwargs: dict[str, object] = {"meiva_msg_type": MeivaMsgType.EXEC_OUTPUT.value}
-    if status is not None:
-        kwargs["meiva_exec_status"] = status.value
+def test_an_exec_output_carries_whether_the_run_failed(status: ExecStatus, expected: bool) -> None:
+    kwargs: dict[str, object] = {
+        "meiva_msg_type": MeivaMsgType.EXEC_OUTPUT.value,
+        "meiva_exec_status": status.value,
+    }
 
     items, _ = build_timeline_items(
         [

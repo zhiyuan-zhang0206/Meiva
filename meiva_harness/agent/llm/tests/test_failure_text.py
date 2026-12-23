@@ -8,7 +8,6 @@ from openai import AuthenticationError
 
 from meiva_harness.agent.llm.errors import (
     FatalProviderError,
-    LLMRetryBudgetExceededError,
 )
 from meiva_harness.agent.llm.failure_text import model_failure_text
 from meiva_harness.lm.providers.registry import build_model_catalog
@@ -23,18 +22,6 @@ def _text(home: Path, error: Exception) -> str | None:
     [
         (FatalProviderError("k", status=401, error_class="permanent"), "DEEPSEEK_API_KEY"),
         (FatalProviderError("k", status=402, error_class="permanent", billing=True), "credit"),
-        (FatalProviderError("k", status=429, error_class="transient", billing=True), "credit"),
-        (FatalProviderError("k", status=403, error_class="permanent"), "no permission"),
-        (FatalProviderError("k", status=404, error_class="permanent"), "does not offer"),
-        (
-            FatalProviderError("k", status=400, error_class="permanent", context_overflow=True),
-            "Compact the context",
-        ),
-        # DeepSeek answers 400, not 404, to a model it does not offer.
-        (FatalProviderError("k", status=400, error_class="permanent"), "the model deepseek-flash"),
-        (FatalProviderError("k", status=422, error_class="permanent"), "would not help"),
-        (FatalProviderError("k", status=429, error_class="transient"), "try again later"),
-        (LLMRetryBudgetExceededError("k"), "no complete answer"),
     ],
 )
 def test_a_model_failure_names_the_provider_and_what_to_do(

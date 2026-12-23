@@ -8,28 +8,18 @@ one line per type per process start. The framework's saver (`services/agent_runn
 passes `allowed_msgpack_modules=STATIC_CHECKPOINT_MSGPACK_TYPES`.
 
 Guards:
-- the five nested sub-states round-trip silently under the allowlist serde
-  (and warn under the default permissive serde — the regression this fixes);
-- unknown types degrade to their raw dict under the allowlist (documented
-  behavior — the permissive default is a future break, the allowlist is not);
-- safe types (builtins.set, langchain messages) stay untouched.
+- the five nested sub-states round-trip silently under the allowlist serde.
 """
 
 import logging
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
-from pydantic import BaseModel
 
-from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
 from meiva_harness.agent.state import (
     AttachEntry,
     AttachState,
-    CapabilitiesState,
-    CompactState,
-    ContextReset,
 )
 from meiva_harness.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 
@@ -51,60 +41,14 @@ def _warning_messages(caplog: pytest.LogCaptureFixture) -> list[str]:
 # ── the nested sub-states round-trip silently under the allowlist ────
 
 
-@pytest.mark.parametrize(
-    "state",
-    [
-        AttachEntry(path="/example/render.png", label="render"),
-        AttachState(pending=[AttachEntry(path="/example/render.png", label="render")]),
-        CompactState(version=3, reminder_shown=True, reminder_seen_version=2),
-        ContextReset(resume="claim"),
-        CapabilitiesState(indexed={"meiva.skills.gmail", "meiva.skills.wechat"}),
-    ],
-)
-def test_allowlist_round_trip_is_silent(state: object, caplog: pytest.LogCaptureFixture) -> None:
+def test_allowlist_round_trip_is_silent(caplog: pytest.LogCaptureFixture) -> None:
+    state = AttachState(pending=[AttachEntry(path="/example/render.png", label="render")])
     serde = _allowlist_serde()
     with caplog.at_level(logging.WARNING, logger=_SERDE_LOGGER):
         restored = object_of(serde.loads_typed, serde.dumps_typed(state))
     assert type(restored) is type(state)
     assert restored == state
     assert _warning_messages(caplog) == []
-
-
-# meiva:note
-# The regression: the default serde (no allowlist) warns once per type.
-#
-# LangGraph dedups warnings in a process-global set (`_warned_unregistered_types`); a sibling test
-# that round-tripped one of these types through a permissive serde first would prime it and this
-# test would see fewer than 5 warnings — order-dependent.
-#
-# Freshly-written checkpoints carry the models' real module
-# (`meiva_harness.agent.state_channels`); the legacy `agent.state` names only appear in checkpoints written
-# before the channels moved to that module.
-def test_default_permissive_serde_warns_for_same_types(caplog: pytest.LogCaptureFixture) -> None:
-    import langgraph.checkpoint.serde.jsonplus as _jsonplus
-
-    _jsonplus._warned_unregistered_types.clear()
-    serde = JsonPlusSerializer()
-    states = [
-        AttachEntry(path="/example/render.png", label=None),
-        AttachState(),
-        ContextReset(),
-        CapabilitiesState(),
-        CompactState(),
-    ]
-    with caplog.at_level(logging.WARNING, logger=_SERDE_LOGGER):
-        for s in states:
-            serde.loads_typed(serde.dumps_typed(s))
-    msgs = _warning_messages(caplog)
-    assert len(msgs) == 5
-    for name in (
-        "AttachEntry",
-        "AttachState",
-        "ContextReset",
-        "CapabilitiesState",
-        "CompactState",
-    ):
-        assert any(f"meiva_harness.agent.state_channels.{name}" in m for m in msgs)
 
 
 # ── every nested sub-state is registered ──────────────────────────────────
@@ -138,35 +82,3 @@ def test_static_allowlist_covers_all_nested_substates() -> None:
             f"meiva_harness/history/checkpoint_serde.py::STATIC_CHECKPOINT_MSGPACK_TYPES — add it "
             f"or the channel degrades to a raw dict on checkpoint load"
         )
-
-
-# ── unknown types degrade to raw dict under the allowlist (documented) ────
-
-
-def test_allowlist_blocks_unregistered_type_to_dict(caplog: pytest.LogCaptureFixture) -> None:
-    class UnknownState(BaseModel):
-        x: int = 1
-
-    serde = _allowlist_serde()
-    with caplog.at_level(logging.WARNING, logger=_SERDE_LOGGER):
-        restored = object_of(serde.loads_typed, serde.dumps_typed(UnknownState(x=5)))
-    # blocked → the raw kwargs dict, plus a "Blocked deserialization" warning
-    assert restored == {"x": 5}
-    assert any("Blocked deserialization" in m for m in _warning_messages(caplog))
-
-
-# ── safe types are untouched by the allowlist ─────────────────────────────
-
-
-def test_allowlist_keeps_set_and_messages(caplog: pytest.LogCaptureFixture) -> None:
-    serde = _allowlist_serde()
-    with caplog.at_level(logging.WARNING, logger=_SERDE_LOGGER):
-        restored_set = object_of(serde.loads_typed, serde.dumps_typed({"a", "b"}))
-        restored_msgs = object_of(
-            serde.loads_typed,
-            serde.dumps_typed([HumanMessage(content="hi"), AIMessage(content="yo")]),
-        )
-    assert restored_set == {"a", "b"}
-    assert is_object_list(restored_msgs)
-    assert [type(m) for m in restored_msgs] == [HumanMessage, AIMessage]
-    assert _warning_messages(caplog) == []

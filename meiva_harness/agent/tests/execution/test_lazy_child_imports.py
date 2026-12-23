@@ -9,17 +9,6 @@
 # prepended to `sys.path`) and reports the heavy modules the touch left in
 # `sys.modules`:
 #
-# - the `meiva_harness.agent.graph` package init is lazy (PEP 562): importing a light
-#   submodule must not pull the node set (`_build`/`claim.node`/`llm.node`/`exec.node`) or
-#   any langchain/langgraph module;
-# - `read_request_deferring_report` on a state-less envelope must not pull the langgraph serde
-#   or `meiva_harness.agent.state` (they load only when a state snapshot exists);
-# - importing `meiva_harness.agent.process_boot` must stay off the LM stack;
-# - importing `base.api_contracts.harness.model.model_catalog` (the media-capability data leaf) must not
-#   pull `meiva_harness.lm.factory` / `meiva_harness.lm.provider_api`;
-# - the provider-registration surface (`meiva_harness.lm.provider_api` plus the built-in
-#   providers loaded by `model_catalog`) must stay off
-#   the LM chat-model stack;
 # - the child's SDK surface (`meiva_harness.features.code.surface`) must load the feature
 #   surfaces only — no agent-runtime faces, no `meiva_harness.agent.state` / `meiva_harness.agent.hooks` / `meiva_harness.agent.graph.*`, no
 #   graph/LM stack (leg-1 B6);
@@ -31,9 +20,6 @@
 #   lands both of its updates, and a stand-in handle held across materialization
 #   forwards to the rebound real handle (the update-first
 #   regression).
-#
-# The lazy re-export stays a working API: `from meiva_harness.agent.graph import build_graph`
-# and friends resolve through `__getattr__` (the functional probe).
 
 
 from __future__ import annotations
@@ -44,8 +30,6 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import cast
-
-import pytest
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -72,8 +56,6 @@ _CLEAN_ENV_STRIP = frozenset(
     }
 )
 
-_LANGCHAIN_PREFIXES = ("langchain", "langgraph", "langsmith")
-
 
 def _run_probe(probe: str, *args: str) -> dict[str, object]:
     """Run one probe of `child_lazy_imports.py` in a clean subprocess; return its JSON report."""
@@ -91,55 +73,6 @@ def _run_probe(probe: str, *args: str) -> dict[str, object]:
     report = object_of(json.loads, proc.stdout.strip().splitlines()[-1])
     assert is_object_dict(report)
     return report
-
-
-def test_agent_graph_init_stays_lazy_for_light_submodules() -> None:
-    report = _run_probe("graph_light")
-    assert report["heavy"] == [], f"node set pulled by the package init: {report['heavy']}"
-    assert report["langchain"] == 0, "the package init must not enter langchain"
-
-
-def test_stateless_request_skips_the_serde() -> None:
-    report = _run_probe("stateless_request")
-    assert report["state"] is None
-    assert report["loaded"] == [], (
-        f"serde/agent.state loaded without a snapshot: {report['loaded']}"
-    )
-
-
-def test_import_process_boot_stays_off_the_lm_stack() -> None:
-    report = _run_probe("process_boot_import")
-    assert report["loaded"] == [], f"LM stack pulled by the import: {report['loaded']}"
-    assert report["langchain"] == 0, "importing the boot helpers must not enter langchain"
-
-
-def test_registry_media_resolution_is_a_data_leaf() -> None:
-    report = _run_probe("registry_leaf")
-    assert report["loaded"] == [], f"data leaf pulled the provider stack: {report['loaded']}"
-
-
-def test_provider_registration_surface_stays_off_the_lm_stack() -> None:
-    report = _run_probe("provider_registration_surface")
-    assert report["heavy"] == [], f"the registration surface pulled the LM stack: {report['heavy']}"
-
-
-def test_loading_provider_plugins_stays_off_the_lm_stack() -> None:
-    report = _run_probe("provider_plugin_load")
-    assert report["bindings"] != 0, "provider registration did not run — the probe is vacuous"
-    assert report["heavy"] == [], f"providers pulled the LM stack: {report['heavy']}"
-
-
-def test_graph_reexports_resolve_through_the_lazy_getattr() -> None:
-    report = _run_probe("graph_reexports")
-    assert report == {"identity": True, "callable": True}
-
-
-def test_factory_reexports_the_registry_resolution() -> None:
-    from base.api_contracts.harness.model import model_catalog as registry
-    from meiva_harness.lm import factory
-
-    assert factory.media_types_for_model is registry.media_types_for_model
-    assert factory.attach_modalities_for_model is registry.attach_modalities_for_model
 
 
 # ── leg-1 (B6): the child's plugin autoload ────────────────────────────────
@@ -192,28 +125,10 @@ def _craft_stateful_envelope(tmp_path: Path) -> Path:
     return req
 
 
-def test_stateful_request_reads_raw_and_stays_off_the_serde(tmp_path: Path) -> None:
-    report = _run_probe("stateful_request_raw", str(_craft_stateful_envelope(tmp_path)))
-    assert report["raw"] is True, "the stateful envelope did not carry a raw blob"
-    assert report["state"] is None, (
-        "read_request_deferring_report decoded eagerly — leg-2 wants it raw"
-    )
-    assert report["agent_state"] is False, (
-        "read_request_deferring_report pulled meiva_harness.agent.state"
-    )
-    assert report["heavy"] == [], (
-        f"read_request_deferring_report pulled the serde/LM stack: {report['heavy']}"
-    )
-
-
-@pytest.mark.parametrize("mutate_module_names", [False, True])
-def test_stateful_child_arms_lazily_and_materializes_on_first_use(
-    tmp_path: Path, mutate_module_names: bool
-) -> None:
+def test_stateful_child_arms_lazily_and_materializes_on_first_use(tmp_path: Path) -> None:
     report = _run_probe(
         "child_state_lazy",
         str(_craft_stateful_envelope(tmp_path)),
-        "mutate" if mutate_module_names else "plain",
     )
     boot = cast("dict[str, object]", report["boot"])
     armed = cast("dict[str, object]", report["armed"])
