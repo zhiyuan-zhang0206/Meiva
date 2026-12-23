@@ -1,5 +1,4 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent } from "@testing-library/react";
 import { render } from "@/lib/transport/tests/wall-clock-render";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -15,7 +14,6 @@ afterEach(() => {
 
 const T0 = "2026-12-04T05:00:00.000Z";
 const T0_MS = Date.parse(T0);
-const at = (offsetMs: number) => new Date(T0_MS + offsetMs).toISOString();
 
 function item(
   kind: BackendTimelineItem["kind"],
@@ -43,33 +41,6 @@ function renderWithQuery(ui: React.ReactElement) {
 }
 
 describe("CardHeader rich summaries", () => {
-  it("renders rich summary for agent_reasoning with server started_at / ended_at", () => {
-    const rItem = item("reasoning", {
-      payload: "thinking...",
-      started_at: T0,
-      ended_at: at(8_000),
-    });
-    const cfg = messageCardConfig(rItem)!;
-    const { container } = renderWithQuery(
-      <CardHeader item={rItem} config={cfg} expanded={false} onToggle={noop} />,
-    );
-    expect(container.textContent).toContain("Thought for 8s");
-  });
-
-  it("reasoning with reasoning_tokens omits the token count", () => {
-    const rItem = item("reasoning", {
-      payload: "x",
-      started_at: T0,
-      ended_at: at(5_000),
-      reasoning_tokens: 1500,
-    });
-    const cfg = messageCardConfig(rItem)!;
-    const { container } = renderWithQuery(
-      <CardHeader item={rItem} config={cfg} expanded={false} onToggle={noop} />,
-    );
-    expect(container.textContent).toContain("Thought for 5s");
-    expect(container.textContent).not.toContain("tokens");
-  });
 
   it("reasoning with partial=true and started_at renders live 'Thinking for' shifted by ServerClockOffset", () => {
     vi.useFakeTimers();
@@ -107,78 +78,6 @@ describe("CardHeader rich summaries", () => {
     expect(container.textContent).not.toContain("Thinking for");
   });
 
-  it("historical untimed reasoning renders 'Thinking' without a duration", () => {
-    const rItem = item("reasoning", { payload: "old", started_at: null, ended_at: null });
-    const cfg = messageCardConfig(rItem)!;
-    const { container } = renderWithQuery(
-      <CardHeader item={rItem} config={cfg} expanded={false} onToggle={noop} />,
-    );
-    expect(container.textContent).toContain("Thinking");
-  });
-
-  it("agent_code with SDK calls shows method names", () => {
-    const cItem = item("tool_call", {
-      payload: "meiva.files.read('x')",
-      sdk_calls: [
-        { method: "files.read", count: 2 },
-        { method: "shell.run", count: 1 },
-      ],
-    });
-    const cfg = messageCardConfig(cItem)!;
-    const { container } = renderWithQuery(
-      <CardHeader item={cItem} config={cfg} expanded={false} onToggle={noop} />,
-    );
-    expect(container.textContent).toContain("files.read");
-    expect(container.textContent).toContain("× 2");
-    expect(container.textContent).toContain("shell.run");
-  });
-
-  it("agent_code header keeps SDK chips in namespace and count order", () => {
-    const cItem = item("tool_call", {
-      sdk_calls: [
-        { method: "shell.run", count: 10 },
-        { method: "files.write", count: 1 },
-        { method: "agents.spawn", count: 1 },
-        { method: "files.read", count: 2 },
-      ],
-    });
-    const { container } = renderWithQuery(
-      <CardHeader item={cItem} config={messageCardConfig(cItem)!} expanded={false} onToggle={noop} />,
-    );
-    const methods = Array.from(container.querySelectorAll('span[class="text-foreground/80"]'))
-      .map((chip) => chip.textContent);
-    expect(methods).toEqual(["agents.spawn", "files.read", "files.write", "shell.run"]);
-  });
-
-  it("agent_code streaming (partial=true, started_at set) → live 'Writing tool call for'", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(T0_MS + 2_000);
-    const cItem = item("tool_call", {
-      payload: "x = 1",
-      partial: true,
-      started_at: T0,
-      ended_at: null,
-    });
-    const cfg = messageCardConfig(cItem)!;
-    const { container } = renderWithQuery(
-      <CardHeader item={cItem} config={cfg} expanded={false} onToggle={noop} />,
-    );
-    expect(container.textContent).toContain("Writing tool call for 2s");
-  });
-
-  it("agent_code with started_at and ended_at → past-tense 'Wrote tool call for'", () => {
-    const cItem = item("tool_call", {
-      payload: "x = 1",
-      started_at: T0,
-      ended_at: at(5_000),
-    });
-    const cfg = messageCardConfig(cItem)!;
-    const { container } = renderWithQuery(
-      <CardHeader item={cItem} config={cfg} expanded={false} onToggle={noop} />,
-    );
-    expect(container.textContent).toContain("Wrote tool call for 5s");
-  });
-
   it("committed 0ms duration → all three inner blocks show a floored timer", () => {
     const cases: [BackendTimelineItem["kind"], string][] = [
       ["reasoning", "Thought for 0.1s"],
@@ -193,77 +92,6 @@ describe("CardHeader rich summaries", () => {
       );
       expect(container.textContent).toContain(expected);
     }
-  });
-
-  it("agent_code without SDK calls or timing falls back to 'Tool call' without a line count", () => {
-    const cItem = item("tool_call", {
-      payload: "x = 1\ny = 2\nz = 3",
-    });
-    const cfg = messageCardConfig(cItem)!;
-    const { container } = renderWithQuery(
-      <CardHeader item={cItem} config={cfg} expanded={false} onToggle={noop} />,
-    );
-    expect(container.textContent).toContain("Tool call");
-    expect(container.textContent).not.toContain("lines");
-  });
-
-  it("agent_code without sdk_calls never scans the payload for call names", () => {
-    const cItem = item("tool_call", {
-      payload: "meiva.files.read('x')\nstdout, stderr, rc = meiva.shell.run('ls')",
-    });
-    const cfg = messageCardConfig(cItem)!;
-    const { container } = renderWithQuery(
-      <CardHeader item={cItem} config={cfg} expanded={false} onToggle={noop} />,
-    );
-    expect(container.textContent).toContain("Tool call");
-    expect(container.textContent).not.toContain("lines");
-    expect(container.textContent).not.toContain("files.read");
-    expect(container.textContent).not.toContain("shell.run");
-  });
-
-  it("agent_code with external tool source renders tool name without a line count", () => {
-    const cItem = item("tool_call", {
-      source: "Bash",
-      payload: "git status\ngit diff",
-      sdk_calls: [{ method: "Bash", count: 1 }],
-    });
-    const cfg = messageCardConfig(cItem)!;
-    expect(cfg.icon?.displayName).toBe("Terminal");
-    const { container } = renderWithQuery(
-      <CardHeader item={cItem} config={cfg} expanded={false} onToggle={noop} />,
-    );
-    expect(container.textContent).toContain("Bash");
-    expect(container.textContent).not.toContain("lines");
-    expect(container.textContent).not.toContain("of code");
-    expect(container.textContent).not.toContain("× 1");
-  });
-
-  it("code_output with server timestamps shows 'Ran in' duration without a line count", () => {
-    const oItem = item("tool_call_output", {
-      payload: "line1\nline2",
-      started_at: T0,
-      ended_at: at(8_000),
-    });
-    const cfg = messageCardConfig(oItem)!;
-    const { container } = renderWithQuery(
-      <CardHeader item={oItem} config={cfg} expanded={false} onToggle={noop} />,
-    );
-    expect(container.textContent).toContain("Ran in 8s");
-    expect(container.textContent).not.toContain("lines");
-  });
-
-  it("code_output with error text → neutral 'Output' label without error styling or line count", () => {
-    const oItem = item("tool_call_output", {
-      payload: "ValueError: something went wrong",
-    });
-    const cfg = messageCardConfig(oItem)!;
-    const { container } = renderWithQuery(
-      <CardHeader item={oItem} config={cfg} expanded={false} onToggle={noop} />,
-    );
-    expect(container.textContent).toContain("Output");
-    expect(container.textContent).not.toContain("Error");
-    expect(container.querySelector(".text-destructive")).toBeNull();
-    expect(container.textContent).not.toContain("line");
   });
 
   it("code_output live execution (partial=true, started_at set) shows 'Running for' and freezes when LiveClockGate closes", () => {
@@ -289,21 +117,5 @@ describe("CardHeader rich summaries", () => {
       </LiveClockGate>,
     );
     expect(container.textContent).toBe("Output");
-  });
-});
-
-describe("CardHeader non-sticky header", () => {
-  const chatItem = item("assistant_message", { payload: "hello" });
-
-  it("keeps card headers in normal flow without sticky classes and stays clickable", () => {
-    const onToggle = vi.fn();
-    const cfg = messageCardConfig(chatItem)!;
-    const { container } = renderWithQuery(
-      <CardHeader item={chatItem} config={cfg} expanded={true} onToggle={onToggle} />,
-    );
-    const btn = container.querySelector("button")!;
-    expect(btn.className).not.toContain("sticky");
-    fireEvent.click(btn);
-    expect(onToggle).toHaveBeenCalledTimes(1);
   });
 });

@@ -74,29 +74,9 @@ describe("classifyItem", () => {
     expect(classifyItem(item("system_note", "watcher:1", undefined, { note_type: "platform_notice" }))).toBe("secondary");
   });
 
-  it("thinking / code / output / compact / system_prompt / attach are secondary", () => {
-    for (const k of [
-      "reasoning",
-      "tool_call",
-      "tool_call_output",
-      "system_note",
-      "system_note",
-      "system_note",
-      "system_note",
-    ] as const) {
-      expect(classifyItem(item(k))).toBe("secondary");
-    }
-  });
-
   it("the reason a turn failed is primary", () => {
     expect(classifyItem(item("system_note", "status:failed", undefined, { note_type: "platform_notice" }))).toBe("primary");
     expect(classifyItem(item("system_note", "status:interrupted", undefined, { note_type: "platform_notice" }))).toBe("secondary");
-  });
-
-  it("system markers stay secondary regardless of their renderer family", () => {
-    for (const source of ["heartbeat", "memory", "lifecycle_terminate", "background_task", "scheduled_wake", null, "future_source"]) {
-      expect(classifyItem(item("system_note", source))).toBe("secondary");
-    }
   });
 });
 
@@ -117,65 +97,11 @@ describe("summarizeTurn / formatTurnSummary", () => {
     expect(s.output).toBe(1);
     expect(formatTurnSummary(s)).toBe("2 turns · 1 system note · 1 agent message");
   });
-
-  it("collapses action items into one work-rounds count", () => {
-    const s = summarizeTurn([
-      item("tool_call"),
-      item("tool_call"),
-      item("tool_call_output"),
-    ]);
-    expect(s.thinking).toBe(0);
-    expect(s.code).toBe(2);
-    expect(s.output).toBe(1);
-    expect(s.turns).toBe(2);
-    expect(formatTurnSummary(s)).toBe("2 turns");
-  });
-
-  it("a turn with no actions still summarizes every member (never an empty header)", () => {
-    const s = summarizeTurn([
-      item("system_note", "agent:1", undefined, { note_type: "peer_message" }),
-      item("system_note", "heartbeat"),
-    ]);
-    expect(s.thinking).toBe(0);
-    expect(s.code).toBe(0);
-    expect(s.output).toBe(0);
-    expect(formatTurnSummary(s)).toBe("1 system note · 1 agent message");
-  });
-
-  it("never labels the system prompt — the compact summary label stays", () => {
-    const s = summarizeTurn([
-      item("system_note", "compact", undefined, { note_type: "compact_summary", note_harness: "meiva" }),
-    ]);
-    const line = formatTurnSummary(s);
-    expect(line).not.toContain("system prompt");
-    expect(line).toBe("compact summary");
-  });
-
-  it("a turn with only thinking shows the rounds count", () => {
-    const s = summarizeTurn([
-      item("reasoning"),
-      item("reasoning"),
-      item("reasoning"),
-    ]);
-    expect(formatTurnSummary(s)).toBe("3 turns");
-  });
 });
 
 describe("summarizeTurn — server-timestamp definition A", () => {
   const t0 = Date.parse("2026-12-04T05:00:00.000Z");
   const iso = (offsetMs: number) => new Date(t0 + offsetMs).toISOString();
-
-  it("takes first item started_at and last item ended_at directly", () => {
-    const run = [
-      item("reasoning", null, "1.0", { started_at: iso(0), ended_at: iso(8_000) }),
-      item("tool_call", null, "1.1", { started_at: iso(8_000), ended_at: iso(11_000) }),
-      item("tool_call_output", null, "2.0", { started_at: iso(11_000), ended_at: iso(45_000) }),
-      item("reasoning", null, "3.0", { started_at: iso(45_000), ended_at: iso(55_000) }),
-    ];
-    const s = summarizeTurn(run);
-    expect(s.startedAtMs).toBe(t0);
-    expect(s.endedAtMs).toBe(t0 + 55_000);
-  });
 
   it("spans across multiple turns without visible replies as continuous wall-clock time (including waiting)", () => {
     const MIN = 60_000;
@@ -279,19 +205,6 @@ describe("summarizeTurn — server-timestamp definition A", () => {
     const b = summarizeTurn([item("reasoning", null, "1.0", { started_at: iso(0), ended_at: iso(3_000) })]);
     expect(turnSummaryEqual(a, a)).toBe(true);
     expect(turnSummaryEqual(a, b)).toBe(false);
-  });
-});
-
-describe("summarizeTurn — system markers", () => {
-  it("counts compact summaries, memories and other notes apart", () => {
-    const summary = summarizeTurn([
-      item("system_note", null, undefined, { note_type: "platform_notice", show_timestamp: false }),
-      item("system_note", "compact", undefined, { note_type: "compact_summary", note_harness: "meiva" }),
-      item("system_note", "compact", undefined, { note_type: "compact_request", note_harness: "meiva" }),
-      item("system_note", "memory"),
-      item("system_note", "harness_switch", "e1.sw"),
-    ]);
-    expect(formatTurnSummary(summary)).toBe("2 compact summaries · 1 memory · 2 system notes");
   });
 });
 

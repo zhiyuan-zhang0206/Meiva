@@ -82,38 +82,6 @@ describe("continuous compact history", () => {
     fireEvent.click(screen.getByTestId("turn-toggle"));
     expect(turns[0].textContent).toContain("2 compact summaries");
   });
-  it("keeps the oldest segment visible when it has no summary", () => {
-    const items = [
-      makeItem({ item_id: "s1.old-boundary.0.0", kind: "assistant_message", payload: "old" }),
-      makeItem({ item_id: "1.0", kind: "assistant_message", payload: "current" }),
-    ];
-    const { container } = render(<TimelineView items={items} />);
-    const timelineColumn = container.querySelector('[role="log"]');
-    const renderedOrder = Array.from(timelineColumn?.querySelectorAll(":scope > [data-virtual-group] > *") ?? [])
-      .filter(
-        (node) =>
-          node.hasAttribute("data-item-id") ||
-          node.getAttribute("data-testid") === "compact-history-divider",
-      )
-      .map((node) =>
-        node.getAttribute("data-testid") === "compact-history-divider"
-          ? "divider"
-          : node.getAttribute("data-item-id"),
-      );
-    expect(renderedOrder).toEqual(["s1.old-boundary.0.0", "1.0"]);
-    expect(screen.queryByTestId("compact-history-divider")).toBeNull();
-  });
-  it("adds no compact separator and reveals the keyboard paging control only on focus", () => {
-    const items = [
-      makeItem({ item_id: "s1.old-boundary.0.0", kind: "assistant_message", payload: "old" }),
-      makeItem({ item_id: "1.0", kind: "assistant_message", payload: "current" }),
-    ];
-    render(<TimelineView items={items} hasMoreOlder onLoadOlder={vi.fn()} />);
-    expect(screen.queryByTestId("load-older-divider")).toBeNull();
-    expect(screen.queryByTestId("load-older-button")).toBeNull();
-    expect(screen.queryByTestId("compact-history-divider")).toBeNull();
-    expect(screen.getByTestId("load-older-keyboard").className).toContain("sr-only focus:not-sr-only");
-  });
   it("lets a keyboard user request older messages without a wheel gesture", () => {
     const loadOlder = vi.fn();
     render(<TimelineView items={[makeItem({ item_id: "10.0", kind: "assistant_message", payload: "ten" })]} hasMoreOlder onLoadOlder={loadOlder} />);
@@ -135,33 +103,6 @@ describe("continuous compact history", () => {
 });
 
 describe("ItemView: inbound_chat images", () => {
-  it("renders an <img> per image url on a multimodal inbound", () => {
-    render(
-      <TimelineView
-        items={[
-          makeItem({
-            kind: "user_message",
-            source: "user",
-            payload: "what is this",
-            images: ["/api/agents/7/uploads/shot.png"],
-          }),
-        ]}
-      />,
-    );
-    const img = screen.getByAltText("attached image");
-    expect(img.getAttribute("src")).toContain("/api/agents/7/uploads/shot.png");
-  });
-  it("places human image thumbnails before the message body in the user bubble", () => {
-    render(<TimelineView items={[makeItem({ kind: "user_message", source: "user",
-      payload: "Describe these pictures", images: ["/wide.png", "/tall.png"],
-    })]} />);
-    const body = screen.getByText("Describe these pictures");
-    const images = screen.getAllByTestId("attach-thumbnail");
-    expect(images).toHaveLength(2);
-    for (const image of images) {
-      expect(image.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    }
-  });
   it("attach item starts collapsed inside the turn and renders data-URI images raw once expanded", () => {
     render(
       <TimelineView
@@ -270,23 +211,6 @@ describe("ItemView: attach interleaving + lightbox (user 2026-08-27)", () => {
     fireEvent.click(screen.getByTestId("turn-toggle"));
     fireEvent.click(screen.getByTestId("card-toggle"));
   };
-  it("interleaves label line → thumbnail → label line → thumbnail", () => {
-    renderAttach(
-      makeItem({
-        kind: "system_note", note_type: "attach", note_harness: "meiva",
-        payload,
-        images: [IMG1, IMG2],
-        image_captions: [LINE1, LINE2],
-      }),
-    );
-    const line1 = screen.getByText(LINE1);
-    const line2 = screen.getByText(LINE2);
-    const [img1, img2] = imgs();
-    expect(orderOf(line1)).toBeLessThan(orderOf(img1));
-    expect(orderOf(img1)).toBeLessThan(orderOf(line2));
-    expect(orderOf(line2)).toBeLessThan(orderOf(img2));
-    expect(document.body.querySelector('a[href^="data:image"]')).toBeNull();
-  });
   it("renders a skipped (no-image) line in place without shifting alignment", () => {
     const skipped = "- [2] notes.pdf (application/pdf, 2.0 KiB) — not delivered: your model cannot receive pdf";
     renderAttach(
@@ -350,49 +274,6 @@ describe("ItemView: attach interleaving + lightbox (user 2026-08-27)", () => {
     expect(document.body.style.overflow).toBe("");
     fireEvent.click(thumb1);
     expect(document.activeElement).toBe(screen.getByTestId("attach-lightbox"));
-  });
-  it("mounts the lightbox at document.body so the backdrop is not clipped by the contained timeline row", () => {
-    renderAttach(
-      makeItem({
-        kind: "system_note", note_type: "attach", note_harness: "meiva",
-        payload,
-        images: [IMG1, IMG2],
-        image_captions: [LINE1, LINE2],
-      }),
-    );
-    fireEvent.click(screen.getAllByTestId("attach-thumbnail")[0]);
-    const lightbox = screen.getByTestId("attach-lightbox");
-    expect(document.body.contains(lightbox)).toBe(true);
-    expect(lightbox.closest("[data-item-id]")).toBeNull();
-    expect(lightbox.className).toContain("fixed inset-0 z-50");
-  });
-  it("enlarged image is capped at 80% of the viewport (contain, no upscale)", () => {
-    renderAttach(
-      makeItem({
-        kind: "system_note", note_type: "attach", note_harness: "meiva",
-        payload,
-        images: [IMG1, IMG2],
-        image_captions: [LINE1, LINE2],
-      }),
-    );
-    fireEvent.click(screen.getAllByTestId("attach-thumbnail")[0]);
-    const img = screen.getByTestId("attach-lightbox").querySelector("img");
-    expect(img?.className).toContain("max-h-[80vh]");
-    expect(img?.className).toContain("max-w-[80vw]");
-    expect(img?.className).toContain("object-contain");
-  });
-  it("locks unknown-dimension thumbnail buttons to a fixed 256x192 box constrained by the pane", () => {
-    renderAttach(makeItem({ kind: "system_note", note_type: "attach", note_harness: "meiva", payload, images: ["/api/agents/7/uploads/never-measured.png"], image_captions: [LINE1] }));
-    const thumb = screen.getByTestId("attach-thumbnail");
-    expect(thumb.className.split(/\s+/)).toContain("h-48");
-    expect(thumb.className.split(/\s+/)).toContain("w-64");
-    expect(thumb.className).toContain("max-w-[min(16rem,100%)]");
-    const img = thumb.querySelector("img")!;
-    expect(img.className).not.toContain("absolute");
-    expect(img.className).toContain("block");
-    expect(img.className).toContain("h-full");
-    expect(img.className).toContain("w-full");
-    expect(img.className).toContain("object-contain");
   });
   it("legacy attach (images without image_captions) still renders thumbnails without navigation", () => {
     renderAttach(

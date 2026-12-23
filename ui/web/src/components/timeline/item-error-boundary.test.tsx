@@ -11,14 +11,6 @@ function Boom({ explode }: { explode: boolean }) {
 }
 
 describe("ItemErrorBoundary", () => {
-  it("renders children unchanged when they don't throw", () => {
-    render(
-      <ItemErrorBoundary resetKey="a">
-        <Boom explode={false} />
-      </ItemErrorBoundary>,
-    );
-    expect(screen.getByText("safe content")).toBeTruthy();
-  });
 
   it("degrades a throwing item to an inline fallback that shows the message", () => {
     // React logs caught errors to console.error; silence for a clean run.

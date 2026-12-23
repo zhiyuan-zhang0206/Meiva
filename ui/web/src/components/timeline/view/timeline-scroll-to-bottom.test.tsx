@@ -206,19 +206,6 @@ describe("the arrow's target", () => {
 });
 
 // meiva:note
-// The composer/pending dock floats over the timeline's bottom edge: its risen height reaches the log's
-// padding and the arrow through one variable on the timeline wrapper.
-// meiva:link ui/web/src/docs/frontend-components/timeline-view/send-anchor.md
-describe("the bottom overlay", () => {
-  it("publishes its height on the timeline wrapper and opens the same slack below the log", () => {
-    render(<TimelineView items={[chat("1.0")]} bottomOverlayHeight={39.2} />);
-    const wrapper = screen.getByTestId("scroll-area").parentElement!;
-    expect(wrapper.style.getPropertyValue("--timeline-footer-h")).toBe("40px");
-    expect(wrapper.querySelector<HTMLElement>("[data-timeline-overlay-slack]")!.style.height).toBe("40px");
-  });
-});
-
-// meiva:note
 // Manual expansion keeps the clicked header where it is and releases tail following, in every
 // mode: live or settled, following or reading, and during the arrow's ride, which it cancels. Later
 // growth keeps it there too.

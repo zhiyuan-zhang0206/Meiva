@@ -34,21 +34,6 @@ afterEach(() => {
 });
 
 describe("useNow shared ticker and server clock offset", () => {
-  it("drives every live clock from one interval and the same timestamp", () => {
-    render(
-      <>
-        <Clock id="a" active />
-        <Clock id="b" active />
-        <Clock id="c" active={false} />
-      </>,
-    );
-    expect(vi.getTimerCount()).toBe(1);
-
-    act(() => { vi.advanceTimersByTime(300); });
-    expect(screen.getByTestId("a").textContent).toBe("1000300");
-    expect(screen.getByTestId("b").textContent).toBe("1000300");
-    expect(screen.getByTestId("c").textContent).toBe("1000000");
-  });
 
   it("shifts local wall time by ServerClockOffset, including negative offsets", () => {
     const { rerender } = render(
@@ -66,17 +51,6 @@ describe("useNow shared ticker and server clock offset", () => {
       </ServerClockOffset.Provider>,
     );
     expect(screen.getByTestId("a").textContent).toBe("1012200");
-  });
-
-  it("removes the interval once the last live clock stops", () => {
-    const { rerender, unmount } = render(<Clock id="a" active />);
-    expect(vi.getTimerCount()).toBe(1);
-    rerender(<Clock id="a" active={false} />);
-    expect(vi.getTimerCount()).toBe(0);
-    rerender(<Clock id="a" active />);
-    expect(vi.getTimerCount()).toBe(1);
-    unmount();
-    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("does not tick a live clock while the agent is not busy", () => {

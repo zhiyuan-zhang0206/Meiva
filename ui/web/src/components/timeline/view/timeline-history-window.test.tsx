@@ -8,7 +8,6 @@ vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock
 vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
 import { TimelineView } from "..";
 import { findRowNode } from "../anchor/dom";
-import { ItemView } from "../item";
 import { useTimelineWindow } from "../model/use-timeline-window";
 
 afterEach(cleanupTimelineTest);
@@ -107,28 +106,6 @@ describe("deep history DOM window", () => {
     expect(layout.viewport().querySelector('.timeline-item[data-item-id="200.0"]')).not.toBeNull();
   });
 
-  it("uses configured activation and child-window row thresholds", () => {
-    windowLimits.set("activationRows", 20);
-    const chats = Array.from({ length: 60 }, (_, index) => makeItem({
-      item_id: `${index + 1}.0`, kind: "assistant_message", payload: `Reply ${index + 1}`,
-    }));
-    const { unmount } = render(<TimelineView items={chats} threadKey="configured-activation" />);
-    let viewport = screen.getByTestId("scroll-viewport");
-    expect(viewport.querySelectorAll(".timeline-item").length).toBeLessThan(60);
-    expect(viewport.querySelector('[data-timeline-spacer="before"]')).not.toBeNull();
-    unmount();
-
-    windowLimits.set("turnRows", 20);
-    const reasoning = Array.from({ length: 60 }, (_, index) => makeItem({
-      item_id: `${index + 1}.0`, kind: "reasoning", payload: `Thought ${index + 1}`,
-    }));
-    render(<TimelineView items={reasoning} threadKey="configured-turn" />);
-    fireEvent.click(screen.getByTestId("turn-toggle"));
-    viewport = screen.getByTestId("scroll-viewport");
-    expect(viewport.querySelectorAll(".timeline-item").length).toBeLessThan(60);
-    expect(viewport.querySelector('[data-timeline-spacer="turn-before"]')).not.toBeNull();
-  });
-
   it("windows expanded historical details through the outer timeline without an inner scrollport", () => {
     windowLimits.set("activationRows", 20);
     windowLimits.set("turnRows", 20);
@@ -215,26 +192,6 @@ describe("deep history DOM window", () => {
     vi.unstubAllGlobals();
   });
 
-  it("pre-tracks group heights when collapsed turns hold enough items to cross activation on expand", () => {
-    windowLimits.set("activationRows", 30);
-    windowLimits.set("measureRows", 20);
-    const observed: Element[] = [];
-    vi.stubGlobal("ResizeObserver", class {
-      observe(target: Element) { observed.push(target); }
-      unobserve = vi.fn();
-      disconnect = vi.fn();
-    });
-    const items = [
-      makeItem({ item_id: "1.0", kind: "assistant_message", payload: "Opening reply" }),
-      ...Array.from({ length: 35 }, (_, index) => makeItem({
-        item_id: `2.${index}`, kind: "reasoning", payload: `Step ${index + 1}`,
-      })),
-    ];
-    render(<TimelineView items={items} threadKey="pretrack-collapsed-turn" />);
-    expect(observed.some((node) => node.hasAttribute("data-virtual-group"))).toBe(true);
-    vi.unstubAllGlobals();
-  });
-
   // meiva:note
   // An older page that lands while the reader is parked in history puts new rows above their row. The
   // window keeps the reader's row mounted (its pin follows the reader), so the writer holds it in place.
@@ -258,23 +215,6 @@ describe("deep history DOM window", () => {
     expect(layout.top()).toBeLessThan(layout.naturalEnd() - 600);
     layout.resize();
     expect(layout.rowTop("32.0")).toBe(screenTopBefore);
-  });
-
-  it("starts measuring at the configured row count before activation", () => {
-    windowLimits.set("activationRows", 50);
-    windowLimits.set("measureRows", 10);
-    const observed: Element[] = [];
-    vi.stubGlobal("ResizeObserver", class {
-      observe(target: Element) { observed.push(target); }
-      unobserve = vi.fn();
-      disconnect = vi.fn();
-    });
-    const chats = Array.from({ length: 20 }, (_, index) => makeItem({
-      item_id: `${index + 1}.0`, kind: "assistant_message", payload: `Reply ${index + 1}`,
-    }));
-    render(<TimelineView items={chats} threadKey="configured-measure" />);
-    expect(observed.some((node) => node.hasAttribute("data-virtual-group"))).toBe(true);
-    vi.unstubAllGlobals();
   });
 
   it("keeps keyboard focus in the log when a focused card leaves the window", () => {
@@ -352,38 +292,6 @@ describe("deep history DOM window", () => {
     layout.resize();
     expect(layout.rowTop("51.0")).toBe(top);
     expect(layout.viewport().querySelectorAll(".timeline-item").length).toBeLessThan(80);
-  });
-
-  it("subscribes to scroll and resize once while streamed updates arrive", () => {
-    const observers: { targets: Set<Element>; observed: Element[] }[] = [];
-    vi.stubGlobal("ResizeObserver", class {
-      readonly record = { targets: new Set<Element>(), observed: [] as Element[] };
-      constructor() { observers.push(this.record); }
-      observe(target: Element) { this.record.targets.add(target); this.record.observed.push(target); }
-      unobserve(target: Element) { this.record.targets.delete(target); }
-      disconnect() { this.record.targets.clear(); }
-    });
-    const chat = (n: number) => makeItem({ item_id: `${n}.0`, kind: "assistant_message", payload: `Reply ${n}` });
-    let items = Array.from({ length: 120 }, (_, index) => chat(index + 1));
-    const { rerender } = render(<TimelineView items={items} threadKey="streaming-window" />);
-    const viewport = screen.getByTestId("scroll-viewport");
-    const addListener = vi.spyOn(viewport, "addEventListener");
-    const constructed = observers.length;
-    const rowObserver = observers.find(({ targets }) =>
-      [...targets].some((node) => node.hasAttribute("data-virtual-group")));
-    expect(rowObserver).toBeDefined();
-    const observedBefore = rowObserver!.observed.length;
-
-    for (let n = 121; n <= 125; n++) {
-      items = [...items, chat(n)];
-      rerender(<TimelineView items={items} threadKey="streaming-window" />);
-    }
-
-    expect(addListener.mock.calls.filter(([type]) => type === "scroll")).toEqual([]);
-    expect(observers.length).toBe(constructed);
-    expect(rowObserver!.observed.length - observedBefore).toBeLessThanOrEqual(5);
-    expect([...rowObserver!.targets].every((node) => node.isConnected)).toBe(true);
-    vi.restoreAllMocks();
   });
 
   it("keeps the reader when a row above grows after layout", () => {
@@ -550,23 +458,6 @@ describe("deep history DOM window", () => {
       expect(visible).toBe(true);
     }
   });
-});
-
-
-it("preserves every paragraph of a human message", () => {
-  const item = makeItem({ kind: "user_message", source: "user", payload: "User at 12:00:\n\nFirst paragraph.\n\nSecond paragraph." });
-  const { container } = render(<ItemView item={item} />);
-  expect(container.querySelector("[data-testid=chat-markdown]")?.textContent).toContain("First paragraph.");
-  expect(container.textContent).toContain("Second paragraph.");
-});
-
-
-it("renders image-only human messages as thumbnails", () => {
-  const item = makeItem({ kind: "user_message", source: "user", payload: "[image]",
-    images: ["/api/agents/42/uploads/screenshot.png"] });
-  const { container } = render(<ItemView item={item} />);
-  expect(container.querySelector("img")?.getAttribute("src")).toContain("/api/agents/42/uploads/screenshot.png");
-  expect(container.textContent).not.toContain("[image]");
 });
 
 

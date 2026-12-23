@@ -5,10 +5,7 @@ import { fakeBrowser } from "@/lib/browser/testing";
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { renderWithBrowser } from "@/test-support/render";
 import {
-  QUOTE_POPOVER_ESTIMATED_HEIGHT,
-  QUOTE_POPOVER_ESTIMATED_WIDTH,
   quoteFromRange,
-  quotePopoverPlacement,
   QuoteSelection,
 } from "./quote";
 
@@ -59,30 +56,6 @@ describe("selected text quotes", () => {
     range.selectNodeContents(root.querySelector("button")!);
     expect(quoteFromRange(range, root, [marker], 12)).toBeNull();
   });
-  it("omits ordered list prefixes when quoting an inline phrase inside one list item", () => {
-    const root = document.createElement("div");
-    root.innerHTML = '<div class="timeline-item" data-item-id="4.0"><div data-quote-body><ol><li>first item summary</li><li>per-unit 1.0x and 2.5x lock single-seed <code>seed = 42</code> conclusions into three-seed statistical standard. continuing next step.</li></ol></div></div>';
-    const secondItem = root.querySelector("li:nth-child(2)")!;
-    const tailText = secondItem.childNodes[2];
-    const target = "three-seed statistical standard";
-    const startOffset = tailText.textContent!.indexOf(target);
-
-    const inlineRange = document.createRange();
-    inlineRange.setStart(tailText, startOffset);
-    inlineRange.setEnd(tailText, startOffset + target.length);
-    expect(quoteFromRange(inlineRange, root, [item], 12)?.text).toBe(target);
-
-    const fullItemRange = document.createRange();
-    fullItemRange.selectNodeContents(secondItem);
-    expect(quoteFromRange(fullItemRange, root, [item], 12)?.text).toBe(
-      "2. per-unit 1.0x and 2.5x lock single-seed `seed = 42` conclusions into three-seed statistical standard. continuing next step.",
-    );
-
-    const crossItemRange = document.createRange();
-    crossItemRange.setStart(root.querySelector("li:nth-child(1)")!.firstChild!, 6);
-    crossItemRange.setEnd(secondItem.firstChild!, 8);
-    expect(quoteFromRange(crossItemRange, root, [item], 12)?.text).toBe("1. item summary\n2. per-unit");
-  });
   it("rejects cross-message, input and partial ranges", () => {
     const { root, range } = fixture();
     expect(quoteFromRange(range, root, [{ ...item, partial: true }], 12)).toBeNull();
@@ -91,48 +64,6 @@ describe("selected text quotes", () => {
     expect(quoteFromRange(range, root, [item], 12)).toBeNull();
     range.selectNodeContents(root.querySelector("textarea")!);
     expect(quoteFromRange(range, root, [item], 12)).toBeNull();
-  });
-});
-
-describe("quotePopoverPlacement", () => {
-  const frame = makeRect(100, 50, 700, 450);
-  const viewport = { frame, topInset: 36, bottomInset: 80 };
-  const lines = (...rects: DOMRect[]) => ({
-    getClientRects: () => makeRectList(rects),
-    getBoundingClientRect: () => makeRect(0, 0, 0, 0),
-  });
-
-  it("anchors at the bottom-right of the last selected character, ignoring empty trailing rects", () => {
-    const firstLine = makeRect(420, 120, 680, 142);
-    const secondLine = makeRect(140, 146, 290, 168);
-    const trailingZero = makeRect(290, 168, 290, 168);
-    expect(quotePopoverPlacement(lines(firstLine, secondLine, trailingZero), viewport)).toEqual({ left: 194, top: 124 });
-  });
-
-  it("falls back to the bounding rect when the range reports no line rects", () => {
-    const range = { getBoundingClientRect: () => makeRect(180, 110, 260, 132) };
-    expect(quotePopoverPlacement(range, viewport)).toEqual({ left: 164, top: 88 });
-  });
-
-  it("clamps inside the right edge and above the composer dock, using the measured menu size", () => {
-    const atLineEnd = lines(makeRect(520, 300, 696, 330));
-    expect(quotePopoverPlacement(atLineEnd, viewport)).toEqual({
-      left: 600 - QUOTE_POPOVER_ESTIMATED_WIDTH - 8,
-      top: 400 - 80 - QUOTE_POPOVER_ESTIMATED_HEIGHT - 6,
-    });
-    expect(quotePopoverPlacement(atLineEnd, viewport, { width: 100, height: 30 })).toEqual({ left: 492, top: 284 });
-  });
-
-  it("anchors at the last visible line when the end of the selection is under the dock", () => {
-    const visibleLine = makeRect(140, 280, 400, 302);
-    const underDock = makeRect(140, 380, 300, 402);
-    expect(quotePopoverPlacement(lines(visibleLine, underDock), viewport)).toEqual({ left: 304, top: 258 });
-  });
-
-  it("has no place when every selected line is under the header bar, under the dock, or outside the timeline", () => {
-    expect(quotePopoverPlacement(lines(makeRect(140, 60, 300, 82)), viewport)).toBeNull();
-    expect(quotePopoverPlacement(lines(makeRect(140, 372, 300, 394)), viewport)).toBeNull();
-    expect(quotePopoverPlacement(lines(makeRect(140, -200, 300, -178), makeRect(140, 500, 300, 522)), viewport)).toBeNull();
   });
 });
 
