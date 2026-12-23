@@ -1,6 +1,6 @@
-# PRs run diff checks and one-hop tests. The explicit high-risk paths retain the
-# broader selector and structural gates, and run the full backend suite when the
-# selector cannot bound the change. Other full runs are nightly or manual.
+# A pull request with backend changes runs the whole backend suite, and one with
+# frontend changes runs the whole frontend suite; documentation-only and
+# frontend-only changes skip the backend. Coverage gates run nightly and on dispatch.
 
 name: CI
 
@@ -17,8 +17,6 @@ permissions:
   contents: read
 
 env:
-  # The broader pre-merge gate enforces the selected backend subset.
-  TEST_SELECTION_MODE: "enforce"
   # uv reads UV_FROZEN=1 as --frozen: CI never rewrites uv.lock; a stale lock fails the run.
   UV_FROZEN: "1"
 
@@ -40,21 +38,10 @@ jobs:
       actions: read
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     outputs:
-      broad: ${{ steps.decide.outputs.broad }}
       frontend: ${{ steps.decide.outputs.frontend }}
       backend: ${{ steps.decide.outputs.backend }}
-      node_gateway: ${{ steps.node_gateway.outputs.run }}
-      selector: ${{ steps.selector.outcome }}
-      mode: ${{ steps.selector.outputs.mode }}
-      decision: ${{ steps.selector.outputs.decision }}
-      shards: ${{ steps.selector.outputs.shards }}
-      groups: ${{ steps.selector.outputs.groups }}
-      static_matrix: ${{ steps.static_plan.outputs.matrix }}
       classify_attempt: ${{ steps.static_plan.outputs.classify_attempt }}
       run_id: ${{ steps.static_plan.outputs.run_id }}
-      count: ${{ steps.selector.outputs.count }}
-      reason: ${{ steps.selector.outputs.reason }}
-      run_serial: ${{ steps.lanes.outputs.run_serial }}
       run_helper_smoke: ${{ steps.lanes.outputs.run_helper_smoke }}
       run_host_marks: ${{ steps.lanes.outputs.run_host_marks }}
     steps:
@@ -77,22 +64,22 @@ jobs:
           git diff --name-only --no-renames -z "$base" HEAD > "$RUNNER_TEMP/changed.z"
           python3 -m scripts.ci.pull_requests.classify_paths "$RUNNER_TEMP/changed.z" >> "$GITHUB_OUTPUT"
 
-      - name: Fetch broad comparison history
-        if: github.event_name == 'pull_request' && steps.decide.outputs.broad == 'true'
+      - name: Fetch comparison history
+        if: github.event_name == 'pull_request' && steps.decide.outputs.backend == 'true'
         run: git fetch --no-tags --unshallow origin "$PR_BASE"
 
       - name: Install the lightweight content checker
-        if: github.event_name == 'pull_request' && steps.decide.outputs.broad != 'true' && steps.decide.outputs.fast_python != 'true' && steps.decide.outputs.skills != 'true'
+        if: github.event_name == 'pull_request' && steps.decide.outputs.backend != 'true' && steps.decide.outputs.skills != 'true'
         uses: ./.github/actions/meizel
 
       - name: Install uv for content checks
-        if: github.event_name != 'pull_request' || steps.decide.outputs.broad == 'true' || steps.decide.outputs.fast_python == 'true' || steps.decide.outputs.skills == 'true'
+        if: github.event_name != 'pull_request' || steps.decide.outputs.backend == 'true' || steps.decide.outputs.skills == 'true'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
 
       - name: Install the check environment
-        if: github.event_name != 'pull_request' || steps.decide.outputs.broad == 'true' || steps.decide.outputs.fast_python == 'true' || steps.decide.outputs.skills == 'true'
+        if: github.event_name != 'pull_request' || steps.decide.outputs.backend == 'true' || steps.decide.outputs.skills == 'true'
         uses: ./.github/actions/uv-sync
 
       - name: Check changed content
@@ -126,68 +113,7 @@ jobs:
             LINT_STRUCTURE_BASELINE_BASE="$PR_BASE" "$python" scripts/lint/ratchets/vocabulary.py
           fi
         env:
-          LINT_CODE: ${{ steps.decide.outputs.fast_python == 'true' || steps.decide.outputs.broad == 'true' }}
-
-      - name: Run changed-file Python and structure checks
-        if: steps.decide.outputs.fast_python == 'true'
-        env:
-          LINT_STRUCTURE_BASELINE_BASE: ${{ env.PR_BASE }}
-        run: |
-          mapfile -d '' -t paths < "$RUNNER_TEMP/changed.z"
-          present=()
-          python=()
-          for path in "${paths[@]}"; do
-            [[ -f "$path" ]] || continue
-            present+=("./$path")
-            case "$path" in
-              *.py|*.pyi) python+=("$path");;
-            esac
-          done
-          if (( ${#present[@]} )); then
-            uv run --no-sync python scripts/lint/code_structure.py --only "${present[@]}"
-          fi
-          if (( ${#python[@]} )); then
-            uv run --no-sync ruff check -- "${python[@]}"
-            uv run --no-sync ruff format --check -- "${python[@]}"
-            uv run --no-sync python -m scripts.rules.owners.clock_lattice_cli --only "${python[@]}"
-            printf '%s\n' "${python[@]}" > "$RUNNER_TEMP/changed-python.txt"
-            uv run --no-sync python scripts/ci/pull_requests/pyright_scope.py "$RUNNER_TEMP/changed-python.txt" > "$RUNNER_TEMP/pyright.txt"
-            mapfile -t targets < "$RUNNER_TEMP/pyright.txt"
-            if (( ${#targets[@]} )); then
-              uv run --no-sync basedpyright --threads 2 "${targets[@]/#/./}"
-            fi
-          fi
-
-      - name: Run one-hop Python tests
-        if: steps.decide.outputs.fast_python == 'true'
-        env:
-          MEIVA_PG_THROWAWAY_BASE: ${{ runner.temp }}/meiva-selected-pg
-        run: |
-          git ls-files -z > "$RUNNER_TEMP/tracked.z"
-          uv run --no-sync python -m scripts.ci.pull_requests.classify_paths \
-            "$RUNNER_TEMP/changed.z" "$RUNNER_TEMP/tracked.z" "$RUNNER_TEMP"
-          if [[ ! -s "$RUNNER_TEMP/static.z" && ! -s "$RUNNER_TEMP/native.z" ]]; then
-            echo "No one-hop Python tests selected."
-            exit 0
-          fi
-          mkdir -p "$MEIVA_PG_THROWAWAY_BASE"
-          for lane in static native; do
-            listing="$RUNNER_TEMP/$lane.z"
-            [[ -s "$listing" ]] || continue
-            mapfile -d '' -t targets < "$listing"
-            printf 'Selected %s %s Python test files\n' "${#targets[@]}" "$lane"
-            uv run --no-sync pytest -q -n 4 --dist=loadfile --test-environment="$lane" \
-              --junit-xml="tmp/junit-pr-$lane.xml" -- "${targets[@]}"
-          done
-
-      - name: Upload one-hop Python test results
-        if: ${{ !cancelled() && steps.decide.outputs.fast_python == 'true' }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-results-pr-python
-          path: tmp/junit-pr-*.xml
-          if-no-files-found: ignore
+          LINT_CODE: ${{ steps.decide.outputs.backend }}
 
       - name: Cache the pinned Gitleaks binary
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -390,120 +316,21 @@ jobs:
           uv run python scripts/content_lint/check_doc_references.py
           uv run python -m scripts.content_lint.lint_skill_descriptions
 
-      - name: Select runtime-impact test subset
-        id: selector
-        if: ${{ github.event_name == 'pull_request' && steps.decide.outputs.backend == 'true' }}
-        continue-on-error: true
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_REF: ${{ github.head_ref }}
-          EVENT: ${{ github.event_name }}
-        run: |
-          echo "test-selection mode=$TEST_SELECTION_MODE"
-          # Publish routing metadata first; a failure retains the full-suite net
-          # and is separately required by the backend aggregator.
-          echo "mode=$TEST_SELECTION_MODE" >> "$GITHUB_OUTPUT"
-          SELECTION_TMP="$(mktemp -d "${TMPDIR:-/tmp}/meiva-selection.XXXXXX")"
-          trap 'rm -rf "$SELECTION_TMP"' EXIT
-          git merge-base "$BASE_SHA" HEAD > "$SELECTION_TMP/base.txt"
-          git diff --name-only --no-renames "$(cat "$SELECTION_TMP/base.txt")"...HEAD > "$SELECTION_TMP/changed.txt"
-          uv run --no-sync python scripts/ci/test_selector.py \
-            --changed-files "$SELECTION_TMP/changed.txt" \
-            --base-ref "$(cat "$SELECTION_TMP/base.txt")" \
-            --head-ref "$HEAD_REF" \
-            --event "$EVENT" \
-            --batch-body "$GITHUB_EVENT_PATH" \
-            --json | tee "$SELECTION_TMP/selector-output.json"
-          SELECTION_JSON="$SELECTION_TMP/selector-output.json" python3 - <<'PY'
-          from scripts.ci.node_gateway_scope import PATTERNS, runs_node_gateway
-
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
-
-          selection = json.loads(Path(os.environ["SELECTION_JSON"]).read_text())
-          if selection["decision"] == "SELECTED" and runs_node_gateway(
-              backend=True, mode="enforce", decision="SELECTED", selected=selection["tests"]
-          ):
-              node_tests = {str(path) for pattern in PATTERNS for path in Path().glob(pattern)}
-              selection["tests"] = sorted(set(selection["tests"]) | node_tests)
-              selection["count"] = len(selection["tests"])
-          # meiva:note
-          # One visible line per run: a subset job that times out cannot be diagnosed
-          # without knowing what was selected and how large it was, and these values only
-          # travelled in step outputs.
-          digest = hashlib.sha256(" ".join(selection["tests"]).encode()).hexdigest()[:12]
-          print(
-              f"test-selection: decision={selection['decision']} reason={selection['reason']} "
-              f"count={selection['count']} tests_sha256={digest}"
-          )
-          lines = [
-              f"decision={selection['decision']}",
-              f"count={selection['count']}",
-              f"reason={selection['reason']}",
-          ]
-          if selection["decision"] == "SELECTED":
-              # The list travels as an artifact: a job output or an env value that holds
-              # the whole suite sits at Linux's 128 KB limit for one environment string.
-              shards = selection["shards"]
-              lines.append(f"shards={shards}")
-              lines.append(f"groups={json.dumps(list(range(1, shards + 1)))}")
-              listing = Path(os.environ["RUNNER_TEMP"]) / "selected-tests" / "tests.txt"
-              listing.parent.mkdir(parents=True, exist_ok=True)
-              listing.write_text("".join(f"{test}\n" for test in selection["tests"]))
-          with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
-              output.write("\n".join(lines) + "\n")
-          PY
-
-      - name: Plan static shards
+      - name: Record the static shard plan
         id: static_plan
         if: ${{ steps.decide.outputs.backend == 'true' }}
-        env:
-          IS_PR_SELECTED: ${{ steps.selector.outputs.mode == 'enforce' && steps.selector.outputs.decision == 'SELECTED' }}
-        run: |
-          printf "classify_attempt=%s\nrun_id=%s\n" "$GITHUB_RUN_ATTEMPT" "$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
-          if [[ "$IS_PR_SELECTED" == "true" ]]; then
-            uv run --no-sync python -m scripts.ci.pull_requests.plan_static_shards \
-              --in "$RUNNER_TEMP/selected-tests/tests.txt" --github-output "$GITHUB_OUTPUT"
-          else
-            echo 'matrix={"group":[1,2,3,4,5,6,7,8]}' >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Publish the selected test list
-        id: selected-list
-        if: ${{ steps.selector.outputs.decision == 'SELECTED' }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: selected-tests
-          path: ${{ runner.temp }}/selected-tests/
-          if-no-files-found: error
-          overwrite: true
-
-      - name: Retry the selected test list upload
-        if: ${{ steps.selected-list.outcome == 'failure' }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: selected-tests
-          path: ${{ runner.temp }}/selected-tests/
-          if-no-files-found: error
-          overwrite: true
+        run: printf "classify_attempt=%s\nrun_id=%s\n" "$GITHUB_RUN_ATTEMPT" "$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
 
       - name: Select optional backend lanes
         id: lanes
-        if: github.event_name != 'pull_request' || steps.decide.outputs.broad == 'true'
+        if: github.event_name != 'pull_request' || steps.decide.outputs.backend == 'true'
         env:
           EVENT: ${{ github.event_name }}
           BACKEND: ${{ steps.decide.outputs.backend }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          MODE: ${{ steps.selector.outputs.mode }}
-          DECISION: ${{ steps.selector.outputs.decision }}
         run: |
           if [ "$EVENT" != "pull_request" ]; then
             {
-              echo "run_serial=true"
               echo "run_helper_smoke=true"
               echo "run_host_marks=true"
             } >> "$GITHUB_OUTPUT"
@@ -511,7 +338,6 @@ jobs:
           fi
           if [ "$BACKEND" != "true" ]; then
             {
-              echo "run_serial=false"
               echo "run_helper_smoke=false"
               echo "run_host_marks=false"
             } >> "$GITHUB_OUTPUT"
@@ -534,8 +360,6 @@ jobs:
                   ).splitlines()
                   if line
               ]
-              mode = os.environ.get("MODE", "")
-              decision = os.environ.get("DECISION", "")
 
               def file_mentions(paths: list[str], needle: str) -> bool:
                   for rel in paths:
@@ -546,16 +370,6 @@ jobs:
                           return True
                   return False
 
-              full_fanout = mode != "enforce" or decision != "SELECTED"
-              run_serial = (
-                  full_fanout
-                  or any(
-                      p in {"pyproject.toml", "conftest.py", ".github/workflows/ci.yml"}
-                      or p.startswith(".github/ci-image/")
-                      for p in changed
-                  )
-                  or file_mentions(changed, "flaky")
-              )
               run_helper_smoke = any(
                   p.startswith(
                       (
@@ -581,12 +395,10 @@ jobs:
               )
           except Exception as exc:
               print(f"::warning::Optional backend lane selector failed ({type(exc).__name__}); running all lanes")
-              run_serial = True
               run_helper_smoke = True
               run_host_marks = True
 
           lines = [
-              f"run_serial={'true' if run_serial else 'false'}",
               f"run_helper_smoke={'true' if run_helper_smoke else 'false'}",
               f"run_host_marks={'true' if run_host_marks else 'false'}",
           ]
@@ -595,20 +407,6 @@ jobs:
           with out.open("a", encoding="utf-8") as handle:
               handle.write("\n".join(lines) + "\n")
           PY
-
-      - name: Decide whether the Node gateway tests run
-        id: node_gateway
-        if: ${{ github.event_name == 'pull_request' && steps.decide.outputs.broad == 'true' }}
-        env:
-          BACKEND: ${{ steps.decide.outputs.backend }}
-          MODE: ${{ steps.selector.outputs.mode }}
-          DECISION: ${{ steps.selector.outputs.decision }}
-        run: |
-          python3 scripts/ci/node_gateway_scope.py \
-            --backend "$BACKEND" \
-            --mode "$MODE" \
-            --decision "$DECISION" \
-            --tests-file "$RUNNER_TEMP/selected-tests/tests.txt" | tee -a "$GITHUB_OUTPUT"
 
 
   backend-static:
@@ -811,10 +609,11 @@ jobs:
     if: ${{ needs.classify.outputs.backend == 'true' }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.classify.outputs.static_matrix) }}
+      matrix:
+        group: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       COVERAGE_FILE: coverage-data-static-${{ matrix.group }}
-      STATIC_PASS: static-pass-${{ github.run_id }}-${{ needs.classify.outputs.classify_attempt }}-${{ github.run_attempt }}-${{ matrix.group }}-${{ matrix.digest || 'full' }}
+      STATIC_PASS: static-pass-${{ github.run_id }}-${{ needs.classify.outputs.classify_attempt }}-${{ github.run_attempt }}-${{ matrix.group }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -839,53 +638,22 @@ jobs:
         timeout-minutes: 5
         uses: ./.github/actions/pnpm-install
 
-      - name: Download the selected test list
-        if: ${{ needs.classify.outputs.mode == 'enforce' && needs.classify.outputs.decision == 'SELECTED' }}
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: selected-tests
-          path: tmp/selected
-
       - name: Run static pytest contracts
         id: pytest-static
-        if: needs.classify.outputs.backend == 'true'
-        env:
-          IS_PR_SELECTED: ${{ needs.classify.outputs.mode == 'enforce' && needs.classify.outputs.decision == 'SELECTED' }}
-          SHARD_DIGEST: ${{ matrix.digest }}
-          STATIC_MIN_TESTS: ${{ matrix.min_tests || '1' }}
         run: |
           set -euo pipefail
           mkdir -p tmp
-          junit_out="tmp/junit-backend-static-${{ matrix.group }}.xml"
-          base_args=(
-            --test-environment=static
-            -q -n 4 --dist=loadfile
-            -W error::pytest.PytestUnhandledThreadExceptionWarning
-            --junit-xml=tmp/junit-backend-static-${{ matrix.group }}.xml
-            -o junit_family=xunit1
-          )
-          if [[ "$IS_PR_SELECTED" == "true" ]]; then
-            listing="tmp/selected/static-${{ matrix.group }}.txt"
-            printf '%s  %s\n' "$SHARD_DIGEST" "$listing" | sha256sum -c -
-            mapfile -t static_targets < "$listing"
-            if [[ "$STATIC_MIN_TESTS" == "0" && "${#static_targets[@]}" -eq 0 ]]; then
-              echo "No static tests in selected subset; writing empty JUnit report."
-              printf '<testsuites><testsuite name="pytest" tests="0" errors="0" failures="0" skipped="0"/></testsuites>\n' > "$junit_out"
-              exit 0
-            fi
-            if [[ "${#static_targets[@]}" -eq 0 ]]; then
-              echo "::error::Selected static shard has no paths."
-              exit 1
-            fi
-            uv run pytest "${base_args[@]}" -- "${static_targets[@]}"
-          else
-            uv run pytest "${base_args[@]}" \
-              --splits ${{ strategy.job-total }} --group ${{ matrix.group }} --splitting-algorithm least_duration \
-              --cov
-          fi
+          uv run pytest \
+            --test-environment=static \
+            -q -n 4 --dist=loadfile \
+            -W error::pytest.PytestUnhandledThreadExceptionWarning \
+            --junit-xml=tmp/junit-backend-static-${{ matrix.group }}.xml \
+            -o junit_family=xunit1 \
+            --splits ${{ strategy.job-total }} --group ${{ matrix.group }} --splitting-algorithm least_duration \
+            --cov
 
       - name: Report executed test counts
-        if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' && !(needs.classify.outputs.mode == 'enforce' && needs.classify.outputs.decision == 'SELECTED') }}
+        if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' }}
         run: >
           python3 scripts/ci/shard_counts.py shard --group static-${{ matrix.group }}
           --junit tmp/junit-backend-static-${{ matrix.group }}.xml
@@ -893,7 +661,7 @@ jobs:
           --summary "$GITHUB_STEP_SUMMARY" --min-tests 1
 
       - name: Upload executed test counts
-        if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' && !(needs.classify.outputs.mode == 'enforce' && needs.classify.outputs.decision == 'SELECTED') }}
+        if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -908,8 +676,6 @@ jobs:
         with:
           test-outcome: ${{ steps.pytest-static.outcome }}
           junit-patterns: '["tmp/junit-backend-static-${{ matrix.group }}.xml"]'
-          min-tests: ${{ matrix.min_tests || '1' }}
-          count-skipped: ${{ needs.classify.outputs.mode == 'enforce' && needs.classify.outputs.decision == 'SELECTED' }}
 
       - name: Upload static failure diagnostics
         if: ${{ !cancelled() && failure() }}
@@ -922,7 +688,7 @@ jobs:
 
       - name: Upload coverage data
         id: coverage-upload
-        if: ${{ needs.classify.outputs.backend == 'true' && !(needs.classify.outputs.mode == 'enforce' && needs.classify.outputs.decision == 'SELECTED') }}
+        if: ${{ needs.classify.outputs.backend == 'true' }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -1154,16 +920,6 @@ jobs:
             echo "No changed files in PR diff; skipping pre-commit structural hooks."
           fi
 
-      # meiva:note
-      # The hook scripts' scratch-home rule is a cross-cutting constraint, not a property of the
-      # diff: the test lives in `scripts/tests/`, so a change under `gateway/` or `base/` never
-      # selects it, while exactly such a change can break a hook payload's import order.
-      # Five seconds on every pull request and every full run; no `if:`.
-      - name: Every hook script enters a scratch home before application code
-        run: >-
-          env -u VIRTUAL_ENV uv run python -m pytest --test-environment=static -q
-          scripts/tests/test_hooks_scratch_home.py
-
       - name: Save pre-commit environments
         if: success() && steps.precommit-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1214,7 +970,7 @@ jobs:
                   with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
                       output.write("run=false\n")
                   print("STEP SKIPPED: codegen freshness — no codegen inputs changed in this PR; "
-                        "manual dispatch always runs it; the merge queue re-runs the combined tree.")
+                        "manual dispatch and the nightly run always run it.")
           except Exception as error:
               # A failed outcome overrides even a partially published skip.
               print(f"::warning::Codegen selector failed ({type(error).__name__}); "
@@ -1240,7 +996,7 @@ jobs:
         shell: bash
     timeout-minutes: 20
     needs: [classify]
-    if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' && (needs.classify.outputs.mode != 'enforce' || needs.classify.outputs.decision != 'SELECTED') }}
+    if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1375,162 +1131,6 @@ jobs:
           if-no-files-found: ignore
           path: tmp/pg-fixture-logs/
 
-  backend-selected:
-    name: backend selected subset (${{ matrix.group }}/${{ needs.classify.outputs.shards }})
-    runs-on: ubuntu-24.04
-    container:
-      image: ghcr.io/zhiyuan-zhang0206/meiva-ci-runner@sha256:a17652b71203a57be18bd343938fc20d8227ccb40010aba8067a08b0e74b3029
-      options: --init --shm-size=2g
-    defaults:
-      run:
-        shell: bash
-    timeout-minutes: 20
-    continue-on-error: ${{ needs.classify.outputs.mode != 'enforce' }}
-    needs: [classify]
-    if: ${{ github.event_name == 'pull_request' && needs.classify.outputs.backend == 'true' && needs.classify.outputs.decision == 'SELECTED' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        group: ${{ fromJSON(needs.classify.outputs.groups || '[1]') }}
-    steps:
-      # A gate, not a note: a container whose PID 1 is not an init reparents orphans onto a
-      # process that never waits, and 30 process/data-plane tests then fail as psutil timeouts.
-      - name: Container PID 1 reaps orphans
-        run: |
-          comm=$(cat /proc/1/comm)
-          ps -o pid,ppid,stat,comm -p 1
-          case "$comm" in
-            docker-init|tini) echo "PID 1 is $comm, which reaps orphans" ;;
-            *) echo "::error::container PID 1 is '$comm', not an init that reaps orphans - container.options lost --init; the process and data-plane suites will time out"; exit 1 ;;
-          esac
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Cache uv wheels
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/uv
-          key: uv-container-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-          restore-keys: |
-            uv-container-${{ runner.os }}-
-
-      - name: Install Python deps
-        uses: ./.github/actions/uv-sync
-
-      - name: Cache frontend node_modules
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ui/web/node_modules
-          key: ui-web-node-modules-${{ runner.os }}-${{ hashFiles('ui/web/pnpm-lock.yaml') }}
-
-      - name: Install frontend deps (TypeScript source parser)
-        timeout-minutes: 5
-        uses: ./.github/actions/pnpm-install
-
-      - name: Download the selected test list
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: selected-tests
-          path: tmp/selected
-
-      - name: Prepare selected-test Postgres scratch
-        id: prepare-pg-scratch
-        shell: bash
-        env:
-          MEIVA_PG_THROWAWAY_BASE: ${{ runner.temp }}/meiva-selected-pg
-        run: |
-          mkdir -p "$MEIVA_PG_THROWAWAY_BASE"
-          echo "MEIVA_PG_THROWAWAY_BASE=$MEIVA_PG_THROWAWAY_BASE" >> "$GITHUB_ENV"
-
-      - name: Run selected pytest subset
-        id: run-subset
-        shell: bash
-        run: |
-          set -e
-          set -o pipefail
-          mkdir -p tmp/file-shards
-          shards=${{ needs.classify.outputs.shards }}
-          if [[ -s tmp/selected/tests.txt ]] && compgen -G 'tmp/selected/static-*.txt' > /dev/null; then
-            cat tmp/selected/static-*.txt | sort -u > tmp/file-shards/static-all.txt
-            grep -vxFf tmp/file-shards/static-all.txt tmp/selected/tests.txt > tmp/file-shards/non-static.txt || true
-            if [[ ! -s tmp/file-shards/non-static.txt ]]; then
-              echo "Selected subset is static-only; the static lane covers it."
-              echo "empty=true" >> "$GITHUB_OUTPUT"
-              printf '<testsuites><testsuite name="pytest" tests="0" errors="0" failures="0" skipped="0"/></testsuites>\n' > "tmp/junit-backend-selected-${{ matrix.group }}.xml"
-              exit 0
-            fi
-            # The planner needs one native file per group; use fewer groups when
-            # the selection holds fewer native files than shards.
-            native=$(wc -l < tmp/file-shards/non-static.txt)
-            if (( native < shards )); then
-              if (( ${{ matrix.group }} > native )); then
-                echo "Only $native native file(s) selected; group ${{ matrix.group }} has none."
-                echo "empty=true" >> "$GITHUB_OUTPUT"
-                printf '<testsuites><testsuite name="pytest" tests="0" errors="0" failures="0" skipped="0"/></testsuites>\n' > "tmp/junit-backend-selected-${{ matrix.group }}.xml"
-                exit 0
-              fi
-              shards=$((native))
-            fi
-          fi
-          timeout --kill-after=15s 4m uv run python -u -m scripts.ci.pull_requests.plan_file_shards \
-            --count "$shards" --files-from tmp/selected/tests.txt \
-            --plan tmp/file-shards/plan.json --stacks tmp/file-shards/plan-stacks.log \
-            2>&1 | tee tmp/file-shards/plan-collection.log
-          # The plan holds fewer groups when fewer files collected than shards.
-          planned=$(python3 -c 'import json; print(len(json.load(open("tmp/file-shards/plan.json"))["groups"]))')
-          if (( ${{ matrix.group }} > planned )); then
-            echo "Only $planned group(s) planned; group ${{ matrix.group }} has none."
-            echo "empty=true" >> "$GITHUB_OUTPUT"
-            printf '<testsuites><testsuite name="pytest" tests="0" errors="0" failures="0" skipped="0"/></testsuites>\n' > "tmp/junit-backend-selected-${{ matrix.group }}.xml"
-            exit 0
-          fi
-          set +e
-          uv run pytest -c pyproject.toml --rootdir=. -q --omit-static-tests -m "not flaky" -n 4 --dist=loadfile \
-            -p scripts.ci.file_shards --file-shard-execute \
-            --file-shard-check=tmp/file-shards/plan.json --file-shard-group=${{ matrix.group }} \
-            --file-shard-report=tmp/file-shards/collection.json \
-            --junit-xml=tmp/junit-backend-selected-${{ matrix.group }}.xml -o junit_family=xunit1 \
-            -o faulthandler_timeout=300 \
-            2>&1 | tee tmp/test-selection-subset-${{ matrix.group }}.log
-          status=$?
-          exit "$status"
-
-      - name: Validate native test results
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/require-test-gate
-        with:
-          test-outcome: ${{ steps.run-subset.outcome }}
-          junit-patterns: '["tmp/junit-backend-selected-${{ matrix.group }}.xml"]'
-          min-tests: ${{ steps.run-subset.outputs.empty == 'true' && '0' || '1' }}
-
-      - name: Upload native test reports
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-results-backend-selected-${{ matrix.group }}
-          path: |
-            tmp/junit-backend-selected-${{ matrix.group }}.xml
-            tmp/file-shards/
-          if-no-files-found: warn
-
-      - name: Report selected-test Postgres scratch capacity
-        id: pg-scratch-capacity
-        if: ${{ failure() && steps.prepare-pg-scratch.outcome == 'success' }}
-        continue-on-error: true
-        shell: bash
-        run: |
-          df -h "$MEIVA_PG_THROWAWAY_BASE"
-          df -i "$MEIVA_PG_THROWAWAY_BASE"
-
-      - name: Upload selected-subset log
-        if: ${{ always() }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-selection-subset-log-${{ matrix.group }}
-          path: tmp/test-selection-subset-${{ matrix.group }}.log
-          if-no-files-found: ignore
-
   backend-serial:
     name: backend serial (flaky)
     runs-on: ubuntu-24.04
@@ -1542,7 +1142,7 @@ jobs:
         shell: bash
     timeout-minutes: 25
     needs: [classify]
-    if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' && needs.classify.outputs.run_serial == 'true' }}
+    if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' }}
     env:
       COVERAGE_FILE: coverage-data-serial
     steps:
@@ -1737,14 +1337,12 @@ jobs:
     name: backend (pytest + pyright)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    needs: [classify, backend-static, backend-static-tests, backend-structure, backend-shard, backend-selected, backend-serial, helper-signing-smoke, host-marks]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.classify.outputs.broad == 'true') }}
+    needs: [classify, backend-static, backend-static-tests, backend-structure, backend-shard, backend-serial, helper-signing-smoke, host-marks]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.classify.outputs.backend == 'true') }}
     env:
       COVERAGE_DATA_GROUPS: "1 2 3 4 5 6 7 8 serial static-1 static-2 static-3 static-4 static-5 static-6 static-7 static-8"
     steps:
       - name: Verify backend job results
-        env:
-          DECISION: ${{ needs.classify.outputs.decision }}
         run: |
           ok=true
           fail() { echo "::error::$1"; ok=false; }
@@ -1761,32 +1359,14 @@ jobs:
           }
           check classify "${{ needs.classify.result }}"
           check backend-structure "${{ needs.backend-structure.result }}"
-          if [ "${{ needs.classify.outputs.backend }}" != "true" ]; then
-            if [ "$ok" = "false" ]; then exit 1; fi
-            echo "structure verified; no backend suite requested"
-            exit 0
-          fi
-          case "${{ needs.classify.outputs.selector }}" in
-            failure|cancelled) fail "test selector: ${{ needs.classify.outputs.selector }}";;
-          esac
           check backend-static "${{ needs.backend-static.result }}"
           check backend-static-tests "${{ needs.backend-static-tests.result }}"
-          check_lane backend-serial "${{ needs.backend-serial.result }}" "${{ needs.classify.outputs.run_serial }}"
+          check backend-shard "${{ needs.backend-shard.result }}"
+          check backend-serial "${{ needs.backend-serial.result }}"
           check_lane helper-signing-smoke "${{ needs.helper-signing-smoke.result }}" "${{ needs.classify.outputs.run_helper_smoke }}"
           check_lane host-marks "${{ needs.host-marks.result }}" "${{ needs.classify.outputs.run_host_marks }}"
-          if [ "$TEST_SELECTION_MODE" = "enforce" ] && [ "$DECISION" = "SELECTED" ]; then
-            check backend-selected "${{ needs.backend-selected.result }}"
-            case "${{ needs.backend-shard.result }}" in
-              failure|cancelled) fail "backend-shard: ${{ needs.backend-shard.result }} (enforce+SELECTED)";;
-            esac
-          else
-            check backend-shard "${{ needs.backend-shard.result }}"
-          fi
-          if [ "$ok" = "false" ]; then
-            echo "a backend job did not succeed: static=${{ needs.backend-static.result }} static-tests=${{ needs.backend-static-tests.result }} structure=${{ needs.backend-structure.result }} shards=${{ needs.backend-shard.result }} selected=${{ needs.backend-selected.result }} serial=${{ needs.backend-serial.result }} helper-signing-smoke=${{ needs.helper-signing-smoke.result }} host-marks=${{ needs.host-marks.result }} mode=$TEST_SELECTION_MODE decision=$DECISION"
-            exit 1
-          fi
-          echo "backend jobs verified (mode=$TEST_SELECTION_MODE decision=$DECISION)"
+          if [ "$ok" = "false" ]; then exit 1; fi
+          echo "backend jobs verified"
 
       # Partial retries retain classify outputs; re-running classify starts a new set of passes.
       - name: Download static shard passes
@@ -1800,7 +1380,6 @@ jobs:
       - name: Verify static shard passes
         if: ${{ github.event_name != 'pull_request' && needs.classify.outputs.backend == 'true' }}
         env:
-          STATIC_MATRIX: ${{ needs.classify.outputs.static_matrix }}
           CLASSIFY_ATTEMPT: ${{ needs.classify.outputs.classify_attempt }}
           CLASSIFY_RUN_ID: ${{ needs.classify.outputs.run_id }}
         run: |
@@ -1817,21 +1396,15 @@ jobs:
           if os.environ["CLASSIFY_RUN_ID"] != run_id or not 1 <= first <= current:
               raise SystemExit("::error::Invalid static shard plan run or attempt")
 
-          matrix = json.loads(os.environ["STATIC_MATRIX"])
-          shards = matrix["include"] if "include" in matrix else [
-              {"group": group, "digest": "full"} for group in matrix["group"]
-          ]
-          if not shards or sorted(shard["group"] for shard in shards) != list(range(1, len(shards) + 1)):
-              raise SystemExit("::error::Invalid expected static shard groups")
-          expected = {shard["group"]: shard["digest"] for shard in shards}
+          expected = range(1, 9)
           prefix = f"static-pass-{run_id}-{first}-"
           latest = {}
           for report in Path("tmp/static-passes").glob(f"{prefix}*.xml"):
-              match = re.fullmatch(r"([1-9][0-9]*)-([1-9][0-9]*)-(full|[0-9a-f]{64})", report.stem[len(prefix):])
+              match = re.fullmatch(r"([1-9][0-9]*)-([1-9][0-9]*)", report.stem[len(prefix):])
               if match is None:
                   raise SystemExit(f"::error::Invalid static shard pass name: {report.name}")
               attempt, group = map(int, match.group(1, 2))
-              if not first <= attempt <= current or expected.get(group) != match[3]:
+              if not first <= attempt <= current or group not in expected:
                   raise SystemExit(f"::error::Unexpected static shard pass: {report.name}")
               if group not in latest or attempt > latest[group][0]:
                   latest[group] = attempt, report
@@ -1839,7 +1412,7 @@ jobs:
           verified = Path("tmp/static-verified")
           verified.mkdir(parents=True, exist_ok=True)
           missing = []
-          for group in sorted(expected):
+          for group in expected:
               receipt = latest.get(group)
               if receipt is None or not receipt[1].is_file() or not receipt[1].stat().st_size:
                   missing.append(group)
@@ -1872,7 +1445,7 @@ jobs:
           merge-multiple: true
 
       - name: Combine coverage + gate
-        if: ${{ github.event_name != 'pull_request' && needs.classify.outputs.backend == 'true' && !(env.TEST_SELECTION_MODE == 'enforce' && needs.classify.outputs.decision == 'SELECTED') }}
+        if: ${{ github.event_name != 'pull_request' && needs.classify.outputs.backend == 'true' }}
         env:
           BACKEND_COVERAGE_THRESHOLD: "85"
         run: |
@@ -1910,7 +1483,7 @@ jobs:
     timeout-minutes: 5
     continue-on-error: true
     needs: [classify, backend-static-tests, backend-shard, backend-serial]
-    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.classify.outputs.backend == 'true' && (needs.classify.outputs.mode != 'enforce' || needs.classify.outputs.decision != 'SELECTED') }}
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.classify.outputs.backend == 'true' }}
     permissions:
       contents: read
       actions: read
@@ -1977,22 +1550,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Resolve PR base for incremental frontend checks
-        if: ${{ github.event_name == 'pull_request' }}
-        env:
-          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          git fetch --depth=2 origin "$(git rev-parse HEAD)"
-          base=""
-          if git rev-parse --verify --quiet HEAD^2 >/dev/null; then
-            base="$(git rev-parse --verify --quiet 'HEAD^1^{commit}' || true)"
-          fi
-          if [ -z "$base" ]; then
-            base="$EVENT_BASE_SHA"
-          fi
-          git fetch --depth=1 origin "$base"
-          echo "FRONTEND_BASE=$(git rev-parse FETCH_HEAD^{commit})" >> "$GITHUB_ENV"
-
       - name: Install Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -2017,33 +1574,20 @@ jobs:
         working-directory: ui/web
         run: pnpm exec tsc --noEmit
 
-      - name: Incremental frontend lint, conditional build, and targeted vitest
-        if: ${{ github.event_name == 'pull_request' }}
-        env:
-          BROAD: ${{ needs.classify.outputs.broad }}
-        run: |
-          scope=--one-hop
-          [[ "$BROAD" == true ]] && scope=--base
-          python3 scripts/provision/prepush_frontend.py "$scope" "$FRONTEND_BASE"
-
       - name: Production build
-        if: ${{ github.event_name != 'pull_request' }}
         working-directory: ui/web
         run: pnpm run build
 
       - name: Production bundle integrity (minifier side-effect tripwires)
-        if: ${{ github.event_name != 'pull_request' }}
         working-directory: ui/web
         run: pnpm run check:bundle-integrity
 
       - name: ESLint
-        if: ${{ github.event_name != 'pull_request' }}
         working-directory: ui/web
         run: pnpm run lint
 
       - name: Unit tests (vitest run)
         id: vitest
-        if: ${{ github.event_name != 'pull_request' }}
         working-directory: ui/web
         run: pnpm exec vitest run --config tests/vitest.config.mts --coverage
 
@@ -2070,19 +1614,19 @@ jobs:
 
       - name: Flaky unit tests (vitest run, serial)
         id: vitest-flaky
-        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        if: ${{ !cancelled() }}
         working-directory: ui/web
         run: pnpm exec vitest run --config tests/vitest.flaky.config.mts
 
       - name: Validate native test results
-        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        if: ${{ !cancelled() }}
         uses: ./.github/actions/require-test-gate
         with:
           test-outcome: ${{ steps.vitest.outcome }}
           junit-patterns: '["ui/web/junit.xml"]'
 
       - name: Validate flaky frontend results
-        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        if: ${{ !cancelled() }}
         uses: ./.github/actions/require-test-gate
         with:
           test-outcome: ${{ steps.vitest-flaky.outcome }}
@@ -2090,7 +1634,7 @@ jobs:
           min-tests: '0'
 
       - name: Upload native test reports
-        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        if: ${{ !cancelled() }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -2100,70 +1644,9 @@ jobs:
             ui/web/junit-flaky.xml
           if-no-files-found: warn
 
-  e2e:
-    name: Node gateway and browser tests
-    runs-on: ubuntu-24.04
-    container:
-      image: ghcr.io/zhiyuan-zhang0206/meiva-ci-runner@sha256:a17652b71203a57be18bd343938fc20d8227ccb40010aba8067a08b0e74b3029
-      options: --init --shm-size=2g
-    defaults:
-      run:
-        shell: bash
-    timeout-minutes: 25
-    needs: [classify]
-    # Full runs and bounded selections run the gateway tests in static pytest.
-    # This job supplies the gateway coverage for PRs without a static test matrix.
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.classify.outputs.node_gateway == 'true' && !(needs.classify.outputs.mode == 'enforce' && needs.classify.outputs.decision == 'SELECTED') }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/uv-sync
-      - name: Exercise the Node gateway with its host process fixtures
-        id: pytest-node
-        run: .venv/bin/python -m pytest -q -n 4 --dist=loadfile tests/integration/browser_http/test_node*.py meiva_meta_harness/browser_http/tests/test_node*.py --junit-xml=tmp/junit-node-gateway.xml
-      - name: Verify Node gateway test execution
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/require-test-gate
-        with:
-          test-outcome: ${{ steps.pytest-node.outcome }}
-          junit-patterns: '["tmp/junit-node-gateway.xml"]'
-      - name: Upload Node gateway test results
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-results-node-gateway
-          path: tmp/junit-node-gateway.xml
-
-
-  e2e-gate:
-    name: e2e gate
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    needs: [classify, e2e, backend-static-tests]
-    if: ${{ always() && (github.event_name != 'pull_request' || needs.classify.outputs.broad == 'true') }}
-    permissions: {}
-    steps:
-      - name: Report the end-to-end suite outcome
-        env:
-          CLASSIFY: ${{ needs.classify.result }}
-          SUITE: ${{ needs.e2e.result }}
-          STATIC: ${{ needs.backend-static-tests.result }}
-        run: |
-          echo "classify: $CLASSIFY; e2e: $SUITE"
-          [ "$CLASSIFY" = "success" ] || exit 1
-          case "$STATIC" in
-            success|skipped) ;;
-            *) exit 1 ;;
-          esac
-          case "$SUITE" in
-            success|skipped) exit 0 ;;
-            *) exit 1 ;;
-          esac
-
-
   pr-result:
     name: PR CI result
-    needs: [classify, locality, backend, frontend, e2e-gate]
+    needs: [classify, locality, backend, frontend]
     if: ${{ always() && github.event_name == 'pull_request' && github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -2176,18 +1659,17 @@ jobs:
           BACKEND: ${{ needs.backend.result }}
           FRONTEND: ${{ needs.frontend.result }}
           EXPECT_FRONTEND: ${{ needs.classify.outputs.frontend }}
-          E2E: ${{ needs.e2e-gate.result }}
-          BROAD: ${{ needs.classify.outputs.broad }}
+          EXPECT_BACKEND: ${{ needs.classify.outputs.backend }}
         run: |
-          echo "Linux checks: $CLASSIFY; locality: $LOCALITY; backend: $BACKEND; frontend: $FRONTEND; e2e gate: $E2E"
+          echo "Linux checks: $CLASSIFY; locality: $LOCALITY; backend: $BACKEND; frontend: $FRONTEND"
           [[ "$CLASSIFY" == success && "$LOCALITY" == success ]] || exit 1
           if [[ "$EXPECT_FRONTEND" == true ]]; then
             [[ "$FRONTEND" == success ]] || exit 1
           else
             [[ "$FRONTEND" == skipped ]] || exit 1
           fi
-          if [[ "$BROAD" == true ]]; then
-            [[ "$BACKEND" == success && "$E2E" == success ]] || exit 1
+          if [[ "$EXPECT_BACKEND" == true ]]; then
+            [[ "$BACKEND" == success ]] || exit 1
           else
-            [[ "$BACKEND" == skipped && "$E2E" == skipped ]] || exit 1
+            [[ "$BACKEND" == skipped ]] || exit 1
           fi

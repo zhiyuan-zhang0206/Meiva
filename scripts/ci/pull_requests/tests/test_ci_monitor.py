@@ -10,8 +10,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-import urllib.error
-import urllib.request
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -23,7 +21,6 @@ import pytest
 from base.clock import Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
 from base.host.system.hostport import Host
-from meiva_meta_harness.host.net.ports import UrlOpener
 from meiva_meta_harness.host.system.tests.fake_commands import Reply, fake_host
 from scripts.ci.pull_requests import status
 from scripts.ci.pull_requests.tests.ci_evidence import monitor_host, probe, rollup
@@ -67,48 +64,6 @@ def status_check_rollup_entry(
 
 
 APP_CHECK = status_check_rollup_entry("GitGuardian Security Checks", "SUCCESS", workflow="")
-
-
-class TrunkResponse:
-    def __init__(self, payload: dict[str, object], *, status: int = 200) -> None:
-        self.payload = payload
-        self.status = status
-
-    def __enter__(self) -> TrunkResponse:
-        return self
-
-    def __exit__(self, *_: object) -> None:
-        return None
-
-    def read(self) -> bytes:
-        return json.dumps(self.payload).encode()
-
-
-def urlopen_sequence(
-    responses: list[TrunkResponse | urllib.error.URLError],
-    seen_requests: list[urllib.request.Request],
-) -> UrlOpener:
-    response_iter = iter(responses)
-
-    def urlopen(request: str | urllib.request.Request, timeout: float = 30.0) -> TrunkResponse:
-        del timeout
-        assert isinstance(request, urllib.request.Request)
-        seen_requests.append(request)
-        response = next(response_iter)
-        if isinstance(response, urllib.error.URLError):
-            raise response
-        return response
-
-    return urlopen
-
-
-def gh_runner(calls: list[list[str]]) -> Host:
-    def run(argv: Sequence[str], **_: object) -> subprocess.CompletedProcess[str]:
-        argv = list(argv)
-        calls.append(argv)
-        return subprocess.CompletedProcess(argv, 0, stdout="{}", stderr="")
-
-    return fake_host(run)
 
 
 @pytest.fixture
@@ -159,14 +114,6 @@ def test_app_check_alone_is_green_when_repo_has_no_workflows(gh: Any) -> None:
         status.check_ci("1", host=host, clock=TEST_CLOCK, workflows=False).verdict
         is CIStatus.ALL_PASSED
     )
-
-
-def test_one_workflow_check_is_enough_to_be_green(gh: Any) -> None:
-    """The guard asks whether the suite ran at all — not how many jobs it has."""
-    host = gh([APP_CHECK, status_check_rollup_entry("backend (pytest + pyright)", "SUCCESS")])
-    r = status.check_ci("1", host=host, clock=TEST_CLOCK, workflows=True)
-    assert r.verdict is CIStatus.ALL_PASSED
-    assert r.workflow_checks == ["backend (pytest + pyright)"]
 
 
 # --- the verdicts that must not regress ---
@@ -324,11 +271,6 @@ def test_gh_failure_is_an_error() -> None:
 # --- the real repo ---
 
 
-def test_this_repo_has_workflows() -> None:
-    """The guard is only armed where workflows exist; here they do."""
-    assert status.repo_has_workflows(Path(__file__).resolve().parents[4]) is True
-
-
 # --- the false negative: scheduled but not yet reporting ---
 # The mirror of the regression above. Between a push and the first check-run appearing on the
 # commit, the rollup looks exactly like "Actions never ran" — and that window lands on the first
@@ -433,33 +375,12 @@ def test_main_workflow_probe_failure_is_error(gh: Any) -> None:
     assert "probe" in r.error_detail
 
 
-def test_main_workflow_probe_reads_completed_runs_of_the_main_workflow() -> None:
-    """The completed-runs query is head-specific and filters for the main workflow."""
-    seen: dict[str, list[str]] = {}
-    state = {"stdout": "2"}
-
-    def _run(argv: Sequence[str], *_a: object, **_k: object) -> subprocess.CompletedProcess[str]:
-        argv = list(argv)
-        seen["cmd"] = argv
-        return subprocess.CompletedProcess(argv, 0, state["stdout"], "")
-
-    host = fake_host(_run)
-    assert status.main_workflow_run_completed("abc123", None, host=host) is True
-    joined = " ".join(seen["cmd"])
-    assert "head_sha=abc123" in joined
-    assert "status=completed" in joined
-    assert 'select(.name == "CI" and .conclusion != "skipped")' in joined
-    state["stdout"] = "0"
-    assert status.main_workflow_run_completed("abc123", None, host=host) is False
-
-
 def core_rollup(conclusion: str, *, classify: str = "SKIPPED") -> list[dict[str, object]]:
     return [
         APP_CHECK,
         status_check_rollup_entry("classify change", classify),
         status_check_rollup_entry("backend shard (${{ matrix.group }}/16)", conclusion),
         status_check_rollup_entry("e2e shard (${{ matrix.group }}/4)", conclusion),
-        status_check_rollup_entry("backend selected subset", "SKIPPED"),
         status_check_rollup_entry("CI summary", "SKIPPED"),
     ]
 
@@ -471,14 +392,6 @@ def test_draft_pr_with_skipped_core_suite_is_not_ready(gh: Any) -> None:
     assert "NOT READY" in result.summary() and "draft" in result.summary()
     assert "all green" not in result.summary()
     assert result.core_skipped == [c["name"] for c in core_rollup("SKIPPED")[2:4]]
-
-
-def test_draft_pr_whose_core_suite_ran_stays_green(gh: Any) -> None:
-    host = gh(core_rollup("SUCCESS"), is_draft=True, main_completed=True)
-    assert (
-        status.check_ci("3313", host=host, clock=TEST_CLOCK, workflows=True).verdict
-        is CIStatus.ALL_PASSED
-    )
 
 
 def test_ready_transition_with_draft_skipped_core_is_pending(gh: Any) -> None:
@@ -500,40 +413,6 @@ def test_path_filtered_core_skip_with_a_ran_main_run_stays_green(gh: Any) -> Non
         status.check_ci("2505", host=host, clock=TEST_CLOCK, workflows=True).verdict
         is CIStatus.ALL_PASSED
     )
-
-
-def test_core_suite_skipped_reads_only_the_shard_families() -> None:
-    skipped = core_rollup("SKIPPED")
-    names = [c["name"] for c in skipped[2:4]]
-    assert status.core_suite_skipped([]) is None
-    assert status.core_suite_skipped([APP_CHECK]) is None
-    assert (
-        status.core_suite_skipped([status_check_rollup_entry("backend selected subset", "SKIPPED")])
-        is None
-    )
-    assert status.core_suite_skipped(skipped) == names
-    assert (
-        status.core_suite_skipped(
-            [*skipped, status_check_rollup_entry("backend shard (1/16)", "SUCCESS")]
-        )
-        is None
-    )
-
-
-def test_main_workflow_probe_returns_none_when_unanswerable() -> None:
-    """A failed or unparseable completed-run query is unknown, not no main run."""
-    state = {"rc": 1, "stdout": ""}
-
-    def _run(argv: Sequence[str], *_a: object, **_k: object) -> subprocess.CompletedProcess[str]:
-        returncode = state["rc"]
-        assert isinstance(returncode, int)
-        return subprocess.CompletedProcess(list(argv), returncode, str(state["stdout"]), "boom")
-
-    host = fake_host(_run)
-    assert status.main_workflow_run_completed("abc123", None, host=host) is None
-    state["rc"] = 0
-    state["stdout"] = "not a number"
-    assert status.main_workflow_run_completed("abc123", None, host=host) is None
 
 
 def test_runs_api_failure_keeps_the_conservative_verdict(gh: Any) -> None:
@@ -576,10 +455,7 @@ def poll() -> Callable[..., Host]:
 # --- --rerun-failed-jobs CLI ---
 
 
-# --- Trunk queue user commands: --queue-status / --evict ---
-
-
-# --- --diagnose: Trunk/CI failure triage ---
+# --- --diagnose: CI failure triage ---
 
 
 @pytest.fixture

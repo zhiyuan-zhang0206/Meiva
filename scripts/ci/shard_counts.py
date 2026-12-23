@@ -19,7 +19,7 @@
 #                           --leak-report test-leak-report.json \
 #                           --sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID"
 #         adds the shards' counts up and prints how the total, and each directory, moved against
-#         a baseline (the previous merge-queue run's total). Informational: it never fails a run over a
+#         a baseline (the previous full run's total). Informational: it never fails a run over a
 #         difference. `--out` is written only when every expected count file arrived, so a
 #         baseline is never partial.
 #
@@ -41,7 +41,6 @@ from __future__ import annotations
 import argparse
 import glob
 import json
-import math
 import sys
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
@@ -522,13 +521,5 @@ if __name__ == "__main__":
 
 
 # meiva:note
-# The width of the full backend fan-out in ci.yml: its matrix, `--count` and job names.
+# The width of the backend fan-out in ci.yml: its matrix, `--count` and job names.
 FULL_FANOUT_SHARDS = 8
-
-
-# meiva:note
-# The shards a SELECTED subset runs on: its share of the suite's test files in units of one full
-# shard, rounded up, at most the fan-out and the files.
-def subset_shard_count(tests: int, collectable: int) -> int:
-    share = tests / max(collectable, 1)
-    return max(1, min(FULL_FANOUT_SHARDS, tests, math.ceil(round(share * FULL_FANOUT_SHARDS, 6))))

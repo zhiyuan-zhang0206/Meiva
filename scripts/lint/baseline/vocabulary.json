@@ -225,7 +225,6 @@
     "meiva_meta_harness/cli/commands/agents/parsers.py": 9,
     "meiva_meta_harness/cli/commands/management/schedules.py": 8,
     "meiva_meta_harness/cli/parsers/management.py": 3,
-    "scripts/ci/node_gateway_scope.py": 6,
     "scripts/structure/tests_location_allowed.py": 1,
     "meiva_meta_harness/browser_http/app.py": 3,
     "meiva_meta_harness/browser_http/session.py": 1

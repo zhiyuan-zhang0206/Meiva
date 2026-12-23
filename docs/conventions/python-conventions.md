@@ -166,10 +166,7 @@ A public signature is the semantic contract of its locality unit:
 - **Lock behavior in the owning package's unit tests.** Each package's
   `<pkg>/**/tests/` locks the behavioral semantics of its exported functions and
   types. Consumer tests verify their own logic against the collaborator's contract
-  or `base/` port fake instead of re-testing collaborator internals. When a `strict`,
-  debt-free module changes only its internal implementation and keeps its public AST
-  interface unchanged, PR test selection cuts off transitive cross-package consumer
-  and e2e propagation at that boundary ([backend test selection](engineering/test-selection.md#broader-pre-merge-checks)).
+  or `base/` port fake instead of re-testing collaborator internals.
 
 ## Ambient state: inject what is read to decide
 

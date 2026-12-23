@@ -2,19 +2,13 @@
 
 `diagnose.py` classifies a PR's failing CI checks from the rollup and job log
 tails. Diagnosis only — no repair action is taken here; the user executes
-the suggested action. Evidence sources: the PR's check rollup + job log tails,
-and the queue-era synthetic `trunk-merge/pr-<n>/*` test PRs of the PR under
-diagnosis — their failed logs are where a queue attempt's failures are read,
-which still resolves the history left by the retired queue.
-
-Nothing here queries Trunk. A probe that can only fail is
-worse than no probe: it reads as "temporarily down" instead of "gone".
+the suggested action. Evidence sources: the PR's check rollup and job log
+tails.
 
 Every remote read degrades instead of erroring: a failed or timed-out `gh` call, unreadable JSON or a non-zero exit yields None or empty text, never an exception; failed per-job log enrichment leaves the rollup's classification standing, and a PR whose view cannot be read still returns a diagnosis carrying `gh_error`.
 
-Malformed synthetic-PR containers and non-object rows are treated as missing
-diagnostic enrichment. Invalid rollup conclusion types are skipped, so an
-unhashable value cannot interrupt classification of valid sibling checks.
+Invalid rollup conclusion types are skipped, so an unhashable value cannot
+interrupt classification of valid sibling checks.
 
 The adjacent job-rerun reader has a stricter boundary because it can request
 recovery actions: malformed response containers or rows, invalid identifiers,

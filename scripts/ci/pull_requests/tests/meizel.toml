@@ -1,4 +1,3 @@
 [uses]
 "ci_monitor" = ["ci_evidence.py", "test_ci_monitor.py"]
 "test_ci_monitor.py" = ["ci_evidence.py"]
-"test_ci_owner_operations.py" = ["ci_evidence.py"]

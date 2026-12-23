@@ -5,11 +5,10 @@ exports = ["classify_paths.py", "commands.py", "status.py"]
 "diagnose.py" = ["job_rerun.py"]
 "monitor.py" = ["status.py"]
 "owner_operations.py" = ["job_rerun.py"]
-"tests" = ["commands.py", "diagnose.py", "job_rerun.py", "monitor.py", "plan_static_shards.py", "pyright_scope.py", "status.py"]
+"tests" = ["commands.py", "diagnose.py", "job_rerun.py", "pyright_scope.py", "status.py"]
 
 [roots]
-"classify_paths.py" = { kinds = ["argv"], why = "PR path lists come from argv, and pytest lane ownership is resolved against the checkout" }
+"classify_paths.py" = { kinds = ["argv"], why = "PR path lists come from argv" }
 "commands.py" = { kinds = ["environ"], why = "CLI entrypoint hands the process environment to the owner-operations dispatch; it is not deployment configuration" }
 "plan_file_shards.py" = { kinds = ["argv"], why = "CI script entry: its __main__ block raises SystemExit with main(sys.argv[1:])" }
-"plan_static_shards.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
 "pyright_scope.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }

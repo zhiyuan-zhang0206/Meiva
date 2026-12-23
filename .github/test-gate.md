@@ -10,14 +10,14 @@ non-backend diff with successful structure retains the skipped backend check.
 Draft eligibility and the frontend/backend side selection remain owned by `classify`.
 
 The independent `backend-static-tests` job owns static pytest execution (8 shards
-on full runs; 1 shard filtered to selected static files on `SELECTED` pull requests) and its
+of the whole static population) and its
 JUnit, counts and coverage artifacts. It uses the same static population and
 process guards without installing the native toolchain. The required backend
 aggregator rejects its failure, cancellation or unexpected skip alongside the
 native/type job; non-backend changes retain their existing admission policy.
 
-Backend shards, enforced selected subsets, the serial timing-sensitive bucket,
-frontend Vitest and the Node gateway tests propagate their native test command's final
+Backend shards, the serial timing-sensitive bucket and
+frontend Vitest propagate their native test command's final
 exit status. No external quarantine service or repository secrets change that
 verdict.
 
@@ -60,5 +60,4 @@ The check-run API does not expose the Actions job summary, which is why the dige
 ## Key dependencies
 
 - [.github](README.md) — parent overview and the CI job definitions.
-- [CI test selection](test-selection.md) — the enforced subset that `backend-selected` gates.
 - [Scripts](../scripts/docs/scripts.md) — the counting script.

@@ -36,7 +36,6 @@ _FALLBACK_REPO = "zhiyuan-zhang0206/Meiva"
 POLL_INTERVAL = 30
 MAX_CONSECUTIVE_ERRORS = 3
 LIMBO_AGE_SECONDS = 600.0
-TRUNK_MERGE_QUEUE_CHECK_NAME = "Trunk Merge Queue"
 MAIN_CI_WORKFLOW_NAME = "CI"
 CORE_SUITE_CHECK_PREFIXES = ("backend shard (", "e2e shard (")
 
@@ -120,9 +119,6 @@ class CIResult:
     passed: list[str] = field(default_factory=list)
     failed: list[FailedCheck] = field(default_factory=list)
     workflow_checks: list[str] = field(default_factory=list)  # checks a workflow run produced
-    # Trunk's queue-state check is likewise not a CI result and must not turn
-    # an otherwise green PR into a perpetual PENDING verdict.
-    trunk_checks: list[RollupCheck] = field(default_factory=list)
     # Runs stuck in GitHub limbo: `queued`, zero jobs, aged past
     # `LIMBO_AGE_SECONDS`. Detail on a PENDING verdict — never a basis for
     # green. Queued runs are missing execution evidence.
@@ -297,9 +293,6 @@ def partition_checks(checks: list[RollupCheck], result: CIResult) -> None:
 
     Only COMPLETED checks are judged: a QUEUED / IN_PROGRESS one is pending, and so is a COMPLETED
     one whose conclusion is unrecognized — guessing there is how a false "all green" gets reported.
-
-    Trunk checks report queue state rather than CI results, so they are routed to a dedicated
-    bucket and never enter the verdict fields.
     """
     for c in checks:
         if c.get("__typename") == "StatusContext":
@@ -322,9 +315,6 @@ def partition_checks(checks: list[RollupCheck], result: CIResult) -> None:
         status = _text(c, "status", "")
         conclusion = _text(c, "conclusion", "")
 
-        if name.startswith(TRUNK_MERGE_QUEUE_CHECK_NAME):
-            result.trunk_checks.append(c)
-            continue
         # A check produced by a workflow run carries the workflow's name; checks posted by a GitHub
         # App (GitGuardian, coverage bots) leave it empty. This is what tells "the suite ran and
         # passed" apart from "the suite never started and an app happened to report".

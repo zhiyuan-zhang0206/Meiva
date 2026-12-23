@@ -67,10 +67,10 @@ need human review.
 followed by a green retry is a flake; two consecutive attempts failing at the
 same point are a regression until disproved.
 
-**Signature.** A merge-queue or CI run is red and someone proposes another
+**Signature.** A CI run is red and someone proposes another
 rerun without comparing its failure location with the preceding attempt.
 
-**Evidence.** A single failed merge-queue attempt followed by a green one is noise; the same
+**Evidence.** A single failed CI attempt followed by a green one is noise; the same
 shard failing twice at the same `AttributeError` on a test double is a real probe-contract
 break.
 
@@ -80,7 +80,7 @@ investigate it as a regression. Do not launch a third automatic rerun without a
 filed case; appendix A defines the release gate.
 
 **Lintability — not lintable (operational).** Attempt history is CI state, so
-the rule belongs in merge-queue tooling rather than a repository lint.
+the rule belongs in CI tooling rather than a repository lint.
 
 ## 3. Redirect resources; never inherit ambient host state
 

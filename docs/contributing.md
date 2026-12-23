@@ -59,10 +59,10 @@ Merge directly once the pull request's own checks are green. There is no merge q
 to join: the pre-merge Trunk queue was retired on 2026-11-01
 ([decision](decisions/engineering/tooling/2026-11-01-release-train-and-channels.md)),
 because running the full matrix in a serialized queue and again after merge
-duplicated execution. [PR test selection](conventions/engineering/test-selection.md)
+duplicated execution. The [CI workflow](../.github/ci-workflow.md)
 describes the pre-merge gate. GitHub requires `PR CI result` and GitGuardian on
-`main`. No CI run follows the merge: the full suite runs nightly on `main`, and failures are
-fixed forward.
+`main`. No CI run follows the merge: the nightly run on `main` adds the whole-tree and coverage
+checks, and failures are fixed forward.
 The evidence
 in the description is still the record of *why* the change is right; passing checks do not
 replace it.
@@ -87,17 +87,10 @@ Four layers check a change, each in one place, and none repeats another:
 2. **pre-push** re-runs those over the branch contribution (`merge-base(origin/main, HEAD)..HEAD`),
    type-checks only the changed Python files with BasedPyright, and runs `meizel`. A full-repository
    BasedPyright or pytest never runs at push time.
-3. **Affected tests, on demand.** `.venv/bin/python scripts/hooks/affected_tests.py` runs the pytest
-   files the CI selector (`scripts/ci/test_selector.py`) maps from everything that differs from
-   the merge-base: commits, staged and unstaged edits and untracked files. It is the only local
-   test runner this repository ships. It starts at most four pytest-xdist workers (`--workers`,
-   default 2), refuses a selection above `--max-files` (default 400), kills the whole process
-   group at `--timeout` (default 1800 seconds), and prints one verdict line: `PASS`, `FAIL` (the
-   `FAILED`/`ERROR` lines above it name the tests) or `NOT RUN` (the selector cannot bound the
-   change, or the selection is too large; CI runs it). `--dry-run` prints the selection. Run
-   explicit files or node IDs instead when you already know the scope.
-4. **CI** runs the required PR checks and the selected tests. The full matrix and whole-tree
-   BasedPyright run nightly on `main`.
+3. **Tests, hand-picked.** Run the test files or node IDs that cover what you changed; see
+   [testing](conventions/testing.md).
+4. **CI** runs the required PR checks and every test of the sides you changed. Whole-tree
+   BasedPyright runs nightly on `main`.
 
 **The pre-merge structure gate.** The default pre-commit stage does not run
 `lint-code-structure` (file and function line caps, directory entry caps, complexity

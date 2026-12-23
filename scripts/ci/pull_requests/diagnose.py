@@ -15,7 +15,6 @@ from scripts.ci.pull_requests.job_rerun import FAILING, CiJobRerunError, list_fa
 _GH_TIMEOUT_S = 30.0
 _DIAGNOSE_LOG_TAIL = 4000
 _DIAGNOSE_MAX_JOB_LOGS = 8
-_DIAGNOSE_MAX_SYNTHETIC_PRS = 3
 
 
 class Diagnosis(TypedDict):
@@ -23,7 +22,6 @@ class Diagnosis(TypedDict):
     repo: str
     issues: list[dict[str, object]]
     checks: list[dict[str, object]]
-    synthetic_test_prs: list[dict[str, object]]
     gh_error: NotRequired[str]
     state: NotRequired[object]
     mergeable: NotRequired[object]
@@ -108,50 +106,6 @@ def classify_check(name: str, log: str) -> tuple[str, str]:
     return "unclassified CI failure", "read the log tail; rerun once if it looks environmental"
 
 
-def _pull_head_ref(pull: dict[str, object]) -> str:
-    head = pull.get("head")
-    if not is_object_dict(head):
-        return ""
-    return str(head.get("ref") or "")
-
-
-def _synthetic_test_prs(pr: str, repo: str, *, host: Host) -> list[dict[str, object]]:
-    try:
-        result = host.run(
-            [
-                "gh",
-                "api",
-                f"repos/{repo}/pulls",
-                "-X",
-                "GET",
-                "-f",
-                "state=all",
-                "-f",
-                "per_page=100",
-                "-f",
-                "sort=updated",
-                "-f",
-                "direction=desc",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=_GH_TIMEOUT_S,
-        )
-    except subprocess.TimeoutExpired:
-        return []
-    if result.returncode != 0:
-        return []
-    try:
-        pulls = object_of(json.loads, stdout_text(result))
-    except json.JSONDecodeError:
-        return []
-
-    prefix = f"trunk-merge/pr-{pr}/"
-    return [pull for pull in _object_rows(pulls) if _pull_head_ref(pull).startswith(prefix)][
-        :_DIAGNOSE_MAX_SYNTHETIC_PRS
-    ]
-
-
 # meiva:note
 # For an OPEN PR, mergeable=CONFLICTING reports merge_conflict. A base behind main is not an issue
 # since the queue retired: nothing requires a fresh base before landing, so reporting
@@ -209,7 +163,6 @@ def diagnose_pr(pr: str, repo: str, *, host: Host) -> Diagnosis:
         "repo": repo,
         "issues": [],
         "checks": [],
-        "synthetic_test_prs": [],
     }
     view = _pr_view(pr, repo, "mergeable,headRefOid,state,statusCheckRollup", host=host)
     if view is None:
@@ -219,14 +172,6 @@ def diagnose_pr(pr: str, repo: str, *, host: Host) -> Diagnosis:
     diag["mergeable"] = view.get("mergeable")
     diag["issues"] = _pr_level_issues(view)
     diag["checks"] = _failing_check_entries(view, pr, repo, host=host)
-    diag["synthetic_test_prs"] = [
-        {
-            "number": pull.get("number"),
-            "state": pull.get("state"),
-            "head_ref": _pull_head_ref(pull),
-        }
-        for pull in _synthetic_test_prs(pr, repo, host=host)
-    ]
     return diag
 
 
@@ -248,14 +193,3 @@ def print_diagnosis(diag: Diagnosis) -> None:
         print("No failing checks on the PR head.")
     for check in checks:
         print(f"  check {check['check']}: {check['classification']} → {check['action']}")
-    synthetic = diag.get("synthetic_test_prs", [])
-    for pull in synthetic:
-        print(
-            f"  synthetic test PR #{pull.get('number')} [{pull.get('state')}] "
-            f"{pull.get('head_ref')}"
-        )
-    if synthetic:
-        print(
-            "  → queue-attempt failures: inspect the synthetic PR's failed job log "
-            "(runner-side flake families rerun without code change)"
-        )

@@ -17,13 +17,7 @@ budget applies to tests and fixture metadata as well as source code.
 - `tests/ui/` — deterministic tests for applying the shell's Kotlin/XML/signing overlay to Tauri's generated Android project
 - `tests/fixtures/` — the suite's global fixture plugins ([Test Fixtures — Root Plugins](test-fixtures/test-fixtures.md)) plus event fixture data; `tests/factories/` — data factories
 
-- `scripts/tests/test_test_selector.py` — synthetic-checkout contracts for
-  the static PR test selector, including queue, duration, and
-  process-determinism escapes; `scripts/tests/test_test_selector_owner_rules.py`
-  holds the per-path owner rules and the tracked-tree completeness guard
-- `tests/scripts/test_ci_test_selection.py` — workflow contracts for the
-  test-selection routing: the single mode switch, the enforced-subset gate,
-  the shadow fallback, and the matching non-flaky pytest comparison
-
+- `tests/scripts/test_ci_backend_gate.py` — the verdicts that decide whether a pull
+  request with a failed suite can merge
 
 Suite entry points and CI ownership: [Test Suite](tests.md).

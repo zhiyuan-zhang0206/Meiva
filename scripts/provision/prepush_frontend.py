@@ -3,7 +3,6 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
-from collections.abc import Iterable
 from pathlib import Path
 
 # meiva:note
@@ -49,7 +48,6 @@ _DISK_CONSUMERS = (
     ("ui/web/package.json", "src/lib/transport/frontend-bind.test.ts"),
     ("ui/app/app-ui/", "src/app/app-ui.test.ts"),
 )
-_RSC_MARKERS = ("next/navigation", "next/headers", '"use client"', "'use client'")
 # meiva:note
 # An unusable frontend environment is a skip, not a tool status: `prepush-guard.sh` already answers
 # a missing tree that way, and a push that cannot check the frontend is not a red lint. The two
@@ -255,145 +253,9 @@ def main(tool: str) -> int:
     return _tests(web, existing, disk)
 
 
-def _run_ci_pnpm(*args: str) -> int:
-    return subprocess.run(["pnpm", *args], cwd="ui/web", check=False).returncode
-
-
-def _touches_rsc_or_build(web: list[str], existing: list[str]) -> bool:
-    if any(p in _GLOBAL or p.startswith("ui/web/src/app/") or not Path(p).is_file() for p in web):
-        return True
-    for rel in existing:
-        if not rel.endswith((".ts", ".tsx")):
-            continue
-        try:
-            text = Path(rel).read_text(encoding="utf-8")
-        except OSError:
-            continue
-        if any(marker in text for marker in _RSC_MARKERS):
-            return True
-    return False
-
-
-# meiva:note
-# Incremental pull-request CI passes `--base <sha>` directly so execution never consults the host
-# load guard or local lockfile, and widens to full ESLint, Vitest and Next.js build checks whenever
-# global configuration, local ESLint rules, RSC boundaries or file deletions appear in the diff.
-# meiva:link scripts/provision/docs/prepush-selection.md
-def run_ci_incremental(base: str, *, one_hop: bool = False) -> int:
-    paths = _query("diff", "--name-only", "--no-renames", "-z", base, "HEAD").split("\0")[:-1]
-    web = [p for p in paths if p.startswith(_WEB)]
-    disk = sorted(
-        {test for prefix, test in _DISK_CONSUMERS if any(p.startswith(prefix) for p in paths)}
-    )
-    existing = [p for p in web if Path(p).is_file()]
-    if one_hop:
-        return _first_failure((*_lint_commands(web, existing, full=False), *_one_hop_commands(web)))
-    full = any(p in _GLOBAL or not Path(p).is_file() for p in web)
-    return _first_failure(
-        (
-            *_lint_commands(web, existing, full=full),
-            *_build_commands(web, existing),
-            *_test_commands(existing, disk, full=full),
-        )
-    )
-
-
-# meiva:note
-# One command per step and the first failure wins: each step below decides only which `pnpm`
-# invocations it contributes, so the sequence stays readable as the three phases a push runs.
-def _first_failure(commands: Iterable[tuple[str, ...]]) -> int:
-    for command in commands:
-        if status := _run_ci_pnpm(*command):
-            return status
-    return 0
-
-
-def _lint_commands(web: list[str], existing: list[str], *, full: bool) -> list[tuple[str, ...]]:
-    if full or any(p.startswith("ui/web/eslint-rules/") for p in web):
-        return [("run", "lint")]
-    code_files = [p.removeprefix(_WEB) for p in existing if p.endswith(_CODE)]
-    if not code_files:
-        return []
-    return [("exec", "eslint", "--no-warn-ignored", "--max-warnings", "0", *code_files)]
-
-
-def _build_commands(web: list[str], existing: list[str]) -> list[tuple[str, ...]]:
-    if not _touches_rsc_or_build(web, existing):
-        return []
-    return [("run", "build"), ("run", "check:bundle-integrity")]
-
-
-def _one_hop_commands(web: list[str]) -> list[tuple[str, ...]]:
-    selected = subprocess.run(
-        ["node", "scripts/one-hop-tests.ts"],
-        cwd="ui/web",
-        input="".join(f"{p.removeprefix(_WEB)}\0" for p in web),
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split("\0")[:-1]
-    regular = [p for p in selected if not p.startswith("src/") or "/flaky/" not in p]
-    flaky = [p for p in selected if p not in regular]
-    return [
-        ("exec", "vitest", "run", "--config", config, "--passWithNoTests=false", *paths)
-        for config, paths in (
-            ("tests/vitest.config.mts", regular),
-            ("tests/vitest.flaky.config.mts", flaky),
-        )
-        if paths
-    ]
-
-
-def _test_commands(existing: list[str], disk: list[str], *, full: bool) -> list[tuple[str, ...]]:
-    if full:
-        return [
-            ("exec", "vitest", "run", "--config", "tests/vitest.config.mts"),
-            ("exec", "vitest", "run", "--config", "tests/vitest.flaky.config.mts"),
-        ]
-    direct = [t for t in _direct_tests(existing, disk) if "/flaky/" not in f"/{t}"]
-    sources = _related_sources(existing, direct)
-    commands: list[tuple[str, ...]] = []
-    if direct:
-        commands.append(
-            (
-                "exec",
-                "vitest",
-                "run",
-                "--config",
-                "tests/vitest.config.mts",
-                "--passWithNoTests=false",
-                *direct,
-            )
-        )
-    if sources:
-        commands.append(
-            (
-                "exec",
-                "vitest",
-                "related",
-                "--run",
-                "--config",
-                "tests/vitest.config.mts",
-                "--passWithNoTests",
-                *sources,
-            )
-        )
-    if any("/flaky/" in p for p in existing):
-        commands.append(("exec", "vitest", "run", "--config", "tests/vitest.flaky.config.mts"))
-    return commands
-
-
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] in {"--base", "--one-hop"} and sys.argv[2]:
-        try:
-            raise SystemExit(run_ci_incremental(sys.argv[2], one_hop=sys.argv[1] == "--one-hop"))
-        except subprocess.CalledProcessError as error:
-            print(stderr_text(error) or str(error), file=sys.stderr)
-            raise SystemExit(error.returncode) from None
     if len(sys.argv) != 2 or sys.argv[1] not in {"tsc", "eslint", "vitest"}:
-        raise SystemExit(
-            "usage: prepush_frontend.py (tsc|eslint|vitest | --base <sha> | --one-hop <sha>)"
-        )
+        raise SystemExit("usage: prepush_frontend.py (tsc|eslint|vitest)")
     try:
         raise SystemExit(main(sys.argv[1]))
     except subprocess.CalledProcessError as error:

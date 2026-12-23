@@ -343,11 +343,7 @@ def test_every_test_running_job_reports_and_uploads_its_counts(job: str, group: 
     assert run_step < _index(steps, "Report executed test counts") < gate
     condition = "${{ !cancelled() }}"
     if group.startswith("static"):
-        condition = (
-            "${{ !cancelled() && needs.classify.outputs.backend == 'true' "
-            "&& !(needs.classify.outputs.mode == 'enforce' "
-            "&& needs.classify.outputs.decision == 'SELECTED') }}"
-        )
+        condition = "${{ !cancelled() && needs.classify.outputs.backend == 'true' }}"
     assert report["if"] == upload["if"] == condition
 
 
@@ -389,9 +385,7 @@ def test_the_total_job_is_informational_and_needs_only_read_access() -> None:
     }
     assert job["if"] == (
         "${{ github.event_name != 'pull_request' && !cancelled() "
-        "&& needs.classify.outputs.backend == 'true' "
-        "&& (needs.classify.outputs.mode != 'enforce' "
-        "|| needs.classify.outputs.decision != 'SELECTED') }}"
+        "&& needs.classify.outputs.backend == 'true' }}"
     )
     # Nothing waits on it: the required aggregator does not list it.
     assert "backend-test-counts" not in _JOBS["backend"]["needs"]

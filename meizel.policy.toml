@@ -37,7 +37,7 @@ peer-request-owners = "names"
 "meiva_harness/lm/factory.py" = "imports the module named by MEIVA_LLM_OVERRIDE"
 "meiva_meta_harness/cli/commands/harness.py" = "runs the Python file or stdin the user names, inside a harness attachment: the user-authored program is run content, not a dependency of this repository"
 "scripts/audit/module_moves.py" = "imports the old and new module names the user passes on the command line"
-"tests/ci/test_structure_codegen.py" = "executes the selector script embedded in the CI workflow"
+"tests/ci/test_structure_codegen.py" = "executes the codegen selection script embedded in the CI workflow"
 
 [dynamic-attrs]
 "meiva_harness/agent/execution/child.py" = "_LazyStateSlot forwards every attribute read and write to the agent state object it builds on first use; the names are the plugin-declared state fields, which exist only once the plugins have loaded"
@@ -376,11 +376,8 @@ tooling = [
     "scripts/structure/",
 ]
 
-# test-graph: what test selection knows about this repository's tests. The fixtures, markers and
-# modules that need native Postgres, Redis or a host service put a test in the native lane; the
-# tree-scan pins always run; a change to a global path runs everything, a change to the frontend
-# outside Python runs nothing; and the Markdown under the
-# documentation roots is documentation only.
+# test-graph: which test lane a file belongs to. The fixtures, markers and modules that need
+# native Postgres, Redis or a host service put a test in the native lane.
 [test-graph]
 native-fixtures = [
     "provisioned_db",
@@ -423,21 +420,7 @@ pytester-native-tokens = [
     "redis_access",
     "containers",
 ]
-tree-scan-pins = [
-    "scripts/ci/pull_requests/tests/test_ci_job_rerun.py",
-    "tests/harness/test_ci_rerun_workflow.py",
-    "scripts/ci/pull_requests/tests/test_ci_monitor.py",
-    "tests/harness/test_env_guard_canary.py",
-    "tests/components/cli/test_main_dispatch_contract.py",
-    "tests/components/base/test_crash_row_writers.py",
-]
-global-files = [".github/workflows/ci.yml"]
-global-prefixes = [".github/actions/"]
-frontend-prefixes = ["ui/"]
 excluded-prefixes = ["tests/e2e/"]
-doc-dirs = ["docs", "future"]
-doc-excluded-roots = ["schedules"]
-doc-excluded-names = ["AGENTS.md", "SKILL.md"]
 
 [typescript]
 inlined-env-roots = [

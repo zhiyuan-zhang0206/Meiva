@@ -190,7 +190,7 @@ def test_frame_churn_finishes_with_complete_tracebacks(
 @pytest.mark.parametrize(
     ("workflow", "counts"),
     [
-        ("ci.yml", ["8", '"$shards"']),
+        ("ci.yml", ["8"]),
     ],
 )
 def test_workflow_runs_the_planner_module(workflow: str, counts: list[str]) -> None:

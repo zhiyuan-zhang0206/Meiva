@@ -37,7 +37,6 @@ def query_once(
                     "passed": result.passed,
                     "failed": result.failed,
                     "workflow_checks": result.workflow_checks,
-                    "trunk_checks": result.trunk_checks,
                     "is_draft": result.is_draft,
                     "core_skipped": result.core_skipped,
                     "error_detail": result.error_detail,

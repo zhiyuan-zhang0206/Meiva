@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-import pytest
-
 from base.lm.pricing import (
     CacheTokens,
     CostQuote,
@@ -18,7 +16,6 @@ from meiva_harness.lm.providers.registry import build_model_catalog
 # Tree scan: these pin rates in the pricing archive, so the PR selector runs this file in every
 # subset (an archive-only edit selects nothing else).
 # meiva:link base/lm/pricing/docs/pricing.md
-pytestmark = pytest.mark.registry
 
 _HISTORICAL = datetime(2026, 8, 1, tzinfo=UTC)
 _CURRENT = datetime(2026, 9, 5, tzinfo=UTC)

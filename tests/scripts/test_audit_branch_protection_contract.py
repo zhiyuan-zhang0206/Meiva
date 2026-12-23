@@ -78,16 +78,16 @@ def test_an_exemption_that_is_not_required_is_a_problem() -> None:
         ({"LOCALITY": "skipped"}, 1),
         ({"EXPECT_FRONTEND": "true", "FRONTEND": "success"}, 0),
         ({"EXPECT_FRONTEND": "true"}, 1),
-        ({"BROAD": "true", "BACKEND": "success", "E2E": "success"}, 0),
-        ({"BROAD": "true", "BACKEND": "success", "E2E": "failure"}, 1),
-        ({"BACKEND": "failure"}, 1),
+        ({"EXPECT_BACKEND": "true", "BACKEND": "success"}, 0),
+        ({"EXPECT_BACKEND": "true", "BACKEND": "failure"}, 1),
+        ({"EXPECT_BACKEND": "true"}, 1),
     ],
 )
 def test_pr_result_requires_every_applicable_lane(results: dict[str, str], expected: int) -> None:
     path = _REPO_ROOT / ".github/workflows/ci.yml"
     job = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["pr-result"]
     assert job["name"] == "PR CI result"
-    assert set(job["needs"]) == {"classify", "locality", "backend", "frontend", "e2e-gate"}
+    assert set(job["needs"]) == {"classify", "locality", "backend", "frontend"}
     assert "github.event.pull_request.draft == false" in job["if"]
     run = subprocess.run(  # noqa: S603 - execute the checked-in gate with fixture outcomes
         ["bash", "-e", "-c", job["steps"][0]["run"]],
@@ -97,8 +97,7 @@ def test_pr_result_requires_every_applicable_lane(results: dict[str, str], expec
             "BACKEND": "skipped",
             "FRONTEND": "skipped",
             "EXPECT_FRONTEND": "false",
-            "E2E": "skipped",
-            "BROAD": "false",
+            "EXPECT_BACKEND": "false",
             **results,
         },
         capture_output=True,
@@ -120,37 +119,6 @@ def test_every_pull_request_checks_the_locality_of_the_whole_tree() -> None:
     command = "uv run --no-sync python -m meizel check"
     [check] = [step for step in job["steps"] if step.get("run") == command]
     assert "if" not in check
-
-
-@pytest.mark.parametrize(
-    ("classify", "suite", "static", "expected"),
-    [
-        ("success", "success", "skipped", 0),
-        ("success", "skipped", "success", 0),
-        ("success", "failure", "skipped", 1),
-        ("success", "cancelled", "skipped", 1),
-        ("failure", "skipped", "skipped", 1),
-        ("success", "skipped", "failure", 1),
-    ],
-)
-def test_e2e_gate_passes_only_a_successful_classification_and_green_or_skipped_suite(
-    classify: str,
-    suite: str,
-    static: str,
-    expected: int,
-) -> None:
-    path = _REPO_ROOT / ".github" / "workflows" / "ci.yml"
-    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
-    script = workflow["jobs"]["e2e-gate"]["steps"][0]["run"]
-    result = subprocess.run(  # noqa: S603 — the checked-in flag-only gate script
-        ["bash", "-c", script],
-        env={"CLASSIFY": classify, "SUITE": suite, "STATIC": static},
-        capture_output=True,
-        text=True,
-        timeout=5,
-        check=False,
-    )
-    assert result.returncode == expected, result.stderr
 
 
 def test_ci_pull_request_trigger_includes_ready_for_review() -> None:

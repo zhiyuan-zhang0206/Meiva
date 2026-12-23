@@ -58,10 +58,8 @@ export default defineConfig({
       // Write the summary even when tests fail (default: false — the report is
       // dropped on failure). CI's coverage gate reads coverage-summary.json
       // unconditionally; with the report gone, one failing test crashes the
-      // gate step (FileNotFoundError) and reds the job regardless of the Trunk
-      // quarantine decision. The gate is meant to evaluate the stable parallel
-      // denominator, and the quarantine gate is this job's only hard-failing
-      // test step (ci.yml).
+      // gate step (FileNotFoundError). The gate is meant to evaluate the stable
+      // parallel denominator.
       reportOnFailure: true,
       include: ["src/**"],
       // `src/**` sweeps in the *.meiva.okf.md docs that sit in the `docs/`
