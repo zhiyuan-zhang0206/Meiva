@@ -13,7 +13,7 @@ from uuid import UUID
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
-from base.agents.to_user.resources import open_workspace_directory
+from base.agents.to_user.resources import open_regular_at, open_workspace_directory
 from base.api_contracts.harness.values import (
     MAX_UPLOAD_BYTES,
     AttachmentId,
@@ -242,10 +242,10 @@ def _child_directory(directory: int, name: str) -> Generator[int]:
 
 def _same_file(directory: int, name: str, size: int, expected: str) -> bool:
     try:
-        handle = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        found = open_regular_at(directory, name)
     except FileNotFoundError:
         return False
-    with os.fdopen(handle, "rb") as stream:
+    with found as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size != size:
             raise AttachmentConflictError("Workspace upload name is occupied")
@@ -254,46 +254,41 @@ def _same_file(directory: int, name: str, size: int, expected: str) -> bool:
     return True
 
 
-_TEMP_NAMES = tuple(f".meiva-upload-{slot}" for slot in range(32))
+_TEMP_PREFIX = ".meiva-upload-"
+_TEMP_NAME = f"{_TEMP_PREFIX}0"
 
 
-def _private_temp(directory: int) -> tuple[str, int]:
-    for name in _TEMP_NAMES:
-        try:
-            fd = os.open(
-                name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory
-            )
-        except FileExistsError:
-            continue
-        return name, fd
-    raise AttachmentConflictError("No private assembly slot is available for this upload")
-
-
-def _drop_second_name(directory: int, name: str) -> None:
-    """Remove the temporary name that an attempt left on the file when it was killed right after
-    it had given the file its own name."""
+def _drop_leftovers(directory: int) -> None:
+    """Remove what killed attempts left under a temporary name: a part of the file, or a second
+    name of the finished one. The caller holds the lock of the directory, so no running attempt
+    owns such a name."""
     with os.scandir(directory) as entries:
-        found = {entry.name: entry.stat(follow_symlinks=False) for entry in entries}
-    placed = found.pop(name, None)
-    for temp in _TEMP_NAMES:
-        if placed is not None and temp in found and os.path.samestat(found[temp], placed):
-            os.unlink(temp, dir_fd=directory)
+        leftovers = [entry.name for entry in entries if entry.name.startswith(_TEMP_PREFIX)]
+    for name in leftovers:
+        os.unlink(name, dir_fd=directory)
 
 
 def _copy_to(directory: int, file: StoredFile, read: Callable[[StoredFile, int], bytes]) -> None:
-    _drop_second_name(directory, file.name)
+    _drop_leftovers(directory)
     if _same_file(directory, file.name, file.size, file.sha256):
         return
-    temp, handle = _private_temp(directory)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    handle = os.open(_TEMP_NAME, flags, 0o600, dir_fd=directory)
     try:
         with os.fdopen(handle, "wb") as stream:
             while data := read(file, stream.tell()):
                 _ = stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        os.link(temp, file.name, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
+        os.link(
+            _TEMP_NAME,
+            file.name,
+            src_dir_fd=directory,
+            dst_dir_fd=directory,
+            follow_symlinks=False,
+        )
     finally:
-        os.unlink(temp, dir_fd=directory)
+        os.unlink(_TEMP_NAME, dir_fd=directory)
 
 
 # meiva:note

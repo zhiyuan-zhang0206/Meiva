@@ -78,6 +78,7 @@ The panel is a file viewer (decision record
   - There is no Home or Back button in the tab bar: Back and Forward are the browser's. Manual
     Refresh sits in the path bar beneath it.
 - **Auto-refresh.** The file on show is re-read every 10 s while the page is visible; media are not.
+  An SVG is, until its image fails to load; then the reason stays on show until Refresh.
 - **Split layout and resizable file tree.** When browsing `Files`, viewing an opened workspace file, or
   maximized, the preview sits on the left (`Select a file to preview` when on `Files` with no file
   open) and the workspace file tree stays persistently visible on the right (with a `border-l`

@@ -13,8 +13,10 @@ What a crash or a failed step leaves:
 - Files without a message: the send was not accepted. Sending again finds the
   complete files, checks their SHA-256 and accepts the message. Without that, no
   message names them and nothing removes them.
-- An unfinished copy: it has only a temporary name, which the next copy leaves
-  alone. The finished file never has part of the bytes.
+- An unfinished copy: it has only a temporary name, `.meiva-upload-<n>`. The next
+  copy of that file removes it: copies hold a lock on the file's directory, so no
+  running copy owns such a name. Without a next copy it stays. The finished file
+  never has part of the bytes.
 - A message without its files cannot happen: it is committed only after the files
   and their directories are on disk.
 

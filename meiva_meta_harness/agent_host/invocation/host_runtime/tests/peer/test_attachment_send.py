@@ -156,7 +156,8 @@ async def test_no_message_is_accepted_without_its_files(tmp_path: Path) -> None:
 
 
 def _killed_while_writing(directory: Path) -> None:
-    _ = (directory / ".meiva-upload-0").write_bytes(_DATA[:7])
+    for number in range(32):
+        _ = (directory / f".meiva-upload-{number}").write_bytes(_DATA[:7])
 
 
 def _killed_before_the_second_name_went(directory: Path) -> None:
@@ -174,6 +175,24 @@ async def test_a_copy_that_was_killed_does_not_stop_the_next_one(
     assert (await _send(writes, workspace)).result.inserted
     placed = directory / "notes.txt"
     assert placed.read_bytes() == _DATA and placed.stat().st_nlink == 1
+    assert list(directory.iterdir()) == [placed]
+
+
+def _open_handles() -> int:
+    return sum(1 for _ in Path("/dev/fd").iterdir())
+
+
+async def test_a_directory_with_the_name_of_the_file_leaves_no_open_handle(tmp_path: Path) -> None:
+    writes, workspace, directory = _host(tmp_path)
+    (directory / "notes.txt").mkdir(parents=True)
+    with pytest.raises(IsADirectoryError):
+        _ = await _send(writes, workspace)
+    before = _open_handles()
+    for _ in range(3):
+        with pytest.raises(IsADirectoryError):
+            _ = await _send(writes, workspace)
+    assert _open_handles() == before
+    assert _accepted(writes) == (0, 0)
 
 
 async def test_a_repeated_send_leaves_the_file_as_the_agent_has_it(tmp_path: Path) -> None:

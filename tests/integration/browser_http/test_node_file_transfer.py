@@ -155,7 +155,7 @@ async def _exercise_message(
     owned = workspace / "uploads" / str(_FILE)
     owned.mkdir(parents=True)
     private_name = owned / ".meiva-upload-0"
-    _ = private_name.write_text("Unrelated existing workspace file")
+    _ = private_name.write_text("The start of a copy that was killed")
     receipt = {
         "operation_key": user_key("with-file"),
         "content": "Read the uploaded file.",
@@ -182,7 +182,7 @@ async def _exercise_message(
     )
     assert changed.status_code == 409
     assert (owned / "request.bin").read_bytes() == _CONTENT
-    assert private_name.read_text() == "Unrelated existing workspace file"
+    assert not private_name.exists()
     await _exercise_download(client)
     await _check_agent_reply(client, saved.inbox_id, quote)
 

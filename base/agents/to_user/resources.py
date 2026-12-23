@@ -4,6 +4,7 @@ import stat
 from collections.abc import Generator
 from contextlib import contextmanager
 from html.parser import HTMLParser
+from io import BufferedReader
 from pathlib import Path
 from typing import override
 from urllib.parse import unquote, urlsplit
@@ -131,11 +132,22 @@ def open_workspace_directory(workspace: Path) -> Generator[int]:
         os.close(directory)
 
 
+def open_regular_at(directory: int, name: str) -> BufferedReader:
+    """Open a file for reading without following a link or waiting for a writer. The name may
+    still turn out to be a device or a pipe; a directory is refused.
+
+    `open` owns the handle from the start, so it is closed when the name is a directory."""
+
+    def opener(path: str, flags: int) -> int:
+        return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+
+    return open(name, "rb", opener=opener)
+
+
 def read_regular_at(
     directory: int, name: str, limit: int, *, single_link: bool = False
 ) -> tuple[bytes, os.stat_result]:
-    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
-    with os.fdopen(fd, "rb") as stream:
+    with open_regular_at(directory, name) as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or (single_link and info.st_nlink != 1):
             raise ValueError("To user references must be regular files")
