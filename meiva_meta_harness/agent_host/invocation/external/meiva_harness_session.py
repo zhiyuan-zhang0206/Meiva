@@ -151,6 +151,10 @@ class MeivaHarnessSession:
         self._started = event
 
     @property
+    def cli_pid(self) -> int | None:
+        return None if self._process is None else self._process.pid
+
+    @property
     def exit_code(self) -> int | None:
         return None if self._process is None else self._process.returncode
 

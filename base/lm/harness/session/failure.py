@@ -70,6 +70,14 @@ class HarnessStartError(RuntimeError):
         self.exit_code = exit_code
 
 
+class HarnessStillRunningError(RuntimeError):
+    """The harness process of an earlier session could not be stopped."""
+
+    def __init__(self, pids: tuple[int, ...]) -> None:
+        super().__init__(f"The old harness process is still running: {pids}")
+        self.pids = pids
+
+
 class HarnessCompactError(RuntimeError):
     pass
 

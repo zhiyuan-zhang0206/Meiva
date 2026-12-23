@@ -16,7 +16,7 @@ from meiva_meta_harness.storage.schemas.timeline_v4 import (
     TIMELINE_V4_TABLES_DDL,
 )
 
-AGENT_DB_VERSION: Final[int] = 10
+AGENT_DB_VERSION: Final[int] = 11
 
 # The turn record's open part, and the index that dates an Agent by its turns.
 _OPEN_TURN_DDL: Final[tuple[str, ...]] = (
@@ -135,6 +135,24 @@ def _open_turn_names_its_inputs(conn: Connection) -> None:
         _ = conn.execute(f"ALTER TABLE host_open_turn ADD COLUMN {column}")
 
 
+_HARNESS_PROCESS_DDL: Final[str] = """
+CREATE TABLE host_harness_process (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    pid INTEGER NOT NULL CHECK (pid > 1),
+    pgid INTEGER NOT NULL CHECK (pgid > 1),
+    started_at REAL NOT NULL CHECK (started_at > 0)
+) STRICT
+"""
+
+
+def _any_harness_process(conn: Connection) -> None:
+    """Version 10 to 11: the record also holds a harness process that shares its Host's group."""
+    _ = conn.execute("ALTER TABLE host_harness_process RENAME TO host_harness_process_10")
+    _ = conn.execute(_HARNESS_PROCESS_DDL)
+    _ = conn.execute("INSERT INTO host_harness_process SELECT * FROM host_harness_process_10")
+    _ = conn.execute("DROP TABLE host_harness_process_10")
+
+
 _DDL: Final[str] = f"""
 CREATE TABLE host_authority (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -192,12 +210,7 @@ CREATE TABLE host_projected_turn_inputs (
     UNIQUE (turn_key, ordinal)
 ) STRICT;
 
-CREATE TABLE host_harness_process (
-    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    pid INTEGER NOT NULL CHECK (pid > 1),
-    pgid INTEGER NOT NULL CHECK (pgid = pid),
-    started_at REAL NOT NULL CHECK (started_at > 0)
-) STRICT;
+{_HARNESS_PROCESS_DDL};
 
 {";".join(_OPEN_TURN_DDL)};
 {_OPEN_TURN_STOP_DDL}
@@ -272,6 +285,7 @@ AGENT_DB: Final[SqliteSchema] = SqliteSchema(
         (6, 7, _gaps_only_in_the_timeline),
         (7, 8, migrate_agent_inbox),
         (8, 9, _bridge_without_queue),
-        (9, AGENT_DB_VERSION, _open_turn_names_its_inputs),
+        (9, 10, _open_turn_names_its_inputs),
+        (10, AGENT_DB_VERSION, _any_harness_process),
     ),
 )

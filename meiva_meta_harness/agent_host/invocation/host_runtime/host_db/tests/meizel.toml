@@ -1,4 +1,4 @@
-exports = ["agent_version_5.py", "agent_version_6.py", "agent_version_8.py", "agent_version_9.py", "version_4.py", "version_7.py"]
+exports = ["agent_version_10.py", "agent_version_5.py", "agent_version_6.py", "agent_version_8.py", "agent_version_9.py", "version_4.py", "version_7.py"]
 
 [uses]
 "agent_version_5.py" = ["agent_version_6.py"]

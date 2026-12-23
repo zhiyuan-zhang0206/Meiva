@@ -85,7 +85,7 @@ from pathlib import Path
 from base.native_process.loaded_commit import LoadedCommit
 from base.api_contracts.external_bridge.wire import AdmissionReceipt
 from base.api_contracts.harness.arp import jsonl
-from base.host.env.harness.owned_session import OwnedSession
+from base.host.env.harness.owned_tree import OwnedTree
 from base.lm.harness.antigravity import rpc
 from base.lm.harness.claude import session as claude
 from base.lm.harness.codex import daemon_transport, desktop

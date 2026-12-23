@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import stat
+import threading
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
 from base.api_contracts.agent_contract import Harness
 from base.db.sqlite.schema import SchemaVersionError, SqliteSchema
+from base.lm.harness.session.failure import HarnessStillRunningError
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
     record_local,
 )
@@ -21,6 +24,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.provision import (
     ensure_bridge_workspace,
     ensure_existing_agent_dbs,
     provision,
+    stop_old_harnesses,
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
@@ -208,3 +212,21 @@ def test_bridge_home_rejects_unsafe_workspace_and_stays_inactive(tmp_path: Path,
         assert not ws.exists()
     with pytest.raises(ValueError):
         _ = ensure_bridge_workspace(ws, home=home, other_workspaces=(other_ws,))
+
+
+def test_old_harnesses_are_stopped_at_the_same_time() -> None:
+    both_stopping = threading.Barrier(2, timeout=10)
+
+    def stop(_agent: UUID) -> None:
+        _ = both_stopping.wait()
+
+    assert stop_old_harnesses([AGENT, OTHER_AGENT], stop) == frozenset()
+
+
+def test_only_an_agent_whose_harness_record_is_unusable_stays_inactive() -> None:
+    def stop(agent: UUID) -> None:
+        if agent == AGENT:
+            raise ValueError("Invalid process identity")
+        raise HarnessStillRunningError((7,))
+
+    assert stop_old_harnesses([AGENT, OTHER_AGENT], stop) == {AGENT}

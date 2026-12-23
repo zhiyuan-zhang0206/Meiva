@@ -8,7 +8,9 @@ import pytest
 
 from base.db.sqlite.schema import SchemaVersionError
 from base.host.boundary.untyped import object_sequence
+from base.host.env.harness.owned_tree import OwnedTree
 from meiva_meta_harness.agent_host.invocation.directory_activity import read_last_activity
+from meiva_meta_harness.agent_host.invocation.harness_process_store import read_harness_process
 from meiva_meta_harness.agent_host.invocation.host_local import (
     bridge_home,
     client_owned_home,
@@ -25,6 +27,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_v
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_9 import (
     downgrade_to_version_9,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_10 import (
+    downgrade_to_version_10,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
@@ -134,11 +139,11 @@ def test_activation_and_local_opens_reject_an_unstamped_database(tmp_path: Path)
     database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
     with closing(sqlite3.connect(database)) as conn:
         _ = conn.execute("PRAGMA user_version = 0")
-    with pytest.raises(SchemaVersionError, match="version 0, expected 10"):
+    with pytest.raises(SchemaVersionError, match="version 0, expected 11"):
         writes.activate(AGENT)
     for write in (False, True):
         with (
-            pytest.raises(SchemaVersionError, match="version 0, expected 10"),
+            pytest.raises(SchemaVersionError, match="version 0, expected 11"),
             writes.local_turn_transaction(AGENT, write=write),
         ):
             pytest.fail("An unstamped database reached the caller")
@@ -151,6 +156,7 @@ def test_activation_and_local_opens_reject_an_unstamped_database(tmp_path: Path)
         downgrade_to_version_6,
         downgrade_to_version_8,
         downgrade_to_version_9,
+        downgrade_to_version_10,
     ],
 )
 def test_an_earlier_database_migrates_to_the_fresh_schema(
@@ -165,9 +171,18 @@ def test_an_earlier_database_migrates_to_the_fresh_schema(
 
     assert AGENT_DB.migrate_existing(database, darwin=False, timeout_s=0)
     with AGENT_DB.read(database, timeout_s=0) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone() == (10,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (11,)
         assert _objects(conn) == fresh
         assert conn.execute("PRAGMA table_info(host_open_turn)").fetchall() == columns
+
+
+def test_migration_keeps_the_recorded_harness_process(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path.resolve())
+    database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
+    downgrade_to_version_10(database)
+    assert AGENT_DB.migrate_existing(database, darwin=False, timeout_s=0)
+    with AGENT_DB.read(database, timeout_s=0) as conn:
+        assert read_harness_process(conn) == OwnedTree(4242, 4242, 1.5)
 
 
 def test_migration_names_record_items_by_their_place_in_the_record(tmp_path: Path) -> None:

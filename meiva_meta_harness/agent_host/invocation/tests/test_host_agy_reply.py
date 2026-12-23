@@ -17,7 +17,6 @@ from base.lm.harness import HarnessSession
 from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.external.host_projection import ExternalRecordSource
-from meiva_meta_harness.agent_host.invocation.harness_process_store import read_harness_process
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
     record_local,
 )
@@ -109,7 +108,7 @@ async def _next_terminal(
     raise AssertionError("Antigravity closed before the turn completed")
 
 
-async def test_antigravity_resident_stream_reads_record_confirmed_inputs_and_reaps(
+async def test_antigravity_resident_stream_reads_record_confirmed_inputs(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
@@ -132,9 +131,6 @@ async def test_antigravity_resident_stream_reads_record_confirmed_inputs_and_rea
     )
     assert recovered.bound_sessions(AGENT, source) == (identity,)
     try:
-        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            original = read_harness_process(conn)
-        assert original is not None
         events = session.events()
         for member, reply in (
             (first, "first answer"),
@@ -149,18 +145,14 @@ async def test_antigravity_resident_stream_reads_record_confirmed_inputs_and_rea
             scan = await adapter.scan(AGENT, identity, writer_alive=True)
             [turn] = [turn for turn in scan.turns if turn.input_keys == (member.key,)]
             assert turn.status is ProjectedTurnStatus.COMPLETED
-        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            assert read_harness_process(conn) == original
     finally:
-        await adapter.close_session(AGENT, session)
+        await adapter.close_session(session)
         adapter.forget_session(session)
-    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        assert read_harness_process(conn) is None
 
     successor = _enqueue(writes, "three", "last user input")
     resumed = await recovered.open_session(AGENT, successor)
     try:
         assert recovered.session_identity(resumed) == identity
     finally:
-        await recovered.close_session(AGENT, resumed)
+        await recovered.close_session(resumed)
         recovered.forget_session(resumed)

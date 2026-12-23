@@ -61,7 +61,6 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     record_input_keys,
 )
 
-from .harness_process import HarnessProcessRecord
 from .host_commands import SkillLoader
 from .host_input import ExternalInputComposer, led_input
 from .host_projection import (
@@ -126,7 +125,6 @@ class HostHarnessAdapter:
         self.input_context = input_context
         self._open_codex = open_codex
         self._context_usage = context_usage or ContextUsageStore()
-        self._processes = HarnessProcessRecord(writes)
         # UUID integers keep the registry key stable even when an agent has no numeric alias.
         self._registry = FileSessionRegistry(harness_sessions_dir(home=writes.node.host_db.parent))
         self._contexts: dict[HarnessSession, _OpenSession] = {}
@@ -141,14 +139,11 @@ class HostHarnessAdapter:
         validate_directories(config)
         binding = await asyncio.to_thread(self._resumable_binding, agent, config)
         resume = await asyncio.to_thread(self._resume_identity, agent, first, config, binding)
-        if config.harness is Harness.ANTIGRAVITY:
-            await self.reap_process(agent)
         if self._register_tools is not None:
             config = replace(config, tools=self._register_tools(agent, config))
         registration = ProcessSDKRegistration()
 
         async def own_agy_process(pid: int) -> None:
-            await asyncio.to_thread(self._processes.install, agent, pid)
             registration.follow(config.tools, pid)
 
         session, expected = self._new_session(
@@ -165,8 +160,6 @@ class HostHarnessAdapter:
                 await session.close(reason="session startup failed")
             finally:
                 registration.close()
-                if isinstance(session, AgySession):
-                    await self.reap_process(agent)
             if isinstance(error, Exception) and not isinstance(error, HarnessConfigurationError):
                 raise HarnessStartError(session.harness, session.exit_code) from error
             raise
@@ -298,14 +291,10 @@ class HostHarnessAdapter:
     def session_identity(self, session: HarnessSession) -> str:
         return self._contexts[session].identity
 
-    async def close_session(
-        self, agent: UUID, session: HarnessSession, *, reason: str = "closed"
-    ) -> None:
+    async def close_session(self, session: HarnessSession, *, reason: str = "closed") -> None:
         context = self._contexts[session]
         try:
             await session.close(reason=reason)
-            if isinstance(context.session, AgySession):
-                await self.reap_process(agent)
         finally:
             context.registration.close()
 
@@ -313,8 +302,8 @@ class HostHarnessAdapter:
         """Release preparation state after the event reader has drained and projected EOF."""
         del self._contexts[session]
 
-    async def reap_process(self, agent: UUID) -> None:
-        await asyncio.to_thread(self._processes.reap, agent)
+    def cli_pid(self, session: HarnessSession) -> int | None:
+        return self._contexts[session].session.cli_pid
 
     async def prepare_input(
         self, agent: UUID, session: HarnessSession, turn: HarnessTurn

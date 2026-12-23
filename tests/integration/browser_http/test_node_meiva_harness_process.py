@@ -282,11 +282,16 @@ async def test_a_compaction_adds_its_summary_and_keeps_the_history_it_replaced(
     assert len({str(row["item_id"]) for row in after}) == len(after)
 
 
-def _kill_with_children(pid: int) -> None:
-    host = psutil.Process(pid)
-    for process in (host, *host.children(recursive=True)):
-        with suppress(psutil.NoSuchProcess):
-            process.kill()
+def _suspend_children(pid: int) -> list[psutil.Process]:
+    """Suspended, a harness cannot end by itself when it loses its Host."""
+    children = psutil.Process(pid).children(recursive=True)
+    for process in children:
+        process.suspend()
+    return children
+
+
+def _running(processes: list[psutil.Process]) -> list[psutil.Process]:
+    return [process for process in processes if process.is_running()]
 
 
 async def test_a_step_that_a_kill_cut_off_is_closed_when_the_host_returns(tmp_path: Path) -> None:
@@ -321,14 +326,17 @@ async def test_a_step_that_a_kill_cut_off_is_closed_when_the_host_returns(tmp_pa
                 lambda page: run_statuses(page) == ["streaming"] and any(home.rglob(KILLED_MARK)),
             )
             assert page.runs[-1] == ("running", True)
-            _kill_with_children(host.pid)
+            harness = _suspend_children(host.pid)
+            host.kill()
             _ = await host.wait()
+            assert _running(harness) == harness != []
         async with serve_fixture(home, "host-again.log", start):
             closed = await get_when(
                 client, timeline, lambda page: run_statuses(page) == ["interrupted"]
             )
             _ = await get_when(client, timeline, page.matches)
             assert page.runs[-1] == ("idle", False)
+            assert _running(harness) == []
             assert not [row for row in _rows(closed) if row["status"] == "streaming"]
             call, run = [row for row in _rows(closed) if str(row["kind"]).startswith("tool_call")]
             assert (call["payload"], call["status"]) == (KILLED_STEP, "completed")

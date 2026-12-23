@@ -35,6 +35,26 @@ def wait_child() -> None:
     _ = child.wait()
 
 
+def wait_detached_child() -> None:
+    child = subprocess.Popen(  # noqa: S603 - fixed interpreter and test child script
+        [sys.executable, __file__, "sleep"], start_new_session=True
+    )
+    _ = sys.stdout.write(f"{child.pid}\n")
+    sys.stdout.flush()
+    _ = child.wait()
+
+
+def wait_stubborn_child() -> None:
+    child = subprocess.Popen(  # noqa: S603 - fixed interpreter and test child script
+        [sys.executable, __file__, "ignore_term_sleep", "ready"], stdout=subprocess.PIPE
+    )
+    assert child.stdout is not None
+    _ = child.stdout.readline()
+    _ = sys.stdout.write(f"{child.pid}\n")
+    sys.stdout.flush()
+    _ = child.wait()
+
+
 def session() -> None:
     sys.stdout.write(f"{os.getpid()} {os.getpgrp()} {os.getsid(0)}\n")
     sys.stdout.flush()
@@ -62,6 +82,9 @@ def record_signal(path: Path) -> None:
 
 def ignore_term_sleep() -> None:
     _ = signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    if sys.argv[2:] == ["ready"]:
+        _ = sys.stdout.write("ready\n")
+        sys.stdout.flush()
     time.sleep(300.0)
 
 
@@ -133,6 +156,10 @@ if __name__ == "__main__":
         sleep()
     elif name == "wait_child":
         wait_child()
+    elif name == "wait_detached_child":
+        wait_detached_child()
+    elif name == "wait_stubborn_child":
+        wait_stubborn_child()
     elif name == "session":
         session()
     elif name == "term_grace":

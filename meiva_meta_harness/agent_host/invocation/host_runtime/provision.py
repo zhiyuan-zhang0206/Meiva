@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Callable, Generator, Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -9,6 +10,7 @@ from typing import Literal
 from uuid import UUID
 
 from base.host.atomic_io import fsync_parent
+from base.lm.harness.session.failure import HarnessStillRunningError
 from meiva_meta_harness.agent_host.invocation.external.harness_process import HarnessProcessRecord
 from meiva_meta_harness.agent_host.invocation.harness_process_store import read_harness_process
 from meiva_meta_harness.agent_host.invocation.host_local import (
@@ -23,6 +25,9 @@ from .config import AgentConfig, HostConfig, reject_protected_state, require_ext
 from .history.resume import ResumeEvidenceError, verify_startup_session
 
 _log = logging.getLogger(__name__)
+# A stopped or hung harness takes about five seconds to end, all of it waiting. Stopped one after the
+# other, a few of them would hold back every Agent of the Host.
+_STOPS_AT_ONCE = 16
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,12 +54,7 @@ def provision(
     attached: set[UUID] = set()
     record_free: set[UUID] = set()
     workspaces: dict[UUID, Path] = {}
-    for entry in config.agents:
-        if entry.host_node != config.node:
-            raise PeerContractError("a configured agent must be hosted on this node")
-        _ = ensure_placement_directory(writes, entry.agent)
-        if not entry.activate:
-            continue
+    for entry in _free_agents(writes, config):
         other_workspaces = tuple(
             other.workspace
             for other in config.agents
@@ -167,16 +167,6 @@ def _open_local_placement(
     prepare_agent: Callable[[AgentConfig], None] | None,
     switched: bool,
 ) -> tuple[Literal["managed", "attached", "record_free"], Path | None] | None:
-    _ensure_existing_agent_db_path(writes, _agent_db_path(writes, entry.agent))
-    try:
-        _reap_harness_process(writes, entry.agent)
-    except (OSError, RuntimeError, ValueError) as exc:
-        _log.error(
-            "Agent %s stays inactive because its harness process could not be reaped: %s",
-            entry.agent,
-            exc,
-        )
-        return None
     ownership: Literal["attached", "record_free"] | None = None
     with _agent_snapshot(writes, entry.agent) as conn:
         already_active = conn is not None
@@ -226,6 +216,45 @@ def _open_local_placement(
     if not already_active:
         writes.activate(entry.agent)
     return "managed", None
+
+
+def _free_agents(writes: HostLocalWrites, config: HostConfig) -> tuple[AgentConfig, ...]:
+    """The Agents to activate, once no harness process of an earlier Host works for them."""
+    for entry in config.agents:
+        if entry.host_node != config.node:
+            raise PeerContractError("a configured agent must be hosted on this node")
+        _ = ensure_placement_directory(writes, entry.agent)
+        if entry.activate:
+            _ensure_existing_agent_db_path(writes, _agent_db_path(writes, entry.agent))
+    wanted = tuple(entry for entry in config.agents if entry.activate)
+    refused = stop_old_harnesses(
+        [entry.agent for entry in wanted], lambda agent: _reap_harness_process(writes, agent)
+    )
+    return tuple(entry for entry in wanted if entry.agent not in refused)
+
+
+def stop_old_harnesses(agents: Iterable[UUID], stop: Callable[[UUID], None]) -> frozenset[UUID]:
+    """Stop the recorded harness process of each Agent, all at once. Returns the Agents that must
+    stay inactive because theirs could not be read or stopped."""
+
+    def refused(agent: UUID) -> bool:
+        try:
+            stop(agent)
+        except HarnessStillRunningError as exc:
+            # Opening the session tries again, and says on the timeline why it cannot.
+            _log.error("Agent %s: %s", agent, exc)
+        except (OSError, RuntimeError, ValueError) as exc:
+            _log.error(
+                "Agent %s stays inactive because its harness process could not be reaped: %s",
+                agent,
+                exc,
+            )
+            return True
+        return False
+
+    with ThreadPoolExecutor(max_workers=_STOPS_AT_ONCE) as pool:
+        results = {agent: pool.submit(refused, agent) for agent in agents}
+        return frozenset(agent for agent, result in results.items() if result.result())
 
 
 def _reap_harness_process(writes: HostLocalWrites, agent: UUID) -> None:

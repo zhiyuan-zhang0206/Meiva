@@ -9,15 +9,13 @@ from dataclasses import dataclass, replace
 from io import IOBase
 from pathlib import Path
 
-import psutil
-
 from base.api_contracts.harness.arp.events import StreamEnd, StreamEndReason
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
-from base.host.env.harness.owned_session import (
-    OwnedSession,
-    capture_owned_session,
-    stop_owned_session,
+from base.host.env.harness.owned_tree import (
+    OwnedTree,
+    capture_owned_tree,
+    stop_owned_tree,
 )
 from base.host.env.lifecycle import StopOutcome, stop_process
 from base.host.env.process_lifecycle import (
@@ -161,7 +159,7 @@ class AcpTransport:
         self._environ = dict(environ)
         self._owner_uid = owner_uid
         self._process_marker = process_marker
-        self._owned: OwnedSession | None = None
+        self._owned: OwnedTree | None = None
         self._settle_seconds = settle_seconds
         self._request_seconds = request_seconds
         self._label = executable_label
@@ -236,8 +234,7 @@ class AcpTransport:
         process = asyncio.subprocess.Process(io, protocol, loop)
         self._process = process
         self._stdio = io
-        with contextlib.suppress(ProcessLookupError, psutil.NoSuchProcess):
-            self._owned = capture_owned_session(process.pid, process_control=SYSTEM_PROCESS_CONTROL)
+        self._owned = capture_owned_tree(process.pid, process_control=SYSTEM_PROCESS_CONTROL)
         probe = PsutilChildProbe()
         _ = apply_process_oom_score_adj(process.pid, self._oom_score_adj, probe=probe)
         self._family = ProcessFamily(
@@ -405,7 +402,7 @@ class AcpTransport:
                 family.observe()
             if self._owned is not None:
                 await asyncio.to_thread(
-                    stop_owned_session,
+                    stop_owned_tree,
                     self._owned,
                     plan=plan,
                     # An unusable ACP stream can have a full stdin buffer. EOF

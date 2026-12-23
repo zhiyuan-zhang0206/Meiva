@@ -8,7 +8,11 @@ from sqlite3 import Connection
 
 from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
 from base.host.boundary.untyped import object_of
-from base.lm.harness.session.failure import HarnessConfigurationError, HarnessStartError
+from base.lm.harness.session.failure import (
+    HarnessConfigurationError,
+    HarnessStartError,
+    HarnessStillRunningError,
+)
 from meiva_meta_harness.agent_host.invocation.projected_turn import mask_keys
 from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
 
@@ -21,7 +25,13 @@ def _text(error: Exception) -> str:
             f"The session could not start: {error}. Queued messages wait. After fixing the "
             "cause, restart the host; or change this Agent's model or harness."
         )
-    if isinstance(error, HarnessStartError):
+    if isinstance(error, HarnessStillRunningError):
+        pids = ", ".join(str(pid) for pid in error.pids)
+        what = (
+            f"The Agent's old harness process is still running (PID {pids}) and could not be "
+            "stopped. Two processes must not write to one session, so it was not resumed."
+        )
+    elif isinstance(error, HarnessStartError):
         code = "" if error.exit_code is None else f" (exit code {error.exit_code})"
         what = f"The Agent's harness ({error.harness}) could not start{code}."
     else:

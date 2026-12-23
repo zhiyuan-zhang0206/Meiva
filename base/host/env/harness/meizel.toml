@@ -1,4 +1,4 @@
-exports = ["owned_session.py"]
+exports = ["owned_tree.py"]
 
 [roots]
-"owned_session.py" = { kinds = ["clock"], why = "Native process lifecycle binds the monotonic deadline for reaping real own-session children" }
+"owned_tree.py" = { kinds = ["clock"], why = "Native process lifecycle binds the monotonic deadline for stopping a recorded process tree" }

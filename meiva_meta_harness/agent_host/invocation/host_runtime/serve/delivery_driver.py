@@ -22,7 +22,8 @@ from base.api_contracts.runtime_locators import RecordHarness
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.faults import session_recycle_reason
 from base.lm.harness.protocol import HarnessSession
-from base.lm.harness.session.failure import HarnessConfigurationError
+from base.lm.harness.session.failure import HarnessConfigurationError, HarnessStartError
+from meiva_meta_harness.agent_host.invocation.external.harness_process import HarnessProcessRecord
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
     read_discovery_key_scope,
@@ -31,6 +32,9 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection import (
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness import MeivaHarnessSessions
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness_config import (
     MeivaHarnessConfig,
+)
+from meiva_meta_harness.agent_host.invocation.external.meiva_harness_session import (
+    MeivaHarnessSession,
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
@@ -122,6 +126,29 @@ class HostDrivers:
         return False
 
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
+        """Open a session once no earlier harness process can write to it."""
+        processes = HarnessProcessRecord(self.writes)
+        await asyncio.to_thread(processes.reap, agent)
+        session = await self._recall_and_open(agent, first)
+        try:
+            if (pid := self._cli_pid(session)) is not None:
+                await asyncio.to_thread(processes.install, agent, pid)
+        except BaseException as error:
+            await self._close(session, reason="session startup failed")
+            if session.harness != "meiva":
+                self.harness.sessions.pop(session).forget_session(session)
+            if isinstance(error, Exception):
+                raise HarnessStartError(session.harness, None) from error
+            raise
+        return session
+
+    def _cli_pid(self, session: HarnessSession) -> int | None:
+        if isinstance(session, MeivaHarnessSession):
+            return session.cli_pid
+        adapter = self.harness.sessions.get(session)
+        return None if adapter is None else adapter.cli_pid(session)
+
+    async def _recall_and_open(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
         built_in = is_built_in(self.harness.active_harness(agent))
         profile = self.meiva.config(agent) if built_in else self.harness.settings[agent]
         if first is None or profile is None:
@@ -179,10 +206,16 @@ class HostDrivers:
         return False
 
     async def close_session(self, agent: UUID, session: HarnessSession, *, reason: str) -> None:
+        try:
+            await self._close(session, reason=reason)
+        finally:
+            await asyncio.to_thread(HarnessProcessRecord(self.writes).reap, agent)
+
+    async def _close(self, session: HarnessSession, *, reason: str) -> None:
         if session.harness == "meiva":
             await session.close(reason=reason)
         else:
-            await self.harness.sessions[session].close_session(agent, session, reason=reason)
+            await self.harness.sessions[session].close_session(session, reason=reason)
 
     async def _scan(
         self,
