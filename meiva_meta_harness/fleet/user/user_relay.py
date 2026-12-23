@@ -156,6 +156,8 @@ class UserRelay:
     last_rosters: dict[str, LocalRosterSnapshot] = field(
         default_factory=dict[str, LocalRosterSnapshot], init=False
     )
+    # The peers that answered the latest roster read: only their rows say where to send a call.
+    answering: set[str] = field(default_factory=set[str], init=False)
 
     @property
     def _this_host(self) -> str:
@@ -168,6 +170,13 @@ class UserRelay:
 
     def _remote_hosts(self) -> frozenset[str]:
         return self.peer_nodes - {self._this_host}
+
+    def _listed_on(self, agent: UUID) -> str | None:
+        """The peer whose roster lists `agent`: where to try first, not a fact. It may have moved."""
+        for node in self.answering:
+            if any(row.agent == agent for row in self.last_rosters[node].agents):
+                return node
+        return None
 
     def _is_known_host(self, node: str) -> bool:
         return self.local.writes.is_known_host(node)
@@ -265,13 +274,19 @@ class UserRelay:
                 return _Routed(stage, answer)
             if self.directory is None:
                 return None
-            home = await self.directory.locate(agent)
-            if home is None:
-                # The slash-command list has a local answer that needs no Agent.
-                return None if action == "commands" else _Routed(stage, _not_found())
             values = _JSON_OBJECT.validate_json(raw)
-            stage = "relay"
-            reply = await self._remote(AgentRoute(agent, home.node), action, values)
+            reply: UserReply | None = None
+            if (listed := self._listed_on(agent)) is not None:
+                stage = "relay"
+                reply = await self._remote(AgentRoute(agent, listed), action, values)
+            if reply is None or reply.not_hosted:
+                stage = "lookup"
+                home = await self.directory.locate(agent)
+                if home is None:
+                    # The slash-command list has a local answer that needs no Agent.
+                    return None if action == "commands" else _Routed(stage, _not_found())
+                stage = "relay"
+                reply = await self._remote(AgentRoute(agent, home.node), action, values)
             body = canonical_json(dict[str, object](reply.values))
             return _Routed("target", (reply.status, body, _JSON_CONTENT))
         except (
@@ -316,6 +331,8 @@ class UserRelay:
         self.last_rosters.update(
             (node, reply.last_known(seen_at)) for node, reply in remote.replies.items()
         )
+        self.answering.difference_update(remote.unavailable_hosts)
+        self.answering.update(remote.replies)
         return roster_answer(focus, (*remembered, *replies), remote.unavailable_hosts)
 
     async def agent_liveness(self, agent: UUID) -> ClusterLiveness:
@@ -462,7 +479,8 @@ class UserRelay:
             return _unavailable()
         if not hosted:
             values: dict[str, JsonValue] = {"error": "agent is not hosted on this node"}
-            return 200, UserReply(status=404, values=values).wire(), _JSON_CONTENT
+            refusal = UserReply(status=404, values=values, not_hosted=True)
+            return 200, refusal.wire(), _JSON_CONTENT
         if self.local.hosted_here(call.agent):
             status, body, _ = await self.local.apply(
                 call.action, call.agent, canonical_json(dict[str, object](call.values))
