@@ -1,5 +1,5 @@
 import type { AgentUuid } from "@/lib/contracts/types";
-import type { AppliedAt } from "@/lib/transport/host/live";
+import type { AppliedAt } from "@/lib/transport/host/live-wire";
 
 export interface PendingLabelMutation {
   readonly id: number;

@@ -1,0 +1,4 @@
+exports = ["agent-list.ts"]
+
+[uses]
+"live-list.test.ts" = ["agent-list.ts"]

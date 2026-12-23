@@ -3,8 +3,8 @@
 // gets what differs, as the Host sends it. Streams end when the page closes them.
 import type { ConversationAddress } from "@/lib/contracts/types";
 
-import type { ListState, LiveChatClient } from "../host/live";
-import type { AgentList, LiveChatAgent } from "../host/live-wire";
+import type { ListState, LiveChatClient } from "../live";
+import type { AgentList, LiveChatAgent } from "../live-wire";
 
 export interface ListSnapshot {
   readonly agents: readonly LiveChatAgent[];

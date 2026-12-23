@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { NotificationWire } from "@/lib/contracts/types";
 import {
   validateNotificationSnapshot,
-} from "./wire-validators-generated.cjs";
+} from "../wire-validators-generated.cjs";
 
 interface SnapshotCase {
   readonly name: string;

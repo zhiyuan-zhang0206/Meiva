@@ -11,7 +11,7 @@ import { ApiProvider } from "@/lib/transport/transport-context";
 
 import { HomePageRoot } from "./page";
 import { cleanupHomePageTest, wrap } from "./page-test-mock";
-import { asListStream, isListPath } from "@/lib/transport/tests/agent-list";
+import { asListStream, isListPath } from "@/lib/transport/host/tests/agent-list";
 import { LiveChat } from "./live-conversation";
 
 // meiva:note

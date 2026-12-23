@@ -13,7 +13,7 @@ import { ApiProvider } from "@/lib/transport/transport-context";
 import { deferred } from "@/test-support/deferred";
 
 import { HomePageRoot } from "./page";
-import { fakeAgentList, isListPath } from "@/lib/transport/tests/agent-list";
+import { fakeAgentList, isListPath } from "@/lib/transport/host/tests/agent-list";
 import { LiveChat } from "./live-conversation";
 import { cleanupHomePageTest, wrap } from "./page-test-mock";
 

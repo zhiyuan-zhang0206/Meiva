@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, it, vi } from "vitest";
 
-import { noAgentList } from "../tests/agent-list";
+import { noAgentList } from "./tests/agent-list";
 import { attachmentFileBlob, readWorkspaceFile, readWorkspaceList, stageHostAttachment } from "./host-files";
 import { createLiveChatClient, readLiveCommands } from "./live";
 import { readLiveQuestions, readQuestionsChanged } from "./live-question-wire";

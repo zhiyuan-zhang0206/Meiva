@@ -37,6 +37,7 @@ import {
   readTimelinePageV4,
   readLiveWorkspaceDocument,
   type AgentList,
+  type AppliedAt,
   type LiveChatAgent,
 } from "./live-wire";
 import { createListFollower, LIST_IDLE_MS, readListStream, type ListSubscriber, type ListSubscription } from "./live-list";
@@ -45,13 +46,8 @@ import { checkChatViewReceipt } from "./view-wire";
 
 export type { HostAttachmentUpload, HostWorkspace } from "./host-files";
 export type { LiveChatFrame } from "./live-stream";
+export type { AppliedAt } from "./live-wire";
 export type { ListChange, ListState, ListSubscriber, ListSubscription } from "./live-list";
-
-/** The Host that applied a write and how far it had written: the list shows it from there on. */
-export interface AppliedAt {
-  readonly node: string;
-  readonly seq: number;
-}
 
 function appliedAt(reply: unknown): AppliedAt {
   const applied = record(reply) ? reply.applied : undefined;

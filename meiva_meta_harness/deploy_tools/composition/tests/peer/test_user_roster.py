@@ -36,7 +36,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     UserActivity,
 )
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
-from meiva_meta_harness.deploy_tools.composition.tests.peer.agent_list_fixture import read_list
+from meiva_meta_harness.deploy_tools.composition.tests.agent_list_fixture import read_list
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB

@@ -8,7 +8,7 @@ import type { LiveChatAgent, TimelinePageV4 } from "@/lib/transport/host/live-wi
 import { useLiveChatView } from "@/lib/transport/transport-context";
 import { useStore } from "@/lib/state/store";
 import { deferred, type Deferred } from "@/test-support/deferred";
-import { fakeAgentList } from "@/lib/transport/tests/agent-list";
+import { fakeAgentList } from "@/lib/transport/host/tests/agent-list";
 import { resetTransport } from "@/lib/transport/tests/fake-api";
 import { renderWithProviders } from "@/test-support/render";
 

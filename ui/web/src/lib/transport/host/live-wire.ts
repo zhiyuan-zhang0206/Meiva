@@ -92,6 +92,12 @@ function liveAgent(row: LiveRosterAgentWire): LiveChatAgent {
   };
 }
 
+/** The Host that applied a write and how far it had written: the list shows it from there on. */
+export interface AppliedAt {
+  readonly node: string;
+  readonly seq: number;
+}
+
 /** What one Host said last: how far it had written, and the release it runs. */
 export interface ListedHost {
   readonly seq: number;

@@ -6,7 +6,7 @@ import { createHostApi } from "./api";
 import { isAgentStepsSnapshot } from "./live-steps-wire";
 
 import { applyListFrame, readListEvent, readTimelinePageV4, type LiveChatAgent, type TimelinePageV4 } from "./live-wire";
-import { asListStream, readAgentList } from "../tests/agent-list";
+import { asListStream, readAgentList } from "./tests/agent-list";
 
 function readLiveRoster(value: object) {
   const frame = readListEvent({ type: "roster", reset: true, removed: [], pending_hosts: [], unavailable_hosts: [], hosts: {}, ...value });

@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 
-import { noAgentList } from "@/lib/transport/tests/agent-list";
+import { noAgentList } from "@/lib/transport/host/tests/agent-list";
 import { createLiveChatClient, type LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent, TimelineItemV4, TimelinePageV4 } from "@/lib/transport/host/live-wire";
 import { PageProvider, WallClockProvider } from "@/lib/transport/transport-context";

@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createLiveChatClient, type ListState } from "./live";
-import type { LiveChatAgent } from "./live-wire";
-import { fakeAgentList, type ListSnapshot } from "../tests/agent-list";
+import { createLiveChatClient, type ListState } from "../live";
+import type { LiveChatAgent } from "../live-wire";
+import { fakeAgentList, type ListSnapshot } from "./agent-list";
 
 const HERE: LiveChatAgent = {
   agent: "0190a000-0000-7000-8000-000000000001", alias: "1", node: "here",

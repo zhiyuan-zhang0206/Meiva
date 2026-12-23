@@ -11,7 +11,7 @@ import type { AgentStepsSnapshot, PendingQuestion } from "@/lib/contracts/types"
 import { useLocalSends } from "@/lib/state/local-sends";
 import { useStagedUploads } from "@/lib/state/staged-uploads";
 import { useStore } from "@/lib/state/store";
-import { noAgentList } from "@/lib/transport/tests/agent-list";
+import { noAgentList } from "@/lib/transport/host/tests/agent-list";
 import { createLiveChatClient, type LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent, TimelineItemV4, TimelinePageV4 } from "@/lib/transport/host/live-wire";
 import { FakePage } from "@/lib/transport/tests/fake-page";

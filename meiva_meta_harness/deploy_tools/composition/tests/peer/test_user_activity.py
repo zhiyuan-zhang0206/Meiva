@@ -43,6 +43,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     worker_identity,
 )
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
+from meiva_meta_harness.deploy_tools.composition.tests.agent_list_fixture import read_list
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     alone_alias_at_birth,
     birth_fixture,
@@ -50,7 +51,6 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import
     fixture_fleet,
     fixture_registry,
 )
-from meiva_meta_harness.deploy_tools.composition.tests.peer.agent_list_fixture import read_list
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
 
 _BIRTH_AGENT = UUID("0190a000-0000-7000-8000-000000000003")

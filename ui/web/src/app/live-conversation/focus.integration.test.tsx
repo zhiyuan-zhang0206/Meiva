@@ -5,7 +5,7 @@ import { createLiveChatClient } from "@/lib/transport/host/live";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 import { useLiveChatView } from "@/lib/transport/transport-context";
 import { useStore } from "@/lib/state/store";
-import { fakeAgentList, type ListSnapshot } from "@/lib/transport/tests/agent-list";
+import { fakeAgentList, type ListSnapshot } from "@/lib/transport/host/tests/agent-list";
 import { resetTransport } from "@/lib/transport/tests/fake-api";
 import { renderWithProviders } from "@/test-support/render";
 

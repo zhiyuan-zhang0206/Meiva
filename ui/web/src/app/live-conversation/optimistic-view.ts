@@ -1,5 +1,5 @@
 import type { AgentUuid, LiveChatViewChange, LiveChatViewState } from "@/lib/contracts/types";
-import type { AppliedAt } from "@/lib/transport/host/live";
+import type { AppliedAt } from "@/lib/transport/host/live-wire";
 
 export interface SettledField<T> {
   readonly value: T;
@@ -175,7 +175,7 @@ export function pruneSettledView(
 ): OptimisticChatViewState {
   let nextSettled: Map<AgentUuid, SettledChatViewOverride> | null = null;
   for (const [agent, override] of state.settled) {
-    const fields = Object.entries(override) as [string, SettledField<unknown>][];
+    const fields = Object.entries<SettledField<unknown>>({ ...override });
     const kept = fields.filter(([, field]) => !covered(field.at));
     if (kept.length === fields.length) continue;
     nextSettled ??= new Map(state.settled);

@@ -23,7 +23,7 @@ import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { useStore } from "@/lib/state/store";
 import { cleanupHomePageTest, HomePageBound as HomePage, homePageProps, HomePageView, makeContinuation, resetHomePageTestState, wrap } from "./page-test-mock";
 import { LiveChat } from "./live-conversation";
-import { asListStream, isListPath } from "@/lib/transport/tests/agent-list";
+import { asListStream, isListPath } from "@/lib/transport/host/tests/agent-list";
 
 afterEach(cleanupHomePageTest);
 beforeEach(resetHomePageTestState);
