@@ -79,6 +79,7 @@ export const AGENT_ATTACHMENT = "/api/agents/{agent}/attachments/{attachment}";
 export const AGENT_ATTACHMENT_DISCARD = "/api/agents/{agent}/attachments/{attachment}/discard";
 export const AGENT_CANCEL = "/api/agents/{agent}/turns/{turn_id}/cancel";
 export const AGENT_LABEL = "/api/agents/{agent}/label";
+export const AGENT_MOVE = "/api/agents/{agent}/move";
 export const AGENT_INBOX = "/api/agents/{agent}/inbox";
 export const AGENT_VIEW = "/api/agents/{agent}/view";
 export const COMMANDS = "/api/commands";

@@ -26,6 +26,8 @@ class Hosted:
 
     active: bool
     runner: Runner
+    moving_to: str | None = None
+    """The Host of a committed move that is not finished."""
 
 
 def read_hosted(conn: sqlite3.Connection, agents: Iterable[UUID]) -> dict[UUID, Hosted]:
@@ -34,7 +36,8 @@ def read_hosted(conn: sqlite3.Connection, agents: Iterable[UUID]) -> dict[UUID, 
     for agent in agents:
         row = object_of(
             conn.execute(
-                "SELECT json_extract(entry_json, '$.activate'), runner FROM host_agent_registry "
+                "SELECT json_extract(entry_json, '$.activate'), runner, "
+                "json_extract(entry_json, '$.moving.target') FROM host_agent_registry "
                 "WHERE agent_uuid = ?",
                 (str(agent),),
             ).fetchone
@@ -42,8 +45,8 @@ def read_hosted(conn: sqlite3.Connection, agents: Iterable[UUID]) -> dict[UUID, 
         match row:
             case None:
                 continue
-            case (0 | 1, str() as runner):
-                found[agent] = Hosted(row == (1, runner), Runner(runner))
+            case (0 | 1, str() as runner, str() | None as moving_to):
+                found[agent] = Hosted(row == (1, runner, moving_to), Runner(runner), moving_to)
             case _:
                 raise ValueError(f"registry row of agent {agent} is malformed")
     return found

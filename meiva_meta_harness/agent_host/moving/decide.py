@@ -71,7 +71,7 @@ def moved_notice(
     message: str,
 ) -> str:
     lines = [
-        f"You were moved from the machine {source} to the machine {target}.",
+        f"You were moved from the Host {source} to the Host {target}.",
         f"Your workspace was {old_workspace} and is now {new_workspace}. Paths written down "
         "before still name the old place; rebuild what depends on them, such as virtual "
         "environments.",

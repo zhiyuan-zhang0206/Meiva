@@ -282,6 +282,30 @@ async def test_route_and_roster_read_committed_snapshots_while_writers_hold_lock
         assert payload["unavailable_hosts"] == []
 
 
+async def test_the_roster_keeps_an_agent_held_for_a_move(tmp_path: Path) -> None:
+    writes, fleet = _roster_fixture(tmp_path.resolve())
+    agent = fleet.mini[-1]
+    activity = UserActivity(
+        writes,
+        {agent: Harness.MEIVA},
+        lambda _agent: None,
+        background(),
+        {},
+        {},
+        running_turn_id=lambda _agent: None,
+    )
+    api = HostLocalAPI(
+        writes=writes,
+        apply=_unused,
+        local_agents=lambda: (),
+        activity=activity.read,
+        local_children=activity.children,
+    )
+    writes.pause(agent)
+
+    assert [row.agent for row in (await api.local_roster(None)).agents] == [agent]
+
+
 async def test_user_activity_caches_unchanged_worker_snapshots(tmp_path: Path) -> None:
     from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
         WorkerIdentity,

@@ -4,15 +4,17 @@ import type { InspectorActivitySection } from "@/lib/state/store";
 import type { ReactNode } from "react";
 
 import * as Popover from "@radix-ui/react-popover";
-import { Eye, EyeOff, Mail, Pencil } from "lucide-react";
+import { ArrowRightLeft, Eye, EyeOff, Mail, Pencil } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { AGENT_ROW_SELECTION_CLASS, AgentHoverDetails, AgentRowPill, AgentRowWorkingSlot, ATTENTION_BAR_CLASS, CurrentAgentHoverCard, useAgentRowHover } from "@/components/agents/agent-row";
 import { RowActivity } from "@/components/agents/row-activity";
+import { MoveDialog } from "@/components/agent-sidebar/move-dialog";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { activeLiveSubagents, type LiveNode } from "@/lib/agents/live-tree";
 import {
   isAgentWorking,
+  isExternalAgent,
   liveConversationAddress,
   liveConversationLabel,
   MAX_LABEL_LENGTH,
@@ -46,10 +48,18 @@ interface TreeActions {
 export function LiveAgentTree({ rows, ...actions }: TreeActions & {
   rows: readonly LiveNode[];
 }) {
+  // The dialog outlives the row: a moving Agent leaves this list and joins it again.
+  const [moving, setMoving] = useState<LiveConversationLink | null>(null);
+  const agents = useLiveChatView()?.agents;
   const render = (node: LiveNode, depth: number) => (
-    <LiveSidebarRow key={node.link.agent} node={node} depth={depth} renderChild={render} {...actions} />
+    <LiveSidebarRow key={node.link.agent} node={node} depth={depth} renderChild={render} onMove={setMoving} {...actions} />
   );
-  return rows.map((node) => render(node, 0));
+  return (
+    <>
+      {rows.map((node) => render(node, 0))}
+      {moving && <MoveDialog link={agents?.find((row) => row.agent === moving.agent) ?? moving} onClose={() => setMoving(null)} />}
+    </>
+  );
 }
 
 export function useSelectLiveRow() {
@@ -82,7 +92,8 @@ export function useSelectLiveRow() {
   }, [beginReading, showToast, updateView]);
 }
 
-function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectActivity, hoverDetails }: TreeActions & {
+function LiveSidebarRow({ node, depth, renderChild, onMove, active, onSelect, onInspectActivity, hoverDetails }: TreeActions & {
+  onMove: (link: LiveConversationLink) => void;
   node: LiveNode;
   depth: number;
   renderChild: (node: LiveNode, depth: number) => React.ReactNode;
@@ -109,7 +120,9 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
   const working = !unanswered && isAgentWorking(link);
   const rowState = unanswered ? hostNotAnswering(link.node) : working ? STATUS_WORKING : null;
   const mayRename = Boolean(setLabel);
-  const hasMenu = mayRename || (Boolean(updateView) && Boolean(view));
+  // A cloud client or an attached session is not the Host's to move.
+  const mayMove = link.node !== undefined && !isExternalAgent(link);
+  const hasMenu = mayRename || mayMove || (Boolean(updateView) && Boolean(view));
   const attention = attentionStatus(view);
 
   useEffect(() => {
@@ -306,6 +319,11 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
             {updateView && view && (
               <ContextMenuItem onSelect={() => void change({ action: "set_chat_visibility", hidden: !view.hidden })}>
                 {view.hidden ? <Eye /> : <EyeOff />} {view.hidden ? "Unhide" : "Hide"}
+              </ContextMenuItem>
+            )}
+            {mayMove && (
+              <ContextMenuItem onSelect={() => { dismissHover(); onMove(link); }}>
+                <ArrowRightLeft /> {"Move to another Host…"}
               </ContextMenuItem>
             )}
           </ContextMenuContent>
