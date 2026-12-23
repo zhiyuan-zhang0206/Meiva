@@ -20,6 +20,7 @@ from pydantic import SecretStr
 from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.clock.tests.seeded_rng import seeded_rng
 from base.lm.usage.recording import CallRecorder
+from meiva.web import FetchError
 from meiva_harness.sdk.targets import TargetFailure
 from tests.components.meiva.sdk.tests.namespaces.web._web_helpers import (
     Received,
@@ -167,3 +168,28 @@ def test_fetch_max_concurrent_caps_inflight(web_harness: WebHarness) -> None:
 
     assert results == ["ANSWER"] * 6
     assert peak == 2
+
+
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [
+        ("http", "Jina Reader HTTP 401: bad token"),
+        ("connection", "Jina Reader connection failed"),
+        ("non_json", "Jina Reader returned non-JSON"),
+    ],
+)
+def test_a_failed_fetch_raises_fetch_error_before_the_model(
+    web_harness: WebHarness, failure: str, message: str
+) -> None:
+    if failure == "http":
+        web_harness.loopback.answer(b"bad token", status=401)
+    elif failure == "connection":
+        web_harness.set_jina(reader_base=f"{web_harness.loopback.refused_url()}/")
+    else:
+        web_harness.loopback.answer(b"not json")
+    model = web_harness.script("never asked")
+
+    with pytest.raises(FetchError, match=message):
+        web_harness.fetch([("https://example.com", "summarize")])
+
+    assert model.requests == []

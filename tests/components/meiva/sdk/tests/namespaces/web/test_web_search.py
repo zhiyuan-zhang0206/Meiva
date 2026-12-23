@@ -124,3 +124,25 @@ def test_the_deps_take_the_provider_keys_from_the_credentials_object(
     assert fetch.jina.api_key is not None
     assert fetch.jina.api_key.get_secret_value() == "jina-key"
     assert fetch.deepseek.api_key == search.deepseek.api_key
+
+
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [
+        ("http", "Brave Search HTTP 401: bad token"),
+        ("connection", "Brave Search connection failed"),
+        ("non_json", "Brave Search returned non-JSON"),
+    ],
+)
+def test_a_failed_search_raises_search_error(
+    web_harness: WebHarness, failure: str, message: str
+) -> None:
+    if failure == "http":
+        web_harness.loopback.answer(b"bad token", status=401)
+    elif failure == "connection":
+        web_harness.set_brave(endpoint=f"{web_harness.loopback.refused_url()}/brave")
+    else:
+        web_harness.loopback.answer(b"not json")
+
+    with pytest.raises(SearchError, match=message):
+        web_harness.search(["query"])
