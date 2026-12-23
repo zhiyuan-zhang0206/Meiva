@@ -26,6 +26,7 @@ import {
   PendingDockPanel,
   RunningDockPanel,
   StepsDockPanel,
+  pendingKey,
   userPending,
 } from "./dock-panels";
 import type { AttachmentReader } from "@/components/content/attachments";
@@ -145,11 +146,11 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
     setOpenedForPending(false);
     setExpanded(false);
   }
-  const [seenPending, setSeenPending] = useState<ReadonlySet<number> | null>(null);
+  const [seenPending, setSeenPending] = useState<ReadonlySet<string> | null>(null);
   if (pendingReady) {
-    const unseen = queuedPending.filter((item) => !seenPending?.has(item.id));
+    const unseen = queuedPending.filter((item) => !seenPending?.has(pendingKey(item)));
     if (seenPending === null || unseen.length > 0) {
-      setSeenPending(new Set([...(seenPending ?? []), ...unseen.map((item) => item.id)]));
+      setSeenPending(new Set([...(seenPending ?? []), ...unseen.map(pendingKey)]));
       if (seenPending !== null && !expanded) {
         setSelectedTab("pending");
         setExpanded(true);

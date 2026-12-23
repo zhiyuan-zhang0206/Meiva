@@ -1,13 +1,13 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { Composer } from "@/components/conversation/composer";
 import { UnifiedComposerDock } from "@/components/conversation/dock/unified-composer-dock";
 import { TimelineView } from "@/components/timeline";
-import { withoutTimelineDuplicates } from "@/lib/agents/use-pending-messages";
 import type { AgentStepsSnapshot, PendingQuestion } from "@/lib/contracts/types";
+import { useLocalSends } from "@/lib/state/local-sends";
 import { useStore } from "@/lib/state/store";
 import { createLiveChatClient, type LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent, TimelineItemV4, TimelinePageV4 } from "@/lib/transport/host/live-wire";
@@ -16,7 +16,10 @@ import { PageProvider, WallClockProvider } from "@/lib/transport/transport-conte
 import { deferred, type Deferred } from "@/test-support/deferred";
 import { fakePagePort } from "@/test-support/page";
 
-import { useLiveConversation } from "./view";
+import { ApiError } from "@/lib/transport/api";
+import { sendFailureReason, useLiveConversation } from "./view";
+
+afterEach(() => useLocalSends.getState().clear());
 
 const port = fakePagePort();
 const AGENT = "0190a000-0000-7000-8000-00000045a121";
@@ -73,7 +76,7 @@ function Harness({
       <button type="button" onClick={() => void conv.submit("hi", [], "msg-1")}>Send</button>
       <UnifiedComposerDock
         agentId={row.agent}
-        pendingMessages={withoutTimelineDuplicates(conv.pendingMessages, conv.items)}
+        pendingMessages={conv.pendingMessages}
         pendingReady={conv.available}
       />
       <TimelineView
@@ -344,7 +347,7 @@ describe("useLiveConversation v4 single-track flow", () => {
                 v4Item({ item_id: "inbox:1", seq: "1", rev: "1", kind: "user_message", source: "user", inbox_id: 1, payload: "First task" }),
                 pendingItem,
               ],
-              { head_seq: "2", head_rev: "2", run_status: "running" },
+              { head_seq: "2", head_rev: "2", run_status: "running", turn_started_at: "2026-12-20T23:59:00Z" },
             ),
           );
         }
@@ -656,5 +659,117 @@ describe("useLiveConversation optimistic question submission", () => {
     fireEvent.click(screen.getByRole("button", { name: "Submit" }));
     await waitFor(() => expect(answers).toHaveLength(2));
     expect((answers[1].body as { operation_key: string }).operation_key).toBe(firstKey);
+  });
+
+  // A host that holds one inbox row per message; `post` decides how each POST is answered.
+  function sendingHost(run: Partial<TimelinePageV4>) {
+    const posted: { content: string; answer: Deferred<unknown> }[] = [];
+    const stream: { emit?: (frame: LiveChatFrame) => void } = {};
+    const scope = { roster: { agents: [row], unavailableHosts: [] } };
+    const client = createLiveChatClient(
+      () => scope,
+      (path, _signal, body) => {
+        if (path.includes("/questions")) return Promise.resolve({ open: [] });
+        if (path.includes("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
+        if (path.includes("/timeline?")) return Promise.resolve(v4Page([], run));
+        const answer = deferred<unknown>();
+        posted.push({ content: (body as { content: string }).content, answer });
+        return answer.promise;
+      },
+      (_path, signal, emit) => {
+        stream.emit = emit;
+        return new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      },
+    );
+    const receipt = (id: string) => ({
+      agent: AGENT, operation_key: `node-send-v2:${id}`, digest: "d", inbox_id: 7, inbox_operation_id: "o", inserted: true,
+    });
+    const rowFor = (id: string, content: string) => act(() => stream.emit?.({
+      type: "item_upsert", rev: "1",
+      item: v4Item({
+        item_id: "inbox:7", seq: "1", rev: "1", kind: "user_message", status: "pending", source: "user",
+        inbox_id: 7, payload: content, created_at: "2026-12-21T00:00:05Z",
+        meta: { browser_send_id: `web-send:${id}` },
+      }),
+    }));
+    return { client, posted, stream, receipt, rowFor };
+  }
+
+  const listed = (container: HTMLElement) =>
+    [...container.querySelectorAll<HTMLElement>('[data-message-role="user"]')].map((el) => el.textContent);
+
+  async function ready(run: Partial<TimelinePageV4>) {
+    const host = sendingHost(run);
+    let conv: ReturnType<typeof useLiveConversation> | undefined;
+    const view = renderHarness(host.client, (next) => { conv = next; });
+    await waitFor(() => expect(host.stream.emit).toBeDefined());
+    const send = (content: string, id: string) => {
+      let result: Promise<boolean> | undefined;
+      act(() => { result = conv?.submit(content, [], id); });
+      return result!;
+    };
+    return { ...host, ...view, send, conv: () => conv };
+  }
+
+  it("lists a message sent to an idle Agent at once, and its row replaces it in place", async () => {
+    const { container, send, rowFor, posted, receipt, conv } = await ready({});
+    const sent = send("go", "a");
+    await waitFor(() => expect(listed(container)).toEqual([expect.stringContaining("go")]));
+    expect(screen.queryByTestId("dock-tab-pending")).toBeNull();
+    expect(conv()?.hasActiveWork).toBe(true);
+    const drawn = container.querySelector('[data-message-role="user"]');
+
+    // The row arrives before the POST is answered.
+    rowFor("a", "go");
+    await act(async () => { posted[0].answer.resolve(receipt("a")); await sent; });
+    expect(listed(container)).toHaveLength(1);
+    expect(container.querySelector('[data-message-role="user"]')).toBe(drawn);
+    await waitFor(() => expect(useLocalSends.getState().byAgent[AGENT]).toEqual([]));
+  });
+
+  it("holds a message in Pending while a turn that began before it runs", async () => {
+    const { container, send } = await ready({ run_status: "running", active_turn_id: "t", turn_started_at: "2026-12-21T00:00:00Z" });
+    void send("later", "a");
+    await waitFor(() => expect(screen.getByTestId("dock-tab-pending")).toBeTruthy());
+    expect(listed(container)).toEqual([]);
+  });
+
+  it("counts a message as delivered when its row arrived although the POST failed", async () => {
+    const { container, send, rowFor, posted } = await ready({});
+    const sent = send("go", "a");
+    await waitFor(() => expect(posted).toHaveLength(1));
+    rowFor("a", "go");
+    posted[0].answer.reject(new Error("connection lost"));
+    await expect(sent).resolves.toBe(true);
+    expect(listed(container)).toHaveLength(1);
+  });
+
+  it("posts in the order sent, and one failure leaves the next in the list", async () => {
+    const { container, send, posted, receipt, rowFor } = await ready({});
+    const first = send("one", "a");
+    const second = send("two", "b");
+    await waitFor(() => expect(listed(container)).toHaveLength(2));
+    expect(posted.map((post) => post.content)).toEqual(["one"]);
+    await act(async () => { posted[0].answer.reject(new Error("refused")); await first; });
+    await expect(first).resolves.toBe(false);
+    await waitFor(() => expect(posted.map((post) => post.content)).toEqual(["one", "two"]));
+    await act(async () => { posted[1].answer.resolve(receipt("b")); await second; });
+    expect(listed(container)).toEqual([expect.stringContaining("two")]);
+    // The answer that failed said nothing: the row may still come, and the composer hears of it.
+    rowFor("a", "one");
+    await waitFor(() => expect(useLocalSends.getState().arrivals[AGENT]).toEqual(["a"]));
+  });
+});
+
+describe("sendFailureReason", () => {
+  it("tells apart an unreachable host, a refusal, an unknown outcome and an expired sign-in", () => {
+    const reasons = [
+      new ApiError(503, "unavailable", { detail: "Unavailable hosts: one" }),
+      new ApiError(409, "refused", { detail: "the server's words" }),
+      new ApiError(503, "unavailable", { detail: "operation outcome may be unconfirmed" }),
+      new ApiError(401, "sign in"),
+    ].map(sendFailureReason);
+    expect(new Set(reasons).size).toBe(4);
+    expect(reasons[1]).toContain("the server's words");
   });
 });

@@ -1,0 +1,61 @@
+# Sending a message
+
+A message is on screen from the click. The composer empties at once and stays usable, with no
+spinner and no lock, and the message the page draws is the first stage of its timeline row, not a
+second list.
+
+## One message, three stages
+
+1. **Sent by this page.** `lib/state/local-sends.ts` holds it, under the `browser_send_id` its row
+   will carry (the browser operation-key prefix plus the client message ID). It lives in memory only.
+2. **Held by the host, unread.** The row arrives on the stream or a tail read, with status
+   `pending` and the same `browser_send_id`. It takes the local message's place. The row may arrive
+   before the `POST` answers.
+3. **Read by a turn.** The same row turns `completed`.
+
+The timeline keys a user message by its `browser_send_id`, so it is one element through all three
+stages: it does not move, flicker or appear twice.
+
+## Where an unread message stands
+
+`app/live-conversation/timeline/message-placement.ts` (`placeMessages`) decides, with one rule for
+stages 1 and 2, so a refreshed page and another device show the same:
+
+- A turn that began before the message was sent and is still running: it waits, in the dock's
+  Pending panel.
+- Otherwise (the agent is idle, or the running turn started after the send): it is in the message
+  list and looks like a read message. It stands after the work of turns that began before it was
+  sent and ahead of what began later.
+
+The running turn's start is `turn_started_at`, carried by the timeline page and the `run_state`
+frame. It is the start on the host's open turn record. A Bridge can report a session as working
+before it records the turn: Claude Code's and Antigravity's hold the input until the first reply,
+and Codex's turn opens without a time. Until then the start is when the Host first saw the session
+at work (`SeenTurnStarts`), which the recorded start then replaces. A Bridge reports on a sweep of
+a few seconds, so a message sent before the first report is listed until the record arrives.
+
+An unread message also counts as active work, so the working block shows as soon as an idle agent
+is sent something.
+
+## Order and failure
+
+Messages of one agent are posted one after another, so the host takes them in the order sent. A
+`POST` that does not answer within 30 seconds fails.
+
+A failed send leaves the list, and its text, quote and attachments go back into the composer, ahead
+of anything typed meanwhile, with a short error that tells apart an unreachable machine, a refusal
+(with the server's words), an answer that never came and an expired sign-in. Nothing is stored or resent. If the row already
+arrived, the message was taken and the error is ignored.
+
+A lost or late answer does not say whether the host took the message. When a row with a failed
+send's `browser_send_id` appears later, the error is withdrawn, and the returned text, quote and
+attachments leave the composer if nothing there was edited since
+(`components/conversation/returned-draft.ts`). An edited draft stays as it is.
+
+A returned message sent again unchanged (text, quote and attachments) keeps its client message ID.
+The host's unique operation key then answers with the message it already holds instead of storing
+a second one. Any change gives it a new ID. The IDs are in memory, so after a page reload a restored
+draft is sent as new.
+
+While a send is unfinished, or a failed one has not reached a composer, a deploy does not reload
+the page.

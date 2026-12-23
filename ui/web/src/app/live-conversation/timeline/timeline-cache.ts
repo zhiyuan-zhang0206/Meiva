@@ -29,6 +29,10 @@ export interface CachedTimeline {
   // while that read was in flight, because its answer is then the older one.
   readonly run: AgentRunState;
   readonly serverClockOffsetMs: number | undefined;
+  // meiva:note
+  // Sends the host had answered for before the last tail read began. Their rows are either in the
+  // cache or older than it, so the page's own copy of them is done.
+  readonly settledSends?: ReadonlySet<string>;
 }
 
 export const CACHED_CONVERSATIONS_MAX = 24;
@@ -64,8 +68,10 @@ function supersedes(page: TimelinePageV4, cached: CachedTimeline, atRequest: Cac
   return !Array.from(atRequest.itemsById.values()).some(({ item }) => BigInt(item.seq) >= oldest);
 }
 
-function runStateOf(wire: Pick<TimelinePageV4, "active_turn_id" | "run_status">): AgentRunState {
-  return { activeTurnId: wire.active_turn_id ?? null, status: wire.run_status };
+function runStateOf(
+  wire: Pick<TimelinePageV4, "active_turn_id" | "run_status" | "turn_started_at">,
+): AgentRunState {
+  return { activeTurnId: wire.active_turn_id ?? null, status: wire.run_status, turnStartedAt: wire.turn_started_at ?? null };
 }
 
 export function reconcileTail(

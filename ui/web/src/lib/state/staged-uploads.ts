@@ -27,7 +27,7 @@ export interface StagedAttachment {
   readonly error: string | null;
 }
 
-interface StagedEntry extends StagedAttachment {
+export interface StagedEntry extends StagedAttachment {
   /** The current upload attempt; a settled attempt that no longer matches is ignored. */
   readonly attempt: AbortController;
   readonly revokePreview: () => void;
@@ -35,12 +35,13 @@ interface StagedEntry extends StagedAttachment {
 
 export interface StagedUploads {
   readonly byAgent: Readonly<Record<string, readonly StagedEntry[] | undefined>>;
-  /** Agents with a send in flight: their attachments cannot be added, removed or retried. */
-  readonly sending: Readonly<Record<string, boolean | undefined>>;
   stage: (agent: AgentUuid, files: readonly File[], port: HostAttachmentUpload, objectUrls: BrowserObjectUrls) => void;
   retry: (agent: AgentUuid, key: string, port: HostAttachmentUpload) => void;
   remove: (agent: AgentUuid, key: string, port: HostAttachmentUpload | undefined) => void;
-  setSending: (agent: AgentUuid, sending: boolean) => void;
+  /** Takes entries out of the composer for a send, keeping their previews alive. */
+  take: (agent: AgentUuid, keys: readonly string[]) => readonly StagedEntry[];
+  /** Returns the entries of a failed send ahead of those staged since. */
+  putBack: (agent: AgentUuid, entries: readonly StagedEntry[]) => void;
   /** Forget entries the host already consumed or can no longer take. */
   drop: (agent: AgentUuid, keys: readonly string[]) => void;
   release: (agent: AgentUuid) => void;
@@ -89,9 +90,7 @@ export const useStagedUploads = create<StagedUploads>()((set, get) => {
 
   return {
     byAgent: {},
-    sending: {},
     stage: (agent, files, port, objectUrls) => {
-      if (get().sending[agent]) return;
       for (const file of files) {
         const previewUrl = isRasterImageType(file.type) ? objectUrls.create(file) : null;
         const entry: StagedEntry = {
@@ -114,7 +113,7 @@ export const useStagedUploads = create<StagedUploads>()((set, get) => {
     },
     retry: (agent, key, port) => {
       const failed = entriesOf(agent).find((entry) => entry.key === key);
-      if (get().sending[agent] || failed?.status !== "error") return;
+      if (failed?.status !== "error") return;
       const entry: StagedEntry = {
         ...failed, status: "uploading", progress: 0, error: null, attempt: new AbortController(),
       };
@@ -123,11 +122,19 @@ export const useStagedUploads = create<StagedUploads>()((set, get) => {
     },
     remove: (agent, key, port) => {
       const target = entriesOf(agent).find((entry) => entry.key === key);
-      if (get().sending[agent] || target === undefined) return;
+      if (target === undefined) return;
       get().drop(agent, [key]);
       if (target.fileId !== null && port !== undefined) void port.discard(target.fileId).catch(() => undefined);
     },
-    setSending: (agent, sending) => set((s) => ({ sending: { ...s.sending, [agent]: sending } })),
+    take: (agent, keys) => {
+      const taken = new Set(keys);
+      const entries = entriesOf(agent);
+      write(agent, entries.filter((entry) => !taken.has(entry.key)));
+      return entries.filter((entry) => taken.has(entry.key));
+    },
+    putBack: (agent, entries) => {
+      if (entries.length > 0) write(agent, [...entries, ...entriesOf(agent)]);
+    },
     drop: (agent, keys) => {
       const dropped = new Set(keys);
       const entries = entriesOf(agent);
@@ -138,7 +145,7 @@ export const useStagedUploads = create<StagedUploads>()((set, get) => {
     release: (agent) => get().drop(agent, entriesOf(agent).map((entry) => entry.key)),
     clear: () => {
       const entries = Object.values(get().byAgent).flatMap((list) => list ?? []);
-      set({ byAgent: {}, sending: {} });
+      set({ byAgent: {} });
       for (const entry of entries) dispose(entry);
     },
   };

@@ -97,6 +97,11 @@ picked (`hostUploads`, `components/conversation/composer-uploads.ts`). A ready
 file is sent by id with the message; a removed or abandoned one is discarded on
 the host.
 
+## Sending
+
+A sent message is drawn at once and then replaced in place by its timeline row:
+[Sending a message](optimistic-send.md).
+
 ## Hook directory
 
 The per-hook catalog has its own node: [Hook directory](hook-directory.md).

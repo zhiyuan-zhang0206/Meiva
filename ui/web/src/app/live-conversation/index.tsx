@@ -4,6 +4,7 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { liveConversationLabel, withRunState, type AgentUuid, type ConversationAddress, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
+import { useLocalSends } from "@/lib/state/local-sends";
 import { useStagedUploads } from "@/lib/state/staged-uploads";
 import { useStore } from "@/lib/state/store";
 import { isSessionRefusal, type LiveChatClient } from "@/lib/transport/host/live";
@@ -77,6 +78,7 @@ export function LiveChat({ children, client, attachmentDigest }: {
         if (!signal.aborted && isSessionRefusal(error)) {
           setKnown(undefined);
           useStagedUploads.getState().clear();
+          useLocalSends.getState().clear();
         }
         throw error;
       });
@@ -157,6 +159,7 @@ export function LiveChat({ children, client, attachmentDigest }: {
       shownRef.current = { address: selected, agent: continuing.agent };
     } else if (answered && shownRef.current?.address === selected) {
       useStagedUploads.getState().release(shownRef.current.agent);
+      useLocalSends.getState().release(shownRef.current.agent);
     }
   }, [answered, continuing, selected]);
   const { agent, node, harness, alias, kind } = continuing ?? {};

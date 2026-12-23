@@ -275,6 +275,7 @@ class TimelinePageV4(_Wire):
     next_after_seq: Seq | None = None
     active_turn_id: TurnIdText | None = None
     run_status: AttachedRunStatus
+    turn_started_at: UtcInstant | None = Field(default=None, exclude_if=_omitted)
     server_now: UtcInstant
 
     @model_validator(mode="after")
@@ -330,18 +331,24 @@ class ResyncFrame(_Wire):
 
 
 class RunStateFrame(_Wire):
-    """Whether the Agent runs, and in which turn. Sent first on every stream, then on each change.
+    """Whether the Agent runs, in which turn, and since when. Sent first on every stream, then on
+    each change.
 
-    An attached Agent's turn belongs to its own client, so it runs without an `active_turn_id`."""
+    An attached Agent's turn belongs to its own client, so it runs without an `active_turn_id`.
+    `turn_started_at` tells a reader whether a queued message was sent before or after the turn
+    in progress began; it is absent while the start is not known."""
 
     type: Literal["run_state"] = "run_state"
     active_turn_id: TurnIdText | None = None
     run_status: AttachedRunStatus
+    turn_started_at: UtcInstant | None = Field(default=None, exclude_if=_omitted)
 
     @model_validator(mode="after")
     def _validate_turn(self) -> Self:
         if self.active_turn_id is not None and self.run_status != "running":
             raise ValueError("active_turn_id requires run_status=running")
+        if self.turn_started_at is not None and self.run_status != "running":
+            raise ValueError("turn_started_at requires run_status=running")
         return self
 
 

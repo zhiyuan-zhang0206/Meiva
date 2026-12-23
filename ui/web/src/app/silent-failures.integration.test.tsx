@@ -78,7 +78,7 @@ describe("live conversation failures", () => {
     useStore.getState().setActiveId(null);
   });
 
-  it("keeps the draft and shows no banner when steps, stop and send fail", async () => {
+  it("shows no banner when steps and stop fail, and returns the draft of a failed send", async () => {
     const { requested } = await open(() => Response.json({
       head_seq: "0", head_rev: "0", items: [], next_before_seq: null, next_after_seq: null,
       active_turn_id: "turn-1", run_status: "running", working: true, server_now: "2026-12-21T00:00:00Z",
@@ -95,7 +95,8 @@ describe("live conversation failures", () => {
     fireEvent.change(input, { target: { value: "Keep this draft" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(requested("/inbox")).toBe(1));
-    await expectNoBanner();
-    expect(input.value).toBe("Keep this draft");
+    await waitFor(() => expect(input.value).toBe("Keep this draft"));
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(REMOVED_BANNERS);
   });
 });

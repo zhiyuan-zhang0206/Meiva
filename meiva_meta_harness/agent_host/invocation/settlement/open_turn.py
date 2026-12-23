@@ -12,10 +12,11 @@ A row that a new Host finds without a mark belongs to a Host that ended without 
 """
 
 import json
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from enum import StrEnum
 from sqlite3 import Connection
+from uuid import UUID
 
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
@@ -188,3 +189,25 @@ def settle_open_turn(conn: Connection, provider_turn_id: str, ended_at: str | No
         "WHERE stop_cause IS NULL AND (provider_turn_id = ? OR started_at <= ?)",
         (provider_turn_id, ended_at),
     )
+
+
+class SeenTurnStarts:
+    """Since when this Host has seen an attached session at work, for a turn not yet recorded.
+
+    A Bridge may record a turn only with its first reply, and a message sent before that still
+    waits behind the turn. The recorded start replaces the seen one once there is one.
+    """
+
+    def __init__(self) -> None:
+        self._seen: dict[UUID, str] = {}
+
+    def start(
+        self, agent: UUID, *, running: bool, recorded: str | None, now: Callable[[], str]
+    ) -> str | None:
+        if not running:
+            _ = self._seen.pop(agent, None)
+            return None
+        seen = self._seen.get(agent)
+        if seen is None:
+            seen = self._seen[agent] = now()
+        return recorded or seen

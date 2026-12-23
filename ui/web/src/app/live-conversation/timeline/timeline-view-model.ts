@@ -3,7 +3,6 @@ import type {
   AgentUuid,
   BackendTimelineItem,
   HostQuote,
-  PendingChatMessage,
   TimelineItemV4Wire,
 } from "@/lib/contracts/types";
 
@@ -76,27 +75,6 @@ export function toBackendTimelineItem(
     runtimeSeq: item.seq,
     runtimeQuoteEligible: item.body_state !== "unavailable",
   };
-}
-
-export function pendingUserMessages(
-  items: readonly LocalTimelineItem[],
-  agent: AgentUuid,
-): PendingChatMessage[] {
-  return items
-    .filter(({ item }) => item.kind === "user_message" && item.status === "pending")
-    .map(({ item }) => ({
-      id: item.inbox_id ?? Number(item.seq),
-      source: item.source ?? "user",
-      sender: "user" as const,
-      content: item.payload,
-      browser_send_id: item.meta?.browser_send_id ?? null,
-      images: item.meta?.images ? [...item.meta.images] : null,
-      quote: hostQuote(item, agent) ?? null,
-      files: item.meta?.attachments?.map(({ id, ...file }) => ({
-        ...file,
-        url: `host-attachment:${agent}:${id}`,
-      })),
-    }));
 }
 
 function isVisibleAssistant(item: TimelineItemV4Wire): boolean {

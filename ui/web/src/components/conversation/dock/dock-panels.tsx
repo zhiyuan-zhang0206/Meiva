@@ -27,6 +27,11 @@ const DEFAULT_MAX_VISIBLE_ITEMS = 6;
 const ROW_HEIGHT_REM = 2.0;
 const DOCK_BODY_MAX_HEIGHT_CLASS = "max-h-[min(16rem,45dvh)] overscroll-y-contain";
 
+/** A sent message keeps one name from the click until a turn reads it. */
+export function pendingKey(item: PendingChatMessage): string {
+  return item.browser_send_id ?? String(item.id);
+}
+
 export function userPending(items: readonly PendingChatMessage[]): PendingChatMessage[] {
   return items.filter((it) => it.sender === "user" || Boolean(it.files?.length));
 }
@@ -240,7 +245,7 @@ export function PendingDockPanel({
             (files.length > 0 && it.content === "[image]") ||
             ((files.length > 0 || prevHasFiles) && it.content === "[files]");
           return (
-            <li key={it.id} className={cn("min-h-7 justify-center gap-1 py-1 text-[13px] leading-[18px]", FLEX, FLEX_COL, MIN_W_0)}>
+            <li key={pendingKey(it)} className={cn("min-h-7 justify-center gap-1 py-1 text-[13px] leading-[18px]", FLEX, FLEX_COL, MIN_W_0)}>
               {it.quote ? <PendingQuoteLine quote={it.quote} /> : null}
               {hideText ? null : <span data-testid="pending-text" className="truncate text-foreground">{it.content}</span>}
               {files.length > 0 ? (

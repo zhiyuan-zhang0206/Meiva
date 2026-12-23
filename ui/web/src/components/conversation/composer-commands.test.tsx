@@ -96,26 +96,6 @@ describe("Composer slash commands", () => {
     expect(screen.getByTestId("composer-input")).toBeTruthy();
   });
 
-  it("cannot apply an open slash option while the send snapshot is locked", async () => {
-    commandList = [recap];
-    let resolveSend: (value: boolean) => void = () => undefined;
-    const onSend = vi.fn(
-      () => new Promise<boolean>((resolve) => { resolveSend = resolve; }),
-    );
-    renderComposerTree(<Composer {...baseProps} mode="idle" onSend={onSend} />);
-    const ta = input();
-    typeInto(ta, "/rec");
-    const option = await screen.findByTestId("slash-option-recap");
-
-    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    await screen.findByRole("button", { name: "Sending" });
-    fireEvent.mouseDown(option);
-    expect(ta.value).toBe("/rec");
-
-    resolveSend(true);
-    await waitFor(() => expect(ta.value).toBe(""));
-  });
-
   it("after filling, typing the instruction + Enter sends the raw `/<name> <instruction>`", async () => {
     commandList = [recap];
     const onSend = vi.fn(() => Promise.resolve(true));

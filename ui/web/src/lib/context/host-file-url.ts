@@ -106,6 +106,11 @@ function sharedRead(client: QueryClient, key: string, signal: AbortSignal, read:
   return joined.result;
 }
 
+/** Holds bytes this page already has, so a file it just sent is drawn without reading it back. */
+export function seedHostFile(client: QueryClient, scope: string, id: string, blob: Blob): void {
+  client.setQueryData(["host-file", scope, id], blob);
+}
+
 // meiva:note
 // One key, one way to read it: every observer passes the reader, and `wanted` only says whether
 // this one asks for the bytes. Observers of a key share its query, so a placeholder reader in one

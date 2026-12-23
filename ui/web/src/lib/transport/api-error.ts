@@ -7,7 +7,12 @@ export class ApiError extends Error {
   status: number;
   code?: string;
   retryable: boolean;
-  constructor(status: number, message: string, body?: { readonly code?: unknown; readonly retryable?: unknown }) {
+  /** The server's own words, when its answer carried any. */
+  detail?: string;
+  constructor(
+    status: number, message: string,
+    body?: { readonly code?: unknown; readonly retryable?: unknown; readonly detail?: unknown },
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
@@ -15,5 +20,6 @@ export class ApiError extends Error {
       ? body.retryable
       : status === 408 || status === 429 || status >= 500;
     if (typeof body?.code === "string") this.code = body.code;
+    if (typeof body?.detail === "string") this.detail = body.detail;
   }
 }

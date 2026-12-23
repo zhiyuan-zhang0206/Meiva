@@ -28,12 +28,10 @@ export function ComposerMetaRow({
 
 export function ComposerAttachmentStrip({
   attachments,
-  composerLocked,
   onRemove,
   onRetry,
 }: {
   attachments: readonly StagedAttachment[];
-  composerLocked: boolean;
   onRemove: (key: string) => void;
   onRetry: (key: string) => void;
 }) {
@@ -116,7 +114,6 @@ export function ComposerAttachmentStrip({
               aria-label={`Retry ${att.name}`}
               title={att.error ?? undefined}
               onClick={() => onRetry(att.key)}
-              disabled={composerLocked}
               className={cn(
                 "absolute -bottom-1.5 -right-1.5 z-20 h-5 w-5 items-center justify-center rounded-full border border-border bg-background text-foreground shadow-sm hover:bg-accent pointer-coarse:after:absolute pointer-coarse:after:-inset-2",
                 FLEX,
@@ -129,7 +126,6 @@ export function ComposerAttachmentStrip({
             type="button"
             aria-label={`Remove ${att.name}`}
             onClick={() => onRemove(att.key)}
-            disabled={composerLocked}
             className={cn(
               "absolute -right-1.5 -top-1.5 z-20 h-4 w-4 items-center justify-center rounded-full bg-foreground/80 text-background text-[10px] leading-none pointer-coarse:after:absolute pointer-coarse:after:-inset-2",
               FLEX,
@@ -159,7 +155,6 @@ export function handleComposerKeyDown(
   opts: {
     ac: SlashAutocompleteHandle | null;
     offeredSuggestion: string | null;
-    composerLocked: boolean;
     suggestions: readonly string[] | null;
     replyIndex: number;
     mode: "disabled" | "idle" | "busy";
@@ -201,7 +196,6 @@ export function handleComposerKeyDown(
   if (
     opts.offeredSuggestion !== null &&
     !composing &&
-    !opts.composerLocked &&
     !ac?.isOpen() &&
     !e.shiftKey &&
     !e.ctrlKey &&

@@ -124,6 +124,7 @@ async function readSigned(
     const errorCode = proven ? INBOX_REJECTED_BEFORE_ADMISSION : code;
     throw new ApiError(response.status, message, {
       code: errorCode,
+      detail: details?.error,
       ...(typeof retryable === "boolean" ? { retryable } : {}),
     });
   }

@@ -88,6 +88,7 @@ class TimelinePageResult:
             next_after_seq=None if self.next_after_seq is None else str(self.next_after_seq),
             active_turn_id=run.active_turn_id,
             run_status=run.run_status,
+            turn_started_at=run.turn_started_at,
             server_now=server_now,
         )
 
