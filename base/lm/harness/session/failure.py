@@ -61,6 +61,15 @@ class HarnessConfigurationError(RuntimeError):
     pass
 
 
+class HarnessStartError(RuntimeError):
+    """The harness program ended, or never ran, before its session was ready."""
+
+    def __init__(self, harness: str, exit_code: int | None) -> None:
+        super().__init__(f"{harness} did not start (exit code {exit_code})")
+        self.harness = harness
+        self.exit_code = exit_code
+
+
 class HarnessCompactError(RuntimeError):
     pass
 

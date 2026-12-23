@@ -28,6 +28,7 @@ from base.clock import Clock
 from base.host.private_storage import write_private_bytes
 from base.lm.harness.protocol import HarnessSession
 from base.lm.harness.session import SessionClosedError
+from base.lm.harness.session.failure import HarnessConfigurationError, HarnessStartError
 from meiva_meta_harness.agent_host.invocation.composer.input_context import (
     InputContext,
     SessionContext,
@@ -166,6 +167,10 @@ class MeivaHarnessSessions:
         )
         try:
             await session.start()
+        except HarnessConfigurationError:
+            raise
+        except Exception as error:
+            raise HarnessStartError(session.harness, session.exit_code) from error
         finally:
             _cleanup_file(spec_path)
         self._given[session] = SessionContext(

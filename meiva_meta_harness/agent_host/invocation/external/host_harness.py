@@ -24,6 +24,7 @@ from base.lm.harness.antigravity import AgySession
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.session import ResumeIdentityMismatchError
+from base.lm.harness.session.failure import HarnessConfigurationError, HarnessStartError
 from base.paths import harness_sessions_dir
 from meiva_meta_harness.agent_host.invocation.composer.input_context import (
     InputContext,
@@ -159,13 +160,15 @@ class HostHarnessAdapter:
             if config.harness is not Harness.ANTIGRAVITY:
                 registration.follow(config.tools, session.cli_pid)
             await asyncio.to_thread(self._bind_session, agent, config, identity, binding, resume)
-        except BaseException:
+        except BaseException as error:
             try:
                 await session.close(reason="session startup failed")
             finally:
                 registration.close()
                 if isinstance(session, AgySession):
                     await self.reap_process(agent)
+            if isinstance(error, Exception) and not isinstance(error, HarnessConfigurationError):
+                raise HarnessStartError(session.harness, session.exit_code) from error
             raise
         self._context_usage.clear(agent)
         self._contexts[session] = _OpenSession(

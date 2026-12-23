@@ -323,6 +323,9 @@ class StdioAppServer:
         )
         if result.outcome is StopOutcome.SURVIVED:
             raise RuntimeError(f"Codex process tree did not stop: {result.survivors}")
+        # The process is gone, but the event loop may not have collected its exit code yet.
+        with contextlib.suppress(TimeoutError):
+            _ = await asyncio.wait_for(process.wait(), timeout=plan.kill_wait_s)
 
     async def _write(self, message: JsonObject) -> None:
         process = self._process

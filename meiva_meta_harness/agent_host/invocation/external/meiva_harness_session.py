@@ -150,6 +150,10 @@ class MeivaHarnessSession:
             raise ResumeIdentityMismatchError("Meiva Harness reported a different thread")
         self._started = event
 
+    @property
+    def exit_code(self) -> int | None:
+        return None if self._process is None else self._process.returncode
+
     async def close(self, *, reason: str = "closed") -> None:
         if self._closing is not None:
             return

@@ -105,8 +105,10 @@ class AgentLane:
     pending: dict[int, HostInboundFact] = field(default_factory=dict)
     offered: dict[str, HarnessTurn] = field(default_factory=dict)
     parked: set[int] = field(default_factory=set)
-    # How many sessions in a row failed before they read each input.
+    # How many tries in a row ended before a session read each input.
     unread: dict[int, int] = field(default_factory=dict)
+    # The newest input when the last try failed; only a newer one starts new tries.
+    held_through: int = 0
     controls: deque[Compact] = field(default_factory=deque)
     active: LiveTurn | None = None
     session: HarnessSession | None = None
@@ -159,6 +161,25 @@ class AgentLane:
                     self.handoff_wake = True
                 else:
                     self.pending[fact.receipt.inbox_id] = fact
+
+    @property
+    def held(self) -> bool:
+        return self.cursor <= self.held_through
+
+    def count_unsent(self, facts: tuple[HostInboundFact, ...]) -> bool:
+        """Count a failed try for inputs that no session was offered. After the last try they wait
+        for a newer input: the queue sweep wakes this lane about every second."""
+        ids = {fact.receipt.inbox_id for fact in facts}
+        if any(ids & {fact.receipt.inbox_id for fact in b.members} for b in self.offered.values()):
+            return False
+        for inbox_id in ids:
+            self.unread[inbox_id] = self.unread.get(inbox_id, 0) + 1
+        if all(self.unread[inbox_id] <= MAX_STOP_NOTES_IN_A_ROW for inbox_id in ids):
+            return False
+        for inbox_id in ids:
+            del self.unread[inbox_id]
+        self.held_through = self.cursor
+        return True
 
     def count_unread(self) -> tuple[str, ...]:
         """Count a failed session for each input it never read; the batches that used all tries."""

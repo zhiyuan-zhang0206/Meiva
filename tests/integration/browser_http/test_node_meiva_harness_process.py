@@ -579,3 +579,49 @@ async def test_a_running_output_follows_its_own_call_and_stays_there(tmp_path: P
     assert [row["item_id"] for row in final] == [row["item_id"] for row in running]
     assert "one done" in str(final[1]["payload"]) and "two done" in str(final[3]["payload"])
     assert all(row["status"] == "completed" for row in final)
+
+
+async def test_messages_wait_for_a_harness_that_cannot_start(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    port, browser_port = lease_fixture_ports(2)
+    config = _configure_meiva(home, port, "meiva_harness.tests.fake_model:make_working_model")
+    executable = home / "scripted-harness"
+    working = executable.read_text(encoding="utf-8")
+    _ = executable.write_text("#!/bin/sh\nexit 3\n", encoding="utf-8")
+    base = f"http://127.0.0.1:{browser_port}/api/agents/{AGENT}"
+    timeline = f"{base}/timeline?limit=256"
+
+    def failures(page: httpx.Response) -> list[str]:
+        if page.status_code != 200:
+            return []
+        return [str(row["payload"]) for row in _rows(page) if row["source"] == "status:failed"]
+
+    async with (
+        serve_fixture(
+            home, "host.log", partial(start_host, home, config, browser_port=browser_port)
+        ),
+        httpx.AsyncClient(
+            trust_env=False, timeout=10, headers={"Authorization": f"Bearer {HOST_TOKEN}"}
+        ) as client,
+    ):
+        _ = await get_when(client, timeline, lambda page: page.status_code == 200)
+
+        async def send(prompt: str) -> None:
+            sent = await client.post(
+                f"{base}/inbox", json={"operation_key": user_key(prompt), "content": prompt}
+            )
+            assert sent.status_code == 200, sent.text
+
+        await send("Do the work")
+        page = await get_when(client, timeline, lambda page: bool(failures(page)))
+        [failure] = failures(page)
+        assert "(meiva) could not start (exit code 3)" in failure
+        _ = executable.write_text(working, encoding="utf-8")
+        await send("And this")
+        page = await get_when(client, timeline, partial(_projected, replies=1))
+        assert failures(page) == [failure]
+        users = [row for row in _rows(page) if row["kind"] == "user_message"]
+        assert [(row["payload"], row["status"]) for row in users] == [
+            ("Do the work", "completed"),
+            ("And this", "completed"),
+        ]

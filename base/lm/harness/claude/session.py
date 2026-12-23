@@ -166,6 +166,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             info = await _initialize(transport, resume)
         except BaseException:
             await _close_quietly(transport)
+            self._exit_code = transport.returncode
             raise
         self._transport = transport
         self._subscription_account_key = initialized_subscription_account(info)

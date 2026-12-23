@@ -324,17 +324,23 @@ class DeliveryService:
     async def _open(
         self, agent: UUID, state: AgentLane, batch: HarnessTurn | None
     ) -> HarnessSession:
-        try:
-            session = await self._driver.open_session(agent, batch)
-        except HarnessConfigurationError as error:
-            self._note_refusal(agent, str(error))
-            raise
+        session = await self._driver.open_session(agent, batch)
         state.session = session
         state.last_used = self._clock.monotonic()
         state.reader = state.task_group.create_task(self._read(agent, state, session))
         return session
 
     async def _send(
+        self, agent: UUID, state: AgentLane, facts: tuple[HostInboundFact, ...]
+    ) -> None:
+        try:
+            await self._send_facts(agent, state, facts)
+        except Exception as error:
+            if isinstance(error, HarnessConfigurationError) or state.count_unsent(facts):
+                self._note_refusal(agent, error)
+            raise
+
+    async def _send_facts(
         self, agent: UUID, state: AgentLane, facts: tuple[HostInboundFact, ...]
     ) -> None:
         target = state.active
@@ -561,7 +567,7 @@ class DeliveryService:
             case SessionFailed(error=error, stream_end=end):
                 logger.warning("Harness session failed for agent {}: {}", agent, error)
                 if end is not None and end.reason is StreamEndReason.CONFIGURATION_ERROR:
-                    self._note_refusal(agent, error)
+                    self._note_refusal(agent, HarnessConfigurationError(error))
                 state.exited = True
             case SessionClosed():
                 state.exited = True
@@ -835,7 +841,7 @@ class DeliveryService:
                 state.closing = False
                 state.wake.set()
 
-    def _note_refusal(self, agent: UUID, error: str) -> None:
+    def _note_refusal(self, agent: UUID, error: Exception) -> None:
         with self._writes.local_turn_transaction(agent, write=True) as (conn, authority):
             if authority.writable:
                 record_session_refusal(conn, error, self.now())
@@ -909,7 +915,7 @@ class DeliveryService:
         # Admission may switch the runtime and stage its handoff before the next offer.
         self._drain(agent, state)
         facts = self._eligible(state)
-        if facts and state.active is None:
+        if facts and state.active is None and not state.held:
             await self._send(agent, state, facts)
         elif not facts and self._can_compact(state):
             await self._compact(agent, state)
