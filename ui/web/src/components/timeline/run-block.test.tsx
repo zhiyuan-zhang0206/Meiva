@@ -106,7 +106,6 @@ describe("TurnBlock server-timestamp duration (definition A)", () => {
         memberIds={["1"]}
         expanded={false}
         onToggle={vi.fn()}
-        hostTurn
         turnActive
         summary={{ ...baseSummary, endedAtMs: null }}
       />,

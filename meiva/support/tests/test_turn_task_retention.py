@@ -65,14 +65,14 @@ async def test_retained_turn_can_register_settlement_after_service_stop_started(
     children: list[asyncio.Task[bool]] = []
 
     async def turn() -> None:
-        with service.hold_turn(asyncio.current_task()):
-            await turn_release.wait()
-            child = asyncio.create_task(child_release.wait(), name="original-settlement")
-            children.append(child)
-            service.retain_task(scope, child)
-            created.set()
+        await turn_release.wait()
+        child = asyncio.create_task(child_release.wait(), name="original-settlement")
+        children.append(child)
+        service.retain_task(scope, child)
+        created.set()
 
     root = asyncio.create_task(turn())
+    service.hold_task(scope, root)
     await asyncio.sleep(0)
     joining = asyncio.create_task(service.aclose())
     try:

@@ -1,5 +1,5 @@
 import type { BackendTimelineItem } from "@/lib/contracts/types";
-import { isDisplayOnlyItemId, isLiveOverlayId, isReattachedTimelineContext, parseItemIdParts, standingHeadNoteIds } from "@/lib/timeline/timeline";
+import { isDisplayOnlyItemId, isLiveOverlayId, isReattachedTimelineContext, standingHeadNoteIds } from "@/lib/timeline/timeline";
 
 import { isSilentTimelineItem, type MarkdownMetadataClassifier } from "../model/runs";
 import { displayPayloadFor, isUserFacingAssistantMessage } from "../model/visibility";
@@ -11,7 +11,6 @@ const isHumanMessage = (item: BackendTimelineItem) => item.kind === "user_messag
 const isReply = (item: BackendTimelineItem, isMetadataOnly?: MarkdownMetadataClassifier) =>
   isUserFacingAssistantMessage(item) && !isLiveOverlayId(item.item_id) &&
   !isSilentTimelineItem(item, isMetadataOnly);
-const sourceBlock = (item: BackendTimelineItem) => item.source_block_idx ?? parseItemIdParts(item.item_id)?.block;
 const refOf = (item: BackendTimelineItem): RowRef => ({
   itemId: item.item_id,
   rank: rankOf(item),
@@ -25,7 +24,6 @@ export function tailDeparture(
   return last ? {
     last: identify(refOf(last), items),
     ...(last.partial ? { partialPayload: last.payload } : {}),
-    ...(last.source_message_id ? { sourceMessage: { id: last.source_message_id, block: sourceBlock(last) } } : {}),
   } : { last: null };
 }
 
@@ -67,16 +65,11 @@ function archivedDepartureIndex(items: readonly BackendTimelineItem[], locator: 
 function departureIndex(
   items: readonly BackendTimelineItem[], departure: TailDeparture,
 ): number {
-  const { last, partialPayload, sourceMessage } = departure;
+  const { last, partialPayload } = departure;
   if (last === null) return -1;
   if (last.locator) {
     const exact = items.findIndex((item) => item.reading_locator === last.locator);
     return exact >= 0 ? exact : archivedDepartureIndex(items, last.locator);
-  }
-  if (sourceMessage) {
-    if (sourceMessage.block === undefined) return -1;
-    return items.findIndex((item) => item.source_message_id === sourceMessage.id &&
-      item.kind === last.content?.kind && sourceBlock(item) === sourceMessage.block);
   }
   return items.findIndex((item) => item.item_id === last.row.itemId && rankOf(item) === last.row.rank &&
     item.kind === last.content?.kind && (partialPayload !== undefined || item.payload === last.content.payload));

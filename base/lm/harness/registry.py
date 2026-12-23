@@ -4,7 +4,6 @@ import json
 import os
 import re
 import tempfile
-from collections.abc import Collection
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Protocol
@@ -47,8 +46,6 @@ class SessionRegistry(Protocol):
 
     def save(self, record: SessionRecord) -> None: ...
 
-    def delete(self, agent_id: int) -> bool: ...
-
 
 # meiva:note
 # The agent id is the durable identity and the SDK session id is the transcript it
@@ -61,10 +58,8 @@ class SessionRegistry(Protocol):
 # document raises instead of silently resuming a fresh session under an id that
 # already has history. The layout before one record per harness was a single
 # `<agent_id>.json`; the one final migration converts those outside the repository,
-# and a file still in that layout makes every read and delete refuse instead of
-# resuming or losing nothing. `delete` removes every record of the agent and is for moving the
-# agent to another machine, never for a switch; `delete_harnesses` removes the records of the
-# named harnesses, which a transfer uses for the sessions it carried to the other machine.
+# and a file still in that layout makes every read refuse instead of looking like
+# no session.
 # meiva:link base/lm/harness/docs/harness.md
 class FileSessionRegistry:
     def __init__(self, root: Path) -> None:
@@ -131,25 +126,6 @@ class FileSessionRegistry:
         path = self.path(record.agent_id, record.harness)
         path.parent.mkdir(parents=True, exist_ok=True)
         _write_document(path, asdict(record))
-
-    def delete_harnesses(self, agent_id: int, harnesses: Collection[str]) -> None:
-        for harness in harnesses:
-            self.path(agent_id, harness).unlink(missing_ok=True)
-
-    def delete(self, agent_id: int) -> bool:
-        self._refuse_single_slot(agent_id)
-        doomed: list[Path] = []
-        if self._root.is_dir():
-            pattern = re.compile(rf"{agent_id}\.[a-z][a-z0-9_]*\.json")
-            doomed += [entry for entry in self._root.iterdir() if pattern.fullmatch(entry.name)]
-        removed = False
-        for entry in doomed:
-            try:
-                entry.unlink()
-            except FileNotFoundError:
-                continue
-            removed = True
-        return removed
 
 
 def _write_document(path: Path, document: dict[str, object]) -> None:

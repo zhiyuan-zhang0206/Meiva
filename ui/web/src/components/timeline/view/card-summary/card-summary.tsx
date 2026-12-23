@@ -151,7 +151,7 @@ function ThinkingSummary({
   } else if (duration !== null) {
     label = `Thought for ${formatDuration(duration)}`;
   } else {
-    label = item.hostWorkTurn && !item.partial ? "Thought" : "Thinking";
+    label = "Thinking";
   }
 
   return (
@@ -181,10 +181,6 @@ function CodeSummary({
     timing = `Writing tool call for ${formatDuration(Math.max(0, now - startedAt))}`;
   } else if (duration !== null) {
     timing = `Wrote tool call for ${formatDuration(duration)}`;
-  }
-
-  if (timing === null && item.hostWorkTurn) {
-    timing = item.partial ? "Writing tool call" : "Wrote tool call";
   }
 
   if (isExternalTool) {
@@ -250,7 +246,7 @@ function OutputSummary({
   return (
     <>
       <Terminal className="size-3.5 shrink-0" />
-      <span className={cn(DISCLOSURE_TITLE_CLS, "tabular-nums")}>{ran ?? (item.hostWorkTurn?.active && item.partial ? "Running" : "Output")}</span>
+      <span className={cn(DISCLOSURE_TITLE_CLS, "tabular-nums")}>{ran ?? "Output"}</span>
     </>
   );
 }

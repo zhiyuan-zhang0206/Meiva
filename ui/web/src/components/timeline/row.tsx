@@ -18,7 +18,6 @@ import {
   type CardConfig,
   CardHeader,
   MessageCard,
-  QueuedBadge,
   messageCardConfig,
 } from "./card";
 import { copyPayloadFor, ItemView } from "./item";
@@ -161,7 +160,6 @@ export const TimelineRow = memo(function TimelineRow({
         className="timeline-item"
       >
         <div className={cn("justify-end", FLEX, MIN_W_0)}>
-          {item.queued && <QueuedBadge className="mr-1.5 self-start" />}
           <div
             data-testid="user-message-hover-scope"
             className={cn(

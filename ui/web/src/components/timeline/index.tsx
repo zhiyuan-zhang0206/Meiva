@@ -309,7 +309,7 @@ export const TimelineView = memo(function TimelineView({
   }, [controls, scrollToBottomSignal]);
 
   const navigateQuote = useCallback((quote: ChatQuote) => {
-    if (typeof quote.source_agent_id === "number" && !quote.source_seq && !quote.source_message_id && quote.source_inbound_id == null) {
+    if (typeof quote.source_agent_id === "number" && !quote.source_seq && quote.source_inbound_id == null) {
       setQuoteStatus("Original message is currently unavailable.");
       return;
     }
@@ -323,9 +323,7 @@ export const TimelineView = memo(function TimelineView({
       quote.source_agent_id === (quoteAgent ?? Number(threadKey)) &&
       (typeof quote.source_agent_id === "string" ? candidate.item_id === quote.source_item_id :
         quote.source_seq ? candidate.runtimeSeq === quote.source_seq && candidate.item_id === quote.source_item_id :
-        quote.source_message_id ? candidate.source_message_id === quote.source_message_id :
-        quote.source_inbound_id != null && (candidate.source_inbound_id ?? candidate.inbound_id) === quote.source_inbound_id) &&
-      (quote.source_block_idx == null || candidate.source_block_idx === quote.source_block_idx));
+        quote.source_inbound_id != null && candidate.inbound_id === quote.source_inbound_id));
     if (item) {
       const entry = groupEntries.find(({ group }) => group.kind === "single" ? group.member.item === item : group.members.some((member) => member.item === item));
       if (entry && !entry.runExpanded) toggleTurn(entry.groupKey, false);

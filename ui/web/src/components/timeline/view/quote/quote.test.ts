@@ -33,8 +33,7 @@ function makeRectList(rects: DOMRect[]): DOMRectList {
 
 const item: BackendTimelineItem = {
   item_id: "4.0", kind: "assistant_message", payload: "hello exact\nselection", source: null,
-  created_at: "2026-11-17T10:00:00Z", inbound_id: null, source_message_id: "durable-message",
-  source_block_idx: 0, show_timestamp: true, reply_mode: "naive",
+  created_at: "2026-11-17T10:00:00Z", inbound_id: 7, show_timestamp: true, reply_mode: "naive",
 };
 function fixture() {
   const root = document.createElement("div");
@@ -46,20 +45,20 @@ function fixture() {
 describe("selected text quotes", () => {
   it("retains exact selected text and durable provenance", () => {
     const { root, range } = fixture();
-    expect(quoteFromRange(range, root, [item], 12)).toMatchObject({ text: "exact\nselection", source_agent_id: 12, author: "Agent", source_message_id: "durable-message", source_block_idx: 0 });
+    expect(quoteFromRange(range, root, [item], 12)).toMatchObject({ text: "exact\nselection", source_agent_id: 12, author: "Agent", source_inbound_id: 7 });
   });
   it("quotes a marker body fragment with stable provenance while excluding its title", () => {
     const { root, range } = fixture();
-    const marker: BackendTimelineItem = { ...item, kind: "system_note", source: "system_note", source_message_id: "durable-marker" };
+    const marker: BackendTimelineItem = { ...item, kind: "system_note", source: "system_note", inbound_id: 8 };
     root.querySelector(".timeline-item")!.insertAdjacentHTML("afterbegin", "<button>Error title</button>");
-    expect(quoteFromRange(range, root, [marker], 12)).toMatchObject({ text: "exact\nselection", source_message_id: "durable-marker", source_block_idx: 0 });
+    expect(quoteFromRange(range, root, [marker], 12)).toMatchObject({ text: "exact\nselection", source_inbound_id: 8 });
     range.selectNodeContents(root.querySelector("button")!);
     expect(quoteFromRange(range, root, [marker], 12)).toBeNull();
   });
   it("rejects cross-message, input and partial ranges", () => {
     const { root, range } = fixture();
     expect(quoteFromRange(range, root, [{ ...item, partial: true }], 12)).toBeNull();
-    expect(quoteFromRange(range, root, [{ ...item, source_message_id: null }], 12)?.text).toBe("exact\nselection");
+    expect(quoteFromRange(range, root, [{ ...item, inbound_id: null }], 12)?.text).toBe("exact\nselection");
     range.setEnd(root.querySelectorAll("[data-quote-body]")[1].firstChild!, 3);
     expect(quoteFromRange(range, root, [item], 12)).toBeNull();
     range.selectNodeContents(root.querySelector("textarea")!);
