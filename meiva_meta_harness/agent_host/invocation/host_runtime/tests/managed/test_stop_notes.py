@@ -14,7 +14,7 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
-from base.api_contracts.harness.arp.events import TurnFaulted
+from base.api_contracts.harness.arp.events import TurnFaulted, TurnOrigin, TurnStarted
 from base.clock.tests.fakes import system_clock
 from base.lm.harness.cancel import CancelReport, unobserved_cancel
 from base.lm.harness.protocol import HarnessSession
@@ -25,6 +25,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_session import (
     RecordDrain,
     Terminal,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.lane_records import (
+    LaneRecords,
+    StoppedTurn,
 )
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedHarness,
@@ -52,6 +56,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
     stop_open_turn,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    read_projected_turn_for_inbox,
     write_projected_turn,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.stop_note import (
@@ -100,6 +105,7 @@ class _Session(ScriptedSession):
         self.recorded_by: ProjectedHarness = harness
         self.end, self.over = end, False
         self.on_close: Callable[[], Awaitable[None]] | None = None
+        self.on_interrupt: Callable[[], Awaitable[None]] | None = None
 
     def _finish(self) -> None:
         self.over = True
@@ -113,6 +119,8 @@ class _Session(ScriptedSession):
             self._finish()
         elif self.end == "never":
             raise OSError("the interrupt did not reach the harness")
+        if self.on_interrupt is not None:
+            await self.on_interrupt()
         return unobserved_cancel(turn_id=turn_id)
 
     @override
@@ -135,6 +143,7 @@ class _Driver(ScriptedDriver):
         self._writes, self._ended, self._completed = writes, session, completed
         self.batches: list[tuple[int, ...]] = []
         self.on_settled: Callable[[], Awaitable[None]] | None = None
+        self.recorded = True
 
     @override
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
@@ -153,7 +162,7 @@ class _Driver(ScriptedDriver):
         submitted: tuple[HarnessTurn, ...],
     ) -> RecordDrain:
         ids = tuple(fact.receipt.inbox_id for batch in submitted for fact in batch.members)
-        if not self._ended.over or not ids:
+        if not self._ended.over or not ids or not self.recorded:
             return RecordDrain(frozenset())
         with self._writes.local_turn_transaction(agent, write=True) as (conn, _):
             _close_turn(conn, self._ended.recorded_by, ids, completed=self._completed)
@@ -192,6 +201,20 @@ async def _stop_during_a_turn(
         stop.set()
         service.wake_all()
         await worker
+
+
+async def _ask_to_stop(service: DeliveryService, selected: str, message: str | None) -> bool:
+    """The user's stop, alone or with a message."""
+    if message is None:
+        return await service.request_cancel(AGENT, turn_id=selected)
+    request = InboundRequest(
+        AGENT, OriginPrincipal("agent:peer"), OperationKey("stop"), InboxKind.PEER, message
+    )
+    stopped, member = await service.interrupt_with_reason(
+        request, selected=selected, authorize=lambda _state: None
+    )
+    assert (member is not None) is stopped
+    return stopped
 
 
 def _notes(writes: HostLocalWrites) -> list[str]:
@@ -265,7 +288,7 @@ async def test_a_stop_while_the_session_closes_is_true_or_refused(
 ) -> None:
     """The user's stop wins until the Agent is told to resume the turn, and never says otherwise."""
     writes = fixture_host(tmp_path)
-    inbox_id = submit_chat(writes, "unwanted work")
+    _ = submit_chat(writes, "unwanted work")
     session = _Session("meiva", "on close")
     driver = _Driver(writes, session)
     answers: list[bool] = []
@@ -275,17 +298,7 @@ async def test_a_stop_while_the_session_closes_is_true_or_refused(
         assert selected is not None
 
         async def user_stops() -> None:
-            if message is None:
-                answers.append(await service.request_cancel(AGENT, turn_id=selected))
-                return
-            request = InboundRequest(
-                AGENT, OriginPrincipal("agent:peer"), OperationKey("stop"), InboxKind.PEER, message
-            )
-            stopped, member = await service.interrupt_with_reason(
-                request, selected=selected, authorize=lambda _state: None
-            )
-            assert member == (inbox_id if stopped else None)
-            answers.append(stopped)
+            answers.append(await _ask_to_stop(service, selected, message))
 
         if settled:
             driver.on_settled = user_stops
@@ -295,6 +308,168 @@ async def test_a_stop_while_the_session_closes_is_true_or_refused(
     await _stop_during_a_turn(writes, driver, before_stop=closing_soon)
     assert answers == [not settled]
     assert len(_notes(writes)) == (1 if settled else 0)
+
+
+async def _harness_moves_on(service: DeliveryService, session: _Session, selected: str) -> None:
+    """The harness reports the end of the selected turn and starts another one by itself."""
+    session.stream.put_nowait(TurnFaulted("input", "Interrupted"))
+    session.stream.put_nowait(TurnStarted("next", TurnOrigin.HARNESS, (), session.generation))
+    async with asyncio.timeout(5):
+        while service.running_turn_id(AGENT) in (None, selected):
+            await asyncio.sleep(0.01)
+
+
+@pytest.mark.parametrize("message", ["Do something else", None])
+@pytest.mark.parametrize("phase", ["interrupt", "close"])
+async def test_a_stop_still_wins_after_the_harness_started_another_turn(
+    tmp_path: Path, message: str | None, phase: Literal["interrupt", "close"]
+) -> None:
+    """The Host is ending the first turn, the harness reports that and goes on by itself. The user,
+    who still sees the first turn, stops it."""
+    writes = fixture_host(tmp_path)
+    inbox_id = submit_chat(writes, "unwanted work")
+    session = _Session(
+        "codex" if phase == "interrupt" else "meiva",
+        "on interrupt" if phase == "interrupt" else "on close",
+    )
+    answers: list[bool] = []
+
+    async def closing_soon(service: DeliveryService) -> None:
+        selected = service.running_turn_id(AGENT)
+        assert selected is not None
+
+        async def user_stops() -> None:
+            await _harness_moves_on(service, session, selected)
+            row = _open_turn(writes)
+            assert row is not None and row.inbox_ids == (inbox_id,)
+            answers.append(await _ask_to_stop(service, selected, message))
+
+        if phase == "interrupt":
+            session.on_interrupt = user_stops
+        else:
+            session.on_close = user_stops
+
+    await _stop_during_a_turn(writes, _Driver(writes, session), before_stop=closing_soon)
+    assert answers == [True]
+    assert _notes(writes) == []
+
+
+@pytest.mark.parametrize("message", ["Do something else", None])
+async def test_a_stop_still_wins_after_the_session_failed_to_close(
+    tmp_path: Path, message: str | None
+) -> None:
+    writes = fixture_host(tmp_path)
+    inbox_id = submit_chat(writes, "unwanted work")
+    session = _Session("meiva", "on close")
+
+    async def fail_then_stop(service: DeliveryService) -> None:
+        selected = service.running_turn_id(AGENT)
+        assert selected is not None
+
+        async def fail() -> None:
+            await _harness_moves_on(service, session, selected)
+            raise OSError("the session did not close")
+
+        session.on_close = fail
+        with pytest.raises(OSError, match="did not close"):
+            await service.quiesce(AGENT)
+        assert await _ask_to_stop(service, selected, message)
+        row = _open_turn(writes)
+        assert row is not None and row.inbox_ids == ()
+        session.on_close = None
+        await service.quiesce(AGENT)
+        assert not await service.request_cancel(AGENT, turn_id=selected), "that turn is over"
+
+    await _stop_during_a_turn(writes, _Driver(writes, session), before_stop=fail_then_stop)
+    assert not [note for note in _notes(writes) if f"inbox #{inbox_id}." in note]
+
+
+@pytest.mark.parametrize("message", ["Do something else", None])
+@pytest.mark.parametrize("closing", [False, True])
+async def test_the_inputs_of_a_stopped_turn_are_not_offered_again_without_a_record(
+    tmp_path: Path, message: str | None, closing: bool
+) -> None:
+    writes = fixture_host(tmp_path)
+    inbox_id = submit_chat(writes, "unwanted work")
+    session = _Session("meiva", "on close")
+    driver = _Driver(writes, session)
+    driver.recorded = False
+
+    async def user_stops_soon(service: DeliveryService) -> None:
+        selected = service.running_turn_id(AGENT)
+        assert selected is not None
+
+        async def user_stops() -> None:
+            assert await _ask_to_stop(service, selected, message)
+
+        if closing:
+            session.on_close = user_stops
+        else:
+            await user_stops()
+
+    await _stop_during_a_turn(writes, driver, before_stop=user_stops_soon)
+    parked = await _start(writes, tmp_path, "meiva", RecordScan())
+    offered = await LaneRecords(writes, system_clock().now).new_inputs(AGENT, 0)
+    assert parked == () and _notes(writes) == []
+    # Only the message that stopped the turn waits.
+    assert [fact.content for fact in offered.open] == ([] if message is None else [message])
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        item = TimelineStoreV4().get_item_by_inbox_id(conn, inbox_id)
+    assert item is not None and item.status is TimelineItemStatus.COMPLETED
+
+
+async def test_the_record_of_a_stopped_turn_still_closes_it(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    inbox_id = _killed_during_a_turn(writes, "codex")
+    stopped = StoppedTurn("selection", (inbox_id,), "live")
+    assert await LaneRecords(writes, system_clock().now).cancel_turn(AGENT, stopped)
+    _ = await _start(writes, tmp_path, "codex", _record("codex", inbox_id))
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        turn = read_projected_turn_for_inbox(conn, inbox_id)
+    assert turn is not None and turn.status is ProjectedTurnStatus.INTERRUPTED
+    assert _notes(writes) == [] and _gaps(writes) == []
+
+
+@pytest.mark.parametrize("stop_first", [False, True])
+async def test_a_repeated_stop_gets_the_first_answer(tmp_path: Path, stop_first: bool) -> None:
+    """The answer and the note never contradict each other, whichever comes first."""
+    writes = fixture_host(tmp_path)
+    records = LaneRecords(writes, system_clock().now)
+    stop = TurnStop(StopCause.DEPLOY, _AT)
+    inbox_id = _killed_during_a_turn(writes, "codex", stop=stop)
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _close_turn(conn, "codex", (inbox_id,), completed=False)
+    turn = StoppedTurn("selection", (inbox_id,), "live", closing=True)
+    request = inbound_request("Do something else", InboxDelivery.QUEUE)
+
+    async def ask() -> tuple[str | None, int | None]:
+        return await records.accept_interrupt(request, lambda: turn, authorize=lambda _state: None)
+
+    if stop_first:
+        answer = await ask()
+        await records.settle_stop(AGENT, stop, parked=frozenset(), lost=())
+    else:
+        await records.settle_stop(AGENT, stop, parked=frozenset(), lost=())
+        answer = await ask()
+    assert answer == (("selection", inbox_id) if stop_first else (None, None))
+    assert await ask() == answer
+    assert len(_notes(writes)) == (0 if stop_first else 1)
+
+
+async def test_a_late_stop_of_another_turn_leaves_this_one_alone(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    records = LaneRecords(writes, system_clock().now)
+    inbox_id = _killed_during_a_turn(writes, "codex", stop=TurnStop(StopCause.DEPLOY, _AT))
+    other = StoppedTurn("other", (inbox_id,), "other", closing=True)
+    assert not await records.cancel_turn(AGENT, other)
+    request = inbound_request("Do something else", InboxDelivery.QUEUE)
+    assert await records.accept_interrupt(
+        request, lambda: other, authorize=lambda _state: None
+    ) == (None, None)
+    row = _open_turn(writes)
+    assert row is not None and row.inbox_ids == (inbox_id,)
+    offered = await records.new_inputs(AGENT, 0)
+    assert inbox_id in [fact.receipt.inbox_id for fact in offered.open]
 
 
 async def test_the_note_comes_first_in_one_batch_with_waiting_messages(tmp_path: Path) -> None:
@@ -449,12 +624,51 @@ async def test_a_killed_turn_without_a_note_is_told_in_plain_words(tmp_path: Pat
     writes = fixture_host(tmp_path)
     inbox_id = _killed_during_a_turn(writes, "meiva")
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        # The user had stopped the turn.
+        # The user had stopped the turn while a release ran that did not record its inputs.
         record_open_turn(conn, OpenTurn("meiva", None, "live", _AT, _AT))
     _ = await _start(writes, tmp_path, "meiva", _record("meiva", inbox_id))
     assert _notes(writes) == []
     [gap] = _gaps(writes)
     assert "The message was not run again" in gap
+
+
+@pytest.mark.parametrize("others", [0, 1])
+async def test_only_an_input_that_is_not_settled_is_reported_as_unfinished(
+    tmp_path: Path, others: int
+) -> None:
+    writes = fixture_host(tmp_path)
+    inbox_id = _killed_during_a_turn(writes, "meiva")
+    batch = [inbox_id, *(submit_chat(writes, "more work") for _ in range(others))]
+    key = combined_input_key(AGENT, batch)
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        record_delivery_batch(conn, key, batch, agent=AGENT, created_at=_AT)
+    stopped = StoppedTurn("selection", (inbox_id,), "live")
+    assert await LaneRecords(writes, system_clock().now).cancel_turn(AGENT, stopped)
+    gap = unfinished_input_gap("meiva", "session", key, datetime.now(UTC))
+    _ = await _start(writes, tmp_path, "meiva", RecordScan(gaps=(gap,)))
+    assert _notes(writes) == [] and len(_gaps(writes)) == others
+
+
+@pytest.mark.parametrize("rest", ["unexplained", "stopped", "explained by a note", "unknown batch"])
+async def test_a_partly_completed_batch_is_reported_only_for_its_unexplained_rest(
+    tmp_path: Path, rest: str
+) -> None:
+    writes = fixture_host(tmp_path)
+    done, left = _killed_during_a_turn(writes, "meiva"), submit_chat(writes, "more work")
+    key = combined_input_key(AGENT, (done, left))
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _close_turn(conn, "meiva", (done,), completed=True)
+        if rest != "unknown batch":
+            record_delivery_batch(conn, key, (done, left), agent=AGENT, created_at=_AT)
+        running = (left,) if rest in ("stopped", "explained by a note") else ()
+        record_open_turn(conn, OpenTurn("meiva", None, "later", _AT, _AT, running))
+    if rest == "stopped":
+        stopped = StoppedTurn("selection", (left,), "later")
+        assert await LaneRecords(writes, system_clock().now).cancel_turn(AGENT, stopped)
+    gap = unfinished_input_gap("meiva", "session", key, datetime.now(UTC))
+    _ = await _start(writes, tmp_path, "meiva", RecordScan(gaps=(gap,)))
+    assert len(_notes(writes)) == (rest == "explained by a note")
+    assert len(_gaps(writes)) == (rest in ("unexplained", "unknown batch"))
 
 
 async def test_a_host_killed_while_it_stops_keeps_the_first_cause(tmp_path: Path) -> None:

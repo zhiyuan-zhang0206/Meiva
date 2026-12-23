@@ -31,6 +31,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_v
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_10 import (
     downgrade_to_version_10,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_11 import (
+    downgrade_to_version_11,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
     read_delivery_batches,
@@ -62,6 +65,7 @@ _TABLES = frozenset(
         "host_question_operations",
         "host_questions",
         "host_record_free_client",
+        "host_stopped_input",
         "publication_read_state",
         "schedules",
         "user_agent_label",
@@ -139,11 +143,11 @@ def test_activation_and_local_opens_reject_an_unstamped_database(tmp_path: Path)
     database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
     with closing(sqlite3.connect(database)) as conn:
         _ = conn.execute("PRAGMA user_version = 0")
-    with pytest.raises(SchemaVersionError, match="version 0, expected 11"):
+    with pytest.raises(SchemaVersionError, match="version 0, expected 12"):
         writes.activate(AGENT)
     for write in (False, True):
         with (
-            pytest.raises(SchemaVersionError, match="version 0, expected 11"),
+            pytest.raises(SchemaVersionError, match="version 0, expected 12"),
             writes.local_turn_transaction(AGENT, write=write),
         ):
             pytest.fail("An unstamped database reached the caller")
@@ -157,6 +161,7 @@ def test_activation_and_local_opens_reject_an_unstamped_database(tmp_path: Path)
         downgrade_to_version_8,
         downgrade_to_version_9,
         downgrade_to_version_10,
+        downgrade_to_version_11,
     ],
 )
 def test_an_earlier_database_migrates_to_the_fresh_schema(
@@ -171,7 +176,7 @@ def test_an_earlier_database_migrates_to_the_fresh_schema(
 
     assert AGENT_DB.migrate_existing(database, darwin=False, timeout_s=0)
     with AGENT_DB.read(database, timeout_s=0) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone() == (11,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (12,)
         assert _objects(conn) == fresh
         assert conn.execute("PRAGMA table_info(host_open_turn)").fetchall() == columns
 

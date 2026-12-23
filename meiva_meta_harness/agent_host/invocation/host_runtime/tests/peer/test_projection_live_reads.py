@@ -17,6 +17,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection imp
     RecordProfile,
     write_projection,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.settled_input import settle_stopped_inputs
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
@@ -135,6 +136,9 @@ async def test_handoff_counts_only_pending_inputs_and_excludes_autonomous_replie
     _record_turn(writes, "finished", finished)
     failed = submit_chat(writes, "failed input")
     _record_turn(writes, "failed", failed, failed=True)
+    stopped = submit_chat(writes, "stopped input")
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        settle_stopped_inputs(conn, (stopped,))
     pending = submit_chat(writes, "waiting input")
     for index in range(40):
         _record_turn(writes, f"autonomous {index}", None)

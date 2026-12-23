@@ -4,6 +4,10 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_11 import (
+    downgrade_to_version_11,
+)
+
 _DOWNGRADE = """
 DROP TABLE host_harness_process;
 CREATE TABLE host_harness_process (
@@ -19,5 +23,6 @@ PRAGMA user_version = 10;
 
 def downgrade_to_version_10(database: Path) -> None:
     """Turn a current agent.db back into a version 10 one with a recorded process."""
+    downgrade_to_version_11(database)
     with closing(sqlite3.connect(database)) as conn:
         _ = conn.executescript(_DOWNGRADE)

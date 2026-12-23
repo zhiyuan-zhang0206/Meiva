@@ -694,8 +694,11 @@ async def test_the_host_answers_at_once_while_every_database_open_takes_two_seco
         slow = home / SLOW_OPENS
         _ = slow.write_text("2", encoding="utf-8")
         health = asyncio.create_task(ask_for_health(client))
+        # About ten opens, one after another, and it may wait for those of other writers.
         sent = await client.post(
-            f"{base}/inbox", json={"operation_key": user_key("Do the work"), "content": "Do it"}
+            f"{base}/inbox",
+            json={"operation_key": user_key("Do the work"), "content": "Do it"},
+            timeout=120,
         )
         assert sent.status_code == 200, sent.text
         # The lane reads the message, admits it and records that it hands it over.

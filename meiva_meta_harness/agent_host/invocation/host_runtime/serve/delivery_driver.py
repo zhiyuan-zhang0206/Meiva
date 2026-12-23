@@ -75,6 +75,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     read_projected_turn_for_inbox,
     record_input_keys,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.settled_input import is_settled
 from meiva_meta_harness.agent_host.invocation.settlement.stop_note import (
     MAX_STOP_NOTES_IN_A_ROW,
     explains_inputs,
@@ -289,11 +290,7 @@ class HostDrivers:
         if not members:
             return frozenset()
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
-            return frozenset(
-                inbox_id
-                for inbox_id in members
-                if read_projected_turn_for_inbox(conn, inbox_id) is not None
-            )
+            return frozenset(inbox_id for inbox_id in members if is_settled(conn, inbox_id))
 
     async def _commit(
         self, agent: UUID, scan: RecordScan, analyses: RecordAnalysisBatch | None = None
@@ -514,11 +511,11 @@ class HostDrivers:
         return parked
 
     def _unsettled(self, agent: UUID) -> bool:
-        """Whether a turn is still open, or an offered input belongs to no projected turn."""
+        """Whether a turn is still open, or an offered input is not settled."""
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
             if read_open_turn(conn) is not None:
                 return True
-        return bool(self._unprojected_batches(agent))
+        return bool(self._unsettled_batches(agent))
 
     async def recover(
         self, agent: UUID, scan: RecordScan, analyses: RecordAnalysisBatch | None = None
@@ -529,7 +526,7 @@ class HostDrivers:
         stop = await asyncio.to_thread(self._mark_crashed, agent)
         committed = await self._commit(agent, replace(scan, gaps=()), analyses)
         unread = bool(scan.gaps or committed.gaps)
-        parked = await asyncio.to_thread(self._unprojected_batches, agent) if unread else ()
+        parked = await asyncio.to_thread(self._unsettled_batches, agent) if unread else ()
         if stop is not None:
             await asyncio.to_thread(self._settle_stop, agent, stop, parked)
         # After the note: it already explains the inputs of the turn it is about.
@@ -559,9 +556,11 @@ class HostDrivers:
             batches = read_delivery_batches(conn)
 
             def settled(inbox_ids: tuple[int, ...]) -> bool:
-                return explains_inputs(conn, inbox_ids) or any(
-                    read_projected_turn_for_inbox(conn, item) is not None for item in inbox_ids
-                )
+                if not inbox_ids:
+                    return False
+                unsettled = [item for item in inbox_ids if not is_settled(conn, item)]
+                # A note names the first input it is about, which is not always the first one here.
+                return not unsettled or explains_inputs(conn, unsettled)
 
             return tuple(
                 gap
@@ -569,13 +568,13 @@ class HostDrivers:
                 if (key := gap.unfinished_input) is None or not settled(batches.get(key, ()))
             )
 
-    def _unprojected_batches(self, agent: UUID) -> tuple[int, ...]:
+    def _unsettled_batches(self, agent: UUID) -> tuple[int, ...]:
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
             return tuple(
                 inbox_id
                 for batch in read_delivery_batches(conn).values()
                 for inbox_id in batch
-                if read_projected_turn_for_inbox(conn, inbox_id) is None
+                if not is_settled(conn, inbox_id)
             )
 
 
