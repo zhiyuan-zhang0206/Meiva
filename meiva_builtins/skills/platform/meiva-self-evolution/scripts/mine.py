@@ -165,11 +165,9 @@ def render(clusters: dict[str, list[Record]], empty: str = "") -> str:
 
 
 def _default_dataset(home: Path, now: datetime) -> Path:
-    from events_window import week_label
-
     out_dir = home / "self_evolution" / "dataset"
     out_dir.mkdir(parents=True, exist_ok=True)
-    return out_dir / f"{week_label(now)}.jsonl"
+    return out_dir / f"{now.astimezone(UTC).date().isoformat()}.jsonl"
 
 
 # meiva:note

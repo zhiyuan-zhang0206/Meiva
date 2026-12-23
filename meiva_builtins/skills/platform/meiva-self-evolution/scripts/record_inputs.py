@@ -7,8 +7,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import NamedTuple, TypedDict
 
-from audit import LeakPaths
-
 Event = tuple[str, Mapping[str, object]]
 
 
@@ -120,7 +118,6 @@ class RunInputs:
     meta: AgentMeta
     transcript: tuple[TranscriptRow, ...]
     skills_touched: tuple[str, ...]
-    leak_paths: LeakPaths | None = None
 
 
 def inbound_facts(rows: Sequence[Inbound]) -> tuple[InboundFact, ...]:

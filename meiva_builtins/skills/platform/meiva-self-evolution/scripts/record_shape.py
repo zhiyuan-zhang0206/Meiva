@@ -1,8 +1,7 @@
 # meiva:note
 # The shape of one self-evolution dataset record, in one owner: `record.build_record` fills the
-# body, `window_records.annotated_record` adds the code-body counters, and every reader of a
-# record holds this type instead of `dict[str, Any]` (`label`, `rubric`, `mine`, `scan_report`,
-# `daily_scan`, `evaluate`). It is pure data: these types say what a record carries and nothing
+# body, and every reader of a record holds this type instead of `dict[str, Any]` (`label`,
+# `mine`). It is pure data: these types say what a record carries and nothing
 # else. The one check of a record read from a file happens where that file is read
 # (`mine._read_record`), so the modules that decide over an already-built record import the shape
 # alone and pay nothing for it.
@@ -19,14 +18,6 @@ from record_inputs import TranscriptLine
 class PeerFeedback(TypedDict):
     from_agent: int
     content: str
-
-
-# meiva:note
-# One attempted result-separation bypass found in the run's executed code.
-class LeakAuditEntry(TypedDict):
-    surface: str
-    evidence: str
-    tool: str | None
 
 
 # meiva:note
@@ -77,11 +68,6 @@ class RecordBody(TypedDict):
     compactions: int
     terminated: bool
     duration_s: float
-    builtin_help_calls: NotRequired[int]
-    builtin_help_on_meiva: NotRequired[int]
-    subprocess_calls: NotRequired[int]
-    leak_audit: NotRequired[list[LeakAuditEntry]]
-    invalidated: NotRequired[bool]
     evidence: NotRequired[Evidence]
     evidence_grade: NotRequired[str]
     unknown_reason: NotRequired[str | None]

@@ -19,18 +19,16 @@ usage is exactly what makes them valuable, and exactly what makes them hard:
 
 - **Real data, no ground truth.** A real trace carries no answer key. The
   labeler (`meiva_builtins/skills/platform/meiva-self-evolution/scripts/label.py`) only detects visible breakage (corrections,
-  re-prompts, exec failures) and the rubric scores proxy
-  signals (completion, efficiency), not correctness. Nothing in a trace says
+  re-prompts, exec failures), not correctness. Nothing in a trace says
   "this was the right output".
 - **Representative cases are naturally scarce.** Real usage is long-tailed:
   most runs exercise a few common patterns; the interesting ones — the
   failed/fumbled runs worth re-running — are rare. Scarcity is structural,
   not a collection bug. Treat it as a budget on how many measurements the
   loop can afford, not a problem to engineer away.
-- **Measurement is comparative.** With no absolute truth, a score means
-  something only as a delta: the same case under the old skill vs the edited
-  skill. That is why the loop re-runs the same case set, not fresh tasks
-  every round.
+- **Judgment is comparative.** With no absolute truth, a run is judged only
+  against another: the same case under the old skill vs the edited skill. That
+  is why the loop re-runs the same case set, not fresh tasks every round.
 
 ## Eval cases are first-class citizens
 
@@ -64,15 +62,15 @@ is cheaper than trusting a measurement built on a weak one.
 The loop runs a case set by spawning one fresh agent per case
 (`meiva.agents.spawn`), so each agent starts from the current skill text with no
 memory of prior runs. Spawn the whole batch up front, let the agents run, then
-score them. Each agent receives its case's task prompt and nothing else — no
+read them. Each agent receives its case's task prompt and nothing else — no
 hints, no context from the original run.
 
 ## Trace audit: fine-grained, anti-cheat by structure
 
-The audit reads the resulting trace, not just the score: what the agent
+The audit reads the whole resulting trace, not just the final answer: what the agent
 actually did — tools called, files read, messages sent — is checked against
 what the task intended. A fine-grained audit is the only defense against a
-score that looks right for the wrong reason.
+result that looks right for the wrong reason.
 
 The audit structure is layered; each layer has one responsibility and one
 leak boundary. The goal is not a complete proof of no-cheating (not
@@ -100,11 +98,10 @@ case-running agent could see the answer instead of doing the work:
    original run's artifacts.
 
 Spawned eval agents are ordinary cluster agents: nothing isolates their memory,
-network or file access from these surfaces. `scripts/audit.py` scans the code an
-eval run executed for reads of them.
+network or file access from these surfaces.
 
 Rule of thumb: **anything an eval agent can read that a fresh user could not
 read before attempting the task is a leak.** The per-run audit is a pass over
 the agent's tool calls and touched files looking for the three leak surfaces;
-a run that touched one is invalidated (or its score read with the caveat),
+a run that touched one is invalidated (or read with the caveat),
 and the leak is fixed at its layer — never by blaming the agent.

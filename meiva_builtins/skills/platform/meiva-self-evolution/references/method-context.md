@@ -12,7 +12,7 @@ weights:
 | ML concept | Self-evolution equivalent |
 |-----------|--------------------------|
 | Forward pass | Agent runs task with current skill |
-| Loss | `rubric.py` scores (completion + efficiency) |
+| Loss | A person compares the runs before and after on the same tasks |
 | **Backward pass (gradient)** | **Ask the agent directly: "what should change?"** |
 | Weight update | Edit the skill text |
 

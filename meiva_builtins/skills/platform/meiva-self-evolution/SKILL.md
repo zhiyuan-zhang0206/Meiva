@@ -39,8 +39,7 @@ replaying a task is optional and never the default.
 
 When a concrete proposal warrants replay, read [evaluation loop](references/evaluation-loop.md)
 and the [evaluation sub-skill](evaluation/SKILL.md). Only replay-safe read/compute
-cases are eligible. Record invalid runs and isolation limits, and pair proxy
-scores with task-correctness evidence.
+cases are eligible. Record invalid runs and isolation limits.
 
 ## Principles
 
@@ -54,6 +53,6 @@ scores with task-correctness evidence.
 - **Attribution is a suspicion.** Confirm it by reading the real trace before
   claiming a skill caused a regression.
 - **Bias to a concrete fix.** A finding without a specific edit is not done.
-- **Measure edits, don't guess.** In the evaluation loop, keep a skill edit
-  only if the rubric score rises on the same tasks — the dataset is the judge,
-  not your intuition.
+- **Compare edits, don't guess.** In the evaluation loop, keep a skill edit
+  only if a person reading the before and after runs of the same tasks finds
+  the after runs better, not on your intuition.

@@ -136,7 +136,7 @@ Write `$MEIVA_HOME/self_evolution/reports/<window>.md`:
 1. **Dataset** — runs collected in the batch or Monday summary (ok / fumbled / failed), batches accrued.
 2. **Changes** — skills/features that changed in the active window.
 3. **Findings** — per confirmed regression: skill, real run ids, root cause,
-   the fix, and (if run) re-run scores. Mark fixes you are opening as PRs.
+   the fix, and (if run) the before/after comparison. Mark fixes you are opening as PRs.
 4. **No-signal changes** — changes with no related regression, so the next
    batch or Monday summary knows they were checked.
 
