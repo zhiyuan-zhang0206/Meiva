@@ -82,7 +82,7 @@ def _peer_roster(node: str, agents: tuple[UUID, ...]) -> httpx.Response:
         )
         for agent in agents
     )
-    reply = LocalRosterSnapshot(node=node, agents=rows, parents={}, workers=())
+    reply = LocalRosterSnapshot(node=node, agents=rows, parents={}, parentless=agents, workers=())
     return httpx.Response(200, stream=httpx.ByteStream(reply.wire()))
 
 

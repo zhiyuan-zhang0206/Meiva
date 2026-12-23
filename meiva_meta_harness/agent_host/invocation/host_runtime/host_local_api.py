@@ -48,6 +48,8 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.contracts 
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.lineage import (
     effective_parents,
+    lineage,
+    named_agents,
     nest_observations,
     nest_rows,
 )
@@ -167,6 +169,8 @@ class LocalRosterSnapshot(BaseModel):
         default_factory=dict[UUID7, UUID7], exclude_if=_nothing_nested
     )
     """The parents the user set; absent from the wire while there are none."""
+    parentless: tuple[UUID7, ...] = ()
+    """The Agents `parents` was asked about that this Host has and no Agent created."""
     workers: tuple[WorkerObservation, ...]
 
     @model_validator(mode="after")
@@ -379,6 +383,10 @@ class HostLocalAPI:
                 birth[agent] = identity.parent
         return birth, nested
 
+    # meiva:note
+    # A roster answer grows with what it shows, not with the registry: it carries the birth
+    # edges above the Agents it mentions, and every nesting (the user writes those one by one).
+    # A chain that leaves this Host is finished by the reader, which asks `local_births`.
     async def local_roster(self, focus: RosterFocus | None) -> LocalRosterSnapshot:
         slots = asyncio.Semaphore(8)
 
@@ -397,11 +405,37 @@ class HostLocalAPI:
             agents = tuple(item for item in results if item is not None)
             birth, nested = await asyncio.to_thread(self._local_links)
             linked = effective_parents(birth, nested)
-            roots = tuple(sorted(set(linked.values()) - linked.keys() - {a.agent for a in agents}))
+            tops = set(linked.values()) - linked.keys() - {a.agent for a in agents}
+            # Nothing is above a top this Host has, and it is not listed: no row anywhere
+            # counts its hidden workers. Another Host's Agent may be listed there.
+            here = await asyncio.to_thread(self.writes.read_hosted, tuple(tops))
+            roots = tuple(sorted(tops - here.keys()))
             workers = await self.local_children(*roots) if roots else ()
+            named = {*named_agents(agents, workers), *nested, *nested.values()}
+            known = await asyncio.to_thread(self._births_above, named, birth)
         return LocalRosterSnapshot(
-            node=self.node, agents=agents, workers=workers, parents=birth, nested=nested
+            node=self.node,
+            agents=agents,
+            workers=workers,
+            parents={child: parent for child, parent in known.items() if parent is not None},
+            nested=nested,
+            parentless=tuple(sorted(child for child, parent in known.items() if parent is None)),
         )
+
+    async def local_births(self, agents: Set[UUID]) -> dict[UUID, UUID | None]:
+        """Who created `agents` and the Agents above them, as far as this Host knows."""
+
+        def read() -> dict[UUID, UUID | None]:
+            return self._births_above(agents, self._local_links()[0])
+
+        return await asyncio.to_thread(read)
+
+    def _births_above(
+        self, agents: Set[UUID], birth: Mapping[UUID, UUID]
+    ) -> dict[UUID, UUID | None]:
+        found = lineage(agents, birth)
+        here = self.writes.read_hosted(tuple(found - birth.keys()))
+        return {one: birth.get(one) for one in found if one in birth or one in here}
 
     # meiva:note
     # The roster's own rows: every local Agent except hidden workers, which reach the roster as
@@ -490,8 +524,10 @@ def roster_answer(
     focus: RosterFocus | None,
     snapshots: tuple[LocalRosterSnapshot, ...],
     unavailable_hosts: tuple[str, ...],
+    births: Mapping[UUID, UUID | None] | None = None,
 ) -> JSONAnswer:
-    birth: dict[UUID, UUID] = {}
+    """`births` adds what was asked for beyond the snapshots' own edges."""
+    birth = {child: parent for child, parent in (births or {}).items() if parent is not None}
     nested: dict[UUID, UUID] = {}
     for snapshot in snapshots:
         birth.update(snapshot.parents)

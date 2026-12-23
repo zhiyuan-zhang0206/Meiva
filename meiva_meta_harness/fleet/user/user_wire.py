@@ -16,6 +16,7 @@ USER_DIRECTORY_PATH = "/host-local/user-peer-directory"
 USER_ROSTER_PATH = "/host-local/user-peer-roster"
 USER_NOTIFICATIONS_PATH = "/host-local/user-peer-notifications"
 USER_SUBTREE_PATH = "/host-local/user-peer-subtree"
+USER_BIRTHS_PATH = "/host-local/user-peer-births"
 MAX_USER_REQUEST = 64 << 10
 MAX_USER_REPLY = 8 << 20
 
@@ -73,6 +74,18 @@ class PeerSubtreeRequest(_PeerRosterRequest):
     """One host's request for the descendants of some Agents that another host runs."""
 
     roots: Annotated[tuple[UUID, ...], Field(min_length=1)]
+
+
+class PeerBirthsRequest(_PeerRosterRequest):
+    """Who created these Agents, asked of every host: the reader does not know which has them."""
+
+    agents: Annotated[tuple[UUID, ...], Field(min_length=1)]
+
+
+class PeerBirthsReply(_Wire):
+    node: HostID
+    births: dict[UUID7, UUID7 | None]
+    """The creator of each asked Agent this host knows of, and of those above it; None for none."""
 
 
 class PeerNotificationsRequest(_PeerRosterRequest):

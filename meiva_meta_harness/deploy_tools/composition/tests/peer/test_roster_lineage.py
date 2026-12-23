@@ -7,6 +7,7 @@ from threading import Lock
 from typing import NotRequired, TypedDict
 from uuid import UUID
 
+import httpx
 from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
@@ -37,6 +38,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.lineage import (
+    named_agents,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     UserActivity,
     WorkerIdentity,
@@ -48,6 +52,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roste
 )
 from meiva_meta_harness.deploy_tools.composition.host_process import agent_nester
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
+from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
+from meiva_meta_harness.fleet.ask import PULL_TIMEOUT_S
+from meiva_meta_harness.fleet.user.user_relay import UserRelay
+from meiva_meta_harness.fleet.user.user_wire import USER_BIRTHS_PATH
 
 
 class _Parent(TypedDict):
@@ -68,6 +76,7 @@ class _Roster(TypedDict):
 
 _ROSTER = TypeAdapter(_Roster)
 _ROWS = TypeAdapter(list[_Row])
+_SECONDS = TypeAdapter(float)
 _CEO = UUID("0190a000-0000-7000-8000-000000000101")
 _LEAD = UUID("0190a000-0000-7000-8000-000000000102")
 _WORKER = UUID("0190a000-0000-7000-8000-000000000103")
@@ -166,7 +175,13 @@ class _Host:
 
 
 def _host(
-    home: Path, node: str, born: Mapping[UUID, UUID | None], running: frozenset[UUID]
+    home: Path,
+    node: str,
+    born: Mapping[UUID, UUID | None],
+    running: frozenset[UUID],
+    *,
+    hidden: frozenset[UUID] = frozenset(),
+    stopped: frozenset[UUID] = frozenset(),
 ) -> _Host:
     """A Host on real databases, having the Agents of `born`, each with its birth parent."""
     database = home / "state" / "host.db"
@@ -175,7 +190,7 @@ def _host(
             home / "state" / "agents",
             database,
             CLUSTER,
-            frozenset({"mini", "air"}),
+            frozenset({"mini", "air", "other"}),
             node,
             False,
             2,
@@ -189,15 +204,22 @@ def _host(
     registry.seed(source_sha256="fixture")
     workers: dict[UUID, WorkerIdentity] = {}
     for agent, parent in born.items():
-        entry = AgentConfig(agent=agent, workspace=home, activate=True, parent=parent)
+        entry = AgentConfig(
+            agent=agent,
+            workspace=home,
+            activate=True,
+            parent=parent,
+            display_to_user=agent not in hidden,
+        )
         registry.register(entry)
         (home / "state" / "agents" / str(agent)).mkdir()
         writes.activate(agent)
         if (identity := worker_identity(entry)) is not None:
             workers[agent] = identity
+    live = tuple(agent for agent in born if agent not in stopped)
     activity = UserActivity(
         writes,
-        dict.fromkeys(born, Harness.CLAUDE_CODE),
+        dict.fromkeys(live, Harness.CLAUDE_CODE),
         lambda _agent: None,
         background(),
         {},
@@ -208,7 +230,7 @@ def _host(
     api = HostLocalAPI(
         writes=writes,
         apply=_unused_apply,
-        local_agents=lambda: tuple(born),
+        local_agents=lambda: live,
         activity=activity.read,
         local_children=activity.children,
         workers=workers,
@@ -260,6 +282,110 @@ async def test_nestings_that_close_a_cycle_leave_the_birth_record(tmp_path: Path
     assert _parents(list(rows.values())) == {str(_A): None, str(_B): str(_A), str(_C): None}
     # The user still sees the link that does not count, to take it off.
     assert rows[str(_A)].get("nested_under") == str(_B)
+
+
+async def test_a_chain_through_an_unlisted_agent_on_another_host_is_asked_for_when_needed(
+    tmp_path: Path,
+) -> None:
+    # On `air`, the listed `_A` was born of an unlisted Agent of `mini`, born of `other`'s `_C`.
+    middle = UUID("0190d000-0000-7000-8000-000000000004")
+    root = UUID("0190d000-0000-7000-8000-000000000005")
+    # A finished tree of `mini` that no row anywhere leads to.
+    finished, its_worker = (
+        UUID("0190d000-0000-7000-8000-000000000006"),
+        UUID("0190d000-0000-7000-8000-000000000007"),
+    )
+    hosts = {
+        "air": _host(tmp_path / "air", "air", {_A: middle}, frozenset({_A})),
+        "mini": _host(
+            tmp_path / "mini",
+            "mini",
+            {root: None, middle: _C, finished: None, its_worker: finished},
+            frozenset(),
+            hidden=frozenset({its_worker}),
+            stopped=frozenset({finished, middle}),
+        ),
+        "other": _host(tmp_path / "other", "other", {_C: None}, frozenset()),
+    }
+    offline: set[str] = set()
+    relays: dict[str, UserRelay] = {}
+
+    async def peer(request: httpx.Request) -> httpx.Response:
+        if request.url.host in offline:
+            raise httpx.ConnectError("peer offline", request=request)
+        routes = relays[request.url.host].routes()
+        route = next(one for one in routes if one.path == request.url.path)
+        status, body, _ = await route.handler(request.content)
+        return httpx.Response(status, stream=httpx.ByteStream(body))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(peer)) as client:
+        exchange = AgentMessagePeerExchange(client, lambda node: httpx.URL(f"https://{node}"))
+        for node, one in hosts.items():
+            relays[node] = UserRelay(one.api, exchange, frozenset(hosts))
+
+        async def parents() -> dict[str, str | None]:
+            status, body, _ = await relays["air"].live_roster(b"{}")
+            assert status == 200
+            return _parents(_ROSTER.validate_json(body)["agents"])
+
+        answer = await hosts["mini"].api.local_roster(None)
+        assert [row.agent for row in answer.agents] == [root]
+        assert not {finished, its_worker} & {*named_agents((), answer.workers), *answer.parents}
+
+        expected = {str(_A): str(_C), str(_C): None, str(root): None}
+        assert await parents() == expected
+
+        offline.add("mini")
+        assert (await parents())[str(_A)] == str(_C)
+        offline.clear()
+
+        # A nesting changes, so it is not remembered the way a birth is.
+        await hosts["mini"].nest(middle, root)
+        assert await parents() == expected | {str(_A): str(root)}
+        await hosts["mini"].nest(middle, None)
+        assert await parents() == expected
+
+
+async def test_a_parent_no_host_knows_is_asked_for_until_every_host_has_answered(
+    tmp_path: Path,
+) -> None:
+    lost = UUID("0190d000-0000-7000-8000-000000000008")
+    air = _host(tmp_path / "air", "air", {_A: None}, frozenset())
+    mini = _host(tmp_path / "mini", "mini", {_B: None}, frozenset())
+    asked: list[float] = []
+    failing = True
+
+    async def peer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == USER_BIRTHS_PATH:
+            asked.append(_SECONDS.validate_python(request.extensions["timeout"]["read"]))
+            if failing:
+                return httpx.Response(503)
+        routes = relays["mini"].routes()
+        route = next(one for one in routes if one.path == request.url.path)
+        status, body, _ = await route.handler(request.content)
+        return httpx.Response(status, stream=httpx.ByteStream(body))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(peer)) as client:
+        exchange = AgentMessagePeerExchange(client, lambda node: httpx.URL(f"https://{node}"))
+        hosts = frozenset({"air", "mini"})
+        relays = {
+            node: UserRelay(one.api, exchange, hosts)
+            for node, one in (("air", air), ("mini", mini))
+        }
+        await air.nest(_A, lost)
+
+        async def read() -> int:
+            asked.clear()
+            status, _, _ = await relays["air"].live_roster(b"{}")
+            assert status == 200
+            return len(asked)
+
+        assert await read() == 1
+        # The rounds after the roster get what is left of its deadline, not a new one.
+        assert asked[0] < PULL_TIMEOUT_S
+        failing = False
+        assert await read() == 1
+        assert await read() == 0
 
 
 async def test_taking_a_nesting_off_returns_the_agent_to_where_it_was_born(tmp_path: Path) -> None:
