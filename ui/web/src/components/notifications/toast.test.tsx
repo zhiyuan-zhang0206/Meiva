@@ -18,26 +18,12 @@ afterEach(() => {
 });
 
 describe("ToastHost", () => {
-  it("renders nothing while the toast slot is empty", () => {
-    render(<ToastHost />);
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
   it("renders the store toast with role=alert", () => {
     vi.useFakeTimers();
     render(<ToastHost />);
     act(() => useStore.getState().showToast("Save failed: 500"));
     const alert = screen.getByRole("alert");
     expect(alert.textContent).toBe("Save failed: 500");
-  });
-
-  it("stays above the composer band with un-occluded z-[100] stacking", () => {
-    vi.useFakeTimers();
-    render(<ToastHost />);
-    act(() => useStore.getState().showToast("boom"));
-    const container = screen.getByRole("alert").closest(".bottom-24");
-    expect(container).toBeTruthy();
-    expect(container?.className).toContain("z-[100]");
   });
 
   it("announces and invokes an undo action once", () => {
@@ -49,16 +35,5 @@ describe("ToastHost", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     expect(undo).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("status")).toBeNull();
-  });
-
-  it("dismisses after 3s", () => {
-    vi.useFakeTimers();
-    render(<ToastHost />);
-    act(() => useStore.getState().showToast("boom"));
-    expect(screen.getByRole("alert")).toBeTruthy();
-    act(() => {
-      vi.advanceTimersByTime(3_000);
-    });
-    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

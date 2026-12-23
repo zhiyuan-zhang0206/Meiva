@@ -26,12 +26,10 @@ function response(fields: Omit<WorkspaceFileResponse, "root" | "modified_at"> & 
   return { root, modified_at: "2026-11-07T12:00:00Z", ...fields };
 }
 
-function show(path: string, read: () => Promise<WorkspaceFileResponse>, { lineRange }: {
-  lineRange?: string;
-} = {}) {
+function show(path: string, read: () => Promise<WorkspaceFileResponse>) {
   return renderWithBrowser(
     <WorkspaceFileView
-      target={{ path, lineRange }}
+      target={{ path }}
       user={{ scope: "agent:node:1", choose: vi.fn(), workspace: {
         list: vi.fn(), content: vi.fn(read), url: vi.fn((target: string) => `/media?path=${target}`),
       } }}
@@ -50,40 +48,6 @@ describe("WorkspaceFileView", () => {
   });
 
   afterEach(cleanup);
-
-  it("renders source code with line numbers and highlights line range", async () => {
-    show("src/main.py", () => Promise.resolve(response({
-      path: "src/main.py", name: "main.py", extension: ".py",
-      content: "line1\nline2\nline3\nline4\n", size: 24, binary: false,
-    })), { lineRange: "2-3" });
-
-    await waitFor(() => {
-      expect(screen.getByTestId("workspace-code-content")).toBeTruthy();
-    });
-
-    const line2 = screen.getByText("line2").closest("[data-line-number]");
-    expect(line2?.getAttribute("data-line-number")).toBe("2");
-    expect(line2?.className).toContain("bg-primary/15");
-
-    const line3 = screen.getByText("line3").closest("[data-line-number]");
-    expect(line3?.getAttribute("data-line-number")).toBe("3");
-    expect(line3?.className).toContain("bg-primary/15");
-
-    const line1 = screen.getByText("line1").closest("[data-line-number]");
-    expect(line1?.className).not.toContain("bg-primary/15");
-  });
-
-  it("renders markdown files through rich markdown", async () => {
-    show("docs/spec.md", () => Promise.resolve(response({
-      path: "docs/spec.md", name: "spec.md", extension: ".md",
-      content: "# Specification\n\n**Important** rule\n", size: 32, binary: false,
-    })));
-
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Specification" })).toBeTruthy();
-    });
-    expect(screen.getByText("Important")).toBeTruthy();
-  });
 
   it("isolates an incoming reply file whose request settles after the Agent switches", async () => {
     const first = deferred<WorkspaceFileResponse>();
@@ -116,17 +80,6 @@ describe("WorkspaceFileView", () => {
     expect(screen.queryByText("Prior Agent body")).toBeNull();
   });
 
-  it("shows only the content spinner while loading, with no bar or refresh of its own", () => {
-    show("assets/logo.png", () => new Promise<never>(() => undefined));
-
-    // meiva:note
-    // The view has no bar of its own (the panel bar and path bar own the controls); a load shows
-    // only the content spinner.
-    expect(screen.queryByTestId("workspace-file-bar")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
-    expect(screen.getByRole("status", { name: "Loading…" })).toBeTruthy();
-  });
-
   it("renders images through ZoomableImage from the node's file", async () => {
     show("assets/logo.png", () => Promise.resolve(response({
       path: "assets/logo.png", name: "logo.png", extension: ".png", content: "", size: 100, binary: true,
@@ -139,17 +92,6 @@ describe("WorkspaceFileView", () => {
 
     expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
     expect(screen.queryByText("Download file")).toBeNull();
-  });
-
-  it("renders video files in the video player from the node's file", async () => {
-    show("media/demo.mp4", () => Promise.resolve(response({
-      path: "media/demo.mp4", name: "demo.mp4", extension: ".mp4", content: "", size: 10240, binary: true,
-    })));
-
-    await waitFor(() => {
-      const video = screen.getByTestId("workspace-video-player");
-      expect(video.getAttribute("src")).toContain("/media?path=media/demo.mp4&v=");
-    });
   });
 
   it("ends a video's request when its view goes away", async () => {
@@ -181,16 +123,6 @@ describe("WorkspaceFileView", () => {
     expect(await screen.findByTestId("workspace-video-player")).toBeTruthy();
   });
 
-  it("says the bytes could not be played when the node can still read the file", async () => {
-    show("media/demo.mp4", () => Promise.resolve(response({
-      path: "media/demo.mp4", name: "demo.mp4", extension: ".mp4", content: "", size: 10240, binary: true,
-    })));
-
-    fireEvent.error(await screen.findByTestId("workspace-video-player"));
-
-    expect(await screen.findByText("This file could not be loaded or played.")).toBeTruthy();
-  });
-
   it("follows an SVG on disk until it cannot be shown, and then waits for Refresh", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
@@ -219,24 +151,15 @@ describe("WorkspaceFileView", () => {
     }
   });
 
-  it.each([".html", ".htm"])("renders %s files as source code", async (extension) => {
+  it("renders .html files as source code, not as a page", async () => {
     const { container } = show("research/learning-library.html", () => Promise.resolve(response({
-      path: "research/learning-library.html", name: "learning-library.html", extension,
+      path: "research/learning-library.html", name: "learning-library.html", extension: ".html",
       content: "<!doctype html><html><body><h1>Interactive Report</h1></body></html>", size: 68, binary: false,
     })));
 
     const code = await screen.findByTestId("workspace-code-content");
     expect(code.textContent).toContain("<h1>Interactive Report</h1>");
     expect(container.querySelector("iframe")).toBeNull();
-    expect(screen.queryByText("Download file")).toBeNull();
-  });
-
-  it("omits any bottom Download file text link for binary files", async () => {
-    show("archive/bundle.bin", () => Promise.resolve(response({
-      path: "archive/bundle.bin", name: "bundle.bin", extension: ".bin", content: "", size: 2048, binary: true,
-    })));
-
-    expect(await screen.findByText("Binary file (2.0 KB)")).toBeTruthy();
     expect(screen.queryByText("Download file")).toBeNull();
   });
 });

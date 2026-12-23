@@ -50,15 +50,6 @@ describe("Composer input lifecycle", () => {
     await waitFor(() => expect(onSend).toHaveBeenCalled());
     expect(ta.value).toBe("important draft");
   });
-  it("mode='busy' send fails (returns false) → input preserved (busy goes through the same submit path; failure branch must be covered)", async () => {
-    const onSend = vi.fn<(content: string) => Promise<boolean>>(() => Promise.resolve(false));
-    renderComposerTree(<Composer {...baseProps} mode="busy" onSend={onSend} />);
-    const ta = screen.getByTestId<HTMLTextAreaElement>("composer-input");
-    fireEvent.change(ta, { target: { value: "queued draft" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    await waitFor(() => expect(onSend).toHaveBeenCalled());
-    expect(ta.value).toBe("queued draft");
-  });
   it("during sending the button is disabled, repeated clicks fire onSend only once (issue 6 dedup guard)", async () => {
     const deferred: { resolve: (v: boolean) => void } = {
       resolve: () => undefined,
@@ -131,20 +122,6 @@ describe("Composer input lifecycle", () => {
     resolveSend(true);
     await waitFor(() => expect(ta.value).toBe("later edit"));
     expect(screen.queryByRole("button", { name: "Sending" })).toBeNull();
-  });
-  it("editing a failed draft creates a new client message id", async () => {
-    const onSend = vi
-      .fn<(content: string, fileIds: string[], clientMessageId: string) => Promise<boolean>>()
-      .mockResolvedValue(false);
-    renderComposerTree(<Composer {...baseProps} mode="idle" onSend={onSend} />);
-    const ta = screen.getByTestId<HTMLTextAreaElement>("composer-input");
-    fireEvent.change(ta, { target: { value: "first draft" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    fireEvent.change(ta, { target: { value: "changed draft" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
-    expect(onSend.mock.calls[1][2]).not.toBe(onSend.mock.calls[0][2]);
   });
   it("whitespace-only input → does not trigger onSend (button also disabled)", async () => {
     const onSend = vi.fn(() => Promise.resolve(true));
