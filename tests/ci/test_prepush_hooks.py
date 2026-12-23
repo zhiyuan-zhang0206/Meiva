@@ -244,11 +244,8 @@ def test_missing_python_env(checkout: Path) -> None:
     assert "executed" not in result.stdout
 
 
-@pytest.mark.parametrize(
-    "status",
-    [7],
-)
-def test_real_command_status_propagates(checkout: Path, status: int) -> None:
+def test_real_command_status_propagates(checkout: Path) -> None:
+    status = 7
     result = run_guard(checkout, code=f"print('executed'); raise SystemExit({status})")
     assert result.returncode == status
     assert "executed" in result.stdout

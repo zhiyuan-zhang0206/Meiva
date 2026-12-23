@@ -38,12 +38,11 @@ def _case(file: str, name: str = "test_it", outcome: str = "") -> str:
 # ── counting ────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize(
-    ("test_file", "bucket"),
-    [("meiva/support/packages/tests/area/test_b.py", "meiva/support/packages/tests")],
-)
-def test_a_test_file_is_counted_under_its_tests_directory(test_file: str, bucket: str) -> None:
-    assert shard_counts.bucket_of(test_file) == bucket
+def test_a_test_file_is_counted_under_its_tests_directory() -> None:
+    assert (
+        shard_counts.bucket_of("meiva/support/packages/tests/area/test_b.py")
+        == "meiva/support/packages/tests"
+    )
 
 
 def test_junit_counts_tests_skips_and_failures_per_directory(tmp_path: Path) -> None:

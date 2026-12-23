@@ -185,18 +185,12 @@ def test_eslint_lints_just_the_changed_files(eslint_repo: tuple[Path, Path]) -> 
     assert _tool_calls(calls, "node") == []
 
 
-@pytest.mark.parametrize(
-    "setup_path",
-    ["ui/web/eslint.config.mjs"],
-)
-def test_eslint_setup_change_lints_the_whole_project(
-    eslint_repo: tuple[Path, Path], setup_path: str
-) -> None:
+def test_eslint_setup_change_lints_the_whole_project(eslint_repo: tuple[Path, Path]) -> None:
     # meiva:note
     # The config, local rules and dependencies decide the verdict of files
     # that did not change, so editing one of them (even next to a source file) is a full run.
     repo, calls = eslint_repo
-    result = _run_eslint_script(repo, calls, "ui/web/src/a.tsx", setup_path)
+    result = _run_eslint_script(repo, calls, "ui/web/src/a.tsx", "ui/web/eslint.config.mjs")
     assert result.returncode == 0, result.stderr
     assert _tool_calls(calls, "pnpm") == ["pnpm run lint"]
     assert _tool_calls(calls, "node") == []

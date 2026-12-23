@@ -6,8 +6,6 @@ import pathlib
 import subprocess
 import sys
 
-import pytest
-
 from scripts.structure import placement
 from scripts.structure.tests.patch_repo import make_repo, write
 
@@ -23,18 +21,12 @@ def _pytest_child_env() -> dict[str, str]:
     return env
 
 
-@pytest.mark.parametrize(
-    "package_tests",
-    [False],
-)
-def test_pytest_importlib_relative_imports_match_ast_with_or_without_test_initializer(
-    tmp_path: pathlib.Path, package_tests: bool
+def test_pytest_importlib_relative_imports_match_ast_without_test_initializer(
+    tmp_path: pathlib.Path,
 ) -> None:
     root = make_repo(tmp_path)
     initializer = "from .retry import backoff as local_backoff\n"
     write(root, "base/net/__init__.py", initializer)
-    if package_tests:
-        write(root, "base/net/tests/__init__.py", "")
     rel = "base/net/tests/test_relative.py"
     text = (
         "from .. import retry as subject\n"

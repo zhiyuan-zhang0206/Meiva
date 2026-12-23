@@ -169,12 +169,8 @@ def test_the_clean_idioms_produce_no_finding(suite: Suite) -> None:
     assert not clean & (set(run.named) | set(run.properties))
 
 
-@pytest.mark.parametrize(
-    "xdist",
-    [True],
-)
-def test_fail_mode_reds_only_the_leakers_at_their_own_teardown(suite: Suite, xdist: bool) -> None:
-    run = suite.run(mode="fail", xdist=xdist, plugins=_ROOT_STACK)
+def test_fail_mode_reds_only_the_leakers_at_their_own_teardown(suite: Suite) -> None:
+    run = suite.run(mode="fail", xdist=True, plugins=_ROOT_STACK)
     assert run.bad() == set(LEAKERS)
     assert {run.outcomes[name] for name in LEAKERS} == {"error"}
     assert not run.bad() & VICTIMS, "the state was put back before the victims ran"

@@ -74,23 +74,15 @@ def test_repository_workflows_have_paths_or_justified_exemptions() -> None:
     assert_workflow_paths(WORKFLOWS)
 
 
-@pytest.mark.parametrize(
-    "trigger",
-    ["push"],
-)
-def test_unfiltered_event_forms_are_detected(tmp_path: Path, trigger: str) -> None:
+def test_an_unfiltered_push_is_detected(tmp_path: Path) -> None:
     workflow = tmp_path / "example.yml"
-    workflow.write_text(f"on: {trigger}\n")
+    workflow.write_text("on: push\n")
     assert unfiltered_events(workflow)
 
 
-@pytest.mark.parametrize(
-    "trigger",
-    ["\n  pull_request:\n    paths: ['src/**']"],
-)
-def test_filtered_and_out_of_scope_events_are_accepted(tmp_path: Path, trigger: str) -> None:
+def test_a_path_filtered_pull_request_is_accepted(tmp_path: Path) -> None:
     workflow = tmp_path / "example.yml"
-    workflow.write_text(f"on: {trigger}\n")
+    workflow.write_text("on: \n  pull_request:\n    paths: ['src/**']\n")
     assert not unfiltered_events(workflow)
 
 

@@ -102,12 +102,8 @@ def test_static_and_native_ownership_partition_collection_and_keep_local_fixture
     assert "3 passed" in result.stdout
 
 
-@pytest.mark.parametrize(
-    "path",
-    ["tools/tests/escape"],
-)
-def test_static_selection_refuses_unowned_and_escaping_paths(owned_tree: Path, path: str) -> None:
+def test_static_selection_refuses_an_escaping_path(owned_tree: Path) -> None:
     (owned_tree / "tools/tests/escape").symlink_to(owned_tree / "native", target_is_directory=True)
-    result = _run(owned_tree, "--test-environment=static", path)
+    result = _run(owned_tree, "--test-environment=static", "tools/tests/escape")
     assert result.returncode == pytest.ExitCode.USAGE_ERROR, result.stdout + result.stderr
     assert "Static processes accept only owned static test paths" in result.stderr

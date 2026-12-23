@@ -123,11 +123,7 @@ def calls(repo: Path) -> list[list[str]]:
     return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
 
-@pytest.mark.parametrize(
-    "tool",
-    ["tsc"],
-)
-def test_rebased_upstream_ui_does_not_invoke_tool(repo: Path, tool: str) -> None:
+def test_rebased_upstream_ui_does_not_invoke_tsc(repo: Path) -> None:
     git(repo, "checkout", "-qb", "contribution")
     commit(repo, "notes.md", "own docs")
     old = git(repo, "rev-parse", "HEAD")
@@ -140,14 +136,10 @@ def test_rebased_upstream_ui_does_not_invoke_tool(repo: Path, tool: str) -> None
     # meiva:note
     # What is exercised is the pre-commit old-tip selection itself, not just the selector function.
     config = repo / ".pre-commit-config.yaml"
-    legacy_command = {
-        "tsc": "pnpm exec next typegen && pnpm exec tsc --noEmit",
-        "eslint": "pnpm run lint",
-        "vitest": "pnpm exec vitest run",
-    }[tool]
+    legacy_command = "pnpm exec next typegen && pnpm exec tsc --noEmit"
     config.write_text(
         "repos:\n- repo: local\n  hooks:\n  - id: frontend\n    name: frontend\n"
-        f"    entry: bash {ROOT / 'scripts/hooks/prepush-guard.sh'} {tool} -- bash -c 'cd ui/web && {legacy_command}'\n"
+        f"    entry: bash {ROOT / 'scripts/hooks/prepush-guard.sh'} tsc -- bash -c 'cd ui/web && {legacy_command}'\n"
         "    language: system\n    stages: [pre-push]\n    files: ^ui/web/.*\\.(ts|tsx)$\n    pass_filenames: false\n"
     )
     legacy = subprocess.run(
@@ -173,7 +165,7 @@ def test_rebased_upstream_ui_does_not_invoke_tool(repo: Path, tool: str) -> None
     (repo / "calls.jsonl").unlink()
     config.write_text(
         "repos:\n- repo: local\n  hooks:\n  - id: frontend\n    name: frontend\n"
-        f"    entry: {sys.executable} {SELECTOR} {tool}\n"
+        f"    entry: {sys.executable} {SELECTOR} tsc\n"
         "    language: system\n    stages: [pre-push]\n    always_run: true\n    pass_filenames: false\n"
     )
     result = subprocess.run(
@@ -228,13 +220,9 @@ def test_new_branch_runs_own_source_and_disk_consumer(repo: Path) -> None:
     ]
 
 
-@pytest.mark.parametrize(
-    "tool",
-    ["vitest"],
-)
-def test_missing_base_is_not_no_changes(repo: Path, tool: str) -> None:
+def test_missing_base_is_not_no_changes(repo: Path) -> None:
     git(repo, "update-ref", "-d", "refs/remotes/origin/main")
-    result = select(repo, tool)
+    result = select(repo, "vitest")
     assert result.returncode != 0
     assert "requires local origin/main" in result.stderr
     assert "no tool invoked" not in result.stdout

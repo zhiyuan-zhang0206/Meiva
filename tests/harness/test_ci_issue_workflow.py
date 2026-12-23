@@ -174,21 +174,12 @@ def test_late_rerun_respects_newer_scan_even_when_report_is_queued(github: Path)
     assert "superseded" in observed.stdout
 
 
-@pytest.mark.parametrize(
-    "scan_result",
-    [
-        None,
-    ],
-)
-def test_other_audit_cannot_supersede_a_scan_without_a_verdict(
-    github: Path,
-    scan_result: str | None,
-) -> None:
+def test_other_audit_cannot_supersede_a_scan_without_a_verdict(github: Path) -> None:
     newer_run(
         github,
         [
             job("weekly dependency audit", "success"),
-            job("secret scan (Gitleaks, full history)", scan_result),
+            job("secret scan (Gitleaks, full history)", None),
             job("report-dependency-audit", "success"),
         ],
     )
@@ -197,18 +188,16 @@ def test_other_audit_cannot_supersede_a_scan_without_a_verdict(
     assert writes(github) == ["POST"]
 
 
-@pytest.mark.parametrize(
-    ("title", "additional_jobs", "expected"),
-    [("Main matrix", [job("shard 2", "success"), job("shard 2", None, attempt=2)], [])],
-)
-def test_matrix_verdict_uses_source_jobs_and_latest_attempts(
-    github: Path,
-    title: str,
-    additional_jobs: list[dict[str, object]],
-    expected: list[str],
-) -> None:
+def test_matrix_verdict_uses_source_jobs_and_latest_attempts(github: Path) -> None:
     newer_run(
-        github, [job("plan", "success"), job("shard 1", "success"), *additional_jobs], title=title
+        github,
+        [
+            job("plan", "success"),
+            job("shard 1", "success"),
+            job("shard 2", "success"),
+            job("shard 2", None, attempt=2),
+        ],
+        title="Main matrix",
     )
     observed = sync(
         github,
@@ -216,7 +205,7 @@ def test_matrix_verdict_uses_source_jobs_and_latest_attempts(
         SOURCE_RUN_TITLE="Main matrix",
     )
     assert observed.returncode == 0, observed.stderr
-    assert writes(github) == expected
+    assert writes(github) == []
 
 
 def test_failed_issue_write_remains_visible_to_the_runner(github: Path) -> None:
@@ -291,14 +280,10 @@ def display_job_names(job: dict[str, object]) -> list[str]:
     return names
 
 
-@pytest.mark.parametrize(
-    ("name", "key"),
-    [("audit-branch-protection", "report-result")],
-)
-def test_reporters_are_main_only_and_cannot_fail_the_source(name: str, key: str) -> None:
-    path = ROOT / ".github/workflows" / f"{name}.yml"
+def test_the_branch_protection_reporter_is_main_only_and_cannot_fail_the_source() -> None:
+    path = ROOT / ".github/workflows/audit-branch-protection.yml"
     workflow = yaml.safe_load(path.read_text())
-    reporter = workflow["jobs"][key]
+    reporter = workflow["jobs"]["report-result"]
     assert reporter["continue-on-error"] is True
     assert "github.repository == 'zhiyuan-zhang0206/Meiva'" in reporter["if"]
     assert "github.ref == 'refs/heads/main'" in reporter["if"]

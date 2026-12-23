@@ -43,14 +43,9 @@ def _item(*marks: pytest.Mark) -> pytest.Item:
     return cast(pytest.Item, _Item(list(marks)))
 
 
-@pytest.mark.parametrize(
-    "args",
-    [("windows",)],
-    ids=["unknown-system"],
-)
-def test_a_marker_this_module_cannot_honour_fails_collection(args: tuple[object, ...]) -> None:
+def test_a_marker_this_module_cannot_honour_fails_collection() -> None:
     with pytest.raises(pytest.UsageError):
-        required_host(_item(_marker(*args)))
+        required_host(_item(_marker("windows")))
 
 
 # meiva:note
