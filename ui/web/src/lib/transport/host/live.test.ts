@@ -391,6 +391,22 @@ describe("live Chat transport", () => {
     expect(() => client.prepareSubmit(live)).toThrow("unavailable");
   });
 
+  it("prefers this page's own row of a silent Host over the remembered one, and an answered row over both", async () => {
+    const working: LiveChatAgent = { ...live, working: true, liveness: "working" };
+    const remembered: LiveChatAgent = { ...live, liveness: "unavailable" };
+    const unseen: LiveChatAgent = { ...remembered, agent: "0190a000-0000-7000-8000-00000045a122", alias: "43" };
+    const moved: LiveChatAgent = { ...live, node: "elsewhere" };
+    const roster = vi.fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json({ agents: [working], unavailable_hosts: [] }))
+      .mockResolvedValueOnce(Response.json({ agents: [remembered, unseen], unavailable_hosts: [live.node] }))
+      .mockResolvedValueOnce(Response.json({ agents: [moved], unavailable_hosts: [live.node] }));
+    const { client } = await connected(() => roster());
+    const read = async () => (await client.roster(signalled)).agents.map(({ alias, node, liveness }) => [alias, node, liveness]);
+    await read();
+    expect(await read()).toEqual([["43", live.node, "unavailable"], ["42", live.node, "working"]]);
+    expect(await read()).toContainEqual(["42", "elsewhere", undefined]);
+  });
+
   it("drops held grants when the roster read is refused", async () => {
     const roster = vi.fn<() => Promise<Response>>()
       .mockResolvedValueOnce(Response.json({ agents: [live], unavailable_hosts: [] }))

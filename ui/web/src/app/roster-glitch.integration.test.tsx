@@ -94,7 +94,7 @@ async function poll(): Promise<void> {
 const composerInput = () => screen.getByTestId<HTMLTextAreaElement>("composer-input");
 const card = () => screen.queryByTestId("composer-attachment-card");
 const sidebarAliases = () => ["9104", "305"].filter((alias) =>
-  screen.queryByRole("button", { name: `#${alias}` }) !== null);
+  screen.queryByRole("button", { name: new RegExp(`^#${alias}\\b`) }) !== null);
 
 async function startUpload(parts: readonly unknown[], through: "drop" | "button" = "drop"): Promise<void> {
   const file = new File([new Uint8Array(3 * CHUNK)], "screenshot.bin", { type: "application/octet-stream" });
@@ -125,9 +125,9 @@ afterEach(() => {
 });
 
 describe.each([
-  { glitch: "failing" as const, notice: "Could not load live conversations." },
-  { glitch: "unanswered" as const, notice: "Unavailable hosts: office-mini" },
-])("a $glitch roster poll", ({ glitch, notice }) => {
+  { glitch: "failing" as const, notice: "Could not load live conversations.", marked: 0 },
+  { glitch: "unanswered" as const, notice: "Unavailable hosts: office-mini", marked: 1 },
+])("a $glitch roster poll", ({ glitch, notice, marked }) => {
   it("keeps the sidebar, the conversation and the in-flight upload, then resumes", async () => {
     const { host, parts, secondChunk } = await openRemoteConversation();
     await startUpload(parts);
@@ -140,6 +140,7 @@ describe.each([
     await poll();
     expect(screen.getByText(notice)).toBeTruthy();
     expect(sidebarAliases()).toEqual(aliases);
+    expect(screen.queryAllByTestId("unanswered-mark")).toHaveLength(marked);
     expect(composerInput()).toBe(input);
     expect(screen.getByText("Earlier reply")).toBe(reply);
     expect(card()?.dataset.status).toBe("uploading");
@@ -153,6 +154,7 @@ describe.each([
     host.roster = "healthy";
     await poll();
     expect(screen.queryByText(notice)).toBeNull();
+    expect(screen.queryByTestId("unanswered-mark")).toBeNull();
     expect(composerInput()).toBe(input);
     expect(screen.getByText("Earlier reply")).toBe(reply);
     expect(card()?.dataset.status).toBe("ready");

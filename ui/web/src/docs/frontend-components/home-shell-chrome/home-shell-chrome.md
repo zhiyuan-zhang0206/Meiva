@@ -16,6 +16,10 @@ rather than inside it, so a scroll never carries it away. Both variants are `rel
 
 Every home column title bar is BAR_HEIGHT_PX tall and paints BAR_DIVIDER_CLASS's inset rule, so the Agent Tree, Timeline and right-panel dividers sit on one line; the right panel's document bar takes the wrapping variant (36px minimum, growing only when its content cannot fit one line) and its notice header takes the fixed variant — neither draws a border on its section.
 
+A notice above the conversation (the roster could not be read, some Hosts did not
+answer, this conversation is gone) starts below the bar, which would otherwise
+cover it, and pushes the timeline down by its own height only.
+
 The conversation title names the agent — `Agent #<id> · <label>` — in every mode: Inspector
 changes what the right column shows, so naming the bar after the mode would hide the agent
 the reader is still in. The mode is visible in its pressed toggle and in

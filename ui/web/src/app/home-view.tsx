@@ -24,7 +24,7 @@ import { withoutTimelineDuplicates } from "@/lib/agents/use-pending-messages";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { isAgentUuid, type AgentUuid, type ConversationAddress, type LiveConversationLink, type QuestionDisplay } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
-import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
+import { BAR_CLEAR_TOP_PADDING_CLASS, FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import type { useBreakpoint } from "@/lib/layout/breakpoint";
 import { useStagedUploads } from "@/lib/state/staged-uploads";
 import type { InspectorActivitySection, Store } from "@/lib/state/store";
@@ -364,23 +364,29 @@ function HomeContent({
     return () => observer.disconnect();
   }, [measureBottomOverlayHeight]);
 
+  const unavailableHosts = liveRoster?.unavailableHosts ?? [];
+  const notice = liveRoster?.failure ? (
+    <InlineError onRetry={liveRoster.failure.retry} retryDisabled={liveRoster.failure.retrying} retryLabel={RETRY}>
+      {"Could not load live conversations."}
+    </InlineError>
+  ) : unavailableHosts.length > 0 ? (
+    <p role="status" className="text-sm text-muted-foreground">{`Unavailable hosts: ${unavailableHosts.join(", ")}`}</p>
+  ) : selectedAddress !== null && !liveRoster?.loading && !resumed ? (
+    <p role="status" className="text-sm text-muted-foreground">{"This conversation is unavailable."}</p>
+  ) : null;
+
   return (
     <section className={cn("relative", FLEX, MIN_H_0, FLEX_1, MIN_W_0, OVERFLOW_HIDDEN)}>
       <ErrorBoundary diagnostics={diagnostics}>
         <div data-testid="timeline-surface" className={cn("relative", FLEX, FLEX_COL, FLEX_1, MIN_H_0, MIN_W_0)}>
-          {liveRoster?.failure && (
-            <InlineError className="px-4 pt-2" onRetry={liveRoster.failure.retry}
-              retryDisabled={liveRoster.failure.retrying} retryLabel={RETRY}>
-              {"Could not load live conversations."}
-            </InlineError>
-          )}
-          {(liveRoster?.unavailableHosts?.length ?? 0) > 0 && (
-            <p role="status" className="px-4 pt-2 text-sm text-muted-foreground">
-              {`Unavailable hosts: ${liveRoster?.unavailableHosts?.join(", ")}`}
-            </p>
-          )}
-          {!liveRoster?.failure && !liveRoster?.unavailableHosts?.length && selectedAddress !== null && !liveRoster?.loading && !resumed && (
-            <p role="status" className="px-4 pt-2 text-sm text-muted-foreground">{"This conversation is unavailable."}</p>
+          {notice && (
+            // meiva:note
+            // The bar floats over this surface, so the notice starts below it. The timeline moves
+            // down by the notice alone: its own top clearance is the part tucked under the bar.
+            // meiva:link ui/web/src/docs/frontend-components/home-shell-chrome/home-shell-chrome.md
+            <div data-testid="timeline-notice" className={cn("relative z-10 -mb-[44px] shrink-0 bg-background", BAR_CLEAR_TOP_PADDING_CLASS)}>
+              <div className="mx-auto w-full px-2 pb-2 sm:px-4" style={{ maxWidth: contentColumnMaxWidth }}>{notice}</div>
+            </div>
           )}
           <TimelineView
             key={threadKey ?? "unselected"}

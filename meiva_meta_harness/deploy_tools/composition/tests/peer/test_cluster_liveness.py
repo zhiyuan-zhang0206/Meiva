@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import Lock
@@ -107,7 +107,7 @@ async def _cluster(
     tmp_path: Path,
     *,
     running: frozenset[UUID] = frozenset({_GRANDCHILD}),
-    offline: bool = False,
+    offline: Callable[[], bool] = lambda: False,
     silent: bool = False,
     asked: list[str] | None = None,
 ) -> AsyncGenerator[tuple[HostLocalWrites, UserRelay]]:
@@ -122,7 +122,9 @@ async def _cluster(
         {_GRANDCHILD: _child_of(_CHILD)},
         running=running,
     )
-    _, air = _host(tmp_path / "air", "air", (_CHILD,), {_CHILD: _child_of(_PARENT)})
+    _, air = _host(
+        tmp_path / "air", "air", (_CHILD,), {_CHILD: _child_of(_PARENT)}, running=running
+    )
     remote = UserRelay(air, exchange=None)
 
     async def peer(request: httpx.Request) -> httpx.Response:
@@ -130,7 +132,7 @@ async def _cluster(
             asked.append(request.url.host.removesuffix(".local"))
         if request.url.host == "vps.local":
             _ = await asyncio.Event().wait()
-        if offline:
+        if offline():
             raise httpx.ConnectError("peer offline", request=request)
         handlers = {
             USER_ROSTER_PATH: remote.receive_roster,
@@ -175,7 +177,7 @@ async def test_a_running_descendant_across_hosts_is_busy_for_status_and_roster(
 
 
 async def test_an_unreachable_host_is_named_and_changes_no_state(tmp_path: Path) -> None:
-    async with _cluster(tmp_path, offline=True) as (writes, relay):
+    async with _cluster(tmp_path, offline=lambda: True) as (writes, relay):
         assert await _status(writes, relay, _PARENT) == StatusResult(
             status="idling",
             working=False,
@@ -189,6 +191,27 @@ async def test_an_unreachable_host_is_named_and_changes_no_state(tmp_path: Path)
             "working",
             ["air"],
         )
+
+
+async def test_a_silent_host_keeps_its_agents_listed_without_activity(tmp_path: Path) -> None:
+    offline = False
+    async with _cluster(tmp_path, running=frozenset({_CHILD}), offline=lambda: offline) as (
+        _,
+        relay,
+    ):
+        states, _ = await _roster(relay)
+        assert (states[str(_PARENT)], states[str(_CHILD)]) == ("active", "working")
+
+        offline = True
+        for _ in range(2):
+            states, unavailable = await _roster(relay)
+            # Its parent no longer counts work nobody can confirm.
+            assert (states[str(_PARENT)], states[str(_CHILD)]) == ("idle", "unavailable")
+            assert unavailable == ["air"]
+
+        offline = False
+        states, unavailable = await _roster(relay)
+        assert (states[str(_CHILD)], unavailable) == ("working", [])
 
 
 async def test_an_agent_known_to_be_busy_asks_no_peer(tmp_path: Path) -> None:

@@ -1,6 +1,8 @@
 import asyncio
 import logging
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
@@ -8,6 +10,7 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.host.host_capability_wire import RESTART_REQUEST_LIMIT
+from base.clock import utc_now
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import (
     HostLocalAPI,
     LocalRosterSnapshot,
@@ -109,6 +112,11 @@ class UserRelay:
     exchange: AgentMessagePeerExchange | None
     peer_nodes: frozenset[str] = frozenset()
     directory: PeerDirectory | None = None
+    now: Callable[[], datetime] = utc_now
+    # A silent peer says nothing about its Agents, so a page opened meanwhile still lists them.
+    last_rosters: dict[str, LocalRosterSnapshot] = field(
+        default_factory=dict[str, LocalRosterSnapshot], init=False
+    )
 
     @property
     def _this_host(self) -> str:
@@ -247,7 +255,19 @@ class UserRelay:
             )
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _unavailable()
-        return roster_answer(focus, (local, *remote.replies.values()), remote.unavailable_hosts)
+        replies = (local, *remote.replies.values())
+        # An Agent that moved is listed by the Host that answers with it.
+        answered = {row.agent for reply in replies for row in reply.agents}
+        remembered = tuple(
+            self.last_rosters[node].without(answered)
+            for node in remote.unavailable_hosts
+            if node in self.last_rosters
+        )
+        seen_at = self.now()
+        self.last_rosters.update(
+            (node, reply.last_known(seen_at)) for node, reply in remote.replies.items()
+        )
+        return roster_answer(focus, (*remembered, *replies), remote.unavailable_hosts)
 
     async def agent_liveness(self, agent: UUID) -> ClusterLiveness:
         return await self.local.agent_liveness(agent, self._peer_subtrees)
