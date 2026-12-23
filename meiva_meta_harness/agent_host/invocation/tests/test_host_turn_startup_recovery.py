@@ -15,6 +15,7 @@ import pytest
 from base.agents.messages.reply_intent import DISPLAY_TO_USER
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.timeline_v4 import TimelineItemKind
 from base.clock.tests.fakes import system_clock
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
@@ -72,7 +73,11 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
 )
 from meiva_meta_harness.domain.timeline.user_view import write_user_choice
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
-from meiva_meta_harness.domain.to_user.delivery.read_state import AdvanceSeen, apply_read_state
+from meiva_meta_harness.domain.to_user.delivery.read_state import (
+    AdvanceSeen,
+    apply_read_state,
+    read_state,
+)
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import timeline_head_seq
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
@@ -392,44 +397,100 @@ def _accept_batch(writes: HostLocalWrites, request: InboundRequest) -> tuple[int
     return inbox_id, key
 
 
-@pytest.mark.parametrize("marker", [f"{DISPLAY_TO_USER}\n", ""])
-async def test_a_turn_read_after_a_later_one_is_history(tmp_path: Path, marker: str) -> None:
-    """An upgrade can teach the reader a turn that an older Host skipped."""
-    home = tmp_path.resolve()
-    writes = _host(home, _Wake())
-    config = _config(home)
-    record = _record_path(config)
-    skipped, skipped_key = _accept_batch(writes, _from_user("Skipped"))
-    _, later_key = _accept_batch(writes, _from_user("Later"))
-    _write_turn(record, later_key, "Later", at=_now() + timedelta(minutes=5))
-    await _recover(writes, config)
+def _mark_seen(writes: HostLocalWrites, item: str | None = None) -> None:
+    """The user has read up to the row with the text `item`, or everything."""
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        head = timeline_head_seq(conn)
-        apply_read_state(conn, AdvanceSeen(head), timeline_head_seq=timeline_head_seq)
-        write_user_choice(conn, shown=False)
+        rows = TimelineStoreV4().read_page(conn, limit=20).items
+        seq = max(int(row.seq) for row in rows if item in (None, row.payload))
+        apply_read_state(conn, AdvanceSeen(seq), timeline_head_seq=timeline_head_seq)
 
+
+async def _read_late(writes: HostLocalWrites, config: HostHarnessConfig, marker: str) -> None:
+    """Read the turn "Skipped" after "Later", whose messages the caller has marked as seen or not.
+
+    An upgrade can teach the reader a turn that an older Host skipped."""
+    record = _record_path(config)
     known = record.read_text(encoding="utf-8")
     record.unlink()
-    _write_turn(record, skipped_key, "Skipped", marker=marker)
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        first = read_inbound_facts(conn, AGENT, after_id=0, limit=1)[0].receipt.inbox_id
+    _write_turn(record, combined_input_key(AGENT, [first]), "Skipped", marker=marker)
     with record.open("a", encoding="utf-8") as stream:
         _ = stream.write(known)
     await _recover(writes, config)
-
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        assert read_projected_turn_for_inbox(conn, skipped) is not None
+        assert read_projected_turn_for_inbox(conn, first) is not None
+
+
+async def _later_turn_read(home: Path) -> tuple[HostLocalWrites, HostHarnessConfig]:
+    writes, config = _host(home, _Wake()), _config(home)
+    _ = _accept_batch(writes, _from_user("Skipped"))
+    _, later = _accept_batch(writes, _from_user("Later"))
+    _write_turn(_record_path(config), later, "Later", at=_now() + timedelta(minutes=5))
+    await _recover(writes, config)
+    return writes, config
+
+
+def _said(writes: HostLocalWrites, *, unread: bool = False) -> list[str]:
+    """The messages of the chat in order, or only the ones the user has not read."""
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        seen = read_state(conn).seen_seq if unread else 0
         rows = TimelineStoreV4().read_page(conn, limit=20).items
+    kinds = {TimelineItemKind.USER_MESSAGE, TimelineItemKind.ASSISTANT_MESSAGE}
+    return [
+        row.payload.removeprefix(f"{DISPLAY_TO_USER}\n")
+        for row in rows
+        if row.kind in kinds and int(row.seq) > seen
+    ]
+
+
+@pytest.mark.parametrize("marker", [f"{DISPLAY_TO_USER}\n", ""])
+async def test_a_turn_read_after_a_later_one_is_history(tmp_path: Path, marker: str) -> None:
+    writes, config = await _later_turn_read(tmp_path.resolve())
+    _mark_seen(writes)
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        write_user_choice(conn, shown=False)
+
+    await _read_late(writes, config, marker)
+
+    assert _said(writes) == ["Skipped", "Skipped reply", "Later", "Later reply"]
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         view = read_chat_view(conn, born_displayed=True)
         inbox = read_inbound_facts(conn, AGENT, after_id=0, limit=8)
-    said = [item.payload.removeprefix(f"{DISPLAY_TO_USER}\n") for item in rows]
-    assert [text for text in said if text != "private"] == [
-        "Skipped",
-        "Skipped reply",
-        "Later",
-        "Later reply",
-    ]
+        _, revision = TimelineStoreV4().head_cursor(conn)
     assert (view.unread, view.hidden) == (False, True)
     # Nor is the Agent asked to say an old reply again.
     assert [fact.content for fact in inbox] == ["Skipped", "Later"]
+    await _recover(writes, config)
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert TimelineStoreV4().head_cursor(conn)[1] == revision
+
+
+async def test_a_turn_read_late_leaves_an_unread_reply_unread(tmp_path: Path) -> None:
+    writes, config = await _later_turn_read(tmp_path.resolve())
+    _mark_seen(writes, "Later")
+    assert _said(writes, unread=True) == ["Later reply"]
+
+    await _read_late(writes, config, f"{DISPLAY_TO_USER}\n")
+
+    assert _said(writes, unread=True) == ["Later reply"]
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert read_chat_view(conn, born_displayed=True).unread
+
+
+async def test_a_reply_after_a_turn_read_late_is_unread(tmp_path: Path) -> None:
+    writes, config = await _later_turn_read(tmp_path.resolve())
+    _mark_seen(writes)
+    await _read_late(writes, config, f"{DISPLAY_TO_USER}\n")
+    _, key = _accept_batch(writes, _from_user("New"))
+    _mark_seen(writes)
+
+    _write_turn(_record_path(config), key, "New", at=_now() + timedelta(minutes=9))
+    await _recover(writes, config)
+
+    assert _said(writes, unread=True) == ["New reply"]
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert read_chat_view(conn, born_displayed=True).unread
 
 
 async def test_startup_keeps_a_batch_with_its_canonical_turn_when_the_record_splits_it(
