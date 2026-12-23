@@ -60,7 +60,10 @@ async def test_quiesce_closes_the_chat_stream_while_a_read_is_pending(tmp_path: 
 
     @asynccontextmanager
     async def open_conversation(
-        _agent: UUID | int, _after_rev: int | None = None, _hint: str | None = None
+        _agent: UUID | int,
+        _after_rev: int | None = None,
+        _hint: str | None = None,
+        _watch: object = (),
     ) -> AsyncGenerator[AsyncIterator[bytes]]:
         async def frames() -> AsyncIterator[bytes]:
             yield _ATTACH

@@ -1,12 +1,14 @@
-"""An open page learns from its stream alone when each harness's turn starts and ends."""
+"""An open page learns from its conversation stream alone when a turn starts and ends, and when a
+file it shows changes."""
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from itertools import count
 from pathlib import Path
+from sqlite3 import Connection
 from uuid import UUID
 
 import pytest
@@ -15,6 +17,7 @@ from pydantic import TypeAdapter
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.timeline_v4 import (
+    FileChangedFrame,
     ItemUpsertFrame,
     RunStateFrame,
     TimelineStreamFrame,
@@ -23,6 +26,9 @@ from base.api_contracts.harness.arp.events import SessionFailed, TurnCompleted, 
 from base.clock.tests.fakes import system_clock
 from base.lm.harness import Usage
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.file_routes import (
+    LocalFileWatch,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.routes import LocalRoutes
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.conversation import (
@@ -31,6 +37,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.conversati
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat import (
     ConversationStreams,
 )
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.agent_host.invocation.tests.delivery_fixture import (
     GapSession,
     OrderDriver,
@@ -41,6 +48,8 @@ from meiva_meta_harness.agent_host.invocation.tests.delivery_fixture import (
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
+from meiva_meta_harness.domain.to_user.file_watch import WatchedDocument, WatchTarget
+from meiva_meta_harness.domain.to_user.host_workspace import HostFileTarget
 
 _TURN = "agy:gap-1"
 _FIRST, _SECOND = (UUID(int=number).hex for number in (4001, 4002))
@@ -74,7 +83,9 @@ class _Host:
             del alias
             return AGENT
 
-        self.conversation = LocalConversation(writes, self.streams, resolve, routes.read_run)
+        self.conversation = LocalConversation(
+            writes, self.streams, resolve, routes.read_run, LocalFileWatch({}).follow
+        )
 
     @asynccontextmanager
     async def serve(self) -> AsyncGenerator[None]:
@@ -183,3 +194,63 @@ async def test_a_page_that_reconnects_after_the_host_was_killed_learns_the_turn_
         again = _Host(writes, asyncio.Event(), harness)
         async with again.conversation.open_local(AGENT, after_rev=seen) as frames:
             _ = await _until(frames, _IDLE)
+
+
+async def _heard(frames: AsyncIterator[bytes], *expected: int) -> None:
+    """Read until every watched file in `expected` was named."""
+    waiting = set(expected)
+    async with asyncio.timeout(10):
+        async for raw in frames:
+            if raw.startswith(b":"):
+                continue
+            frame = _FRAME.validate_json(raw.split(b"data: ", 1)[1])
+            if isinstance(frame, FileChangedFrame):
+                waiting.discard(frame.watch)
+            if not waiting:
+                return
+
+
+async def test_a_page_hears_of_each_change_of_a_shown_file_until_its_stream_ends(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path.resolve()
+    workspace = root / "workspace"
+    workspace.mkdir()
+    report = workspace / "report.md"
+    _ = report.write_text("first")
+    writes = delivery_writes(root, asyncio.Event())
+    watcher = LocalFileWatch({AGENT: workspace})
+    ended = asyncio.Event()
+
+    async def follow(
+        agent: UUID,
+        targets: Sequence[WatchTarget],
+        changed: Callable[[int], None],
+        stop: asyncio.Event,
+    ) -> None:
+        await watcher.follow(agent, targets, changed, stop)
+        ended.set()
+
+    async def resolve(alias: int) -> UUID | None:
+        del alias
+        return AGENT
+
+    def idle(_agent: UUID, _conn: Connection, _runner: Runner) -> RunStateFrame:
+        return RunStateFrame(run_status="idle")
+
+    conversation = LocalConversation(writes, ConversationStreams(), resolve, idle, follow)
+    watch = (HostFileTarget(path="report.md"), WatchedDocument(document="to-user"))
+    async with conversation.open_local(AGENT, after_rev=0, watch=watch) as frames:
+        await _heard(frames, 0, 1)  # the watch stands
+        draft = workspace / "report.md.tmp"
+        _ = draft.write_text("second")
+        _ = draft.replace(report)
+        await _heard(frames, 0)
+        report.unlink()
+        await _heard(frames, 0)
+        _ = report.write_text("third")
+        await _heard(frames, 0)
+        _ = (workspace / "to_user.md").write_text("# Ready")
+        await _heard(frames, 1)
+        assert not ended.is_set()
+    assert ended.is_set()

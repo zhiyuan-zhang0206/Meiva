@@ -14,6 +14,7 @@ from base.api_contracts.conversation.timeline_v4 import (
     MAX_REPLAY_CHANGES,
     MAX_STREAM_BUFFER_BYTES,
     STREAMABLE_TIMELINE_KINDS,
+    FileChangedFrame,
     ItemDeltaFrame,
     ItemUpsertFrame,
     QuestionsStepsFrame,
@@ -39,6 +40,8 @@ class ConversationReplay:
 
 
 type ReadReplay = Callable[[int], Awaitable[ConversationReplay]]
+# Reports a watched file's index to its first argument until the second is set.
+type FollowSubscriberFiles = Callable[[Callable[[int], None], asyncio.Event], Awaitable[None]]
 
 _SUBSCRIBER_QUEUE_LIMIT = 64
 _MAX_SUBSCRIBERS_PER_AGENT = 8
@@ -58,7 +61,7 @@ def _encode_resync(frame: ResyncFrame) -> bytes:
     return f"event: resync\ndata: {frame.model_dump_json()}\n\n".encode()
 
 
-def _encode_state(frame: StateFrame) -> bytes:
+def _encode_state(frame: StateFrame | FileChangedFrame) -> bytes:
     return f"event: {frame.type}\ndata: {frame.model_dump_json()}\n\n".encode()
 
 
@@ -134,6 +137,11 @@ class _Subscriber:
     state: tuple[StateFrame, ...] = ()
     behind: bool = False
     closed: bool = False
+    changed_files: set[int] = field(default_factory=set)
+
+    def file_changed(self, watch: int) -> None:
+        self.changed_files.add(watch)
+        self.wake.set()
 
     def mark_sent(self, rev: int) -> None:
         if self.cursor is None or rev <= self.cursor:
@@ -309,6 +317,7 @@ class ConversationStreams:
         *,
         after_rev: int | None = None,
         read_replay: ReadReplay | None = None,
+        follow_files: FollowSubscriberFiles | None = None,
     ) -> AsyncGenerator[AsyncIterator[bytes]]:
         await authorize()
         subscribers = self._subscribers.setdefault(agent, set())
@@ -324,9 +333,16 @@ class ConversationStreams:
             read_replay=read_replay,
             initial_buffers=initial_buffers,
         )
+        stop = asyncio.Event()
+        following = (
+            None
+            if follow_files is None
+            else asyncio.ensure_future(follow_files(subscriber.file_changed, stop))
+        )
         try:
             yield frames
         finally:
+            stop.set()
             subscribers.discard(subscriber)
             if not subscribers:
                 _ = self._subscribers.pop(agent, None)
@@ -334,6 +350,8 @@ class ConversationStreams:
                 if handle is not None:
                     handle.cancel()
             await frames.aclose()
+            if following is not None:
+                await following
 
     def _replay_upsert_frame(self, agent: UUID, item: TimelineItemV4) -> bytes:
         buf = self._buffers.get(agent, {}).get(item.item_id)
@@ -413,6 +431,10 @@ class ConversationStreams:
             if queued.rev is not None:
                 subscriber.mark_sent(queued.rev)
             return [queued.data]
+        if subscriber.changed_files:
+            await authorize()
+            changed, subscriber.changed_files = subscriber.changed_files, set()
+            return [_encode_state(FileChangedFrame(watch=watch)) for watch in sorted(changed)]
         if subscriber.behind and read_replay is not None:
             await authorize()
             return await self._catch_up(agent, subscriber, read_replay)

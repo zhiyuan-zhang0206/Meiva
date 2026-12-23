@@ -117,7 +117,7 @@ export interface ListFrame {
 
 export type ListEvent =
   | ({ readonly type: "roster" } & ListFrame)
-  | { readonly type: "changed"; readonly kind: "notifications" | "schedules" }
+  | { readonly type: "changed"; readonly kind: "notifications" | "schedules" | "balances" }
   | { readonly type: "ping" };
 
 export interface AgentList {
@@ -152,7 +152,8 @@ function listedAgent(row: unknown): LiveChatAgent {
 export function readListEvent(value: unknown): ListEvent {
   if (!record(value)) throw new Error("Invalid Agent list frame.");
   if (value.type === "ping") return { type: "ping" };
-  if (value.type === "changed" && (value.kind === "notifications" || value.kind === "schedules")) {
+  if (value.type === "changed" &&
+      (value.kind === "notifications" || value.kind === "schedules" || value.kind === "balances")) {
     return { type: "changed", kind: value.kind };
   }
   const { type, reset, agents, removed, unavailable_hosts: unavailable, pending_hosts: pending, hosts } = value;

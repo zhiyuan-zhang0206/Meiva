@@ -34,6 +34,7 @@ cluster bearer and checks peer admission and target scope.
    minutes old it then asks one of the Hosts logged into that account, chosen at
    random, to read it, and the next one if that fails. One probe per account is
    in flight at a time. Nothing is probed while no page is read.
+   The Host that stores a new reading says so on the Agent list stream, and the page reads again.
 6. A schedule belongs to the Host it is on. Hosts do not coordinate schedules:
    the same name may be enabled on any number of them.
 
@@ -78,8 +79,9 @@ Agent list as a stream that a page keeps open. Each Host owns its own part and i
 as such (`stream_owner`), but the reply stays open and says again what changed.
 
 - The first `roster` frame is the whole list (`reset`), later ones carry changed rows and
-  `removed` ones. `hosts` gives each Host's change count and release. For notifications and
-  schedules the stream only sends `changed`; the page reads them through their own routes.
+  `removed` ones. `hosts` gives each Host's change count and release. For notifications,
+  schedules (their rows and runs) and stored subscription balances the stream only sends
+  `changed`; the page reads them through their own routes.
 - The page's Host holds one stream to every other Host, however many pages are open, and
   ends them a few seconds after the last page leaves. A peer passes on nobody else's part.
 - What a peer said lasts as long as its stream. A Host that does not answer leaves the

@@ -64,6 +64,7 @@ class PeerRosterFrame(_Wire):
     release: str | None
     notifications: str
     schedules: str
+    balances: str
     reset: bool
     agents: tuple[dict[str, object], ...]
     removed: tuple[str, ...]
@@ -115,6 +116,7 @@ def _peer_frame(sent: _Sent, part: RosterPart) -> bytes:
             "release": part.release,
             "notifications": part.notifications,
             "schedules": part.schedules,
+            "balances": part.balances,
             "reset": reset,
             "agents": agents,
             "removed": removed,
@@ -140,6 +142,7 @@ class _Held:
                 self.part.snapshot,
                 frame.notifications,
                 frame.schedules,
+                frame.balances,
             )
             return
         if frame.reset:
@@ -153,7 +156,12 @@ class _Held:
             canonical_json({"node": node, "agents": list(self.agents.values()), **self.rest})
         )
         self.part = RosterPart(
-            frame.seq, frame.release, snapshot, frame.notifications, frame.schedules
+            frame.seq,
+            frame.release,
+            snapshot,
+            frame.notifications,
+            frame.schedules,
+            frame.balances,
         )
 
 
@@ -188,6 +196,7 @@ class _PageSent:
     hosts: dict[str, object] = field(default_factory=dict[str, object])
     notifications: dict[str, str] | None = None
     schedules: dict[str, str] | None = None
+    balances: dict[str, str] | None = None
 
     def frames(
         self,
@@ -225,6 +234,10 @@ class _PageSent:
         if scheduled != self.schedules:
             self.schedules = scheduled
             yield _event({"type": "changed", "kind": "schedules"})
+        stored = {node: part.balances for node, part in parts.items()}
+        if stored != self.balances:
+            self.balances = stored
+            yield _event({"type": "changed", "kind": "balances"})
 
 
 class RosterStreams:

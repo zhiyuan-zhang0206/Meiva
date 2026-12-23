@@ -21,7 +21,7 @@ import {
   COMMANDS,
   USER_SEND_OPERATION_PREFIX,
 } from "@/lib/contracts/constants-generated";
-import { isAgentUuid, type AgentUuid, type AgentInspectStatistics, type AgentStepsSnapshot, type AnswerQuestions, type ChatQuote, type CommandItem, type HostQuoteInput, type InboxDelivery, type InboxSubmissionWire, type LabelSubmissionWire, type QuestionSubmissionWire, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
+import { isAgentUuid, type WatchTarget, type AgentUuid, type AgentInspectStatistics, type AgentStepsSnapshot, type AnswerQuestions, type ChatQuote, type CommandItem, type HostQuoteInput, type InboxDelivery, type InboxSubmissionWire, type LabelSubmissionWire, type QuestionSubmissionWire, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 
 import { ApiError } from "../api-error";
 import { fillRoute, record } from "./wire-values";
@@ -294,11 +294,19 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       }
       return payload;
     },
-    async watch(row: LiveChatAgent, signal: AbortSignal, emit: (frame: LiveChatFrame) => void, onActivity?: () => void, afterRev?: string) {
+    async watch(
+      row: LiveChatAgent,
+      signal: AbortSignal,
+      emit: (frame: LiveChatFrame) => void,
+      onActivity?: () => void,
+      afterRev?: string,
+      files: readonly WatchTarget[] = [],
+    ) {
       const session = authorize();
       requireScope(session, row);
       const query = new URLSearchParams();
       if (afterRev !== undefined) query.set("after_rev", afterRev);
+      files.forEach((file) => query.append("watch", JSON.stringify(file)));
       const url = resource(row, AGENT_STREAM, query);
       await stream(url, signal, (frame) => {
         if (signal.aborted) return;

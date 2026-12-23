@@ -40,6 +40,10 @@ export function isExternalAgent(agent: Pick<LiveConversationLink, "kind" | "harn
 }
 
 export type LiveWorkspaceDocumentKind = "to-user";
+/** A file the conversation's stream is asked to watch, in the wire's field names. */
+export type WatchTarget =
+  | { readonly document: LiveWorkspaceDocumentKind }
+  | { readonly path: string; readonly source_item_id?: string; readonly via?: readonly string[] };
 
 export interface LiveWorkspaceDocument {
   readonly content: string | null;

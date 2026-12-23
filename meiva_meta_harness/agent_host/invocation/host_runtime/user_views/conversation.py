@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from functools import partial
 from sqlite3 import Connection
@@ -16,6 +16,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     PrincipalNotAuthorizedError,
 )
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
+from meiva_meta_harness.domain.to_user.file_watch import WatchTarget
 from meiva_meta_harness.domain.to_user.questions import open_question_ids
 from meiva_meta_harness.domain.to_user.steps.host_store import read_agent_steps
 
@@ -23,6 +24,10 @@ from .agent_directory import DirectoryUnavailableError
 from .live_chat import ConversationReplay, ConversationStreams
 
 _STORE = TimelineStoreV4()
+
+type FollowFiles = Callable[
+    [UUID, Sequence[WatchTarget], Callable[[int], None], asyncio.Event], Awaitable[None]
+]
 
 
 class LocalConversation:
@@ -32,11 +37,13 @@ class LocalConversation:
         streams: ConversationStreams,
         resolve_alias: Callable[[int], Awaitable[UUID | None]],
         read_run: Callable[[UUID, Connection, Runner], RunStateFrame],
+        follow_files: FollowFiles,
     ) -> None:
         self.writes = writes
         self.streams = streams
         self.resolve_alias = resolve_alias
         self.read_run = read_run
+        self.follow_files = follow_files
         self.host = writes.node.local_node
 
     async def agent(self, address: UUID | int) -> UUID:
@@ -50,16 +57,20 @@ class LocalConversation:
 
     @asynccontextmanager
     async def open(
-        self, address: UUID | int, after_rev: int | None = None, _hint: str | None = None
+        self,
+        address: UUID | int,
+        after_rev: int | None = None,
+        _hint: str | None = None,
+        watch: tuple[WatchTarget, ...] = (),
     ) -> AsyncGenerator[AsyncIterator[bytes]]:
         """A Host without peers has nowhere else to look, so it ignores the hinted Host."""
         agent = await self.agent(address)
-        async with self.open_local(agent, after_rev=after_rev) as frames:
+        async with self.open_local(agent, after_rev=after_rev, watch=watch) as frames:
             yield frames
 
     @asynccontextmanager
     async def open_local(
-        self, agent: UUID, after_rev: int | None = None
+        self, agent: UUID, after_rev: int | None = None, watch: tuple[WatchTarget, ...] = ()
     ) -> AsyncGenerator[AsyncIterator[bytes]]:
         def authorize() -> None:
             try:
@@ -88,6 +99,7 @@ class LocalConversation:
                 partial(asyncio.to_thread, authorize),
                 after_rev=after_rev,
                 read_replay=lambda cursor: asyncio.to_thread(read_replay, cursor),
+                follow_files=partial(self.follow_files, agent, watch) if watch else None,
             ) as frames:
                 yield frames
         except ConversationStreamUnavailableError:

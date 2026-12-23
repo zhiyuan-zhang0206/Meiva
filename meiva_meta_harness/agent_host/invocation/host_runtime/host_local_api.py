@@ -65,7 +65,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roste
     solve_agent,
     visible_roster,
 )
-from meiva_meta_harness.agent_host.invocation.host_schedules.store import read_schedules
+from meiva_meta_harness.agent_host.invocation.host_schedules.store import read_schedules, run_states
 from meiva_meta_harness.browser_http.contracts.receipts import AppliedAt
 from meiva_meta_harness.browser_http.contracts.session import BrowserError
 from meiva_meta_harness.browser_http.contracts.user_capability import UserAction
@@ -378,10 +378,10 @@ class HostLocalAPI:
     # edges above the Agents it mentions, and every nesting (the user writes those one by one).
     # A chain that leaves this Host is finished by the reader, which asks `local_births`.
     def read_node_schedules(self) -> str:
-        """The schedules that belong to the Host rather than to an Agent, as one value to compare."""
+        """The Host's own schedules and every run of a schedule, as one value to compare."""
         node = self.writes.node
         with HOST_DB.read(node.host_db, timeout_s=node.timeout_s) as conn:
-            return repr(read_schedules(conn))
+            return repr((read_schedules(conn), run_states(conn)))
 
     async def read_roster(
         self, *focuses: RosterFocus

@@ -8,7 +8,7 @@ selected window, and the query passes its abort signal to the read.
 
 **Refresh.**
 
-- The read refetches on every mount and every 60 seconds. It does not retry and
+- The read refetches on every mount and when a turn of the open agent ends. It does not retry and
   does not refetch on window focus or reconnect.
 - The section header's refresh button refetches it.
 - Window picker: `All` is cumulative since spawn (`null`), `5m` is `0`, and

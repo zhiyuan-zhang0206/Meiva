@@ -7,7 +7,8 @@
 # base/api_contracts/host/status.py), the subscription account key prefixes
 # (base/api_contracts/host/status.py) and the user operation-key prefix
 # (base/api_contracts/idempotency.py), and the size of an attachment upload part
-# (meiva_meta_harness/domain/upload_delivery/host_attachments.py).
+# (meiva_meta_harness/domain/upload_delivery/host_attachments.py), and how many files a page may have
+# watched (meiva_meta_harness/domain/to_user/file_watch.py).
 # The frontend imports the generated file, so the two sides cannot drift apart. Run it after
 # changing a source, or let pre-commit's `constants-codegen-fresh` hook fail on drift.
 # meiva:link base/agents/messages/docs/metadata-contracts.md
@@ -46,6 +47,7 @@ from base.api_contracts.web.statistics import StatsWindowHours
 from base.host.boundary.untyped import object_mapping
 from meiva_meta_harness.browser_http.contracts import routes as web_routes
 from meiva_meta_harness.domain.inbox.attention.model import HEARTBEAT_SECONDS
+from meiva_meta_harness.domain.to_user.file_watch import MAX_WATCH_CHARS, MAX_WATCHED
 from meiva_meta_harness.domain.upload_delivery.host_attachments import CHUNK_BYTES
 
 _OUT = Path("ui/web/src/lib/contracts/constants-generated.ts")
@@ -71,6 +73,10 @@ export const ATTENTION_HEARTBEAT_MS = {attention_heartbeat_ms};
 
 // meiva:link meiva_meta_harness/domain/upload_delivery/host_attachments.py
 export const ATTACHMENT_PART_BYTES = {attachment_part_bytes};
+
+// meiva:link meiva_meta_harness/domain/to_user/file_watch.py
+export const MAX_WATCHED_FILES = {max_watched_files};
+export const MAX_WATCHED_FILE_CHARS = {max_watched_file_chars};
 
 // meiva:link base/api_contracts/web/statistics.py
 export const STATS_WINDOW_HOURS = [
@@ -119,6 +125,8 @@ def main(out_dir: str | None = None) -> None:
             attention_heartbeat_ms=HEARTBEAT_SECONDS * 1000,
             route_constants=_route_constants(),
             attachment_part_bytes=CHUNK_BYTES,
+            max_watched_files=MAX_WATCHED,
+            max_watched_file_chars=MAX_WATCH_CHARS,
             stats_windows="\n".join(f"  {int(hours)}," for hours in StatsWindowHours),
             host_usage_windows="\n".join(f"  {hours}," for hours in HOST_USAGE_WINDOWS),
             subscription_account_key_prefixes="\n".join(

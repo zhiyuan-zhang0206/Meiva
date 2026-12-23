@@ -20,7 +20,8 @@ import {
 } from "@/lib/context/file-tree-width";
 import { workspaceTabKey } from "@/lib/context/live-workspace-tab";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
-import { useLiveWorkspaceDocument } from "@/lib/context/use-to-user";
+import { liveWorkspaceQueryKey, useLiveWorkspaceDocument } from "@/lib/context/use-to-user";
+import { useWatchFile } from "@/lib/context/watched-files";
 import type { LiveInspectorMetadata } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { ApiError } from "@/lib/transport/api";
@@ -162,6 +163,12 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
     viewport.scrollTop = readingPositions.current.get(documentKey) ?? 0;
     return () => { readingPositions.current.set(documentKey, viewport.scrollTop); };
   }, [documentKey]);
+  useWatchFile(
+    userScope,
+    !effectiveInspecting && currentFile === undefined && !showFiles ? { document: kind } : undefined,
+    [...liveWorkspaceQueryKey(conversation.agent, metadata.node), kind],
+    docQuery,
+  );
   const sourceItemId = `host-doc:${conversation.agent}:0:${kind}`;
   // Preserve browsing intent per agent scope so closing the last file tab opened from Files returns to Files.
   const choose: NonNullable<typeof openWorkspace> = (path, lines, source, via) => {

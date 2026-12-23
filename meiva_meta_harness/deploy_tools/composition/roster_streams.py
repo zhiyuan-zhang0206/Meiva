@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import AsyncExitStack
 from pathlib import Path
 from uuid import UUID
@@ -52,6 +52,7 @@ def compose_roster_streams(
     relay: UserRelay | None,
     on_peer_connected: Callable[[], None],
     process: HostProcess,
+    balances: Callable[[], Iterable[object]],
 ) -> RosterStreams:
     """Also starts counting this Host's database commits, until `listeners` closes."""
     writes = local_api.writes
@@ -61,6 +62,7 @@ def compose_roster_streams(
         writes.changes,
         process.clock.now,
         None if process.image.sha is None else release_id_of(process.image.sha),
+        balances=balances,
     )
     streams = RosterStreams(feed, relay, on_peer_connected)
     _ = listeners.callback(streams.close)

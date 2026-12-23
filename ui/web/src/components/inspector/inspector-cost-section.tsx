@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Activity, RefreshCw } from "lucide-react";
-import { useCallback, type ComponentProps } from "react";
+import { useCallback, useEffect, useRef, type ComponentProps } from "react";
 
 import { WindowSelect } from "@/components/agents/window-select";
 import { InlineError } from "@/components/ui/inline-error";
@@ -44,6 +44,8 @@ export function CurrentCostActivitySection() {
   if (!continuation?.readActivity) return null;
   return (
     <CurrentCostActivityQuery
+      key={continuation.agent}
+      running={continuation.attachedRunning === true}
       agent={continuation.agent}
       readActivity={continuation.readActivity}
     />
@@ -52,9 +54,11 @@ export function CurrentCostActivitySection() {
 
 function CurrentCostActivityQuery({
   agent,
+  running,
   readActivity,
 }: {
   agent: string;
+  running: boolean;
   readActivity: (hours: number | null, signal: AbortSignal) => Promise<AgentInspectStatistics>;
 }) {
   const { inspectorHours: hours, setInspectorHours: setHours } = useInspectorHours();
@@ -66,12 +70,18 @@ function CurrentCostActivityQuery({
     gcTime: INSPECTOR_RETENTION_MS,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
-    refetchInterval: 60_000,
     refetchOnMount: "always",
   });
+  const { refetch } = query;
+  // A turn that ends has added its calls.
+  const wasRunning = useRef(running);
+  useEffect(() => {
+    if (wasRunning.current && !running) void refetch();
+    wasRunning.current = running;
+  }, [refetch, running]);
   const onRefresh = useCallback(() => {
-    void query.refetch();
-  }, [query]);
+    void refetch();
+  }, [refetch]);
   return (
     <LiveCostActivitySection
       inspect={query.data}

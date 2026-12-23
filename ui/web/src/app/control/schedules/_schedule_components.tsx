@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, Play, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Play, RefreshCw, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -152,14 +152,14 @@ function ScheduleDetail({ schedule }: { schedule: ScheduleSummary }) {
   const rowKey = schedule.schedule_key;
   const target = nodeScheduleTarget(schedule);
   const logs = useQuery({
-    queryKey: ["schedule-logs", rowKey],
+    // Under the list's key: a Host's report that a schedule changed reads these again too.
+    queryKey: ["schedules", "logs", rowKey],
     queryFn: ({ signal }) => client.nodeSchedules.logs(target, 200, signal),
-    refetchInterval: 15_000,
     enabled: visible,
     staleTime: 0,
   });
   const runs = useQuery({
-    queryKey: ["schedule-runs", rowKey],
+    queryKey: ["schedules", "runs", rowKey],
     queryFn: ({ signal }) => client.nodeSchedules.runs(target, 50, signal),
     enabled: visible,
     staleTime: 0,
@@ -195,8 +195,15 @@ function ScheduleDetail({ schedule }: { schedule: ScheduleSummary }) {
         )}
       </div>
       <div>
-        <div className="font-medium text-muted-foreground">
+        <div className={cn("items-center gap-1 font-medium text-muted-foreground", FLEX)}>
           Logs {logs.data ? `(${logs.data.source})` : ""}
+          {/* A run's new lines are not followed. */}
+          <IconButton
+            label="Refresh logs"
+            disabled={logs.isFetching}
+            onClick={() => void logs.refetch()}
+            icon={<RefreshCw className="size-3.5" />}
+          />
         </div>
         <ScrollArea className="mt-1 rounded bg-background" viewportClassName="max-h-48" showHorizontalScrollbar>
           <pre className="w-max min-w-full p-2 font-mono text-[11px] text-muted-foreground">

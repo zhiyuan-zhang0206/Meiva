@@ -10,9 +10,10 @@ import { isHostQuote, type AgentUuid, type AnswerQuestions, type ChatQuote, type
 import { ApiError } from "@/lib/transport/api";
 import { CONVERSATION_RETENTION_MS } from "@/lib/layout/switch-budget";
 import { seedHostFile } from "@/lib/context/host-file-url";
+import { spacedReads, useWatchedFiles } from "@/lib/context/watched-files";
 import { useLocalSends } from "@/lib/state/local-sends";
 import { useStore } from "@/lib/state/store";
-import type { LiveChatClient, LiveChatFrame, AppliedAt } from "@/lib/transport/host/live";
+import type { LiveChatClient, AppliedAt } from "@/lib/transport/host/live";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 import { questionBatchIntent, usePage, useWallNow, type QuestionSubmitFeedback } from "@/lib/transport/transport-context";
 
@@ -34,7 +35,7 @@ import {
   tailSeq,
   toBackendTimelineItem,
 } from "./timeline/timeline-view-model";
-import { reconnectDelay, useLiveStream } from "./use-live-stream";
+import { reconnectDelay, useLiveStream, type ConversationFrame } from "./use-live-stream";
 
 const PAGE_LIMIT = 128;
 // Few, so that a conversation that cannot be read says so within seconds.
@@ -133,7 +134,7 @@ export function useLiveConversation(
     void queryClient.refetchQueries({ queryKey: timelineKey, exact: true }, { cancelRefetch: false });
   }, [queryClient, timelineKey]);
 
-  const handleFrame = useCallback((frame: LiveChatFrame) => {
+  const handleFrame = useCallback((frame: ConversationFrame) => {
     if (frame.type === "resync") return;
     if (frame.type === "questions_steps") {
       refreshStaleQuestionsSteps(queryClient, scope, frame);
@@ -142,6 +143,12 @@ export function useLiveConversation(
     }
   }, [queryClient, scope, timelineKey]);
 
+  const shownFiles = useWatchedFiles(row ? `${row.agent}:${row.node}` : undefined);
+  const readChangedFile = useMemo(
+    () => spacedReads((queryKey) => queryClient.invalidateQueries({ queryKey, exact: true })),
+    [queryClient],
+  );
+
   useLiveStream(
     cached && reachable ? row : undefined,
     client,
@@ -149,6 +156,8 @@ export function useLiveConversation(
     cached?.headRev,
     handleFrame,
     resyncSnapshot,
+    shownFiles,
+    readChangedFile,
   );
 
   const questionsKey = useMemo(() => questionsQueryKey(scope), [scope]);

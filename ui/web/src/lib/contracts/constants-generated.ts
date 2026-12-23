@@ -112,6 +112,10 @@ export const WEB_PROXY = "/{path:path}";
 // meiva:link meiva_meta_harness/domain/upload_delivery/host_attachments.py
 export const ATTACHMENT_PART_BYTES = 262144;
 
+// meiva:link meiva_meta_harness/domain/to_user/file_watch.py
+export const MAX_WATCHED_FILES = 2;
+export const MAX_WATCHED_FILE_CHARS = 8192;
+
 // meiva:link base/api_contracts/web/statistics.py
 export const STATS_WINDOW_HOURS = [
   0,

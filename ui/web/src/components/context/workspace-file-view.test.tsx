@@ -6,7 +6,7 @@ import type { WorkspaceFileResponse } from "@/lib/contracts/types";
 import { deferred } from "@/test-support/deferred";
 
 import { preloadChatMarkdown } from "@/components/content/markdown";
-import { FILE_REFRESH_MS, WorkspaceFileView } from "./workspace-file-view";
+import { WorkspaceFileView } from "./workspace-file-view";
 import { renderWithBrowser } from "@/test-support/render";
 import { WallClockProvider } from "@/lib/transport/transport-context";
 
@@ -121,34 +121,6 @@ describe("WorkspaceFileView", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByTestId("workspace-video-player")).toBeTruthy();
-  });
-
-  it("follows an SVG on disk until it cannot be shown, and then waits for Refresh", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      const svg = (second: number) => response({
-        path: "assets/plot.svg", name: "plot.svg", extension: ".svg", content: "<svg", size: 4, binary: false,
-        modified_at: `2026-11-07T12:00:0${second}Z`,
-      });
-      const read = vi.fn<() => Promise<WorkspaceFileResponse>>().mockResolvedValueOnce(svg(1)).mockResolvedValue(svg(2));
-      show("assets/plot.svg", read);
-      await screen.findByRole("img", { name: "plot.svg" });
-      await act(() => vi.advanceTimersByTimeAsync(FILE_REFRESH_MS + 100));
-      const image = screen.getByRole("img", { name: "plot.svg" });
-      expect(image.getAttribute("src")).toContain(encodeURIComponent("12:00:02Z"));
-
-      fireEvent.error(image);
-      await screen.findByText("This file could not be loaded or played.");
-      const reads = read.mock.calls.length;
-      await act(() => vi.advanceTimersByTimeAsync(3 * FILE_REFRESH_MS));
-      expect(read).toHaveBeenCalledTimes(reads);
-      expect(screen.getByText("This file could not be loaded or played.")).toBeTruthy();
-
-      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-      expect(await screen.findByRole("img", { name: "plot.svg" })).toBeTruthy();
-    } finally {
-      vi.useRealTimers();
-    }
   });
 
   it("renders .html files as source code, not as a page", async () => {

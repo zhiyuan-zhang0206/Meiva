@@ -25,7 +25,8 @@ applies the generated `validateNotificationSnapshot` validator before replacing
 its last snapshot. A malformed response or failed request produces a diagnostic
 and leaves existing native notifications alone.
 
-The bridge checks every 15 seconds and on focus, visibility, or network resume.
+The bridge reads at start, when the Agent list stream says `changed: notifications`, and on focus,
+visibility, or network resume. Only a failed read is repeated on a timer, after 15 seconds.
 The shared browser transport authenticates the same-origin request using the
 session cookie and `X-Meiva-Browser-Origin`.
 
@@ -34,7 +35,7 @@ session cookie and `X-Meiva-Browser-Origin`.
 - **Reconciliation.** The bridge keeps one in-memory map `presented: tag -> notification` for the
   webview session. A tag that leaves the snapshot is retracted. A new tag alerts once. A tag whose
   subject or body changed is replaced silently. An unchanged duplicate snapshot makes no native
-  calls, so polling and a missed tick never double notifications. In-app navigation keeps the map
+  calls, so a repeated read never doubles notifications. In-app navigation keeps the map
   alive; a full webview reload or app restart starts a fresh map and may re-alert still-open
   items (the restart behavior the design allows).
 - **Not for the agent being read.** An unread notification for the agent the user is viewing is
@@ -43,7 +44,7 @@ session cookie and `X-Meiva-Browser-Origin`.
   UUID. A question is never dropped. The console's automatic read-state advance uses the same
   visible-and-focused viewing rule, parity-checked against the shared fixture.
 - **Focus and navigation re-evaluation.** The bridge reconciles its last received snapshot on
-  every poll tick and on focus, blur, visibility, history and hash changes, so leaving an agent,
+  every read and on focus, blur, visibility, history and hash changes, so leaving an agent,
   switching agents, backgrounding the window or opening an agent immediately re-evaluates what
   should be shown without waiting for the host snapshot to change.
 - **Tap target.** A native tap carries `{tag, agent}`. The bridge checks for
@@ -116,7 +117,7 @@ Each immutable tap intent has a distinct data URI containing the tag and carries
 the exact `{tag, agent}` in its extras. Android holds these intents with their
 notifications across process death. The plugin places a tap from activity startup
 or `onNewIntent` in the in-memory mailbox for `app_take_pending_click`.
-Android requests `POST_NOTIFICATIONS` at startup. The app polls while the console
+Android requests `POST_NOTIFICATIONS` at startup. The app follows notifications while the console
 webview is running.
 
 ## Verification
