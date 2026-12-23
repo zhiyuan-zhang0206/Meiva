@@ -104,14 +104,6 @@ async def test_run_serves_until_stopped_then_joins_its_watchdog(cancel: bool) ->
             cleanup(d)
 
 
-class _FakeServer:
-    def __init__(self) -> None:
-        self.waited = False
-
-    async def wait_closed(self) -> None:
-        self.waited = True
-
-
 def test_bounded_cleanup_dumps_and_exits_when_a_client_survives_cancel() -> None:
     result = _run_child("stubborn-cleanup")
 
