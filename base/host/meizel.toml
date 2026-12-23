@@ -13,4 +13,4 @@ exports = ["atomic_io.py", "boundary", "env", "exit_codes.py", "net", "private_s
 "net" = ["boundary"]
 "private_storage.py" = ["atomic_io.py"]
 "runtime_interpreter.py" = ["env"]
-"system" = ["atomic_io.py", "env", "proc.py", "runtime_interpreter.py"]
+"system" = ["atomic_io.py", "env", "proc.py"]
