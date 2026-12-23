@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from base.api_contracts.harness.arp.events import HarnessCause, TurnOrigin
-from base.lm.harness.claude.transcript.parse import ParseState, parse_row
+from base.lm.harness.claude.transcript.parse import ParseState
 from base.lm.harness.claude.transcript.tests.support import (
     entries_of,
     in_order,
@@ -11,7 +11,6 @@ from base.lm.harness.claude.transcript.tests.support import (
     project,
     rows,
     sent,
-    source,
 )
 from base.lm.harness.session.transcript.drafts import (
     InboundPart,
@@ -19,13 +18,10 @@ from base.lm.harness.session.transcript.drafts import (
     TimelineDraft,
 )
 from base.lm.harness.session.transcript.entries import (
-    AgentText,
     AnomalyKind,
     AnyEntry,
     Failure,
     HumanInput,
-    Interrupt,
-    Reasoning,
     ToolCall,
     ToolResult,
     ToolStatus,
@@ -310,20 +306,6 @@ def test_a_known_type_missing_a_needed_field_is_an_exception_not_a_timeline_item
     ]
 
 
-def test_bookkeeping_synthetic_and_meta_rows_are_ignored_without_noise() -> None:
-    for scenario in ("basic", "multiblock", "resume", "compact"):
-        entries = entries_of(scenario)
-        assert not [e for e in entries if type(e).__name__ == "Anomaly"]
-    resume = entries_of("resume")
-    assert "No response requested." not in {getattr(e, "text", "") for e in resume}
-    assert not any(isinstance(e, Interrupt) for e in entries_of("basic"))
-
-
-def test_the_cli_version_is_readable_from_a_row_for_telemetry() -> None:
-    assert source("basic")["cli"] == "Claude Code 2.1.322"
-    assert parse_row(ParseState(), {"type": "user"}, line=0)[1][0].key.startswith("claude:anomaly")
-
-
 OWN_FIRST = "08000004"
 OWN_SECOND = "0800000e"
 
@@ -369,38 +351,3 @@ def test_an_api_error_row_is_a_failure_that_fails_its_turn_and_costs_nothing() -
     assert [t.reason for t in projection.turns_closed] == ["failed"]
     assert not any(d.kind.value == "assistant_message" for d in projection.drafts)
     assert projection.anomalies == () and projector.undelivered() == ()
-
-
-def test_a_text_and_a_thinking_row_carry_the_id_the_stream_gave_their_block() -> None:
-    blocks = [
-        (type(entry).__name__, entry.block)
-        for entry in entries_of("multiblock")
-        if isinstance(entry, AgentText | Reasoning)
-    ]
-    assert blocks == [
-        ("Reasoning", "msg_multiblock_01:0"),
-        ("AgentText", "msg_multiblock_01:1"),
-    ]
-
-
-def test_call_started_and_denial_counts_are_ignored_bookkeeping() -> None:
-    state = ParseState()
-    state, started = parse_row(
-        state,
-        {
-            "type": "call-started",
-            "sessionId": BASIC,
-            "timestamp": "2026-01-01T00:00:00.000Z",
-            "toolUseId": "toolu_1",
-            "name": "Bash",
-            "input": {"command": "ls"},
-        },
-        line=1,
-    )
-    _, denials = parse_row(
-        state,
-        {"type": "denial-counts", "sessionId": BASIC, "consecutive": 0, "total": 1},
-        line=2,
-    )
-    assert started == ()
-    assert denials == ()

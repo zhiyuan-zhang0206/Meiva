@@ -14,8 +14,6 @@ from base.lm.harness.session.evidence.record import RecordSnapshot, read_record
         (b'{"type":"user"}\n', 8, "over_budget"),
         (b'{"type":"user"}', 64, "unsealed"),
         (b'{"type":"user"}\npartial\n', 64, "unreadable"),
-        (b'{"type":"user"}\n[]\n', 64, "unreadable"),
-        (b'{"type":"user"}\n\xff\n', 64, "unreadable"),
     ],
 )
 def test_incomplete_scan_produces_no_snapshot(

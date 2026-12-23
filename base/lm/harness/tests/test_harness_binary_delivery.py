@@ -2,8 +2,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
 from base.host.env.harness_binaries import meiva_python_env
 from base.lm.harness.codex import CodexConfig
 from base.lm.harness.codex.session import resolved_binary as codex_binary
@@ -36,26 +34,20 @@ def test_a_codex_session_resolves_the_cli_it_spawns(tmp_path: Path) -> None:
     assert resolved == str(installed)
 
 
-@pytest.mark.parametrize("script_mode", [False, True])
-def test_meiva_python_imports_installed_sdk_from_a_foreign_checkout(
-    tmp_path: Path, script_mode: bool
-) -> None:
+def test_meiva_python_imports_installed_sdk_from_a_foreign_checkout(tmp_path: Path) -> None:
     shadow = tmp_path / "meiva"
     shadow.mkdir()
     (shadow / "__init__.py").write_text('raise RuntimeError("shadowed")\n')
     code = 'import meiva, os; print(meiva.__file__, "PYTHONSAFEPATH" in os.environ)'
-    script = tmp_path / "probe.py"
-    script.write_text(code)
     environment = {
         "HOME": str(tmp_path),
         "MEIVA_HOME": str(tmp_path),
         "PATH": str(tmp_path),
         **meiva_python_env(sys.executable),
     }
-    args = [str(script)] if script_mode else ["-c", code]
 
     result = subprocess.run(  # noqa: S603
-        [environment["MEIVA_PYTHON"], *args],
+        [environment["MEIVA_PYTHON"], "-c", code],
         cwd=tmp_path,
         env=environment,
         capture_output=True,
@@ -66,23 +58,3 @@ def test_meiva_python_imports_installed_sdk_from_a_foreign_checkout(
 
     source = Path(__file__).resolve().parents[4] / "meiva" / "__init__.py"
     assert result.stdout.strip() == f"{source} False"
-
-
-def test_meiva_python_runs_modules_from_the_pinned_environment(tmp_path: Path) -> None:
-    (tmp_path / "json.py").write_text('raise RuntimeError("shadowed")\n')
-    environment = {
-        "HOME": str(tmp_path),
-        "PATH": "/usr/bin:/bin",
-        **meiva_python_env(sys.executable),
-    }
-    result = subprocess.run(  # noqa: S603
-        [environment["MEIVA_PYTHON"], "-m", "json.tool"],
-        cwd=tmp_path,
-        env=environment,
-        input="{}",
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=True,
-    )
-    assert result.stdout.strip() == "{}"

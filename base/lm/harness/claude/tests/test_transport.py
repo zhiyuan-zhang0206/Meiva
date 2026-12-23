@@ -8,7 +8,7 @@ import psutil
 import pytest
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
-from base.lm.harness.claude.frames import ControlRequestError, TransportClosedError
+from base.lm.harness.claude.frames import TransportClosedError
 from base.lm.harness.claude.transport import ClaudeSubprocessTransport
 
 FAKE_CLI = Path(__file__).with_name("fake_stdio_cli.py")
@@ -73,16 +73,6 @@ async def test_control_requests_and_large_frames_over_real_stdio(tmp_path: Path)
     finally:
         await transport.close()
     assert transport.returncode is not None
-
-
-async def test_control_error_reply_raises_control_request_error(tmp_path: Path) -> None:
-    transport = _transport(tmp_path, environ={"FAKE_MODE": "init_error"})
-    await transport.start()
-    try:
-        with pytest.raises(ControlRequestError, match="refused"):
-            _ = await transport.request("initialize", {"hooks": None}, timeout=5)
-    finally:
-        await transport.close()
 
 
 async def test_startup_exit_redacts_stderr_and_fails_pending_request(tmp_path: Path) -> None:

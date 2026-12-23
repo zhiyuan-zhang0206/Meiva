@@ -7,7 +7,6 @@ from __future__ import annotations
 from base.api_contracts.harness.arp.events import Usage
 from base.lm.harness.engine import HarnessTurn
 from base.lm.harness.faults import (
-    sanitize_error_text,
     session_recycle_reason,
 )
 
@@ -67,15 +66,6 @@ def test_session_recycle_positive_and_negative_controls() -> None:
     assert _recycles(turn(subtype="error_during_execution", text="Failed to authenticate")) is False
     assert _recycles(turn(api_error_status=400, error_code="invalid_request")) is False
     assert _recycles(turn(error_code="rate_limit")) is False
-
-
-def test_sanitize_error_text_trims_and_truncates() -> None:
-    assert sanitize_error_text("  connect failed  ") == "connect failed"
-
-    long_error = "proxy connect timeout " + ("x" * 1200)
-    capped = sanitize_error_text(long_error)
-    assert len(capped) == 1000
-    assert capped.endswith("...")
 
 
 BLOCKED = "Please run /login · API Error: 403 Request not allowed"

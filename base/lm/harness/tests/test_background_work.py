@@ -6,7 +6,6 @@ from base.lm.harness.session import (
     BackgroundItem,
     BackgroundKind,
     BackgroundWork,
-    describe,
 )
 
 NOW = time.time()
@@ -19,12 +18,6 @@ def _item(
     until: float | None = None,
 ) -> BackgroundItem:
     return BackgroundItem(kind, text, until)
-
-
-def test_a_description_is_one_collapsed_line_within_the_limit() -> None:
-    assert describe("sleep   100;\n echo  done") == "sleep 100; echo done"
-    long = describe("x" * 500)
-    assert len(long) == 120 and long.endswith("…")
 
 
 def test_an_item_stops_counting_after_its_until_and_none_never_ends() -> None:

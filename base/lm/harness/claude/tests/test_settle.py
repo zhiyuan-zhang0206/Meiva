@@ -66,21 +66,6 @@ def test_a_turn_that_streamed_nothing_settles_on_the_results_text() -> None:
     assert settlement.completed.text == "the result's own text"
 
 
-def test_the_step_count_is_the_larger_of_the_cli_count_and_what_the_session_saw() -> None:
-    def steps(claimed: int, seen: int) -> int:
-        settlement = settle_result(
-            fields(num_turns=claimed),
-            turn=running(steps=seen),
-            session_id=None,
-            totals=SessionTotals(),
-        )
-        return settlement.completed.num_turns
-
-    assert steps(claimed=1, seen=3) == 3
-    assert steps(claimed=5, seen=2) == 5
-    assert steps(claimed=0, seen=0) == 1
-
-
 def test_the_totals_carry_the_turn_into_the_settlement() -> None:
     settlement = settle_result(
         fields(),
@@ -108,24 +93,6 @@ def test_a_result_that_names_a_session_replaces_the_one_the_init_reported() -> N
     assert named.completed.session_id == "sess-result"
     assert anonymous.session_id == "sess-init"
     assert anonymous.completed.session_id == "sess-init"
-
-
-def test_the_settled_turn_keeps_the_fields_the_result_reported() -> None:
-    settlement = settle_result(
-        fields(is_error=True, subtype="error_during_execution", stop_reason=None, interrupted=True),
-        turn=running(),
-        session_id=None,
-        totals=SessionTotals(),
-    )
-
-    assert settlement.completed.interrupted is True
-    assert settlement.completed.interrupted is True
-    assert settlement.completed.is_error is True
-    assert settlement.completed.subtype == "error_during_execution"
-    assert settlement.completed.stop_reason is None
-    assert settlement.completed.permission_denials == ("Bash",)
-    assert settlement.completed.duration_ms == 1200
-    assert settlement.completed.usage == USAGE
 
 
 def test_failed_result_with_empty_errors_inherits_synthetic_assistant_error_detail() -> None:

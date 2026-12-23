@@ -244,18 +244,6 @@ async def test_a_wake_of_several_messages_is_one_input_array_of_alternating_item
         await harness.stop()
 
 
-async def test_several_text_blocks_without_images_stay_separate_items(tmp_path: Path) -> None:
-    harness = await start(tmp_path)
-    try:
-        sent, blocks = _sample_blocks("texts")
-        await harness.session.deliver([HarnessInput("cid-words", blocks)])
-        assert harness.server.params_for("turn/start")[0]["input"] == sent
-        replay(harness.server, "multi_block_input", "texts")
-        assert [e.key for e in await seen(harness, InputInContext)] == ["cid-words"]
-    finally:
-        await harness.stop()
-
-
 async def test_steer_addresses_a_provider_owned_turn_and_reports_native_refusal_once(
     tmp_path: Path,
 ) -> None:

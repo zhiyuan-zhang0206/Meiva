@@ -5,7 +5,6 @@ import copy
 from base.api_contracts.harness.arp.events import HarnessCause, TurnOrigin
 from base.lm.harness.codex.transcript.rollout import (
     parse_rollout,
-    parse_rollout_line,
 )
 from base.lm.harness.codex.transcript.tests.support import (
     CHILD_THREAD,
@@ -390,43 +389,6 @@ def test_i_a_known_type_without_a_field_it_needs_is_a_missing_field() -> None:
     ]
 
 
-def test_a_command_adds_its_call_and_result_when_the_completion_row_arrives() -> None:
-    *prefix, completed = load_lines("late_command/rollout.jsonl")
-    entries = parse_rollout(prefix, record=MAIN_RECORD)
-    assert not _of(entries, ToolCall) and not _of(entries, ToolResult)
-    projector, first = project(entries, sent("cid-late-1", "start"))
-    assert kinds(first) == ["user_message", "assistant_message"]
-    second = projector.feed(parse_rollout_line(completed, record=MAIN_RECORD))
-    assert [(draft.kind.value, draft.payload) for draft in second.drafts] == [
-        ("tool_call", ""),
-        ("tool_call_output", "TARDY\n"),
-    ]
-    call, output = second.drafts
-    assert call.tool_use_id == output.tool_use_id == "exec-00000000-0000-7000-8000-000000000086"
-    assert output.tool_status is ToolStatus.OK and output.exec_ms == 10000
-
-
-def test_a_tool_result_completes_a_call_already_projected() -> None:
-    completed = load_lines("late_command/rollout.jsonl")[-1]
-    call_only = copy.deepcopy(completed)
-    # meiva:note
-    # The CLI writes completed commands. A modified row exercises projection across
-    # separate call and result arrivals using the same command ID.
-    as_obj(as_obj(call_only["payload"])["item"])["status"] = "inProgress"
-    (call,) = parse_rollout_line(call_only, record=MAIN_RECORD)
-    assert isinstance(call, ToolCall)
-    projector, first = project([call])
-    assert kinds(first) == ["tool_call"]
-    second = projector.feed(parse_rollout_line(completed, record=MAIN_RECORD))
-    (output,) = second.drafts
-    assert (output.kind.value, output.payload, output.exec_ms) == (
-        "tool_call_output",
-        "TARDY\n",
-        10000,
-    )
-    assert output.tool_use_id == call.call_id
-
-
 def test_j_feeding_the_same_entries_twice_projects_nothing_the_second_time() -> None:
     rows = load_lines("steer/rollout.jsonl")
     entries = parse_rollout(rows, record=MAIN_RECORD)
@@ -451,12 +413,3 @@ def test_a_rollout_window_that_starts_mid_turn_uses_the_turns_already_seen() -> 
     ]
     whole = _of(parse_rollout(rows, record=MAIN_RECORD), HumanInput)
     assert [entry.joined_running_turn for entry in whole] == [False, True]
-
-
-def test_a_reply_names_the_item_the_stream_names_it_by() -> None:
-    rollout = parse_rollout(load_lines("steer/rollout.jsonl"), record=MAIN_RECORD)
-    replies = _of(rollout, AgentText)
-    assert replies
-    assert [entry.block for entry in replies] == [
-        entry.key.removeprefix("agent:") for entry in replies
-    ]

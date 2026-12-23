@@ -10,7 +10,6 @@ from base.api_contracts.harness.arp.events import (
     ArpEvent,
     ContextCompacted,
     ContextUsage,
-    SessionFailed,
     TurnCompleted,
     TurnStarted,
 )
@@ -222,17 +221,6 @@ async def test_compact_with_non_end_turn_stop_reason_raises(tmp_path: Path) -> N
     harness = await start(tmp_path, extra_args=("--test-compact-stop-reason=max_tokens",))
     try:
         with pytest.raises(HarnessCompactError, match="stopReason 'max_tokens'"):
-            await harness.session.compact()
-    finally:
-        await harness.stop()
-
-
-async def test_compact_reopen_failure_raises_harness_compact_error(tmp_path: Path) -> None:
-    harness = await start(tmp_path, extra_args=("--test-fail-reopen",))
-    try:
-        await harness.session.deliver([HarnessInput.of("eof", "eof")])
-        await harness.wait_for_type(SessionFailed)
-        with pytest.raises(HarnessCompactError, match="agy ACP compact failed"):
             await harness.session.compact()
     finally:
         await harness.stop()

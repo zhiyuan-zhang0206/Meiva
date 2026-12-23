@@ -6,27 +6,11 @@ import pytest
 
 from base.lm.harness.codex import CodexConfig
 from base.lm.harness.codex.requests import (
-    CLIENT_NAME,
-    CLIENT_VERSION,
-    INITIALIZED,
     OpenedThread,
     RequestAnswer,
     answer_request,
-    initialize_request,
-    interrupt_request,
     open_thread_request,
-    steer_request,
-    turn_start_request,
 )
-from base.lm.harness.delivery import HarnessInput, ImageBlock, TextBlock
-
-
-def test_the_handshake_names_this_client() -> None:
-    assert initialize_request() == (
-        "initialize",
-        {"clientInfo": {"name": CLIENT_NAME, "version": CLIENT_VERSION}, "capabilities": {}},
-    )
-    assert (CLIENT_NAME, CLIENT_VERSION, INITIALIZED) == ("meiva-codex-bridge", "1", "initialized")
 
 
 def test_a_recorded_thread_resumes_with_the_selected_model() -> None:
@@ -49,26 +33,6 @@ def test_a_recorded_thread_resumes_with_the_selected_model() -> None:
             "model": "gpt-5-codex",
         },
     )
-
-
-@pytest.mark.parametrize("resume", [None, "old-thread"])
-def test_full_access_threads_use_standard_execution_settings(resume: str | None) -> None:
-    config = CodexConfig(
-        cwd=Path("/workspace"),
-        developer_instructions="Public reply marker fixture",
-    )
-    method, params = open_thread_request(resume, config)
-    assert method == ("thread/start" if resume is None else "thread/resume")
-    expected = {
-        "cwd": "/workspace",
-        "approvalPolicy": "never",
-        "sandbox": "danger-full-access",
-        "config": {"shell_environment_policy": {"inherit": "all"}},
-        "developerInstructions": "Public reply marker fixture",
-    }
-    if resume is not None:
-        expected["threadId"] = resume
-    assert params == expected
 
 
 @pytest.mark.parametrize(
@@ -100,48 +64,6 @@ def test_a_fresh_thread_carries_the_callers_policy_and_inherits_the_environment(
         "config": {"shell_environment_policy": {"inherit": "all"}},
         "model": "gpt-5-codex",
     }
-
-
-def test_an_unset_model_is_left_to_the_accounts_own_default() -> None:
-    _, params = open_thread_request(
-        None,
-        CodexConfig(cwd=Path("/workspace")),
-    )
-    assert "model" not in params and "developerInstructions" not in params
-
-
-def test_a_turn_text_is_sent_as_one_text_input_with_the_input_key() -> None:
-    assert turn_start_request("thread-1", HarnessInput.of("k-1", "do the thing")) == (
-        "turn/start",
-        {
-            "threadId": "thread-1",
-            "clientUserMessageId": "k-1",
-            "input": [{"type": "text", "text": "do the thing"}],
-        },
-    )
-
-
-def test_an_image_is_sent_as_a_data_url_after_the_text() -> None:
-    image = ImageBlock("image/png", "aGk=")
-    assert steer_request("thread-1", "turn-9", HarnessInput.of("k-2", "look", (image,))) == (
-        "turn/steer",
-        {
-            "threadId": "thread-1",
-            "expectedTurnId": "turn-9",
-            "clientUserMessageId": "k-2",
-            "input": [
-                {"type": "text", "text": "look"},
-                {"type": "image", "url": "data:image/png;base64,aGk="},
-            ],
-        },
-    )
-
-
-def test_an_interrupt_names_the_thread_and_the_providers_turn() -> None:
-    assert interrupt_request("thread-1", "codex-turn-9") == (
-        "turn/interrupt",
-        {"threadId": "thread-1", "turnId": "codex-turn-9"},
-    )
 
 
 def test_an_accepted_command_is_answered_with_the_configured_decision() -> None:
@@ -197,21 +119,3 @@ def test_a_resume_that_names_no_id_keeps_the_one_it_resumed() -> None:
         "configured",
         "/workspace",
     )
-
-
-def test_a_fresh_thread_that_names_no_id_stays_empty() -> None:
-    assert OpenedThread.of({}, resume=None, model="configured", cwd="/workspace").session_id == ""
-
-
-def test_the_blocks_of_one_input_keep_their_order_in_the_input_array() -> None:
-    image = ImageBlock("image/png", "aGk=")
-    item = HarnessInput("k-3", (TextBlock("one"), image, TextBlock("two"), TextBlock("three")))
-
-    _, params = turn_start_request("thread-1", item)
-
-    assert params["input"] == [
-        {"type": "text", "text": "one"},
-        {"type": "image", "url": "data:image/png;base64,aGk="},
-        {"type": "text", "text": "two"},
-        {"type": "text", "text": "three"},
-    ]

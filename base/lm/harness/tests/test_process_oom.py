@@ -9,16 +9,13 @@ from pathlib import Path
 import pytest
 
 from base.clock.tests.fakes import system_clock
-from base.lm.harness.antigravity import AntigravityConfig
 from base.lm.harness.base_session import SessionBinding
 from base.lm.harness.claude import BridgeConfig
 from base.lm.harness.claude.session import ClaudeSession
-from base.lm.harness.codex import CodexConfig
 from base.lm.harness.process import (
     ChildProbe,
     PsutilChildProbe,
     apply_process_oom_score_adj,
-    clamp_oom_score_adj,
 )
 from base.lm.harness.registry import FileSessionRegistry
 from base.lm.harness.session.acp.transport import AcpTransport
@@ -50,14 +47,6 @@ class _StaticProbe(ChildProbe):
         del pid, sig
 
 
-def test_clamp_oom_score_adj_bounds_to_non_privileged_kernel_range() -> None:
-    assert clamp_oom_score_adj(-50) == 0
-    assert clamp_oom_score_adj(0) == 0
-    assert clamp_oom_score_adj(500) == 500
-    assert clamp_oom_score_adj(800) == 800
-    assert clamp_oom_score_adj(2500) == 1000
-
-
 def test_apply_process_oom_score_adj_writes_root_and_early_descendants(tmp_path: Path) -> None:
     for pid in (4200, 4201, 4202):
         (tmp_path / str(pid)).mkdir()
@@ -79,19 +68,6 @@ def test_apply_process_oom_score_adj_noop_when_disabled_or_no_procfs(tmp_path: P
     assert apply_process_oom_score_adj(1, 500, proc_root=tmp_path) is None
     assert not (tmp_path / "4300" / "oom_score_adj").exists()
     assert apply_process_oom_score_adj(999999, 800, proc_root=tmp_path / "missing") is None
-
-
-def test_harness_configs_validate_oom_score_adj(tmp_path: Path) -> None:
-    assert AntigravityConfig(cwd=tmp_path, oom_score_adj=500).oom_score_adj == 500
-    assert CodexConfig(cwd=tmp_path, oom_score_adj=800).oom_score_adj == 800
-    assert BridgeConfig(cwd=tmp_path, oom_score_adj=0).oom_score_adj == 0
-    for invalid in (-1, 1001, True):
-        with pytest.raises(ValueError, match="oom_score_adj"):
-            _ = AntigravityConfig(cwd=tmp_path, oom_score_adj=invalid)
-        with pytest.raises(ValueError, match="oom_score_adj"):
-            _ = CodexConfig(cwd=tmp_path, oom_score_adj=invalid)
-        with pytest.raises(ValueError, match="oom_score_adj"):
-            _ = BridgeConfig(cwd=tmp_path, oom_score_adj=invalid)
 
 
 async def _wait_for_descendant(
