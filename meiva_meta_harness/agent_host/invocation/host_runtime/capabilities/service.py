@@ -626,7 +626,9 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
     # meiva:note
     # A schedule process sends as `machine-schedule:<node>` through the host's schedule sink,
     # keyed by the operation key its client chose, so a repeated send delivers once.
-    async def send_from_schedule(self, target: int, content: str, operation_key: str) -> None:
+    async def send_from_schedule(
+        self, target: int | UUID, content: str, operation_key: str
+    ) -> None:
         resolved = await self.resolve_agent(target)
 
         def run() -> None:

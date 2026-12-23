@@ -78,7 +78,7 @@ class ManageSchedule(SdkWire):
 class SendFromSchedule(SdkWire):
     sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
     action: Literal["schedule_send"] = "schedule_send"
-    target: AgentAlias
+    target: AgentAlias | UUID
     operation_key: Annotated[str, Field(min_length=1, max_length=256)]
     content: str
 

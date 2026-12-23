@@ -546,7 +546,7 @@ class HostSDKClient:
             raise HostSDKError("Node host SDK returned another response")
         return reply.snapshot
 
-    def send_from_schedule(self, target: int, content: str, *, operation_key: str) -> None:
+    def send_from_schedule(self, target: int | UUID, content: str, *, operation_key: str) -> None:
         # The resend after a lost reply carries the same key, so it delivers once.
         request = SendFromSchedule(target=target, content=content, operation_key=operation_key)
         try:
@@ -739,7 +739,7 @@ class HostSDKClient:
         if isinstance(request, CreateSchedule) and reason == "unknown_alias":
             raise LookupError(f"agent {request.target} is not known to this host")
         if isinstance(request, SendFromSchedule) and reason == "unknown_alias":
-            raise LookupError(f"agent {request.target} is not an agent this node hosts")
+            raise LookupError(f"agent {request.target} is not known to this host")
         if isinstance(request, CloseUserQuestion):
             if reason == "question_not_found":
                 raise LookupError(f"question {request.id} does not exist")

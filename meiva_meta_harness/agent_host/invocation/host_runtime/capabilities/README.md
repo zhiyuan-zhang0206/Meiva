@@ -270,7 +270,7 @@ state to the rows.
   MCP callers have no user binding path. Status, usage, balances and host
   schedules are rows of the same table. Agent rows expose only UUID, alias and
   label; no harness kind is exposed to peers.
-- A running schedule process sends a message to any cluster agent by its number,
+- A running schedule process sends a message to any cluster agent by UUID or alias,
   as `machine-schedule:<node>`. Only the process the engine lists as the run's
   current slot is admitted; an ordinary agent socket caller is refused, and the
   operation is not exposed over /mcp. An unknown target is `unknown_alias`. The
