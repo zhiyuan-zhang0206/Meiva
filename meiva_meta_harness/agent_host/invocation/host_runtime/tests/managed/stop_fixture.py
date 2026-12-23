@@ -207,13 +207,22 @@ def stop_notes(writes: HostLocalWrites) -> list[str]:
     return [fact.content for fact in facts if fact.receipt.principal.value == "system"]
 
 
-def not_rerun(writes: HostLocalWrites) -> list[str]:
-    """What the timeline says of inputs whose outcome no record tells."""
+def _timeline_notes(writes: HostLocalWrites, name: str) -> list[str]:
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         rows = conn.execute(
-            "SELECT payload FROM timeline_items WHERE item_id LIKE 'input-not-rerun:%'"
+            "SELECT payload FROM timeline_items WHERE item_id LIKE ? || ':%'", (name,)
         ).fetchall()
     return [str(payload) for (payload,) in rows]
+
+
+def not_rerun(writes: HostLocalWrites) -> list[str]:
+    """What the timeline says of inputs whose outcome the record does not tell."""
+    return _timeline_notes(writes, "input-not-rerun")
+
+
+def undecided(writes: HostLocalWrites) -> list[str]:
+    """What the timeline says of inputs that wait for a readable record."""
+    return _timeline_notes(writes, "input-undecided")
 
 
 async def waiting_inputs(writes: HostLocalWrites) -> list[int]:

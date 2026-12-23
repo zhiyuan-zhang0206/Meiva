@@ -1,8 +1,9 @@
 """Which inputs are settled: no turn takes them again.
 
 A closed turn settles the inputs it took. A turn the user stopped may leave no record that closes
-it, so the stop settles its inputs itself. An input whose outcome the record does not tell may have
-been worked on, so it is settled too, and the timeline names it.
+it, so the stop settles its inputs itself. An input that a turn took, but whose outcome the record
+does not tell, may have been worked on, so it is settled too, and the timeline names it. A record
+that cannot be read at all settles nothing: its inputs wait until it can.
 """
 
 from collections.abc import Collection
@@ -81,21 +82,45 @@ def settle_uncertain_inputs(
     untold = tuple(item for item in uncertain if item not in told)
     if not untold:
         return
-    listed = "\n".join(f"- {_shown_input(conn, agent, item)}" for item in untold)
+    text = (
+        "The harness record does not tell how far the Agent got with the messages below, so they "
+        f"were not run again:\n\n{_listed(conn, agent, untold)}\n\nCheck what was done, and send "
+        "again what is still needed."
+    )
+    _write_note(conn, f"input-not-rerun:{untold[0]}", text, shown)
+
+
+def note_undecided_inputs(
+    conn: Connection, agent: UUID, inbox_ids: Collection[int], at: datetime
+) -> None:
+    """Name the inputs that wait because the record that decides about them cannot be read."""
+    waiting = tuple(sorted(inbox_ids))
+    if not waiting:
+        return
+    text = (
+        "The harness record could not be read, so the host cannot tell whether the Agent got the "
+        f"messages below:\n\n{_listed(conn, agent, waiting)}\n\nThey are not lost, and you do not "
+        "need to send them again. The host reads the record again before it opens the next session, "
+        "and delivers what the Agent did not get."
+    )
+    _write_note(conn, f"input-undecided:{waiting[0]}", text, normalize_utc_iso(at.isoformat()))
+
+
+def _listed(conn: Connection, agent: UUID, inbox_ids: Collection[int]) -> str:
+    return "\n".join(f"- {_shown_input(conn, agent, item)}" for item in inbox_ids)
+
+
+def _write_note(conn: Connection, item_id: str, text: str, at: str | None) -> None:
     _ = TimelineStoreV4().upsert_item(
         conn,
         TimelineItemWrite(
-            item_id=f"input-not-rerun:{untold[0]}",
+            item_id=item_id,
             kind=TimelineItemKind.SYSTEM_NOTE,
             status=TimelineItemStatus.FAILED,
             note_type="platform_notice",
             source="status:failed",
             show_timestamp=True,
-            payload=(
-                "The harness record does not tell how far the Agent got with the messages below, "
-                f"so they were not run again:\n\n{listed}\n\nCheck what was done, and send again "
-                "what is still needed."
-            ),
-            created_at=shown,
+            payload=text,
+            created_at=at,
         ),
     )

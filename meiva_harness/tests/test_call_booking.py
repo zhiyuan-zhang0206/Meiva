@@ -29,14 +29,14 @@ def _call(call_id: str) -> CallUsage:
 
 def test_a_call_between_turns_is_found_with_the_input_before_it(tmp_path: Path) -> None:
     database = tmp_path / "model_calls.db"
-    assert journaled_calls(database, ("first",)) == ()
+    assert journaled_calls(database, ("first",)) == ((), None)
     journal = CallJournal(database, darwin=False)
     journal.ensure()
     for call_id, key in (("a", "first"), ("compaction", None), ("b", "second")):
         journal.record(_call(call_id), key)
 
-    assert journaled_calls(database, ("first",)) == (_call("a"), _call("compaction"))
-    assert journaled_calls(database, ("second", "first", "other")) == (
+    assert journaled_calls(database, ("first",)) == ((_call("a"), _call("compaction")), None)
+    assert journaled_calls(database, ("second", "first", "other"))[0] == (
         _call("a"),
         _call("compaction"),
         _call("b"),

@@ -137,9 +137,7 @@ class MeivaHarnessSessions:
                 )
             except (OSError, SubprocessError, ValueError) as error:
                 gaps.append(
-                    projection_gap(
-                        "meiva", session_id, "records", str(error), now, input_keys=batch_keys
-                    )
+                    projection_gap("meiva", session_id, "records", str(error), now, input_keys=None)
                 )
                 continue
             calls.extend(batch.calls)
@@ -147,13 +145,18 @@ class MeivaHarnessSessions:
                 projection_gap(
                     "meiva",
                     session_id,
-                    f"checkpoint:{turn.checkpoint_id}",
+                    f"checkpoint:{turn.checkpoint_id}"
+                    if turn.checkpoint_id is not None
+                    else f"input:{turn.input_keys[0]}",
                     turn.detail,
                     now,
                     input_keys=turn.input_keys,
                 )
                 for turn in batch.unreadable
             )
+            if batch.unreadable_calls is not None:
+                usage = f"Some model calls are missing from the usage. {batch.unreadable_calls}"
+                gaps.append(projection_gap("meiva", session_id, "calls", usage, now, input_keys=()))
             for committed in batch.turns:
                 observation = observe_meiva_turn(committed)
                 observations[observation.turn_key] = observation

@@ -1,4 +1,4 @@
-exports = ["session_fixture.py", "test_cross_host_inbox_wake.py"]
+exports = ["session_fixture.py", "stop_fixture.py", "test_cross_host_inbox_wake.py"]
 
 [uses]
 "test_abandoned_requests.py" = ["session_fixture.py"]

@@ -13,30 +13,39 @@ Agent. The user saw a message that never got an answer.
 
 ## Decision
 
-1. **A gap says which inputs it covers.** A gap in one turn names the inputs of that turn. A record
-   that cannot be read at all covers every input its session may hold. One damaged checkpoint of the
-   Meiva Harness is a gap in one turn: the database still tells which inputs that turn took.
-2. **Only a covered input is uncertain.** An offered input that the record neither closes nor covers
-   was never read, and the next session gets it.
+1. **A gap in one turn names the inputs of that turn.** One damaged checkpoint of the Meiva Harness
+   is such a gap: the database still tells which inputs that turn took. A damaged row that says which
+   checkpoint took an input is a gap for that input. Damaged usage data is no gap in a turn.
+2. **Only a named input is uncertain.** An offered input that a readable record neither closes nor
+   names was never read, and the next session gets it.
 3. **An uncertain input is settled at once, and the timeline names it**, in one transaction. The stop
    note names the inputs of the turn it is about. The others get one failed item with the number and
    the first words of each message. The user decides whether to send it again. A record that is
    readable later still closes the input, as after a user's stop.
 4. **An old gap finds nothing to hold.** The inputs it names are settled, and later ones are not named.
-   A whole record counts at startup only for the session the previous Host had bound. A session is
-   bound before its first input, so without a binding no record counts as a whole.
+5. **A record that cannot be read at all settles nothing.** It is no evidence about any input. The
+   offered inputs that are not settled wait, and one timeline item names them. The Host reads the
+   record again when it starts, after each session of the Agent, and before a newer input opens a
+   session. Then they are settled or offered. The newer input does not wait for the older ones.
+   - The inputs of the turn that was open are the exception: the harness itself reported that it had
+     read them. The stop note names them, and they are not offered again.
+   - At startup this counts only for the session the previous Host had bound. A session is bound
+     before its first input, so without a binding no unreadable record holds anything.
 
 ## Rejected
 
-- **Keep the held inputs in memory.** The next start decides again, and may run an input that the
-  timeline said was not run again.
-- **Remember which gaps were shown and ignore them.** A record that is still unreadable also covers the
-  inputs handed over since, and those are uncertain.
+- **Keep uncertain inputs in memory.** The next start decides again, and may run an input that the
+  timeline said was not run again. The waiting ones are kept so: the database says that they are not
+  settled, and nobody was told that they will not run.
+- **Settle every offered input when the record cannot be read.** A command that timed out once would
+  cost messages that no session ever read.
 - **Offer an uncertain input again.** Its tools may have taken effect.
 
 ## Consequences
 
 - The first start after the upgrade offers inputs that were held back without being read. It lists the
   inputs of older killed turns once in one item, also those that an earlier stop note explained.
-- A transient failure to read the record costs a message its automatic retry, and says so. Before, the
-  message waited silently for the next Host.
+- A failure to read the record, of any kind, delays messages and loses none. While a session is open
+  they wait for its end, because the Host does not read a record as final that is still written.
+- The Host reads the record of the harness the Agent has now. A message that waits across a harness
+  switch is therefore offered to the new harness, as a new Host did before.

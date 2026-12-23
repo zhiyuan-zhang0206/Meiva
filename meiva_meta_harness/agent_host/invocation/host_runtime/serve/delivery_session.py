@@ -29,11 +29,13 @@ from .lane_records import StoppedTurn
 
 @dataclass(frozen=True, slots=True)
 class RecordDrain:
-    """What the record says of the submitted inputs: those that are settled, and those whose
-    outcome it does not tell. The session never read the others, as far as the record goes."""
+    """What the record says of the submitted inputs: those that are settled, and those that a turn
+    took but whose outcome it does not tell. A record that cannot be read decides about none, and
+    `undecided` are the ones that wait until it can. The session never read the others."""
 
     consumed: frozenset[int]
     uncertain: frozenset[int] = frozenset()
+    undecided: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,8 +49,12 @@ class Terminal:
 
 
 class SessionDriver(Protocol):
-    async def startup(self, agent: UUID) -> None:
-        """Settle what the previous Host left of `agent`."""
+    async def startup(self, agent: UUID) -> frozenset[int]:
+        """Settle what the previous Host left of `agent`; the inputs that stay undecided."""
+        ...
+
+    async def decide(self, agent: UUID, undecided: frozenset[int]) -> RecordDrain:
+        """Read the record again for inputs that it could not decide about. No session is open."""
         ...
 
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession: ...
@@ -142,8 +148,9 @@ class SessionClose:
     lost: tuple[str, ...] | None = None
     # The harness is gone and its record was read for the last time. Neither can be done twice.
     recorded: bool = False
-    # The inputs whose outcome that record does not tell.
+    # The inputs whose outcome that record does not tell, and those it does not decide about.
     uncertain: frozenset[int] = frozenset()
+    undecided: frozenset[int] = frozenset()
     # The batches that no session read in all their tries.
     unread: tuple[str, ...] = ()
 
@@ -156,6 +163,11 @@ class AgentLane:
     tasks: asyncio.TaskGroup | None = None
     pending: dict[int, HostInboundFact] = field(default_factory=dict)
     offered: dict[str, HarnessTurn] = field(default_factory=dict)
+    # Handed to a session whose record could not be read. They wait until it says whether the
+    # session read them. The database keeps them unsettled, so the next Host decides as well.
+    undecided: set[int] = field(default_factory=set)
+    # The `epoch` in which the record was last read for them.
+    decided_in: int = 0
     # How many tries in a row ended before a session read each input.
     unread: dict[int, int] = field(default_factory=dict)
     # The newest input when the last try failed; only a newer one starts new tries.
@@ -241,7 +253,7 @@ class AgentLane:
         facts = (
             self.pending[inbox_id]
             for inbox_id in sorted(self.pending)
-            if through is None or inbox_id <= through
+            if inbox_id not in self.undecided and (through is None or inbox_id <= through)
         )
         # What a stop interrupted comes before the messages that arrived during it.
         return tuple(sorted(facts, key=lambda fact: not is_stop_note(fact)))
@@ -322,6 +334,7 @@ class AgentLane:
         for inbox_id in settled:
             _ = self.pending.pop(inbox_id, None)
             _ = self.unread.pop(inbox_id, None)
+            self.undecided.discard(inbox_id)
         for key, batch in tuple(self.offered.items()):
             if all(fact.receipt.inbox_id in settled for fact in batch.members):
                 _ = self.offered.pop(key)

@@ -38,16 +38,19 @@ class RecordRequest(HarnessWire):
 
 
 class UnreadableTurn(HarnessWire):
-    """A checkpoint that cannot be decoded, and the requested inputs it took."""
+    """A checkpoint that cannot be decoded, and the requested inputs it took. It has no id when
+    what is damaged is the row that says which checkpoint took the input."""
 
-    checkpoint_id: Nonempty
+    checkpoint_id: Nonempty | None
     input_keys: Annotated[tuple[InputKey, ...], Field(min_length=1)]
     detail: str
 
 
 class RecordBatch(HarnessWire):
     """The committed turns behind the requested items, those that cannot be read, and every model
-    call made while the requested inputs were worked on, whether or not their turn was committed."""
+    call made while the requested inputs were worked on, whether or not their turn was committed.
+
+    `unreadable_calls` says why some of those calls are missing. It tells nothing of the turns."""
 
     version: HarnessVersion
     type: Literal["record_batch"]
@@ -55,6 +58,7 @@ class RecordBatch(HarnessWire):
     thread_id: Nonempty
     turns: tuple[CommittedTurn, ...]
     calls: tuple[CallUsage, ...]
+    unreadable_calls: str | None
     consumed_without_final: tuple[InputKey, ...]
     unreadable: tuple[UnreadableTurn, ...]
     missing_input_keys: tuple[InputKey, ...]

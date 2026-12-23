@@ -7,8 +7,10 @@ the calls of a turn it saw no end of when it reads the records of that input.
 
 import json
 from collections.abc import Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from sqlite3 import DatabaseError
 
 from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.host.boundary.untyped import object_sequence
@@ -36,19 +38,34 @@ class CallJournal:
             )
 
 
-def journaled_calls(database: Path, input_keys: Sequence[str]) -> tuple[CallUsage, ...]:
-    """The calls made while `input_keys` were worked on, in the order they finished."""
+def journaled_calls(
+    database: Path, input_keys: Sequence[str]
+) -> tuple[tuple[CallUsage, ...], str | None]:
+    """The calls made while `input_keys` were worked on, in the order they finished, and why some
+    are missing."""
+    try:
+        rows = _call_rows(database, input_keys)
+    except (OSError, ValueError, DatabaseError) as error:
+        return (), f"The journal cannot be read ({type(error).__name__})"
+    calls: list[CallUsage] = []
+    for row in rows:
+        with suppress(ValueError):
+            calls.append(CallUsage.model_validate_json(_call_text(row)))
+    damaged = len(rows) - len(calls)
+    return tuple(calls), f"Damaged journal rows: {damaged}" if damaged else None
+
+
+def _call_rows(database: Path, input_keys: Sequence[str]) -> Sequence[object]:
     with CALL_JOURNAL_DB.read_if_installed(database, timeout_s=_TIMEOUT_S) as conn:
         if conn is None:
             return ()
-        rows = object_sequence(
+        return object_sequence(
             conn.execute(
                 "SELECT call FROM model_calls "
                 "WHERE input_key IN (SELECT value FROM json_each(?)) ORDER BY rowid",
                 (json.dumps(tuple(input_keys)),),
             ).fetchall()
         )
-    return tuple(CallUsage.model_validate_json(_call_text(row)) for row in rows)
 
 
 def _call_text(row: object) -> str:

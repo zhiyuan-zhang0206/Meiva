@@ -46,6 +46,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.refusal_note import (
 )
 from meiva_meta_harness.agent_host.invocation.settlement.settled_input import (
     is_settled,
+    note_undecided_inputs,
     settle_uncertain_inputs,
     settle_without_record,
 )
@@ -210,20 +211,35 @@ class LaneRecords:
         await self._write(agent, lambda conn: stop_open_turn(conn, stop))
 
     async def settle_stop(
-        self, agent: UUID, stop: TurnStop, *, uncertain: frozenset[int], lost: tuple[str, ...]
+        self,
+        agent: UUID,
+        stop: TurnStop,
+        *,
+        uncertain: frozenset[int],
+        undecided: frozenset[int] = frozenset(),
+        lost: tuple[str, ...],
     ) -> None:
-        """Tell the Agent what a stop ended, and settle the inputs whose outcome is uncertain."""
+        """Tell the Agent what a stop ended, settle the inputs whose outcome is uncertain, and name
+        those that wait for a readable record."""
         at = self.now()
 
         def settle(conn: Connection) -> None:
             told = settle_stop(conn, agent, stop, uncertain=uncertain, lost=lost)
             settle_uncertain_inputs(conn, agent, uncertain, at, told=told)
+            note_undecided_inputs(conn, agent, undecided, at)
 
         await self._write(agent, settle)
 
-    async def settle_uncertain(self, agent: UUID, uncertain: frozenset[int]) -> None:
+    async def settle_uncertain(
+        self, agent: UUID, uncertain: frozenset[int], *, undecided: frozenset[int]
+    ) -> None:
         at = self.now()
-        await self._write(agent, lambda conn: settle_uncertain_inputs(conn, agent, uncertain, at))
+
+        def settle(conn: Connection) -> None:
+            settle_uncertain_inputs(conn, agent, uncertain, at)
+            note_undecided_inputs(conn, agent, undecided, at)
+
+        await self._write(agent, settle)
 
     async def note_refusal(self, agent: UUID, error: Exception) -> None:
         at = self.now()

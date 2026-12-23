@@ -171,7 +171,7 @@ class DeliveryService:
         it offers nothing, and its next wake tries again."""
         if state.settled:
             return
-        await self._driver.startup(agent)
+        state.undecided.update(await self._driver.startup(agent))
         await self.close_left_open(agent)
         state.settled = True
 
@@ -526,10 +526,13 @@ class DeliveryService:
                 # The session may still be working on the other inputs it holds.
                 over = lost if terminal is None else lost | terminal.keys
                 uncertain = record.uncertain & state.members_of(over)
-                if uncertain:
-                    await self._records.settle_uncertain(agent, uncertain)
-                for key in lost:
-                    state.release(key)
+                undecided = record.undecided & state.members_of(over)
+                if uncertain or undecided:
+                    await self._records.settle_uncertain(agent, uncertain, undecided=undecided)
+                state.undecided |= undecided
+                for key in over:
+                    if key in lost or undecided & state.members_of((key,)):
+                        state.release(key)
                 # A failed turn owns its lost inputs; they are not offered again.
                 state.drop_settled(record.consumed | uncertain)
                 state.wake.set()
@@ -685,8 +688,13 @@ class DeliveryService:
             if not close.recorded:
                 await self._end_session(agent, state, session, close)
             await self._records.settle_stop(
-                agent, close.stop, uncertain=close.uncertain, lost=close.lost or ()
+                agent,
+                close.stop,
+                uncertain=close.uncertain,
+                undecided=close.undecided,
+                lost=close.lost or (),
             )
+            state.undecided |= close.undecided
             close.lost = ()
             await self._driver.record_unread(agent, session, close.unread)
             state.session = state.reader = state.projection = None
@@ -726,10 +734,10 @@ class DeliveryService:
             submitted=tuple(state.offered.values()),
         )
         close.recorded = True
-        close.uncertain = record.uncertain
+        close.uncertain, close.undecided = record.uncertain, record.undecided
         state.drop_settled(record.consumed)
         if close.failed:
-            close.unread = state.count_unread(close.uncertain)
+            close.unread = state.count_unread(close.uncertain | close.undecided)
 
     async def _close_or_leave(
         self,
@@ -836,6 +844,24 @@ class DeliveryService:
             return True
         return False
 
+    async def _decide(self, agent: UUID, state: AgentLane) -> None:
+        """Read the record again for the inputs it could not decide about, once after each session
+        and before a newer input opens the next one. A session that is open writes to its record,
+        so the reading waits for its end. Whatever goes wrong delays only these inputs."""
+        if not state.undecided or state.session is not None:
+            return
+        if state.decided_in == state.epoch and not state.eligible():
+            return
+        state.decided_in = state.epoch
+        try:
+            record = await self._driver.decide(agent, frozenset(state.undecided))
+        except Exception:
+            logger.opt(exception=True).warning("Could not read the record of agent {}", agent)
+            return
+        state.undecided &= record.undecided
+        state.drop_settled(record.consumed)
+        self.notify_timeline(agent)
+
     async def _advance(self, agent: UUID, state: AgentLane) -> bool:
         if not await self._ready(agent, state):
             return False
@@ -844,6 +870,7 @@ class DeliveryService:
             return False
         if state.interrupt_target is not None or state.opening is not None:
             return False
+        await self._decide(agent, state)
         facts = state.eligible()
         restart = self._pending_restart is not None and self._pending_restart(agent)
         if state.active is None:

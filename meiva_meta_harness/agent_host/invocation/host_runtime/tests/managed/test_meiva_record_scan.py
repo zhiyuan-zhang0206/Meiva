@@ -27,6 +27,7 @@ broken = [key for key in keys if key == "broken"]
 print(json.dumps({{
     "version": 3, "type": "record_batch", "agent": request["agent"],
     "thread_id": request["thread_id"], "turns": [], "calls": [],
+    "unreadable_calls": "damaged rows: 1" if broken else None,
     "consumed_without_final": [key for key in keys if key == "killed"],
     "unreadable": [
         {{"checkpoint_id": "7", "input_keys": broken, "detail": "damaged checkpoint"}}
@@ -65,9 +66,10 @@ def test_a_scan_names_the_inputs_it_cannot_tell_the_outcome_of(tmp_path: Path) -
 
     scan = sessions.scan_record(AGENT, (*first, *second))
     assert scan.unfinished == ("killed",)
-    damaged, unread = scan.gaps
+    damaged, usage, unread = scan.gaps
     assert damaged.input_keys == ("broken",) and "damaged checkpoint" in damaged.detail
-    assert unread.input_keys == second and "unreadable database" in unread.detail
+    assert usage.input_keys == () and "damaged rows: 1" in usage.detail
+    assert unread.input_keys is None and "unreadable database" in unread.detail
 
     live = sessions.scan_record(AGENT, first, writer_alive=True)
-    assert live.unfinished == () and [gap.input_keys for gap in live.gaps] == [("broken",)]
+    assert live.unfinished == () and [gap.input_keys for gap in live.gaps] == [("broken",), ()]

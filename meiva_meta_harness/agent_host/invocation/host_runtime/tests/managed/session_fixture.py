@@ -85,8 +85,13 @@ class FixtureSessionDriver:
     def __init__(self, session: FixtureSession) -> None:
         self.session = session
 
-    async def startup(self, agent: UUID) -> None:
+    async def startup(self, agent: UUID) -> frozenset[int]:
         del agent
+        return frozenset()
+
+    async def decide(self, agent: UUID, undecided: frozenset[int]) -> RecordDrain:
+        del agent
+        return RecordDrain(frozenset(), undecided=undecided)
 
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
         del agent, first
@@ -181,8 +186,13 @@ class ScriptedDriver:
     def __init__(self, session: ScriptedSession) -> None:
         self.session = session
 
-    async def startup(self, agent: UUID) -> None:
+    async def startup(self, agent: UUID) -> frozenset[int]:
         del agent
+        return frozenset()
+
+    async def decide(self, agent: UUID, undecided: frozenset[int]) -> RecordDrain:
+        del agent
+        return RecordDrain(frozenset(), undecided=undecided)
 
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
         await self.session.start()

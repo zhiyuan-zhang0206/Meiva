@@ -49,6 +49,7 @@ from .stop_fixture import (
     offer_input,
     start_next_host,
     stop_notes,
+    undecided,
     waiting_inputs,
 )
 
@@ -111,13 +112,34 @@ async def test_the_timeline_names_the_inputs_that_an_unreadable_record_leaves_op
     scan = RecordScan(gaps=(_gap("codex:record", None if whole else (key,)),))
     for _start in range(2):
         await start_next_host(writes, tmp_path, "codex", scan)
-        [row] = not_rerun(writes)
+        [row] = undecided(writes) if whole else not_rerun(writes)
+        assert not (not_rerun(writes) if whole else undecided(writes))
         assert f"inbox #{named}: fix the login page xxx" in row and "x…" in row
         assert (f"inbox #{other}: second message" in row) is whole
-        assert await waiting_inputs(writes) == ([] if whole else [other])
+        # A record that cannot be read settles nothing.
+        assert await waiting_inputs(writes) == ([named, other] if whole else [other])
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         item = TimelineStoreV4().get_item_by_inbox_id(conn, named)
-    assert item is not None and item.status is TimelineItemStatus.COMPLETED
+    assert item is not None
+    assert (item.status is TimelineItemStatus.COMPLETED) is not whole
+
+
+async def test_an_unreadable_record_still_tells_the_agent_what_a_crash_interrupted(
+    tmp_path: Path,
+) -> None:
+    """The harness reported that its turn had read the first input; of the second nothing is known."""
+    writes = fixture_host(tmp_path)
+    read = killed_during_a_turn(writes, "codex")
+    unknown = submit_chat(writes, "steered")
+    _ = offer_input(writes, unknown)
+    scan = RecordScan(gaps=(_gap("codex:record", None),))
+    await start_next_host(writes, tmp_path, "codex", scan)
+    [note] = stop_notes(writes)
+    assert f"inbox #{read}." in note and not_rerun(writes) == []
+    [row] = undecided(writes)
+    assert f"#{unknown}" in row and f"#{read}:" not in row
+    waiting = await waiting_inputs(writes)
+    assert unknown in waiting and read not in waiting
 
 
 @pytest.mark.parametrize("rest", ["open", "stopped", "in the noted turn"])

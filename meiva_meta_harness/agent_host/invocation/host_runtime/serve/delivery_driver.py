@@ -77,6 +77,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
 )
 from meiva_meta_harness.agent_host.invocation.settlement.settled_input import (
     is_settled,
+    note_undecided_inputs,
     settle_uncertain_inputs,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.stop_note import (
@@ -336,13 +337,15 @@ class HostDrivers:
         )
         members = frozenset(fact.receipt.inbox_id for batch in submitted for fact in batch.members)
         consumed = await asyncio.to_thread(self._consumed, agent, members)
-        uncertain = await asyncio.to_thread(self._uncertain, agent, unread, members - consumed)
+        uncertain, undecided = await asyncio.to_thread(
+            self._left_open, agent, unread, members - consumed
+        )
         if not writer_alive:
             if session.harness == "meiva":
                 self.meiva.forget_session(session)
             else:
                 self.harness.sessions.pop(session).forget_session(session)
-        return RecordDrain(consumed, uncertain)
+        return RecordDrain(consumed, uncertain, undecided)
 
     async def _project_record(
         self, agent: UUID, session: HarnessSession, *, writer_alive: bool, terminal: Terminal | None
@@ -504,21 +507,39 @@ class HostDrivers:
         known = await asyncio.to_thread(self._known_sessions, agent, source)
         await self._book_recorded_calls(agent, source.harness, dict.fromkeys(known))
 
-    async def startup(self, agent: UUID) -> None:
+    async def startup(self, agent: UUID) -> frozenset[int]:
         """Settle what the previous Host left; only an Agent with an unsettled turn needs its
         record read for that."""
         async with self._settling:
-            await self._startup(agent)
+            return await self._startup(agent)
 
-    async def _startup(self, agent: UUID) -> None:
+    async def _startup(self, agent: UUID) -> frozenset[int]:
         keys = await asyncio.to_thread(startup_keys, self.writes, agent)
         if keys is None:
-            return
+            return frozenset()
+        undecided: frozenset[int] = frozenset()
         if await asyncio.to_thread(self._unsettled, agent):
             analyses = RecordAnalysisBatch(load_record_analysis)
             scan = await asyncio.to_thread(self._startup_scan, agent, keys, analyses)
-            await self.recover(agent, scan, analyses)
+            undecided = await self.recover(agent, scan, analyses)
         await self._book_known_sessions(agent)
+        return undecided
+
+    async def decide(self, agent: UUID, undecided: frozenset[int]) -> RecordDrain:
+        """Read the record again for inputs that it could not decide about. No session is open."""
+        async with self._settling:
+            keys = await asyncio.to_thread(startup_keys, self.writes, agent)
+            if keys is None:
+                return RecordDrain(frozenset(), undecided=undecided)
+            analyses = RecordAnalysisBatch(load_record_analysis)
+            scan = await asyncio.to_thread(self._startup_scan, agent, keys, analyses)
+            committed = await self._commit(agent, scan, analyses)
+            unread = replace(scan, gaps=committed.gaps)
+            left = await asyncio.to_thread(
+                self._settle, agent, None, unread, undecided, noted=undecided
+            )
+            consumed = await asyncio.to_thread(self._consumed, agent, undecided)
+            return RecordDrain(consumed, undecided=left - consumed)
 
     def _unsettled(self, agent: UUID) -> bool:
         """Whether a turn is still open, or an offered input is not settled."""
@@ -529,13 +550,15 @@ class HostDrivers:
 
     async def recover(
         self, agent: UUID, scan: RecordScan, analyses: RecordAnalysisBatch | None = None
-    ) -> None:
-        """Settle what the previous Host left, from the record it left."""
+    ) -> frozenset[int]:
+        """Settle what the previous Host left, from the record it left; the inputs that wait
+        because that record cannot be read."""
         # Before the commit: projecting the record closes the turn an unclean stop left open.
         stop = await asyncio.to_thread(self._mark_crashed, agent)
         committed = await self._commit(agent, scan, analyses)
         unread = replace(scan, gaps=committed.gaps)
-        await asyncio.to_thread(self._settle, agent, stop, unread)
+        offered = await asyncio.to_thread(self._unsettled_batches, agent)
+        return await asyncio.to_thread(self._settle, agent, stop, unread, frozenset(offered))
 
     def _mark_crashed(self, agent: UUID) -> TurnStop | None:
         """The stop of the turn the previous Host left open, when it did not settle it."""
@@ -548,27 +571,43 @@ class HostDrivers:
             stop_open_turn(conn, stop)
             return stop
 
-    def _settle(self, agent: UUID, stop: TurnStop | None, unread: RecordScan) -> None:
-        uncertain = self._uncertain(agent, unread, frozenset(self._unsettled_batches(agent)))
+    def _settle(
+        self,
+        agent: UUID,
+        stop: TurnStop | None,
+        unread: RecordScan,
+        offered: frozenset[int],
+        *,
+        noted: frozenset[int] = frozenset(),
+    ) -> frozenset[int]:
+        """Settle what `unread` leaves open of `offered`, on the timeline too; the inputs that
+        wait. The timeline names the `noted` ones already."""
+        uncertain, undecided = self._left_open(agent, unread, offered)
         now = self.harness.clock.now()
         with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
             told = () if stop is None else settle_stop(conn, agent, stop, uncertain=uncertain)
             settle_uncertain_inputs(conn, agent, uncertain, now, told=told)
+            note_undecided_inputs(conn, agent, undecided - noted, now)
+        return undecided
 
-    def _uncertain(
+    def _left_open(
         self, agent: UUID, unread: RecordScan, offered: frozenset[int]
-    ) -> frozenset[int]:
-        """The `offered` inputs that `unread`, the part of a record that tells no outcome, names."""
-        keys = set(unread.unfinished)
-        for gap in unread.gaps:
-            if gap.input_keys is None:
-                return offered
-            keys.update(gap.input_keys)
-        if not keys or not offered:
-            return frozenset()
+    ) -> tuple[frozenset[int], frozenset[int]]:
+        """The `offered` inputs that a turn took without a known outcome, and those that nothing
+        can be said of yet, from `unread`, the part of a record that tells no outcome.
+
+        A record that cannot be read at all is no evidence about any input. Then only the open
+        turn tells which inputs the harness reported as read."""
+        keys = {*unread.unfinished, *(key for gap in unread.gaps for key in gap.input_keys or ())}
+        whole = any(gap.input_keys is None for gap in unread.gaps)
+        if not offered or not (keys or whole):
+            return frozenset(), frozenset()
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
             batches = read_delivery_batches(conn)
-        return offered.intersection(item for key in keys for item in batches.get(key, ()))
+            turn = read_open_turn(conn) if whole else None
+        taken = {item for key in keys for item in batches.get(key, ())}
+        uncertain = offered.intersection(taken if turn is None else taken.union(turn.inbox_ids))
+        return uncertain, offered - uncertain if whole else frozenset()
 
     def _unsettled_batches(self, agent: UUID) -> tuple[int, ...]:
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
