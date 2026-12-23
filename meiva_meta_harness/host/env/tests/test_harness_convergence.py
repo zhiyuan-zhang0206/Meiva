@@ -545,6 +545,49 @@ def test_codex_symlink_rollback_uses_npm_recovery(tmp_path: Path) -> None:
     assert "reinstalled previous version 0.168.0: ok" in report.failed[0].detail
 
 
+def test_agy_native_update_rolls_back_sibling_backup_on_downgrade(tmp_path: Path) -> None:
+    user_home = (tmp_path / "home").resolve()
+    bin_dir = user_home / ".local" / "bin"
+    bin_dir.mkdir(parents=True)
+    agy_bin = bin_dir / "agy"
+    agy_bin.write_text("#!/bin/sh\necho current\n")
+    agy_bin.chmod(0o755)
+    meiva_home = (tmp_path / "meiva").resolve()
+    meiva_home.mkdir()
+
+    installed_version = "1.5.0"
+
+    def handle_agy(cmd: str) -> CommandResult:
+        nonlocal installed_version
+        if cmd.endswith(" update"):
+            installed_version = "1.4.9"
+            agy_bin.write_text("#!/bin/sh\necho older\n")
+            return CommandResult(exit_code=0, stdout="Downgraded\n", stderr="")
+        if "--version" in cmd:
+            return CommandResult(exit_code=0, stdout=f"agy {installed_version}\n", stderr="")
+        return CommandResult(exit_code=0, stdout="", stderr="")
+
+    runner = FakeShellRunner()
+    runner.handle("agy", handle_agy)
+
+    report = converge_local_harness_clis(
+        user_home=user_home,
+        meiva_home=meiva_home,
+        now=datetime.now(UTC),
+        source="schedule",
+        exec_env={"PATH": f"{bin_dir}:/usr/bin:/bin"},
+        run_shell=runner,
+        harnesses=[CATALOG["agy"]],
+        bin_dirs=(),
+    )
+
+    assert report.ok is False
+    assert "refused downgrade" in report.failed[0].detail
+    assert "restored previous binary from backup" in report.failed[0].detail
+    assert agy_bin.read_text() == "#!/bin/sh\necho current\n"
+    assert not list(bin_dir.glob(".agy.backup-*"))
+
+
 def test_default_targets_install_missing_three_clis(tmp_path: Path) -> None:
     user_home = (tmp_path / "home").resolve()
     bin_dir = user_home / ".local" / "bin"
