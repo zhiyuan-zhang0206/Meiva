@@ -16,7 +16,7 @@ from meiva_meta_harness.storage.schemas.timeline_v4 import (
     TIMELINE_V4_TABLES_DDL,
 )
 
-AGENT_DB_VERSION: Final[int] = 11
+AGENT_DB_VERSION: Final[int] = 12
 
 # The turn record's open part, and the index that dates an Agent by its turns.
 _OPEN_TURN_DDL: Final[tuple[str, ...]] = (
@@ -153,6 +153,19 @@ def _any_harness_process(conn: Connection) -> None:
     _ = conn.execute("DROP TABLE host_harness_process_10")
 
 
+_STOPPED_INPUT_DDL: Final[str] = """
+CREATE TABLE host_stopped_input (
+    inbox_id INTEGER PRIMARY KEY REFERENCES host_inbox (id)
+) STRICT
+"""
+
+
+def _stopped_inputs_are_kept(conn: Connection) -> None:
+    """Version 11 to 12: the inputs of a turn the user stopped are recorded, so that none of them
+    is offered again when the turn left no record."""
+    _ = conn.execute(_STOPPED_INPUT_DDL)
+
+
 _DDL: Final[str] = f"""
 CREATE TABLE host_authority (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -209,6 +222,8 @@ CREATE TABLE host_projected_turn_inputs (
     ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
     UNIQUE (turn_key, ordinal)
 ) STRICT;
+
+{_STOPPED_INPUT_DDL};
 
 {_HARNESS_PROCESS_DDL};
 
@@ -286,6 +301,7 @@ AGENT_DB: Final[SqliteSchema] = SqliteSchema(
         (7, 8, migrate_agent_inbox),
         (8, 9, _bridge_without_queue),
         (9, 10, _open_turn_names_its_inputs),
-        (10, AGENT_DB_VERSION, _any_harness_process),
+        (10, 11, _any_harness_process),
+        (11, AGENT_DB_VERSION, _stopped_inputs_are_kept),
     ),
 )

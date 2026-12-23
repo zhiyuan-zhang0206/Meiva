@@ -222,7 +222,7 @@ async def test_a_step_asked_before_a_stop_does_not_bring_its_inputs_back(tmp_pat
     running = OpenTurn("codex", None, "turn", None, None, inbox_ids=(1,))
     await records.open_turn(AGENT, running)
     _ = await records.accept_interrupt(
-        _STOP, lambda: StoppedTurn("selection", 1, "turn"), authorize=lambda _state: None
+        _STOP, lambda: StoppedTurn("selection", (1,), "turn"), authorize=lambda _state: None
     )
     await records.open_turn(AGENT, running)
     assert _open_inputs(writes) == ()

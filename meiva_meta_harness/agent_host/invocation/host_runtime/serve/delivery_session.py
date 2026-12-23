@@ -22,6 +22,8 @@ from meiva_meta_harness.agent_host.invocation.settlement.stop_note import (
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact
 
+from .lane_records import StoppedTurn
+
 
 @dataclass(frozen=True, slots=True)
 class RecordDrain:
@@ -132,6 +134,9 @@ class AgentLane:
     held_through: int = 0
     controls: deque[Compact] = field(default_factory=deque)
     active: LiveTurn | None = None
+    # The turn the Host is ending for its own cause. The harness can report its end, and start
+    # another turn, before the Agent is told to resume it; until then the user can still stop it.
+    ending: LiveTurn | None = None
     session: HarnessSession | None = None
     reader: asyncio.Task[None] | None = None
     projection: asyncio.Task[None] | None = None
@@ -167,6 +172,18 @@ class AgentLane:
     @property
     def busy(self) -> bool:
         return self.active is not None or self.opening is not None or self.compacting
+
+    def turn_to_stop(self, selection: str | None) -> StoppedTurn | None:
+        """What a stop of `selection` stops; None when that turn is over."""
+        for turn in (self.ending, self.active):
+            if turn is not None and turn.selection == selection:
+                return StoppedTurn(
+                    turn.selection,
+                    tuple(turn.members),
+                    turn.provider_turn_id,
+                    closing=self.closing or turn is self.ending,
+                )
+        return None
 
     def keep_terminal(self, event: TurnCompleted | TurnFaulted, active: LiveTurn | None) -> None:
         """Keep how a turn ended, with the inputs it took, until its record is projected."""

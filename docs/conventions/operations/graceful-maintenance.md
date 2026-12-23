@@ -57,6 +57,8 @@ a clean stop), the time, the input, the last recorded tool call and the backgrou
 ended. The input is not replayed. The next host delivers the note, first in one batch with the
 messages that arrived meanwhile. A turn that completed and a turn the user stopped leave no note,
 even when the stop came while the Host was already closing the session.
+The inputs of a turn the user stopped are recorded in `host_stopped_input` and are not offered again,
+even when the turn left no record.
 After three such notes with no completed turn between them the Agent stays idle, and its timeline
 says so. See [the decision](../../decisions/runtime/processes/2026-12-23-every-stop-leaves-one-note.md).
 

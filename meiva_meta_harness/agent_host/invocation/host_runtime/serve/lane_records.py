@@ -41,10 +41,13 @@ from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     has_final_row,
-    read_projected_turn_for_inbox,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.refusal_note import (
     record_session_refusal,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.settled_input import (
+    is_settled,
+    settle_stopped_inputs,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.stop_note import settle_stop
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest
@@ -65,7 +68,7 @@ _PAGE = 128
 
 @dataclass(frozen=True, slots=True)
 class NewInputs:
-    """The inbox rows after a cursor: the newest id seen, and those no turn has taken."""
+    """The inbox rows after a cursor: the newest id seen, and those that are not settled."""
 
     cursor: int
     open: tuple[HostInboundFact, ...]
@@ -73,15 +76,33 @@ class NewInputs:
 
 @dataclass(frozen=True, slots=True)
 class StoppedTurn:
-    """The turn a message stops, the first input it had taken, and its name in the open turn.
+    """The turn the user stops, the inputs it had taken, and its name in the open turn.
 
-    While its session closes, the turn ends anyway. The message then stops it only as long as the
-    Agent has not been told to resume it."""
+    While the Host ends the turn for its own cause, the stop decides only that the Agent does not
+    resume it, and only as long as the Agent has not been told to."""
 
     selection: str
-    member: int | None
+    inputs: tuple[int, ...]
     provider_turn_id: str
     closing: bool = False
+
+    @property
+    def member(self) -> int | None:
+        return min(self.inputs, default=None)
+
+
+def _stop_turn(conn: Connection, turn: StoppedTurn, at: str | None) -> bool:
+    """Settle the inputs of `turn` for good; False when the stop comes too late."""
+    cancelled = cancel_open_turn(conn, turn.provider_turn_id)
+    if turn.closing and not cancelled:
+        return False
+    settle_stopped_inputs(conn, turn.inputs)
+    for inbox_id in turn.inputs:
+        # The turn may leave no record that would end its messages on the timeline.
+        _ = TimelineStoreV4().mark_inbox_completed(
+            conn, inbox_id, ended_at=at, promote_to_tail=True
+        )
+    return True
 
 
 # meiva:note
@@ -122,9 +143,7 @@ class LaneRecords:
                 while rows := read_inbound_facts(conn, agent, after_id=cursor, limit=_PAGE):
                     cursor = rows[-1].receipt.inbox_id
                     found.extend(
-                        fact
-                        for fact in rows
-                        if read_projected_turn_for_inbox(conn, fact.receipt.inbox_id) is None
+                        fact for fact in rows if not is_settled(conn, fact.receipt.inbox_id)
                     )
             return NewInputs(cursor, tuple(found))
 
@@ -175,10 +194,9 @@ class LaneRecords:
         stopped = self._stopped.get(agent) == turn.provider_turn_id
         record_open_turn(conn, replace(turn, inbox_ids=()) if stopped else turn)
 
-    async def cancel_turn(self, agent: UUID, provider_turn_id: str) -> bool:
-        return (
-            await self._write(agent, lambda conn: cancel_open_turn(conn, provider_turn_id)) or False
-        )
+    async def cancel_turn(self, agent: UUID, turn: StoppedTurn) -> bool:
+        at = normalize_utc_iso(self.now().isoformat())
+        return await self._write(agent, lambda conn: _stop_turn(conn, turn, at)) or False
 
     async def end_turn(self, agent: UUID, provider_turn_id: str) -> None:
         def end(conn: Connection) -> None:
@@ -302,6 +320,8 @@ class LaneRecords:
 
         Returns the turn to stop and the input it had taken, also for a repeated request."""
 
+        at = normalize_utc_iso(self.now().isoformat())
+
         def accept() -> tuple[str | None, int | None]:
             agent = request.agent
             with self.writes.local_turn_transaction(agent, write=True, authorize=authorize) as (
@@ -315,8 +335,7 @@ class LaneRecords:
                     _, stopped, member = read_delivery_interrupt(conn, inbox_id)
                     return stopped, member
                 turn = running()
-                cancelled = turn is not None and cancel_open_turn(conn, turn.provider_turn_id)
-                if turn is None or (turn.closing and not cancelled):
+                if turn is None or not _stop_turn(conn, turn, at):
                     record_delivery_interrupt(conn, inbox_id, None, None)
                     return None, None
                 record_delivery_interrupt(conn, inbox_id, turn.selection, turn.member)

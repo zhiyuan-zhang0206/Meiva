@@ -59,7 +59,7 @@ from meiva_meta_harness.domain.inbox.host_write import InboundRequest
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact
 
 from .delivery_session import MAX_RETRY_S, AgentLane, Compact, LiveTurn, SessionDriver
-from .lane_records import LaneRecords, StoppedTurn
+from .lane_records import LaneRecords
 
 _PAGE = 128
 _DEFAULT_POLICY = ResidentPolicy()
@@ -580,13 +580,12 @@ class DeliveryService:
         The result is done once a crash can no longer resume the turn, or fails with the write."""
         state = self._lane(agent)
         active, session = state.active, state.session
-        if active is None or session is None or active.selection != selection or state.closing:
+        turn = state.turn_to_stop(selection)
+        if active is None or session is None or turn is None or turn.closing:
             return None
         if state.interrupt_target != selection:
             state.interrupt_target = selection
-            active.stop_saved = asyncio.ensure_future(
-                self._records.cancel_turn(agent, active.provider_turn_id)
-            )
+            active.stop_saved = asyncio.ensure_future(self._records.cancel_turn(agent, turn))
             state.interrupt = state.task_group.create_task(
                 self._stop_turn(agent, state, session, active, active.stop_saved)
             )
@@ -627,34 +626,26 @@ class DeliveryService:
         self, agent: UUID, *, turn_id: str, authorize: HostScopeCheck | None = None
     ) -> bool:
         await self._records.check_managed(agent, authorize)
-        state = self._lane(agent)
-        if state.closing and state.active is not None and state.active.selection == turn_id:
-            # The turn ends anyway. The stop still decides that the Agent is not told to resume it.
-            return await self._records.cancel_turn(agent, state.active.provider_turn_id)
-        saved = self._begin_stop(agent, turn_id)
-        if saved is None:
+        turn = self._lane(agent).turn_to_stop(turn_id)
+        if turn is not None and turn.closing:
+            stopped = await self._records.cancel_turn(agent, turn)
+        elif (saved := self._begin_stop(agent, turn_id)) is not None:
+            stopped = True
+            _ = await asyncio.shield(saved)
+        else:
             return False
-        _ = await asyncio.shield(saved)
-        return True
+        self.notify_timeline(agent)
+        return stopped
 
     async def interrupt_with_reason(
         self, request: InboundRequest, *, selected: str | None, authorize: HostScopeCheck
     ) -> tuple[bool, int | None]:
         agent = request.agent
-
-        def running() -> StoppedTurn | None:
-            state = self._lane(agent)
-            active = state.active
-            if active is None or active.selection != selected:
-                return None
-            member = min(active.members, default=None)
-            return StoppedTurn(
-                active.selection, member, active.provider_turn_id, closing=state.closing
-            )
+        state = self._lane(agent)
 
         async def accept() -> tuple[str | None, int | None]:
             stopped, member = await self._records.accept_interrupt(
-                request, running, authorize=authorize
+                request, lambda: state.turn_to_stop(selected), authorize=authorize
             )
             if stopped is not None:
                 _ = self._begin_stop(agent, stopped)
@@ -689,8 +680,7 @@ class DeliveryService:
                 return
             state.closing = True
             stop = self._stop(cause)
-            if state.active is not None:
-                await self._records.mark_stopped(agent, stop)
+            await self._mark_stopped(agent, state, stop)
             lost = tuple(item.description for item in self.schedule_work(agent))
             try:
                 await self._driver.close_session(agent, session, reason=reason)
@@ -738,7 +728,14 @@ class DeliveryService:
                 await self.close_left_open(agent)
             finally:
                 state.closing = False
+                state.ending = None
                 state.wake.set()
+
+    async def _mark_stopped(self, agent: UUID, state: AgentLane, stop: TurnStop) -> None:
+        """The Host ends the turn in progress. The first turn and the first cause stand."""
+        if state.active is not None:
+            state.ending = state.ending or state.active
+            await self._records.mark_stopped(agent, stop)
 
     async def _note_refusal(self, agent: UUID, error: Exception) -> None:
         await self._records.note_refusal(agent, error)
@@ -903,9 +900,8 @@ class DeliveryService:
             return
         deploying = self._deploying is not None and self._deploying()
         cause = StopCause.DEPLOY if deploying else StopCause.RESTART
-        if state.active is not None:
-            # Before the interrupt: the turn reports its end while the session still closes.
-            await self._records.mark_stopped(agent, self._stop(cause))
+        # Before the interrupt: the turn reports its end while the session still closes.
+        await self._mark_stopped(agent, state, self._stop(cause))
         interrupt = state.interrupt
         if interrupt is not None and not interrupt.done():
             with suppress(asyncio.CancelledError):

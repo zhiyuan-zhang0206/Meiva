@@ -29,6 +29,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalWrites,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.settled_input import INPUT_IS_SETTLED
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
@@ -57,13 +58,7 @@ _PAYLOAD = TypeAdapter(_HandoffPayload)
 
 
 def _pending_inbox_count(conn: Connection, running: frozenset[int] = frozenset()) -> int:
-    excluded: list[str] = []
-    excluded.append(
-        "NOT EXISTS ("
-        "SELECT 1 FROM host_projected_turn_inputs AS inputs "
-        "WHERE inputs.inbox_id = host_inbox.id"
-        ")"
-    )
+    excluded = [f"NOT {INPUT_IS_SETTLED}"]
     if running:
         excluded.append("host_inbox.id NOT IN (SELECT value FROM json_each(?))")
     where = " AND ".join(("kind IN (SELECT value FROM json_each(?))", *excluded))
