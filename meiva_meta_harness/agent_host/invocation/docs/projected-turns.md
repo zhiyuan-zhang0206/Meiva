@@ -58,6 +58,13 @@ A replay preserves an existing reply item and its timeline sequence. A projected
 reply's `created_at` is its record turn's end time, so a turn first projected long
 after it ran keeps its original time. Live drafts answer through the session reader.
 
+A turn can also be read first after a later turn already was, for example when an upgrade
+teaches the reader a kind of turn that it skipped before. Such a turn is history: its new rows go
+directly before the first row of the turns that ended after it, and the user's read position moves
+down with the rows it covers. The turn therefore makes no chat unread, notifies nobody, shows no
+hidden Agent, and does not ask the Agent to resend a reply. When no later turn was read, the turn
+is the newest one and its reply is new.
+
 ## Entry points
 
 - [Harness session contract](../../../../base/lm/harness/docs/harness.md)

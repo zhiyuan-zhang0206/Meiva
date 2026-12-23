@@ -41,6 +41,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     resolve_members,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    later_turn_place,
     read_projected_turn,
     read_projected_turn_for_inbox,
     read_projected_turn_inputs,
@@ -194,6 +195,7 @@ def _commit_projection(
         if _already_projected(conn, observation, members):
             return None
         require_host_runner(hosted)
+        place = later_turn_place(conn, observation.turn_key, observation.ended_at)
         _ = write_projection(
             conn,
             observation,
@@ -203,8 +205,10 @@ def _commit_projection(
             has_reply=plan.has_reply,
             reply_mode=plan.reply_mode,
             reply_text=plan.reply_text,
+            before_seq=place,
         )
-        if plan.invalid_visibility and members:
+        # Nobody waits for the reply of a turn that a later one already followed.
+        if plan.invalid_visibility and members and place is None:
             _stage_reply_correction(conn, writes, agent, members[-1])
     return ProjectedCommit(observation, members, plan.invalid_visibility)
 

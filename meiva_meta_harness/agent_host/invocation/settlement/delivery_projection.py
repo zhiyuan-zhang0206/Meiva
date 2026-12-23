@@ -50,6 +50,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     order_projected_rows,
     write_projected_turn,
 )
+from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 from meiva_meta_harness.domain.timeline.visibility import (
     evaluate_assistant_payload_visibility,
     evaluate_item_visibility,
@@ -225,7 +226,9 @@ def write_projection(
     has_reply: bool = False,
     reply_mode: ReplyMode | None = None,
     reply_text: str | None = None,
+    before_seq: int | None = None,
 ) -> ProjectedTurn | None:
+    """Write one turn: its new rows go at the end, or directly before the row at `before_seq`."""
     member_ids = resolve_members(conn, observation)
     turn = ProjectedTurn(
         observation.turn_key,
@@ -247,7 +250,12 @@ def write_projection(
         stored_reply = reply_text if mode == "naive" or matched_raw is None else matched_raw
     else:
         filtered_steps, preferred_reply_id, stored_reply = work_steps, None, reply_text
-    stored = write_projected_turn(conn, turn, inbox_ids=member_ids, work_steps=filtered_steps)
+    if before_seq is not None:
+        # One row for each step, and one more for a reply that is no step or for the status note.
+        before_seq = TimelineStoreV4().make_room(conn, before_seq, len(work_steps) + 1)
+    stored = write_projected_turn(
+        conn, turn, inbox_ids=member_ids, work_steps=filtered_steps, before_seq=before_seq
+    )
     if publish and stored.status is ProjectedTurnStatus.COMPLETED:
         stored = attach_projected_reply_publication(
             conn,
@@ -256,6 +264,7 @@ def write_projection(
             created_at=_published_at(observation, now),
             reply_text=stored_reply,
             preferred_item_id=preferred_reply_id,
+            before_seq=before_seq,
         )
     order_projected_rows(conn, stored, work_steps, preferred_reply_id)
     return stored

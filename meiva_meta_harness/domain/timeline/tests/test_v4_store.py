@@ -533,3 +533,42 @@ def test_move_before_shifts_the_rows_in_between_and_what_was_seen() -> None:
 
     store.move_before(conn, "said", "reply")
     assert store.read_page(conn, limit=10).items == moved
+
+
+@pytest.mark.parametrize(("seen", "seen_after"), [(1, 1), (2, 5), (3, 6)])
+def test_rows_written_into_room_before_a_row_are_as_seen_as_that_row(
+    seen: int, seen_after: int
+) -> None:
+    conn, store = _open_v4_db(), TimelineStoreV4()
+
+    def said(name: str) -> TimelineItemWrite:
+        kind = TimelineItemKind.ASSISTANT_MESSAGE
+        return TimelineItemWrite(name, kind, TimelineItemStatus.COMPLETED, name)
+
+    conn.execute("BEGIN")
+    for name in ("before", "later", "last"):
+        _ = store.append_item(conn, said(name))
+    conn.execute("INSERT INTO publication_read_state (singleton, seen_seq) VALUES (1, ?)", (seen,))
+    _, head_rev = store.head_cursor(conn)
+
+    place = store.make_room(conn, 2, 3)
+    for name in ("one", "two"):
+        _ = store.upsert_item(conn, said(name), before_seq=place)
+
+    rows = store.read_page(conn, limit=10).items
+    assert [(item.item_id, item.seq) for item in rows] == [
+        ("before", "1"),
+        ("one", "2"),
+        ("two", "3"),
+        ("later", "5"),
+        ("last", "6"),
+    ]
+    assert conn.execute("SELECT seen_seq FROM publication_read_state").fetchone() == (seen_after,)
+    # An open page learns of every row that has a new place, and no two changes share a revision.
+    changed = store.read_changes_since(conn, head_rev)
+    assert [item.item_id for item in changed.items] == ["later", "last", "one", "two"]
+    assert len({item.rev for item in rows}) == len(rows)
+    _ = store.append_item(conn, said("three"), before_seq=place)
+    with pytest.raises(ValueError, match="No free place"):
+        _ = store.append_item(conn, said("four"), before_seq=place)
+    conn.close()
