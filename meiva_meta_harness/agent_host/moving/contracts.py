@@ -23,6 +23,8 @@ class MoveLine(StrictJSON):
     line: str | None = None
     done: bool = False
     error: str | None = None
+    unfinished: str | None = None
+    """With `error`: the target of a committed move that still has to be run to its end."""
 
 
 class CheckRequest(StrictJSON):
@@ -75,6 +77,8 @@ class AbandonRequest(StrictJSON):
 
 class AbandonReply(StrictJSON):
     present: bool
+    left: tuple[str, ...] = ()
+    """What had been placed there and was changed since: it stays."""
 
 
 # Which of the other Hosts has the Agent; None for one that did not answer.

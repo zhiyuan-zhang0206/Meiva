@@ -1,6 +1,5 @@
 """Why an Agent cannot move, and what it is told after it did."""
 
-import shlex
 from collections.abc import Collection, Mapping
 from pathlib import Path
 from uuid import UUID
@@ -80,9 +79,3 @@ def moved_notice(
         lines.append("These shells were stopped and did not move: " + "; ".join(stopped))
     lines.append(f"Reason for the move: {message}")
     return "\n".join(lines)
-
-
-def rerun_command(agent: UUID, target: str, message: str) -> str:
-    return (
-        f"meiva agents transfer {agent} --to {shlex.quote(target)} --message {shlex.quote(message)}"
-    )

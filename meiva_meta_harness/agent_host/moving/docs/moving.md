@@ -46,8 +46,8 @@ not run the Agent, also across restarts, until the move is finished or cancelled
 
 ## A move that is committed but not finished
 
-The command says so and prints the command to run again; the source Host logs the same when it
-starts. Run it again, or choose **Finish the move** in the web app, which uses the message the
+The command says so, and the CLI prints the command that finishes it; the source Host logs it
+when it starts. Run that, or choose **Finish the move** in the web app; both use the message the
 move was committed with. It is safe to repeat: a target that already has the Agent answers that, and
 touches no file.
 
@@ -60,9 +60,12 @@ meiva agents transfer <agent> --cancel
 ```
 
 The source first has the target give up the transfer, so that a late request cannot take the
-Agent, and then asks every other Host whether it has the Agent. If the target or any other Host
-has it, or any Host does not answer, the cancel is refused and names them: every Host must be
-online to cancel. Otherwise the source runs the Agent again.
+Agent. The target removes what it had received, also what it had already put in place, and the
+saved runtime and shell numbering it had written ahead of the registry row. What was changed in
+place since stays, and the command names it. Then the source asks every other Host whether it has
+the Agent. If the target or any other Host has it, or any Host does not answer, the cancel is
+refused and names them: every Host must be online to cancel. Otherwise the source runs the Agent
+again.
 
 ## Code
 

@@ -2,10 +2,13 @@
 
 `watched_host` is the command that starts it. Each such open adds its call stack to `LOOP_OPENS` in
 the Host's home, and `assert_opened_off_the_loop` reports them. While `SLOW_OPENS` exists there, every
-open takes the seconds written in it, as on a machine whose disk is busy.
+open takes the seconds written in it, as on a machine whose disk is busy. While `HOLD_PLACE` exists
+there, the Host stops for good just before it renames something to the path written in it, and then
+creates `HELD_PLACE`: a test kills it at that point.
 """
 
 import asyncio
+import os
 import sys
 import time
 import traceback
@@ -15,6 +18,8 @@ from meiva_meta_harness.deploy_tools.composition.host_runtime import main
 
 LOOP_OPENS = "opened-on-the-loop.txt"
 SLOW_OPENS = "seconds-per-open"
+HOLD_PLACE = "hold-rename-to"
+HELD_PLACE = "rename-held"
 
 
 def watched_host(home: Path) -> tuple[str, ...]:
@@ -53,7 +58,24 @@ def _watch(report: Path, slow: Path) -> None:
     sys.addaudithook(opened)
 
 
+def _hold(hold: Path, held: Path) -> None:
+    def renamed(event: str, args: tuple[object, ...]) -> None:
+        if event != "os.rename" or _on_the_loop():
+            return
+        try:
+            wanted = hold.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return
+        if os.fsdecode(args[1]) == wanted:  # pyright: ignore[reportArgumentType]
+            held.touch()
+            while True:
+                time.sleep(1)
+
+    sys.addaudithook(renamed)
+
+
 if __name__ == "__main__":
     _home = Path(sys.argv[sys.argv.index("--home") + 1])
     _watch(_home / LOOP_OPENS, _home / SLOW_OPENS)
+    _hold(_home / HOLD_PLACE, _home / HELD_PLACE)
     main()

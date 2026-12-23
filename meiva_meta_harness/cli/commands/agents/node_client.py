@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import stat
 import sys
 from collections.abc import Mapping
@@ -294,8 +295,8 @@ class _TransferOptions:
 
 def run_transfer_command(args: argparse.Namespace) -> int:
     opts = options(args, _TransferOptions)
-    if opts.cancel == (opts.message is not None):
-        print("meiva agents transfer: --to needs --message, --cancel takes none", file=sys.stderr)
+    if opts.cancel and opts.message is not None:
+        print("meiva agents transfer: --cancel takes no --message", file=sys.stderr)
         return 1
     agent = str(opts.agent_id) if isinstance(opts.agent_id, UUID) else opts.agent_id
     payload: dict[str, object] = {
@@ -328,6 +329,9 @@ def _follow_move(client: httpx.Client, payload: dict[str, object]) -> int:
             said = MoveLine.model_validate_json(text)
             if said.error is not None:
                 print(f"meiva agents transfer: {said.error}", file=sys.stderr)
+                if said.unfinished is not None:
+                    again = f"meiva agents transfer {payload['agent']} --to {shlex.quote(said.unfinished)}"
+                    print(f"Finish it with: {again}", file=sys.stderr)
                 return 1
             if said.done:
                 return 0
