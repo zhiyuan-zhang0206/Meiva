@@ -34,12 +34,11 @@ export function isUnzoomed(scale: number): boolean {
 // below (a landscape layout viewport left behind by a portrait rotation), so both directions pin.
 export function pinnedShellHeight(
   reading: ViewportReading,
-  minShortfall: number = KEYBOARD_MIN_VISUAL_VIEWPORT_DELTA_PX,
 ): number | null {
   const visual = reading.visual;
   if (visual === null) return null;
   if (!isUnzoomed(visual.scale)) return null;
-  if (Math.abs(reading.layoutHeight - visual.height) <= minShortfall) return null;
+  if (Math.abs(reading.layoutHeight - visual.height) <= KEYBOARD_MIN_VISUAL_VIEWPORT_DELTA_PX) return null;
   return Math.round(visual.height);
 }
 
@@ -51,7 +50,6 @@ export function pinnedShellHeight(
 // layout viewport already matches.
 export function pinnedShellWidth(
   reading: ViewportReading,
-  minShortfall: number = VIEWPORT_WIDTH_PIN_MIN_DELTA_PX,
 ): number | null {
   const visual = reading.visual;
   if (visual === null) return null;
@@ -59,6 +57,6 @@ export function pinnedShellWidth(
   const layoutWidth = reading.layoutWidth;
   const visualWidth = visual.width;
   if (layoutWidth === undefined || visualWidth === undefined || visualWidth <= 0) return null;
-  if (Math.abs(layoutWidth - visualWidth) <= minShortfall) return null;
+  if (Math.abs(layoutWidth - visualWidth) <= VIEWPORT_WIDTH_PIN_MIN_DELTA_PX) return null;
   return Math.round(visualWidth);
 }

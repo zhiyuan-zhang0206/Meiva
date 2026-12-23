@@ -2,8 +2,6 @@ import type { components } from "./types-generated";
 
 type Schemas = components["schemas"];
 
-export type NodeObservationState = Schemas["NodeObservationState"];
-export type NodeServiceKind = Schemas["NodeServiceKind"];
 export type NodeStatusObservation = Schemas["NodeStatusObservation"];
 export type NodeSystemStatus = Schemas["NodeStatusSnapshot"];
 export type LiveHostUsage = Schemas["LiveHostUsage"];

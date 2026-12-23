@@ -30,13 +30,9 @@ loaded lazily: content without `$`, `\(`, `\[` or a `math` code fence never
 imports the math chunk, and KaTeX output renders after the sanitizer — its
 inputs cannot produce injection and its trust and strict defaults stand.
 
-The chunk is a value, like the code chunk: `lib/markdown/math.ts` builds a
-source with one deferred import per instance (the first attempt shared, a failed
-attempt dropped so the next caller retries), `MarkdownMathProvider` supplies it,
-and production wires nothing — the module's own source is the provider's
-default, so every surface shares one cache. A test wraps its tree in the
-provider with a source built around a fake importer, which is why no shipped
-module exports a test-only reset or import override for math.
+`lib/markdown/math.ts` owns the chunk as one source with one deferred import
+(the first attempt shared, a failed attempt dropped so the next caller retries),
+so every surface shares one cache.
 
 `remark-math` runs with `singleDollarTextMath: false` so it still owns the
 `$$…$$` inline fallback and `mdast-util-math`, while

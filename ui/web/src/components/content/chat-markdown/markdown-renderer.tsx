@@ -1,7 +1,7 @@
 // meiva:link ui/web/src/docs/frontend-components/markdown-surfaces.md
 "use client";
 
-import { createContext, memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useState } from "react";
 import ReactMarkdown, { type Components, type UrlTransform } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
@@ -26,7 +26,6 @@ import {
   defaultMarkdownMath,
   hasMathSyntax,
   type MarkdownMath,
-  type MarkdownMathSource,
 } from "@/lib/markdown/math";
 import {
   remarkAutolinkDelimiter,
@@ -34,23 +33,6 @@ import {
   remarkGfmTablePipes,
 } from "@/lib/markdown/remark-plugins";
 import { cn } from "@/lib/format/utils";
-
-// meiva:link ui/web/src/docs/frontend-components/markdown-safe-content.md
-const MarkdownMathContext = createContext<MarkdownMathSource>(defaultMarkdownMath);
-
-export function MarkdownMathProvider({
-  value,
-  children,
-}: {
-  value: MarkdownMathSource;
-  children: ReactNode;
-}) {
-  return <MarkdownMathContext.Provider value={value}>{children}</MarkdownMathContext.Provider>;
-}
-
-export function useMarkdownMath(): MarkdownMathSource {
-  return useContext(MarkdownMathContext);
-}
 
 const DANGEROUS_PROTOCOLS = /^(javascript|vbscript):/i;
 
@@ -296,7 +278,6 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
   onOpenFile,
 }: ChatMarkdownProps) {
   const [math, setMath] = useState<MarkdownMath | null>(null);
-  const mathSource = useMarkdownMath();
   const renderEnv = useMemo(() => ({
     onOpenFile: onOpenFile ?? ignoreOpenFile,
     user: userImages,
@@ -306,7 +287,7 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
   useEffect(() => {
     if (!needsMath || math !== null) return;
     let active = true;
-    void mathSource.load().then(
+    void defaultMarkdownMath.load().then(
       (loaded) => {
         if (active) setMath(loaded);
       },
@@ -315,7 +296,7 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
     return () => {
       active = false;
     };
-  }, [needsMath, math, mathSource]);
+  }, [needsMath, math]);
 
   const activeComponents = useMemo(() => {
     if (inline) {

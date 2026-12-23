@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { useBreakpoint } from "./breakpoint";
 
-const BREAKPOINT_SM_PX = 390;
+const PHONE_PX = 390;
 
 const initialInnerWidth = window.innerWidth;
 
@@ -18,7 +18,7 @@ function resizeViewport(width: number): void {
 }
 
 beforeEach(() => {
-  resizeViewport(BREAKPOINT_SM_PX);
+  resizeViewport(PHONE_PX);
 });
 
 afterEach(() => {
@@ -37,7 +37,6 @@ describe("useBreakpoint", () => {
     });
     const { result } = renderHook(() => useBreakpoint(), { wrapper: pageWrapper(browser) });
     expect(result.current.isLarge).toBe(false);
-    expect(result.current.tier).toBe("lg");
 
     act(() => {
       browser.answerViewport({
@@ -48,8 +47,6 @@ describe("useBreakpoint", () => {
     });
     expect(result.current.isLarge).toBe(true);
     expect(result.current.isNarrow).toBe(false);
-    expect(result.current.isWide).toBe(false);
-    expect(result.current.tier).toBe("xl");
   });
 
   it("flips both ways on consecutive rotations and ignores a pinch zoom", () => {
@@ -68,13 +65,12 @@ describe("useBreakpoint", () => {
       });
 
     answer(820, 0.9999);
-    expect(result.current.tier).toBe("lg");
+    expect(result.current.isLarge).toBe(false);
     answer(1180);
-    expect(result.current.tier).toBe("xl");
+    expect(result.current.isLarge).toBe(true);
     answer(820);
     expect(result.current.isLarge).toBe(false);
     answer(590, 2);
     expect(result.current.isLarge).toBe(true);
-    expect(result.current.tier).toBe("xl");
   });
 });

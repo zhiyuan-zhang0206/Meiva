@@ -32,23 +32,19 @@ const defaultImport = (): Promise<MarkdownMath> =>
     rehype: [[rehypeKatex.default, { throwOnError: false }]],
   }));
 
-// meiva:note
-// The math chunk is a value, not module state: one deferred import per source, the first attempt
-// shared by every caller, and a failed attempt dropped so the next caller retries. Production
-// builds the module's own source; a test builds its own around a fake importer instead of reaching
-// for a setter on a shipped module.
-export interface MarkdownMathSource {
+interface MarkdownMathSource {
   load: () => Promise<MarkdownMath>;
 }
 
-export function createMarkdownMath(
-  importMath: () => Promise<MarkdownMath> = defaultImport,
-): MarkdownMathSource {
+// meiva:note
+// The math chunk is one deferred import: the first attempt is shared by every caller, and a
+// failed attempt is dropped so the next caller retries.
+function createMarkdownMath(): MarkdownMathSource {
   let pending: Promise<MarkdownMath> | null = null;
   return {
     load: () => {
       if (pending !== null) return pending;
-      const attempt = importMath().catch((error: unknown) => {
+      const attempt = defaultImport().catch((error: unknown) => {
         if (pending === attempt) pending = null;
         throw error;
       });

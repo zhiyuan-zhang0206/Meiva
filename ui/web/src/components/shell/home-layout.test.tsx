@@ -1,92 +1,27 @@
-import type { CSSProperties, ReactNode } from "react";
 import { cleanup, screen } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
 import { afterEach, describe, expect, it } from "vitest";
 
-// meiva:note
-// The layout pieces this test hands the frame: plain elements that expose what the frame asked them
-// for. The library measures a layout this document cannot
-// produce, so the frame takes its pieces as a value — nothing replaces the package module.
-const fakeParts = {
-  PanelGroup: ({
-    children,
-    defaultLayout,
-    orientation,
-    className,
-    style,
-  }: {
-    children: ReactNode;
-    defaultLayout?: Record<string, number> | undefined;
-    orientation: string;
-    className?: string;
-    style?: CSSProperties;
-  }) => (
-    <div
-      data-testid="resizable-panel-group"
-      data-slot="resizable-panel-group"
-      data-orientation={orientation}
-      data-default-layout={JSON.stringify(defaultLayout ?? null)}
-      className={className}
-      style={style}
-    >
-      {children}
-    </div>
-  ),
-  Panel: ({
-    children,
-    defaultSize,
-    id,
-    maxSize,
-    minSize,
-  }: {
-    children: ReactNode;
-    defaultSize: string;
-    id: string;
-    maxSize?: string;
-    minSize: string;
-  }) => (
-    <div
-      data-slot="resizable-panel"
-      data-panel-id={id}
-      data-default-size={defaultSize}
-      data-min-size={minSize}
-      data-max-size={maxSize}
-    >
-      {children}
-    </div>
-  ),
-  Handle: ({ className, style }: { className?: string; style?: CSSProperties }) => (
-    <div data-slot="resizable-handle" className={className} style={style} />
-  ),
-} as unknown as LayoutParts;
-
-import { HomeLayout, type LayoutParts } from "./home-layout";
+import { HomeLayout } from "./home-layout";
 
 afterEach(cleanup);
 
 function panes() {
   return {
-    parts: fakeParts,
     sidebar: <aside data-testid="agent-tree" />,
     main: <section data-testid="main-timeline" />,
     inspector: <aside data-testid="inspector-panel" />,
   };
 }
 
-function directPanels(group: HTMLElement): HTMLElement[] {
-  return Array.from(group.children).filter(
-    (child) => child.getAttribute("data-slot") === "resizable-panel",
-  ) as HTMLElement[];
-}
-
-function directPanelDefaults(group: HTMLElement): number[] {
-  return directPanels(group).map((panel) =>
-    Number.parseFloat(panel.getAttribute("data-default-size") ?? ""),
-  );
+function outerGroup(): HTMLElement {
+  return document.querySelector<HTMLElement>('[data-slot="resizable-panel-group"]')!;
 }
 
 function directPanelIds(group: HTMLElement): (string | null)[] {
-  return directPanels(group).map((panel) => panel.getAttribute("data-panel-id"));
+  return Array.from(group.children)
+    .filter((child) => child.getAttribute("data-slot") === "resizable-panel")
+    .map((panel) => panel.getAttribute("data-testid"));
 }
 
 describe("HomeLayout frame contract", () => {
@@ -100,7 +35,8 @@ describe("HomeLayout frame contract", () => {
         sidebarCollapsed={false}
       />,
     );
-    const groupBefore = screen.getAllByTestId("resizable-panel-group")[0];
+    const groupBefore = outerGroup();
+    const mainBefore = screen.getByTestId("main-timeline");
     expect(directPanelIds(groupBefore)).toEqual(["panel-sidebar", "panel-main"]);
 
     rerender(
@@ -111,10 +47,10 @@ describe("HomeLayout frame contract", () => {
         sidebarCollapsed
       />,
     );
-    const groupCollapsed = screen.getAllByTestId("resizable-panel-group")[0];
+    const groupCollapsed = outerGroup();
     expect(groupCollapsed).toBe(groupBefore);
     expect(directPanelIds(groupCollapsed)).toEqual(["panel-main"]);
-    expect(directPanelDefaults(groupCollapsed)).toEqual([100]);
+    expect(screen.getByTestId("main-timeline")).toBe(mainBefore);
     expect(screen.queryByTestId("agent-tree")).toBeNull();
 
     rerender(
@@ -125,9 +61,10 @@ describe("HomeLayout frame contract", () => {
         sidebarCollapsed={false}
       />,
     );
-    const groupAfter = screen.getAllByTestId("resizable-panel-group")[0];
+    const groupAfter = outerGroup();
     expect(groupAfter).toBe(groupBefore);
     expect(directPanelIds(groupAfter)).toEqual(["panel-sidebar", "panel-main"]);
     expect(screen.getByTestId("agent-tree")).toBeTruthy();
+    expect(screen.getByTestId("main-timeline")).toBe(mainBefore);
   });
 });

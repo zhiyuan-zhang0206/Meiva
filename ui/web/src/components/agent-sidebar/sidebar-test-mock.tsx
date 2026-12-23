@@ -8,7 +8,7 @@ import type { ReactElement } from "react";
 import { vi } from "vitest";
 
 import type { ConversationAddress, LiveHostUsage } from "@/lib/contracts/types";
-import { BREAKPOINT_LG_PX, BREAKPOINT_MD_PX, BREAKPOINT_WIDE_PX } from "@/lib/layout/breakpoint";
+import { BREAKPOINT_LG_PX, BREAKPOINT_MD_PX } from "@/lib/layout/breakpoint";
 import { useStore } from "@/lib/state/store";
 import { fakeNavigation, navigationWrapper } from "@/lib/browser/navigation/testing";
 import { fakeBrowser } from "@/test-support/browser";
@@ -28,11 +28,10 @@ function tierQuery(width: number): string {
 }
 
 // meiva:note
-// The page a desktop rail reads: md/lg/wide all match.
+// The page a desktop rail reads: md/lg both match.
 const WIDE_MEDIA = {
   [tierQuery(BREAKPOINT_MD_PX)]: true,
   [tierQuery(BREAKPOINT_LG_PX)]: true,
-  [tierQuery(BREAKPOINT_WIDE_PX)]: true,
 };
 
 // meiva:note

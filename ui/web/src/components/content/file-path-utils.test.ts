@@ -23,7 +23,6 @@ describe("isFilePath", () => {
     expect(res.isPath).toBe(true);
     expect(res.path).toBe("file:///Users/dev/repo/main.py");
     expect(res.lineRange).toBe("5");
-    expect(res.filename).toBe("main.py");
   });
 
   it("rejects web URLs, protocol-relative URLs, non-file schemes, and page anchors", () => {

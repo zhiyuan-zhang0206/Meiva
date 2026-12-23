@@ -10,7 +10,7 @@ import type { AgentUuid, LiveConversationLink } from "./chat-address";
 import type { ChatQuote } from "./types-quote";
 import type { components } from "./types-generated";
 
-export type { LiveHostUsage, LiveSubscriptionBalances, NodeObservationState, NodeStatusObservation, NodeSystemStatus, SubscriptionBalance, SubscriptionWindow } from "./types-node-status";
+export type { LiveHostUsage, LiveSubscriptionBalances, NodeStatusObservation, NodeSystemStatus, SubscriptionBalance, SubscriptionWindow } from "./types-node-status";
 
 export type { BackendTimelineItem, TimelineItemKind, TimelineItemStatus } from "./types-events";
 
@@ -43,7 +43,6 @@ export type LiveRosterAgentWire = Omit<Schemas["LiveRosterAgent"], "agent" | "pa
 };
 export type TimelinePageV4Wire = Schemas["TimelinePageV4"];
 export type TimelineItemV4Wire = Schemas["TimelineItemV4"];
-export type TimelineItemMetaWire = Schemas["TimelineItemMeta"];
 export type ItemUpsertFrameWire = Schemas["ItemUpsertFrame"];
 export type ItemDeltaFrameWire = Schemas["ItemDeltaFrame"];
 export type ResyncFrameWire = Schemas["ResyncFrame"];
@@ -91,7 +90,6 @@ export const INSPECTOR_ACTIVITY_WINDOWS = [null, 0, 1, 24, 168] as const;
 
 export type AgentInspectStatistics = Schemas["AgentInspectStatistics"];
 export type AgentInspectStatisticsWire = Schemas["AgentInspectStatistics"];
-export type AgentCost = Schemas["AgentCost"];
 export type AgentCostWire = Schemas["AgentCost"];
 export type InspectorScheduleInfo = Schemas["ActiveSchedule"] & {
   readonly enabled: boolean;
@@ -117,15 +115,12 @@ export type TimelineUploadFile = Schemas["TimelineUploadFile"];
 
 // --- Schedules ---
 
-export type NodeScheduleScope = Schemas["HostScheduleScope"];
 export type NodeScheduleTarget = Schemas["HostScheduleTarget"];
 
 export type ScheduleSummary = Schemas["HostScheduleEntry"];
-export type ScheduleSummaryWire = Schemas["HostScheduleEntry"];
 export type HostScheduleEntryWire = Schemas["HostScheduleEntry"];
 
 export type NodeScheduleScopeIssue = Schemas["HostScheduleScopeIssue"];
-export type NodeScheduleScopeIssueWire = Schemas["HostScheduleScopeIssue"];
 export type HostScheduleScopeIssueWire = Schemas["HostScheduleScopeIssue"];
 
 export type NodeSchedulesSnapshot = Schemas["HostSchedulesSnapshot"];
@@ -133,7 +128,6 @@ type HostSchedulesSnapshotSchema = Schemas["HostSchedulesSnapshot"];
 export type HostSchedulesSnapshotWire = Omit<HostSchedulesSnapshotSchema, "unavailable_scopes"> & {
   readonly unavailable_scopes?: HostSchedulesSnapshotSchema["unavailable_scopes"];
 };
-export type NodeSchedulesSnapshotWire = HostSchedulesSnapshotWire;
 
 export type ScheduleRunView = Schemas["ScheduleRunView"];
 export type ScheduleRunViewWire = Schemas["ScheduleRunView"];
@@ -171,7 +165,6 @@ export type CreateAgentResultWire = Schemas["CreateAgentResult"];
 // --- Composer commands (registered prompt templates) ---
 
 export type CommandItem = Schemas["CommandItem"];
-export type CommandItemWire = Schemas["CommandItem"];
 
 export { type ChatQuote, type HostQuote, type HostQuoteInput, type Quote, type QuoteWire, isHostQuote } from "./types-quote";
 

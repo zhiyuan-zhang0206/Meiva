@@ -15,7 +15,6 @@ const START_MS = Date.parse("2026-12-04T05:00:00.000Z");
 const END_MS = Date.parse("2026-12-04T05:00:06.000Z");
 
 const baseSummary: TurnSummary = {
-  total: 120,
   thinking: 120,
   code: 0,
   output: 0,

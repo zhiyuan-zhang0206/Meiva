@@ -13,22 +13,6 @@ import { usePanelLayoutStorage } from "@/lib/layout/panel-layout-storage";
 import { useClientReady } from "@/lib/layout/use-client-ready";
 import { cn } from "@/lib/format/utils";
 
-// meiva:note
-// The three layout pieces the frame is built from. They default to our wrappers over
-// react-resizable-panels; a test hands in its own, because the library measures a layout the test
-// document cannot produce — nothing replaces the package module.
-export interface LayoutParts {
-  PanelGroup: typeof ResizablePanelGroup;
-  Panel: typeof ResizablePanel;
-  Handle: typeof ResizableHandle;
-}
-
-const systemLayoutParts: LayoutParts = {
-  PanelGroup: ResizablePanelGroup,
-  Panel: ResizablePanel,
-  Handle: ResizableHandle,
-};
-
 // Panel sizes are written as explicit percent strings: v4 reads a bare number
 // as PIXELS and a unit-less string as percent (v3 read numbers as percent).
 interface ColumnFrame {
@@ -37,7 +21,7 @@ interface ColumnFrame {
   expandedMinimums: readonly [sidebar: string, main: string];
 }
 
-export const SIDEBAR_MIN_WIDTH = "256px";
+const SIDEBAR_MIN_WIDTH = "256px";
 
 const DESKTOP_COLUMNS: ColumnFrame = {
   layoutId: "meiva.home.columns.context",
@@ -66,7 +50,6 @@ const PANEL_MAIN = "panel-main";
 const PANEL_TIMELINE = "panel-timeline";
 const PANEL_INSPECTOR = "panel-inspector";
 
-
 interface Props {
   isNarrow: boolean;
   isLarge: boolean;
@@ -80,13 +63,7 @@ interface Props {
 // Both column dividers paint the handle's own full-height line: an inset segment
 // stopped above the composer and below the title bar, which read as a broken
 // line next to dividers that do run edge to edge.
-function HomeDividerHandle({ parts }: { parts: LayoutParts }) {
-  const { Handle } = parts;
-  return <Handle />;
-}
-
-function DesktopMain({ main, inspector, parts }: Pick<Props, "main" | "inspector"> & { parts: LayoutParts }) {
-  const { PanelGroup, Panel } = parts;
+function DesktopMain({ main, inspector }: Pick<Props, "main" | "inspector">) {
   const splitStorage = usePanelLayoutStorage();
   const inspectorVisible = inspector !== null && inspector !== undefined && inspector !== false;
   const mainDefaultSize = inspectorVisible ? INSPECTOR_OPEN_SIZES[0] : "100%";
@@ -106,34 +83,34 @@ function DesktopMain({ main, inspector, parts }: Pick<Props, "main" | "inspector
     // Keep this group horizontal for its whole lifetime. Re-orienting (or
     // re-shaping) a mounted react-resizable-panels group can normalize and
     // commit a breakpoint frame over the user's saved desktop split.
-    <PanelGroup
+    <ResizablePanelGroup
       orientation="horizontal"
       defaultLayout={defaultLayout}
       onLayoutChanged={onLayoutChanged}
       className={cn(FLEX_1, MIN_H_0, MIN_W_0)}
     >
-      <Panel
+      <ResizablePanel
         id={PANEL_TIMELINE}
         defaultSize={mainDefaultSize}
         minSize={inspectorVisible ? TIMELINE_MIN_WIDTH : "100%"}
         className={cn(FLEX, MIN_H_0, MIN_W_0)}
       >
         {main}
-      </Panel>
+      </ResizablePanel>
       {inspectorVisible ? (
         <>
-          <HomeDividerHandle parts={parts} />
-          <Panel
+          <ResizableHandle />
+          <ResizablePanel
             id={PANEL_INSPECTOR}
             defaultSize={INSPECTOR_OPEN_SIZES[1]}
             minSize="25%"
             className={cn(FLEX, MIN_H_0, MIN_W_0)}
           >
             {inspector}
-          </Panel>
+          </ResizablePanel>
         </>
       ) : null}
-    </PanelGroup>
+    </ResizablePanelGroup>
   );
 }
 
@@ -144,9 +121,7 @@ export function HomeLayout({
   sidebar,
   main,
   inspector,
-  parts = systemLayoutParts,
-}: Props & { parts?: LayoutParts }) {
-  const { PanelGroup, Panel } = parts;
+}: Props) {
   // A hydrating load starts in the SSR-safe mobile frame; Delay PanelGroup
   // registration until the breakpoint values are the client's own — otherwise
   // the transient frame registers a group that immediately remounts onto the
@@ -208,7 +183,7 @@ export function HomeLayout({
     <>
       {/* Desktop and compact frames have different layout ids, so breakpoint
           transitions cannot overwrite each other's saved ratios. */}
-      <PanelGroup
+      <ResizablePanelGroup
         key={frame.layoutId}
         orientation="horizontal"
         defaultLayout={defaultLayout}
@@ -216,7 +191,7 @@ export function HomeLayout({
         className={cn(FLEX_1, MIN_H_0, MIN_W_0)}
       >
         {sidebarCollapsed ? null : (
-          <Panel
+          <ResizablePanel
             key={PANEL_SIDEBAR}
             id={PANEL_SIDEBAR}
             defaultSize={frame.expanded[0]}
@@ -225,19 +200,19 @@ export function HomeLayout({
             className={cn(FLEX, MIN_H_0, MIN_W_0)}
           >
             {sidebar}
-          </Panel>
+          </ResizablePanel>
         )}
-        {sidebarCollapsed ? null : <HomeDividerHandle key="home-divider" parts={parts} />}
-        <Panel
+        {sidebarCollapsed ? null : <ResizableHandle key="home-divider" />}
+        <ResizablePanel
           key={PANEL_MAIN}
           id={PANEL_MAIN}
           defaultSize={sidebarCollapsed ? "100%" : frame.expanded[1]}
           minSize={sidebarCollapsed ? "100%" : frame.expandedMinimums[1]}
           className={cn(FLEX, MIN_H_0, MIN_W_0)}
         >
-          {isLarge ? <DesktopMain main={main} inspector={inspector} parts={parts} /> : main}
-        </Panel>
-      </PanelGroup>
+          {isLarge ? <DesktopMain main={main} inspector={inspector} /> : main}
+        </ResizablePanel>
+      </ResizablePanelGroup>
       {/* Below lg the inspector remains the existing fixed overlay. Keeping it
           outside the md-width split prevents a hidden panel from consuming
           timeline width and avoids clipping position:fixed under a panel. */}

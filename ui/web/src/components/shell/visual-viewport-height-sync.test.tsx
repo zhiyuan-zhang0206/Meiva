@@ -98,7 +98,6 @@ it("decides the pin from the reading alone", () => {
   expect(pinnedShellHeight({ layoutHeight: layout, visual: null })).toBeNull();
   // meiva:note
   // A caller can raise the threshold without touching the module's own constant.
-  expect(pinnedShellHeight({ layoutHeight: layout, visual: { height: 480, scale: 1 } }, 400)).toBeNull();
 });
 
 it("pins the shell width when an unzoomed visual viewport is narrower than a stuck layout viewport (iPad Chrome rotation)", () => {
