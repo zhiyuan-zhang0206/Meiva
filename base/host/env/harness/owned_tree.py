@@ -55,51 +55,94 @@ def capture_owned_tree(pid: int, *, process_control: ProcessControl) -> OwnedTre
     return OwnedTree(pid, pgid, leader.birth)
 
 
-def running_process(pid: int) -> OwnedProcess | None:
-    """The process that has `pid` now."""
-    try:
-        return OwnedProcess.capture(psutil.Process(pid))
-    except psutil.NoSuchProcess:
-        return None
+class OwnedTreeStop:
+    """Stops the recorded process, its session if it leads one, and every descendant. A caller
+    that tries again after a failure keeps this object: it remembers the members it has seen.
 
+    A later attempt looks up the session by its number only while a member it remembers is still
+    in it. The system gives no new process a PID that is the ID of a session with a member left:
+    XNU skips it when it picks one (`session_find_locked` in `forkproc`, bsd/kern/kern_fork.c),
+    and Linux does not free it (`pid_has_task` over every PID type in `__change_pid`,
+    kernel/pid.c). Without such a member, the number can belong to a session of others by now.
+    The first attempt has no such proof when the leader has crashed; it looks all the same, or
+    nothing would stop what a crashed CLI left behind."""
 
-class _Members:
-    """The processes seen in one tree. A child that led its own session stays known after its
-    parent exits, because it was seen before."""
-
-    def __init__(
-        self,
-        tree: OwnedTree,
-        process_control: ProcessControl,
-        running: Callable[[int], OwnedProcess | None],
-    ) -> None:
+    def __init__(self, tree: OwnedTree, process_control: ProcessControl) -> None:
         self._tree = tree
         self._process_control = process_control
-        self._running = running
+        # A child that led its own session stays known after its parent exits.
         self._seen: set[OwnedProcess] = set()
-        self.foreign = False
+        self._foreign = False
+        self._attempts = 0
 
-    def observe(self) -> tuple[OwnedProcess, ...]:
+    def attempt(
+        self,
+        *,
+        plan: StopPlan,
+        timers: Timers = SYSTEM_TIMERS,
+        request: Callable[[], None] | None = None,
+    ) -> OwnedStop:
+        """Pin each birth before signaling. Raises when a member is still alive at the end."""
+        self._attempts += 1
+        found = self._observe()
+        if not found:
+            return OwnedStop.FOREIGN if self._foreign else OwnedStop.ABSENT
+        if request is not None:
+            request()
+            found = self._wait(plan.request_grace_s, timers)
+        for signum, grace in (
+            (plan.signal, plan.grace_s),
+            (plan.kill_signal, plan.kill_wait_s),
+        ):
+            if not found:
+                return OwnedStop.STOPPED
+            # Parents first: a shell that outlives its command would run the next one.
+            _ = signal_target(
+                StopTarget.OBSERVED_TREE,
+                found[0].pid,
+                signum,
+                members=found,
+                process_control=self._process_control,
+            )
+            found = self._wait(grace, timers)
+        if found:
+            raise OwnedTreeSurvivedError(self._tree.pid, tuple(member.pid for member in found))
+        return OwnedStop.STOPPED
+
+    def _wait(self, grace: float, timers: Timers) -> tuple[OwnedProcess, ...]:
+        deadline = timers.monotonic() + grace
+        while found := self._observe():
+            remaining = deadline - timers.monotonic()
+            if remaining <= 0:
+                break
+            timers.sleep(min(0.02, remaining))
+        return found
+
+    def _observe(self) -> tuple[OwnedProcess, ...]:
         """The live members, parents before the children they started."""
-        leader = self._leader()
-        if leader is not None and not self.foreign:
+        try:
+            leader = OwnedProcess.capture(psutil.Process(self._tree.pid))
+        except psutil.NoSuchProcess:
+            leader = None
+        self._foreign = leader is not None and leader.birth != self._tree.started_at
+        if leader is not None and not self._foreign:
             retain_processes(self._seen, [leader])
-        if self._tree.own_session and not self.foreign:
+        if self._tree.own_session and not self._foreign:
             session = self._session()
-            # A new process can take the PID of a leader that is gone, and lead a session of the
-            # same number, while the processes are listed.
-            _ = self._leader()
-            if not self.foreign:
+            # A member that is in the session after the listing was in it all the time.
+            if self._attempts == 1 or any(map(self._in_session, self._seen)):
                 retain_processes(self._seen, session)
         for member in tuple(self._seen):
             retain_processes(self._seen, capture_tree(member))
         live = (member for member in self._seen if member.live())
         return tuple(sorted(live, key=lambda member: (member.birth, member.pid)))
 
-    def _leader(self) -> OwnedProcess | None:
-        leader = self._running(self._tree.pid)
-        self.foreign = leader is not None and leader.birth != self._tree.started_at
-        return leader
+    def _in_session(self, member: OwnedProcess) -> bool:
+        try:
+            session = self._process_control.getsid(member.pid)
+        except ProcessLookupError:
+            return False
+        return session == self._tree.pid and member.live()
 
     def _session(self) -> list[OwnedProcess]:
         # A remaining member pins its session ID after the leader exits.
@@ -120,45 +163,7 @@ class _Members:
 
 
 def stop_owned_tree(
-    tree: OwnedTree,
-    *,
-    plan: StopPlan,
-    process_control: ProcessControl,
-    timers: Timers = SYSTEM_TIMERS,
-    request: Callable[[], None] | None = None,
-    running: Callable[[int], OwnedProcess | None] = running_process,
+    tree: OwnedTree, *, plan: StopPlan, process_control: ProcessControl
 ) -> OwnedStop:
-    """Stop the recorded process, its session if it leads one, and every descendant, pinning each
-    birth before signaling. Raises when one of them is still alive at the end."""
-    members = _Members(tree, process_control, running)
-    found = members.observe()
-    if not found:
-        return OwnedStop.FOREIGN if members.foreign else OwnedStop.ABSENT
-    if request is not None:
-        request()
-        found = _wait(members, plan.request_grace_s, timers)
-    for signum, grace in ((plan.signal, plan.grace_s), (plan.kill_signal, plan.kill_wait_s)):
-        if not found:
-            return OwnedStop.STOPPED
-        # Parents first: a shell that outlives its command would run the next one.
-        _ = signal_target(
-            StopTarget.OBSERVED_TREE,
-            found[0].pid,
-            signum,
-            members=found,
-            process_control=process_control,
-        )
-        found = _wait(members, grace, timers)
-    if found:
-        raise OwnedTreeSurvivedError(tree.pid, tuple(member.pid for member in found))
-    return OwnedStop.STOPPED
-
-
-def _wait(members: _Members, grace: float, timers: Timers) -> tuple[OwnedProcess, ...]:
-    deadline = timers.monotonic() + grace
-    while found := members.observe():
-        remaining = deadline - timers.monotonic()
-        if remaining <= 0:
-            break
-        timers.sleep(min(0.02, remaining))
-    return found
+    """One attempt to stop the tree, by a caller that has seen none of its members."""
+    return OwnedTreeStop(tree, process_control).attempt(plan=plan)

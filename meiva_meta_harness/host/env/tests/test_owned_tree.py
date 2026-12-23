@@ -14,14 +14,15 @@ import pytest
 from base.host.env.harness.owned_tree import (
     OwnedStop,
     OwnedTree,
+    OwnedTreeStop,
     OwnedTreeSurvivedError,
     capture_owned_tree,
-    running_process,
     stop_owned_tree,
 )
 from base.host.env.process_lifecycle import ProcessKind, StopPlan, stop_plan
 from base.native_process.ownership import OwnedProcess
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
+from base.native_process.tests.fake_process_control import FakeProcessControl
 
 _PLAN = stop_plan(ProcessKind.EXTERNAL_CLI, harness="antigravity")
 _CHILD = Path(__file__).with_name("_lifecycle_child.py")
@@ -88,21 +89,38 @@ def test_a_process_with_another_birth_is_left_alone(own_session: bool) -> None:
         assert child.live()
 
 
-def test_a_process_that_takes_the_pid_while_the_session_is_listed_is_left_alone() -> None:
-    """The leader is gone when the look begins, and its PID belongs to another process at the end."""
+def _failed_stop(tree: OwnedTree, sessions: dict[int, int]) -> OwnedTreeStop:
+    """A stop whose first attempt could not list the session."""
+    control = FakeProcessControl(sessions=sessions, forward_to=SYSTEM_PROCESS_CONTROL)
+    stop = OwnedTreeStop(tree, control)
+    control.session_error = RuntimeError("the process table could not be read")
+    with pytest.raises(RuntimeError, match="could not be read"):
+        _ = stop.attempt(plan=_PLAN)
+    control.session_error = None
+    return stop
+
+
+def test_a_retry_leaves_a_session_that_took_over_the_number() -> None:
+    """The recorded session is gone. A new process got its number, started a child and ended, so
+    nothing but the number of the child's session is left to see."""
     with _launch("wait_child", own_session=True) as (leader, tree, child):
-        looks: list[int] = []
+        leader.kill()
+        _ = leader.wait(timeout=3)
+        stop = _failed_stop(replace(tree, started_at=tree.started_at - 1), {})
+        assert stop.attempt(plan=_PLAN) is OwnedStop.ABSENT
+        assert child.live()
 
-        def running(pid: int) -> OwnedProcess | None:
-            looks.append(pid)
-            return None if len(looks) == 1 else running_process(pid)
 
-        gone = replace(tree, started_at=tree.started_at - 1)
-        stopped = stop_owned_tree(
-            gone, plan=_PLAN, process_control=SYSTEM_PROCESS_CONTROL, running=running
-        )
-        assert stopped is OwnedStop.FOREIGN
-        assert leader.poll() is None and child.live()
+def test_a_retry_finds_the_rest_of_a_session_that_a_known_member_is_still_in() -> None:
+    with (
+        _launch("wait_child", own_session=True) as (leader, tree, child),
+        _launch("wait_child", own_session=True) as (joined, _, _),
+    ):
+        # Not a child of the leader: only the number of its session shows that it belongs here.
+        stop = _failed_stop(tree, {joined.pid: tree.pid})
+        assert stop.attempt(plan=_PLAN) is OwnedStop.STOPPED
+        assert leader.wait(timeout=3) and joined.wait(timeout=3)
+        assert not child.live()
 
 
 def test_a_child_that_does_not_stop_is_named() -> None:

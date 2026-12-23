@@ -328,9 +328,14 @@ class ProcessFamily:
         if self._same_root():
             self._capture(self._probe.descendants(self._root))
 
-    def observe_session(self, *, include_marked: bool) -> None:
+    def observe_session(self, *, include_marked: bool, retry: bool) -> None:
+        """Look for members by the ID of the root's session, as `OwnedTreeStop` does: a retry of a
+        close believes the ID only while a known member is still in the session."""
         self.observe()
-        listed = self._session_is_ours()
+        current = self._probe.started_at(self._root)
+        original_session = self._started is not None and (
+            current is None or current == self._started
+        )
         session: dict[int, float] = {}
         for process in psutil.process_iter():
             try:
@@ -339,19 +344,14 @@ class ProcessFamily:
                 started = process.create_time()
                 if include_marked and self._owns_residue(process, started):
                     self._known[process.pid] = started
-                elif listed and _session_id(process.pid) == self._root:
+                elif original_session and _session_id(process.pid) == self._root:
                     session[process.pid] = started
             except (psutil.Error, OSError, NotImplementedError):
                 continue
-        # A new process can take the PID of a root that is gone, and lead a session of the same
-        # number, while the processes are listed.
-        if self._session_is_ours():
+        if not retry or any(
+            _session_id(member.pid) == self._root and member.live() for member in self.owned()
+        ):
             self._known.update(session)
-
-    def _session_is_ours(self) -> bool:
-        """Whether the session numbered as the root is the one the root led."""
-        current = self._probe.started_at(self._root)
-        return self._started is not None and (current is None or current == self._started)
 
     def _owns_residue(self, process: psutil.Process, started: float) -> bool:
         return (

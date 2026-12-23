@@ -112,48 +112,47 @@ def test_a_process_keeps_its_start_time_until_it_is_gone() -> None:
         assert probe.started_at(process.pid) is None
 
 
-class _PidTakenOver:
-    """The root was gone at the first look at its session; then another process has its PID."""
+class _WithoutChildren:
+    """Only the session ID shows what belongs to a process."""
 
-    def __init__(self, root: int) -> None:
+    def __init__(self) -> None:
         self._system = PsutilChildProbe()
-        self._root = root
-        self.answers: list[float | None] = []
 
     def descendants(self, pid: int) -> dict[int, str]:
-        return self._system.descendants(pid)
+        return {}
 
     def tool_processes(self, pid: int) -> dict[int, str]:
-        return self._system.tool_processes(pid)
+        return {}
 
     def is_alive(self, pid: int) -> bool:
         return self._system.is_alive(pid)
 
     def started_at(self, pid: int) -> float | None:
-        if pid == self._root and self.answers:
-            return self.answers.pop(0)
         return self._system.started_at(pid)
 
     def kill(self, pid: int, sig: int) -> None:
         self._system.kill(pid, sig)
 
 
-def test_a_session_that_took_the_pid_of_the_root_is_not_part_of_the_family() -> None:
-    with started(SESSION_LEADER, new_session=True) as [other]:
-        child = wait_for_child(PsutilChildProbe(), other.pid)
-        probe = _PidTakenOver(other.pid)
-        born = probe.started_at(other.pid)
-        assert born is not None
-        # Built for the root that had this PID before; it is gone for `observe` and the first look.
-        probe.answers = [born - 1, None, None]
-        family = ProcessFamily(other.pid, probe, uid=os.getuid(), marker=("MEIVA_TEST", "none"))
-        family.observe_session(include_marked=False)
-        family.close()
-        assert probe.answers == []
-        assert child and family.owned() == ()
+def test_a_retry_believes_the_session_id_only_while_a_known_member_has_it() -> None:
+    def family() -> ProcessFamily:
+        return ProcessFamily(
+            root.pid, _WithoutChildren(), uid=os.getuid(), marker=("MEIVA_TEST", "none")
+        )
 
-        # The same session is found while its own leader is the root.
-        family = ProcessFamily(other.pid, probe, uid=os.getuid(), marker=("MEIVA_TEST", "none"))
-        family.observe_session(include_marked=False)
+    def members(family: ProcessFamily, *, retry: bool) -> set[int]:
+        family.observe_session(include_marked=False, retry=retry)
         family.close()
-        assert {member.pid for member in family.owned()} >= {other.pid, *child}
+        return {member.pid for member in family.owned()}
+
+    with started(SESSION_LEADER, new_session=True) as [root]:
+        [child] = wait_for_child(PsutilChildProbe(), root.pid)
+        try:
+            assert members(family(), retry=True) == {root.pid, child}
+            first, later = family(), family()
+            root.kill()
+            _ = root.wait()
+            assert members(first, retry=False) == {child}
+            assert members(later, retry=True) == set()
+        finally:
+            os.kill(child, signal.SIGKILL)

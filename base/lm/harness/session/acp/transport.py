@@ -13,9 +13,8 @@ from base.api_contracts.harness.arp.events import StreamEnd, StreamEndReason
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.env.harness.owned_tree import (
-    OwnedTree,
+    OwnedTreeStop,
     capture_owned_tree,
-    stop_owned_tree,
 )
 from base.host.env.lifecycle import StopOutcome, stop_process
 from base.host.env.process_lifecycle import (
@@ -173,7 +172,8 @@ class AcpTransport:
         self._environ = dict(environ)
         self._owner_uid = owner_uid
         self._process_marker = process_marker
-        self._owned: OwnedTree | None = None
+        self._owned: OwnedTreeStop | None = None
+        self._close_tried = False
         self._settle_seconds = settle_seconds
         self._request_seconds = request_seconds
         self._label = executable_label
@@ -248,7 +248,9 @@ class AcpTransport:
         process = asyncio.subprocess.Process(io, protocol, loop)
         self._process = process
         self._stdio = io
-        self._owned = capture_owned_tree(process.pid, process_control=self._process_control)
+        owned = capture_owned_tree(process.pid, process_control=self._process_control)
+        self._owned = None if owned is None else OwnedTreeStop(owned, self._process_control)
+        self._close_tried = False
         probe = PsutilChildProbe()
         _ = apply_process_oom_score_adj(process.pid, self._oom_score_adj, probe=probe)
         self._family = ProcessFamily(
@@ -417,6 +419,7 @@ class AcpTransport:
     async def _stop_processes(
         self, process: asyncio.subprocess.Process | None, *, broken: bool
     ) -> None:
+        retry, self._close_tried = self._close_tried, True
         family = self._family
         stdin = None if process is None else process.stdin
         loop = asyncio.get_running_loop()
@@ -430,16 +433,14 @@ class AcpTransport:
             family.observe()
         if self._owned is not None:
             await asyncio.to_thread(
-                stop_owned_tree,
-                self._owned,
+                self._owned.attempt,
                 plan=plan,
                 # An unusable ACP stream can have a full stdin buffer. EOF
                 # would wait behind those writes, so retire the owned session directly.
                 request=None if broken else eof,
-                process_control=self._process_control,
             )
         if family is not None:
-            family.observe_session(include_marked=broken)
+            family.observe_session(include_marked=broken, retry=retry)
             await self._stop_observed(family)
             family.close()
             self._family = None
