@@ -24,9 +24,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_reco
     AgentRecord,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.contracts import RosterFocus
-from meiva_meta_harness.agent_host.invocation.host_schedules.store import read_schedules
 from meiva_meta_harness.agent_host.invocation.roster_changes import Changes
-from meiva_meta_harness.storage.schemas.host import HOST_DB
 
 _log = logging.getLogger(__name__)
 
@@ -107,7 +105,7 @@ class RosterFeed:
     async def compute(self, focuses: tuple[RosterFocus, ...] = ()) -> RosterPart:
         seq = self.changes.seq
         snapshot, records = await self.api.read_roster(*focuses)
-        node_schedules = await asyncio.to_thread(self._read_node_schedules)
+        node_schedules = await asyncio.to_thread(self.api.read_node_schedules)
         return RosterPart(
             seq,
             self.release,
@@ -124,12 +122,6 @@ class RosterFeed:
                 )
             ),
         )
-
-    def _read_node_schedules(self) -> str:
-        """The schedules that belong to the Host rather than to an Agent."""
-        node = self.api.writes.node
-        with HOST_DB.read(node.host_db, timeout_s=node.timeout_s) as conn:
-            return repr(read_schedules(conn))
 
     def watch(self, focuses: Iterable[RosterFocus], changed: asyncio.Event) -> Callable[[], None]:
         """Set `changed` whenever `part` is new, until the returned function is called."""

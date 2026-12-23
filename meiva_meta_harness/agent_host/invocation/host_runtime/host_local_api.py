@@ -68,6 +68,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roste
     solve_agent,
     visible_roster,
 )
+from meiva_meta_harness.agent_host.invocation.host_schedules.store import read_schedules
 from meiva_meta_harness.browser_http.contracts.session import BrowserError
 from meiva_meta_harness.browser_http.contracts.user_capability import UserAction
 from meiva_meta_harness.browser_http.notification_wire import NotificationSnapshot
@@ -76,6 +77,7 @@ from meiva_meta_harness.domain.peer_contract.trust import (
     canonical_json,
 )
 from meiva_meta_harness.host.net.read_snapshot import SNAPSHOT_TIMEOUT_S
+from meiva_meta_harness.storage.schemas.host import HOST_DB
 
 type LocalNotificationSnapshot = Callable[[], Awaitable[NotificationSnapshot]]
 
@@ -399,6 +401,12 @@ class HostLocalAPI:
     async def local_roster(self, *focuses: RosterFocus) -> LocalRosterSnapshot:
         """This Host's own rows; `focuses` are listed even if hidden."""
         return (await self.read_roster(*focuses))[0]
+
+    def read_node_schedules(self) -> str:
+        """The schedules that belong to the Host rather than to an Agent, as one value to compare."""
+        node = self.writes.node
+        with HOST_DB.read(node.host_db, timeout_s=node.timeout_s) as conn:
+            return repr(read_schedules(conn))
 
     async def read_roster(
         self, *focuses: RosterFocus
