@@ -5,7 +5,7 @@
 "use client";
 
 import type { QueryKey } from "@tanstack/react-query";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { create } from "zustand";
 
 import type { WatchTarget } from "../contracts/types";
@@ -24,13 +24,17 @@ const useShownFiles = create<{ readonly files: readonly WatchedFile[] }>(() => (
 
 /** Names `target` as on show while mounted; undefined names nothing. */
 export function useWatchFile(scope: string, target: WatchTarget | undefined, queryKey: QueryKey): void {
-  const named = target === undefined ? undefined : JSON.stringify({ scope, target, queryKey });
+  const file = target === undefined ? undefined : { scope, target, queryKey };
+  const named = JSON.stringify(file);
+  // Callers build a new target and key on each render: hold the first until what they name changes.
+  const [held, setHeld] = useState({ named, file });
+  if (held.named !== named) setHeld({ named, file });
   useEffect(() => {
-    if (named === undefined) return;
-    const file = JSON.parse(named) as WatchedFile;
-    useShownFiles.setState(({ files }) => ({ files: [...files, file] }));
-    return () => useShownFiles.setState(({ files }) => ({ files: files.filter((other) => other !== file) }));
-  }, [named]);
+    const shown = held.file;
+    if (shown === undefined) return;
+    useShownFiles.setState(({ files }) => ({ files: [...files, shown] }));
+    return () => useShownFiles.setState(({ files }) => ({ files: files.filter((other) => other !== shown) }));
+  }, [held]);
 }
 
 export function useWatchedFiles(scope: string | undefined): readonly WatchedFile[] {
