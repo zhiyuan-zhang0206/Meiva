@@ -649,6 +649,28 @@ async def test_only_an_input_that_is_not_settled_is_reported_as_unfinished(
     assert _notes(writes) == [] and len(_gaps(writes)) == others
 
 
+@pytest.mark.parametrize("rest", ["unexplained", "stopped", "explained by a note", "unknown batch"])
+async def test_a_partly_completed_batch_is_reported_only_for_its_unexplained_rest(
+    tmp_path: Path, rest: str
+) -> None:
+    writes = fixture_host(tmp_path)
+    done, left = _killed_during_a_turn(writes, "meiva"), submit_chat(writes, "more work")
+    key = combined_input_key(AGENT, (done, left))
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _close_turn(conn, "meiva", (done,), completed=True)
+        if rest != "unknown batch":
+            record_delivery_batch(conn, key, (done, left), agent=AGENT, created_at=_AT)
+        running = (left,) if rest in ("stopped", "explained by a note") else ()
+        record_open_turn(conn, OpenTurn("meiva", None, "later", _AT, _AT, running))
+    if rest == "stopped":
+        stopped = StoppedTurn("selection", (left,), "later")
+        assert await LaneRecords(writes, system_clock().now).cancel_turn(AGENT, stopped)
+    gap = unfinished_input_gap("meiva", "session", key, datetime.now(UTC))
+    _ = await _start(writes, tmp_path, "meiva", RecordScan(gaps=(gap,)))
+    assert len(_notes(writes)) == (rest == "explained by a note")
+    assert len(_gaps(writes)) == (rest in ("unexplained", "unknown batch"))
+
+
 async def test_a_host_killed_while_it_stops_keeps_the_first_cause(tmp_path: Path) -> None:
     writes = fixture_host(tmp_path)
     inbox_id = _killed_during_a_turn(writes, "codex", stop=TurnStop(StopCause.DEPLOY, _AT))

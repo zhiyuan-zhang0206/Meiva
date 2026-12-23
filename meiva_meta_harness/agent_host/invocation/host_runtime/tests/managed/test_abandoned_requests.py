@@ -132,6 +132,8 @@ async def _running_turn(directory: Path) -> AsyncGenerator[_Running]:
         assert _open_inputs(writes) == (1,)
         yield _Running(delivery, session, writes, gate, timeline)
     finally:
+        # The lane may be handing a message to the turn that followed a stopped one.
+        session.release_write.set()
         stop.set()
         waker.lane.set()
         await asyncio.wait_for(lane, 5)

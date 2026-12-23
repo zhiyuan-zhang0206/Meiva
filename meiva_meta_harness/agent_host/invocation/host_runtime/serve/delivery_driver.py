@@ -556,9 +556,11 @@ class HostDrivers:
             batches = read_delivery_batches(conn)
 
             def settled(inbox_ids: tuple[int, ...]) -> bool:
-                return explains_inputs(conn, inbox_ids) or (
-                    bool(inbox_ids) and all(is_settled(conn, item) for item in inbox_ids)
-                )
+                if not inbox_ids:
+                    return False
+                unsettled = [item for item in inbox_ids if not is_settled(conn, item)]
+                # A note names the first input it is about, which is not always the first one here.
+                return not unsettled or explains_inputs(conn, unsettled)
 
             return tuple(
                 gap
