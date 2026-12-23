@@ -32,8 +32,8 @@ const RESIZE_STEP_PX = 16;
 // meiva:note
 // The right panel is an Antigravity-style file viewer: one bar of tabs and controls aligned with
 // the conversation's header, a unified address/info bar beneath it, then the file preview on the
-// left with a resizable persistent workspace file tree on the right (in both side-panel and
-// maximized modes, collapsing to a right-side drawer on mobile when viewing a file).
+// left and a resizable workspace file tree on the right: open on Files, folded away while a file or
+// document is on show until the path bar's toggle opens it (a right-side drawer on mobile).
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
 export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, onOpenSidebar, inspecting, onDocument, onInspect, focusSection, onSectionFocused, onInspectDescendantActivity }: {
   metadata: LiveInspectorMetadata;
@@ -48,8 +48,6 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   const maximized = useWorkspaceFileStore((state) => state.maximized) && !mobile;
   const userScope = `${conversation.agent}:${metadata.node}`;
   const [browsingScopes, setBrowsingScopes] = useState<ReadonlySet<string>>(() => new Set());
-  const [treeCollapsed, setTreeCollapsed] = useState(false);
-  const [mobileTreeOpen, setMobileTreeOpen] = useState(false);
   const [storedTreeWidth, setStoredTreeWidth] = useFileTreeWidth();
   const [draggingWidth, setDraggingWidth] = useState<number | null>(null);
   const splitContainerRef = useRef<HTMLDivElement>(null);
@@ -74,7 +72,14 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   const effectiveInspecting = inspecting || !sharedContextAvailable;
   const showFiles = currentFile === undefined && browsing;
   const treeAvailable = Boolean(workspace && openWorkspace && !effectiveInspecting && (showFiles || currentFile !== undefined || maximized));
-  const treeVisible = treeAvailable && (mobile ? (showFiles || mobileTreeOpen) : !treeCollapsed);
+  // The tree is open by default on Files only. The toggle flips that for what is on show, and
+  // anything else put on show starts from the default again.
+  const view = currentFile ? `${userScope}:${workspaceTabKey(currentFile)}` : `${userScope}:${showFiles ? "files" : "document"}`;
+  const [tree, setTree] = useState({ view, toggled: false });
+  if (tree.view !== view) setTree({ view, toggled: false });
+  const treeToggled = tree.view === view && tree.toggled;
+  // A phone's Files tab has nothing but the tree.
+  const treeVisible = treeAvailable && ((mobile && showFiles) || showFiles !== treeToggled);
   const activeTreeWidth = draggingWidth ?? storedTreeWidth;
 
   const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -140,10 +145,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
     setStoredTreeWidth(clampFileTreeWidth(next, containerWidth));
   };
 
-  const toggleTree = () => {
-    if (mobile) setMobileTreeOpen((open) => !open);
-    else setTreeCollapsed((collapsed) => !collapsed);
-  };
+  const toggleTree = () => setTree({ view, toggled: !treeToggled });
   const showDocument = () => {
     setBrowsing(false);
     openWorkspace?.(undefined);
@@ -163,7 +165,8 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   const sourceItemId = `host-doc:${conversation.agent}:0:${kind}`;
   // Preserve browsing intent per agent scope so closing the last file tab opened from Files returns to Files.
   const choose: NonNullable<typeof openWorkspace> = (path, lines, source, via) => {
-    if (mobile && path) setMobileTreeOpen(false);
+    // Picking the file already on show folds the tree away too.
+    if (path) setTree({ view, toggled: false });
     openWorkspace?.(path, lines, source, via);
   };
   return (
@@ -232,11 +235,11 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
                     onOpenFile={(path, lines) => choose(path, lines, sourceItemId)} />}
               </div>
             )}
-            {mobile && mobileTreeOpen && !showFiles && treeAvailable && (
+            {mobile && !showFiles && treeVisible && (
               <button
                 type="button"
                 aria-label="Close file tree"
-                onClick={() => setMobileTreeOpen(false)}
+                onClick={toggleTree}
                 className="absolute inset-0 z-20 bg-background/60"
               />
             )}

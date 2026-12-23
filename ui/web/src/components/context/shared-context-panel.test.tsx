@@ -155,6 +155,7 @@ it("opens Host document references, keeps tree folders and file tabs, and restor
   expect(screen.getAllByRole("tab", { name: "a.md" })).toHaveLength(2);
 
   act(() => useWorkspaceFileStore.getState().setMaximized(true));
+  fireEvent.click(screen.getByTestId("file-tree-toggle"));
   expect(screen.getByRole("tree")).toBeTruthy();
   expect(screen.getByTestId("path-bar")).toBeTruthy();
   expect(screen.getByRole("button", { name: "a.md" })).toBeTruthy();
@@ -215,6 +216,7 @@ it("refreshes both the active file preview and directory tree from the path bar 
   );
 
   expect(await screen.findByRole("heading", { name: "Version 1" })).toBeTruthy();
+  fireEvent.click(screen.getByTestId("file-tree-toggle"));
   expect(await screen.findByRole("button", { name: "report.md" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "extra.md" })).toBeNull();
 
@@ -347,6 +349,22 @@ it("keeps Files return state isolated per agent across agent switches", async ()
   expect(screen.getByRole("tab", { name: "image.png", selected: true })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Close image.png" }));
   expect(screen.getByRole("tab", { name: "Files", selected: true })).toBeTruthy();
+});
+
+it("folds the tree away for each file put on show until the toggle opens it", async () => {
+  renderPanel(<StatefulTabsPanel agent={AGENT} />);
+  const folded = () => screen.getByTestId("file-tree").parentElement?.hasAttribute("hidden");
+  fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+  fireEvent.click(await screen.findByRole("button", { name: "image.png" }));
+  expect(folded()).toBe(true);
+  fireEvent.click(screen.getByTestId("file-tree-toggle"));
+  expect(folded()).toBe(false);
+  fireEvent.click(await screen.findByRole("button", { name: "other.png" }));
+  expect(folded()).toBe(true);
+  // Coming back to a file does not bring back the tree opened for it.
+  fireEvent.click(screen.getByTestId("file-tree-toggle"));
+  fireEvent.click(screen.getByRole("tab", { name: "image.png" }));
+  expect(folded()).toBe(true);
 });
 
 it("offers the previewed file as a plain download link", async () => {
