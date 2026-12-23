@@ -124,6 +124,7 @@ class BackgroundTasks:
             describe(description) or f"task {task_id}",
             item_id=task_id,
             started_at=started_at,
+            working=kind is BackgroundKind.AGENT,
         )
         return BackgroundTasks(
             self.task_ids | {task_id},

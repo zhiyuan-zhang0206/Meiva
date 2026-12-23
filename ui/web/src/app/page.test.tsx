@@ -234,7 +234,7 @@ it("unmounts the previous agent dock cleanly when switching agents and keeps a s
         label: "dev server",
         inspectable: true,
       }],
-      subagents: [{
+      descendants: [{
         source: "harness",
         external_id: "worker-1",
         label: "Worker",
@@ -244,7 +244,7 @@ it("unmounts the previous agent dock cleanly when switching agents and keeps a s
         display_to_user: true,
         active_shells_count: 0,
         active_schedules_count: 0,
-        active_workers_count: 0,
+        active_descendants_count: 0,
         working: true,
       }],
     },

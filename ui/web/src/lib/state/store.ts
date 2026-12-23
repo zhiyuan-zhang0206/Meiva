@@ -74,7 +74,7 @@ interface UISlice {
 // Combined Store
 // =============================================================
 
-export type InspectorActivitySection = "schedules" | "shells" | "subagents";
+export type InspectorActivitySection = "schedules" | "shells" | "descendants";
 
 
 export type Store = UISlice;

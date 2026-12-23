@@ -212,9 +212,9 @@ personal or external agent the newest `external_agent_replies` id that its MCP
 `display_to_user` wrote. The browser moves it, marks a row unread and clears a
 manual mark only through `POST /api/agents/{agent}/view` (`live-tree.tsx`,
 `app/live-conversation`).
-The sidebar and the [Inspector's Descendants section](inspector/section-details/section-details.md)
-render agent conversations through the same live row and hover card. The Inspector's Descendants section shows **active descendants only** (never idle/off ones). UUID identifies
-a row, and the alias and label form its title. Labels truncate on one line.
+The [Inspector's Descendants section](inspector/section-details/section-details.md) and the
+composer dock show the same active descendants as a tree. UUID identifies a row, and the alias and
+label form its title. Labels truncate on one line.
 On fine pointers, hovering for 400 ms opens the read-only card
 (`agent-hover-card.tsx`) with the full title, summary liveness status (`Working`, `Active`, `Idle`, `Unavailable`, or a cloud agent's last contact), harness, machine,
 client name, relative `Active` time of a worker, model and reasoning effort values (without

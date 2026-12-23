@@ -387,7 +387,7 @@ def _running_background_status() -> BridgeStatus:
                 kind="agent",
                 description="Researcher (sub-1)",
                 item_id="sub-1",
-                active_workers_count=1,
+                working=True,
             ),
             BridgeBackgroundItem(
                 kind="command",
@@ -416,10 +416,10 @@ async def test_bridge_status_updates_and_expires_stored_background(tmp_path: Pat
     async with client:
         assert (await _events(client, running)).status_code == 204
         active = _pending(writes, now=100.0)
-        assert [(item.kind, item.item_id, item.active_workers_count) for item in active] == [
-            (BackgroundKind.AGENT, "sub-1", 1),
-            (BackgroundKind.COMMAND, "cascade/task-8186", 0),
-            (BackgroundKind.SCHEDULE, "cascade/task-10", 0),
+        assert [(item.kind, item.item_id) for item in active] == [
+            (BackgroundKind.AGENT, "sub-1"),
+            (BackgroundKind.COMMAND, "cascade/task-8186"),
+            (BackgroundKind.SCHEDULE, "cascade/task-10"),
         ]
         assert [item.item_id for item in _pending(writes, now=200.0)] == [
             "sub-1",
@@ -459,17 +459,12 @@ async def test_bridge_status_working_false_allows_queue_and_preserves_liveness_a
                     description="idle schedule child",
                     item_id="sub-1",
                     working=False,
-                    has_live_schedule=True,
-                    has_live_background=False,
-                    active_descendants_count=2,
                 ),
                 BridgeBackgroundItem(
                     kind="command",
                     description="server daemon",
                     item_id="cmd-1",
-                    working=False,
-                    has_live_schedule=False,
-                    has_live_background=True,
+                    parent_id="sub-1",
                 ),
             ],
         )
@@ -482,18 +477,9 @@ async def test_bridge_status_working_false_allows_queue_and_preserves_liveness_a
             (queued, InboxDelivery.QUEUE)
         ]
         pending = _pending(writes, now=100.0)
-        assert [
-            (
-                item.item_id,
-                item.working,
-                item.has_live_schedule,
-                item.has_live_background,
-                item.active_descendants_count,
-            )
-            for item in pending
-        ] == [
-            ("sub-1", False, True, False, 2),
-            ("cmd-1", False, False, True, 0),
+        assert [(item.item_id, item.working, item.parent_id) for item in pending] == [
+            ("sub-1", False, None),
+            ("cmd-1", False, "sub-1"),
         ]
         assert (await _events(client, BridgeStatus(status="idle", working=True))).status_code == 204
         with writes.local_turn_transaction(AGENT, write=False) as (conn, _):

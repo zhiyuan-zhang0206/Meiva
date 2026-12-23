@@ -7,7 +7,9 @@ in [section details](section-details/section-details.md), and Activity has its o
 node ([Activity section](activity.md)).
 
 **Section order.** Shells, Descendants, Schedules, Configuration, Context and
-Activity. Descendants uses the [sidebar's live conversation row and hover card](../agent-sidebar.md).
+Activity. Descendants is a tree of rows
+(`components/agents/descendant-tree.tsx`), indented like the
+[sidebar](../agent-sidebar.md) and shared with the composer dock.
 
 The Context section renders the selected Agent's latest `context_usage` from
 the shared roster snapshot — used tokens and the model window — for all four

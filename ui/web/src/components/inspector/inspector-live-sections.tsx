@@ -19,31 +19,46 @@ import { harnessLabel } from "@/lib/harness/harness";
 import { useWallNow } from "@/lib/transport/transport-context";
 import { SOURCE_HARNESS, harnessSessionScope } from "@/lib/shared-copy";
 
-export function SchedulesSection({ schedules }: {
+export function SchedulesSection({ schedules, below = [] }: {
   schedules: readonly InspectorScheduleInfo[] | undefined;
+  /** What descendants scheduled, grouped by who did. */
+  below?: readonly {
+    owner: { key: string; name: string };
+    schedules: readonly InspectorScheduleInfo[];
+  }[];
 }) {
   const now = useNow(1_000, useWallNow());
   const { formatAbsolute } = useTimeFormat();
-  if (!schedules?.length) return null;
+  const count = below.reduce((sum, group) => sum + group.schedules.length, schedules?.length ?? 0);
+  if (count === 0) return null;
   const { Icon, section, title } = AGENT_ACTIVITIES.schedules;
+  const list = (owned: readonly InspectorScheduleInfo[]) => (
+    <ul className="space-y-1">
+      {owned.map((s, index) => (
+        <ScheduleItemRow
+          key={s.source === "harness" ? `harness:${s.external_id ?? index}` : `platform:${s.id ?? index}`}
+          schedule={s}
+          now={now}
+          formatAbsolute={formatAbsolute}
+        />
+      ))}
+    </ul>
+  );
 
   return (
     <Section
       icon={<Icon className="size-3" aria-hidden />}
       title={title}
       focusTarget={section}
-      badge={String(schedules.length)}
+      badge={String(count)}
     >
-      <ul className="space-y-1">
-        {schedules.map((s, index) => (
-          <ScheduleItemRow
-            key={s.source === "harness" ? `harness:${s.external_id ?? index}` : `platform:${s.id ?? index}`}
-            schedule={s}
-            now={now}
-            formatAbsolute={formatAbsolute}
-          />
-        ))}
-      </ul>
+      {schedules?.length ? list(schedules) : null}
+      {below.map((group) => (
+        <div key={group.owner.key} role="group" aria-label={group.owner.name}>
+          <p className="truncate pt-1.5 pb-0.5 text-[10.5px] text-muted-foreground">{group.owner.name}</p>
+          {list(group.schedules)}
+        </div>
+      ))}
     </Section>
   );
 }

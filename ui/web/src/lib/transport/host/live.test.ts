@@ -128,23 +128,23 @@ describe("live Chat transport", () => {
       last_active_at: null, display_to_user: false,
     };
     const parse = (subagent: object) => readLiveRoster({
-      agents: [{ ...live, active_workers_count: 1, subagents: [subagent] }],
+      agents: [{ ...live, active_descendants_count: 1, descendants: [subagent] }],
       unavailable_hosts: [],
     })[0];
-    const counts = { active_shells_count: 2, active_schedules_count: 3, active_workers_count: 4 };
-    expect(parse({ ...worker, ...counts }).subagents).toEqual([{ ...worker, source: "platform", ...counts }]);
-    expect(parse(worker).subagents).toEqual([{
-      ...worker, source: "platform", active_shells_count: 0, active_schedules_count: 0, active_workers_count: 0,
+    const counts = { active_shells_count: 2, active_schedules_count: 3, active_descendants_count: 4 };
+    expect(parse({ ...worker, ...counts }).descendants).toEqual([{ ...worker, source: "platform", ...counts }]);
+    expect(parse(worker).descendants).toEqual([{
+      ...worker, source: "platform", active_shells_count: 0, active_schedules_count: 0,
     }]);
-    expect(() => parse({ ...worker, active_workers_count: -1 })).toThrow("Invalid live Chat");
+    expect(() => parse({ ...worker, active_descendants_count: -1 })).toThrow("Invalid live Chat");
 
     const harnessSubagent = {
       source: "harness", agent: null, external_id: "conv-abc", alias: null,
       label: "Codebase Researcher", status: "running", harness: "antigravity", node: "node-y",
       model: null, started_at: "2026-12-13T09:00:00Z", last_active_at: "2026-12-13T09:00:00Z",
-      display_to_user: false, active_shells_count: 0, active_schedules_count: 0, active_workers_count: 2,
+      display_to_user: false, active_shells_count: 0, active_schedules_count: 0, active_descendants_count: 2,
     };
-    expect(parse(harnessSubagent).subagents).toEqual([harnessSubagent]);
+    expect(parse(harnessSubagent).descendants).toEqual([harnessSubagent]);
     for (const bad of [
       { ...harnessSubagent, external_id: "" },
       { ...harnessSubagent, display_to_user: true },

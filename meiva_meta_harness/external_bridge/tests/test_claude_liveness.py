@@ -263,7 +263,6 @@ def test_a_session_cron_is_reported_until_it_fires_is_deleted_or_expires(tmp_pat
 
     items = _items(path, _epoch(19, 30))
     assert {item.kind for item in items.values()} == {"cron"}
-    assert all(item.has_live_schedule for item in items.values())
     assert items["aaaa0001"].scheduled_at == _epoch(20, 7)
     assert items["aaaa0001"].until == _epoch(19, 0, 2) + 30 * 86400
     assert items["aaaa0002"].scheduled_at == _epoch(20, 30)

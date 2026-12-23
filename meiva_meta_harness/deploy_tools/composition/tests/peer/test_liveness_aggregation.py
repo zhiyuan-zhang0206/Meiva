@@ -13,8 +13,8 @@ from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.live_chat import (
+    LiveDescendant,
     LiveOperations,
-    LiveSubagent,
     LiveUserAgent,
 )
 from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
@@ -127,11 +127,8 @@ async def test_depth4_transitive_bubbling_across_visible_child(tmp_path: Path) -
                 BackgroundKind.AGENT,
                 "Schedule-only harness worker",
                 item_id="hd-1",
-                working=False,
-                has_live_schedule=True,
-                has_live_background=False,
-                active_descendants_count=0,
             ),
+            BackgroundItem(BackgroundKind.SCHEDULE, "Poll", item_id="hd-1:poll", parent_id="hd-1"),
         )
     }
     activity = UserActivity(
@@ -171,19 +168,20 @@ async def test_depth4_transitive_bubbling_across_visible_child(tmp_path: Path) -
         root["liveness"],
         root["active_descendants_count"],
         root["active_hidden_descendants_count"],
-        root["active_workers_count"],
-    ) == (True, False, "active", 3, 0, 0)
-    assert "subagents" not in root
+    ) == (True, False, "active", 3, 0)
+    assert "descendants" not in root
     assert (
         child["active"],
         child["working"],
         child["liveness"],
         child["active_descendants_count"],
         child["active_hidden_descendants_count"],
-        child["active_workers_count"],
-    ) == (True, False, "active", 2, 2, 2)
-    subagents = TypeAdapter(list[dict[str, object]]).validate_python(child["subagents"])
-    assert len(subagents) == 1
+    ) == (True, False, "active", 2, 2)
+    subagents = TypeAdapter(list[dict[str, object]]).validate_python(child["descendants"])
+    assert [(one["external_id"], one["parent_id"]) for one in subagents] == [
+        (None, None),
+        ("hd-1", str(_HIDDEN_H1)),
+    ]
     assert (
         subagents[0]["agent"],
         subagents[0]["active"],
@@ -192,8 +190,7 @@ async def test_depth4_transitive_bubbling_across_visible_child(tmp_path: Path) -
         subagents[0]["status"],
         subagents[0]["active_descendants_count"],
         subagents[0]["active_hidden_descendants_count"],
-        subagents[0]["active_workers_count"],
-    ) == (str(_HIDDEN_H1), True, False, "active", "idling", 1, 1, 1)
+    ) == (str(_HIDDEN_H1), True, False, "active", "idling", 1, 1)
 
 
 async def test_bridge_working_false_with_active_descendant_timeline_roster_and_sdk(
@@ -216,10 +213,19 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
                 description="Idle schedule child",
                 item_id="sub-idle-sched",
                 started_at=_NOW.timestamp(),
-                working=False,
-                has_live_schedule=True,
-                has_live_background=False,
-                active_descendants_count=1,
+            ),
+            BridgeBackgroundItem(
+                kind="agent",
+                description="Its own sub-agent",
+                item_id="sub-nested",
+                parent_id="sub-idle-sched",
+                working=True,
+            ),
+            BridgeBackgroundItem(
+                kind="cron",
+                description="Its own cron",
+                item_id="sub-cron",
+                parent_id="sub-idle-sched",
             ),
             BridgeBackgroundItem(
                 kind="schedule",
@@ -289,18 +295,18 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
         row["liveness"],
         row["active_descendants_count"],
         row["active_hidden_descendants_count"],
-        row["active_workers_count"],
+        row["active_schedules_count"],
     ) == ("idling", False, True, "active", 2, 2, 2)
-    subagents = TypeAdapter(list[dict[str, object]]).validate_python(row["subagents"])
+    subagents = TypeAdapter(list[dict[str, object]]).validate_python(row["descendants"])
     assert (
         subagents[0]["status"],
         subagents[0]["working"],
         subagents[0]["active"],
         subagents[0]["liveness"],
-        subagents[0]["has_live_schedule"],
+        subagents[0]["active_schedules_count"],
         subagents[0]["active_descendants_count"],
         subagents[0]["active_hidden_descendants_count"],
-    ) == ("idling", False, True, "active", True, 1, 1)
+    ) == ("idling", False, True, "active", 1, 1, 1)
     schedules = TypeAdapter(list[dict[str, object]]).validate_python(row["active_schedules"])
     assert schedules[0]["name"] == "Nightly poll"
     assert schedules[0]["next_launch_at"] == "2026-12-21T12:30:00Z"
@@ -403,16 +409,13 @@ async def test_a_stopped_main_loop_with_background_work_is_active_not_working(
             found.get("active_descendants_count", 0),
         )
 
-    command = BridgeBackgroundItem(
-        kind="command", item_id="bg-1", description="Server", has_live_background=True
-    )
+    command = BridgeBackgroundItem(kind="command", item_id="bg-1", description="Server")
     agents = [
         BridgeBackgroundItem(
             kind="agent",
             item_id=ident,
             description=ident,
             working=True,
-            has_live_background=True,
         )
         for ident in ("one", "two")
     ]
@@ -512,8 +515,8 @@ def test_inspector_subagents_only_includes_active_descendants() -> None:
             capabilities=caps,
             status="idling",
             working=False,
-            subagents=(
-                LiveSubagent(
+            descendants=(
+                LiveDescendant(
                     source="harness",
                     external_id="idle-h",
                     label="Idle harness",
@@ -524,7 +527,7 @@ def test_inspector_subagents_only_includes_active_descendants() -> None:
                     active=False,
                     liveness="idle",
                 ),
-                LiveSubagent(
+                LiveDescendant(
                     source="harness",
                     external_id="active-h",
                     label="Active harness",
@@ -534,13 +537,13 @@ def test_inspector_subagents_only_includes_active_descendants() -> None:
                     working=False,
                     active=True,
                     liveness="active",
-                    has_live_schedule=True,
+                    has_live_background=True,
                 ),
             ),
             worker_observations=(
                 WorkerObservation(
                     parent=_ROOT_211,
-                    worker=LiveSubagent(
+                    worker=LiveDescendant(
                         source="platform",
                         agent=_IDLE_HIDDEN,
                         label="Idle worker",
@@ -554,7 +557,7 @@ def test_inspector_subagents_only_includes_active_descendants() -> None:
                 ),
                 WorkerObservation(
                     parent=_ROOT_211,
-                    worker=LiveSubagent(
+                    worker=LiveDescendant(
                         source="platform",
                         agent=_ACTIVE_HIDDEN,
                         label="Active worker",
@@ -564,7 +567,6 @@ def test_inspector_subagents_only_includes_active_descendants() -> None:
                         working=False,
                         active=True,
                         liveness="active",
-                        has_live_schedule=True,
                         active_schedules_count=1,
                     ),
                 ),
@@ -572,8 +574,7 @@ def test_inspector_subagents_only_includes_active_descendants() -> None:
         )
     }
     (row,) = visible_roster(entries, ())
-    subagents = TypeAdapter(list[dict[str, object]]).validate_python(row["subagents"])
+    subagents = TypeAdapter(list[dict[str, object]]).validate_python(row["descendants"])
     assert sorted(str(s.get("label")) for s in subagents) == ["Active harness", "Active worker"]
     assert row["active_descendants_count"] == 2
     assert row["active_hidden_descendants_count"] == 2
-    assert row["active_workers_count"] == 2

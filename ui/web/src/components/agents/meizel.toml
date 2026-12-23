@@ -1,5 +1,6 @@
-exports = ["agent-row.tsx", "row-activity.tsx", "window-select.tsx"]
+exports = ["agent-row.tsx", "descendant-tree.tsx", "row-activity.tsx", "window-select.tsx"]
 
 [uses]
 "agent-row.tsx" = ["agent-hover-card.tsx"]
+"descendant-tree.tsx" = ["agent-hover-card.tsx", "agent-row.tsx", "row-activity.tsx"]
 "row-activity.tsx" = ["agent-hover-card.tsx"]

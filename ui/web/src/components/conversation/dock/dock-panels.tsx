@@ -1,13 +1,14 @@
 "use client";
 
-import { Bot, CheckCircle2, Circle, CirclePause, MinusCircle } from "lucide-react";
+import { CheckCircle2, Circle, CirclePause, MinusCircle } from "lucide-react";
 import { useEffect, useRef } from "react";
 
 import { QuotePreview } from "../quote-preview";
 import { MessageAttachment, type AttachmentReader } from "@/components/content/attachments";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { WorkingRing } from "@/components/ui/working-ring";
-import type { DockDescendant } from "@/lib/agents/live-tree";
+import { DescendantTree } from "@/components/agents/descendant-tree";
+import { descendantName, ownedBy, type DescendantNode } from "@/lib/agents/descendants";
 import type {
   AgentStepsSnapshot,
   AgentUuid,
@@ -19,7 +20,6 @@ import type {
 import { useNow } from "@/lib/format/now/use-now";
 import { formatUptime } from "@/lib/format/time";
 import { cn } from "@/lib/format/utils";
-import { harnessDisplayName } from "@/lib/harness/harness";
 import { FLEX, FLEX_1, FLEX_COL, MIN_W_0 } from "@/lib/layout/layout";
 import { useWallNow } from "@/lib/transport/transport-context";
 
@@ -140,97 +140,68 @@ function DockSectionHeader({ title, count }: { title: string; count: number }) {
 export function RunningDockPanel({
   shells,
   descendants,
+  descendantCount,
   onSelectAgent,
 }: {
   shells: readonly LiveShell[];
-  descendants: readonly DockDescendant[];
+  descendants: readonly DescendantNode[];
+  descendantCount: number;
   onSelectAgent?: (agent: AgentUuid) => void;
 }) {
   const now = useNow(1_000, useWallNow());
-  if (shells.length === 0 && descendants.length === 0) return null;
+  const below = ownedBy(descendants, (node) => node.shells);
+  const shellCount = shells.length + below.reduce((sum, group) => sum + group.items.length, 0);
+  if (shellCount === 0 && descendantCount === 0) return null;
+
+  const shellList = (owned: readonly LiveShell[]) => (
+    <ul className="divide-y divide-border/40 px-3 py-1.5">
+      {owned.map((task) => {
+        const command = task.label ?? "(unnamed)";
+        const openedAt = task.started_at ? Date.parse(task.started_at) : NaN;
+        const duration = Number.isFinite(openedAt)
+          ? Math.max(0, Math.floor((now.getTime() - openedAt) / 1000))
+          : task.uptime_seconds;
+        return (
+          <li
+            key={task.task_id}
+            title={command}
+            className={cn("min-h-7 items-center gap-2 py-1 text-[13px] leading-[18px]", FLEX)}
+          >
+            <span className={cn("truncate font-mono text-xs text-foreground", FLEX_1, MIN_W_0)}>
+              {command}
+            </span>
+            {duration != null && (
+              <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+                {formatUptime(duration)}
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
 
   return (
     <ScrollArea viewportClassName={DOCK_BODY_MAX_HEIGHT_CLASS}>
       <div data-testid="dock-panel-running" className="divide-y divide-border/40">
-        {shells.length > 0 && (
+        {shellCount > 0 && (
           <section aria-label="Background shells">
-            <DockSectionHeader title="Background shells" count={shells.length} />
-            <ul className="divide-y divide-border/40 px-3 py-1.5">
-              {shells.map((task) => {
-                const command = task.label ?? "(unnamed)";
-                const openedAt = task.started_at ? Date.parse(task.started_at) : NaN;
-                const duration = Number.isFinite(openedAt)
-                  ? Math.max(0, Math.floor((now.getTime() - openedAt) / 1000))
-                  : task.uptime_seconds;
-                return (
-                  <li
-                    key={task.task_id}
-                    title={command}
-                    className={cn("min-h-7 items-center gap-2 py-1 text-[13px] leading-[18px]", FLEX)}
-                  >
-                    <span className={cn("truncate font-mono text-xs text-foreground", FLEX_1, MIN_W_0)}>
-                      {command}
-                    </span>
-                    {duration != null && (
-                      <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
-                        {formatUptime(duration)}
-                      </span>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+            <DockSectionHeader title="Background shells" count={shellCount} />
+            {shells.length > 0 && shellList(shells)}
+            {below.map(({ owner, items }) => (
+              <div key={owner.key} role="group" aria-label={descendantName(owner)}>
+                <p className="truncate px-3 pt-1 text-[11px] text-muted-foreground">{descendantName(owner)}</p>
+                {shellList(items)}
+              </div>
+            ))}
           </section>
         )}
-        {descendants.length > 0 && (
+        {descendantCount > 0 && (
           <section aria-label="Descendants">
-            <DockSectionHeader title="Descendants" count={descendants.length} />
-            <ul className="divide-y divide-border/40 px-3 py-1.5">
-              {descendants.map((item) => {
-                const displayName = item.label || "(unnamed)";
-                const hoverDetails = [
-                  item.alias != null ? `#${item.alias}` : null,
-                  item.label || null,
-                  item.liveness ?? null,
-                  item.harness ? harnessDisplayName(item.harness) : null,
-                  item.node ?? null,
-                ].filter(Boolean).join(" · ");
-                const content = (
-                  <>
-                    <Bot aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                    {item.alias != null && (
-                      <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
-                        {`#${item.alias}`}
-                      </span>
-                    )}
-                    <span className={cn("truncate text-foreground", FLEX_1, MIN_W_0)}>
-                      {displayName}
-                    </span>
-                  </>
-                );
-                const targetAgent = item.agent;
-                return (
-                  <li key={item.key} title={hoverDetails} className="min-h-7">
-                    {targetAgent && onSelectAgent ? (
-                      <button
-                        type="button"
-                        onClick={() => onSelectAgent(targetAgent)}
-                        className={cn(
-                          "min-h-7 w-full cursor-pointer items-center gap-2 rounded-sm py-1 text-left text-[13px] leading-[18px] hover:bg-accent/60",
-                          FLEX,
-                        )}
-                      >
-                        {content}
-                      </button>
-                    ) : (
-                      <div className={cn("min-h-7 items-center gap-2 py-1 text-[13px] leading-[18px]", FLEX)}>
-                        {content}
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+            <DockSectionHeader title="Descendants" count={descendantCount} />
+            <div className="px-2 py-1.5">
+              <DescendantTree nodes={descendants} total={descendantCount} onSelect={onSelectAgent} />
+            </div>
           </section>
         )}
       </div>

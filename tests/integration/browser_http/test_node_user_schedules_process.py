@@ -130,7 +130,7 @@ async def test_live_roster_shows_current_agent_schedule_metadata(
 
 
 def _without_liveness_diff(row: dict[str, JsonValue]) -> dict[str, JsonValue]:
-    ignored = {"active_schedules", "active", "liveness"}
+    ignored = {"active_schedules", "active_schedules_count", "active", "liveness"}
     return {key: value for key, value in row.items() if key not in ignored}
 
 
@@ -140,14 +140,13 @@ async def _assert_parent_schedule(
     assert (
         old_row["agent"],
         old_row["alias"],
-        old_row["active_workers_count"],
         old_row["active_descendants_count"],
         old_row["active_hidden_descendants_count"],
         old_row["working"],
         old_row["active"],
         old_row["liveness"],
-    ) == (str(AGENT), "42", 0, 0, 0, False, False, "idle")
-    assert "subagents" not in old_row
+    ) == (str(AGENT), "42", 0, 0, False, False, "idle")
+    assert "descendants" not in old_row
     assert "active_schedules" not in old_row
     assert "host_model" not in old_row
 
@@ -189,35 +188,15 @@ async def _assert_worker_schedule(
     assert response.status_code == 200
     (worker_row,) = _ROWS.validate_python(_VALUES.validate_json(response.content)["agents"])
     expected_count = 2 if nested else 1
-    assert worker_row["active_workers_count"] == expected_count
     assert worker_row["active_descendants_count"] == expected_count
     assert worker_row["active_hidden_descendants_count"] == expected_count
     assert worker_row["active"] is True
     assert worker_row["working"] is False
     assert worker_row["liveness"] == "active"
-    assert worker_row["subagents"] == [
-        {
-            "active": True,
-            "active_descendants_count": 1 if nested else 0,
-            "active_hidden_descendants_count": 1 if nested else 0,
-            "active_shells_count": 0,
-            "active_schedules_count": 0 if nested else 1,
-            "active_workers_count": 1 if nested else 0,
-            "agent": str(OTHER_AGENT),
-            "alias": "43",
-            "display_to_user": False,
-            "external_id": None,
-            "harness": "claude_code",
-            "has_live_background": False,
-            "has_live_schedule": not nested,
-            "label": "Hidden checks",
-            "last_active_at": None,
-            "liveness": "active",
-            "model": None,
-            "node": worker_node,
-            "source": "platform",
-            "started_at": None,
-            "status": "idling",
-            "working": False,
-        }
-    ]
+    listed = _ROWS.validate_python(worker_row["descendants"])
+    below = [(row["agent"], row["parent_id"], row["active_schedules_count"]) for row in listed]
+    assert below == (
+        [(str(OTHER_AGENT), None, 1), (str(_GRANDCHILD), str(OTHER_AGENT), 1)]
+        if nested
+        else [(str(OTHER_AGENT), None, 1)]
+    )

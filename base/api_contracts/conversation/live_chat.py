@@ -89,49 +89,6 @@ class _Wire(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", frozen=True, hide_input_in_errors=True)
 
 
-class LiveSubagent(_Wire):
-    source: Literal["platform", "harness"] = "platform"
-    agent: UUID7 | None = None
-    external_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None
-    alias: ConfirmedSeq | None = None
-    label: str | None = None
-    status: Literal["running", "idling"]
-    harness: _RosterHarness
-    node: Annotated[str, Field(min_length=1)]
-    model: str | None = None
-    started_at: AwareDatetime | None = None
-    last_active_at: AwareDatetime | None = None
-    display_to_user: bool = False
-    active_shells_count: int = Field(default=0, ge=0)
-    active_schedules_count: int = Field(default=0, ge=0)
-    active_workers_count: int = Field(default=0, ge=0)
-    working: bool | None = Field(default=None, exclude_if=_unset)
-    active: bool | None = Field(default=None, exclude_if=_unset)
-    liveness: AgentLivenessState | None = Field(default=None, exclude_if=_unset)
-    has_live_schedule: bool | None = Field(default=None, exclude_if=_unset)
-    has_live_background: bool | None = Field(default=None, exclude_if=_unset)
-    active_descendants_count: int | None = Field(default=None, ge=0, exclude_if=_unset)
-    active_hidden_descendants_count: int | None = Field(default=None, ge=0, exclude_if=_unset)
-
-    @model_validator(mode="after")
-    def validate_identity(self) -> Self:
-        if (self.source == "platform", self.source == "harness") != (
-            self.agent is not None,
-            self.external_id is not None,
-        ):
-            raise ValueError("live subagent identity differs from its source")
-        if self.source == "harness" and (self.alias is not None or self.display_to_user):
-            raise ValueError("harness subagent cannot carry a platform alias or be user-facing")
-        _validate_liveness_fields(
-            working=self.working,
-            active=self.active,
-            liveness=self.liveness,
-            active_descendants_count=self.active_descendants_count,
-            active_hidden_descendants_count=self.active_hidden_descendants_count,
-        )
-        return self
-
-
 class LiveShell(_Wire):
     task_id: Annotated[str, Field(pattern=r"^(?:shell|harness):[A-Za-z0-9_.:-]{1,128}$")]
     kind: Literal["shell"] = "shell"
@@ -162,12 +119,6 @@ class LiveShell(_Wire):
         return self
 
 
-class LiveOperations(_Wire):
-    stop: bool
-    attachments: Literal[True] | None = Field(default=None, exclude_if=_unset)
-    workspace_files: Literal[True] | None = Field(default=None, exclude_if=_unset)
-
-
 class ActiveSchedule(_Wire):
     id: Annotated[int, Field(gt=0, le=2**63 - 1)] | None
     external_id: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None
@@ -191,6 +142,61 @@ class ActiveSchedule(_Wire):
         return self
 
 
+class LiveDescendant(_Wire):
+    """Anything working below an Agent: another Agent, or a harness's own sub-agent."""
+
+    source: Literal["platform", "harness"] = "platform"
+    agent: UUID7 | None = None
+    external_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None
+    alias: ConfirmedSeq | None = None
+    # The identity (Agent UUID or `external_id`) of the descendant above it in the same list;
+    # None when it is directly below the row's Agent.
+    parent_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None
+    label: str | None = None
+    status: Literal["running", "idling"]
+    harness: _RosterHarness
+    node: Annotated[str, Field(min_length=1)]
+    model: str | None = None
+    started_at: AwareDatetime | None = None
+    last_active_at: AwareDatetime | None = None
+    display_to_user: bool = False
+    # What it started itself. The counts add those of the hidden descendants below it.
+    shells: tuple[LiveShell, ...] | None = Field(default=None, exclude_if=_unset)
+    active_schedules: tuple[ActiveSchedule, ...] | None = Field(default=None, exclude_if=_unset)
+    active_shells_count: int = Field(default=0, ge=0)
+    active_schedules_count: int = Field(default=0, ge=0)
+    working: bool | None = Field(default=None, exclude_if=_unset)
+    active: bool | None = Field(default=None, exclude_if=_unset)
+    liveness: AgentLivenessState | None = Field(default=None, exclude_if=_unset)
+    has_live_background: bool | None = Field(default=None, exclude_if=_unset)
+    active_descendants_count: int | None = Field(default=None, ge=0, exclude_if=_unset)
+    active_hidden_descendants_count: int | None = Field(default=None, ge=0, exclude_if=_unset)
+
+    @model_validator(mode="after")
+    def validate_identity(self) -> Self:
+        if (self.source == "platform", self.source == "harness") != (
+            self.agent is not None,
+            self.external_id is not None,
+        ):
+            raise ValueError("live descendant identity differs from its source")
+        if self.source == "harness" and (self.alias is not None or self.display_to_user):
+            raise ValueError("harness descendant cannot carry a platform alias or be user-facing")
+        _validate_liveness_fields(
+            working=self.working,
+            active=self.active,
+            liveness=self.liveness,
+            active_descendants_count=self.active_descendants_count,
+            active_hidden_descendants_count=self.active_hidden_descendants_count,
+        )
+        return self
+
+
+class LiveOperations(_Wire):
+    stop: bool
+    attachments: Literal[True] | None = Field(default=None, exclude_if=_unset)
+    workspace_files: Literal[True] | None = Field(default=None, exclude_if=_unset)
+
+
 class LiveHostModel(_Wire):
     model: _DisplayText
     reasoning_effort: _DisplayText | None
@@ -203,7 +209,7 @@ class LiveContextUsage(_Wire):
 
 class WorkerObservation(_Wire):
     parent: UUID7
-    worker: LiveSubagent
+    worker: LiveDescendant
 
 
 MAX_LIVE_FRAME_BYTES = 128 << 10
@@ -272,10 +278,10 @@ class _LiveRosterAgent[RuntimeHarness, Status](_Wire):
     active_schedules: tuple[ActiveSchedule, ...] | None = Field(default=None, exclude_if=_unset)
     host_model: LiveHostModel | None = Field(default=None, exclude_if=_unset)
     context_usage: LiveContextUsage | None = Field(default=None, exclude_if=_unset)
-    subagents: tuple[LiveSubagent, ...] | None = Field(default=None, exclude_if=_unset)
+    descendants: tuple[LiveDescendant, ...] | None = Field(default=None, exclude_if=_unset)
     shells: tuple[LiveShell, ...] | None = Field(default=None, exclude_if=_unset)
     active_shells_count: int = Field(default=0, ge=0, exclude_if=_zero)
-    active_workers_count: int | None = Field(default=None, ge=0, exclude_if=_unset)
+    active_schedules_count: int = Field(default=0, ge=0, exclude_if=_zero)
     working: bool | None = Field(default=None, exclude_if=_unset)
     active: bool | None = Field(default=None, exclude_if=_unset)
     liveness: AgentLivenessState | None = Field(default=None, exclude_if=_unset)
@@ -316,9 +322,8 @@ class LiveUserAgent(_LiveRosterAgent[Harness, Literal["running", "idling"]]):
     """Hosted activity including the observations used to build the visible roster."""
 
     alias: ConfirmedSeq | None = None
-    has_live_schedule: bool | None = Field(default=None, exclude_if=_unset)
     has_live_background: bool | None = Field(default=None, exclude_if=_unset)
-    worker: LiveSubagent | None = Field(default=None, exclude_if=_unset)
+    worker: LiveDescendant | None = Field(default=None, exclude_if=_unset)
     worker_observations: tuple[WorkerObservation, ...] | None = Field(
         default=None, exclude_if=_unset
     )

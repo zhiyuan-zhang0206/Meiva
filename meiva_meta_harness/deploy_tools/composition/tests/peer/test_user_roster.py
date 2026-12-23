@@ -16,8 +16,8 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.live_chat import (
     AgentRoster,
     LiveAgentParent,
+    LiveDescendant,
     LiveOperations,
-    LiveSubagent,
     LiveUserAgent,
     WorkerObservation,
 )
@@ -92,8 +92,7 @@ async def _unused(*_args: object) -> tuple[int, bytes, str]:
 
 class _VisibleRow(TypedDict):
     agent: UUID
-    subagents: NotRequired[list[LiveSubagent]]
-    active_workers_count: NotRequired[int]
+    descendants: NotRequired[list[LiveDescendant]]
 
 
 class _Roster(TypedDict):
@@ -104,7 +103,7 @@ class _Roster(TypedDict):
 def _worker_observations(parent: UUID) -> tuple[WorkerObservation, ...]:
     worker_ids = [UUID(f"0190b000-0000-7000-8000-{index:012x}") for index in range(5)]
     workers = [
-        LiveSubagent(
+        LiveDescendant(
             agent=worker_id,
             node="mini",
             display_to_user=False,
@@ -116,7 +115,7 @@ def _worker_observations(parent: UUID) -> tuple[WorkerObservation, ...]:
             last_active_at=None,
             active_shells_count=int(index == 2),
             active_schedules_count=int(index == 3),
-            active_workers_count=int(index == 4),
+            has_live_background=index == 4,
         )
         for index, worker_id in enumerate(worker_ids)
     ]
@@ -235,7 +234,7 @@ def _assert_isolated_roster_payload(
     assert [row["agent"] for row in payload["agents"]] == expected
     assert children_calls == []
     workers = next(
-        row.get("subagents") for row in payload["agents"] if row["agent"] == healthy_root
+        row.get("descendants") for row in payload["agents"] if row["agent"] == healthy_root
     )
     assert workers is None
     expected_incomplete = [] if failure == "healthy" else ["air"]
@@ -343,10 +342,10 @@ async def test_user_activity_caches_unchanged_worker_snapshots(tmp_path: Path) -
         child_db.chmod(0o600)
 
 
-def test_visible_roster_keeps_active_workers_count_strictly_equal_to_active_subagents() -> None:
+def test_visible_roster_counts_exactly_the_active_descendants_it_lists() -> None:
     from base.api_contracts.conversation.live_chat import (
+        LiveDescendant,
         LiveOperations,
-        LiveSubagent,
         LiveUserAgent,
         WorkerObservation,
     )
@@ -366,9 +365,8 @@ def test_visible_roster_keeps_active_workers_count_strictly_equal_to_active_suba
             capabilities=caps,
             status="running",
             alias="2101",
-            active_workers_count=2,
-            subagents=(
-                LiveSubagent(
+            descendants=(
+                LiveDescendant(
                     source="harness",
                     agent=None,
                     external_id="idle-harness",
@@ -387,8 +385,8 @@ def test_visible_roster_keeps_active_workers_count_strictly_equal_to_active_suba
             capabilities=caps,
             status="running",
             alias="305",
-            subagents=(
-                LiveSubagent(
+            descendants=(
+                LiveDescendant(
                     source="harness",
                     agent=None,
                     external_id="active-harness",
@@ -402,7 +400,7 @@ def test_visible_roster_keeps_active_workers_count_strictly_equal_to_active_suba
             worker_observations=(
                 WorkerObservation(
                     parent=root_mixed,
-                    worker=LiveSubagent(
+                    worker=LiveDescendant(
                         source="platform",
                         agent=child_active,
                         alias="9101",
@@ -419,16 +417,16 @@ def test_visible_roster_keeps_active_workers_count_strictly_equal_to_active_suba
 
     rows = {row["agent"]: row for row in visible_roster(entries, ())}
     stale_row = rows[str(root_stale)]
-    assert stale_row.get("subagents") is None
-    assert stale_row.get("active_workers_count") == 0
+    assert stale_row.get("descendants") is None
+    assert stale_row.get("active_descendants_count") == 0
 
     mixed_row = rows[str(root_mixed)]
     from base.host.boundary.json_values import is_object_list
 
-    mixed_subagents = mixed_row.get("subagents")
-    assert is_object_list(mixed_subagents)
-    assert len(mixed_subagents) == 2
-    assert mixed_row.get("active_workers_count") == 2
+    mixed_descendants = mixed_row.get("descendants")
+    assert is_object_list(mixed_descendants)
+    assert len(mixed_descendants) == 2
+    assert mixed_row.get("active_descendants_count") == 2
 
 
 def _hidden_worker_relay(
@@ -442,7 +440,7 @@ def _hidden_worker_relay(
         read.append(agent)
         worker = None
         if agent == hidden:
-            worker = LiveSubagent(
+            worker = LiveDescendant(
                 agent=hidden,
                 alias="77",
                 status="idling",

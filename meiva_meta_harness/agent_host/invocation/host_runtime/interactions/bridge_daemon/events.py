@@ -48,12 +48,9 @@ def _to_background_item(entry: BridgeBackgroundItem) -> BackgroundItem:
         until=entry.until,
         item_id=entry.item_id,
         started_at=entry.started_at,
-        active_workers_count=entry.active_workers_count,
         scheduled_at=entry.scheduled_at,
         working=entry.working,
-        has_live_schedule=entry.has_live_schedule,
-        has_live_background=entry.has_live_background,
-        active_descendants_count=entry.active_descendants_count,
+        parent_id=entry.parent_id,
     )
 
 

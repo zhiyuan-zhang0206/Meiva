@@ -534,18 +534,20 @@ async def test_cross_machine_user_relay_rolls_up_remote_hidden_worker(
             assert len(rows) == 1
             return rows[0]
 
-        assert (await parent_row()).get("active_workers_count", 0) == 0
+        assert (await parent_row()).get("active_descendants_count", 0) == 0
         air.turns.active_turns[_CHILD_ONE] = "active-child"
         active_row = await parent_row()
-        assert active_row["active_workers_count"] == 1
-        subagents = TypeAdapter(list[dict[str, object]]).validate_python(active_row["subagents"])
-        assert len(subagents) == 1
-        assert subagents[0]["agent"] == str(_CHILD_ONE)
-        assert subagents[0]["alias"] is None
-        assert subagents[0]["node"] == "air"
-        assert subagents[0]["status"] == "running"
+        assert active_row["active_descendants_count"] == 1
+        descendants = TypeAdapter(list[dict[str, object]]).validate_python(
+            active_row["descendants"]
+        )
+        assert len(descendants) == 1
+        assert descendants[0]["agent"] == str(_CHILD_ONE)
+        assert descendants[0]["alias"] is None
+        assert descendants[0]["node"] == "air"
+        assert descendants[0]["status"] == "running"
         air.turns.active_turns.clear()
-        assert (await parent_row()).get("active_workers_count", 0) == 0
+        assert (await parent_row()).get("active_descendants_count", 0) == 0
 
 
 async def test_host_sdk_enforces_local_and_target_permits_and_unknown_machine(

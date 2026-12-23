@@ -304,6 +304,31 @@ export interface components {
             used_tokens: number;
             window_tokens?: number | null;
         };
+        LiveDescendant: {
+            source: "platform" | "harness";
+            agent?: string | null;
+            external_id?: string | null;
+            alias?: string | null;
+            parent_id?: string | null;
+            label?: string | null;
+            status: "running" | "idling";
+            harness: components["schemas"]["_RosterHarness"];
+            node: string;
+            model?: string | null;
+            started_at?: string | null;
+            last_active_at?: string | null;
+            display_to_user: boolean;
+            shells?: components["schemas"]["LiveShell"][] | null;
+            active_schedules?: components["schemas"]["ActiveSchedule"][] | null;
+            active_shells_count: number;
+            active_schedules_count: number;
+            working?: boolean | null;
+            active?: boolean | null;
+            liveness?: components["schemas"]["AgentLivenessState"] | null;
+            has_live_background?: boolean | null;
+            active_descendants_count?: number | null;
+            active_hidden_descendants_count?: number | null;
+        };
         LiveHostModel: {
             model: components["schemas"]["_DisplayText"];
             reasoning_effort: components["schemas"]["_DisplayText"] | null;
@@ -343,10 +368,10 @@ export interface components {
             active_schedules?: components["schemas"]["ActiveSchedule"][] | null;
             host_model?: components["schemas"]["LiveHostModel"] | null;
             context_usage?: components["schemas"]["LiveContextUsage"] | null;
-            subagents?: components["schemas"]["LiveSubagent"][] | null;
+            descendants?: components["schemas"]["LiveDescendant"][] | null;
             shells?: components["schemas"]["LiveShell"][] | null;
             active_shells_count: number;
-            active_workers_count?: number | null;
+            active_schedules_count: number;
             working?: boolean | null;
             active?: boolean | null;
             liveness?: components["schemas"]["AgentLivenessState"] | null;
@@ -373,30 +398,6 @@ export interface components {
             uptime_seconds?: number | null;
             shell_session_id?: number | null;
             expires_at?: string | null;
-        };
-        LiveSubagent: {
-            source: "platform" | "harness";
-            agent?: string | null;
-            external_id?: string | null;
-            alias?: string | null;
-            label?: string | null;
-            status: "running" | "idling";
-            harness: components["schemas"]["_RosterHarness"];
-            node: string;
-            model?: string | null;
-            started_at?: string | null;
-            last_active_at?: string | null;
-            display_to_user: boolean;
-            active_shells_count: number;
-            active_schedules_count: number;
-            active_workers_count: number;
-            working?: boolean | null;
-            active?: boolean | null;
-            liveness?: components["schemas"]["AgentLivenessState"] | null;
-            has_live_schedule?: boolean | null;
-            has_live_background?: boolean | null;
-            active_descendants_count?: number | null;
-            active_hidden_descendants_count?: number | null;
         };
         LiveSubscriptionBalances: {
             observed_at: string;

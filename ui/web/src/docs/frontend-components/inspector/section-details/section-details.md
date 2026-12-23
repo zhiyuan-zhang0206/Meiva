@@ -15,21 +15,14 @@ as a percentage, then one used / window cell. The section renders nothing
 before a reading arrives or while used tokens are zero. Context occupancy lives
 exclusively in the Inspector — the composer carries no context meter.
 
-**Descendants.** Shows **active descendants only** — never
-idle or off ones — keeping domain truth (`active_descendants` across all depths)
-distinct from the sidebar's hidden-descendant badge projection (`active_hidden_descendants`);
+**Descendants.** Shows the tree of **active descendants only** — never idle or off ones;
 see [canonical vocabulary](../../../../../../../docs/conventions/architecture/vocabulary.md#domain-truth-vs-ui-visibility-projection).
-The selected conversation's active visible descendants follow the
-[sidebar tree](../../agent-sidebar.md), including its hidden-agent setting and
-nearest-visible-ancestor rule. The Inspector snapshot also supplies active
-hidden descendants and harness-internal workers outside that branch, with `working`
-entries first. Conversation rows share the sidebar hover card and open by UUID. Activity
-buttons open the corresponding section for that agent. The hover card uses the snapshot's
-start time when activity time is unavailable and its schedule count when schedule
-details are unavailable. Observed harness sessions without a conversation UUID
-render as compact single-line rows without inline session-scope subtitles or
-relative timestamps, and show their full name, liveness, session scope, machine,
-model, and relative `Active` time in the shared hover card.
+Agents with a sidebar row of their own nest as the [sidebar](../../agent-sidebar.md) nests them;
+each row then lists its hidden and harness-internal descendants by `parent_id`, `working`
+entries first. Every row shows its own working ring, shells, schedules and descendant count.
+Rows with a conversation open by UUID; a harness-internal one cannot be opened. The Host lists a
+bounded number of descendants per Agent and the last row counts the rest. Background Shells and
+Schedules also list what descendants started, grouped by who started it, after the Agent's own.
 
 **Shells.** One row per shell from the live metadata: label, `Shell` with the
 session id or harness name, and elapsed time. The hover card shows the same

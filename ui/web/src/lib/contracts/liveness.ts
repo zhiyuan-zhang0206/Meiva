@@ -31,9 +31,9 @@ export function isAgentActive(
     | "status"
     | "active_shells_count"
     | "active_schedules"
+    | "active_schedules_count"
     | "active_descendants_count"
     | "active_hidden_descendants_count"
-    | "active_workers_count"
     | "shells"
   >,
 ): boolean {
@@ -41,8 +41,8 @@ export function isAgentActive(
   if (agent.liveness != null) return agent.liveness === "working" || agent.liveness === "active";
   if (isAgentWorking(agent)) return true;
   return (agent.active_shells_count ?? agent.shells?.length ?? 0) > 0 ||
-    (agent.active_schedules?.length ?? 0) > 0 ||
-    (agent.active_descendants_count ?? agent.active_hidden_descendants_count ?? agent.active_workers_count ?? 0) > 0;
+    (agent.active_schedules_count ?? agent.active_schedules?.length ?? 0) > 0 ||
+    (agent.active_descendants_count ?? agent.active_hidden_descendants_count ?? 0) > 0;
 }
 
 export function agentLivenessState(

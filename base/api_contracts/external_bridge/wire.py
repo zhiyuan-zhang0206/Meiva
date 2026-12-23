@@ -145,12 +145,10 @@ class BridgeBackgroundItem(BridgeWire):
     until: Annotated[float, Field(allow_inf_nan=False)] | None = None
     item_id: Annotated[str, StringConstraints(min_length=1, max_length=256)] | None = None
     started_at: Annotated[float, Field(allow_inf_nan=False)] | None = None
-    active_workers_count: Annotated[int, Field(ge=0)] = 0
     scheduled_at: Annotated[float, Field(allow_inf_nan=False)] | None = None
     working: bool = False
-    has_live_schedule: bool = False
-    has_live_background: bool = False
-    active_descendants_count: Annotated[int, Field(ge=0)] = 0
+    # The `item_id` of the sub-session that started this; None is the session itself.
+    parent_id: Annotated[str, StringConstraints(min_length=1, max_length=256)] | None = None
 
 
 class BridgeStatus(BridgeWire):

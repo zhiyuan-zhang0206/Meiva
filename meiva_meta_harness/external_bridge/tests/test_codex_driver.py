@@ -105,7 +105,6 @@ def test_codex_driver_emits_explicit_working_and_surviving_unified_exec(tmp_path
     assert len(latest.background_items) == 1
     assert latest.background_items[0].kind == "command"
     assert latest.background_items[0].item_id == "cmd-bg"
-    assert latest.background_items[0].has_live_background is True
     assert latest.background_items[0].working is False
 
     # Command finishes afterward -> cleared promptly from background_items.

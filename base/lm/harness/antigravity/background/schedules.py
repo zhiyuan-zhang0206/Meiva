@@ -373,9 +373,7 @@ class Schedules:
 
     def pending_at(self, now: float) -> tuple[BackgroundItem, ...]:
         items = (*self.items, *(timer.work for timer in (*self.replies, *self.background_timers)))
-        return tuple(
-            replace(item, has_live_schedule=True) for item in items if item.pending_at(now)
-        )
+        return tuple(item for item in items if item.pending_at(now))
 
     def _finish_kill(self, kill: _PendingKill, *, is_error: bool) -> Schedules:
         rest_kills = tuple(k for k in self.pending_kills if k.tool_use_id != kill.tool_use_id)

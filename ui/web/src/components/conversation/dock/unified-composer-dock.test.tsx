@@ -2,7 +2,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { preloadChatMarkdown } from "@/components/content/markdown";
-import type { DockDescendant } from "@/lib/agents/live-tree";
+import type { DescendantNode } from "@/lib/agents/descendants";
 import type {
   AgentStepsSnapshot,
   AgentUuid,
@@ -71,7 +71,7 @@ function makeShell(id: number, label = `npm run watch --filter pkg-${id}`): Live
   };
 }
 
-function makeDescendant(over: Partial<DockDescendant> = {}): DockDescendant {
+function makeDescendant(over: Partial<DescendantNode> = {}): DescendantNode {
   return {
     key: CHILD_AGENT,
     agent: CHILD_AGENT,
@@ -81,6 +81,12 @@ function makeDescendant(over: Partial<DockDescendant> = {}): DockDescendant {
     liveness: "working",
     node: "mini",
     harness: "claude_code",
+    shellsCount: 0,
+    schedulesCount: 0,
+    descendantsCount: 0,
+    shells: [],
+    schedules: [],
+    children: [],
     ...over,
   };
 }
@@ -136,22 +142,29 @@ describe("userPending", () => {
 });
 
 describe("UnifiedComposerDock", () => {
-  it("selects a platform descendant from the Running tab", () => {
+  it("lists descendants as a tree in the Running tab and opens only the Meiva ones", () => {
     const onSelectAgent = vi.fn();
     renderDock({
       shells: [makeShell(1, "pytest tests/unit -q")],
       descendants: [
-        makeDescendant({ alias: "42", label: "Code reviewer" }),
-        makeDescendant({ key: "ext:1", agent: undefined, alias: null, label: "Observed helper", harness: "antigravity" }),
+        makeDescendant({
+          alias: "42",
+          label: "Code reviewer",
+          children: [makeDescendant({ key: "ext:1", agent: undefined, alias: null, label: "Observed helper", harness: "antigravity" })],
+        }),
       ],
+      descendantCount: 3,
       onSelectAgent,
     });
 
     fireEvent.click(screen.getByTestId("dock-tab-running"));
     const panel = screen.getByTestId("dock-panel-running");
-    expect(within(panel).getByText("Background shells")).toBeTruthy();
-    expect(within(panel).getByText("Descendants")).toBeTruthy();
-    fireEvent.click(within(panel).getByRole("button", { name: /#42\s*Code reviewer/ }));
+    const parent = within(panel).getByRole("button", { name: /#42 · Code reviewer/ }).closest("li")!;
+    expect(within(parent).getByText("Observed helper")).toBeTruthy();
+    expect(within(panel).queryByRole("button", { name: /Observed helper/ })).toBeNull();
+    expect(within(panel).getByText("1 more")).toBeTruthy();
+
+    fireEvent.click(within(panel).getByRole("button", { name: /#42 · Code reviewer/ }));
     expect(onSelectAgent).toHaveBeenCalledWith(CHILD_AGENT);
   });
 

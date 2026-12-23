@@ -35,7 +35,7 @@ const RESIZE_STEP_PX = 16;
 // left with a resizable persistent workspace file tree on the right (in both side-panel and
 // maximized modes, collapsing to a right-side drawer on mobile when viewing a file).
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, onOpenSidebar, inspecting, onDocument, onInspect, focusSection, onSectionFocused, onInspectSubagentActivity }: {
+export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, onOpenSidebar, inspecting, onDocument, onInspect, focusSection, onSectionFocused, onInspectDescendantActivity }: {
   metadata: LiveInspectorMetadata;
   conversation: Pick<LiveContinuationView, "agent" | "readDocument" | "workspace" | "workspaceFile" | "workspaceTabs" | "closeWorkspaceTab" | "openWorkspaceFile">;
   mobile: boolean;
@@ -44,7 +44,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   inspecting: boolean;
   onDocument: () => void;
   onInspect: () => void;
-} & Pick<CurrentInspectorProps, "focusSection" | "onSectionFocused" | "onInspectSubagentActivity">) {
+} & Pick<CurrentInspectorProps, "focusSection" | "onSectionFocused" | "onInspectDescendantActivity">) {
   const maximized = useWorkspaceFileStore((state) => state.maximized) && !mobile;
   const userScope = `${conversation.agent}:${metadata.node}`;
   const [browsingScopes, setBrowsingScopes] = useState<ReadonlySet<string>>(() => new Set());
@@ -211,7 +211,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
       ) : <FixedDocumentPath documentModifiedAt={document?.modified_at} />)}
       <div ref={splitContainerRef} className={cn("relative", MIN_H_0, MIN_W_0, FLEX_1, FLEX)}>
         {effectiveInspecting ? (
-          <CurrentInspector metadata={metadata} focusSection={focusSection} onSectionFocused={onSectionFocused} onInspectSubagentActivity={onInspectSubagentActivity} />
+          <CurrentInspector metadata={metadata} focusSection={focusSection} onSectionFocused={onSectionFocused} onInspectDescendantActivity={onInspectDescendantActivity} />
         ) : (
           <>
             {!(mobile && showFiles) && (

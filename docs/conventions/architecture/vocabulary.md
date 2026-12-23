@@ -125,6 +125,12 @@ Use **MMH** explicitly when comparing layers.
   A harness-internal descendant lives inside one harness session and maps into Meiva's
   `descendant` concept at the harness boundary.
 
+A **descendant** is one concept: anyone working below an Agent, at any depth. The two sources
+differ only in identity (a Meiva UUID, or the CLI's own id, so a harness-internal one cannot be
+opened or messaged) and in how much the CLI lets Meiva see. Records, computation and display are
+the same for both. Each entry of a harness's background work, and each listed descendant, carries
+`parent_id`: the sub-session that started it, or none for the Agent itself.
+
 ## Agent liveness and descendant vocabulary
 
 Agent liveness models orthogonal axes. **Never collapse these axes into a single enum.**
@@ -145,7 +151,7 @@ The canonical summary liveness vocabulary is **`working` | `active` | `idle` | `
 | Word | Definition | Retired |
 |---|---|---|
 | **`working`** | This node itself is currently streaming LLM output, streaming a tool call, or executing a foreground tool call. | — |
-| **`active`** | Transitive / recursive fixed-point across **all** owned work and **all** descendants at **any** depth: `active(a) <=> working(a) OR has_live_schedule(a) OR has_live_background(a) OR exists d in descendants(a): active(d)`. Covers visible child Meiva agents (`display_to_user=True`), hidden Meiva workers (`display_to_user=False`), and harness-internal descendants across arbitrary depth (children, grandchildren, great-grandchildren, ...). | — |
+| **`active`** | Transitive / recursive fixed-point across **all** owned work and **all** descendants at **any** depth: `active(a) <=> working(a) OR schedules(a) > 0 OR shells(a) > 0 OR background(a) OR exists d in descendants(a): active(d)`. Covers visible child Meiva agents (`display_to_user=True`), hidden Meiva workers (`display_to_user=False`), and harness-internal descendants across arbitrary depth (children, grandchildren, great-grandchildren, ...). | — |
 | **`idle`** | `reachable(a) AND NOT active(a)`: reachable, not foreground `working`, and holding no live schedule, background task, or active descendant. | `idling` (for summary liveness; `idling` remains a process-lease status in `agent.db`), `online` (dead summary state) |
 | **`unavailable`** | Host, bridge, or session cannot be observed. Never silently collapsed to `idle`. A Cloud Personal Agent has no Bridge, so it is always `unavailable`; its `last_seen_at` says when it last called Meiva as itself. | — |
 
@@ -203,7 +209,8 @@ Keep domain truth and UI visibility projection strictly separate:
 - **UI visibility projection**: Whether a descendant is `visible` (`display_to_user=True`, already rendered as its own row in the sidebar) or `hidden` (`display_to_user=False`, including hidden Meiva workers and all harness-internal descendants) is an orthogonal presentation concern. In the roster a Meiva descendant is visible when it was born shown or has since been shown, by the user or by a new message or question for them (`on_user_roster` in `chat_view.py`).
 - **Sidebar badge rule**: Visible descendants are excluded from an ancestor's sidebar hidden-descendant badge (`active_hidden_descendants`), and counting stops at visible child boundaries because visible children render their own rows and badges (users never do mental subtraction).
 - **Working ring rule**: `WorkingRing` everywhere (Timeline, Sidebar, Inspector) strictly means **`working`** (foreground execution). `active && !working` does not spin the ring; it renders via schedule/background/descendant indicators and the `Active` state label.
-- **Provider observability boundaries**: Meiva Harness and Antigravity (ACP + Bridge) can observe multi-depth descendants (with Antigravity covering live steps plus descendant schedules/background commands). Claude Code and Codex CLIs only expose direct 1st-level async tasks / threads; they cannot observe grandchildren+, child schedules, or child background shells. See [background work](../../../base/lm/harness/docs/background-work.md#observability-boundaries).
+- **Subtree counts**: a row's shell, schedule and descendant counts cover itself and every hidden descendant below it, stopping at a descendant that has a row of its own.
+- **Provider observability boundaries** differ by CLI. See [background work](../../../base/lm/harness/docs/background-work.md#observability-boundaries).
 
 ## Who renames a retired name
 

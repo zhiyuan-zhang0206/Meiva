@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import httpx
@@ -27,6 +27,7 @@ from base.lm.harness.antigravity.trajectory import (
     live_step_status,
 )
 from base.lm.harness.antigravity.transcript import record_paths
+from base.native_process.background_work import BackgroundItem
 
 from .antigravity_record import DescendantTranscriptTracker
 
@@ -61,14 +62,17 @@ def _max_started_planner_step(steps: Sequence[TrajectoryStep], step_offset: int)
     return max(indices, default=None)
 
 
-def _is_active_subagent(sub: AgySubagentInfo) -> bool:
-    return (
-        sub.running
+def _active_tree(subs: Sequence[AgySubagentInfo]) -> tuple[AgySubagentInfo, ...]:
+    """Those doing something, and the idle ones that hold an active one below them."""
+    above = {sub.parent_id for sub in subs}
+    return tuple(
+        sub
+        for sub in subs
+        if sub.running
         or sub.working
         or sub.has_live_schedule
         or sub.has_live_background
-        or sub.active_descendants_count > 0
-        or sub.active_workers_count > 0
+        or sub.external_id in above
     )
 
 
@@ -153,13 +157,15 @@ class AntigravitySession:
         now: float | None,
         extra_schedules: set[str],
         extra_backgrounds: set[str],
+        work: dict[str, tuple[BackgroundItem, ...]],
     ) -> None:
         if root is None:
             return
         path, _ = record_paths(root, cid)
-        has_schedule, has_background = await asyncio.to_thread(
+        has_schedule, has_background, items = await asyncio.to_thread(
             self._descendant_transcripts.probe, cid, path, now=now
         )
+        work[cid] = items
         if has_schedule:
             extra_schedules.add(cid)
         if has_background:
@@ -167,7 +173,9 @@ class AntigravitySession:
 
     async def _probe_descendant_signals(
         self, server: AntigravityServer, summaries: Mapping[str, object]
-    ) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
+    ) -> tuple[
+        frozenset[str], frozenset[str], frozenset[str], dict[str, tuple[BackgroundItem, ...]]
+    ]:
         descendant_ids = descendant_cascade_ids(summaries, self.cascade)
         self._prune_caches(descendant_ids)
         extra_working: set[str] = set()
@@ -176,16 +184,17 @@ class AntigravitySession:
         to_probe: list[tuple[str, int, tuple[int, str]]] = []
         root = self._effective_record_root()
         now = self.clock() if self.clock is not None else None
+        work: dict[str, tuple[BackgroundItem, ...]] = {}
         for cid in descendant_ids:
             raw = summaries.get(cid)
             if not is_object_dict(raw):
                 continue
             if RunStatus.summary_is_running(raw):
                 _ = self._child_step_cache.pop(cid, None)
-                continue
-            self._queue_step_probe(cid, raw, to_probe)
+            else:
+                self._queue_step_probe(cid, raw, to_probe)
             await self._probe_descendant_transcript(
-                cid, root, now, extra_schedules, extra_backgrounds
+                cid, root, now, extra_schedules, extra_backgrounds, work
             )
         if to_probe:
             semaphore = asyncio.Semaphore(_MAX_CHILD_PROBE_CONCURRENCY)
@@ -198,7 +207,12 @@ class AntigravitySession:
             extra_working.update(
                 cid for (cid, _, _), is_live in zip(to_probe, outcomes, strict=True) if is_live
             )
-        return frozenset(extra_working), frozenset(extra_schedules), frozenset(extra_backgrounds)
+        return (
+            frozenset(extra_working),
+            frozenset(extra_schedules),
+            frozenset(extra_backgrounds),
+            work,
+        )
 
     async def _active_subagents(
         self,
@@ -212,6 +226,7 @@ class AntigravitySession:
                 extra_working,
                 extra_schedules,
                 extra_backgrounds,
+                work,
             ) = await self._probe_descendant_signals(server, summaries)
             try:
                 found = await asyncio.to_thread(
@@ -232,7 +247,9 @@ class AntigravitySession:
                     extra_schedules=extra_schedules,
                     extra_backgrounds=extra_backgrounds,
                 )
-            return tuple(sub for sub in found if _is_active_subagent(sub))
+            return _active_tree(
+                tuple(replace(sub, work=work.get(sub.external_id, ())) for sub in found)
+            )
         if skip_rpc:
             return self.last_subagents
         try:
@@ -241,7 +258,7 @@ class AntigravitySession:
         except (OSError, RuntimeError, TimeoutError, ValueError, httpx.HTTPError) as error:
             _log.debug("Antigravity subagent status unavailable (%s)", type(error).__name__)
             return ()
-        return tuple(sub for sub in subagents if _is_active_subagent(sub))
+        return _active_tree(subagents)
 
     async def _try_read_tail_steps(
         self,

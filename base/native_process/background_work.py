@@ -30,12 +30,11 @@ _DESCRIPTION_LIMIT = 120
 # description is the only thing the agent is told about it. `until` is the wall-clock
 # second (epoch) after which the item no longer counts as pending: a one-shot timer that has come
 # due, a recurring cron past its seven-day expiry. None means the adapter knows no end.
-# `item_id`, `started_at`, and `active_workers_count` are optional observation metadata.
-# `scheduled_at` is a known actual fire time for a live timer, separate from the
-# observation expiry in `until`.
-# `working`, `has_live_schedule`, `has_live_background`, and `active_descendants_count`
-# carry direct liveness facts for descendant items so recursive liveness can be derived
-# without inferring state from summary counts.
+# `item_id` and `started_at` are optional observation metadata. `scheduled_at` is a known actual
+# fire time for a live timer, separate from the observation expiry in `until`.
+# `parent_id` is the `item_id` of the sub-session that started the item; None means the session
+# itself. `working` is for an AGENT item only: that sub-session runs in its own foreground. An
+# AGENT item with nothing running below it and `working` False is not reported.
 @dataclass(frozen=True, slots=True)
 class BackgroundItem:
     kind: BackgroundKind
@@ -43,12 +42,9 @@ class BackgroundItem:
     until: float | None = None
     item_id: str | None = None
     started_at: float | None = None
-    active_workers_count: int = 0
     scheduled_at: float | None = None
     working: bool = False
-    has_live_schedule: bool = False
-    has_live_background: bool = False
-    active_descendants_count: int = 0
+    parent_id: str | None = None
 
     def pending_at(self, now: float) -> bool:
         return self.until is None or self.until > now

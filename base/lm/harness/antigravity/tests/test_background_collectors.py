@@ -87,7 +87,7 @@ def test_subagent_spawn_callback_rewake_and_silence_expiry() -> None:
     [item] = work.pending_at(NOW)
     assert item.kind is BackgroundKind.AGENT
     assert item.item_id == CHILD_A
-    assert item.active_workers_count == 0
+    assert not item.parent_id
     assert "Mechanistic Rule Parser" in item.description
     assert CHILD_A in item.description
     assert item.until == NOW + 120.0
@@ -182,9 +182,9 @@ def test_manage_subagents_list_reconciles_authoritatively_and_kill_prevents_resu
         ),
         now=NOW + 10,
     )
-    active = work.pending_at(NOW + 10)
+    listed = work.pending_at(NOW + 10)
+    active = tuple(item for item in listed if item.kind is BackgroundKind.AGENT)
     assert len(active) == 2
-    assert {item.kind for item in active} == {BackgroundKind.AGENT}
     assert any(CHILD_A in item.description and "Rule Parser" in item.description for item in active)
     assert any(
         CHILD_B in item.description and "Sweep Worker" in item.description for item in active
@@ -196,7 +196,7 @@ def test_manage_subagents_list_reconciles_authoritatively_and_kill_prevents_resu
     unparsed = unparsed.observe_tool(
         ToolResult("t2", "l-bad", is_error=False, content="unexpected text"), now=NOW + 15
     )
-    assert unparsed.pending_at(NOW + 15) == active
+    assert unparsed.pending_at(NOW + 15) == listed
 
     work = work.observe_tool(
         ToolUse("t3", "k1", "manage_subagents", {"Action": "kill", "ConversationIds": [CHILD_A]}),
@@ -206,7 +206,7 @@ def test_manage_subagents_list_reconciles_authoritatively_and_kill_prevents_resu
         ToolResult("t3", "k1", is_error=False, content="Successfully killed 1 subagent(s)."),
         now=NOW + 20,
     )
-    [remaining] = work.pending_at(NOW + 20)
+    remaining, _waiting = work.pending_at(NOW + 20)
     assert CHILD_B in remaining.description
 
     late = work.observe_tool(
@@ -215,7 +215,7 @@ def test_manage_subagents_list_reconciles_authoritatively_and_kill_prevents_resu
     late = late.observe_tool(
         ToolResult("t3", "s-late", is_error=False, content=_spawn_result(CHILD_A)), now=NOW + 25
     )
-    assert len(late.pending_at(NOW + 25)) == 1
+    assert [item.parent_id for item in late.pending_at(NOW + 25)].count(None) == 1
 
     work = work.observe_tool(
         ToolUse("t4", "ka", "manage_subagents", {"Action": "kill_all"}), now=NOW + 30

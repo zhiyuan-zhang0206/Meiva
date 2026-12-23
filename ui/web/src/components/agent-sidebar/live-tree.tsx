@@ -12,7 +12,7 @@ import { RowActivity } from "@/components/agents/row-activity";
 import { MoveDialog } from "@/components/agent-sidebar/move-dialog";
 import { NestDialog } from "@/components/agent-sidebar/nest-dialog";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
-import { activeLiveSubagents, type LiveNode } from "@/lib/agents/live-tree";
+import { type LiveNode } from "@/lib/agents/live-tree";
 import {
   isAgentWorking,
   isExternalAgent,
@@ -286,8 +286,8 @@ function LiveSidebarRow({ node, depth, renderChild, onMove, onNest, onUnnest, ac
                     <RowActivity
                       agent={{
                         active_shells_count: link.active_shells_count ?? link.shells?.length,
-                        active_schedules_count: link.active_schedules?.length,
-                        active_workers_count: link.active_hidden_descendants_count ?? link.active_workers_count ?? (link.subagents ? activeLiveSubagents(link.subagents).length : undefined),
+                        active_schedules_count: link.active_schedules_count ?? link.active_schedules?.length,
+                        active_descendants_count: link.active_hidden_descendants_count,
                       }}
                       schedules={link.active_schedules}
                       onInspect={(section) => {
