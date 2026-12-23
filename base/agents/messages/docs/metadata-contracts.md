@@ -30,7 +30,11 @@ block; streamed text cannot be retracted or overwritten mid-message, so
 outputting a marker a second time does not replace earlier output.
 `MEIVA_DISPLAY_TO_USER` puts a non-blank body in the main conversation for
 direct answers and meaningful user-facing updates. `MEIVA_HIDE_FROM_USER` puts
-the body in Details, which the user can expand and read. A complete marker with
+the body in Details, which the user can expand and read. What woke the Agent
+decides the marker: the closing text after a peer message, schedule or platform
+notice is hidden unless the human needs it, whatever the CLI's own prompt says
+about reporting to the user (`_USER_ATTENTION` in
+`meiva_meta_harness/agent_host/invocation/composer/guidelines.py`). A complete marker with
 no non-blank body is valid and projects to an empty Details item without
 triggering a correction; a leading incomplete fragment that can still form
 either marker is withheld while streaming (`""`, hidden) but remains invalid if
