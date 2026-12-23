@@ -306,7 +306,6 @@ peer-request-owners = ["meiva_meta_harness/fleet/ask.py", "meiva_meta_harness/fl
 
 [approved-patches.files]
 "tests/fixtures/guards.py" = "Guards that keep every test off the host: autouse ones refuse process exec, the helper converge and the native Postgres and Redis drivers and keep the suite outside the exec domain, and the port guard a home requests gives it its own ports; stub_everywhere and stub_boundaries take their targets as arguments, so no fixed list of targets exists to inject."
-"meiva_meta_harness/cli/tests/bootstrap/child_main_dispatch.py" = "Fresh-interpreter probes of the CLI entry's import and admission boundaries: each probe must see the import order of a new interpreter, and forbids network there by replacing socket.create_connection and socket.socket.connect."
 
 [path-imports]
 scope = [
