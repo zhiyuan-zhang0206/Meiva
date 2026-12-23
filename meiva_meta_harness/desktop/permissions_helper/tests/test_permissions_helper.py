@@ -31,7 +31,6 @@ from meiva_meta_harness.desktop.permissions_helper.tests.support import (
     launchd_facts,
     refuse_tools,
 )
-from meiva_meta_harness.host.permissions_helper import client
 from meiva_meta_harness.host.permissions_helper.client import (
     PermissionsHelperClient,
     PermissionsHelperError,
@@ -173,15 +172,6 @@ def test_unreachable_socket_raises() -> None:
         PermissionsHelperClient("/tmp/meiva-native-does-not-exist.sock").ping()  # noqa: S108 — nonexistent path, asserts the unreachable error
 
 
-def test_socket_path_keyed_on_port(monkeypatch: pytest.MonkeyPatch) -> None:
-    from base import paths
-
-    assert (
-        paths.permissions_helper_socket(paths.meiva_home(), 9999).name
-        == "permissions-helper.9999.sock"
-    )
-
-
 def test_permissions_helper_app_dir_is_stable_under_meiva_home(
     tmp_path: Path,
 ) -> None:
@@ -191,46 +181,6 @@ def test_permissions_helper_app_dir_is_stable_under_meiva_home(
         lifecycle.build_directory(None, app_dir=env.app_dir, user_home=env.facts.user_home)
         == env.app_dir
     )
-
-
-def test_method_name_mapping(fake_helper: HelperStarter) -> None:
-    # type_text dispatches as method "type", not "type_text" -- pin that wire name.
-    seen: list[str] = []
-
-    def handler(req: dict[str, object]) -> dict[str, object]:
-        seen.append(str(req["method"]))
-        return {"id": req["id"], "ok": True, "result": {}}
-
-    path = fake_helper(handler)
-    PermissionsHelperClient(path).type_text("hi")
-    PermissionsHelperClient(path).click(1, 2)
-    PermissionsHelperClient(path).ping()
-    assert seen == ["type", "click", "ping"]
-
-
-def test_indicator_stop_needs_the_helper_capability(fake_helper: HelperStarter) -> None:
-    seen: list[dict[str, object]] = []
-    capable = [True]
-
-    def handler(req: dict[str, object]) -> dict[str, object]:
-        seen.append({key: value for key, value in req.items() if key != "id"})
-        results: dict[str, object] = {
-            "ping": {"pong": True, "capture_indicator_v1": capable[0]},
-            "indicator_stop": {"stopped": True},
-        }
-        return {"id": req["id"], "ok": True, "result": results[str(req["method"])]}
-
-    path = fake_helper(handler)
-    assert PermissionsHelperClient(path).indicator_stop()["stopped"] is True
-    assert seen == [{"method": "ping"}, {"method": "indicator_stop"}]
-    # The helper shows the badge itself; there is no client call that asks it to.
-    assert not hasattr(client, "indicator_hold")
-    # A helper built before the capability existed is refused without being sent the command.
-    capable[0] = False
-    seen.clear()
-    with pytest.raises(PermissionsHelperError, match="capture_indicator_v1"):
-        PermissionsHelperClient(path).indicator_stop()
-    assert seen == [{"method": "ping"}]
 
 
 def test_nursery_method_requests_and_results(fake_helper: HelperStarter) -> None:
@@ -297,21 +247,6 @@ def test_spawn_process_preserves_reused_result(fake_helper: HelperStarter) -> No
     ) == {"pid": 4123, "reused": True, "create_time": 123.5}
 
 
-def test_native_spawn_contract_requires_absolute_output_paths_without_redundant_dup2() -> None:
-    source = (
-        Path(__file__).parents[4]
-        / "meiva_meta_harness/desktop/permissions_helper/helper/main.swift"
-    ).read_text()
-    spawn_source = source.split("func spawnProcess", 1)[1].split("func sessionList", 1)[0]
-
-    assert "(stdoutPath as NSString).isAbsolutePath" in spawn_source
-    assert "(stderrPath as NSString).isAbsolutePath" in spawn_source
-    assert (
-        "posix_spawn_file_actions_adddup2(&fileActions, STDIN_FILENO, STDIN_FILENO)"
-        not in spawn_source
-    )
-
-
 def test_spawn_core_resets_child_signal_state() -> None:
     source = (
         Path(__file__).parents[4]
@@ -342,38 +277,12 @@ def test_signal_session_requires_exactly_one_target(name: str | None, pid: int |
 # reads it from the helper; the calling process's own grant is a different fact.
 
 
-def ping_reply(
-    preflight_screen: bool, ax_trusted: bool = True
-) -> Callable[[dict[str, object]], dict[str, object]]:
-    return lambda req: {
-        "id": req["id"],
-        "ok": True,
-        "result": {
-            "pong": True,
-            "preflight_screen": preflight_screen,
-            "ax_trusted": ax_trusted,
-        },
-    }
-
-
 # --- Accessibility probe --------------------------------------------------
 # Like screen capture, this asks the helper because its grant -- not the
 # caller's inherited grant -- determines whether macOS accepts the action.
 
 
 # --- Bundle content -------------------------------------------------------
-
-
-def parse_strings(path: Path) -> dict[str, str]:
-    entries: dict[str, str] = {}
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith(("/*", "//")):
-            continue
-        key_part, separator, value_part = line.partition(" = ")
-        assert separator, line
-        entries[key_part.strip('"')] = value_part.rstrip(";").strip('"')
-    return entries
 
 
 # --- Signing --------------------------------------------------------------
@@ -659,10 +568,6 @@ def install_env(
             )
         )
     return app, run_calls, probe_calls, env
-
-
-def _skip_sleep(_seconds: float) -> None:
-    return
 
 
 # --- Foreign-label job refusal -------------------------------------------

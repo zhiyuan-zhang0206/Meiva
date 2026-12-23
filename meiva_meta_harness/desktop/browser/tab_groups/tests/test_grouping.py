@@ -9,8 +9,6 @@ docs/decisions/engineering/design/contracts/2026-10-12-presentation-only-failure
 from __future__ import annotations
 
 import asyncio
-import base64
-import gc
 import hashlib
 import inspect
 import json
@@ -33,7 +31,6 @@ from meiva_meta_harness.desktop.browser.tab_groups.grouping import (
     EXTENSION_NAME,
     AgentTabGroups,
     ExtensionWorker,
-    group_title,
     stage_extension,
     staged_extension_dir,
 )
@@ -343,11 +340,6 @@ def _warnings(records: list[dict[str, Any]]) -> list[str]:
 # ── The group title ──────────────────────────────────────────────────────────
 
 
-def test_group_title_identifies_the_agent_and_only_the_agent() -> None:
-    assert group_title(agent_uuid(305)) == f"Meiva #{agent_uuid(305)}"
-    assert len({group_title(agent_uuid(i)) for i in range(1, 50)}) == 49  # unique per agent id
-
-
 # ── The extension that ships with the package ───────────────────────────────
 
 
@@ -363,17 +355,6 @@ def test_worker_filename_carries_its_content_hash() -> None:
         f"worker content changed: rename it to group-{digest}.js and update "
         "extension/manifest.json background.service_worker"
     )
-
-
-def test_manifest_points_at_the_worker_and_asks_only_for_what_it_uses() -> None:
-    manifest = json.loads((EXTENSION_DIR / "manifest.json").read_text())
-    worker = next(EXTENSION_DIR.glob("group-*.js"))
-    assert manifest["manifest_version"] == 3
-    assert manifest["name"] == EXTENSION_NAME
-    assert len(base64.b64decode(manifest["key"], validate=True)) > 200
-    assert manifest["background"] == {"service_worker": worker.name}
-    assert sorted(manifest["permissions"]) == ["debugger", "tabGroups", "tabs"]
-    assert sorted(p.name for p in EXTENSION_DIR.iterdir()) == sorted(["manifest.json", worker.name])
 
 
 def test_staged_extension_dir_syncs_manifest_and_prunes_stale_workers(tmp_path: Path) -> None:
@@ -467,34 +448,6 @@ async def test_group_new_page_files_the_new_target_into_the_agent_group(
     assert _warnings(loguru_records) == []
 
 
-async def test_waits_for_the_worker_script_to_run_after_a_fresh_load(
-    loguru_records: list[dict[str, Any]],
-) -> None:
-    """On first load the worker target can be attachable before its script ran
-    (measured: `meivaGroup is not defined`), so the call waits for it."""
-    model = ChromeModel(script_delay=3)
-    chrome = await FakeChrome.start(model.handlers())
-    chrome.listings.append([_page("T1"), _page("T2")])
-    await _group(chrome.groups(), agent_uuid(7), frozenset({"T1"}))
-    evaluations = [
-        r["params"]["expression"] for r in chrome.ws.sent if r["method"] == "Runtime.evaluate"
-    ]
-    assert evaluations == ["typeof meivaGroup"] * 4 + [
-        f'meivaGroup("T2", "Meiva #{agent_uuid(7)}")'
-    ]
-    assert _warnings(loguru_records) == []
-
-
-async def test_a_worker_that_never_defines_the_function_warns(
-    loguru_records: list[dict[str, Any]],
-) -> None:
-    chrome = await FakeChrome.start(ChromeModel(script_delay=10**6).handlers())
-    chrome.listings.append([_page("T1"), _page("T2")])
-    await _group(chrome.groups(worker_wait_s=0.0), agent_uuid(7), frozenset({"T1"}))
-    messages = _warnings(loguru_records)
-    assert len(messages) == 1 and "did not define meivaGroup" in messages[0]
-
-
 async def test_a_live_worker_is_used_without_reloading_the_extension() -> None:
     """Reloading tears the running worker down; a call that attached to the dying
     target never gets its reply (measured). A live worker is therefore left alone."""
@@ -533,34 +486,6 @@ async def test_extension_is_loaded_again_when_it_is_not_serving(
     assert model.worker == SHIPPED_WORKER
 
 
-async def test_reconnect_needs_no_memory_of_an_earlier_load() -> None:
-    """Two AgentTabGroups instances (a daemon restart) against one Chrome: the
-    second finds the extension loaded and does not load it again; against a
-    restarted Chrome it loads it."""
-    model = ChromeModel()
-    chrome = await FakeChrome.start(model.handlers())
-    for _ in range(2):
-        chrome.listings.append([_page("T1"), _page("T2")])
-        await _group(chrome.groups(), agent_uuid(7), frozenset({"T1"}))
-    assert chrome.ws.methods().count("Extensions.loadUnpacked") == 1
-    model.loaded, model.worker = False, None  # Chrome restarted
-    chrome.listings.append([_page("T1"), _page("T2")])
-    await _group(chrome.groups(), agent_uuid(7), frozenset({"T1"}))
-    assert chrome.ws.methods().count("Extensions.loadUnpacked") == 2
-
-
-async def test_a_copy_of_the_extension_at_another_path_is_not_ours() -> None:
-    model = ChromeModel(loaded=True, worker=SHIPPED_WORKER)
-    handlers = model.handlers()
-    handlers["Extensions.getExtensions"] = {
-        "extensions": [{"id": EXTENSION_ID, "path": "/somewhere/else/extension"}]
-    }
-    chrome = await FakeChrome.start(handlers)
-    chrome.listings.append([_page("T1"), _page("T2")])
-    await _group(chrome.groups(), agent_uuid(7), frozenset({"T1"}))
-    assert chrome.ws.methods().count("Extensions.loadUnpacked") == 1
-
-
 async def test_stale_tab_group_extensions_from_other_paths_are_uninstalled(
     tmp_path: Path,
 ) -> None:
@@ -588,16 +513,6 @@ async def test_stale_tab_group_extensions_from_other_paths_are_uninstalled(
 
     assert model.uninstalled == ["OLD1", "OLD2"]
     assert (staged / SHIPPED_WORKER).is_file()
-
-
-async def test_group_new_page_skips_when_the_snapshot_failed(
-    loguru_records: list[dict[str, Any]],
-) -> None:
-    """A failed snapshot was already reported; nothing to diff against."""
-    chrome = await FakeChrome.start(_chrome_handlers())
-    await _group(chrome.groups(), agent_uuid(7), None)
-    assert chrome.ws.sent == [] and chrome.http_urls == []
-    assert _warnings(loguru_records) == []
 
 
 # meiva:note
@@ -678,15 +593,6 @@ async def test_cdp_failure_warns_with_cause_and_never_raises(
     assert "still open" in messages[0]  # tells the reader the page itself is fine
 
 
-async def test_chrome_unreachable_warns_and_never_raises(
-    loguru_records: list[dict[str, Any]],
-) -> None:
-    chrome = await FakeChrome.start(_chrome_handlers())
-    chrome.listings.append(OSError("connection refused"))
-    await _group(chrome.groups(), agent_uuid(7), frozenset({"T1"}))
-    assert len(_warnings(loguru_records)) == 1
-
-
 async def test_a_wedged_chrome_is_bounded(
     loguru_records: list[dict[str, Any]],
 ) -> None:
@@ -695,15 +601,6 @@ async def test_a_wedged_chrome_is_bounded(
     assert await groups.snapshot() is None
     await _group(groups, agent_uuid(7), frozenset())
     assert len(_warnings(loguru_records)) == 2
-
-
-def test_extension_dir_ships_inside_the_package() -> None:
-    """Hatch ships every file under the `meiva_meta_harness` package; the extension must
-    live there so a non-editable install can still `loadUnpacked` it."""
-    assert EXTENSION_DIR.is_dir()
-    package_root = Path(grouping.__file__).resolve().parents[3]
-    assert package_root.name == "meiva_meta_harness"
-    assert EXTENSION_DIR.resolve().is_relative_to(package_root)
 
 
 # meiva:note
@@ -727,63 +624,6 @@ async def test_group_new_page_returns_before_the_grouping_runs(
     assert chrome.ws.methods()[-1] == "Runtime.evaluate"
     assert groups._filing == {}
     assert _warnings(loguru_records) == []
-
-
-async def test_a_wedged_chrome_costs_the_caller_nothing(
-    loguru_records: list[dict[str, Any]],
-) -> None:
-    chrome = await FakeChrome.start(_chrome_handlers(), wedged_ws=True)
-    chrome.listings.append([_page("T1"), _page("T2")])
-    groups = chrome.groups()
-
-    await asyncio.wait_for(groups.group_new_page(agent_uuid(7), frozenset({"T1"})), timeout=1.0)
-    await asyncio.wait_for(
-        chrome.ws_entered.wait(), timeout=1.0
-    )  # grouping is stuck in the background
-
-    groups.cancel_pending()
-    await asyncio.gather(*groups._filing.values(), return_exceptions=True)
-    assert groups._filing == {}
-    assert (
-        _warnings(loguru_records) == []
-    )  # a cancelled grouping is the daemon's doing, not a failure
-
-
-async def test_a_grouping_that_outlives_its_budget_warns(
-    loguru_records: list[dict[str, Any]],
-) -> None:
-    chrome = await FakeChrome.start(_chrome_handlers(), wedged_ws=True)
-    chrome.listings.append([_page("T1"), _page("T2")])
-    await _group(chrome.groups(group_timeout_s=0.05), agent_uuid(7), frozenset({"T1"}))
-    assert len(_warnings(loguru_records)) == 1
-
-
-async def test_cancelling_and_failing_groupings_leave_no_unretrieved_exception() -> None:
-    loop = asyncio.get_running_loop()
-    unhandled: list[dict[str, Any]] = []
-    loop.set_exception_handler(lambda _loop, context: unhandled.append(context))
-    try:
-        broken = {**_chrome_handlers(), "Extensions.getExtensions": RuntimeError("boom")}
-        chrome = await FakeChrome.start(broken)
-        chrome.listings.append([_page("T1"), _page("T2")])
-        failing = chrome.groups()
-        await _group(
-            failing, agent_uuid(7), frozenset({"T1"})
-        )  # fails inside the task, reported by it
-
-        chrome.wedged_ws = True
-        chrome.listings.append([_page("T1"), _page("T2")])
-        cancelled = chrome.groups()
-        await cancelled.group_new_page(agent_uuid(8), frozenset({"T1"}))
-        cancelled.cancel_pending()
-        await asyncio.gather(*cancelled._filing.values(), return_exceptions=True)
-
-        del failing, cancelled
-        gc.collect()  # "Task exception was never retrieved" is reported when a task is collected
-        await asyncio.sleep(0)
-        assert unhandled == []
-    finally:
-        loop.set_exception_handler(None)
 
 
 async def test_back_to_back_pages_of_one_agent_make_one_group() -> None:

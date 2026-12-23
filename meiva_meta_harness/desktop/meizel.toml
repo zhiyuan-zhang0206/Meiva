@@ -3,4 +3,4 @@ exports = ["browser", "computer", "mcp_socket_bridge.py", "permissions_helper", 
 [uses]
 "browser" = ["mcp_socket_bridge.py", "sidecar_launch.py"]
 "computer" = ["mcp_socket_bridge.py", "sidecar_launch.py"]
-"tests" = ["browser", "computer", "mcp_socket_bridge.py", "sidecar_launch.py"]
+"tests" = ["browser", "computer", "mcp_socket_bridge.py"]

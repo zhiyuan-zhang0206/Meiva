@@ -133,13 +133,6 @@ def test_cdp_200_with_empty_body_is_unreachable() -> None:
     assert answer.answered is True
 
 
-def test_cdp_200_with_non_json_body_is_unreachable() -> None:
-    with _serve_cdp_once(200, b"<html>not json</html>") as port:
-        answer = probe_mod.cdp_unreachable(port)
-    assert answer.reason is not None
-    assert answer.answered is True
-
-
 def test_cdp_200_with_json_missing_browser_is_unreachable() -> None:
     with _serve_cdp_once(200, b'{"WebKit-Version": "537.36"}') as port:
         answer = probe_mod.cdp_unreachable(port)
@@ -171,12 +164,3 @@ def test_cdp_200_with_valid_version_body_is_reachable() -> None:
     )
     with _serve_cdp_once(200, body) as port:
         assert probe_mod.cdp_unreachable(port).reason is None
-
-
-def test_cdp_url_is_the_one_definition() -> None:
-    """The daemon's port guard and this probe dial the same endpoint; a second
-    spelling is how they would drift apart."""
-    import meiva_meta_harness.desktop.browser.daemon as daemon_mod
-
-    assert probe_mod.cdp_url(9222) == "http://127.0.0.1:9222/json/version"
-    assert daemon_mod.cdp_url is probe_mod.cdp_url

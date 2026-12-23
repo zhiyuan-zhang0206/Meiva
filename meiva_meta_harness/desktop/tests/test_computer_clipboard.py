@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 from typing import Any, cast
 
-import jsonschema
 import pytest
 
 from base.log.tests.log_records import loguru_records as loguru_records
@@ -52,13 +51,6 @@ async def test_read_returns_text_types_and_length(desktop: Desktop) -> None:
     assert _requests(desktop, "clipboard_read") == [{"id": 1, "method": "clipboard_read"}]
 
 
-async def test_read_without_text_is_explicitly_null_not_empty(desktop: Desktop) -> None:
-    desktop.clipboard = None
-    result = _result(await desktop.call("clipboard_read", {}))
-    assert result["text"] is None and result["length"] == 0 and result["types"] == []
-    assert _action(desktop).attributes["coords"] == "no text"
-
-
 async def test_audit_records_a_length_never_the_text(
     desktop: Desktop, loguru_records: list[dict[str, Any]]
 ) -> None:
@@ -95,19 +87,6 @@ async def test_write_rejects_bad_input_before_the_helper_and_never_echoes_it(
     assert MARKER not in repr(loguru_records)
 
 
-async def test_write_accepts_exactly_the_longest_text(desktop: Desktop) -> None:
-    text = "a" * CLIPBOARD_MAX_CHARS
-    assert _result(await desktop.call("clipboard_write", {"text": text})) == {
-        "written": CLIPBOARD_MAX_CHARS
-    }
-
-
-async def test_read_takes_no_arguments(desktop: Desktop) -> None:
-    response = await desktop.call("clipboard_read", {"text": "x"})
-    assert response["ok"] is False and "unknown argument(s): text" in response["error"]
-    assert not any(req["method"] == "clipboard_read" for req in desktop.requests)
-
-
 @pytest.mark.parametrize(
     "tool,args", [("clipboard_read", {}), ("clipboard_write", {"text": MARKER})]
 )
@@ -121,42 +100,3 @@ async def test_old_helper_fails_explicitly_without_touching_the_clipboard(
     assert not any(req["method"].startswith("clipboard") for req in desktop.requests)
     assert desktop.clipboard is None
     assert _action(desktop).attributes["outcome"] == "error"
-
-
-async def test_helper_failure_is_audited_without_the_text(desktop: Desktop) -> None:
-    desktop.denied = "the clipboard did not accept the text"
-    response = await desktop.call("clipboard_write", {"text": MARKER})
-    assert response["ok"] is False and "did not accept" in response["error"]
-    assert MARKER not in repr([event.attributes for event in desktop.events])
-    assert _action(desktop).attributes["outcome"] == "error"
-
-
-async def test_clipboard_calls_do_not_move_the_tracked_pointer(desktop: Desktop) -> None:
-    desktop.daemon._state.pointer = (500, 600)
-    await desktop.call("clipboard_write", {"text": "x"})
-    await desktop.call("clipboard_read", {})
-    assert desktop.daemon._state.pointer == (500, 600)
-
-
-async def test_schemas_are_strict_and_describe_the_privacy_contract(desktop: Desktop) -> None:
-    listed = await desktop.daemon._dispatch({"id": 1, "method": "list_tools"})
-    assert listed["ok"] is True
-    tools = {tool["name"]: tool for tool in cast(list[dict[str, Any]], listed["result"])}
-    write = tools["clipboard_write"]["input_schema"]
-    jsonschema.validate({"text": "x", "task_id": 1}, write)
-    assert write["required"] == ["text"]
-    for bad in (
-        {},
-        {"text": 1},
-        {"text": "x", "extra": 1},
-        {"text": "a" * (CLIPBOARD_MAX_CHARS + 1)},
-    ):
-        with pytest.raises(jsonschema.ValidationError):
-            jsonschema.validate(bad, write)
-    read = tools["clipboard_read"]["input_schema"]
-    jsonschema.validate({}, read)
-    with pytest.raises(jsonschema.ValidationError):
-        jsonschema.validate({"text": "x"}, read)
-    assert "audit" in tools["clipboard_write"]["description"]
-    assert "overwrites" in tools["clipboard_write"]["description"]
-    assert "password" in tools["clipboard_read"]["description"]

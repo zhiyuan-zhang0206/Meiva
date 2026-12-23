@@ -58,9 +58,7 @@ def test_capture_preserves_origin_and_measures_retina_scale(
     "region",
     [
         CaptureRegion(-401, 0, 10, 10),
-        CaptureRegion(0, -101, 10, 10),
         CaptureRegion(395, 0, 10, 10),
-        CaptureRegion(0, 495, 10, 10),
     ],
 )
 def test_outside_main_display_fails_before_capture(

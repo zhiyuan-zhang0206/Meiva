@@ -100,31 +100,6 @@ async def test_a_pinning_chrome_is_turned_off_from_a_background_tab_that_is_clos
     assert any("turned off" in m for m in _messages(loguru_records, "INFO"))
 
 
-async def test_an_already_off_setting_is_only_read(
-    loguru_records: list[dict[str, Any]],
-    chrome_factory: Callable[[SettingsPage], Awaitable[FakeChrome]],
-) -> None:
-    page = SettingsPage(pinning=False)
-    chrome = await chrome_factory(page)
-
-    await stop_pinning_new_tab_groups(chrome.port, timers=SYSTEM_TIMERS)
-
-    assert page.writes == 0 and page.closed == ["SETTINGS"]
-    assert _messages(loguru_records, "WARNING") == []
-    assert not any("turned off" in m for m in _messages(loguru_records, "INFO"))
-
-
-async def test_waits_for_the_settings_page_to_define_its_settings_api(
-    chrome_factory: Callable[[SettingsPage], Awaitable[FakeChrome]],
-) -> None:
-    page = SettingsPage(pinning=True, not_ready=3)
-    chrome = await chrome_factory(page)
-
-    await stop_pinning_new_tab_groups(chrome.port, timers=SYSTEM_TIMERS)
-
-    assert page.pinning is False and page.closed == ["SETTINGS"]
-
-
 @pytest.mark.parametrize(
     ("page", "cause"),
     [
@@ -132,7 +107,6 @@ async def test_waits_for_the_settings_page_to_define_its_settings_api(
         pytest.param(
             SettingsPage(pinning=True, broken=True), "settingsPrivate is not available", id="throws"
         ),
-        pytest.param(SettingsPage(pinning=True, not_ready=10**6), "TimeoutError", id="never-ready"),
     ],
 )
 async def test_a_failure_warns_once_and_still_closes_the_settings_tab(

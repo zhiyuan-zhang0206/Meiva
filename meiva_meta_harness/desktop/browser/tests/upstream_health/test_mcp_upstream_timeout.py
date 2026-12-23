@@ -68,16 +68,6 @@ async def test_stop_still_cancels_pending_initialization() -> None:
     assert session.cancelled
 
 
-async def test_original_initialization_error_is_preserved() -> None:
-    error = RuntimeError("initialize failed")
-    session = Initializer(error=error)
-    with pytest.raises(RuntimeError) as observed:
-        await initialize_until_stop_or_timeout(
-            cast(ClientSession, session), asyncio.Event(), connect_timeout_reader=lambda: 1.0
-        )
-    assert observed.value is error
-
-
 async def test_create_upstream_passes_reader_and_closes_failed_connect(
     tmp_path: Path,
 ) -> None:

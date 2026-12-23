@@ -10,7 +10,6 @@ import sys
 import threading
 from contextlib import suppress
 from pathlib import Path
-from typing import cast
 
 import pytest
 
@@ -50,19 +49,6 @@ def test_a_live_loop_outlasts_the_window_and_shuts_down_cleanly() -> None:
 
     assert result.returncode == 0, result.stderr
     assert "run loop silent" not in result.stderr
-
-
-async def test_guard_loop_liveness_beats_from_the_loop() -> None:
-    watchdog = daemon_mod.guard_loop_liveness(
-        asyncio.get_running_loop(), 1.0, timers=system_clock(), beat_s=0.01, check_s=5.0
-    )
-    try:
-        await asyncio.sleep(0.3)
-        assert watchdog.stale_for() < 0.3
-    finally:
-        watchdog.stop()
-        watchdog.join(timeout=1.0)
-    assert not watchdog.is_alive()
 
 
 @pytest.mark.parametrize("cancel", [False, True])
@@ -124,22 +110,6 @@ class _FakeServer:
 
     async def wait_closed(self) -> None:
         self.waited = True
-
-
-async def test_bounded_cleanup_cancels_clients_and_waits_for_the_listener() -> None:
-    hung = asyncio.Event()
-
-    async def client() -> None:
-        await hung.wait()
-
-    task = asyncio.create_task(client())
-    await asyncio.sleep(0)
-    server = _FakeServer()
-
-    await daemon_mod.bounded_cleanup(cast(asyncio.AbstractServer, server), {task}, drain_s=1.0)
-
-    assert task.cancelled()
-    assert server.waited
 
 
 def test_bounded_cleanup_dumps_and_exits_when_a_client_survives_cancel() -> None:

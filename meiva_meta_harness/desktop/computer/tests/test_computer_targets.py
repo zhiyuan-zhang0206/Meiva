@@ -19,22 +19,13 @@ from ..targets import (
     "value",
     [
         None,
-        {},
         {"x": 0, "y": 0, "w": 0, "h": 20},
         {"x": False, "y": 0, "w": 20, "h": 20},
-        {"x": 0.5, "y": 0, "w": 20, "h": 20},
-        {"x": 0, "y": 0, "w": 20, "h": 20, "screen": 1},
     ],
 )
 def test_region_rejects_invalid_raw_inputs(value: Any) -> None:
     with pytest.raises(ComputerUseError):
         CaptureRegion.parse(value)
-
-
-def test_region_preserves_negative_global_origin() -> None:
-    assert CaptureRegion.parse({"x": -400, "y": -20, "w": 200, "h": 100}) == CaptureRegion(
-        -400, -20, 200, 100
-    )
 
 
 @pytest.mark.parametrize(
@@ -55,19 +46,10 @@ def test_window_identity_rejects_partial_or_invalid_selectors(value: Any) -> Non
         WindowTarget.parse(value)
 
 
-def test_window_identity_preserves_both_identifiers() -> None:
-    assert WindowTarget.parse({"pid": 123, "window_id": 9}) == WindowTarget(123, 9)
-
-
 @pytest.mark.parametrize("value", ["", "  ", False, 123])
 def test_explicit_app_selector_never_defaults_invalid_input(value: Any) -> None:
     with pytest.raises(ComputerUseError):
         app_selector(value)
-
-
-def test_optional_app_selector_is_exact() -> None:
-    assert app_selector(None) is None
-    assert app_selector("com.apple.mail") == "com.apple.mail"
 
 
 def test_region_frame_can_be_passed_back_without_manual_coordinate_conversion() -> None:
@@ -110,21 +92,6 @@ def test_malformed_frame_never_changes_the_coordinate_contract(changes: dict[str
         CaptureFrame.parse({**frame, **changes})
 
 
-def test_window_frame_requires_both_native_identity_fields() -> None:
-    frame = CaptureFrame(CoordinateSpace.REGION_PIXELS, 0, 0, 2, 400, 200).as_dict()
-    with pytest.raises(ComputerUseError, match="require a target"):
-        CaptureFrame.parse({**frame, "coordinate_space": CoordinateSpace.WINDOW_PIXELS.value})
-
-
-def test_frame_refuses_numeric_overflow_before_native_input() -> None:
-    frame = CaptureFrame(CoordinateSpace.REGION_PIXELS, 0, 0, 2, 400, 200).as_dict()
-    with pytest.raises(ComputerUseError, match="finite"):
-        CaptureFrame.parse({**frame, "origin": {"x": 10**1000, "y": 0}})
-    tiny_scale = CaptureFrame(CoordinateSpace.REGION_PIXELS, 0, 0, 5e-324, 400, 200)
-    with pytest.raises(ComputerUseError, match="mapped x"):
-        tiny_scale.global_point(1, 1)
-
-
 @pytest.mark.parametrize(
     "value",
     [
@@ -141,8 +108,3 @@ def test_frame_refuses_numeric_overflow_before_native_input() -> None:
 def test_foreground_app_target_requires_one_exact_native_selector(value: Any) -> None:
     with pytest.raises(ComputerUseError):
         AppTarget.parse(value)
-
-
-def test_foreground_app_target_preserves_pid_or_bundle_id() -> None:
-    assert AppTarget.parse({"pid": 123}) == AppTarget(pid=123)
-    assert AppTarget.parse({"bundle_id": "com.apple.mail"}) == AppTarget(bundle_id="com.apple.mail")

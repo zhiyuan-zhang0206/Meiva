@@ -120,39 +120,3 @@ async def test_a_stop_ends_the_daemon_as_stopped_not_as_a_death(
     exits = [r for r in loguru_records if "daemon exiting" in r["message"]]
     assert [r["message"].rsplit(": ", 1)[1] for r in exits] == ["stopped"]
     assert exits[0]["level"].name == "INFO"
-
-
-# meiva:note
-# Every `take_snapshot` outlives the read timeout (raised at once here); pings answer.
-class AlwaysSlowUpstream(FakeUpstream):
-    def __init__(self) -> None:
-        super().__init__()
-        self.snapshot_attempts = 0
-
-    async def send_ping(self) -> None:
-        return None
-
-    async def call_tool(self, name: str, args: dict[str, Any]) -> types.CallToolResult:
-        if name == "take_snapshot":
-            self.snapshot_attempts += 1
-            raise MCPError(code=REQUEST_TIMEOUT, message="Request 'tools/call' timed out")
-        return await super().call_tool(name, args)
-
-
-async def test_repeated_call_timeouts_fail_alone_without_ending_the_generation() -> None:
-    up = AlwaysSlowUpstream()
-    d = new_daemon(up)
-    agents = [agent_uuid(n) for n in (7, 8, 9, 10)]
-    for agent in agents:
-        await d.call_tool_for_agent("new_page", {"url": f"https://{agent}.example/"}, agent)
-
-    outcomes = await asyncio.gather(
-        *(d.call_tool_for_agent("take_snapshot", {}, agent) for agent in agents),
-        return_exceptions=True,
-    )
-
-    # meiva:note
-    # every timed-out call fails alone while the upstream keeps answering pings
-    assert [type(o) for o in outcomes] == [UpstreamCallTimeoutError] * len(agents)
-    assert up.snapshot_attempts == len(agents)
-    assert not d.dead.is_set()

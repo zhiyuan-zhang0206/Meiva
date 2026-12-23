@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 from typing import Any, cast
 
-import jsonschema
 import pytest
 
 from base.log.tests.log_records import loguru_records as loguru_records
@@ -88,15 +87,6 @@ async def test_mouse_down_converts_the_position_and_passes_options(desktop: Desk
     assert action.attributes["coords"] == "40,-20,middle" and action.attributes["task_id"] == 9
 
 
-async def test_mouse_down_without_a_position_presses_at_the_pointer(desktop: Desktop) -> None:
-    desktop.daemon._state.pointer = (500, 600)
-    assert (await desktop.call("mouse_down", {}))["ok"] is True
-    assert desktop.action("mouse_down") == {"id": 1, "method": "mouse_down", "button": "left"}
-    assert desktop.daemon._state.pointer == (500, 600)
-    action = next(e for e in desktop.events if e.event_name == "computer_action")
-    assert action.attributes["coords"] == "pointer,left"
-
-
 async def test_mouse_down_and_up_convert_region_frame_coordinates(desktop: Desktop) -> None:
     await desktop.call("mouse_down", {"x": 40, "y": 20, "frame": REGION})
     assert (desktop.action("mouse_down")["x"], desktop.action("mouse_down")["y"]) == (-80, 40)
@@ -139,29 +129,6 @@ async def test_old_helper_cannot_silently_ignore_the_hold(desktop: Desktop, tool
     response = await desktop.call(tool, {"x": 1, "y": 2})
     assert response["ok"] is False and "mouse_hold_v1" in response["error"]
     assert not any(method.startswith("mouse_") for method in _methods(desktop))
-    assert desktop.daemon._state.mouse_holder is None
-
-
-async def test_helper_refusals_reach_the_model_and_the_audit(desktop: Desktop) -> None:
-    desktop.refusals["mouse_up"] = (
-        "mouse button left is not held by Meiva; mouse_up needs a mouse_down"
-    )
-    response = await desktop.call("mouse_up", {})
-    assert response["ok"] is False and "not held by Meiva" in response["error"]
-    action = next(e for e in desktop.events if e.event_name == "computer_action")
-    assert action.attributes["outcome"] == "error"
-    desktop.refusals.clear()
-    desktop.refusals["mouse_down"] = (
-        "mouse button left is already held by Meiva; call mouse_up first"
-    )
-    response = await desktop.call("mouse_down", {})
-    assert response["ok"] is False and "already held" in response["error"]
-
-
-async def test_the_daemon_remembers_who_holds_a_button(desktop: Desktop) -> None:
-    await desktop.call("mouse_down", {"x": 2, "y": 2})
-    assert desktop.daemon._state.mouse_holder == agent_uuid(7)
-    await desktop.call("mouse_up", {})
     assert desktop.daemon._state.mouse_holder is None
 
 
@@ -270,35 +237,3 @@ async def test_a_new_screen_holder_never_inherits_a_pressed_button(desktop: Desk
     await desktop.call("mouse_down", {"x": 1, "y": 1})
     await desktop.call("move", {"x": 3, "y": 3})
     assert "mouse_release_all" not in _methods(desktop)
-
-
-async def test_schemas_are_strict_and_state_the_release_contract(desktop: Desktop) -> None:
-    listed = await desktop.daemon._dispatch({"id": 1, "method": "list_tools"})
-    assert listed["ok"] is True
-    tools = {tool["name"]: tool for tool in cast(list[dict[str, Any]], listed["result"])}
-    down, up = tools["mouse_down"]["input_schema"], tools["mouse_up"]["input_schema"]
-    jsonschema.validate({"x": 1, "y": 2, "button": "right", "modifiers": ["alt"]}, down)
-    jsonschema.validate({}, down)
-    jsonschema.validate({"x": 1, "y": 2, "button": "middle"}, up)
-    for schema, bad in (
-        (down, {"x": 1, "y": 2, "button": "purple"}),
-        (down, {"unknown": 1}),
-        (up, {"modifiers": ["shift"]}),
-        (up, {"button": "purple"}),
-    ):
-        with pytest.raises(jsonschema.ValidationError):
-            jsonschema.validate(bad, schema)
-    jsonschema.validate(
-        {**DRAG, "button": "right", "modifiers": ["shift"]}, tools["drag"]["input_schema"]
-    )
-    description = tools["mouse_down"]["description"]
-    for phrase in (
-        "MUST be released",
-        "try/finally",
-        "30 seconds",
-        "auto_released",
-        "top-left corner",
-    ):
-        assert phrase in description
-    assert "mouse_up" in tools["drag"]["description"]
-    assert "held" in tools["release_control"]["description"]

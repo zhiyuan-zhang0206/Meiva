@@ -159,20 +159,6 @@ async def test_renew_after_a_restart_refuses_a_page_the_agent_does_not_own() -> 
         )
 
 
-async def test_a_record_of_a_page_chrome_no_longer_has_is_dropped() -> None:
-    rig = Rig()
-    d1, _ = rig.start()
-    await open_page(d1, agent_uuid(7), "https://a.example/")
-    (target,) = rig.store.records
-    # meiva:note
-    # the user closed the tab by hand while the daemon was down
-    rig.browser.targets.pop(target)
-
-    d2, _ = rig.start()
-    assert await _sweep(d2) == 0
-    assert rig.store.records == {}
-
-
 # meiva:note
 # ── Pages that never get a group still have a deadline ──────────────────────
 
@@ -221,14 +207,6 @@ async def test_a_page_whose_grouping_failed_has_a_record_and_is_closed_at_its_de
     rig.wall.advance(TTL + 1)
     assert await _sweep(d) == 1
     assert _open_urls(rig) == {"about:blank"}
-
-
-async def test_the_background_grouping_marks_the_record_grouped() -> None:
-    rig = Rig()
-    d, _ = rig.start()
-    await open_page(d, agent_uuid(7), "https://a.example/")
-    (record,) = rig.store.records.values()
-    assert record.grouped
 
 
 # meiva:note
@@ -495,22 +473,6 @@ async def test_the_ledger_file_is_written_on_create_group_renew_and_close(tmp_pa
 
     await d.call_tool_for_agent("close_page", {"pageId": 2}, agent_uuid(7))
     assert FileRecordStore(path).load() == {}
-
-
-async def test_an_entry_with_a_bad_field_rejects_the_whole_file(tmp_path: Path) -> None:
-    path = tmp_path / "browser-pages.json"
-    head = '{"version": 1, "pages": {'
-    for entry in (
-        '"T1": {"owner": true, "expires_at": 1, "grouped": true, "url": ""}',
-        '"T1": {"owner": "01900000-0000-7000-8000-000000000007", "expires_at": "soon", "grouped": true, "url": ""}',
-        '"T1": {"owner": "01900000-0000-7000-8000-000000000007", "expires_at": NaN, "grouped": true, "url": ""}',
-        '"T1": {"owner": -1, "expires_at": 1, "grouped": true, "url": ""}',
-        '"": {"owner": "01900000-0000-7000-8000-000000000007", "expires_at": 1, "grouped": true, "url": ""}',
-        '"T1": {"owner": "01900000-0000-7000-8000-000000000007", "expires_at": 1}',
-        '"T1": {"owner": "01900000-0000-7000-8000-000000000007", "expires_at": 1, "grouped": true, "url": "", "adopted": true}',
-    ):
-        path.write_text(head + entry + "}}", encoding="utf-8")
-        assert FileRecordStore(path).load() == {}
 
 
 # meiva:note

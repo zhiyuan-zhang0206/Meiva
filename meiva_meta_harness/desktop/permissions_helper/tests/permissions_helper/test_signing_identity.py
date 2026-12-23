@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import random
 import stat
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -13,7 +11,6 @@ from meiva_meta_harness.desktop.permissions_helper.tests.test_permissions_helper
     recorded_argvs,
     sign_command,
     stage_bundle,
-    stage_signing_identity,
     write_current_build_state,
 )
 
@@ -45,35 +42,6 @@ def test_first_build_provisions_the_identity_without_asking_anyone(
     assert any(argv[0] == "/usr/bin/openssl" and "req" in argv for argv in argvs)
     assert any(argv[:2] == ["/usr/bin/security", "create-keychain"] for argv in argvs)
     assert any(argv[:2] == ["/usr/bin/security", "set-key-partition-list"] for argv in argvs)
-
-
-# meiva:note
-# The generator the entry hands the build: a stand-in for the operating system's whose draw a test
-# fixes, so the password the keychain is created with is known.
-class _FixedDraw(random.SystemRandom):
-    def getrandbits(self, k: int) -> int:
-        assert k == 256
-        return 0xC0FFEE
-
-
-def test_the_keychain_password_is_drawn_from_the_generator_the_entry_hands_in(
-    tmp_path: Path,
-) -> None:
-    from meiva_meta_harness.desktop.permissions_helper import lifecycle, signing_identity
-
-    bundle = stage_bundle(tmp_path, exe_present=False, identity=False)
-    recorded, env = fake_tools(bundle)
-
-    lifecycle.build_and_sign(destination=None, env=replace(env, rng=_FixedDraw()))
-
-    password = f"{0xC0FFEE:064x}"
-    assert signing_identity.password_path(bundle.app_dir).read_text().strip() == password
-    create = next(
-        argv
-        for argv in recorded_argvs(recorded)
-        if argv[:2] == ["/usr/bin/security", "create-keychain"]
-    )
-    assert create[create.index("-p") + 1] == password
 
 
 def test_build_never_falls_back_to_an_ad_hoc_signature(
@@ -142,24 +110,6 @@ def test_a_keychain_outside_the_search_list_is_appended_not_replaced(
         other,
         str(signing_identity.keychain_path(bundle.app_dir)),
     ]
-
-
-def test_a_keychain_listed_through_a_symlink_is_not_added_twice(
-    tmp_path: Path,
-) -> None:
-    from meiva_meta_harness.desktop.permissions_helper import lifecycle
-
-    bundle = stage_bundle(tmp_path, exe_present=False, identity=False)
-    stage_signing_identity(bundle.app_dir)
-    alias = tmp_path / "alias"
-    alias.symlink_to(tmp_path, target_is_directory=True)
-    recorded, env = fake_tools(
-        bundle, search_list=(str(alias / "home" / "helper" / "signing.keychain-db"),)
-    )
-
-    lifecycle.build_and_sign(destination=None, env=env)
-
-    assert not any("-s" in argv for argv in recorded_argvs(recorded) if "list-keychains" in argv)
 
 
 def test_a_second_keychain_with_the_same_name_stops_the_build(

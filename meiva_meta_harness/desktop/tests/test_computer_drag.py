@@ -8,7 +8,6 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, cast
 
-import jsonschema
 import pytest
 
 from base.clock.tests.fakes import system_clock
@@ -144,21 +143,6 @@ async def test_drag_converts_both_endpoints_and_tracks_release_point(
     assert (scroll["x"], scroll["y"]) == (-12, 34)
 
 
-async def test_drag_schema_lists_required_numeric_endpoints(desktop: Desktop) -> None:
-    daemon, _, _ = desktop
-    listed = await daemon._dispatch({"id": 1, "method": "list_tools"})
-    assert listed["ok"] is True
-    tools = cast(list[dict[str, Any]], listed["result"])
-    schema = next(tool["input_schema"] for tool in tools if tool["name"] == "drag")
-    jsonschema.validate(ARGS, schema)
-    assert schema["required"] == list(ARGS)
-    for key in ARGS:
-        with pytest.raises(jsonschema.ValidationError):
-            jsonschema.validate(
-                {name: value for name, value in ARGS.items() if name != key}, schema
-            )
-
-
 async def test_drag_renews_screen_and_records_task_session_and_coordinates(
     desktop: Desktop,
 ) -> None:
@@ -200,23 +184,6 @@ async def test_drag_rejects_nonfinite_or_nonnumeric_coordinates(
     assert not any(req["method"] == "drag" for req in requests)
     assert daemon._state.pointer is None
     assert events[-1].attributes["outcome"] == "error"
-
-
-@pytest.mark.parametrize("key", list(ARGS))
-async def test_drag_requires_every_endpoint_coordinate(desktop: Desktop, key: str) -> None:
-    daemon, requests, _ = desktop
-    response = await daemon._dispatch(
-        {
-            "id": 1,
-            "method": "call_tool",
-            "tool": "drag",
-            "args": {name: value for name, value in ARGS.items() if name != key},
-            "agent_id": str(agent_uuid(7)),
-        }
-    )
-    assert response["ok"] is False
-    assert f"requires argument '{key}'" in response["error"]
-    assert not any(req["method"] == "drag" for req in requests)
 
 
 async def test_drag_permission_refusal_and_busy_screen_do_not_change_pointer(

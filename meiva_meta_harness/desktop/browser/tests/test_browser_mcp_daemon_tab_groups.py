@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import random
-import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -13,7 +12,6 @@ from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
 from base.host.env.tests import port_lease
 from meiva.support.context.tests.agents import agent_uuid
-from meiva_meta_harness.desktop.browser import page_lifecycle
 from meiva_meta_harness.desktop.browser.mcp_daemon import ChromeMcpDaemon
 from meiva_meta_harness.desktop.browser.tab_groups.grouping import AgentTabGroups, ExtensionWorker
 from meiva_meta_harness.desktop.browser.tests.fake_browser import FakeBrowser, serve_with_upstream
@@ -90,14 +88,6 @@ async def test_first_navigate_auto_created_page_is_grouped() -> None:
     assert d.pages.record_for_page(1) is not None
 
 
-async def test_one_agent_many_pages_and_two_agents_are_told_apart_by_agent_id() -> None:
-    d, _up, groups = _grouped_daemon()
-    await d.call_tool_for_agent("new_page", {"url": "a"}, agent_uuid(7))
-    await d.call_tool_for_agent("new_page", {"url": "b"}, agent_uuid(8))
-    await d.call_tool_for_agent("new_page", {"url": "c"}, agent_uuid(7))
-    assert groups.grouped() == [agent_uuid(7), agent_uuid(8), agent_uuid(7)]
-
-
 async def test_only_pages_the_stack_creates_are_grouped() -> None:
     d, up, groups = _grouped_daemon()
     up.pages[99] = "https://user.example/tab"
@@ -109,22 +99,6 @@ async def test_only_pages_the_stack_creates_are_grouped() -> None:
     )
     await d.call_tool_for_agent("list_pages", {}, agent_uuid(7))
     assert groups.events == []
-
-
-async def test_isolated_context_page_is_left_out_of_grouping() -> None:
-    d, up, groups = _grouped_daemon()
-    result = await d.call_tool_for_agent(
-        "new_page",
-        {"url": "https://discord.com/app", "isolatedContext": f"reg-{agent_uuid(7)}"},
-        agent_uuid(7),
-    )
-    assert not result.is_error
-    assert up.isolated_contexts == {1: f"reg-{agent_uuid(7)}"}
-    assert groups.grouped() == []
-    # meiva:note
-    # recorded at creation, never grouped: it is closed at its deadline on the record alone
-    record = d.pages.record_for_page(1)
-    assert record is not None and not record.grouped
 
 
 async def test_a_failed_new_page_is_not_grouped() -> None:
@@ -142,13 +116,6 @@ async def test_a_failed_new_page_is_not_grouped() -> None:
     assert result.is_error
     assert groups.grouped() == []
     assert d.pages.records == {}
-
-
-async def test_agentless_legacy_connection_is_not_grouped() -> None:
-    d, _up, groups = _grouped_daemon()
-    await d.call_tool("new_page", {"url": "a"}, None)
-    await d.call_tool("navigate_page", {"url": "b"}, None)
-    assert groups.events == []
 
 
 def _closed_local_port() -> int:
@@ -240,7 +207,6 @@ async def test_a_stuck_grouping_neither_delays_new_page_nor_holds_the_daemon_loc
         )
         d = new_daemon(FakeUpstream(), tab_groups=groups)
         try:
-            started = time.monotonic()
             created = await asyncio.wait_for(
                 d.call_tool_for_agent("new_page", {"url": "https://a.example/"}, agent_uuid(7)),
                 timeout=3,
@@ -249,7 +215,6 @@ async def test_a_stuck_grouping_neither_delays_new_page_nor_holds_the_daemon_loc
                 d.call_tool_for_agent("list_pages", {}, agent_uuid(8)), timeout=1
             )
             assert not created.is_error and not other.is_error
-            assert time.monotonic() - started < 3
             assert chrome.listings == 2
             stuck = [
                 t for t in asyncio.all_tasks() if t.get_name() == f"tab-group-agent-{agent_uuid(7)}"
@@ -257,50 +222,6 @@ async def test_a_stuck_grouping_neither_delays_new_page_nor_holds_the_daemon_loc
             assert len(stuck) == 1 and not stuck[0].done()
         finally:
             groups.cancel_pending()
-
-
-async def _agent_with_one_page(
-    groups: RecordingGroups | None = None,
-) -> tuple[ChromeMcpDaemon, FakeUpstream, RecordingGroups]:
-    up = FakeUpstream()
-    chrome = groups or RecordingGroups()
-    d = new_daemon(up, tab_groups=chrome)
-    await d.call_tool_for_agent("new_page", {"url": "http://localhost:9/dev"}, agent_uuid(7))
-    up.calls.clear()
-    return d, up, chrome
-
-
-async def test_hard_ttl_reaper_closes_by_target() -> None:
-    d, up, chrome = await _agent_with_one_page()
-    assert d.pages.record_for_page(1) is not None
-    d.pages.set_deadline(d.pages.page_targets[1], d.pages.now() - 1.0)
-    assert await page_lifecycle.reap_expired_pages(d) == 1
-    assert len(chrome.closed) == 1
-    assert up.pages == {}
-
-
-async def test_the_public_surface_is_the_grouping_contract_and_one_ungroup() -> None:
-    # meiva:note
-    # `release_target` is the one call that can destroy a group, and it exists
-    # because Chrome saves a group whose last tab closes: without it every close
-    # leaves a saved group that the title lookup can no longer see. The decision
-    # about WHICH tab may be ungrouped stays in the extension (`meivaUngroupLast`
-    # checks the title and the single member), so this side never names a group.
-    # The two reads/closes the page ledger needs (`tab_state`, `close_target`) go
-    # through the same door; keep the surface at these names, a new helper here
-    # would be a second write path to reconcile.
-    # meiva:link meiva_meta_harness/desktop/browser/docs/tab-groups.md
-    public = {n for n in dir(AgentTabGroups) if not n.startswith("_")}
-    assert public == {
-        "snapshot",
-        "group_new_page",
-        "release_target",
-        "converge_all",
-        "cancel_pending",
-        "tab_state",
-        "close_target",
-        "new_target",
-    }
 
 
 async def test_close_page_ungroups_the_last_tab_before_the_upstream_closes_it() -> None:

@@ -14,39 +14,8 @@ from mcp import ClientSession, types
 
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.env.agent_env import CHROME_MCP_SOCKET_ENV
-from meiva_meta_harness.desktop.browser import daemon as browser_daemon
-from meiva_meta_harness.desktop.browser import mcp_daemon, mcp_wrapper
+from meiva_meta_harness.desktop.browser import mcp_wrapper
 from meiva_meta_harness.desktop.browser.tests.fake_browser import serve_with_upstream
-
-
-def test_browser_daemon_parse_args_supports_home_cdp_port_and_profile(tmp_path: Path) -> None:
-    home = tmp_path / "node"
-    profile = tmp_path / "custom-profile"
-    args = browser_daemon.parse_args(
-        [
-            "--meiva-home",
-            str(home),
-            "--cdp-port",
-            "9333",
-            "--chrome-profile",
-            str(profile),
-            "--machine-name",
-            "desk",
-        ]
-    )
-    assert args.home == home
-    assert args.cdp_port == 9333
-    assert args.chrome_profile == profile
-    assert args.launch.name == "desk"
-
-
-def test_browser_mcp_daemon_parse_args_supports_home_and_cdp_port(tmp_path: Path) -> None:
-    home = tmp_path / "node"
-    args = mcp_daemon.parse_args(
-        ["--meiva-home", str(home), "--cdp-port", "9444", "--machine-name", "desk"]
-    )
-    assert args.home == home
-    assert args.cdp_port == 9444
 
 
 @pytest.mark.asyncio

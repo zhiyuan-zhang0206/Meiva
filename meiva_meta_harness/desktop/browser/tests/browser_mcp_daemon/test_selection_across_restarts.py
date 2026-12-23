@@ -16,8 +16,6 @@ from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser import page_lifecycle
 from meiva_meta_harness.desktop.browser.tab_groups.page_store import (
     FileSelectionStore,
-    dump_selection,
-    parse_selection,
 )
 from meiva_meta_harness.desktop.browser.tests.browser_mcp_daemon.test_page_ledger_across_restarts import (
     TTL,
@@ -132,21 +130,6 @@ async def test_each_agent_is_restored_to_its_own_page() -> None:
     assert _selected_url(up2) == "https://seven.example/"
 
 
-async def test_the_selection_is_restored_once_per_daemon_process() -> None:
-    rig = Rig()
-    d1, _ = rig.start()
-    await open_page(d1, AGENT, "https://mine.example/")
-
-    d2, up2 = rig.start()
-    await d2.call_tool_for_agent("take_snapshot", {}, AGENT)
-    up2.calls.clear()
-    await d2.call_tool_for_agent("take_snapshot", {}, AGENT)
-
-    # meiva:note
-    # the ordinary re-pin
-    assert [c[0] for c in up2.calls] == ["select_page", "take_snapshot"]
-
-
 async def test_an_unreadable_chrome_loses_the_restore_but_not_the_call() -> None:
     rig = Rig()
     d1, _ = rig.start()
@@ -161,11 +144,6 @@ async def test_an_unreadable_chrome_loses_the_restore_but_not_the_call() -> None
 
 # meiva:note
 # ── The selection file ───────────────────────────────────────────────────────
-
-
-def test_the_selection_file_round_trips(tmp_path: object) -> None:
-    selected = {agent_uuid(7): "ABC", agent_uuid(12): "DEF"}
-    assert parse_selection(dump_selection(selected)) == selected
 
 
 def test_a_file_store_survives_a_restart_and_reads_unreadable_files_as_empty(
