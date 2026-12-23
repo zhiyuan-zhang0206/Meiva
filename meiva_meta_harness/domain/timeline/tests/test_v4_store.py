@@ -38,6 +38,10 @@ def _open_v4_db() -> sqlite3.Connection:
                 manual_unread = 0 OR (manual_unread = 1 AND manual_generation > 0)
             )
         ) STRICT;
+        CREATE TABLE user_chat_visibility (
+            singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+            hidden INTEGER NOT NULL CHECK (hidden IN (0, 1))
+        ) STRICT;
         """
         + TIMELINE_V4_TABLES_DDL
         + HOST_PROJECTED_TURNS_V4_DDL

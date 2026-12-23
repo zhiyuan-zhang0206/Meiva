@@ -15,7 +15,6 @@ import {
 import { LiveAgentTree } from "@/components/agent-sidebar/live-tree";
 import { AGENT_ACTIVITIES, RowActivity } from "@/components/agents/row-activity";
 import { Section } from "@/components/inspector/inspector-section";
-import { useShowHiddenAgents } from "@/lib/agents/show-hidden";
 import { activeLiveSubagents, visibleAgentTree, type LiveNode } from "@/lib/agents/live-tree";
 import { agentLivenessState, isAgentActive, isAgentUuid, isAgentWorking, liveConversationAddress, type AgentLivenessState, type AgentUuid, type LiveConversationLink, type LiveShell, type LiveSubagent } from "@/lib/contracts/types";
 import { useNow } from "@/lib/format/now/use-now";
@@ -44,10 +43,9 @@ export function SubagentsSection({ workers: liveWorkers, onInspectActivity }: {
 }) {
   const liveChat = useLiveChatView();
   const activeId = useStore((state) => state.activeId);
-  const [showHidden] = useShowHiddenAgents();
   const continuation = liveChat?.continuation;
   const roster = liveChat?.agents;
-  const tree = useMemo(() => visibleAgentTree(roster ?? [], showHidden), [roster, showHidden]);
+  const tree = useMemo(() => visibleAgentTree(roster ?? []), [roster]);
   const selectedAgent = isAgentUuid(activeId) ? activeId :
     continuation?.address === activeId ? continuation.agent :
       roster?.find((agent) => liveConversationAddress(agent) === activeId)?.agent;

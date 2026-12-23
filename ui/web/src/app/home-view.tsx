@@ -51,7 +51,6 @@ type ComposerSlot = ComponentType<ComponentProps<typeof ComposerComponent>>;
 type UploadButtonSlot = ComponentType<ComponentProps<typeof UploadButtonComponent>>;
 
 type StoreView = Pick<Store, "focusComposer" | "composerFocusToken" | "setMobileSidebarOpen"> & {
-  readonly showHiddenLiveAgents?: boolean;
   readonly selectAgent?: (agent: AgentUuid) => void;
   readonly creatingAgent?: boolean;
   readonly setActiveId?: Store["setActiveId"];
@@ -337,9 +336,8 @@ function HomeContent({
       resumed.agent,
       liveAgents ?? NO_LIVE_AGENTS,
       resumed.inspector?.subagents,
-      store.showHiddenLiveAgents === true,
     );
-  }, [liveAgents, resumed, store.showHiddenLiveAgents]);
+  }, [liveAgents, resumed]);
   const dockSlotRef = useRef<HTMLDivElement>(null);
   const bottomDockRef = useRef<HTMLDivElement>(null);
   const [bottomOverlayHeight, setBottomOverlayHeight] = useState(0);

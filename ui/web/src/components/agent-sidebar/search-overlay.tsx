@@ -1,6 +1,5 @@
 "use client";
 
-import { useShowHiddenAgents } from "@/lib/agents/show-hidden";
 import { Search, X } from "lucide-react";
 import { useEffect } from "react";
 
@@ -9,7 +8,7 @@ import { liveConversationLabel, type ConversationAddress, type LiveConversationL
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
-import { compareNewestFirst } from "@/lib/agents/live-tree";
+import { compareByAlias } from "@/lib/agents/live-tree";
 import { useSelectLiveRow } from "./live-tree";
 import { SEARCH_AGENTS } from "@/lib/shared-copy";
 
@@ -30,7 +29,6 @@ export function SearchOverlay({
   liveAgents?: readonly LiveConversationLink[];
   onSelectLive?: (id: ConversationAddress) => void;
 }) {
-  const [showHidden] = useShowHiddenAgents();
   const selectLiveRow = useSelectLiveRow();
   const query = searchQuery.trim().slice(0, MAX_QUERY_LENGTH);
 
@@ -48,9 +46,9 @@ export function SearchOverlay({
 
   const term = query.toLowerCase();
   const liveResults = (liveAgents ?? []).filter((agent) =>
-    (showHidden || !agent.chat_view?.hidden) &&
+    !agent.chat_view?.hidden &&
     (agent.agent.includes(term) || liveConversationLabel(agent).toLowerCase().includes(term))
-  ).sort(compareNewestFirst);
+  ).sort(compareByAlias);
   const reportNoMatch = liveResults.length === 0;
 
   return (

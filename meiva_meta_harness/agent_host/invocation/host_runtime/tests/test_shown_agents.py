@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
@@ -23,6 +24,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.se
     background,
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
+from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
 
 from ..host_local_api import HostLocalAPI, LocalRosterSnapshot, roster_answer
 from ..user_views.chat_view import write_chat_view
@@ -120,6 +122,18 @@ async def test_a_born_hidden_agent_the_user_shows_gets_its_own_row(tmp_path: Pat
     hidden_again = await host.roster()
     assert set(hidden_again) == {_PARENT}
     assert _hidden_workers(hidden_again[_PARENT]) == counted
+
+
+async def test_a_born_hidden_agent_with_a_new_message_gets_its_own_row(tmp_path: Path) -> None:
+    host = _Host(tmp_path, born_displayed=False)
+    assert set(await host.roster()) == {_PARENT}
+
+    with host.writes.local_turn_transaction(_CHILD, write=True) as (conn, _):
+        _ = append_inline_publication(conn, "news", "Finished", created_at=datetime.now(UTC))
+
+    rows = await host.roster()
+    assert _hidden_flag(rows[_CHILD]) is False
+    assert json.dumps(rows[_CHILD]["parent"]).count(str(_PARENT)) == 1
 
 
 async def test_an_agent_born_shown_keeps_its_row_when_the_user_hides_it(tmp_path: Path) -> None:

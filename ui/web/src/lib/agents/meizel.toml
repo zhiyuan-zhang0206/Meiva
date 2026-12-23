@@ -1,4 +1,4 @@
-exports = ["live-tree.ts", "show-hidden.ts", "sidebar-stats.ts", "use-conversation-selection.ts", "use-pending-messages.ts"]
+exports = ["live-tree.ts", "sidebar-stats.ts", "use-conversation-selection.ts", "use-pending-messages.ts"]
 
 [uses]
 "live-tree.test.ts" = ["live-tree.ts"]

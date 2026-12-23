@@ -8,7 +8,6 @@ import { Composer } from "@/components/conversation/composer";
 import { UploadButton } from "@/components/conversation/upload-button";
 import { NewAgentView } from "@/components/new-agent";
 import { HeaderBar } from "@/components/shell/header-bar";
-import { useShowHiddenAgents } from "@/lib/agents/show-hidden";
 import { FocusReporter } from "@/lib/focus/focus-reporter";
 import type { AgentUuid } from "@/lib/contracts/types";
 import { useLiveChatView } from "@/lib/transport/transport-context";
@@ -58,7 +57,6 @@ function HomePageWiring({ bfcacheId, selectedAddress }: {
   const focusComposer = useStore((state) => state.focusComposer);
   const composerFocusToken = useStore((state) => state.composerFocusToken);
   const setMobileSidebarOpen = useStore((state) => state.setMobileSidebarOpen);
-  const [showHiddenLiveAgents] = useShowHiddenAgents();
   const creatingAgent = useStore((state) => state.creatingAgent);
   const setActiveId = useStore((state) => state.setActiveId);
   const selectAgent = useCallback((agent: AgentUuid) => {
@@ -71,8 +69,8 @@ function HomePageWiring({ bfcacheId, selectedAddress }: {
   const [sidebarOpen, setSidebarOpen] = useSidebarOpen();
   const [contextPanelOpen, setContextPanelOpen] = useContextPanelOpen();
   const store = useMemo(
-    () => ({ focusComposer, composerFocusToken, setMobileSidebarOpen, showHiddenLiveAgents, selectAgent, creatingAgent, setActiveId }),
-    [focusComposer, composerFocusToken, setMobileSidebarOpen, showHiddenLiveAgents, selectAgent, creatingAgent, setActiveId],
+    () => ({ focusComposer, composerFocusToken, setMobileSidebarOpen, selectAgent, creatingAgent, setActiveId }),
+    [focusComposer, composerFocusToken, setMobileSidebarOpen, selectAgent, creatingAgent, setActiveId],
   );
   const sidebar = useMemo(
     () => ({ open: sidebarOpen, setOpen: setSidebarOpen }),

@@ -29,6 +29,7 @@ from base.api_contracts.conversation.timeline_v4 import (
     can_transition_status,
 )
 from base.host.boundary.untyped import object_of, object_sequence
+from meiva_meta_harness.domain.timeline.user_view import show_if_unread
 from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_visibility
 
 
@@ -378,6 +379,21 @@ def _read_before_page(
     return TimelinePageResult(head_seq, head_rev, tuple(kept_asc), next_before, None)
 
 
+def _is_for_user(item: TimelineItemV4) -> bool:
+    """Whether this assistant message counts towards what the user has not read."""
+    return (
+        evaluate_assistant_visibility(item).user_facing
+        or item.body_state is TimelineBodyState.UNAVAILABLE
+    )
+
+
+def _show_new_message(conn: sqlite3.Connection, item: TimelineItemV4) -> TimelineItemV4:
+    """Show the Agent to the user when the written row is a message they have not read."""
+    if item.kind is TimelineItemKind.ASSISTANT_MESSAGE and _is_for_user(item):
+        show_if_unread(conn, int(item.seq))
+    return item
+
+
 class TimelineStoreV4:
     """Stateless repository over the Timeline v4 tables on a caller-supplied connection."""
 
@@ -453,7 +469,7 @@ class TimelineStoreV4:
         )
         match row:
             case (int() as seq,) if seq > 0:
-                return TimelineItemV4(
+                written = TimelineItemV4(
                     seq=str(seq),
                     rev=str(rev),
                     item_id=item.item_id,
@@ -473,6 +489,7 @@ class TimelineStoreV4:
                     inbox_id=item.inbox_id,
                     meta=item.meta,
                 )
+                return _show_new_message(conn, written)
             case _:
                 raise RuntimeError("Malformed RETURNING seq from timeline_items insert")
 
@@ -565,7 +582,7 @@ class TimelineStoreV4:
                 item.item_id,
             ),
         )
-        return existing.model_copy(
+        written = existing.model_copy(
             update={
                 "seq": str(target_seq),
                 "rev": str(rev),
@@ -584,6 +601,7 @@ class TimelineStoreV4:
                 "meta": item.meta,
             }
         )
+        return _show_new_message(conn, written)
 
     def move_before(self, conn: sqlite3.Connection, item_id: str, successor_id: str) -> None:
         """Put a row that stands after `successor_id` directly before it.
@@ -704,10 +722,7 @@ class TimelineStoreV4:
                 return None
             for raw in raw_rows:
                 item, _ = _row_to_item(raw)
-                if (
-                    evaluate_assistant_visibility(item).user_facing
-                    or item.body_state is TimelineBodyState.UNAVAILABLE
-                ):
+                if _is_for_user(item):
                     return item
                 before_seq = int(item.seq)
             if len(raw_rows) < _ASSISTANT_SCAN_BATCH:

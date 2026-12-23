@@ -52,5 +52,5 @@ and prefetch triggers, and when tokenization runs — has its own node:
 
 ## Settings / Auth
 
-- The Settings modal and its panels: [Settings modal](control-page-load.md). The host keeps no viewer preferences; the one Display toggle (show hidden agents) is session state in the store.
+- The Settings modal and its panels: [Settings modal](control-page-load.md). The host keeps no viewer preferences.
 - **AuthGuard** (`components/auth/`) wraps all pages, showing a password login page when unauthenticated; `auth-context` shared via React Context; on mount `/api/auth/check` decides the session, keeping `status === "loading"` and retrying with backoff on transient restart/proxy errors (while failing closed on `{ authenticated: false }` or non-retryable `401`/`403`).

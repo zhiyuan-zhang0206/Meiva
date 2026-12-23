@@ -105,6 +105,7 @@ async function readSigned(
       code === "file_invalid_request" ? "This file path or request is invalid." :
       code === "file_changed" ? "The file changed while it was being read. Try again." :
       code === "request_verification_failed" ? "The node could not verify the Chat request." :
+      code === "open_question" ? "Answer or skip the open question before hiding the agent." :
       createAgent && details?.error ? details.error :
       response.status === 401 ? "Sign in to view these conversations." :
       response.status === 403 ? (files ? "This file is not readable." : "This Chat request is not permitted.") :

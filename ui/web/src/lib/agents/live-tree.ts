@@ -14,17 +14,25 @@ export interface LiveNode {
   readonly children: LiveNode[];
 }
 
-/** Newest Agent first: a UUIDv7 starts with its birth time. Numbers say nothing about age. */
-export function compareNewestFirst(a: { agent: AgentUuid }, b: { agent: AgentUuid }): number {
+type Ordered = Pick<LiveConversationLink, "agent" | "alias">;
+
+/** Highest alias first. Agents without one follow, newest first: a UUIDv7 starts with its birth
+ *  time. An alias is a canonical decimal string that may exceed a safe integer, so the longer one
+ *  is the higher one. */
+export function compareByAlias(a: Ordered, b: Ordered): number {
+  const left = a.alias ?? "";
+  const right = b.alias ?? "";
+  if (left.length !== right.length) return right.length - left.length;
+  if (left !== right) return left > right ? -1 : 1;
   if (a.agent === b.agent) return 0;
   return a.agent > b.agent ? -1 : 1;
 }
 
-export function visibleAgentTree(agents: readonly LiveConversationLink[], showHidden: boolean) {
+export function visibleAgentTree(agents: readonly LiveConversationLink[]) {
   const byAgent = new Map(agents.map((link) => [link.agent, link]));
   const nodes = new Map<AgentUuid, LiveNode>();
-  for (const link of agents.toSorted(compareNewestFirst)) {
-    if (showHidden || !link.chat_view?.hidden) {
+  for (const link of agents.toSorted(compareByAlias)) {
+    if (!link.chat_view?.hidden) {
       nodes.set(link.agent, { link, children: [] });
     }
   }
@@ -86,9 +94,8 @@ export function collectActiveDescendants(
   agent: AgentUuid,
   roster: readonly LiveConversationLink[],
   liveWorkers: readonly LiveSubagent[] | undefined,
-  showHidden: boolean,
 ): DockDescendant[] {
-  const tree = visibleAgentTree(roster, showHidden);
+  const tree = visibleAgentTree(roster);
   const treeLinks: LiveConversationLink[] = [];
   collectActiveTreeLinks(tree.nodes.get(agent)?.children ?? [], treeLinks);
   const seen = new Set<AgentUuid>(treeLinks.map((link) => link.agent));

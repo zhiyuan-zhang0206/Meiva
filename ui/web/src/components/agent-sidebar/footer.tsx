@@ -4,8 +4,6 @@ import {
   Activity,
   AlertTriangle,
   BarChart3,
-  Eye,
-  EyeOff,
   RotateCw,
   Settings,
 } from "lucide-react";
@@ -15,7 +13,6 @@ import { useRef, useState } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { WindowSelect } from "@/components/agents/window-select";
-import { useShowHiddenAgents } from "@/lib/agents/show-hidden";
 import { formatTokensCompact } from "@/lib/format/format-number";
 import { formatDuration } from "@/lib/format/item-summary";
 import {
@@ -284,12 +281,11 @@ export function StatusCards({
 
 // meiva:note
 // The spot an app's avatar row would occupy: Status (a chart icon that
-// opens a small popover panel) on the left, and the hidden-agents toggle and
-// Settings modal trigger on the right.
+// opens a small popover panel) on the left, and the Settings modal trigger
+// on the right.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
 export function SidebarFooter() {
   const openSettingsModal = useStore((s) => s.openSettingsModal);
-  const [showHidden, setShowHidden] = useShowHiddenAgents();
   const { windowHours, setWindowHours } = useStatsWindow();
   const [statusOpen, setStatusOpen] = useState(false);
   // meiva:note
@@ -350,14 +346,6 @@ export function SidebarFooter() {
         </Popover.Root>
 
         <div className={cn("items-center gap-0.5", FLEX)}>
-          <SidebarIconButton
-            label="Show hidden agents"
-            title="Show hidden agents"
-            aria-pressed={showHidden}
-            onClick={() => setShowHidden(!showHidden)}
-          >
-            {showHidden ? <Eye className={ICON_SIZE_CLASS} /> : <EyeOff className={ICON_SIZE_CLASS} />}
-          </SidebarIconButton>
           <SidebarIconButton
             label={SETTINGS_TITLE}
             onClick={() => openSettingsModal()}

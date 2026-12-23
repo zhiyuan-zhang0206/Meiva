@@ -3,7 +3,6 @@
 import { PanelLeft, Plus, Search, X } from "lucide-react";
 import { useCallback, useState } from "react";
 
-import { useShowHiddenAgents } from "@/lib/agents/show-hidden";
 import { useBreakpoint } from "@/lib/layout/breakpoint";
 import { useStore } from "@/lib/state/store";
 
@@ -24,7 +23,6 @@ export function AgentSidebar(props: Props) {
   // The desktop rail and the mobile drawer are mutually exclusive surfaces;
   // only the active one mounts. The rail shows at >= 768px, the drawer below it.
   const { isNarrow } = useBreakpoint();
-  const [showHidden] = useShowHiddenAgents();
 
   const activeId = useStore((s) => s.activeId);
   const setActiveId = useStore((s) => s.setActiveId);
@@ -63,7 +61,6 @@ export function AgentSidebar(props: Props) {
     onSelectLive: selectAgent,
     onInspectLiveActivity,
     isLoading: props.isLoading,
-    showHidden,
     onSearchOpen: openSearch,
     onCreateOpen: openCreate,
   };

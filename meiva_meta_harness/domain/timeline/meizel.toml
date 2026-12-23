@@ -1,8 +1,8 @@
-exports = ["mapping.py", "v4_store.py", "visibility.py"]
+exports = ["mapping.py", "user_view.py", "v4_store.py", "visibility.py"]
 
 [uses]
 "mapping.py" = ["v4_store.py"]
-"v4_store.py" = ["visibility.py"]
+"v4_store.py" = ["user_view.py", "visibility.py"]
 "tests" = ["mapping.py", "v4_store.py", "visibility.py"]
 
 [purity]

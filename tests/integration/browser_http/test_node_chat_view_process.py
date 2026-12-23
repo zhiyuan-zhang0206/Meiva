@@ -78,7 +78,8 @@ async def _exercise_chat_view(
     assert accepted["inserted"] is True and replayed["inserted"] is False
     assert accepted["inbox_id"] == replayed["inbox_id"]
     position = await _wait_for_latest_reply_seq(local)
-    assert (await _user_chat_view(remote))["unread"] is True
+    answered = await _user_chat_view(remote)
+    assert answered["unread"] is True and answered["hidden"] is False
     seen = await _write_chat_view(local, "advance_chat_seen", up_to_seq=position)
     assert seen["seen_seq"] == position
     assert (await _user_chat_view(remote))["unread"] is False

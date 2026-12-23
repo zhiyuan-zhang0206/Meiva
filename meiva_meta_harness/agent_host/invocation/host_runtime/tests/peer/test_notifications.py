@@ -476,6 +476,67 @@ async def test_questions_open_replay_withdraw_answer_and_close(tmp_path: Path) -
     assert await _snapshot(world) == NotificationSnapshot(unavailable_hosts=(), notifications=())
 
 
+def test_a_question_shows_a_born_hidden_agent_and_answering_keeps_it_shown(
+    tmp_path: Path,
+) -> None:
+    world = _World(tmp_path, {AGENT: _AgentSpec(born_display=False, label="Probe", alias=7)})
+    questions = HostQuestions(world.writes, fixed_now)
+
+    def hidden() -> bool:
+        with world.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            return read_chat_view(conn, born_displayed=False).hidden
+
+    assert hidden() is True
+    (asked,) = questions.ask(
+        AGENT,
+        AskBatch.model_validate(
+            {"questions": [{"title": "Deploy now?", "question": {"type": "text"}}]}
+        ),
+        OperationKey("ask-1"),
+        lambda _conn: None,
+    ).ids
+    assert hidden() is False
+
+    _ = questions.answer(
+        AGENT,
+        AnswerQuestions.model_validate({"expected_ids": [asked], "results": [{"id": asked}]}),
+        OperationKey("answer-1"),
+        _USER,
+        lambda _state: None,
+    )
+    assert hidden() is False
+
+
+async def test_hiding_an_agent_with_an_open_question_is_refused_with_the_reason(
+    tmp_path: Path,
+) -> None:
+    world = _World(tmp_path, {AGENT: _AgentSpec(label="Builder", alias=7)})
+    _ = HostQuestions(world.writes, fixed_now).ask(
+        AGENT,
+        AskBatch.model_validate(
+            {"questions": [{"title": "Deploy now?", "question": {"type": "text"}}]}
+        ),
+        OperationKey("ask-1"),
+        lambda _conn: None,
+    )
+
+    status, body, _ = await _routes(world).apply_user(
+        "set_chat_visibility",
+        AGENT,
+        json.dumps(
+            {
+                "agent": str(AGENT),
+                "command": {"action": "set_chat_visibility", "hidden": True},
+            }
+        ).encode(),
+        lambda _state: None,
+    )
+
+    assert status == 409, body
+    assert b'"code": "open_question"' in body
+    assert b"open question" in body
+
+
 def test_an_open_question_outlasts_reading_until_answered_or_closed(tmp_path: Path) -> None:
     world = _World(tmp_path, {AGENT: _AgentSpec(label="Builder", alias=7)})
     questions = HostQuestions(world.writes, fixed_now)
@@ -533,13 +594,17 @@ async def test_eligibility_uses_live_visibility_birth_and_active_sets(
     _publish_inline(world, AGENT, "Visible output", "a-1")
     _publish_inline(world, hidden_user, "Hidden output", "b-1")
     _publish_inline(world, born_hidden, "Probe output", "c-1")
-    _ = HostQuestions(world.writes, fixed_now).ask(
-        born_hidden,
-        AskBatch.model_validate(
-            {"questions": [{"title": "Hidden question", "question": {"type": "text"}}]}
-        ),
-        OperationKey("hidden-ask"),
-        lambda _conn: None,
+    (probe_question,) = (
+        HostQuestions(world.writes, fixed_now)
+        .ask(
+            born_hidden,
+            AskBatch.model_validate(
+                {"questions": [{"title": "Hidden question", "question": {"type": "text"}}]}
+            ),
+            OperationKey("hidden-ask"),
+            lambda _conn: None,
+        )
+        .ids
     )
     _chat_view(
         world,
@@ -548,19 +613,15 @@ async def test_eligibility_uses_live_visibility_birth_and_active_sets(
     )
     with caplog.at_level(logging.WARNING):
         snapshot = await _snapshot(world)
-    assert [item.tag for item in snapshot.notifications] == [unread_tag(AGENT)]
-    assert not any(item.kind == "question" for item in snapshot.notifications)
+    # Born hidden, then given something for the user: it notifies like any other shown Agent.
+    assert {item.tag for item in snapshot.notifications} == {
+        unread_tag(AGENT),
+        unread_tag(born_hidden),
+        question_tag(born_hidden, probe_question),
+    }
     assert not any("skipped agent" in message for message in caplog.messages)
 
-    # Born hidden, then shown by the user: it notifies like any other shown Agent.
-    _chat_view(
-        world,
-        born_hidden,
-        SetChatVisibility.model_validate({"action": "set_chat_visibility", "hidden": False}),
-    )
-    shown = {item.tag for item in (await _snapshot(world)).notifications}
-    assert unread_tag(born_hidden) in shown
-    assert any(item.kind == "question" for item in (await _snapshot(world)).notifications)
+    HostQuestions(world.writes, fixed_now).close(born_hidden, probe_question, lambda _conn: None)
     _chat_view(
         world,
         born_hidden,
@@ -575,6 +636,9 @@ async def test_eligibility_uses_live_visibility_birth_and_active_sets(
         SetChatVisibility.model_validate({"action": "set_chat_visibility", "hidden": False}),
     )
     _set_label(world, hidden_user, "Shown")
+    # Hiding marked it read: showing it again brings nothing back until it says something new.
+    assert [item.tag for item in (await _snapshot(world)).notifications] == [unread_tag(AGENT)]
+    _publish_inline(world, hidden_user, "More output", "b-2")
     snapshot = await _snapshot(world)
     assert {item.tag: item.subject for item in snapshot.notifications} == {
         unread_tag(AGENT): "#7 · Renamed",

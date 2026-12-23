@@ -19,7 +19,6 @@ export interface InnerProps {
   onSelectLive: (id: ConversationAddress) => void;
   onInspectLiveActivity?: (id: ConversationAddress, agent: AgentUuid, section: InspectorActivitySection) => void;
   isLoading: boolean;
-  showHidden: boolean;
 }
 
 

@@ -361,6 +361,16 @@ describe("live Chat transport", () => {
     await expect(client.workspace(row).content("report.md", signalled)).rejects.toMatchObject({ status, code, message });
   });
 
+  it("says why hiding an agent with an open question was refused", async () => {
+    const { client } = await connected((path) => Promise.resolve(path === rosterPath
+      ? Response.json({ agents: [live], unavailable_hosts: [] })
+      : Response.json({ code: "open_question" }, { status: 409 })));
+    const [row] = (await client.roster(signalled)).agents;
+    await expect(client.changeChatView(row, { action: "set_chat_visibility", hidden: true })).rejects.toMatchObject({
+      status: 409, code: "open_question", message: "Answer or skip the open question before hiding the agent.",
+    });
+  });
+
   it("rejects mutually exclusive beforeSeq and afterSeq pagination cursors", () => {
     expect(() => readTimelinePageV4({
       ...samplePage, next_before_seq: "10", next_after_seq: "20",
