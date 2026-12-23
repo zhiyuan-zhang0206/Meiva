@@ -53,9 +53,10 @@ from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact, read_i
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 from meiva_meta_harness.domain.upload_delivery.host_attachments import (
     AttachmentPart,
-    chat_attachment_info,
+    attachment_info,
     claim_chat_attachments,
     stage_attachment,
+    stored_file,
 )
 
 _CODEX_AGENT = UUID("01967d00-0000-7000-8000-0000000000a2")
@@ -333,8 +334,9 @@ def _attach(writes: HostLocalWrites, files: Mapping[str, bytes]) -> HostInboundF
                 data=base64.b64encode(data).decode(),
             )
             assert stage_attachment(conn, part) == len(data)
-        _ = claim_chat_attachments(conn, ids)
-        infos = [info.model_dump(mode="json") for info in chat_attachment_info(conn, ids)]
+        stored = [stored_file(conn, file_id) for file_id in ids]
+        claim_chat_attachments(conn, stored)
+        infos = [attachment_info(file).model_dump(mode="json") for file in stored]
     request = InboundRequest(
         _CODEX_AGENT,
         OriginPrincipal("user:fixture"),

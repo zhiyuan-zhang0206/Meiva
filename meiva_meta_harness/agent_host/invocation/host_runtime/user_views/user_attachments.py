@@ -30,12 +30,15 @@ from meiva_meta_harness.domain.upload_delivery.host_attachments import (
     AttachmentRequest,
     AttachmentStaged,
     AttachmentWindow,
-    chat_attachment_info,
+    StoredFile,
+    attachment_info,
     claim_chat_attachments,
-    commit_chat_attachments,
+    copy_to_workspace,
     discard_attachment,
     read_attachment,
+    read_stored,
     stage_attachment,
+    stored_file,
 )
 
 _VALUES: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
@@ -106,7 +109,11 @@ class UserAttachments:
         if len(message.attachment_ids) != len(set(message.attachment_ids)):
             raise ValueError("user attachment send requires distinct files")
         workspace = self.workspace
-        payload = await asyncio.to_thread(self._payload, message)
+        files = await asyncio.to_thread(self._files, message.attachment_ids)
+        infos = [attachment_info(file).model_dump(mode="json") for file in files]
+        payload = host_chat_payload(message.quote, infos)
+        if payload is None:
+            raise ValueError("An attachment send requires a payload")
         request = InboundRequest(
             self.agent,
             self.principal,
@@ -116,22 +123,20 @@ class UserAttachments:
             payload,
             **delivery_argument(message.delivery),
         )
-        if message.quote is not None:
-            original = await asyncio.to_thread(
-                self.writes.peer_inbound_receipt, request, commit=False, authorize=self.authorize
-            )
-            if original is not None:
-                return AttachedReceipt(original, payload)
-            if not await check_quote(message.quote):
-                raise QuoteUnavailableError("The quoted message is unavailable")
+        original = await asyncio.to_thread(
+            self.writes.peer_inbound_receipt, request, commit=False, authorize=self.authorize
+        )
+        if original is not None:
+            return AttachedReceipt(original, payload)
+        if message.quote is not None and not await check_quote(message.quote):
+            raise QuoteUnavailableError("The quoted message is unavailable")
+        if workspace is not None:
+            await asyncio.to_thread(copy_to_workspace, workspace, files, self._read)
 
         def assign(conn: Connection) -> None:
-            if workspace is not None:
-                commit_chat_attachments(conn, workspace, message.attachment_ids)
-            elif bridge_home(conn):
-                _ = claim_chat_attachments(conn, message.attachment_ids)
-            else:
+            if workspace is None and not bridge_home(conn):
                 raise OSError("workspace is unavailable")
+            claim_chat_attachments(conn, files)
 
         result = await asyncio.to_thread(
             self.writes.peer_inbound_receipt,
@@ -144,14 +149,16 @@ class UserAttachments:
             raise NotCurrentHostError("user send returned no committed receipt")
         return AttachedReceipt(result, payload)
 
-    def _payload(self, message: AttachmentSend) -> str:
+    def _files(self, ids: AttachmentIds) -> tuple[StoredFile, ...]:
         with self.writes.local_turn_transaction(
             self.agent, write=False, authorize=self.authorize
         ) as (conn, _):
             if self.workspace is None and not bridge_home(conn):
                 raise OSError("workspace is unavailable")
-            files = chat_attachment_info(conn, message.attachment_ids)
-        payload = host_chat_payload(message.quote, [file.model_dump(mode="json") for file in files])
-        if payload is None:
-            raise ValueError("An attachment send requires a payload")
-        return payload
+            return tuple(stored_file(conn, file_id) for file_id in ids)
+
+    def _read(self, file: StoredFile, offset: int) -> bytes:
+        with self.writes.local_turn_transaction(
+            self.agent, write=False, authorize=self.authorize
+        ) as (conn, _):
+            return read_stored(conn, file, offset)
