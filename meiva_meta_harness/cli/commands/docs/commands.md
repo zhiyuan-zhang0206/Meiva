@@ -21,8 +21,6 @@ subpackages hold the domains, each an independent package door:
 - `observability/` — local log rotation and retention (`logs.py`)
 - `host_render/` — the rendered-file guard (`rendered_file.py`) and the host
   preparation context (`spec.py`).
-- `firewall/` — the firewall wiring behind `meiva firewall status` /
-  `meiva firewall sync` (`firewall.py`, `firewall_command.py`, `plans/firewall_report.py`).
 
 ## Notes
 

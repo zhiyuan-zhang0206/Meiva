@@ -30,9 +30,7 @@ Two rules:
    wrong machine online.
 2. **Reachability is not trust.** Every authenticated route still requires a
    credential below. A listener answering on loopback is not proof it is
-   reachable from another host; on macOS, `meiva firewall status` audits the
-   Application Firewall against the allowlist manifest and `meiva firewall sync`
-   applies it.
+   reachable from another host.
 
 ## Credentials
 

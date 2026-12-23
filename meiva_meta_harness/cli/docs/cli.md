@@ -17,7 +17,6 @@ User inputs are described in [User database composition](../database/README.md).
 | `meiva root install` / `status` / `uninstall` | Install, inspect, or remove the resident `meiva-root` supervisor daemon (`LimitLoadToSessionType = Aqua` on macOS, `systemd --user` on Linux) |
 | `meiva start` / `stop` / `update` | Control this host, or the `--hosts` / `--all` selection, strictly via `meiva-root` HTTP (`POST /root/v1/start`, `/stop`, `/stage`, `/activate`; zero SSH) |
 | `meiva fleet status` | Health and releases of the local and peer `meiva-root` endpoints configured in `host.json` |
-| `meiva firewall status` / `meiva firewall sync` | macOS Application Firewall allowlist manifest: `status` renders each manifest purpose, glob, resolved path, and Allow/Block/Missing state; `sync` applies it (repair + prune stale rules), falling back to non-interactive `sudo -n` and reporting manual commands when elevation is required |
 
 Use `meiva root`, `meiva start/stop/update` (`--hosts` / `--all`), and `meiva fleet status` for zero-SSH
 lifecycle control over `meiva-root` (see

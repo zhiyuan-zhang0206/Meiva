@@ -1,8 +1,0 @@
-exports = ["firewall.py", "firewall_command.py", "plans"]
-
-[uses]
-"firewall.py" = ["plans"]
-"firewall_command.py" = ["firewall.py", "plans"]
-
-[purity]
-"__init__.py" = "strict"

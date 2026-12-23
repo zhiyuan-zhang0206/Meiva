@@ -34,10 +34,6 @@ The base-layer public entry points: [Base Library Entry Points](entry-points.md)
 
 ## Notes
 
-- `meiva_meta_harness/host/system/macos_firewall.py` — declarative macOS Application Firewall manifest,
-  audit, status renderer, and rootless-first reconciliation with bounded
-  `sudo -n` / manual-command fallback; see
-  [session backend](../../../meiva/support/sessions/docs/session-backend.md).
 - `base` is the bottom import layer; which package may import which is in
   [`docs/conventions/import-layering.md`](../../../docs/conventions/import-layering.md). There is no
   internal layer restriction within base.

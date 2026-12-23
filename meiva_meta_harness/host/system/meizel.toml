@@ -1,8 +1,8 @@
-exports = ["macos_firewall.py", "process_supervisor.py", "systemd_supervisor.py", "tests"]
+exports = ["process_supervisor.py", "systemd_supervisor.py", "tests"]
 
 [uses]
 "systemd_supervisor.py" = ["process_supervisor.py"]
-"tests" = ["macos_firewall.py", "process_supervisor.py", "systemd_supervisor.py"]
+"tests" = ["process_supervisor.py", "systemd_supervisor.py"]
 
 [purity]
 "__init__.py" = "strict"
