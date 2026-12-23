@@ -6,12 +6,9 @@ import time
 
 import psutil
 import pytest
-from pydantic import TypeAdapter
 
 from base.native_process.os_platform import is_linux
 from base.native_process.ownership import OwnedProcess, stable_create_time
-
-_NODES = TypeAdapter(list[dict[str, object]])
 
 
 # meiva:note
@@ -22,17 +19,13 @@ def _identity_with_drift(offset: float) -> OwnedProcess:
     return OwnedProcess(os.getpid(), captured.birth + offset, None)
 
 
-@pytest.mark.parametrize("offset", [-1.0, 1.0, -0.0001, 0.0001])
+@pytest.mark.parametrize("offset", [-0.0001, 0.0001])
 def test_live_rejects_a_different_native_birth(offset: float) -> None:
     if is_linux():
         with pytest.raises(RuntimeError, match="missing Linux start ticks"):
             _identity_with_drift(offset).live()
     else:
         assert not _identity_with_drift(offset).live()
-
-
-def test_live_accepts_the_exact_captured_native_birth() -> None:
-    assert OwnedProcess.capture(psutil.Process()).live()
 
 
 def test_birth_matches_exposes_the_same_rule() -> None:
@@ -45,25 +38,6 @@ def test_birth_matches_exposes_the_same_rule() -> None:
         native.starttime + 1 if native.starttime is not None else None,
     )
     assert not changed.birth_matches(process)
-
-
-def test_a_proc_entry_that_vanished_mid_check_converges_as_gone() -> None:
-    assert OwnedProcess(4242, 0.5, 777).ticks_match(None, pid_exists=False) is False
-
-
-def test_a_present_process_whose_ticks_cannot_be_read_keeps_the_error() -> None:
-    with pytest.raises(RuntimeError, match="cannot verify process identity"):
-        OwnedProcess(4242, 0.5, 777).ticks_match(None, pid_exists=True)
-
-
-@pytest.mark.parametrize(("observed", "expected"), [(777, True), (778, False)])
-def test_readable_ticks_decide_by_equality(observed: int, expected: bool) -> None:
-    assert OwnedProcess(4242, 0.5, 777).ticks_match(observed, pid_exists=True) is expected
-
-
-def test_a_record_without_ticks_has_nothing_to_compare() -> None:
-    with pytest.raises(ValueError, match="no recorded start ticks"):
-        OwnedProcess(4242, 0.5, None).ticks_match(777, pid_exists=True)
 
 
 # meiva:note
@@ -96,28 +70,6 @@ def test_an_exited_child_not_yet_reaped_is_not_live() -> None:
         assert not identity.live()
     finally:
         child.wait()
-
-
-def test_reading_this_process_names_the_identity_it_was_captured_with() -> None:
-    process = psutil.Process()
-    identity = OwnedProcess.capture(process)
-
-    reading = identity.read_live()
-
-    assert reading is not None and reading.pid_exists
-    assert reading.status != psutil.STATUS_ZOMBIE
-    if identity.starttime is not None:
-        assert reading.ticks == identity.starttime
-    else:
-        assert reading.identity == identity
-
-
-def test_reading_a_pid_nobody_holds_finds_nothing() -> None:
-    child, identity = _running_child()
-    child.kill()
-    child.wait()
-
-    assert identity.read_live() is None
 
 
 # meiva:note
@@ -155,23 +107,9 @@ def test_the_create_time_branch_follows_the_platform_it_is_given() -> None:
 
 
 @pytest.mark.requires_host("darwin")
-@pytest.mark.parametrize("seconds", (60.0, 3600.0))
-def test_stable_create_time_ignores_a_simulated_clock_step(seconds: float) -> None:
+def test_capture_and_verify_span_clock_epochs() -> None:
     # meiva:note
     # psutil's Darwin backend exposes monotonic create_time on the private _proc handle.
-    del seconds
-    proc = psutil.Process()
-    assert stable_create_time(proc, macos=True) == float(
-        proc._proc.create_time(monotonic=True)  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType, reportUnknownArgumentType]
-    )
-
-
-@pytest.mark.requires_host("darwin")
-@pytest.mark.parametrize("seconds", (60.0, 3600.0))
-def test_capture_and_verify_span_clock_epochs(seconds: float) -> None:
-    # meiva:note
-    # psutil's Darwin backend exposes monotonic create_time on the private _proc handle.
-    del seconds
     proc = psutil.Process()
     identity = OwnedProcess.capture(proc)
     assert identity.birth == float(

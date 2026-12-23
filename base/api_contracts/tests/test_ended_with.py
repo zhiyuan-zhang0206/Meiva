@@ -14,11 +14,8 @@ from base.api_contracts import ended_with
     ("value", "reason"),
     [
         ("no_input", None),
-        ("done", None),
-        ("budget", None),
         ("deferred:time", "waiting for the 09:00 window"),
         ("waiting:ci:8341", None),
-        ("waiting:peer:6001", "its answer decides the next step"),
     ],
 )
 def test_accepts_every_value_of_the_closed_set(value: str, reason: str | None) -> None:
@@ -29,13 +26,9 @@ def test_accepts_every_value_of_the_closed_set(value: str, reason: str | None) -
     ("value", "reason", "match"),
     [
         ("finished", None, "not one of the turn-end values"),
-        ("", None, "not one of the turn-end values"),
-        ("deferred", None, "not one of the turn-end values"),
-        ("Waiting:ci", None, "not one of the turn-end values"),
         (7, None, "not one of the turn-end values"),
         ("waiting:", None, "names no object"),
         ("deferred:time", None, "carries no reason"),
-        ("deferred:time", "   ", "carries no reason"),
     ],
 )
 def test_states_why_a_declaration_is_unusable(

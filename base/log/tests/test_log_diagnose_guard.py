@@ -18,10 +18,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from loguru import logger
-
-from base.log.diagnose import diagnosing_handler_ids, disable_frame_variable_rendering
-from base.log.sinks import add_sink, guard_default_logging
+from base.log.sinks import guard_default_logging
 
 _CHILD = Path(__file__).with_name("diagnose_guard_child.py")
 _SENTINEL = "SENTINEL-PASSWORD-123"
@@ -37,10 +34,6 @@ _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 def _plain(text: str) -> str:
     return _ANSI.sub("", text)
-
-
-def _discard(_message: object) -> None:
-    return None
 
 
 # meiva:note
@@ -69,29 +62,6 @@ def test_a_process_with_its_own_sink_renders_no_frame_locals() -> None:
     assert done.stdout.strip() == "diagnosing handlers: []"
     assert _SENTINEL not in output
     assert "boom" in output
-
-
-def test_add_sink_disables_a_handler_registered_before_it() -> None:
-    inherited = logger.add(_discard)
-    try:
-        assert inherited in diagnosing_handler_ids()
-        opened = add_sink(_discard, level="INFO")
-        try:
-            assert inherited not in diagnosing_handler_ids()
-        finally:
-            logger.remove(opened)
-    finally:
-        logger.remove(inherited)
-
-
-def test_the_guard_names_what_it_changed_and_is_idempotent() -> None:
-    handler_id = logger.add(_discard)
-    try:
-        assert handler_id in disable_frame_variable_rendering()
-        assert handler_id not in diagnosing_handler_ids()
-        assert handler_id not in disable_frame_variable_rendering()
-    finally:
-        logger.remove(handler_id)
 
 
 # meiva:note

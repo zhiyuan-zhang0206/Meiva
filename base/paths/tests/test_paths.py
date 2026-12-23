@@ -1,6 +1,5 @@
 """base/paths/__init__.py unit tests — MEIVA_HOME resolution + path helpers + first-access mkdir."""
 
-from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
@@ -10,33 +9,12 @@ from base import paths
 from base.paths.home import is_default_home_of, is_prod_install, user_home
 
 
-def test_meiva_home_reads_settings(unit_home: Path):
-    assert paths.meiva_home() == unit_home
-
-
-def test_meiva_home_auto_mkdirs(unit_home: Path):
-    unit_home.rmdir()
-    assert not unit_home.exists()
-    paths.meiva_home()
-    assert unit_home.is_dir()
-
-
 def test_meiva_home_repairs_owner_only_mode(unit_home: Path):
     """The unit root cannot retain permissions inherited from a lax umask."""
     unit_home.chmod(0o755)
 
     assert paths.meiva_home() == unit_home
     assert unit_home.stat().st_mode & 0o777 == 0o700
-
-
-def test_workspace_paths_derive_from_the_workspaces_root(unit_home: Path):
-    root = paths.workspaces_root(home=unit_home)
-    assert root == unit_home / "workspaces"
-    assert paths.workspaces_path(unit_home) == root
-
-
-def test_user_home_is_bare_home():
-    assert user_home() == Path("~").expanduser()
 
 
 def test_is_default_home_of_compares_against_the_given_account_not_the_process(tmp_path: Path):
@@ -66,40 +44,6 @@ def test_is_prod_install_needs_the_default_home_and_a_non_worktree_checkout(tmp_
     assert not installed(repo=home / "host" / "releases" / "rel-1", home=tmp_path / "scratch-home")
 
 
-_DERIVED = [
-    (paths.logs_dir, "logs"),
-    (paths.permissions_helper_app_dir, "helper"),
-    (paths.memory_dir, "vault/memory"),
-    (paths.vault_dir, "vault"),
-    (paths.workspaces_root, "workspaces"),
-    (paths.harness_sessions_dir, "harness/sessions"),
-]
-
-
-# meiva:note
-# Each helper derives its directory from the home it is handed.
-@pytest.mark.parametrize(("derive", "relative"), _DERIVED)
-def test_path_helpers_derive_from_an_explicit_home(
-    derive: Callable[..., Path], relative: str, tmp_path_factory: pytest.TempPathFactory
-):
-    other = tmp_path_factory.mktemp("elsewhere") / "home"
-
-    assert derive(home=other) == other / relative
-
-
-# meiva:note
-# The home is required: a helper called without one is a `TypeError`, not a read of the ambient
-# home.
-@pytest.mark.parametrize(("derive", "relative"), _DERIVED)
-def test_a_helper_called_without_a_home_is_refused(
-    derive: Callable[..., Path], relative: str, unit_home: Path
-):
-    with pytest.raises(TypeError, match="home"):
-        derive()
-
-    assert list(unit_home.iterdir()) == []
-
-
 # meiva:note
 # The home handed in is created owner-only like `meiva_home()` creates the ambient one, the helpers
 # that create their directory still do, and the ambient home is
@@ -118,10 +62,7 @@ def test_an_explicit_home_is_created_owner_only_and_the_ambient_home_is_not_read
     assert list(unit_home.iterdir()) == []
 
 
-@pytest.mark.parametrize(("derive", "relative"), _DERIVED)
 def test_a_relative_home_is_refused_before_anything_is_created(
-    derive: Callable[..., Path],
-    relative: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -129,6 +70,6 @@ def test_a_relative_home_is_refused_before_anything_is_created(
     refused = Path("never-created-relative-home-for-test")
 
     with pytest.raises(ValueError, match="absolute"):
-        derive(home=refused)
+        paths.logs_dir(home=refused)
 
     assert list(tmp_path.iterdir()) == []

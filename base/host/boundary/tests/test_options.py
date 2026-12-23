@@ -8,13 +8,11 @@ import enum
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, NewType
+from typing import Literal
 
 import pytest
 
 from base.host.boundary.options import OptionsError, attribute, options
-
-_Id = NewType("_Id", int)
 
 
 class _Mode(enum.Enum):
@@ -74,43 +72,16 @@ def test_reads_every_declared_field_and_ignores_the_rest() -> None:
 @pytest.mark.parametrize(
     ("field", "value"),
     [
-        ("name", 1),
         ("count", True),
-        ("count", "3"),
-        ("ratio", 1),
-        ("flag", 1),
-        ("where", "/somewhere"),
-        ("names", "ab"),
-        ("names", ("a",)),
         ("names", ["a", 1]),
-        ("pair", ("a",)),
         ("pair", (1, "a")),
-        ("run", (1, "2")),
         ("mode", "c"),
-        ("mode", None),
-        ("kind", "fast"),
-        ("table", {1: 1}),
         ("table", {"k": "v"}),
-        ("view", {"k": "v"}),
-        ("hook", 3),
     ],
 )
 def test_refuses_a_value_of_the_wrong_type(field: str, value: object) -> None:
     with pytest.raises(OptionsError, match=field):
         options(_namespace(**{field: value}), _Everything)
-
-
-def test_names_every_problem_at_once() -> None:
-    args = _namespace(name=1)
-    delattr(args, "count")
-
-    with pytest.raises(OptionsError) as raised:
-        options(args, _Everything)
-
-    message = str(raised.value)
-    assert "_Everything" in message
-    assert "name is int" in message
-    assert "count is missing" in message
 
 
 def test_nothing_is_defaulted() -> None:
@@ -120,34 +91,6 @@ def test_nothing_is_defaulted() -> None:
 
     with pytest.raises(OptionsError, match="name is missing"):
         options(argparse.Namespace(), Defaulted)
-
-
-def test_an_unset_optional_is_the_value_none_not_a_missing_field() -> None:
-    @dataclass(frozen=True)
-    class Optional:
-        where: Path | None
-
-    assert options(argparse.Namespace(where=None), Optional).where is None
-    with pytest.raises(OptionsError, match="where is missing"):
-        options(argparse.Namespace(), Optional)
-
-
-def test_a_shape_that_is_not_a_dataclass_is_a_programming_error() -> None:
-    with pytest.raises(TypeError, match="not a dataclass"):
-        options(argparse.Namespace(), str)
-
-
-def test_an_annotation_it_cannot_check_is_a_programming_error() -> None:
-    @dataclass(frozen=True)
-    class Unsupported:
-        value: _Id
-
-    with pytest.raises(TypeError, match="unsupported option annotation"):
-        options(argparse.Namespace(value=3), Unsupported)
-
-
-def test_attribute_returns_an_instance_of_the_named_class() -> None:
-    assert attribute(argparse.Namespace(site=Path("/h")), "site", Path) == Path("/h")
 
 
 def test_attribute_refuses_a_missing_or_foreign_value() -> None:

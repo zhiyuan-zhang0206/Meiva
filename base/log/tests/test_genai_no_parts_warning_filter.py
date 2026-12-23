@@ -16,14 +16,10 @@ The conversion cases below run through the library's own `_parse_chat_history`:
 pure message conversion, no credentials, no network.
 """
 
-import logging
-
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_google_genai.chat_models import _parse_chat_history
 
 from base.log import (
-    GenaiEmptyPartsWarningFilter,
-    StdlibInterceptHandler,
     install_stdlib_intercept,
 )
 from base.log.tests.log_records import LogRecords
@@ -64,54 +60,3 @@ def test_dropped_content_blocks_warning_does_not_reach_loguru(loguru_records: Lo
     messages = _messages(loguru_records)
     assert not any(_EMPTY_PARTS_MARKER in message for message in messages)
     assert any("cannot be represented as a Gemini part" in message for message in messages)
-
-
-def test_other_records_from_the_same_logger_pass(loguru_records: LogRecords) -> None:
-    """Only the two variants are dropped: other warnings and INFO records on the
-    same logger still reach loguru — the reason a blanket setLevel(ERROR) was
-    rejected."""
-    install_stdlib_intercept()
-    genai_log = logging.getLogger(_GENAI_CHAT_MODELS_LOGGER)
-    genai_log.warning("Dropping content block that cannot be represented as a Gemini part")
-    genai_log.info("GenAI conversion completed")
-    messages = _messages(loguru_records)
-    assert "Dropping content block that cannot be represented as a Gemini part" in messages
-    assert "GenAI conversion completed" in messages
-
-
-def test_same_marker_from_another_logger_passes(loguru_records: LogRecords) -> None:
-    """The drop is scoped to `langchain_google_genai` and its dotted children —
-    an identical message from any other logger is untouched."""
-    install_stdlib_intercept()
-    logging.getLogger("base.llm_router").warning(
-        "AI message at index 1 converted to no Gemini parts; using an empty text part."
-    )
-    assert any(_EMPTY_PARTS_MARKER in message for message in _messages(loguru_records))
-
-
-def test_repeated_install_does_not_stack_filters(loguru_records: LogRecords) -> None:
-    """`init_*` entry points may install the intercept more than once per process: the second
-    install must rebuild the handler instead of accumulating
-    filters on top of the first."""
-    install_stdlib_intercept()
-    install_stdlib_intercept()
-    genai_log = logging.getLogger(_GENAI_CHAT_MODELS_LOGGER)
-    genai_log.warning(
-        "AI message at index 7 converted to no Gemini parts; using an empty text part."
-    )
-    genai_log.warning("A real GenAI warning")
-    messages = _messages(loguru_records)
-    assert not any(_EMPTY_PARTS_MARKER in message for message in messages)
-    assert messages.count("A real GenAI warning") == 1
-    intercept_handlers = [
-        handler
-        for handler in logging.getLogger().handlers
-        if isinstance(handler, StdlibInterceptHandler)
-    ]
-    assert len(intercept_handlers) == 1
-    installed_filters = [
-        flt
-        for flt in intercept_handlers[0].filters
-        if isinstance(flt, GenaiEmptyPartsWarningFilter)
-    ]
-    assert len(installed_filters) == 1

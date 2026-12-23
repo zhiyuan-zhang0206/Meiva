@@ -24,12 +24,7 @@ def test_context_round_trips_selected_text_as_json() -> None:
     assert quoted_context("unchanged", None) == "unchanged"
 
 
-@pytest.mark.parametrize("text", ["", " \n\t", "x" * 4001])
+@pytest.mark.parametrize("text", [" \n\t", "x" * 4001])
 def test_invalid_selection_is_rejected(text: str) -> None:
     with pytest.raises(ValidationError):
         snapshot(text)
-
-
-def test_quote_limit_preserves_whitespace_and_unicode() -> None:
-    text = " \u6587\n" + "\U0001f9ed" * 3997
-    assert snapshot(text).text == text

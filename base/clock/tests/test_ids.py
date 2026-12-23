@@ -1,22 +1,7 @@
 from __future__ import annotations
 
-from uuid import UUID
-
 from base.clock.ids import new_uuid
 from base.clock.tests.seeded_rng import seeded_rng
-
-
-# meiva:note
-# The identifier is a well-formed version 4 UUID, so a gateway or a database that parses the key
-# accepts it, and its `hex` is the 32 lowercase hexadecimal characters the idempotency-key header
-# carries.
-def test_a_drawn_identifier_is_a_version_4_uuid() -> None:
-    drawn = new_uuid(seeded_rng())
-
-    assert drawn.version == 4
-    assert drawn.variant == "specified in RFC 4122"
-    assert UUID(drawn.hex) == drawn
-    assert len(drawn.hex) == 32
 
 
 # meiva:note

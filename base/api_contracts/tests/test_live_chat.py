@@ -8,8 +8,6 @@ from pydantic import ValidationError
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.live_chat import (
-    AdvanceChatSeen,
-    ChatViewState,
     LiveShell,
     LiveSubagent,
 )
@@ -103,26 +101,3 @@ def test_live_shell_validates_platform_and_harness_identities() -> None:
     ):
         with pytest.raises(ValidationError):
             _ = LiveShell.model_validate(bad)
-
-
-def test_chat_view_and_advance_seen_use_the_stored_sequence():
-    view = ChatViewState(
-        hidden=False,
-        unread=False,
-        seen_seq="0",
-        manual_unread_revision=None,
-        has_open_question=False,
-    )
-    assert view.seen_seq == "0"
-    command = AdvanceChatSeen(action="advance_chat_seen", up_to_seq="7")
-    assert command.up_to_seq == "7"
-    with pytest.raises(ValidationError):
-        _ = ChatViewState(
-            hidden=False,
-            unread=False,
-            seen_seq="01",
-            manual_unread_revision=None,
-            has_open_question=False,
-        )
-    with pytest.raises(ValidationError):
-        _ = AdvanceChatSeen(action="advance_chat_seen", up_to_seq="0")

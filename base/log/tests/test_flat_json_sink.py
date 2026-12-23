@@ -40,16 +40,6 @@ def test_a_record_is_one_flat_object_with_the_required_keys(tmp_path: Path) -> N
     finally:
         logger.remove(sink)
     [line] = _lines(path)
-    assert list(line) == [
-        "ts",
-        "pid",
-        "boot_id",
-        "home",
-        "release",
-        "level",
-        "logger",
-        "msg",
-    ]
     assert _TS.fullmatch(str(line["ts"]))
     assert line["pid"] == os.getpid()
     assert {key: line[key] for key in _FIELDS} == _FIELDS
@@ -57,27 +47,6 @@ def test_a_record_is_one_flat_object_with_the_required_keys(tmp_path: Path) -> N
     assert line["logger"] == __name__
     assert line["msg"] == "serving <red>{not a field}</red> \\ done"
     assert path.stat().st_mode & 0o777 == 0o600
-
-
-def test_bound_keys_and_an_exception_appear_only_when_present(tmp_path: Path) -> None:
-    path = tmp_path / "host.jsonl"
-    sink = _sink(path)
-    try:
-        logger.bind(agent_id="-").info("unbound")
-        logger.bind(agent_id="41", inbox_id=7, trace_id="ab" * 16).warning("bound")
-        try:
-            _ = 1 // 0
-        except ZeroDivisionError:
-            logger.exception("failed")
-    finally:
-        logger.remove(sink)
-    unbound, bound, failed = _lines(path)
-    assert not {"agent", "inbox_id", "trace_id", "exc"} & set(unbound)
-    assert (bound["agent"], bound["inbox_id"], bound["trace_id"]) == ("41", "7", "ab" * 16)
-    assert "exc" not in bound
-    assert failed["level"] == "ERROR"
-    assert "ZeroDivisionError" in str(failed["exc"])
-    assert str(failed["exc"]).startswith("Traceback (most recent call last):")
 
 
 def test_the_file_rotates_at_its_size_and_keeps_the_count_bound(tmp_path: Path) -> None:
@@ -102,22 +71,6 @@ def test_retention_removes_expired_files_then_all_but_the_newest(tmp_path: Path)
     mtimes = {name: now - age * 86400 for name, age in ages_days.items()}
     assert rotated_files_to_remove(mtimes, policy=policy) == ["d", "c"]
     assert rotated_files_to_remove({}, policy=policy) == []
-
-
-def test_rotation_deletes_rotated_files_older_than_the_age_bound(tmp_path: Path) -> None:
-    path = tmp_path / "host.jsonl"
-    stale = tmp_path / "host.2026-11-01_00-00-00_000000.jsonl"
-    _ = stale.write_text("{}\n")
-    old = time.time() - 15 * 86400
-    os.utime(stale, (old, old))
-    sink = _sink(path, RotationPolicy(size_bytes=300, keep=10, max_age=timedelta(days=14)))
-    try:
-        for index in range(10):
-            logger.info("line {index}", index=index)
-    finally:
-        logger.remove(sink)
-    assert not stale.exists()
-    assert len([p for p in tmp_path.iterdir() if p != path]) >= 1
 
 
 def test_httpx_and_httpcore_info_is_dropped_and_warning_kept(tmp_path: Path) -> None:

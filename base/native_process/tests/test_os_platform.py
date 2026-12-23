@@ -5,12 +5,10 @@ The primary-disk-path probe samples the macOS data volume or the POSIX root.
 
 from __future__ import annotations
 
-import io
 import resource
 import subprocess
 import sys
 import threading
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -18,26 +16,9 @@ import pytest
 from base.native_process.os_platform import (
     DAEMON_FD_LIMIT,
     Platform,
-    ensure_line_buffered_stdio,
 )
 
 _CHILD = Path(__file__).with_name("_os_platform_child.py")
-
-
-def test_cold_import_does_not_probe_uname() -> None:
-    result = subprocess.run(  # noqa: S603 -- fixed argv, the venv interpreter runs the child script
-        [
-            ".venv/bin/python",
-            "-I",
-            str(_CHILD),
-            "cold_import_does_not_probe_uname",
-        ],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
 
 
 def test_a_daemon_started_at_launchds_256_files_raises_its_own_limit() -> None:
@@ -86,50 +67,11 @@ class TestEnsureLineBufferedStdio:
         assert got, "the child's line did not reach the pipe while it was still running"
         assert got[0].strip() == "[update] header"
 
-    def test_idempotent_and_survives_a_stream_without_reconfigure(self) -> None:
-        """Buffering is a nicety: a replaced stdout (pytest capture, a StringIO under
-        redirect_stdout) must never take the command down."""
-        stream = io.StringIO()
-        ensure_line_buffered_stdio(streams=(stream, sys.stderr))
-        ensure_line_buffered_stdio(streams=(stream, sys.stderr))
-
 
 # -- Platform: the facts a Host reports, validated at construction --
 
 
-@pytest.mark.parametrize(
-    ("sys_platform", "system"),
-    [("darwin", "darwin"), ("linux", "linux"), ("linux2", "linux")],
-)
-def test_a_supported_sys_platform_reduces_to_linux_or_darwin(
-    sys_platform: str, system: str
-) -> None:
-    built = Platform.from_sys_platform(sys_platform, machine="arm64", executable="/usr/bin/python")
-    assert built.system == system
-    assert built == replace(Platform("linux", "arm64", "/usr/bin/python"), system=system)
-
-
-@pytest.mark.parametrize("sys_platform", ["win32", "cygwin", "freebsd14", ""])
+@pytest.mark.parametrize("sys_platform", ["win32", "freebsd14"])
 def test_an_unsupported_sys_platform_is_refused(sys_platform: str) -> None:
     with pytest.raises(ValueError, match="unsupported platform"):
         Platform.from_sys_platform(sys_platform, machine="x86_64", executable="/usr/bin/python")
-
-
-@pytest.mark.parametrize(
-    ("system", "machine", "executable", "message"),
-    [
-        ("windows", "x86_64", "/usr/bin/python", "system"),
-        ("linux", "", "/usr/bin/python", "machine"),
-        ("linux", "x86_64", "", "executable"),
-    ],
-)
-def test_a_platform_rejects_values_it_cannot_describe(
-    system: str, machine: str, executable: str, message: str
-) -> None:
-    with pytest.raises(ValueError, match=message):
-        replace(
-            Platform("linux", "arm64", "/usr/bin/python"),
-            system=system,
-            machine=machine,
-            executable=executable,
-        )

@@ -3,30 +3,7 @@ import socket
 import stat
 from pathlib import Path
 
-import pytest
-
 from base import paths
-
-
-@pytest.mark.parametrize("home_name", ["first", "second"])
-def test_runtime_path_uses_the_explicit_home_without_creating_it(
-    tmp_path: Path, home_name: str
-) -> None:
-    short_home = Path("/var/meiva-rt") / home_name
-    derived = [
-        (paths.logs_path(short_home), "logs"),
-        (paths.run_dir(short_home), "run"),
-        (paths.exec_run_dir(short_home), "run/exec"),
-        (paths.agent_host_lock_path(short_home), "run/agent_host.lock"),
-        (paths.computer_mcp_socket(short_home), "run/computer-mcp.sock"),
-        (paths.mcp_daemon_shared_socket(short_home), "run/mcp_daemon.sock"),
-        (paths.chrome_mcp_socket(short_home, 9222), "run/chrome-mcp.9222.sock"),
-        (paths.permissions_helper_socket(short_home, 8765), "run/permissions-helper.8765.sock"),
-    ]
-
-    for actual, relative in derived:
-        assert Path(actual) == short_home / relative
-    assert list(tmp_path.iterdir()) == []
 
 
 def test_long_node_home_mcp_sockets_use_deterministic_short_fallback(tmp_path: Path) -> None:

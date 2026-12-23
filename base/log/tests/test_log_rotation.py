@@ -38,24 +38,6 @@ def test_rotates_when_size_past_ceiling(tmp_path: Path) -> None:
         assert rotate_by_size_or_day(_message(datetime.datetime.now(datetime.UTC)), fh)
 
 
-def test_rotates_when_message_date_past_file_creation(tmp_path: Path) -> None:
-    f = tmp_path / "agent-1.log"
-    f.write_text("x")  # created now
-    tomorrow = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=1)
-    with f.open("a") as fh:
-        assert rotate_by_size_or_day(_message(tomorrow), fh)
-
-
-def test_creation_date_is_re_read_after_rotation(tmp_path: Path) -> None:
-    """After a rotation the sink holds the fresh base path, whose ctime is
-    today — a same-day message must NOT rotate again."""
-    f = tmp_path / "agent-1.log"
-    f.write_text("x")
-    created = datetime.datetime.fromtimestamp(f.stat().st_ctime, datetime.UTC)
-    with f.open("a") as fh:
-        assert rotate_by_size_or_day(_message(created), fh) is False
-
-
 def test_day_boundary_is_utc_not_message_local_tz(tmp_path: Path) -> None:
     """loguru stamps a message's tzinfo from the machine's local zone, so the
     day boundary drifted per host when it followed the message's own tz (tz

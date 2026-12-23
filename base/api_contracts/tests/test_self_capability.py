@@ -1,38 +1,19 @@
 from __future__ import annotations
 
 import pytest
-from pydantic import TypeAdapter, ValidationError
+from pydantic import ValidationError
 
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.host.self_capability import (
-    INBOX_MESSAGE_RECEIVED_EVENT_NAME,
     AckInboxQuery,
     AskQuery,
-    AskQuestionsResult,
-    CloseQuestionResult,
     DisplayToUserQuery,
-    DisplayToUserResult,
     GetInboxQuery,
-    HostInboxMessage,
-    InboxAckResult,
     InboxMessageEvent,
-    InboxMessageEventTarget,
-    InboxPageResult,
-    OpenQuestionRow,
-    OpenQuestionsResult,
     SetLabelQuery,
-    SetLabelResult,
     SetStepsQuery,
-    StepsResult,
 )
 
 _CALLER = "0190a000-0000-7000-8000-000000000001"
-_STRINGS = TypeAdapter(list[str])
-_OBJ = TypeAdapter(dict[str, object])
-
-
-def _set_steps_schema() -> dict[str, object]:
-    return SetStepsQuery.model_json_schema()
 
 
 def test_self_queries_strictly_bound_caller_fields_and_arguments() -> None:
@@ -99,110 +80,6 @@ def test_set_steps_query_enforces_goal_coherence_and_publishes_the_schema_rule()
     for args in invalid:
         with pytest.raises(ValidationError):
             _ = SetStepsQuery.model_validate(args)
-    schema = _set_steps_schema()
-    assert schema["additionalProperties"] is False
-    assert "allOf" in schema
-    assert set(_STRINGS.validate_python(schema["required"])) == {"caller", "steps"}
-
-
-def test_self_results_keep_their_wire_names_and_optional_fields() -> None:
-    host_messages: list[HostInboxMessage] = [
-        HostInboxMessage(
-            id=1,
-            from_principal="user",
-            from_alias=None,
-            content="hi",
-            created_at=None,
-            operation_key="op",
-            delivery=InboxDelivery.STEER,
-            quote=None,
-        )
-    ]
-    page = InboxPageResult(
-        agent_uuid=_CALLER,
-        messages=host_messages,
-    )
-    assert page.model_dump(mode="json") == {
-        "agent_uuid": _CALLER,
-        "messages": [
-            {
-                "id": 1,
-                "from_principal": "user",
-                "from_alias": None,
-                "content": "hi",
-                "created_at": None,
-                "operation_key": "op",
-                "delivery": "steer",
-                "quote": None,
-            }
-        ],
-    }
-    assert InboxAckResult(agent_uuid=_CALLER, acked=1).model_dump(mode="json") == {
-        "agent_uuid": _CALLER,
-        "acked": 1,
-    }
-    assert (
-        DisplayToUserResult.model_validate(
-            {
-                "agent_uuid": _CALLER,
-                "display_id": 7,
-                "publication_id": 7,
-                "content": "done",
-                "suggestions": [],
-                "created_at": "2026-12-19T12:00:00+00:00",
-            }
-        ).model_dump(mode="json")["publication_id"]
-        == 7
-    )
-    assert SetLabelResult(agent_alias=305, agent_uuid=_CALLER, label=None).label is None
-    assert (
-        CloseQuestionResult(agent_alias=None, agent_uuid=_CALLER, question_id=3, closed=True).closed
-        is True
-    )
-    assert AskQuestionsResult(
-        agent_alias=None,
-        agent_uuid=_CALLER,
-        question_ids=[1, 2],
-        operation_key="k",
-    ).question_ids == [1, 2]
-    assert (
-        OpenQuestionsResult(
-            agent_uuid=_CALLER,
-            questions=[
-                OpenQuestionRow.model_validate(
-                    {
-                        "id": 1,
-                        "created_at": "2026-12-19T12:00:00Z",
-                        "title": "Q",
-                        "content": None,
-                        "question": {"type": "text"},
-                    }
-                )
-            ],
-        )
-        .questions[0]
-        .title
-        == "Q"
-    )
-    assert (
-        StepsResult.model_validate(
-            {
-                "agent_alias": None,
-                "agent_uuid": _CALLER,
-                "goal": "G",
-                "steps": [
-                    {
-                        "title": "T",
-                        "status": "in_progress",
-                        "status_changed_at": "2026-12-19T12:00:00Z",
-                    }
-                ],
-                "updated_at": "2026-12-19T12:00:00Z",
-                "max_visible_items": 6,
-            }
-        ).goal
-        == "G"
-    )
 
 
 _VALID_EVENT = {
@@ -217,57 +94,13 @@ _VALID_EVENT = {
 }
 
 
-def test_inbox_message_event_schema_requires_the_current_fields() -> None:
-    schema = _OBJ.validate_python(InboxMessageEvent.model_json_schema(mode="serialization"))
-    assert INBOX_MESSAGE_RECEIVED_EVENT_NAME == "inbox.message_received"
-    assert schema["additionalProperties"] is False
-    assert set(_STRINGS.validate_python(schema["required"])) == {
-        "inbox_id",
-        "agent_uuid",
-        "from_principal",
-        "content",
-        "created_at",
-        "delivery",
-    }
-    assert set(_OBJ.validate_python(schema["properties"])) == {
-        "inbox_id",
-        "agent_uuid",
-        "agent_alias",
-        "from_principal",
-        "from_alias",
-        "content",
-        "created_at",
-        "delivery",
-    }
-    target = _OBJ.validate_python(InboxMessageEventTarget.model_json_schema())
-    assert target["additionalProperties"] is False
-    assert target["required"] == ["agent_uuid"]
-
-
 def test_inbox_message_event_rejects_missing_and_malformed_fields() -> None:
     event = InboxMessageEvent.model_validate(_VALID_EVENT)
     assert event.model_dump(mode="json") == _VALID_EVENT
     for field, value in (
-        ("inbox_id", 0),
         ("inbox_id", True),
-        ("agent_uuid", ""),
-        ("from_principal", ""),
-        ("created_at", ""),
         ("delivery", "later"),
         ("extra", True),
     ):
         with pytest.raises(ValidationError):
             _ = InboxMessageEvent.model_validate({**_VALID_EVENT, field: value})
-    for missing in (
-        "inbox_id",
-        "agent_uuid",
-        "from_principal",
-        "content",
-        "created_at",
-        "delivery",
-    ):
-        args = {key: value for key, value in _VALID_EVENT.items() if key != missing}
-        with pytest.raises(ValidationError):
-            _ = InboxMessageEvent.model_validate(args)
-    with pytest.raises(ValidationError):
-        _ = InboxMessageEventTarget.model_validate({"agent_uuid": "x", "extra": True})

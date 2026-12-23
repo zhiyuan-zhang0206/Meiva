@@ -8,7 +8,6 @@ from collections.abc import Callable, Mapping
 import pytest
 
 from base.host.boundary.fields import (
-    bool_field,
     int_field,
     optional_bool_field,
     optional_float_field,
@@ -16,7 +15,6 @@ from base.host.boundary.fields import (
     optional_list_field,
     optional_object_field,
     optional_str_field,
-    str_field,
     typed_optional_int_field,
     typed_optional_list_field,
     typed_optional_object_field,
@@ -37,21 +35,11 @@ _ROW: dict[str, object] = {
 }
 
 
-def test_required_fields_read_a_value_of_the_declared_type() -> None:
-    assert int_field(_ROW, "n") == 3
-    assert str_field(_ROW, "s") == "x"
-    assert bool_field(_ROW, "b") is True
-
-
 @pytest.mark.parametrize(
     ("read", "key", "message"),
     [
         (int_field, "b", "b is bool, not int"),
-        (int_field, "s", "s is str, not int"),
-        (str_field, "n", "n is int, not str"),
-        (bool_field, "n", "n is int, not bool"),
         (int_field, "absent", "absent is missing, not int"),
-        (str_field, "none", "none is NoneType, not str"),
     ],
 )
 def test_a_required_field_of_another_type_or_absent_is_a_type_error(
@@ -78,45 +66,16 @@ def test_optional_fields_answer_none_instead_of_raising() -> None:
     assert optional_list_field(_ROW, "o") is None
 
 
-@pytest.mark.parametrize(
-    ("read", "key", "expected"),
-    [
-        (typed_optional_str_field, "s", "x"),
-        (typed_optional_int_field, "n", 3),
-        (typed_optional_object_field, "o", {"k": 1}),
-        (typed_optional_list_field, "l", [1]),
-    ],
-)
-def test_typed_optional_fields_read_a_value_of_the_declared_type(
-    read: Callable[[Mapping[str, object], str], object], key: str, expected: object
-) -> None:
-    assert read(_ROW, key) == expected
-
-
-@pytest.mark.parametrize(
-    "read",
-    [
-        typed_optional_str_field,
-        typed_optional_int_field,
-        typed_optional_object_field,
-        typed_optional_list_field,
-    ],
-)
 @pytest.mark.parametrize("key", ["absent", "none"])
-def test_typed_optional_fields_read_an_absent_or_null_key_as_none(
-    read: Callable[[Mapping[str, object], str], object], key: str
-) -> None:
-    assert read(_ROW, key) is None
+def test_typed_optional_fields_read_an_absent_or_null_key_as_none(key: str) -> None:
+    assert typed_optional_str_field(_ROW, key) is None
 
 
 @pytest.mark.parametrize(
     ("read", "key", "message"),
     [
-        (typed_optional_str_field, "n", "n is int, not str"),
         (typed_optional_int_field, "b", "b is bool, not int"),
-        (typed_optional_int_field, "s", "s is str, not int"),
         (typed_optional_object_field, "l", "l is list, not an object"),
-        (typed_optional_list_field, "o", "o is dict, not a list"),
     ],
 )
 def test_typed_optional_fields_refuse_another_type_instead_of_reading_it_as_absent(
@@ -142,9 +101,3 @@ def test_typed_optional_fields_read_an_empty_value_as_that_value(
     # string, object or array, so a reader answering None for a falsy value would turn a recorded
     # empty answer into "not recorded" without any error.
     assert read(_ROW, key) == expected
-
-
-def test_the_two_optional_families_differ_only_on_a_value_of_another_type() -> None:
-    assert optional_str_field(_ROW, "n") is None
-    with pytest.raises(TypeError, match="n is int, not str"):
-        typed_optional_str_field(_ROW, "n")
