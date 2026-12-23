@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import shutil
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 
 from base.host.env.agent_env import (
@@ -29,12 +29,6 @@ from base.host.env.harness_paths import harness_child_path as _harness_child_pat
 from base.host.env.harness_paths import harness_unit_path as _harness_unit_path
 from base.host.env.harness_paths import require_harness_paths as _require_harness_paths
 from base.paths.home import user_home
-
-NONINTERACTIVE_BASH_SCRIPT = Path(__file__).parent / "harness" / "noninteractive_bash.sh"
-
-
-def noninteractive_bash_path() -> str:
-    return str(NONINTERACTIVE_BASH_SCRIPT.resolve())
 
 
 def meiva_python_env(executable: str) -> dict[str, str]:
@@ -119,15 +113,6 @@ def resolve_harness_binary(
 # meiva:link base/lm/harness/docs/harness.md
 def harness_child_path(*, path_env: str | None = None, home: Path | None = None) -> str:
     return _harness_child_path(path_env=path_env, home=resolve_user_home(home))
-
-
-# meiva:note
-# `environ` plus a PATH the harness and its own children can resolve through. The
-# allowlisted child environment deliberately carries no PATH; a session delivery point is
-# where it is rebuilt, the same rule the daemon's venv activation follows.
-# meiva:link base/lm/harness/docs/harness.md
-def with_harness_path(environ: Mapping[str, str], *, home: Path | None = None) -> dict[str, str]:
-    return {**environ, "PATH": harness_child_path(path_env=environ.get("PATH"), home=home)}
 
 
 # meiva:note

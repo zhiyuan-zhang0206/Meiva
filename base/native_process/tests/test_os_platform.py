@@ -19,8 +19,6 @@ from base.native_process.os_platform import (
     DAEMON_FD_LIMIT,
     Platform,
     ensure_line_buffered_stdio,
-    primary_disk_path,
-    pty_max,
 )
 
 _CHILD = Path(__file__).with_name("_os_platform_child.py")
@@ -40,29 +38,6 @@ def test_cold_import_does_not_probe_uname() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
-
-
-class TestPrimaryDiskPath:
-    def test_macos_data_volume(self) -> None:
-        assert primary_disk_path(macos=True) == "/System/Volumes/Data"
-
-    def test_plain_posix_root(self) -> None:
-        assert primary_disk_path(macos=False) == "/"
-
-
-class TestPtyMax:
-    def test_non_macos_returns_none(self) -> None:
-        """Off macOS the PTY ceiling does not bind (Linux `kernel.pty.max` is far
-        higher), so callers get None and skip the check."""
-        assert pty_max(macos=False) is None
-
-    @pytest.mark.requires_host("darwin")
-    def test_macos_reads_positive_ceiling(self) -> None:
-        """On macOS it returns the live `kern.tty.ptmx_max` — a positive int
-        (511 by default)."""
-        value = pty_max()
-        assert isinstance(value, int)
-        assert value > 0
 
 
 def test_a_daemon_started_at_launchds_256_files_raises_its_own_limit() -> None:

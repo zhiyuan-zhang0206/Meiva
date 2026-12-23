@@ -14,7 +14,6 @@ from base.lm.harness.antigravity.rpc import (
     AntigravityServer,
     antigravity_rpc,
     discover_antigravity_server,
-    discover_process_antigravity_server,
 )
 from base.lm.harness.antigravity.session import AgySession, SessionClosedError
 from base.lm.harness.antigravity.transport import AgyTransport, TransportClosedError
@@ -37,7 +36,6 @@ __all__ = [
     "antigravity_rpc",
     "antigravity_usage_command",
     "discover_antigravity_server",
-    "discover_process_antigravity_server",
     "resolve_antigravity_cli_model",
     "sealed_command_completions",
     "split_antigravity_model_effort",

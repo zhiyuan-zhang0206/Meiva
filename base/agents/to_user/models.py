@@ -38,32 +38,6 @@ class ToUserDocument(BaseModel):
     resources: dict[str, ToUserResource] = Field(default_factory=dict)
 
 
-class ToUserReadRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    agent_id: int = Field(gt=0)
-    files: list[ResourceFile] = Field(default_factory=list)
-
-
-# meiva:note
-# One read the gateway forwards to the machine that owns the path. `list` reads an empty `path`
-# as the workspace root; `byte_range` (the browser's `Range` header, verbatim) belongs to `raw`;
-# `file_access` is the gateway's reach setting, so the owning runner applies the gateway's
-# decision. Default fields stay off the wire.
-class WorkspaceFileRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    agent_id: int = Field(gt=0)
-    path: str = Field(max_length=MAX_FILE_LENGTH)
-    mode: Literal["content", "raw", "list"]
-    custom_cwd: str | None = None
-    byte_range: str | None = Field(default=None, max_length=256)
-    if_none_match: str | None = Field(default=None, max_length=1024)
-    if_range: str | None = Field(default=None, max_length=256)
-    # meiva:note
-    # The to-user file access values are spelled out here so the models stay importable
-    # without the config layer (and `pydantic_settings`), which the exec child's lite boot must not load.
-    file_access: Literal["all", "workspaces"] = "workspaces"
-
-
 # meiva:note
 # Where the viewer's path bar starts for a path on its owning machine: the agent workspace it is
 # inside (`agent_id` names the agent), else the account home, else the filesystem root `/`.

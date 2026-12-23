@@ -23,7 +23,6 @@ import signal
 import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
 from typing import IO, Literal, Protocol, TypedDict, TypeGuard, Unpack, overload
 
 import psutil
@@ -140,55 +139,6 @@ def process_cmdline(pid: int) -> list[str] | None:
     return cmdline or None
 
 
-ChildState = Literal["attached", "detached", "missing", "unverifiable"]
-
-
-# meiva:note
-# What one read of a process's table entry answered: its status and its parent id.
-@dataclass(frozen=True)
-class ProcessObservation:
-    status: str
-    ppid: int
-
-
-# meiva:note
-# One read of `pid`'s process entry, raising as psutil does: `psutil.NoSuchProcess`
-# for a pid that names nothing, another `psutil.Error` (or an `OSError`) when the
-# kernel refuses the read.
-ProcessReader = Callable[[int], ProcessObservation]
-
-
-# meiva:note
-# The psutil read: the system implementation of `ProcessReader`. A caller that
-# decides on the answer takes the reader as a parameter, so a test passes the
-# answer — or the failure — it needs. A read the kernel really refuses is not
-# something a live child can be asked to produce.
-def read_process(pid: int) -> ProcessObservation:
-    proc = psutil.Process(pid)
-    return ProcessObservation(status=proc.status(), ppid=proc.ppid())
-
-
-# meiva:note
-# How live process `pid` reads relative to its expected chain parent.
-#
-# A health probe or self-check inspects a managed child with this:
-# ``attached`` — a genuinely live (zombie != live, the reaper's own rule)
-# direct child of `parent_pid`; ``detached`` — live but parented elsewhere
-# (reparented out of the chain, or the pid was recycled); ``missing`` — no
-# such process, or a corpse awaiting its reaper (neither can serve);
-# ``unverifiable`` — the read itself failed; the answer is never guessed.
-def child_state(pid: int, parent_pid: int, *, read: ProcessReader) -> ChildState:
-    try:
-        observed = read(pid)
-    except psutil.NoSuchProcess:
-        return "missing"
-    except (psutil.Error, OSError):
-        return "unverifiable"
-    if observed.status == psutil.STATUS_ZOMBIE:
-        return "missing"
-    return "attached" if observed.ppid == parent_pid else "detached"
-
-
 def force_kill(pid: int) -> None:
     """Force-terminate `pid` (the SIGKILL intent), tolerant of an absent pid.
 
@@ -203,23 +153,6 @@ def force_kill(pid: int) -> None:
     """
     try:
         os.kill(pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        return
-
-
-def request_stop(pid: int) -> None:
-    """Ask `pid` to stop (the SIGTERM intent), tolerant of an absent pid.
-
-    Complements `process_alive` and `force_kill` for callers that first request
-    a graceful stop before escalating to SIGKILL.
-
-    A pid this user may not signal returns quietly, like `force_kill` and for the
-    same reason (see there). The realistic shape is not exotic: a stray from a
-    `sudo`-run instance of this very checkout passes the caller's cmdline ownership
-    check, `process_alive` correctly reads it as alive, and the signal is refused.
-    """
-    try:
-        os.kill(pid, signal.SIGTERM)
     except (ProcessLookupError, PermissionError):
         return
 
@@ -530,20 +463,3 @@ def _bytes_stream(stream: object) -> bytes | None:
     if stream is None or isinstance(stream, bytes):
         return stream
     raise TypeError(f"expected a bytes stream, got {type(stream).__name__}")
-
-
-def timeout_stderr_tail(exc: subprocess.TimeoutExpired, *, lines: int = 3) -> str:
-    """The last `lines` non-empty stderr lines a timed-out child wrote, as text.
-
-    A `run_bounded` timeout's `TimeoutExpired` carries whatever the child wrote
-    before the bound tripped (the pipes are drained after the tree kill) — the
-    "where was it when it died" evidence a bare timeout message drops. Bytes or
-    None are normalized so callers can log/return the tail without type games:
-    a fetch killed before ssh/git printed anything yields an empty string, which
-    is itself the evidence that it died in the local/connect phase rather than
-    mid-transfer.
-    """
-    raw: str | bytes | None = exc.stderr
-    if isinstance(raw, bytes):
-        raw = raw.decode("utf-8", errors="replace")
-    return " | ".join((raw or "").strip().splitlines()[-lines:])

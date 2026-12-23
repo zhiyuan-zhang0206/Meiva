@@ -307,19 +307,6 @@ def resolve_available_model(model: str, *, models: Mapping[str, ModelSpec]) -> s
     return spec.unavailable_fallback if spec and spec.unavailable_fallback else model
 
 
-def normalize_overlay_llm_model(
-    config: dict[str, object], *, models: Mapping[str, ModelSpec]
-) -> tuple[str, str] | None:
-    requested = config.get("llm_model")
-    if not isinstance(requested, str):
-        return None
-    resolved = resolve_available_model(requested, models=models)
-    if resolved == requested:
-        return None
-    config["llm_model"] = resolved
-    return requested, resolved
-
-
 SettingValue = bool | int | float | str | None
 
 FloatSettingName = Literal[

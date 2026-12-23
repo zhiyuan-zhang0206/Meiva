@@ -16,7 +16,6 @@ __all__ = [
     "ExponentialBackoff",
     "Policy",
     "aretry",
-    "aretry_jittered",
     "extract_retry_after",
     "http_classifier",
     "jitter_delay",
@@ -301,7 +300,7 @@ def _wait_seconds(
     if policy.jitter not in _DETERMINISTIC_JITTER:
         raise ValueError(
             f"this retry policy draws jitter (`jitter={policy.jitter!r}`): build its loop with "
-            "`retry_jittered(policy, rng=...)` / `aretry_jittered(...)` and hand it the process "
+            "`retry_jittered(policy, rng=...)` and hand it the process "
             "generator, or declare a wait that draws nothing"
         )
     phase = agent_phase(policy.jitter_span) if policy.jitter == "phase" else 0.0
@@ -315,7 +314,7 @@ def _require_no_draw(policy: Policy, door: str) -> None:
     if policy.jitter not in _DETERMINISTIC_JITTER:
         raise ValueError(
             f"{door} waits without drawing, but this policy's `jitter={policy.jitter!r}` asks for "
-            "noise: use retry_jittered/aretry_jittered with the process generator instead"
+            "noise: use retry_jittered with the process generator instead"
         )
 
 
@@ -386,20 +385,10 @@ def retry_jittered(
 
 
 # meiva:note
-# The async twin of `retry`, with the same refusal and the same promise: a drawing policy is built
-# with `aretry_jittered` instead.
+# The async twin of `retry`, with the same refusal and the same promise.
 def aretry(
     policy: Policy, *, asleep: Callable[[float], Awaitable[None]] = retry_asleep
 ) -> Callable[[Callable[[], Awaitable[T]]], Awaitable[T]]:
     """Wrap an async ``fn`` in the one retry loop (async twin of ``retry``)."""
     _require_no_draw(policy, "aretry")
     return _async_loop(policy, rng=None, asleep=asleep)
-
-
-# meiva:note
-# The async drawing door: the same generator contract as `retry_jittered`, awaited through the
-# caller's own `asleep`.
-def aretry_jittered(
-    policy: Policy, *, rng: random.Random, asleep: Callable[[float], Awaitable[None]] = retry_asleep
-) -> Callable[[Callable[[], Awaitable[T]]], Awaitable[T]]:
-    return _async_loop(policy, rng=rng, asleep=asleep)

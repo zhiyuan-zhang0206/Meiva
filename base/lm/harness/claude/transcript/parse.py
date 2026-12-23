@@ -137,11 +137,6 @@ class _Row:
     line: int
 
 
-def row_version(raw: Mapping[str, object]) -> str | None:
-    version = raw.get("version")
-    return version if isinstance(version, str) else None
-
-
 def is_bookkeeping(row_type: object) -> bool:
     return isinstance(row_type, str) and row_type in _BOOKKEEPING
 

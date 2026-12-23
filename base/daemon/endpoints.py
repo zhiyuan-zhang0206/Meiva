@@ -1,22 +1,10 @@
 # meiva:note
-# `ServiceEndpoints`: where each health daemon of a unit listens and records its pid.
-#
-# A daemon's endpoint is a fact of the unit: the healthz port (the fixed port table, or the unit's
-# `MEIVA_<NAME>_HEALTH_PORT` override) and the pidfile under `$MEIVA_HOME/run`. A composition root
-# builds the table from its field reader and runtime directory (`ServiceEndpoints.from_fields`) and
-# hands a daemon its own row (`endpoints.of("labeler")`) and a supervisor, probe or command the
-# table; nothing below the root reads the settings or `MEIVA_HOME` for a port or pidfile.
-#
-# The table is built from inputs the caller owns: `from_fields(read_field, runtime=...)` takes the
-# reader and the runtime directory as required arguments; this module holds no default and reads
-# neither a home nor a setting of its own.
+# `ServiceEndpoint`: where one health daemon listens and records its pid. The composition root that
+# launches the daemon builds it; this module reads neither a home nor a setting.
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-
-from base.host.env.health_ports import DEFAULT_PORTS, health_port
 
 
 @dataclass(frozen=True)
@@ -30,32 +18,3 @@ class ServiceEndpoint:
     def healthz_url(self, host: str = "127.0.0.1") -> str:
         """The `/healthz` URL of this daemon as reached from `host`."""
         return f"http://{host}:{self.health_port}/healthz"
-
-
-@dataclass(frozen=True)
-class ServiceEndpoints:
-    """The endpoint of every health daemon, by service name."""
-
-    by_name: Mapping[str, ServiceEndpoint]
-
-    # meiva:note
-    # Both inputs are required and neither has a default: a default reader would let this module
-    # read the process's own settings again, which is the ambient read it no longer carries.
-    @classmethod
-    def from_fields(cls, read_field: Callable[[str], object], *, runtime: Path) -> ServiceEndpoints:
-        return cls(
-            {
-                name: ServiceEndpoint(
-                    name, health_port(name, read_field=read_field), runtime / f"{name}.pid"
-                )
-                for name in DEFAULT_PORTS
-            }
-        )
-
-    def of(self, name: str) -> ServiceEndpoint:
-        """The endpoint of `name`; an unregistered daemon is a KeyError (new daemons register
-        a port first, as `health_port` already requires)."""
-        return self.by_name[name]
-
-    def __iter__(self) -> Iterator[ServiceEndpoint]:
-        return iter(self.by_name.values())

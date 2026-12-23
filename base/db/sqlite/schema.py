@@ -207,13 +207,6 @@ def read_user_version(conn: Connection) -> int | None:
             return None
 
 
-def set_user_version(conn: Connection, version: int) -> None:
-    """Set `PRAGMA user_version` to a positive integer schema version."""
-    if version < 1:
-        raise ValueError("SQLite schema version must be at least 1")
-    _ = conn.execute(f"PRAGMA user_version = {version}")
-
-
 def _user_version(conn: Connection, database: Path) -> int:
     version = read_user_version(conn)
     if version is None:

@@ -21,7 +21,6 @@ from functools import lru_cache
 from pathlib import Path
 
 from base.toolchain.editable_layout import (
-    console_script_beside,
     layout_source_root,
     pointer_lines,
     pointers_beside,
@@ -58,7 +57,6 @@ __all__ = [
     "EDITABLE_DIST_INFO_GLOB",
     "EDITABLE_PTH_NAME",
     "current_interpreter_source_root",
-    "editable_console_script_violations",
     "editable_direct_url_paths",
     "editable_install_violations",
     "editable_meiva_pth_paths",
@@ -163,18 +161,6 @@ def venv_python(source_root: Path) -> Path | None:
         if _path_exists(candidate):
             return candidate
     return None
-
-
-# meiva:note
-# Report a missing Meiva console script beside the virtualenv's interpreter.
-def editable_console_script_violations(source_root: Path) -> tuple[str, ...]:
-    interpreter = venv_python(source_root)
-    if interpreter is None:
-        return ()
-    console_script, violation = console_script_beside(interpreter)
-    if _path_exists(console_script):
-        return ()
-    return (violation,)
 
 
 # meiva:note

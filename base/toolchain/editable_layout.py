@@ -45,14 +45,6 @@ def venv_python_candidates(source_root: Path) -> tuple[Path, Path]:
 
 
 # meiva:note
-# The console script that must sit beside an interpreter, and the violation to report when it does
-# not.
-def console_script_beside(interpreter: Path) -> tuple[Path, str]:
-    console_script = interpreter.with_name("meiva")
-    return console_script, f"{console_script} editable console script missing"
-
-
-# meiva:note
 # The checkout root an interpreter path belongs to, as written, or None when the path is not
 # `<root>/.venv/bin/<python>`. A virtualenv's Python is normally a symlink to its base interpreter:
 # the lexical path carries the `.venv` identity, so this reads the path as given and never

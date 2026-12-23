@@ -8,7 +8,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from base.agents.messages.image_dimensions import ImageDimensions
 from base.api_contracts.runtime_event import TimelineUploadFile as TimelineUploadFile
 from base.host.boundary.json_values import is_object_list
 
@@ -33,22 +32,6 @@ def image_mime_for(name: str, content_type: str | None = None) -> str | None:
         return mime
     media = content_type.split(";", 1)[0].strip().lower()
     return mime if media == mime else None
-
-
-def _stored_image_dimensions(item: StoredUploadFile) -> ImageDimensions | None:
-    if item.width is None or item.height is None:
-        return None
-    return ImageDimensions(width=item.width, height=item.height)
-
-
-def inbound_image_dimensions(
-    agent_id: UUID, payload: Mapping[str, object] | None
-) -> list[ImageDimensions | None] | None:
-    del agent_id
-    dims = [_stored_image_dimensions(item) for item in inbound_image_uploads(payload)]
-    if not dims or not any(entry is not None for entry in dims):
-        return None
-    return dims
 
 
 class StoredUploadFile(BaseModel):

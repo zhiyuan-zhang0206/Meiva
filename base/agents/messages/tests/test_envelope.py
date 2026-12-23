@@ -470,7 +470,7 @@ def test_every_writable_source_has_a_real_category(source: str) -> None:
 
 
 def test_harness_prompt_tags_wrap_and_unwrap_without_system_note() -> None:
-    from base.lm.prompt_tags import HARNESS_XML_TAGS, unwrap_harness_tag
+    from base.lm.prompt_tags import HARNESS_XML_TAGS
 
     names = [tag.name for tag in HARNESS_XML_TAGS]
     assert all("system_note" not in name and "system-note" not in name for name in names)
@@ -478,8 +478,4 @@ def test_harness_prompt_tags_wrap_and_unwrap_without_system_note() -> None:
         wrapped = tag.wrap("line one\n<system_note>literal</system_note>")
         assert wrapped.startswith(f"<{tag.name}>\n")
         assert wrapped.endswith(f"\n</{tag.name}>")
-        assert unwrap_harness_tag(wrapped) == "line one\n<system_note>literal</system_note>"
-    assert unwrap_harness_tag("<system_note>\nkeep\n</system_note>") == (
-        "<system_note>\nkeep\n</system_note>"
-    )
-    assert unwrap_harness_tag("plain text") == "plain text"
+        assert tag.unwrap(wrapped) == "line one\n<system_note>literal</system_note>"

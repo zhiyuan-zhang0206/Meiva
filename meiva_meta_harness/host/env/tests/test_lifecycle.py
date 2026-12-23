@@ -21,7 +21,6 @@ import pytest
 from base.host.env.lifecycle import (
     StopOutcome,
     apply_fd_limit,
-    host_death_watch,
     run_bounded,
     signal_target,
     spawn_logged,
@@ -325,29 +324,6 @@ def test_stdin_eof_stop_waits_for_the_protocol_request(tmp_path: Path) -> None:
         _cleanup_process(process)
 
 
-def test_host_death_watch_kills_the_child_group_on_pipe_eof(tmp_path: Path) -> None:
-    pid_file = tmp_path / "death.pids"
-    process = subprocess.Popen(  # noqa: S603 - fixed interpreter and test child script
-        _argv("host_death", str(pid_file)),
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        start_new_session=True,
-    )
-    try:
-        _parent_pid, grandchild_pid = _wait_pids(pid_file, count=2)
-        assert process.stdin is not None
-        process.stdin.close()
-        assert process.wait(timeout=15) == -int(signal.SIGKILL)
-        assert _wait_dead(grandchild_pid)
-    finally:
-        _cleanup_process(process)
-        if process.stdout is not None:
-            process.stdout.close()
-        if process.stderr is not None:
-            process.stderr.close()
-
-
 def test_apply_fd_limit_raises_only_for_host_and_pty_sessions() -> None:
     host = subprocess.run(  # noqa: S603 - fixed interpreter and test child script
         _argv("fd_limit", ProcessKind.HOST.value),
@@ -395,16 +371,11 @@ def test_signal_target_refuses_an_unknown_target() -> None:
         _ = signal_target("bogus", os.getpid(), signal.SIGTERM)  # type: ignore[arg-type]
 
 
-def test_host_death_watch_is_importable_without_starting_a_thread() -> None:
-    assert callable(host_death_watch)
-
-
 def test_host_one_shot_launchers_use_the_lifecycle_owner() -> None:
     scope = (
         "meiva_meta_harness/domain/birth/harness_cli_login.py",
         "meiva_meta_harness/domain/birth/harness_model_probe.py",
         "base/host/runtime_interpreter.py",
-        "base/host/system/backend.py",
         "meiva_meta_harness/operations/toolchain/git/memory_repo.py",
         "meiva_meta_harness/agent_host/invocation/host_runtime/host_db/subscription_balances.py",
         "meiva_meta_harness/host_deploy/fs_ops.py",

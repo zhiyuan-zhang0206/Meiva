@@ -12,7 +12,7 @@ helpers below create an explicit one. The composition root of a process calls it
 passes the result down.
 
 A helper takes one of two forms. The **pure form** `H(home)` (`skills_dir`,
-`logs_path`, `running_sha_path`, `launch_failures_path`, the run
+`logs_path`, the run
 tree — `run_dir`, `exec_run_dir`, `agent_host_lock_path`, the chrome,
 computer, permissions-helper and MCP-daemon sockets) derives a path from the home it is handed: it
 reads no

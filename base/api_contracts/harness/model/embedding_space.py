@@ -16,9 +16,3 @@ class EmbeddingDescriptor:
 
 
 GEMINI_DESCRIPTOR = EmbeddingDescriptor(GEMINI_NAME, GEMINI_DIM, GEMINI_FINGERPRINT)
-
-
-def get_descriptor(name: str = GEMINI_NAME) -> EmbeddingDescriptor:
-    if name == GEMINI_NAME:
-        return GEMINI_DESCRIPTOR
-    raise ValueError(f"unknown embedding provider {name!r} (known: {GEMINI_NAME})")

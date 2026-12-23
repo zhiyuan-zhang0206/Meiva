@@ -35,8 +35,6 @@ __all__ = [
     "optional_object_field",
     "optional_str_field",
     "str_field",
-    "typed_optional_bool_field",
-    "typed_optional_float_field",
     "typed_optional_int_field",
     "typed_optional_list_field",
     "typed_optional_object_field",
@@ -140,30 +138,6 @@ def typed_optional_int_field(record: Mapping[str, object], key: str) -> int | No
         return None
     if isinstance(value, bool) or not isinstance(value, int):
         raise TypeError(f"{key} is {type(value).__name__}, not int")
-    return value
-
-
-# meiva:note
-# The number `record[key]` as a float, or None when the key is absent or null; any other type, a bool
-# included, is a `TypeError` naming the key.
-def typed_optional_float_field(record: Mapping[str, object], key: str) -> float | None:
-    value = record.get(key)
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        raise TypeError(f"{key} is {type(value).__name__}, not a number")
-    return float(value)
-
-
-# meiva:note
-# The boolean `record[key]`, or None when the key is absent or null; any other type is a `TypeError`
-# naming the key (a `0` or a `"false"` is refused, where `optional_bool_field` reads it as absent).
-def typed_optional_bool_field(record: Mapping[str, object], key: str) -> bool | None:
-    value = record.get(key)
-    if value is None:
-        return None
-    if not isinstance(value, bool):
-        raise TypeError(f"{key} is {type(value).__name__}, not bool")
     return value
 
 

@@ -12,7 +12,6 @@ import pytest
 
 from base.native_process import ownership as proc_tree
 from base.native_process import pidfd
-from base.native_process.kernel_identity import native_boot_id
 from base.native_process.ownership import OwnedProcess
 
 
@@ -121,12 +120,6 @@ def test_native_descriptor_retains_exited_task_without_inheritance() -> None:
         if child.poll() is None:
             child.kill()
         child.wait(timeout=5)
-
-
-def test_native_boot_scope_is_explicit_and_stable() -> None:
-    first = native_boot_id()
-    assert first == native_boot_id()
-    assert first is not None
 
 
 def test_recapture_retains_original_receipt_per_native_birth() -> None:

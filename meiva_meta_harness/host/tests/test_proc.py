@@ -20,16 +20,10 @@ import pytest
 
 from base.host.atomic_io import SYSTEM_FS, AtomicWriter, Fs
 from base.host.proc import (
-    ProcessObservation,
-    child_state,
     kill_process_tree,
     process_alive,
-    read_process,
     run_bounded,
     terminate_owned_tree,
-)
-from base.host.proc import (
-    timeout_stderr_tail as proc_timeout_stderr_tail,
 )
 from base.native_process.ownership import OwnedProcess, capture_tree
 from meiva_meta_harness.host.tests._hosting_child import report_pid
@@ -400,42 +394,6 @@ def test_run_bounded_rejects_capture_output_with_explicit_pipes() -> None:
         )
 
 
-# --- timeout_stderr_tail: the timeout-point evidence ----------------------
-
-
-def test_timeout_stderr_tail_returns_the_last_lines_as_text() -> None:
-    """The partial stderr a `run_bounded` timeout carries (drained after the
-    tree kill) is normalized to the last non-empty lines, joined — the timeout
-    point a caller logs or returns."""
-    exc = subprocess.TimeoutExpired(
-        cmd=["git", "fetch"],
-        timeout=30.0,
-        stderr="ssh: connect to host github.com port 22: Connection timed out\n",
-    )
-    assert proc_timeout_stderr_tail(exc) == (
-        "ssh: connect to host github.com port 22: Connection timed out"
-    )
-
-
-def test_timeout_stderr_tail_normalizes_bytes_and_none() -> None:
-    """`TimeoutExpired.stderr` is typed `str | bytes | None`; bytes decode and
-    None (a child killed before it wrote anything) yields an empty string —
-    itself the evidence that the hang was pre-output, not mid-transfer."""
-    exc = subprocess.TimeoutExpired(
-        cmd=["git", "fetch"], timeout=30.0, stderr=b"Receiving objects: 45% (123/271)\r"
-    )
-    assert proc_timeout_stderr_tail(exc) == "Receiving objects: 45% (123/271)"
-
-    exc = subprocess.TimeoutExpired(cmd=["git", "fetch"], timeout=30.0, stderr=None)
-    assert proc_timeout_stderr_tail(exc) == ""
-
-
-def test_timeout_stderr_tail_bounds_the_number_of_lines() -> None:
-    exc = subprocess.TimeoutExpired(cmd=["git", "fetch"], timeout=30.0, stderr="a\nb\nc\nd\n")
-    assert proc_timeout_stderr_tail(exc) == "b | c | d"
-    assert proc_timeout_stderr_tail(exc, lines=2) == "c | d"
-
-
 # --- the git-driving modules stay converted ------------------------------
 
 
@@ -443,63 +401,3 @@ def test_timeout_stderr_tail_bounds_the_number_of_lines() -> None:
 # silently bounding only a launcher. A `subprocess.run(timeout=)`
 # reappearing in any of them is the regression, and it is invisible on review
 # because it looks exactly like a correct bound.
-
-
-# -- child_state: the tree self-check's chain probe ----------------------------
-
-
-def test_child_state_attached_for_a_live_child() -> None:
-    proc = subprocess.Popen(
-        [sys.executable, "meiva_meta_harness/host/tests/_hosting_child.py", "sleep"]
-    )
-    try:
-        assert child_state(proc.pid, os.getpid(), read=read_process) == "attached"
-    finally:
-        proc.kill()
-        proc.wait()
-
-
-def test_child_state_detached_for_a_live_non_child() -> None:
-    proc = subprocess.Popen(
-        [sys.executable, "meiva_meta_harness/host/tests/_hosting_child.py", "sleep"]
-    )
-    try:
-        # The child's parent is THIS process, never this process's own parent.
-        assert child_state(proc.pid, os.getppid(), read=read_process) == "detached"
-    finally:
-        proc.kill()
-        proc.wait()
-
-
-def test_child_state_missing_for_a_reaped_pid() -> None:
-    proc = subprocess.Popen(
-        [sys.executable, "meiva_meta_harness/host/tests/_hosting_child.py", "noop"]
-    )
-    proc.wait()
-    assert child_state(proc.pid, os.getpid(), read=read_process) == "missing"
-
-
-def test_child_state_missing_for_a_zombie() -> None:
-    proc = subprocess.Popen(
-        [sys.executable, "meiva_meta_harness/host/tests/_hosting_child.py", "sleep"]
-    )
-    proc.kill()
-    handle = psutil.Process(proc.pid)
-    deadline = time.monotonic() + 30.0
-    while time.monotonic() < deadline and handle.status() != psutil.STATUS_ZOMBIE:
-        time.sleep(0.01)
-    try:
-        assert handle.status() == psutil.STATUS_ZOMBIE, "child never became a zombie"
-        assert child_state(proc.pid, os.getpid(), read=read_process) == "missing"
-    finally:
-        proc.wait()
-
-
-def test_child_state_unverifiable_when_the_read_fails() -> None:
-    # meiva:note
-    # The fault is injected rather than made: `AccessDenied` comes from a process
-    # another user owns, which a suite that starts its own children cannot arrange.
-    def refuses(pid: int) -> ProcessObservation:
-        raise psutil.AccessDenied
-
-    assert child_state(999999, os.getpid(), read=refuses) == "unverifiable"

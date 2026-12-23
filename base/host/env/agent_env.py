@@ -14,7 +14,6 @@ __all__ = [
     "CHROME_MCP_SOCKET_ENV",
     "COMPUTER_MCP_SOCKET_ENV",
     "GATEWAY_URL_ENV",
-    "HOMEBREW_PREFIXES",
     "HOST_NAME_ENV",
     "HOST_SCHEDULE_SDK_SOCKET_ENV",
     "HOST_SDK_SOCKET_ENV",
@@ -36,12 +35,6 @@ MEIVA_HOME_ENV = "MEIVA_HOME"
 MEIVA_PYTHON_ENV = "MEIVA_PYTHON"
 MEIVA_PYTHON_EXECUTABLE_ENV = "MEIVA_PYTHON_EXECUTABLE"
 
-# meiva:note
-# The two Homebrew prefixes in precedence order: Apple Silicon installs under `/opt/homebrew`,
-# an Intel Mac under `/usr/local`, and a host can carry both — the native one must win over the
-# other architecture's. A non-login shell reads only `~/.zshenv`, where neither is on PATH, so a
-# host that resolved `fd` for its login shell could not resolve it for `ssh host fd`.
-HOMEBREW_PREFIXES: tuple[str, ...] = ("/opt/homebrew", "/usr/local")
 
 MACOS_GNU_BIN_DIRS: tuple[str, ...] = (
     "/opt/homebrew/opt/coreutils/libexec/gnubin",

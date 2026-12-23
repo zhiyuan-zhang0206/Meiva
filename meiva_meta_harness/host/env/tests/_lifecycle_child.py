@@ -123,17 +123,6 @@ def group_siblings(path: Path) -> None:
     time.sleep(300.0)
 
 
-def host_death(path: Path) -> None:
-    from base.host.env.lifecycle import host_death_watch
-
-    _ = host_death_watch()
-    grandchild = subprocess.Popen(  # noqa: S603 - fixed interpreter and test child script
-        [sys.executable, __file__, "sleep"]
-    )
-    _report(path, os.getpid(), grandchild.pid)
-    time.sleep(300.0)
-
-
 def fd_limit(kind: str, sidecar: str | None) -> None:
     from base.host.env.lifecycle import apply_fd_limit
     from base.host.env.process_lifecycle import ProcessKind, SidecarKind
@@ -176,8 +165,6 @@ if __name__ == "__main__":
         stdin_eof_exit()
     elif name == "group_siblings":
         group_siblings(Path(sys.argv[2]))
-    elif name == "host_death":
-        host_death(Path(sys.argv[2]))
     elif name == "fd_limit":
         fd_limit(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
     else:

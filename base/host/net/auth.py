@@ -1,10 +1,9 @@
-"""Cluster bearer auth and session cookie helpers.
+"""Cluster bearer auth and session ids.
 
 The cluster API authenticates every bearer as an HTTP `Authorization: Bearer <token>`
 header: an accepting side may compare the token in constant time (`verify_bearer`) or
 keep only SHA-256 digests and verify against those (`verify_bearer_digest`).
-`new_session_id` mints an opaque browser session token from the caller's generator and
-`session_cookie_header` builds its Set-Cookie header.
+`new_session_id` mints an opaque browser session token from the caller's generator.
 
 Pure stdlib so this foundational module stays importable without host configuration.
 The browser HTTP transport owns its session records and revocation
@@ -36,8 +35,6 @@ from base.host.net import (
 _SCHEME = "Bearer "
 _TOKEN_RE = re.compile(r"[A-Za-z0-9._~-]{32,256}")
 _MAX_TOKEN_BYTES = 1024
-_COOKIE_NAME = "meiva_session"
-_DEFAULT_SESSION_TTL_SECONDS = 24 * 3600
 
 
 def read_token_file(path: Path, *, uid: int | None = None) -> str:
@@ -105,24 +102,3 @@ def verify_bearer_digest(authorization: str | None, digests: Collection[str]) ->
 def new_session_id(rng: random.Random) -> str:
     """Return an opaque URL-safe identifier with 256 bits of entropy."""
     return urlsafe_b64encode(rng.randbytes(32)).rstrip(b"=").decode("ascii")
-
-
-def session_cookie_header(
-    token: str,
-    *,
-    secure: bool = False,
-    ttl_seconds: int = _DEFAULT_SESSION_TTL_SECONDS,
-) -> dict[str, str]:
-    """Build a Set-Cookie header value for the session cookie.
-
-    Args:
-        token: an opaque server-side session identifier.
-        secure: the gateway's effective cookie policy; if True, add ``Secure``.
-        ttl_seconds: browser persistence lifetime in seconds.
-    """
-    # Without Max-Age Chromium treats this as a session cookie and drops it on
-    # restart, forcing a re-login even while the server-side row is valid.
-    flags = f"HttpOnly; SameSite=Lax; Path=/; Max-Age={ttl_seconds}"
-    if secure:
-        flags += "; Secure"
-    return {"Set-Cookie": f"{_COOKIE_NAME}={token}; {flags}"}

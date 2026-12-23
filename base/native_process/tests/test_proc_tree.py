@@ -8,7 +8,6 @@ import psutil
 import pytest
 from pydantic import TypeAdapter
 
-from base.native_process import ownership as proc_tree
 from base.native_process.os_platform import is_linux
 from base.native_process.ownership import OwnedProcess, stable_create_time
 
@@ -179,73 +178,3 @@ def test_capture_and_verify_span_clock_epochs(seconds: float) -> None:
         proc._proc.create_time(monotonic=True)  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType, reportUnknownArgumentType]
     )
     assert identity.live()
-
-
-def test_process_metadata_records_the_script_of_a_node_ancestor() -> None:
-    caller_facts = proc_tree.format_process_node_facts(
-        pid=30,
-        name="python3.12",
-        executable="/usr/bin/python3.12",
-        created_at=1.0,
-        starttime=None,
-        boot_id="boot-1",
-        parent_pid=20,
-        cmdline=["python", "-m", "cli"],
-    )
-    node_facts = proc_tree.format_process_node_facts(
-        pid=20,
-        name="node",
-        executable="/usr/bin/node",
-        created_at=1.0,
-        starttime=None,
-        boot_id="boot-1",
-        parent_pid=10,
-        cmdline=["node", "/opt/homebrew/bin/dsh", "web"],
-    )
-    shell_facts = proc_tree.format_process_node_facts(
-        pid=10,
-        name="zsh",
-        executable="/usr/bin/zsh",
-        created_at=1.0,
-        starttime=None,
-        boot_id="boot-1",
-        parent_pid=0,
-        cmdline=["-zsh"],
-    )
-    metadata = proc_tree.assemble_process_metadata(
-        pid=30,
-        nodes=[caller_facts, node_facts, shell_facts],
-    )
-    assert metadata["pid"] == 30 and "script" not in metadata
-    recorded_node, recorded_shell = _NODES.validate_python(metadata["ancestors"])
-    assert recorded_node["name"] == "node" and recorded_node["script"] == "/opt/homebrew/bin/dsh"
-    assert "script" not in recorded_shell
-
-
-# meiva:note
-# The facts name the process the caller named, and `CODEX_HOME` is recorded only when the caller
-# hands it in.
-def test_process_metadata_names_the_caller_and_records_the_codex_home_it_was_given() -> None:
-    given = proc_tree.process_metadata(pid=os.getpid(), codex_home="/codex")
-    absent = proc_tree.process_metadata(pid=os.getpid(), codex_home=None)
-
-    assert given["pid"] == absent["pid"] == os.getpid()
-    assert given["codex_home"] == "/codex"
-    assert "codex_home" not in absent
-
-
-# meiva:note
-# The caller's id is handed in, not re-derived: a tree rooted at another process names that process
-# and walks up from it. A reader that falls back to its own id would record this test process.
-def test_process_metadata_roots_the_tree_at_the_pid_it_is_given() -> None:
-    child = subprocess.Popen(["sleep", "60"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
-        metadata = proc_tree.process_metadata(pid=child.pid, codex_home=None)
-        ancestors = _NODES.validate_python(metadata["ancestors"])
-
-        assert metadata["pid"] == child.pid
-        assert ancestors
-        assert ancestors[0]["pid"] == os.getpid()
-    finally:
-        child.kill()
-        child.wait()

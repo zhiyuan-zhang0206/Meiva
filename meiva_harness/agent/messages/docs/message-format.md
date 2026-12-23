@@ -44,7 +44,7 @@ defines these layers.
 `base/lm/system_note.py` owns `<system_note>` framing through `wrap_system_note`
 and the paired `SYSTEM_NOTE_LEAD` and `SYSTEM_NOTE_TRAIL` constants.
 `base/lm/prompt_tags.py` owns the semantic XML envelopes above via `XmlTag` and
-`unwrap_harness_tag`. An inbox note keeps the original body, including the
+`HARNESS_XML_TAGS`. An inbox note keeps the original body, including the
 `Re: question #<id>` blocks of a question reply.
 
 ### Inbound Messages (`inbound_message`)

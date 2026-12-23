@@ -57,7 +57,7 @@ siblings in the enclosing group alone. Login, model, and balance probes run in t
 and apply the probe stop plan. `spawn_logged` opens the log and starts an independent session for detached deploy and Chrome. `signal_target` signals one owned group, pid or
 observed tree; `stop` / `stop_process` execute a stop plan (optional request, signal, grace,
 kill, bounded wait, reap) and leave protocol/SDK/pty close requests in their adapters;
-`host_death_watch` implements the stdin-pipe EOF self-stop. The host deploy unit renderer reads `unit_lifecycle(kind)` directly; the external bridge and
+The host deploy unit renderer reads `unit_lifecycle(kind)` directly; the external bridge and
 permissions helper plists read their own rows the same way. The schedule engine uses its row for
 session creation, stop and recovery of the saved PGID. Schedule jobs inherit that session and
 run bounded one-shots against a closed OS environment.

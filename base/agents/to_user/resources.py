@@ -51,20 +51,6 @@ class _RawHtmlReferences(HTMLParser):
                 return
 
 
-def markdown_links(content: str) -> Generator[str]:
-    parser = DocumentMarkdown("commonmark", {"html": True}).enable("table").use(footnote_plugin)
-    pending = list(parser.parse(content))
-    while pending:
-        token = pending.pop()
-        pending.extend(token.children or [])
-        if token.type in ("html_inline", "html_block"):
-            scanner = _RawHtmlReferences()
-            scanner.feed(token.content)
-            yield from scanner.hrefs
-        elif isinstance(href := token.attrGet("href" if token.type == "link_open" else "src"), str):
-            yield href
-
-
 def referenced_files(document: Path, content: str, *, limits: ToUserLimits) -> dict[str, Path]:
 
     parser = DocumentMarkdown("commonmark", {"html": True}).enable("table").use(footnote_plugin)
@@ -202,8 +188,3 @@ def resolve_file(workspace: Path, files: list[str], *, limits: ToUserLimits) -> 
             raise FileNotFoundError("The document no longer references this resource")
         path = matches[0]
     return path
-
-
-def read_resource(workspace: Path, files: list[str], *, limits: ToUserLimits) -> bytes:
-    path = resolve_file(workspace, files, limits=limits)
-    return read_regular_file(path, limits.resource_bytes)[0]

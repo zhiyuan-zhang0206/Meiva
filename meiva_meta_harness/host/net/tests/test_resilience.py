@@ -25,7 +25,6 @@ from base.host.net.resilience import (
     ExponentialBackoff,
     Policy,
     aretry,
-    aretry_jittered,
     extract_retry_after,
     http_classifier,
     jitter_delay,
@@ -275,7 +274,7 @@ class TestTheDrawingDoor:
 
     @pytest.mark.parametrize("mode", ["agent", "relative", "random"])
     async def test_aretry_refuses_a_policy_that_draws(self, mode: str) -> None:
-        with pytest.raises(ValueError, match="aretry_jittered"):
+        with pytest.raises(ValueError, match="retry_jittered"):
             aretry(Policy(jitter=mode))
 
     @pytest.mark.parametrize("mode", ["none", "phase"])
@@ -300,10 +299,6 @@ class TestTheDrawingDoor:
     def test_the_drawing_door_serves_every_drawing_mode(self, mode: str) -> None:
         assert callable(retry_jittered(Policy(jitter=mode), rng=_seeded_rng()))
 
-    @pytest.mark.parametrize("mode", ["agent", "relative", "random"])
-    def test_the_async_drawing_door_serves_every_drawing_mode(self, mode: str) -> None:
-        assert callable(aretry_jittered(Policy(jitter=mode), rng=_seeded_rng()))
-
     def test_retry_jittered_draws_the_wait_from_its_generator(
         self, timers: _RecordingTimers
     ) -> None:
@@ -311,19 +306,6 @@ class TestTheDrawingDoor:
         run = retry_jittered(policy, rng=_seeded_rng(), sleep=timers.sleep)
         assert run(_Flaky(urllib.error.URLError("boom"), 1)) == "ok"
         expected = jittered(policy.backoff(0), policy.jitter_span, "agent", rng=_seeded_rng())
-        assert timers.sleeps == [expected]
-
-    async def test_aretry_jittered_draws_the_wait_from_its_generator(
-        self, timers: _RecordingTimers
-    ) -> None:
-        policy = Policy(max_attempts=2, jitter="relative", jitter_span=0.5)
-        flaky = _Flaky(httpx.ConnectError("boom"), 1)
-
-        async def call() -> object:
-            return flaky()
-
-        assert await aretry_jittered(policy, rng=_seeded_rng(), asleep=timers.asleep)(call) == "ok"
-        expected = jittered(policy.backoff(0), policy.jitter_span, "relative", rng=_seeded_rng())
         assert timers.sleeps == [expected]
 
     def test_the_seed_decides_the_wait(self, timers: _RecordingTimers) -> None:
@@ -336,9 +318,6 @@ class TestTheDrawingDoor:
             _Flaky(urllib.error.URLError("boom"), 1)
         )
         assert again.sleeps == timers.sleeps
-
-    def test_the_doors_are_exported(self) -> None:
-        assert {"retry_jittered", "aretry_jittered"} <= set(resilience.__all__)
 
 
 # meiva:note

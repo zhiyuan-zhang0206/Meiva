@@ -95,9 +95,8 @@ def browser_incapability(
     watchdog / warmup skip logs, and the RuntimeError the browser daemon raises
     at launch -- so each reason names the fix, not just the missing prong.
 
-    ``browser_capable()`` (the bool gate) and
     ``meiva_meta_harness.desktop.browser.daemon.assert_browser_capable()`` (the raising preflight)
-    both derive from this, so the capability logic lives in exactly one place.
+    derives from this, so the capability logic lives in exactly one place.
     """
     effective_display = display_available(host=host) if has_display is None else has_display
     return decide_browser_incapability(
@@ -106,30 +105,6 @@ def browser_incapability(
             configured_chrome, host=host, macos_chrome=macos_chrome
         ),
         npx_binary=host.which("npx"),
-    )
-
-
-def browser_capable(
-    configured_chrome: str | None,
-    *,
-    host: Host,
-    has_display: bool | None = None,
-    macos_chrome: Path = _MACOS_CHROME_PATH,
-) -> bool:
-    """Return True if this host can run a headed Chrome (display + binary + npx).
-
-    Thin bool wrapper over ``browser_incapability()`` for the gates that only
-    need yes/no (the service roster's start decision, the host-config validator).
-    Callers that want to show or log *why* call ``browser_incapability()``.
-    """
-    return (
-        browser_incapability(
-            configured_chrome,
-            host=host,
-            has_display=has_display,
-            macos_chrome=macos_chrome,
-        )
-        is None
     )
 
 

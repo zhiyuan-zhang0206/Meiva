@@ -19,7 +19,6 @@ __all__ = [
     "HARNESS_REMINDER_TAG",
     "HARNESS_XML_TAGS",
     "XmlTag",
-    "unwrap_harness_tag",
 ]
 
 
@@ -68,12 +67,3 @@ HARNESS_XML_TAGS: tuple[XmlTag, ...] = (
     HARNESS_REMINDER_TAG,
     HARNESS_NOTICE_TAG,
 )
-
-
-def unwrap_harness_tag(text: str) -> str:
-    """Remove one outer harness XML envelope if present, leaving inner literals untouched."""
-    for tag in HARNESS_XML_TAGS:
-        unwrapped = tag.unwrap(text)
-        if unwrapped is not None:
-            return unwrapped
-    return text

@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from base.agents.messages.external_caller import external_caller, launch_caller_assignment
+from base.agents.messages.external_caller import external_caller
 
 
 def test_absence_stays_absent_not_human() -> None:
@@ -36,17 +36,3 @@ def test_explicit_profile_is_read_as_the_external_agent() -> None:
 def test_invalid_profile_fails_without_fallback(profile: str) -> None:
     with pytest.raises(ValueError):
         external_caller(env={"MEIVA_CALLER_IDENTITY": profile})
-
-
-@pytest.mark.parametrize("tool", ["codex", "claude_code"])
-def test_wrapper_assignment_is_opt_in_and_shell_safe(tool: str) -> None:
-    import shlex
-
-    assert launch_caller_assignment(tool, None) == ""
-    assignment = shlex.split(launch_caller_assignment(tool, "run-42"))
-    assert len(assignment) == 1
-    name, value = assignment[0].split("=", 1)
-    assert name == "MEIVA_CALLER_IDENTITY"
-    assert json.loads(value) == {"kind": "external_agent", "subject": tool, "instance": "run-42"}
-    with pytest.raises(ValueError):
-        launch_caller_assignment(tool, "run; rm -rf /")

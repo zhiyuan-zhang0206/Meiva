@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass, replace
 from types import TracebackType
-from typing import ClassVar, Self, TypeVar
+from typing import ClassVar, Self
 
 from base.api_contracts.harness.arp.commands import SteerCommand
 from base.api_contracts.harness.arp.events import (
@@ -45,9 +45,6 @@ from base.lm.harness.session.failure import CompactCompletion
 # delta dropping, background task-group lifecycle,
 # and `SessionRegistry` binding/resumption.
 # meiva:link base/lm/harness/docs/harness.md
-
-
-_T = TypeVar("_T")
 
 
 # meiva:note

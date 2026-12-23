@@ -17,7 +17,6 @@ from base.lm.harness.antigravity.transcript.input_store import (
     bind_inputs,
     fresh_input_bindings,
     input_ledger_signature,
-    input_row_digest,
     inputs_path,
     load_ledger,
     record_bound_inputs,
@@ -328,7 +327,3 @@ class IncrementalTranscriptReader:
                 _ = self._applied_keys.pop(offset, None)
             else:
                 self._applied_keys[offset] = new_key
-
-
-def _projection_row(transcript: TranscriptSnapshot, index: int) -> tuple[int, str]:
-    return transcript.offsets[index], input_row_digest(transcript.rows[index])

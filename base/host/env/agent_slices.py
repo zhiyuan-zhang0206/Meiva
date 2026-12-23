@@ -369,21 +369,3 @@ class LaunchedFields:
         if name not in self.values:
             raise KeyError(f"the exec launch delivered no {name!r} setting")
         return self.values[name]
-
-
-# meiva:note
-# The framework per-agent fields an overlay may name.
-def per_agent_field_names() -> frozenset[str]:
-    return frozenset(
-        field_.name
-        for slice_type in (
-            Prompt,
-            MemoryRecall,
-            SkillRecall,
-            HistoryDump,
-            LlmCallPolicy,
-            ModelOverrides,
-            Sandbox,
-        )
-        for field_ in fields(slice_type)
-    )

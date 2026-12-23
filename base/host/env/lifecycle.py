@@ -11,9 +11,7 @@ from __future__ import annotations
 import contextlib
 import math
 import os
-import signal
 import subprocess
-import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -44,12 +42,10 @@ from base.native_process.process_control import SYSTEM_PROCESS_CONTROL, ProcessC
 from base.paths.home import user_home
 
 __all__ = [
-    "HostDeathWatch",
     "StopOutcome",
     "StopResult",
     "apply_fd_limit",
     "child_environment",
-    "host_death_watch",
     "observe_process_tree",
     "run_bounded",
     "signal_target",
@@ -507,45 +503,3 @@ def apply_fd_limit(
     if fd_limit(kind, harness=harness, sidecar=sidecar) is not FdLimit.DAEMON_FD_LIMIT:
         return None
     return raise_fd_limit(DAEMON_FD_LIMIT)
-
-
-class HostDeathWatch(threading.Thread):
-    """Block on the host-controlled pipe; EOF kills this process and its group if it leads one."""
-
-    def __init__(self, control: int) -> None:
-        super().__init__(name="parent-stdin-death-watch", daemon=True)
-        self._control = control
-
-    def run(self) -> None:
-        with contextlib.suppress(OSError):
-            while os.read(self._control, 4096):
-                pass
-        _signal_own_death()
-
-
-def _signal_own_death() -> None:
-    pid = os.getpid()
-    pgrp = os.getpgrp()
-    if pgrp == pid:
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            SYSTEM_PROCESS_CONTROL.killpg(pgrp, int(signal.SIGKILL))
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        SYSTEM_PROCESS_CONTROL.kill(pid, int(signal.SIGKILL))
-
-
-def host_death_watch() -> HostDeathWatch:
-    """Arm the host-death watch before anything else.
-
-    The host spawns a child with a pipe on stdin and keeps the write end until it has reaped it,
-    so EOF means the host is gone (or is closing a reaped child). The control pipe moves to a
-    duplicate that only the watch reads; fd 0 becomes /dev/null so user code never sees it. A
-    child that leads its own session group takes the group with it; a non-leader kills only
-    itself and never the parent's group.
-    """
-    control = os.dup(0)
-    devnull = os.open(os.devnull, os.O_RDONLY)
-    _ = os.dup2(devnull, 0)
-    os.close(devnull)
-    watch = HostDeathWatch(control)
-    watch.start()
-    return watch

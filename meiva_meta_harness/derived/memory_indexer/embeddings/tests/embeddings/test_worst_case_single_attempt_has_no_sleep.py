@@ -9,7 +9,7 @@ import httpx
 import numpy as np
 import pytest
 
-from base.api_contracts.harness.model.embedding_space import get_descriptor
+from base.api_contracts.harness.model.embedding_space import GEMINI_DESCRIPTOR
 from base.embeddings.vectors import EmbeddingAPIError
 from meiva_meta_harness.derived.memory_indexer.embeddings.gemini import DIM, GeminiEmbeddingProvider
 from meiva_meta_harness.derived.memory_indexer.embeddings.tests.test_embeddings import (
@@ -128,12 +128,7 @@ def test_sync_embed_slow_resolver_deadline() -> None:
 
 
 def test_metadata_descriptor_is_the_provider_declaration() -> None:
-    descriptor = get_descriptor("gemini")
+    descriptor = GEMINI_DESCRIPTOR
     assert descriptor.name == GeminiEmbeddingProvider.name
     assert descriptor.dim == GeminiEmbeddingProvider.dim
     assert descriptor.fingerprint == GeminiEmbeddingProvider.fingerprint
-
-
-def test_unknown_metadata_provider_fails_fast() -> None:
-    with pytest.raises(ValueError, match="unknown embedding provider"):
-        get_descriptor("unknown-provider")

@@ -35,11 +35,6 @@ def parse_inbox_delivery(value: object) -> InboxDelivery:
         raise ValueError("delivery must be steer or queue") from None
 
 
-def effective_inbox_delivery(value: InboxDelivery | str | None) -> InboxDelivery:
-    """Normalize an omitted or stored choice to the single default (`steer`)."""
-    return DEFAULT_INBOX_DELIVERY if value is None else parse_inbox_delivery(value)
-
-
 # Pydantic strict models receive JSON strings as Python strings; this accepts the enum value
 # from either mode and still fails fast on any other value.
 StrictInboxDelivery = Annotated[InboxDelivery, BeforeValidator(parse_inbox_delivery)]

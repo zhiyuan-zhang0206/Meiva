@@ -205,8 +205,6 @@ check-typed-exception = true
 # scripts/provision/docs/prepush-selection.meiva.okf.md.
 "scripts/provision/prepush_branch_diff.py" = ["S603"]
 "scripts/provision/prepush_frontend.py" = ["S603"]
-# brew_prefix resolves the Homebrew prefix through a fixed argv; the optional
-# formula name is a local literal, not external input.
 # CJK regex explanation comment — legitimate.
 "scripts/lint/agent_docstrings.py" = ["RUF003"]
 

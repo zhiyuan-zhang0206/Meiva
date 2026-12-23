@@ -8,7 +8,6 @@ from base.api_contracts.harness.model.model_catalog import (
     ModelSpec,
     ModelTuning,
     explain_setting,
-    normalize_overlay_llm_model,
     resolve_setting,
     tuning_field_names,
 )
@@ -391,41 +390,3 @@ def test_reasoning_effort_default_must_stay_within_effort_levels(
         reg.validate_spec(
             "glm-5.3-flash", bad, anthropic_protocol=False, prices=model_catalog.prices
         )
-
-
-def test_normalize_overlay_settles_withdrawn_model_and_returns_receipt(
-    add_models: AddModels, *, model_catalog: ModelCatalog
-) -> None:
-    from dataclasses import replace
-
-    model = "deepseek-retired-fixture"
-    model_catalog = add_models(
-        model_catalog,
-        {
-            model: replace(
-                model_catalog.models["deepseek-flash"],
-                spawnable=False,
-                unavailable_fallback="deepseek-flash",
-            )
-        },
-    )
-    config: dict[str, object] = {"llm_model": model, "reasoning_effort": "low"}
-    assert normalize_overlay_llm_model(config, models=model_catalog.models) == (
-        model,
-        "deepseek-flash",
-    )
-    assert config == {"llm_model": "deepseek-flash", "reasoning_effort": "low"}
-
-
-def test_normalize_overlay_leaves_available_unknown_and_absent_untouched(
-    *, model_catalog: ModelCatalog
-) -> None:
-    cases: list[dict[str, object]] = [
-        {},
-        {"llm_model": "deepseek-flash"},
-        {"llm_model": "not-a-real-model"},
-    ]
-    for config in cases:
-        before = dict(config)
-        assert normalize_overlay_llm_model(config, models=model_catalog.models) is None
-        assert config == before
