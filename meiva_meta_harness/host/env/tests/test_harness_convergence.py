@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+
+import pytest
 
 from meiva_meta_harness.host.env.harness.catalog import (
     CATALOG,
@@ -495,6 +498,89 @@ def test_codex_native_update_refuses_downgrade_and_rolls_back(tmp_path: Path) ->
     assert "restored previous binary from backup" in report.failed[0].detail
     assert codex_bin.read_text() == "#!/bin/sh\necho old\n"
     assert not list(bin_dir.glob(".codex.backup-*"))
+
+
+def _real_shell(command: str, *, timeout: float, env: Mapping[str, str]) -> CommandResult:
+    done = subprocess.run(  # noqa: S603 - the fixture scripts below
+        ["/bin/sh", "-c", command],
+        env=dict(env),
+        timeout=timeout,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return CommandResult(done.returncode, done.stdout, done.stderr)
+
+
+def _npm_installed_codex(prefix: Path, npm_view: str) -> Path:
+    """Codex 0.180.0 as npm lays it out; its `update` installs the package again, as npm does."""
+    package = prefix / "lib" / "node_modules" / "@openai" / "codex"
+    (package / "bin").mkdir(parents=True)
+    (prefix / "bin").mkdir()
+    script = package / "bin" / "codex.js"
+    _ = (package / "version").write_text("0.180.0")
+    _ = script.write_text(f"""#!/bin/sh
+cd {package}
+if [ "$1" = update ]; then
+    cp bin/codex.js bin/new && mv bin/new bin/codex.js && printf %s "$(npm wanted)" > version
+else
+    echo "codex-cli $(cat version)"
+fi
+""")
+    npm = prefix / "bin" / "npm"
+    _ = npm.write_text(f"""#!/bin/sh
+case "$*" in
+    "view @openai/codex version") {npm_view} ;;
+    wanted) echo 0.181.0 ;;
+    *) exit 9 ;;
+esac
+""")
+    for executable in (script, npm):
+        executable.chmod(0o755)
+    (prefix / "bin" / "codex").symlink_to("../lib/node_modules/@openai/codex/bin/codex.js")
+    return script
+
+
+def _files(prefix: Path) -> dict[str, tuple[int, int, int]]:
+    """Every file below `prefix` with what tells the Host that it was replaced."""
+    found = {path: path.lstat() for path in prefix.rglob("*")}
+    return {str(p): (s.st_ino, s.st_mtime_ns, s.st_size) for p, s in found.items()}
+
+
+@pytest.mark.parametrize(
+    ("npm_view", "status"),
+    (
+        ("echo 0.180.0", "up_to_date"),
+        # A mirror that lags behind.
+        ("echo 0.179.0", "up_to_date"),
+        ("echo 0.181.0", "updated"),
+        ("exit 1", "updated"),
+        ("echo", "updated"),
+    ),
+)
+def test_a_current_codex_keeps_its_files(npm_view: str, status: str, tmp_path: Path) -> None:
+    prefix, user_home = tmp_path / "prefix", tmp_path / "home"
+    user_home.mkdir()
+    script = _npm_installed_codex(prefix, npm_view)
+    before, script_before = _files(prefix), script.stat().st_ino
+    report = converge_local_harness_clis(
+        user_home=user_home,
+        meiva_home=tmp_path / "meiva",
+        now=datetime(2026, 12, 24, 4, 30, tzinfo=UTC),
+        source="schedule",
+        exec_env={"PATH": f"{prefix / 'bin'}:/usr/bin:/bin", "HOME": str(user_home)},
+        run_shell=_real_shell,
+        harnesses=[CATALOG["codex"]],
+        bin_dirs=(),
+    )
+    (outcome,) = report.outcomes
+    assert (outcome.status, outcome.previous_version) == (status, "0.180.0")
+    if status == "up_to_date":
+        assert outcome.installed_version == "0.180.0"
+        assert _files(prefix) == before
+    else:
+        assert outcome.installed_version == "0.181.0"
+        assert script.stat().st_ino != script_before
 
 
 def test_codex_symlink_rollback_uses_npm_recovery(tmp_path: Path) -> None:
