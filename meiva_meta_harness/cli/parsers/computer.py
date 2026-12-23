@@ -30,8 +30,8 @@ def _h_computer_list(args: argparse.Namespace) -> int:
     local_machine: str | None = None
     local_description: str | None = None
     with suppress(OSError, RuntimeError, ValueError):
-        local_machine = runtime.machine.name()
-        local_description = runtime.machine.description()
+        local_machine = runtime.host_identity.name()
+        local_description = runtime.host_identity.description()
 
     local_browser_available = False
     with suppress(OSError, RuntimeError, ValueError):

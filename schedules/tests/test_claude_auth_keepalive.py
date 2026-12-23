@@ -232,7 +232,7 @@ def _inputs(
 ) -> ScheduleInputs:
     return ScheduleInputs(
         LoadedCommit(_REPO_ROOT, None),
-        machine=machine_identity,
+        host_identity=machine_identity,
         home=tmp_path,
     )
 

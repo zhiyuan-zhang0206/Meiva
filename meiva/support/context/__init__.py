@@ -19,7 +19,7 @@
 #   own), closed with `close()`.
 # - **`machine`**: the composition root's read-only machine identity, shared with its database
 #   and logger. It can be supplied without an agent or live clients;
-#   `require_machine()` rejects a context that did not receive one.
+#   `require_host_identity()` rejects a context that did not receive one.
 # - **root values** (`user_home`, `meiva_home`, `environ`, `rng`): what the process's composition
 #   root read or built once, for code below it to ask by `require_*()` instead of reading the
 #   account's home, resolving `MEIVA_HOME`, reading `os.environ` or constructing a generator itself.
@@ -152,16 +152,16 @@ class MeivaContext:
     clock_factory: Callable[[], Clock] | None = None
     """Build the current clock from this process owner's configuration at each use."""
 
-    machine: MachineIdentityReader | None = None
+    host_identity: MachineIdentityReader | None = None
     """Machine identity retained by the composition root; independent of agent identity."""
 
-    def require_machine(self) -> MachineIdentityReader:
+    def require_host_identity(self) -> MachineIdentityReader:
         """Read this root's machine owner; partial contexts fail without a fallback."""
-        if self.machine is None:
+        if self.host_identity is None:
             raise RuntimeError(
                 "this MeivaContext carries no MachineIdentityReader (ctx.machine is None)"
             )
-        return self.machine
+        return self.host_identity
 
     def require_clock(self) -> Clock:
         """Read the process owner's current clock; a partial context fails at first use."""
@@ -356,14 +356,14 @@ class MeivaContext:
         description: ContextDescription,
         *,
         clients: ClientSet,
-        machine: MachineIdentityReader,
+        host_identity: MachineIdentityReader,
         environ: Mapping[str, str],
     ) -> Self:
         """Rebuild identity with clients and machine supplied by the child's root."""
         return cls(
             identity=description.identity.identity(),
             clients=clients,
-            machine=machine,
+            host_identity=host_identity,
             environ=environ,
         )
 

@@ -86,7 +86,7 @@ def launched_clock(environment: Mapping[str, str]) -> Clock:
 # The machine a launched process acts on: the node name its launcher states in the launch
 # environment (`MEIVA_MACHINE_NAME`). A launched process serves no machine role of its own. A
 # launch without the name raises at the first read of it, not at construction.
-def launched_machine(environment: Mapping[str, str]) -> MachineFacts:
+def launched_host_identity(environment: Mapping[str, str]) -> MachineFacts:
     return MachineFacts.of(name=environment.get("MEIVA_MACHINE_NAME", ""))
 
 
@@ -120,7 +120,7 @@ def launched_context(*, env: Mapping[str, str]) -> MeivaContext | None:
     # The configuration this process was launched with: later writes to the live environment
     # (which `environ` still carries for the processes this one starts) do not reconfigure it.
     launch = dict(env)
-    machine = launched_machine(launch)
+    host_identity = launched_host_identity(launch)
     clock = launched_clock(launch)
     rng = _new_rng()
     account_home = user_home()
@@ -129,7 +129,7 @@ def launched_context(*, env: Mapping[str, str]) -> MeivaContext | None:
         identity=identity,
         harness=DEFAULT_HARNESS,
         clients=process_clients(inputs=ClientInputs.launched(), home=meiva_home),
-        machine=machine,
+        host_identity=host_identity,
         clock_factory=lambda: clock,
         user_home=account_home,
         meiva_home=meiva_home,
@@ -215,7 +215,7 @@ def bind_sdk_clock() -> bool:
 def ensure_sdk_surface_installed(
     *,
     launched: LaunchedFields | None = None,
-    machine: MachineIdentityReader | None = None,
+    host_identity: MachineIdentityReader | None = None,
     context: MeivaContext | None = None,
     clients: ClientSet | None = None,
     sdk: SdkSurface = NO_SURFACE,
@@ -261,7 +261,7 @@ def ensure_sdk_surface_installed(
             resolve_properties=not (external or process_context.is_host_process()),
             disabled=disabled,
             launched=launched,
-            machine=machine,
+            host_identity=host_identity,
             context=context,
             clients=clients,
             caller=external_caller(env=env),
@@ -321,7 +321,7 @@ class LoadInputs:
     resolve_properties: bool
     disabled: tuple[str, ...]
     authority: FieldReader
-    machine: MachineIdentityReader
+    host_identity: MachineIdentityReader
     clients: ClientSet
     caller: CallerIdentity | None
     clock: Clock
@@ -352,7 +352,7 @@ def _load_inputs(
     resolve_properties: bool,
     disabled: tuple[str, ...],
     launched: LaunchedFields | None,
-    machine: MachineIdentityReader | None,
+    host_identity: MachineIdentityReader | None,
     context: MeivaContext | None,
     clients: ClientSet | None,
     caller: CallerIdentity | None,
@@ -364,8 +364,8 @@ def _load_inputs(
     # Machine, clock and clients are the caller's or the bound context's, else the launched ones
     # this process's environment names. Provider keys are read from that environment.
     authority: FieldReader = launched if launched is not None else default_fields()
-    if machine is None:
-        machine = _context_machine(context) or launched_machine(os.environ)
+    if host_identity is None:
+        host_identity = _context_host_identity(context) or launched_host_identity(os.environ)
     if context is not None and context.clock_factory is not None:
         clock = context.require_clock()
     else:
@@ -384,7 +384,7 @@ def _load_inputs(
         resolve_properties=resolve_properties,
         disabled=disabled,
         authority=authority,
-        machine=machine,
+        host_identity=host_identity,
         clients=clients,
         caller=caller,
         clock=clock,
@@ -411,8 +411,8 @@ def _sdk_credentials(
     )
 
 
-def _context_machine(context: MeivaContext | None) -> MachineIdentityReader | None:
-    return None if context is None else context.machine
+def _context_host_identity(context: MeivaContext | None) -> MachineIdentityReader | None:
+    return None if context is None else context.host_identity
 
 
 def _apply_disable(entries: tuple[str, ...]) -> None:
@@ -453,7 +453,7 @@ def initialize_context(
     ensure_sdk_surface_installed(
         context=context,
         launched=launched,
-        machine=context.machine,
+        host_identity=context.host_identity,
         clients=clients,
         sdk=sdk,
         credentials=credentials,

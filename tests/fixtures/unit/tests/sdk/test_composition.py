@@ -19,7 +19,7 @@ def test_sdk_context_uses_the_prepared_owner_with_a_bare_home(
     assert list(unit_home.iterdir()) == []
     assert meiva.context is sdk_environment
     assert meiva.context.clients is sdk_environment.clients
-    assert meiva.context.require_machine() is machine_identity
+    assert meiva.context.require_host_identity() is machine_identity
     assert agent_uuid(1) == meiva.self.AGENT_ID
     assert meiva.context.clock_factory is not None
     clock = meiva.context.clock_factory()
@@ -35,7 +35,7 @@ def test_repinning_borrows_the_same_clients_and_clock(sdk_environment: MeivaCont
     assert agent_uuid(91) == meiva.self.AGENT_ID
     assert meiva.context.clients is sdk_environment.clients
     assert meiva.context.clock_factory is sdk_environment.clock_factory
-    assert meiva.context.machine is sdk_environment.machine
+    assert meiva.context.host_identity is sdk_environment.host_identity
 
 
 def test_the_following_case_receives_its_own_context(
@@ -95,7 +95,7 @@ import meiva
 
 def test_function_root(sdk_environment, machine_identity):
     assert meiva.context is sdk_environment
-    assert meiva.context.require_machine() is machine_identity
+    assert meiva.context.require_host_identity() is machine_identity
 """
     )
     result = pytester.runpytest_subprocess("-q", "-o", "addopts=")

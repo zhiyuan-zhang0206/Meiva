@@ -70,8 +70,8 @@ def list_agents(
         cursor=coerce_typed(cursor, "cursor", str, allow_none=True),
         limit=coerce_typed(limit, "limit", int),
     )
-    host = attachment_transport.require_host_client("meiva.agents.list_agents")
-    directory = host.read_agents(request)
+    client = attachment_transport.require_host_client("meiva.agents.list_agents")
+    directory = client.read_agents(request)
     return AgentDirectoryPage(
         agents=list(directory.agents),
         next_cursor=directory.next_cursor,
@@ -129,14 +129,14 @@ def spawn_impl(
     from meiva.support.model.overlay_columns import require_spawn_model, split_overlay_columns
 
     harness, fields = split_overlay_columns(config)
-    host = attachment_transport.require_host_client("meiva.agents.spawn")
+    client = attachment_transport.require_host_client("meiva.agents.spawn")
     if fields.keys() - {"llm_model", "reasoning_effort"}:
         raise ValueError("Node creation requires a fresh Agent and its approved child profile")
     model = require_spawn_model(fields)
     effort = fields.get("reasoning_effort")
     if effort is not None and not isinstance(effort, str):
         raise ValueError("Node child reasoning effort must be a string")
-    accepted = host.spawn(
+    accepted = client.spawn(
         SpawnAgent(
             prompt=prompt,
             label=label,
@@ -168,10 +168,10 @@ def interrupt(
     if not message.strip():
         raise ValueError("message must not be blank")
     operation_key = coerce_str(operation_key, "operation_key", allow_none=True)
-    host = attachment_transport.require_host_client("meiva.agents.interrupt")
+    client = attachment_transport.require_host_client("meiva.agents.interrupt")
     if operation_key is None and process_context.in_exec_turn():
         operation_key = process_context.current_context().sdk_operation_uid()
-    return host.interrupt(target, message, operation_key=operation_key)
+    return client.interrupt(target, message, operation_key=operation_key)
 
 
 def send_message(
@@ -206,7 +206,7 @@ def send_message(
         agent_id, content, operation_key=operation_key, delivery=choice, fresh_key=fresh_key
     ):
         return
-    host = attachment_transport.require_host_client("meiva.agents.send_message")
+    client = attachment_transport.require_host_client("meiva.agents.send_message")
     context = process_context.bound_context()
     key = (
         context.sdk_operation_uid()
@@ -214,7 +214,7 @@ def send_message(
         else operation_key
     )
     target = peer_target(agent_id, "agent_id")
-    host.send(target, content, operation_key=fresh_key if key is None else key, delivery=choice)
+    client.send(target, content, operation_key=fresh_key if key is None else key, delivery=choice)
 
 
 def get_last_message(agent_id: int | UUID | str) -> AgentMessageRow:
@@ -228,12 +228,12 @@ def get_last_message(agent_id: int | UUID | str) -> AgentMessageRow:
     trailing colon), not a conclusion. A Node reads the latest verified committed
     reply, falling back to the latest imported assistant message."""
     target = peer_target(agent_id, "agent_id")
-    host = attachment_transport.require_host_client("meiva.agents.get_last_message")
-    return host.agent_last_message(target)
+    client = attachment_transport.require_host_client("meiva.agents.get_last_message")
+    return client.agent_last_message(target)
 
 
 def get_status(agent_id: int | UUID | str) -> AgentStatusRow:
     """Read an agent's UUID, alias, label, and current status by alias or UUID."""
     target = peer_target(agent_id, "agent_id")
-    host = attachment_transport.require_host_client("meiva.agents.get_status")
-    return host.agent_status(target)
+    client = attachment_transport.require_host_client("meiva.agents.get_status")
+    return client.agent_status(target)

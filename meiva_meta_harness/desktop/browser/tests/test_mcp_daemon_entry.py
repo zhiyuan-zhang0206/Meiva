@@ -22,7 +22,7 @@ def test_entry_wires_the_launch_flags_and_captured_image(tmp_path: Path) -> None
     assert wiring.process_name == "browser-mcp"
     assert wiring.image is image
     assert wiring.process_home == home.resolve()
-    assert wiring.machine.name() == "browser-entry"
+    assert wiring.host_identity.name() == "browser-entry"
     assert wiring.browser_cdp_port == 9222
     assert wiring.launch is launch
     assert wiring.clock.now().utcoffset() is not None

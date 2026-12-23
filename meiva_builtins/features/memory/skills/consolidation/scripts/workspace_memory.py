@@ -358,8 +358,8 @@ def record_review(
 ) -> None:
     if status not in ("promoted", "local_only"):
         raise ValueError("Review status must be promoted or local_only")
-    host, separator, raw = key.partition(":")
-    if separator and host != machine:
+    owner, separator, raw = key.partition(":")
+    if separator and owner != machine:
         raise ValueError("Record reviews on the machine owning the private note")
     raw = raw if separator else key
     note = _private_target(home, raw)

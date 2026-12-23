@@ -608,7 +608,7 @@ class BrowserMcpEntryWiring:
     process_name: str
     image: LoadedCommit
     process_home: Path
-    machine: MachineFacts
+    host_identity: MachineFacts
     browser_cdp_port: int
     clock: Clock
     launch: SidecarLaunch
@@ -631,7 +631,7 @@ def build_entry_wiring(
         process_name="browser-mcp",
         image=image,
         process_home=process_home,
-        machine=MachineFacts.of(name=launch.name),
+        host_identity=MachineFacts.of(name=launch.name),
         browser_cdp_port=cdp_port,
         clock=system_clock(env),
         launch=launch,
@@ -666,9 +666,9 @@ def parse_args(argv: Sequence[str] | None = None) -> BrowserMcpArgs:
     )
 
 
-def _safe_machine_name(machine: MachineFacts) -> str:
+def _safe_machine_name(host_identity: MachineFacts) -> str:
     try:
-        return machine.name()
+        return host_identity.name()
     except MachineNameMissing:
         return "local"
 
@@ -686,7 +686,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     init_gateway_process(
         name=wiring.process_name,
-        machine_reader=lambda: _safe_machine_name(wiring.machine),
+        machine_reader=lambda: _safe_machine_name(wiring.host_identity),
         image=wiring.image,
         home=wiring.process_home,
     )

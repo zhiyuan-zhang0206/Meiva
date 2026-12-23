@@ -76,7 +76,7 @@ def execute_round(
     print(f"[{slot.isoformat()}] {PROCESS_NAME}: {decision.log_line}")
     init_gateway_process(
         name=PROCESS_NAME,
-        machine_reader=inputs.machine.name,
+        machine_reader=inputs.host_identity.name,
         image=inputs.image,
         home=inputs.home,
     )

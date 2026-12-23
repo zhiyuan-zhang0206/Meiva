@@ -321,7 +321,7 @@ def _request_context(
         MeivaContext.from_description(
             request.context,
             clients=context.clients,
-            machine=context.require_machine(),
+            host_identity=context.require_host_identity(),
             environ=os.environ,
         ),
         clock_factory=lambda: clock,
@@ -450,7 +450,7 @@ def _run_child_process(request_path: str, result_path: str, boot_started_at: flo
 
         request, report_request_read = read_request_deferring_report(Path(request_path))
         launch = request.launch
-        machine = MachineFacts.of(name=launch.machine)
+        host_identity = MachineFacts.of(name=launch.machine)
         clock = launched_clock(os.environ)
         clients = process_clients(inputs=ClientInputs.launched())
         # meiva:note
@@ -458,7 +458,10 @@ def _run_child_process(request_path: str, result_path: str, boot_started_at: flo
         # (pin-or-mint idempotency keys) mint through the context's `require_new_id`, and a
         # context that can mint must own a generator.
         context = MeivaContext(
-            clients=clients, machine=machine, environ=os.environ, rng=random.SystemRandom()
+            clients=clients,
+            host_identity=host_identity,
+            environ=os.environ,
+            rng=random.SystemRandom(),
         )
         run_child(
             request,

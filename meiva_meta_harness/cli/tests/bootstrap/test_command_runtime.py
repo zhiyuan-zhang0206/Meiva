@@ -54,11 +54,11 @@ def test_the_machine_is_the_node_the_hosts_host_json_names(tmp_path: Path) -> No
     host_dir.mkdir(parents=True)
     (host_dir / "host.json").write_text(json.dumps({"node": "desk", "port": 18281}))
     source = HostNodeSource({}, user_home=user_home)
-    machine = ConfiguredMachineIdentity(source)
+    host_identity = ConfiguredMachineIdentity(source)
 
-    assert machine.name() == "desk"
-    assert machine.host() == "localhost"
-    assert machine.description() is None
+    assert host_identity.name() == "desk"
+    assert host_identity.host() == "localhost"
+    assert host_identity.description() is None
 
 
 def test_the_node_home_environment_names_another_host_home(tmp_path: Path) -> None:
@@ -67,9 +67,9 @@ def test_the_node_home_environment_names_another_host_home(tmp_path: Path) -> No
     (other / "host.json").write_text(json.dumps({"node": "elsewhere"}))
     environ = {"MEIVA_NODE_HOME": str(other)}
 
-    machine = ConfiguredMachineIdentity(HostNodeSource(environ, user_home=tmp_path / "user"))
+    host_identity = ConfiguredMachineIdentity(HostNodeSource(environ, user_home=tmp_path / "user"))
 
-    assert machine.name() == "elsewhere"
+    assert host_identity.name() == "elsewhere"
 
 
 @pytest.mark.parametrize(
@@ -84,16 +84,16 @@ def test_a_host_json_without_a_usable_node_names_no_machine(
     if document is not None:
         (host_dir / "host.json").write_text(document)
 
-    machine = ConfiguredMachineIdentity(HostNodeSource({}, user_home=user_home))
+    host_identity = ConfiguredMachineIdentity(HostNodeSource({}, user_home=user_home))
 
     with pytest.raises(MachineNameMissing, match=r"host\.json"):
-        machine.name()
+        host_identity.name()
 
 
 def test_narrow_machine_fixture_borrows_the_invocation_owner(
     command_runtime: CommandRuntime, command_machine: MachineIdentityReader
 ) -> None:
-    assert command_machine is command_runtime.machine
+    assert command_machine is command_runtime.host_identity
 
 
 def test_the_runtime_runs_with_the_helper_its_hosts_platform_has(tmp_path: Path) -> None:

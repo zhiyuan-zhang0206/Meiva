@@ -17,7 +17,7 @@ from base.paths.host_home import host_home
 from meiva.boot import (
     ClientInputs,
     launched_clock,
-    launched_machine,
+    launched_host_identity,
     process_clients,
 )
 from meiva.sdk_surface import process_context
@@ -43,7 +43,7 @@ def fresh_schedule_entry(
     import meiva
 
     process_env = dict(environment) if environment is not None else dict(os.environ)
-    machine = launched_machine(process_env)
+    host_identity = launched_host_identity(process_env)
     clock = launched_clock(process_env)
     prior = getattr(meiva, "context", None)
     rng = random.SystemRandom()
@@ -53,7 +53,7 @@ def fresh_schedule_entry(
         MeivaContext(
             identity=launched_identity(process_env),
             clients=clients,
-            machine=machine,
+            host_identity=host_identity,
             clock_factory=lambda: clock,
             meiva_home=home,
             user_home=account_home,
@@ -63,7 +63,7 @@ def fresh_schedule_entry(
         )
     )
     try:
-        yield ScheduleInputs(image, machine=machine, home=home)
+        yield ScheduleInputs(image, host_identity=host_identity, home=home)
     except BaseException as primary:
         try:
             clients.close()

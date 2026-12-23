@@ -111,7 +111,7 @@ def make_runtime(
         environ=os.environ,
         user_home=Path.home(),
         clients=retained.clients,
-        machine=retained.machine,
+        host_identity=retained.host_identity,
         original_incarnation=retained.original_incarnation,
         identity=fixture_identity(1 if agent_id is None else agent_id),
         llm=llm if llm is not None else make_fake_llm(),

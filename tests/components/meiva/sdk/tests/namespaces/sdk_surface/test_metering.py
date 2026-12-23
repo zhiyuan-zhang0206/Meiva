@@ -184,10 +184,10 @@ def test_instrument_targets_does_not_evaluate_raising_dynamic_member() -> None:
     child (rc=1)."""
     import base.api_contracts.machine_identity
 
-    machine = MachineFacts.of(name="", host="", description=None)
+    host_identity = MachineFacts.of(name="", host="", description=None)
     prior = process_context.unbind_context()
     process_context.bind_context(
-        MeivaContext(machine=machine, meiva_home=meiva_home(), environ=os.environ)
+        MeivaContext(host_identity=host_identity, meiva_home=meiva_home(), environ=os.environ)
     )
     try:
         # sanity: normal attribute access really does raise under this condition
@@ -405,10 +405,10 @@ async def test_awaited_calls_retain_their_entry_identity(
         entered.set()
         await release.wait()
 
-    first_machine = MachineFacts.of(name="first", host="", description=None)
-    second_machine = MachineFacts.of(name="second", host="", description=None)
+    first_host_identity = MachineFacts.of(name="first", host="", description=None)
+    second_host_identity = MachineFacts.of(name="second", host="", description=None)
     clients = ClientSet()
-    pin_agent(41, machine=first_machine, clients=clients)
+    pin_agent(41, host_identity=first_host_identity, clients=clients)
     first_tally = SdkCallTally()
     process_context.bind_context(replace(meiva.context, sdk_calls=first_tally))
     pending = metering.make_recorder(held, "probe.held")()
@@ -416,7 +416,7 @@ async def test_awaited_calls_retain_their_entry_identity(
     first = asyncio.create_task(pending)
     try:
         await asyncio.wait_for(entered.wait(), timeout=5)
-        pin_agent(42, machine=second_machine, clients=clients)
+        pin_agent(42, host_identity=second_host_identity, clients=clients)
         second_tally = SdkCallTally()
         process_context.bind_context(replace(meiva.context, sdk_calls=second_tally))
         metering.make_recorder(lambda: None, "probe.next")()

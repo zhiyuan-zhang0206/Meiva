@@ -107,8 +107,8 @@ def _login_claims(user_id: str, email: str) -> dict[str, object]:
     return {"email": email, "https://api.openai.com/auth": {"chatgpt_user_id": user_id}}
 
 
-async def _probed_codex_account(host: tuple[Path, Path], node: str) -> str:
-    store = _balances(host[1], node, codex=host)
+async def _probed_codex_account(codex: tuple[Path, Path], node: str) -> str:
+    store = _balances(codex[1], node, codex=codex)
     assert await store.refresh_codex_once()
     [reading] = store.read()
     return reading.account
@@ -143,8 +143,8 @@ async def test_codex_cli_versions_with_and_without_user_id_share_one_account(
     assert accounts == [subscription_account_key(_USER, kind="user")] * 2
 
     rows = [
-        _balances(host[1], node, codex=host).read()[0]
-        for host, node in ((current, "office-mini"), (older, "main-mini"))
+        _balances(codex[1], node, codex=codex).read()[0]
+        for codex, node in ((current, "office-mini"), (older, "main-mini"))
     ]
     assert len(_merged(*rows)) == 1
 

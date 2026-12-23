@@ -135,7 +135,7 @@ class _Host:
 
 
 @dataclass(frozen=True)
-class _Machine:
+class _Rig:
     """What outlives a Host process: its root, databases, wake channel and Agent profile."""
 
     root: Path
@@ -144,7 +144,7 @@ class _Machine:
     wake: asyncio.Event
 
 
-def _machine(tmp_path: Path) -> _Machine:
+def _rig(tmp_path: Path) -> _Rig:
     root = tmp_path.resolve()
     host_dir = root / "host"
     host_dir.mkdir()
@@ -156,15 +156,15 @@ def _machine(tmp_path: Path) -> _Machine:
             del agent
             _ = loop.call_soon_threadsafe(wake.set)
 
-    return _Machine(root, _host(host_dir, _QueuedWake()), _config(root), wake)
+    return _Rig(root, _host(host_dir, _QueuedWake()), _config(root), wake)
 
 
 @asynccontextmanager
 async def _process(
-    machine: _Machine, *, block_new_claims: Callable[[], bool] | None = None
+    rig: _Rig, *, block_new_claims: Callable[[], bool] | None = None
 ) -> AsyncGenerator[_Host]:
     """One Host process over the machine; leaving the block is its shutdown."""
-    writes, config, wake = machine.writes, machine.config, machine.wake
+    writes, config, wake = rig.writes, rig.config, rig.wake
     clock = system_clock()
     adapter = HostHarnessAdapter(
         {AGENT: config}, writes, clock=clock, input_context=input_context(writes, clock)
@@ -190,7 +190,7 @@ async def _process(
     stop = asyncio.Event()
     wake.set()
     worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
-    host = _Host(machine.root, writes, config, adapter, driver, delivery, wake, stop, worker)
+    host = _Host(rig.root, writes, config, adapter, driver, delivery, wake, stop, worker)
     host.reader = driver.harness.projection
     try:
         yield host
@@ -202,7 +202,7 @@ async def _process(
 async def _hosted(
     tmp_path: Path,
 ) -> AsyncGenerator[_Host]:
-    async with _process(_machine(tmp_path)) as host:
+    async with _process(_rig(tmp_path)) as host:
         yield host
 
 
@@ -223,11 +223,11 @@ def _launches(config: HostHarnessConfig) -> list[tuple[str, str]]:
 
 
 async def test_a_session_stopped_before_its_first_input_starts_fresh(tmp_path: Path) -> None:
-    machine = _machine(tmp_path)
-    config = machine.config
+    rig = _rig(tmp_path)
+    config = rig.config
     source = ExternalRecordSource("claude_code", config.provider_home, config.workspace)
     # The Host starts draining while the session opens: it is bound and never sent an input.
-    async with _process(machine, block_new_claims=lambda: bool(_launches(config))) as first:
+    async with _process(rig, block_new_claims=lambda: bool(_launches(config))) as first:
         only = first.accept("First input", InboxDelivery.STEER)
         await _wait_until(
             lambda: bool(first.adapter.bound_sessions(AGENT, source)), "the session never bound"
@@ -235,7 +235,7 @@ async def test_a_session_stopped_before_its_first_input_starts_fresh(tmp_path: P
     ((mode, session),) = _launches(config)
     assert mode == "new"
 
-    async with _process(machine) as second:
+    async with _process(rig) as second:
         turn = await _wait_turn(second.writes, only)
         assert turn.status is ProjectedTurnStatus.COMPLETED
     assert _launches(config)[1:] == [("new", session)]
@@ -259,17 +259,17 @@ def _refusals(writes: HostLocalWrites) -> list[str]:
 async def test_a_record_without_the_last_completed_turn_refuses_the_first_session(
     tmp_path: Path, lost: str
 ) -> None:
-    machine = _machine(tmp_path)
-    async with _process(machine) as first:
+    rig = _rig(tmp_path)
+    async with _process(rig) as first:
         done = first.accept("First input", InboxDelivery.STEER)
         _ = await _wait_turn(first.writes, done)
-    record = _session_record(machine.config)
+    record = _session_record(rig.config)
     if lost == "the record":
         record.unlink()
     else:
         _ = record.write_text(record.read_text(encoding="utf-8").splitlines(keepends=True)[0])
 
-    async with _process(machine) as second:
+    async with _process(rig) as second:
         # An Agent nobody uses keeps quiet about it.
         await second.delivery.quiesce(AGENT)
         assert _refusals(second.writes) == []
@@ -278,7 +278,7 @@ async def test_a_record_without_the_last_completed_turn_refuses_the_first_sessio
         for _ in range(3):
             second.wake.set()
             await asyncio.sleep(0.1)
-        assert _launches(machine.config)[1:] == []
+        assert _launches(rig.config)[1:] == []
         assert not await second.driver.ready(AGENT)
         (refusal,) = _refusals(second.writes)
         assert "The projected turn is missing from its provider record" in refusal
@@ -514,16 +514,16 @@ async def test_a_call_is_booked_while_its_turn_still_runs(tmp_path: Path) -> Non
 
 
 async def test_startup_books_a_call_the_last_host_did_not_see(tmp_path: Path) -> None:
-    machine = _machine(tmp_path)
-    async with _process(machine) as first:
+    rig = _rig(tmp_path)
+    async with _process(rig) as first:
         _ = await _wait_turn(first.writes, first.accept("First input"))
-    booked = len(_booked_calls(machine.writes))
-    ((_, session),) = _launches(machine.config)
-    (record,) = (machine.config.provider_home / "projects").glob(f"*/{session}.jsonl")
+    booked = len(_booked_calls(rig.writes))
+    ((_, session),) = _launches(rig.config)
+    (record,) = (rig.config.provider_home / "projects").glob(f"*/{session}.jsonl")
     (row,) = [line for line in record.read_text().splitlines() if '"assistant"' in line]
     with record.open("a") as stream:
         _ = stream.write(re.sub(r'"id": "msg-[^"]*"', '"id": "msg-late"', row) + "\n")
 
-    async with _process(machine) as second:
+    async with _process(rig) as second:
         _ = await second.driver.startup(AGENT)
-    assert len(_booked_calls(machine.writes)) == booked + 1
+    assert len(_booked_calls(rig.writes)) == booked + 1

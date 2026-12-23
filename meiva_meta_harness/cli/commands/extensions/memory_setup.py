@@ -91,7 +91,7 @@ def _arm_hooks(pool: Path) -> bool:
 
 
 def _initialize_authoring(
-    *, machine: MachineIdentityReader, facts: MemoryInitFacts, target: Path
+    *, host_identity: MachineIdentityReader, facts: MemoryInitFacts, target: Path
 ) -> None:
     # meiva:note
     # The authoring stage's provisioning inputs are the `facts` the command read; nothing here
@@ -107,10 +107,10 @@ def _initialize_authoring(
         sync_branch,
     )
 
-    branch = branch_name(machine.name())
+    branch = branch_name(host_identity.name())
     keep_local = facts.memory_keep_local
     if is_initialized(root=target):
-        synced = sync_branch(machine.name())
+        synced = sync_branch(host_identity.name())
         reconcile_initialized(root=target, branch=branch, synced=synced, keep_local=keep_local)
         return
     if keep_local:
@@ -118,11 +118,11 @@ def _initialize_authoring(
         return
     target.parent.mkdir(parents=True, exist_ok=True)
     remote = memory_remote(facts.memory_remote)
-    init(root=target, branch=sync_branch(machine.name()), remote=remote)
+    init(root=target, branch=sync_branch(host_identity.name()), remote=remote)
 
 
 def _ensure_memory_repo(
-    *, machine: MachineIdentityReader, facts: MemoryInitFacts, target: Path
+    *, host_identity: MachineIdentityReader, facts: MemoryInitFacts, target: Path
 ) -> None:
     # meiva:note
     # Keep the outer probe's logging and error boundary separate from init's probe.
@@ -130,11 +130,11 @@ def _ensure_memory_repo(
     from meiva_meta_harness.operations.toolchain.git.memory_repo import is_initialized
 
     if is_initialized(root=target):
-        _initialize_authoring(machine=machine, facts=facts, target=target)
+        _initialize_authoring(host_identity=host_identity, facts=facts, target=target)
         return
     print(f"    first-time setup: bring up memory pool -> {target}")
     try:
-        _initialize_authoring(machine=machine, facts=facts, target=target)
+        _initialize_authoring(host_identity=host_identity, facts=facts, target=target)
     except subprocess.CalledProcessError as error:
         raise RuntimeError(
             _classify_git_init_error(_stderr_text(error), error.returncode)
@@ -200,7 +200,7 @@ def configure_lfs(root: Path, *, config: MemoryConfig) -> None:
     attributes.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def scaffold(*, machine: MachineIdentityReader, facts: MemoryInitFacts) -> None:
+def scaffold(*, host_identity: MachineIdentityReader, facts: MemoryInitFacts) -> None:
     """Bring this host's memory pool up during explicit initialization.
 
     Two things, in order: the authoring checkout, then the template laid down inside it.
@@ -212,7 +212,7 @@ def scaffold(*, machine: MachineIdentityReader, facts: MemoryInitFacts) -> None:
     from base.paths import vault_dir
 
     pool = vault_dir(home=facts.home)
-    _ensure_memory_repo(machine=machine, facts=facts, target=pool)
+    _ensure_memory_repo(host_identity=host_identity, facts=facts, target=pool)
     if not (pool / ".git").is_dir():
         # The bring-up above declined and said why (no remote, wrong branch).
         logger.debug("[memory-scaffold] {} is not a git checkout, skipping", pool)

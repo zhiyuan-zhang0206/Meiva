@@ -27,7 +27,7 @@ class ConvergeCtx:
     # meiva:note
     # The environment this converge reads its configuration from, booted by the invocation
     environment: Callable[[], Mapping[str, str]]
-    machine: MachineIdentityReader
+    host_identity: MachineIdentityReader
     # The permissions-helper factory, or None on a platform that has no helper (Linux). None
     # never means "skip the helper": a platform that has one always carries it, and a step that
     # needs it calls `require_helper`.

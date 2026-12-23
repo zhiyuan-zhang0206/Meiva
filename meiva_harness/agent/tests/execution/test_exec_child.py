@@ -123,7 +123,7 @@ def test_child_context_matches_the_hosts_context(tmp_path: Path) -> None:
 def test_child_machine_is_the_one_the_launch_block_names(tmp_path: Path) -> None:
     code = (
         "from meiva.sdk_surface import process_context\n"
-        "print(process_context.current_context().require_machine().name())\n"
+        "print(process_context.current_context().require_host_identity().name())\n"
     )
     proc, _request, result = spawn_real_child(tmp_path, code)
     assert proc.returncode == 0, proc.stderr
