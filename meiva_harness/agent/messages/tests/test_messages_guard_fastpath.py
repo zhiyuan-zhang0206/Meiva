@@ -12,12 +12,12 @@ from langchain_core.messages import (
 )
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
-from meiva_harness.agent.messages.guard import (
+from meiva_harness.messages import guard
+from meiva_harness.messages.guard import (
     MessagesMutationError,
     guarded_add_messages,
     guarded_delta_reducer,
 )
-from meiva_harness.messages import guard
 
 StateBuilder = Callable[[], tuple[Sequence[object], Sequence[object]]]
 

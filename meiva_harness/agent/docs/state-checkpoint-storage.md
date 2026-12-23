@@ -15,7 +15,7 @@ How `BaseAgentState` and dynamically merged `AgentState` channels cross the Meiv
   `messages` channel for plain readers of a Meiva Harness SQLite checkpoint. An absent channel
   replays stored writes from the nearest snapshot by folding them with plain `add_messages`;
   a stored `_DeltaSnapshot` unwraps to its message list. The append-only message guard
-  (`guarded_delta_reducer` / `guarded_add_messages` in `meiva_harness/agent/messages/guard.py`) runs at
+  (`guarded_delta_reducer` / `guarded_add_messages` in `meiva_harness/messages/guard.py`) runs at
   write time, not in this read-side materialization. LangGraph resumes the graph with the
   saver's own `get_delta_channel_history` path, and the strict reader rejects a missing
   checkpoint blob.

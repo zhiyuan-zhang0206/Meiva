@@ -36,7 +36,7 @@ from langgraph.graph.message import (
 from langgraph.types import StateSnapshot
 
 from base.tests.langgraph_views import update_messages
-from meiva_harness.agent.messages.guard import (
+from meiva_harness.messages.guard import (
     MessagesMutationError,
     guarded_add_messages,
     guarded_delta_reducer,

@@ -52,7 +52,6 @@ from meiva.tests.fixtures.pin_agent import snapshot_clients
 from meiva_harness.agent.graph.exec.node import exec_node_impl
 from meiva_harness.agent.graph.exec.process import SubprocessExecProcess
 from meiva_harness.agent.graph.exec.tests.process_inputs import live_parent_facts
-from meiva_harness.agent.messages.guard import MessagesMutationError
 from meiva_harness.agent.state import BaseAgentState, PluginStateHandle, build_agent_state
 from meiva_harness.agent.tests.state_slot_views import (
     GraphInput,
@@ -61,6 +60,7 @@ from meiva_harness.agent.tests.state_slot_views import (
     state_update,
 )
 from meiva_harness.lm.providers.registry import build_model_catalog
+from meiva_harness.messages.guard import MessagesMutationError
 
 
 # meiva:note
