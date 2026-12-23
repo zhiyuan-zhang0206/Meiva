@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { BrowserObjectUrls } from "@/lib/browser/browser";
@@ -66,21 +66,62 @@ function retainObjectUrl(objectUrls: BrowserObjectUrls, cacheKey: string, entry:
   };
 }
 
+interface SharedRead {
+  result: Promise<Blob>;
+  abort: AbortController;
+  waiting: number;
+}
+
+const sharedReads = new WeakMap<QueryClient, Map<string, SharedRead>>();
+
+// meiva:note
+// React Query cancels a fetch as soon as its last observer unmounts, and the row that replaces
+// that observer (a sent message leaving the pending queue for the timeline) subscribes right
+// after, in the same commit. So the read outlives the cancel by one task: a new fetch of the key
+// takes it over, and it is aborted only if none does.
+function sharedRead(client: QueryClient, key: string, signal: AbortSignal, read: (signal: AbortSignal) => Promise<Blob>) {
+  const reads = sharedReads.get(client) ?? new Map<string, SharedRead>();
+  sharedReads.set(client, reads);
+  let shared = reads.get(key);
+  if (!shared) {
+    const abort = new AbortController();
+    const created: SharedRead = { result: read(abort.signal), abort, waiting: 0 };
+    const forget = () => {
+      if (reads.get(key) === created) reads.delete(key);
+    };
+    void created.result.then(forget, forget);
+    reads.set(key, created);
+    shared = created;
+  }
+  const joined = shared;
+  joined.waiting += 1;
+  signal.addEventListener("abort", () => {
+    joined.waiting -= 1;
+    setTimeout(() => {
+      if (joined.waiting > 0 || reads.get(key) !== joined) return;
+      reads.delete(key);
+      joined.abort.abort();
+    }, 0);
+  }, { once: true });
+  return joined.result;
+}
+
 // meiva:note
 // One key, one way to read it: every observer passes the reader, and `wanted` only says whether
 // this one asks for the bytes. Observers of a key share its query, so a placeholder reader in one
 // of them would be run by another one's refetch.
 export function useHostFileUrl(scope: string, id: string, read: (signal: AbortSignal) => Promise<Blob>, wanted: boolean) {
   const { objectUrls } = useBrowser();
+  const client = useQueryClient();
+  const cacheKey = `${scope}\0${id}`;
   const query = useQuery({
     queryKey: ["host-file", scope, id],
-    queryFn: ({ signal }) => read(signal),
+    queryFn: ({ signal }) => sharedRead(client, cacheKey, signal, read),
     enabled: wanted,
     staleTime: Infinity,
     gcTime: 10 * 60_000,
     retry: false,
   });
-  const cacheKey = `${scope}\0${id}`;
   const entry = query.data ? readObjectUrl(objectUrls, cacheKey, query.data) : null;
   useLayoutEffect(() => {
     if (entry) return retainObjectUrl(objectUrls, cacheKey, entry);
