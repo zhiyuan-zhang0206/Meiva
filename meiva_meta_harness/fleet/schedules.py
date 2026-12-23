@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Coroutine, Mapping, Sequence
-from collections.abc import Set as AbstractSet
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, replace
 from typing import Self
 
@@ -11,10 +10,8 @@ from pydantic import ValidationError, model_validator
 from meiva_meta_harness.agent_host.invocation.host_schedules.contracts import (
     HOST_SCHEDULES_PEER_PATH,
     JSON_MEDIA,
-    HostScheduleEntry,
     HostSchedulePeerEnvelope,
     HostSchedulePeerRequest,
-    HostScheduleScopeIssue,
     HostSchedulesSnapshot,
     RouteAnswer,
     error_reply,
@@ -135,115 +132,10 @@ class HostSchedulesPeer:
         return status, body, media
 
 
-@dataclass(frozen=True, slots=True)
-class SingleOwnerScheduleConflict:
-    name: str
-    expected_host: str | None
-    enabled_hosts: tuple[str, ...]
-    reason: str
-
-
-class FleetScheduleOwnershipError(ValueError):
-    def __init__(self, conflicts: tuple[SingleOwnerScheduleConflict, ...]) -> None:
-        self.conflicts = conflicts
-        detail = "; ".join(conflict.reason for conflict in conflicts)
-        super().__init__(f"Fleet single-owner schedule conflict: {detail}")
-
-
-# meiva:note
-# Schedules absent from both `single_owner_schedules` and `fleet_single_owner_names` are per-host
-# and may run enabled on any number of hosts independently. Listed host schedules are fleet
-# single-owner: at most one host may enable a given name, and when pinned in
-# `single_owner_schedules` only that designated owner host may enable it.
-def detect_single_owner_schedule_conflicts(
-    entries: Sequence[HostScheduleEntry],
-    *,
-    single_owner_schedules: Mapping[str, str] | None = None,
-    fleet_single_owner_names: AbstractSet[str] = frozenset(),
-) -> tuple[SingleOwnerScheduleConflict, ...]:
-    owners: Mapping[str, str] = {} if single_owner_schedules is None else single_owner_schedules
-    guarded = sorted(set(owners) | set(fleet_single_owner_names))
-    if not guarded:
-        return ()
-    enabled_by_name: dict[str, set[str]] = {}
-    for entry in entries:
-        if entry.scope == "machine" and entry.enabled:
-            enabled_by_name.setdefault(entry.name, set()).add(entry.host)
-    conflicts: list[SingleOwnerScheduleConflict] = []
-    for name in guarded:
-        enabled_hosts = tuple(sorted(enabled_by_name.get(name, ())))
-        expected_host = owners.get(name)
-        if len(enabled_hosts) > 1:
-            suffix = "" if expected_host is None else f" (expected {expected_host!r})"
-            conflicts.append(
-                SingleOwnerScheduleConflict(
-                    name=name,
-                    expected_host=expected_host,
-                    enabled_hosts=enabled_hosts,
-                    reason=(
-                        f"single-owner schedule {name!r} is enabled on multiple hosts: "
-                        f"{', '.join(enabled_hosts)}{suffix}"
-                    ),
-                )
-            )
-        elif expected_host is not None and enabled_hosts and enabled_hosts[0] != expected_host:
-            conflicts.append(
-                SingleOwnerScheduleConflict(
-                    name=name,
-                    expected_host=expected_host,
-                    enabled_hosts=enabled_hosts,
-                    reason=(
-                        f"single-owner schedule {name!r} is enabled on {enabled_hosts[0]!r} "
-                        f"instead of designated owner {expected_host!r}"
-                    ),
-                )
-            )
-    return tuple(conflicts)
-
-
-def assert_single_owner_schedules(
-    entries: Sequence[HostScheduleEntry],
-    *,
-    single_owner_schedules: Mapping[str, str] | None = None,
-    fleet_single_owner_names: AbstractSet[str] = frozenset(),
-) -> None:
-    conflicts = detect_single_owner_schedule_conflicts(
-        entries,
-        single_owner_schedules=single_owner_schedules,
-        fleet_single_owner_names=fleet_single_owner_names,
-    )
-    if conflicts:
-        raise FleetScheduleOwnershipError(conflicts)
-
-
-def single_owner_conflict_issues(
-    conflicts: Sequence[SingleOwnerScheduleConflict],
-) -> tuple[HostScheduleScopeIssue, ...]:
-    return tuple(
-        HostScheduleScopeIssue(host=host, scope="machine", reason=conflict.reason)
-        for conflict in conflicts
-        for host in conflict.enabled_hosts
-    )
-
-
 def bind_schedule_peers(
     local: HostSchedulesService,
     exchange: AgentMessagePeerExchange,
     endpoints: frozenset[str],
-    *,
-    single_owner_schedules: Mapping[str, str] | None = None,
 ) -> tuple[HostSchedulesService, HostSchedulesPeer]:
     peer = HostSchedulesPeer(local.node, endpoints, exchange, local.execute_local)
-    owners = dict(single_owner_schedules) if single_owner_schedules else None
-    issues: Callable[[Sequence[HostScheduleEntry]], Sequence[HostScheduleScopeIssue]] | None = None
-    if owners is not None:
-
-        def _single_owner_issues(
-            entries: Sequence[HostScheduleEntry],
-        ) -> Sequence[HostScheduleScopeIssue]:
-            return single_owner_conflict_issues(
-                detect_single_owner_schedule_conflicts(entries, single_owner_schedules=owners)
-            )
-
-        issues = _single_owner_issues
-    return replace(local, peer=peer, snapshot_issues=issues), peer
+    return replace(local, peer=peer), peer
