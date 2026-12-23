@@ -2,15 +2,13 @@
 
 `scripts/ci/dependency_audit.py` runs weekly (and on demand) from
 `.github/workflows/scheduled-audits.yml` (job `dependency-audit`). The audit writes a
-three-section Markdown report to the run summary. The separate reporting job
+two-section Markdown report to the run summary. The separate reporting job
 links that report from a single findings issue and closes the issue on a clean audit.
 
 - Python: `uv audit` over `uv.lock`; the JSON carries no severity, so each
   advisory id is graded through OSV (GitHub's reviewed severity) and an
   advisory OSV cannot grade is listed as `unknown`.
 - Frontend: `pnpm audit` over `ui/web/pnpm-lock.yaml`.
-- Pinned binaries: currently empty after removing the exact `uv` and `pnpm`
-  pins.
 
 The report never changes a pin: moving one is a dependency upgrade that needs
 approval.
@@ -32,16 +30,11 @@ actionable.
 A finding is dev-only when every advisory finding carries `dev: true` and reaches only root `devDependencies`, and has no forward fix when `pnpm audit` reports `<0.0.0` or a bound not newer than the installed package; only both together exempt it.
 
 The direct `python3 scripts/ci/dependency_audit.py` entry remains standard-library
-only. It supplies command and HTTP transports to the real audit, binary discovery,
-and report generation. With `--github-output` it records whether the audit has
+only. It supplies command and HTTP transports to the real audit and report generation. With `--github-output` it records whether the audit has
 actionable findings for the reporting job. Type-only port imports
-do not load application dependencies. Audit commands keep their 600-second bound,
-GitHub commands 60 seconds and HTTP requests 30 seconds. A nonzero GitHub command
-raises with its captured output; audit commands retain their distinct complete
-findings policy. HTTP adaptation passes the timeout by keyword to `urlopen`.
+do not load application dependencies. Audit commands keep their 600-second bound and
+HTTP requests 30 seconds; audit commands retain their complete findings policy. HTTP adaptation passes the timeout by keyword to `urlopen`.
 
 Optional prose and metadata fields in `uv audit`, `pnpm audit` and OSV responses may be absent, `null` or blank. Python finding summaries fall back from `summary` through the first non-heading prose line of `description` or `details`, OSV `summary` or `details`, `link` and finally the advisory identifier; `pnpm` finding summaries fall back through `title`, `overview`, `url` and the advisory identifier. Required structural fields and non-null values of the wrong type across `uv`, `pnpm` and OSV prose fields raise `TypeError` or `ValueError` rather than degrading silently, while OSV `database_specific` retains the existing best-effort grading tolerance where an ungradable record maps to `unknown`.
-
-Each pinned-binary row reads its version constant from its owning file by an exact regex; a renamed, moved or ambiguous constant raises instead of silently dropping the row.
 
 Parent: [Scripts](../../docs/scripts.md).

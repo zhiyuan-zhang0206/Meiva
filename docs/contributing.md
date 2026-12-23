@@ -298,7 +298,7 @@ again and compare — a command that finished is not a setting that changed.
 
 Only a check that reports on every pull request can be required: one that never reports blocks
 every unrelated pull request. Matrix jobs are out — their instance names (`backend shard
-(1/8)`) change with the shard count, and the literal `(${{ matrix.group }}/8)` name appears
+(1/3)`) change with the shard count, and the literal `(${{ matrix.group }}/3)` name appears
 only when the whole matrix is skipped.
 
 When the change cannot live in Git — a repository setting, a workflow disabled by hand — write

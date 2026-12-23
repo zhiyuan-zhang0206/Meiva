@@ -19,6 +19,8 @@ permissions:
 env:
   # uv reads UV_FROZEN=1 as --frozen: CI never rewrites uv.lock; a stale lock fails the run.
   UV_FROZEN: "1"
+  # Coverage is collected only where its gate runs (nightly and dispatch), never on a pull request.
+  PYTEST_COVERAGE: ${{ github.event_name != 'pull_request' && '--cov' || '' }}
 
 concurrency:
   # PRs group by ref only, so a new push cancels the superseded run. Every
@@ -610,7 +612,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4, 5, 6, 7, 8]
+        group: [1, 2, 3, 4, 5]
     env:
       COVERAGE_FILE: coverage-data-static-${{ matrix.group }}
       STATIC_PASS: static-pass-${{ github.run_id }}-${{ needs.classify.outputs.classify_attempt }}-${{ github.run_attempt }}-${{ matrix.group }}
@@ -650,7 +652,7 @@ jobs:
             --junit-xml=tmp/junit-backend-static-${{ matrix.group }}.xml \
             -o junit_family=xunit1 \
             --splits ${{ strategy.job-total }} --group ${{ matrix.group }} --splitting-algorithm least_duration \
-            --cov
+            $PYTEST_COVERAGE
 
       - name: Report executed test counts
         if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' }}
@@ -688,7 +690,7 @@ jobs:
 
       - name: Upload coverage data
         id: coverage-upload
-        if: ${{ needs.classify.outputs.backend == 'true' }}
+        if: ${{ github.event_name != 'pull_request' && needs.classify.outputs.backend == 'true' }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -986,7 +988,7 @@ jobs:
           env -u VIRTUAL_ENV uv run pre-commit run --hook-stage manual capability-reference-fresh --all-files
 
   backend-shard:
-    name: backend shard (${{ matrix.group }}/8)
+    name: backend shard (${{ matrix.group }}/3)
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/zhiyuan-zhang0206/meiva-ci-runner@sha256:a17652b71203a57be18bd343938fc20d8227ccb40010aba8067a08b0e74b3029
@@ -1000,7 +1002,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4, 5, 6, 7, 8]
+        group: [1, 2, 3]
     env:
       COVERAGE_FILE: coverage-data-${{ matrix.group }}
     steps:
@@ -1045,14 +1047,14 @@ jobs:
           set -o pipefail
           mkdir -p tmp/file-shards
           timeout --kill-after=15s 4m uv run python -u -m scripts.ci.pull_requests.plan_file_shards \
-            --count 8 --plan tmp/file-shards/plan.json --stacks tmp/file-shards/plan-stacks.log \
+            --count 3 --plan tmp/file-shards/plan.json --stacks tmp/file-shards/plan-stacks.log \
             2>&1 | tee tmp/file-shards/plan-collection.log
           set +e
           uv run pytest -c pyproject.toml --rootdir=. -q --omit-static-tests -m "not flaky" -n 4 --dist=loadfile \
             -p scripts.ci.file_shards --file-shard-execute \
             --file-shard-check=tmp/file-shards/plan.json --file-shard-group=${{ matrix.group }} \
             --file-shard-report=tmp/file-shards/collection-a1.json \
-            --cov \
+            $PYTEST_COVERAGE \
             --junit-xml=tmp/junit-backend-shard-${{ matrix.group }}-a1.xml -o junit_family=xunit1 \
             -o faulthandler_timeout=300 \
             2>&1 | tee tmp/flake-attempt1-shard-${{ matrix.group }}.log
@@ -1097,6 +1099,7 @@ jobs:
 
       - name: Upload coverage data
         id: coverage-upload
+        if: ${{ github.event_name != 'pull_request' }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -1176,7 +1179,7 @@ jobs:
           mkdir -p tmp
           set +e
           uv run pytest -m flaky --omit-static-tests -q \
-            --cov \
+            $PYTEST_COVERAGE \
             --junit-xml=tmp/junit-backend-serial.xml -o junit_family=xunit1
           status=$?
           if [ "$status" = 5 ]; then
@@ -1220,6 +1223,7 @@ jobs:
 
       - name: Upload coverage data
         id: coverage-upload
+        if: ${{ github.event_name != 'pull_request' }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -1340,7 +1344,7 @@ jobs:
     needs: [classify, backend-static, backend-static-tests, backend-structure, backend-shard, backend-serial, helper-signing-smoke, host-marks]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.classify.outputs.backend == 'true') }}
     env:
-      COVERAGE_DATA_GROUPS: "1 2 3 4 5 6 7 8 serial static-1 static-2 static-3 static-4 static-5 static-6 static-7 static-8"
+      COVERAGE_DATA_GROUPS: "1 2 3 serial static-1 static-2 static-3 static-4 static-5"
     steps:
       - name: Verify backend job results
         run: |
@@ -1396,7 +1400,7 @@ jobs:
           if os.environ["CLASSIFY_RUN_ID"] != run_id or not 1 <= first <= current:
               raise SystemExit("::error::Invalid static shard plan run or attempt")
 
-          expected = range(1, 9)
+          expected = range(1, 6)
           prefix = f"static-pass-{run_id}-{first}-"
           latest = {}
           for report in Path("tmp/static-passes").glob(f"{prefix}*.xml"):
@@ -1488,7 +1492,7 @@ jobs:
       contents: read
       actions: read
     env:
-      COUNT_GROUPS: "1 2 3 4 5 6 7 8 serial static-1 static-2 static-3 static-4 static-5 static-6 static-7 static-8"
+      COUNT_GROUPS: "1 2 3 serial static-1 static-2 static-3 static-4 static-5"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -1589,7 +1593,7 @@ jobs:
       - name: Unit tests (vitest run)
         id: vitest
         working-directory: ui/web
-        run: pnpm exec vitest run --config tests/vitest.config.mts --coverage
+        run: pnpm exec vitest run --config tests/vitest.config.mts ${{ github.event_name != 'pull_request' && '--coverage' || '' }}
 
       - name: Frontend coverage gate
         if: ${{ github.event_name != 'pull_request' }}

@@ -147,8 +147,8 @@ def _dev_roots() -> frozenset[str]:
 def test_a_dev_only_finding_without_a_forward_fix_is_listed_but_not_actionable() -> None:
     (found,) = audit.pnpm_vulnerabilities(_pnpm_findings("<0.0.0"), _dev_roots())
     assert found.dev_only_no_fix
-    assert not audit.is_actionable([found], [])
-    report = audit.render([found], [])
+    assert not audit.is_actionable([found])
+    report = audit.render([found])
     assert "| high | braces |" in report
     assert "not actionable" in report
 
@@ -156,7 +156,7 @@ def test_a_dev_only_finding_without_a_forward_fix_is_listed_but_not_actionable()
 def test_a_dev_only_finding_with_an_upgrade_stays_actionable() -> None:
     (found,) = audit.pnpm_vulnerabilities(_pnpm_findings(">=3.0.4"), _dev_roots())
     assert not found.dev_only_no_fix
-    assert audit.is_actionable([found], [])
+    assert audit.is_actionable([found])
 
 
 def test_a_production_finding_without_a_forward_fix_stays_actionable() -> None:
@@ -164,7 +164,7 @@ def test_a_production_finding_without_a_forward_fix_stays_actionable() -> None:
         _pnpm_findings("<0.0.0", dev=False, paths=[".>next>braces"]), _dev_roots()
     )
     assert not found.dev_only_no_fix
-    assert audit.is_actionable([found], [])
+    assert audit.is_actionable([found])
 
 
 def test_a_mixed_dev_and_production_finding_stays_actionable() -> None:
@@ -173,7 +173,7 @@ def test_a_mixed_dev_and_production_finding_stays_actionable() -> None:
         _pnpm_findings("<0.0.0", dev=True, paths=paths), _dev_roots()
     )
     assert not found.dev_only_no_fix
-    assert audit.is_actionable([found], [])
+    assert audit.is_actionable([found])
 
 
 def test_pnpm_audit_rejects_missing_advisories_map() -> None:
@@ -223,20 +223,14 @@ def test_report_runs_uv_and_pnpm_audits(tmp_path: Path) -> None:
     assert [call.timeout for call in opener.calls] == [30]
 
 
-def _binary(pinned: str, latest: str) -> audit.Binary:
-    return audit.Binary("x", pinned, latest, "src")
-
-
 def _vuln(severity: str) -> audit.Vulnerability:
     return audit.Vulnerability("python", "p", "1", "GHSA-x", severity, "2", "s")
 
 
-def test_issue_is_actionable_on_high_unknown_or_a_behind_binary_only() -> None:
-    current = [_binary("1.0", "1.0")]
-    assert not audit.is_actionable([_vuln("moderate"), _vuln("low")], current)
-    assert audit.is_actionable([_vuln("high")], current)
-    assert audit.is_actionable([_vuln("unknown")], current)
-    assert audit.is_actionable([], [_binary("1.0", "1.1")])
+def test_issue_is_actionable_on_high_or_unknown_only() -> None:
+    assert not audit.is_actionable([_vuln("moderate"), _vuln("low")])
+    assert audit.is_actionable([_vuln("high")])
+    assert audit.is_actionable([_vuln("unknown")])
 
 
 def test_bare_stdlib_script_help_requires_no_repository_or_site_imports(tmp_path: Path) -> None:
@@ -388,7 +382,7 @@ def test_pnpm_vulnerabilities_handles_nullable_fields_and_escapes_table_pipes() 
     assert (found.advisory, found.severity, found.version) == ("1099", "unknown", "<2.0.5")
     assert found.fix == ">=1.2.3 <2.0.0 || >=2.0.5"
     assert found.summary == "Prototype | pollution in merge"
-    rendered = audit.render([found], [])
+    rendered = audit.render([found])
     assert ">=1.2.3 <2.0.0 \\|\\| >=2.0.5" in rendered
     assert "Prototype \\| pollution in merge" in rendered
 
