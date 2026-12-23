@@ -286,6 +286,13 @@ mod tests {
     }
 
     #[test]
+    fn only_a_replace_needs_the_delivered_list() {
+        assert!(mac_needs_delivered(NotifyMode::Replace));
+        assert!(!mac_needs_delivered(NotifyMode::Alert));
+        assert!(!mac_needs_delivered(NotifyMode::Retract));
+    }
+
+    #[test]
     fn the_shared_fixture_native_calls_match_the_command_contract() {
         let fixture = fixture();
         let mut modes = Vec::new();
