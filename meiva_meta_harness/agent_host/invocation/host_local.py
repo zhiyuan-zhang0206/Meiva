@@ -518,7 +518,7 @@ class HostLocalWrites:
         if kind != "agent":
             return None
         with HOST_DB.read(self.node.host_db, timeout_s=self.node.timeout_s) as conn:
-            return read_alias(conn, UUID(sender))
+            return read_alias(conn, sender)
 
     def _agent_database(self, agent: UUID) -> Path:
         database = self.node.agent_state_dir / str(parse_agent_uuid(agent)) / "agent.db"

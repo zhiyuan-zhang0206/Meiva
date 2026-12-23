@@ -71,12 +71,12 @@ def read_hosted(conn: sqlite3.Connection, agents: Iterable[UUID]) -> dict[UUID, 
     return found
 
 
-def read_alias(conn: sqlite3.Connection, agent: UUID) -> int | None:
+def read_alias(conn: sqlite3.Connection, agent: str) -> int | None:
     """The settled fleet alias of an Agent of any Host, from this host's copy of the table."""
     row = object_of(
         conn.execute(
             "SELECT alias FROM fleet_aliases WHERE agent_uuid = ? AND claim IS NULL",
-            (str(agent),),
+            (agent,),
         ).fetchone
     )
     match row:
