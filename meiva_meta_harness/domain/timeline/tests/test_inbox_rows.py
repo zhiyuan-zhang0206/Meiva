@@ -15,10 +15,16 @@ _AGENT = "agent:0190a000-0000-7000-8000-000000000002"
     ("kind", "principal", "row"),
     [
         (InboxKind.USER, "user:c", (TimelineItemKind.USER_MESSAGE, None, "user")),
+        (InboxKind.QUESTION_ANSWER, "user:c", (_NOTE, "question_answer", "reply")),
         (InboxKind.PEER, _AGENT, (_NOTE, "peer_message", _AGENT)),
+        (InboxKind.SCHEDULE, _AGENT, (_NOTE, "scheduled_wake", _AGENT)),
+        (InboxKind.BACKGROUND_TASK, "system", (_NOTE, "background_task", "background_task")),
+        (InboxKind.REPLY_VISIBILITY, "system", (_NOTE, "platform_notice", "reply_visibility")),
+        (InboxKind.SYSTEM_NOTICE, "system", (_NOTE, "platform_notice", "system")),
+        (InboxKind.HARNESS_HANDOFF, "system", (_NOTE, "platform_notice", "harness_handoff")),
     ],
 )
-def test_a_stored_message_becomes_the_timeline_row_of_its_kind(
+def test_each_kind_has_one_timeline_row(
     kind: InboxKind, principal: str, row: tuple[TimelineItemKind, str | None, str]
 ) -> None:
     write = inbox_item_write(
