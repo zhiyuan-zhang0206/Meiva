@@ -94,6 +94,7 @@ def _read(reader: ClaudeRecord) -> None:
     while True:
         _ = reader.read()
         if reader.at_end:
+            reader.subagents.refresh()
             return
 
 
@@ -193,6 +194,28 @@ def test_a_sub_agent_ends_by_its_parents_notice_or_by_its_own_final_answer(
     _read(reader)
 
     assert _agents(reader) == {"outer"}
+
+
+def test_no_sub_agent_is_listed_until_every_record_was_read_once(tmp_path: Path) -> None:
+    path = tmp_path / "record.jsonl"
+    _append(path, _launched("outer"))
+    _subagent(path, "outer", [_call(5, "work", "Bash")])
+    _subagent(path, "told", [_call(5, "work", "Bash")], parentAgentId="outer")
+    # The end of `outer` stands in a record that is read after its own.
+    notice = _row("queue-operation", 30, operation="enqueue", content=_notices("outer", "told"))
+    _subagent(path, "z-last", [notice, _end(31)])
+    reader = ClaudeRecord(path, session_id=_SESSION_ID)
+    while not reader.read() and not reader.at_end:
+        pass
+    reader.subagents.step_bytes = 1
+
+    reader.subagents.refresh()
+    assert not reader.subagents.caught_up
+    assert _agents(reader) == set()
+
+    while not reader.subagents.caught_up:
+        reader.subagents.refresh()
+    assert _agents(reader) == set()
 
 
 def test_work_a_sub_agent_started_is_listed_under_it(tmp_path: Path) -> None:
@@ -530,6 +553,8 @@ async def test_a_busy_session_with_a_stopped_main_loop_reports_its_live_backgrou
             return last.status, last.working, {item.item_id for item in items}
 
         with _background_command(tmp_path / "tasks" / "bg-live.output") as command:
+            # The sub-agent records are read after the first report, which lists none of them.
+            assert await cycle() == ("idle", False, {"bg-live"})
             assert await cycle() == ("idle", False, {"bg-live", "one"})
             command.kill()
             _ = command.wait()

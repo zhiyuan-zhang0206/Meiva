@@ -33,6 +33,7 @@ def _write_jsonl(path: Path, rows: list[dict[str, object]]) -> None:
 def _background(
     reader: ClaudeRecord, *, session_active: bool = True, running: frozenset[str] | None = None
 ) -> tuple[BridgeBackgroundItem, ...]:
+    reader.subagents.refresh()
     return reader.background_items(
         session_active=session_active,
         running_commands=frozenset({"bg-1"}) if running is None else running,
@@ -456,5 +457,4 @@ def test_claude_liveness_tracks_bg_commands_recursive_subagents_and_completion(
     _ = child.write_text(json.dumps({"parentAgentId": "root1", "finished": True}), encoding="utf-8")
     for name in ("grand1", "cycle"):
         (subagents_dir / f"agent-{name}.meta.json").unlink()
-    _ = reader.read()
     assert _background(reader, running=frozenset()) == ()

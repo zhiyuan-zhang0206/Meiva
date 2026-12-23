@@ -25,6 +25,9 @@ from .tail import RecordTail
 # An assistant row that ends a sub-agent's run. A `tool_use` stop goes on.
 _FINAL_STOPS = frozenset({"end_turn", "stop_sequence", "max_tokens", "refusal"})
 _INTERRUPTED = "[Request interrupted by user"
+# What one refresh reads while the records are behind, so the first read of a session with
+# hundreds of MB of them does not hold up its timeline and its inbox.
+CATCH_UP_BYTES = 32 * 1024 * 1024
 
 
 def _opt_str(value: object) -> str | None:
@@ -91,29 +94,37 @@ class _Subagent:
     last_at: float | None = None  # the newest row of its record
     ended: bool = False  # its record ends with a finished run
 
-    def refresh(self, meta_path: Path) -> None:
-        """Read what was appended since the last refresh. An unchanged file is not opened."""
+    def refresh(self, meta_path: Path, budget: int) -> tuple[int, bool]:
+        """Read what was appended since the last refresh, about `budget` bytes of it at most.
+        An unchanged file is not opened. Returns the bytes read and whether none are left."""
         stamp = meta_path.stat().st_mtime_ns
         if stamp != self.meta_stamp:
             self.meta, self.meta_stamp = _read_meta(meta_path), stamp
         try:
             stat = self.record.path.stat()
         except FileNotFoundError:
-            return
+            return 0, True
         if (stat.st_mtime_ns, stat.st_size) == self.record_stamp:
-            return
+            return 0, True
         if self.record.replaced(stat):
             self.record.reset()
             self.tracker.clear()
             self.started_at, self.last_at, self.ended = None, None, False
+        read = 0
         while self.record.offset < stat.st_size:
+            if read >= budget:
+                return read, False
             before = self.record.offset
             block = self.record.next_block(stat)
-            if block is None or self.record.offset == before:
-                return
+            if block is None:  # the file changed under the read
+                return read, False
+            if self.record.offset == before:  # the last row is still being written
+                return read, True
+            read += self.record.offset - before
             for row in block.rows:
                 self._observe(row.row)
         self.record_stamp = (stat.st_mtime_ns, stat.st_size)
+        return read, True
 
     def _observe(self, raw: Mapping[str, object]) -> None:
         parsed = stamp_of(raw.get("timestamp"))
@@ -215,10 +226,14 @@ class _View:
 
 @dataclass(slots=True)
 class SubagentRecords:
-    """The sub-agent records of one session, each read incrementally."""
+    """The sub-agent records of one session, each read incrementally. Until they were all read
+    once, `caught_up` is False and none of their work is listed: a part read sub-agent would show
+    as running after it ended."""
 
     directory: Path
     cron_zone: tzinfo | None = None
+    step_bytes: int = CATCH_UP_BYTES
+    caught_up: bool = field(default=False, init=False)
     _agents: dict[str, _Subagent] = field(default_factory=dict[str, _Subagent], init=False)
 
     def refresh(self) -> None:
@@ -228,6 +243,8 @@ class SubagentRecords:
         }
         for gone in self._agents.keys() - metas.keys():
             del self._agents[gone]
+        budget = self.step_bytes
+        complete = True
         for agent_id, meta_path in metas.items():
             agent = self._agents.get(agent_id)
             if agent is None:
@@ -235,7 +252,10 @@ class SubagentRecords:
                 agent = self._agents[agent_id] = _Subagent(
                     RecordTail(record), ClaudeLivenessTracker(cron_zone=self.cron_zone)
                 )
-            agent.refresh(meta_path)
+            read, done = agent.refresh(meta_path, budget)
+            budget -= read
+            complete = complete and done
+        self.caught_up = self.caught_up or complete
 
     def has_commands(self) -> bool:
         return any(agent.tracker.has_commands() for agent in self._agents.values())
@@ -257,6 +277,8 @@ class SubagentRecords:
         now: float,
     ) -> list[BridgeBackgroundItem]:
         """The sub-agents that run or hold running work, at every depth."""
+        if not self.caught_up:
+            return []
         children: dict[str | None, list[str]] = defaultdict(list)
         for agent_id, agent in self._agents.items():
             parent = None if agent.meta is None else agent.meta.parent_agent_id

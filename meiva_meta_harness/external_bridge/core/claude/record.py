@@ -380,8 +380,7 @@ class ClaudeRecord:
         return [self._render_item(ready) for ready in ready_items]
 
     def read(self) -> list[BridgePayload]:
-        """The next block of complete rows. A replaced transcript is read again from the start.
-        At its end, the sub-agent records catch up too."""
+        """The next block of complete rows. A replaced transcript is read again from the start."""
         self.at_end = False
         before = self.path.stat()
         if self._tail.replaced(before):
@@ -391,6 +390,4 @@ class ClaudeRecord:
         if block is None:
             return []
         self.at_end = block.end in (start, before.st_size)
-        if self.at_end:
-            self.subagents.refresh()
         return self._process_block(block, release_held=block.end == before.st_size)

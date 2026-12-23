@@ -84,8 +84,9 @@ Known limits, from replaying real session records:
   process holds the session and its last row is newer than that process.
 - A notice or result written between two rows of a sub-agent that goes on shows it ended until its
   next row.
-- A sub-agent record is first read in full, which takes seconds for a session with hundreds of MB
-  of them; later refreshes read only what was appended.
+- The sub-agent records are read after the timeline and the inbox, in bounded steps, and none of
+  their work is listed until all were read once. That takes seconds for a session with hundreds of
+  MB of them; later refreshes read only what was appended.
 
 ## Turns the CLI starts itself
 
