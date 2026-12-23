@@ -66,7 +66,7 @@ def expand_members(
     return tuple(members)
 
 
-def resolve_members(conn: Connection, observation: TurnObservation) -> tuple[int, ...]:
+def delivered_members(conn: Connection, observation: TurnObservation) -> tuple[int, ...]:
     """Resolve only the delivery batches and inbox rows named by this turn."""
     keys = json.dumps(observation.input_keys)
     batches = _decode_batches(
@@ -97,6 +97,39 @@ def resolve_members(conn: Connection, observation: TurnObservation) -> tuple[int
             case _:
                 raise ValueError("Malformed inbox operation row")
     return expand_members(observation, batches, operations)
+
+
+def resolve_members(conn: Connection, observation: TurnObservation) -> tuple[int, ...]:
+    """The inbox rows this turn closes.
+
+    A record can fold an input whose turn failed without a recorded end into the next turn. That
+    input stays with the failed turn, unless every input of this one is already closed."""
+    members = delivered_members(conn, observation)
+    faulted = _closed_by_a_fault(conn, observation.turn_key, members)
+    return tuple(item for item in members if item not in faulted) or members
+
+
+def _closed_by_a_fault(conn: Connection, turn_key: str, members: tuple[int, ...]) -> frozenset[int]:
+    rows = object_sequence(
+        conn.execute(
+            """
+            SELECT i.inbox_id FROM host_projected_turn_inputs i
+            JOIN host_projected_turns t ON t.turn_key = i.turn_key
+            WHERE i.turn_key <> ?
+                AND json_extract(t.result_json, '$.provider_turn_id') GLOB 'fault:*'
+                AND i.inbox_id IN (SELECT value FROM json_each(?))
+            """,
+            (turn_key, json.dumps(members)),
+        ).fetchall()
+    )
+    faulted: set[int] = set()
+    for row in rows:
+        match row:
+            case (int() as inbox_id,):
+                faulted.add(inbox_id)
+            case _:
+                raise ValueError("Malformed projected input row")
+    return frozenset(faulted)
 
 
 def record_delivery_interrupt(

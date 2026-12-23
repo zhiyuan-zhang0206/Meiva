@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from collections.abc import Sequence
+from collections.abc import AsyncGenerator, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -25,19 +27,40 @@ from base.api_contracts.harness.arp.events import (
     TurnOrigin,
     TurnStarted,
 )
+from base.api_contracts.harness.arp.jsonl import (
+    CommittedInput,
+    CommittedTurn,
+    TurnRef,
+    input_uuid,
+)
 from base.clock.tests.fakes import system_clock
 from base.lm.harness.delivery import HarnessInput
 from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.startup import record_observations
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import external_driver
-from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
+from meiva_meta_harness.agent_host.invocation.projected_turn import (
+    ProjectedHarness,
+    ProjectedTurnResult,
+    ProjectedTurnStatus,
+    TurnObservation,
+    observe_faulted_turn,
+    observe_meiva_turn,
+)
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
+from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
+    RecordProfile,
+    write_projection,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     read_delivery_batches,
+    resolve_members,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    read_inbox_operation_ids,
     read_projected_turn_for_inbox,
     read_projected_turn_inputs,
 )
@@ -181,6 +204,144 @@ async def test_a_failed_turn_shows_its_reason_and_does_not_run_again(tmp_path: P
     [(source, payload)] = rows
     assert source == "status:failed"
     assert payload == "turn failed: Antigravity: quota used up until 5 pm for key ***"
+
+
+@asynccontextmanager
+async def _running(root: Path) -> AsyncGenerator[HostLocalWrites]:
+    wake = asyncio.Event()
+    writes = delivery_writes(root, wake)
+    executable = root / "agy"
+    _ = executable.write_text(
+        f"#!{sys.executable}\n{_AGY_CLI.read_text(encoding='utf-8')}", encoding="utf-8"
+    )
+    executable.chmod(0o700)
+    config = HostHarnessConfig(
+        Harness.ANTIGRAVITY,
+        root,
+        {"HOME": str(root)},
+        executable,
+        root,
+        meiva_home=Path("/meiva-home"),
+        settings=prompt_settings(),
+    )
+    clock = system_clock()
+    adapter = HostHarnessAdapter(
+        {AGENT: config}, writes, clock=clock, input_context=input_context(writes, clock)
+    )
+    delivery = DeliveryService(
+        writes,
+        clock,
+        external_driver(writes, clock, adapter, config),
+        mint_selection=lambda: UUID(int=123).hex,
+        sender_lookup=lambda _agent: lambda _uuid: (None, None),
+    )
+    stop = asyncio.Event()
+    worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
+    try:
+        yield writes
+    finally:
+        stop.set()
+        wake.set()
+        delivery.wake_all()
+        await asyncio.wait_for(worker, 10)
+
+
+_ERROR = "EXHAUSTED (code 429): Quota reached. Resets in 3h."
+
+
+def _notes(writes: HostLocalWrites) -> list[tuple[str | None, object]]:
+    with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
+        return [
+            (item.source, item.payload)
+            for item in TimelineStoreV4().read_page(conn).items
+            if item.kind is TimelineItemKind.SYSTEM_NOTE
+        ]
+
+
+@pytest.mark.parametrize("earlier_reply", [False, True])
+async def test_an_error_outside_the_record_fails_only_its_own_turn(
+    tmp_path: Path, earlier_reply: bool
+) -> None:
+    root = tmp_path.resolve()
+    error = root / "provider-error"
+    async with _running(root) as writes:
+        if earlier_reply:
+            _ = await wait_turn(writes, accept(writes, "warm up", InboxDelivery.QUEUE))
+        _ = error.write_text(_ERROR, encoding="utf-8")
+        refused = await wait_turn(writes, accept(writes, "refused", InboxDelivery.QUEUE))
+        error.unlink()
+        answered = await wait_turn(writes, accept(writes, "after the reset", InboxDelivery.QUEUE))
+    assert refused.status is ProjectedTurnStatus.FAILED
+    assert answered.status is ProjectedTurnStatus.COMPLETED
+    assert answered.turn_key != refused.turn_key
+    assert _notes(writes) == [("status:failed", f"turn failed: {_ERROR}")]
+
+
+@pytest.mark.parametrize("harness", ["antigravity", "claude_code", "codex", "meiva"])
+async def test_a_failed_input_stays_with_its_turn_when_the_record_folds_it_into_the_next(
+    tmp_path: Path, harness: ProjectedHarness
+) -> None:
+    writes = delivery_writes(tmp_path.resolve(), asyncio.Event())
+    failed = accept(writes, "failed", InboxDelivery.QUEUE)
+    answered = accept(writes, "answered", InboxDelivery.QUEUE)
+    now = datetime(2026, 12, 16, tzinfo=UTC)
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        operations = {inbox: key for key, inbox in read_inbox_operation_ids(conn).items()}
+        keys = (operations[failed], operations[answered])
+        fault = observe_faulted_turn(harness, "session", "turn-1", keys[:1], "Quota reached.", now)
+        profile = RecordProfile(harness)
+        _ = write_projection(conn, fault, profile=profile, now=now)
+        folded = TurnObservation(
+            ProjectedTurnResult(
+                harness=harness,
+                session_id="session",
+                provider_turn_id="turn-2",
+                checkpoint_id="checkpoint-2" if harness == "meiva" else None,
+            ),
+            ProjectedTurnStatus.COMPLETED,
+            keys,
+            ended_at=now.isoformat(),
+        )
+        # A later scan reads the same record turn again.
+        for _ in range(2):
+            _ = write_projection(conn, folded, profile=profile, now=now)
+        assert read_projected_turn_inputs(conn, fault.turn_key) == (failed,)
+        assert read_projected_turn_inputs(conn, folded.turn_key) == (answered,)
+        assert resolve_members(conn, fault) == (failed,)
+
+
+async def test_a_meiva_turn_that_also_took_a_failed_input_is_projected(tmp_path: Path) -> None:
+    writes = delivery_writes(tmp_path.resolve(), asyncio.Event())
+    failed = accept(writes, "failed", InboxDelivery.QUEUE)
+    answered = accept(writes, "answered", InboxDelivery.QUEUE)
+    clock = system_clock()
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        keys = {inbox: key for key, inbox in read_inbox_operation_ids(conn).items()}
+    fault = observe_faulted_turn(
+        "meiva", "session", "turn-1", (keys[failed],), "Quota reached.", clock.now()
+    )
+    folded = observe_meiva_turn(
+        CommittedTurn(
+            ref=TurnRef(session_id="session", turn_id="2", checkpoint_id="checkpoint"),
+            status="completed",
+            started_at=None,
+            ended_at=clock.now(),
+            inputs=tuple(
+                CommittedInput(
+                    input_key=keys[inbox], input_uuid=UUID(input_uuid(keys[inbox])), inbox_id=inbox
+                )
+                for inbox in (failed, answered)
+            ),
+            reply="answered",
+            items=(),
+            context=None,
+        )
+    )
+    commit = await record_observations(
+        writes, clock, lambda _agent, _harness: RecordProfile("meiva"), AGENT, (fault, folded), ()
+    )
+    assert commit.gaps == ()
+    assert [turn.inbox_ids for turn in commit.turns] == [(failed,), (answered,)]
 
 
 # A Codex app-server that dies when its first turn starts.

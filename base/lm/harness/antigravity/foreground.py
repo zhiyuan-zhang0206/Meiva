@@ -143,6 +143,16 @@ def _planner_text(steps: Iterable[PlannerRow]) -> Iterator[tuple[PlannerRow, str
             yield step, text
 
 
+def _held_steps(rows: Sequence[dict[str, object]]) -> set[int]:
+    """The steps these rows hold in full; a model reply is held once it is done."""
+    return {
+        index
+        for row in rows
+        if type(index := row.get("step_index")) is int
+        and (row.get("type") != "PLANNER_RESPONSE" or row.get("status") == "DONE")
+    }
+
+
 @dataclass(slots=True)
 class PromptTurn:
     ticket: ActiveTurn
@@ -282,6 +292,22 @@ class PromptTurn:
                     return error if isinstance(error, str) and error.strip() else None
                 break
         return None
+
+    def unanswered_from(self, transcript: TranscriptSnapshot) -> int | None:
+        """The first step since the latest input that the transcript does not hold, unless it holds
+        a final reply to that input. A reply can reach the transcript after later steps."""
+        rows = transcript.rows[self.transcript_offset :]
+        for planner in planner_rows(rows, self.keys):
+            if planner.input_key == self.keys[-1] and planner.notice is None and planner.terminal:
+                return None
+        before = transcript.rows[: self.transcript_offset][-1:]
+        latest = [row for row in rows if row_input_key(row, self.keys) == self.keys[-1]][-1:]
+        last = (latest or before or [{}])[0].get("step_index")
+        held = _held_steps(rows)
+        step = last + 1 if type(last) is int else 0
+        while step in held:
+            step += 1
+        return step
 
     def prompt_stop(self, request: int, response: dict[str, object]) -> tuple[str | None, object]:
         result = response.get("result")

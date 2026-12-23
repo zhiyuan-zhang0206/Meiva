@@ -115,6 +115,7 @@ class TrajectoryStep:
     kind: str
     status: str
     client_message_id: str | None
+    error: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,6 +266,13 @@ def live_step_status(status: object) -> bool:
     return isinstance(status, str) and status in _LIVE_STEP_STATUSES
 
 
+def _step_error(entry: Mapping[str, object]) -> str | None:
+    message = entry.get("errorMessage")
+    error = message.get("error") if is_object_dict(message) else None
+    text = error.get("shortError") if is_object_dict(error) else None
+    return text.strip() or None if isinstance(text, str) else None
+
+
 def parse_trajectory(payload: Mapping[str, object]) -> Trajectory:
     status = RunStatus.from_wire(payload.get("status"), source="GetCascadeTrajectory")
     # meiva:note
@@ -307,4 +315,5 @@ def _step(index: int, entry: object) -> TrajectoryStep:
         kind=kind if isinstance(kind, str) else "",
         status=status if isinstance(status, str) else "",
         client_message_id=client_id if isinstance(client_id, str) and client_id else None,
+        error=_step_error(entry),
     )

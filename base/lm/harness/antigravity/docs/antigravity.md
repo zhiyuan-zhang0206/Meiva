@@ -30,6 +30,20 @@ that one of our inputs opened. A turn opened by any other input (typed into the
 CLI, or bound to a key the host no longer knows) takes no steer, so our next
 input opens its own turn.
 
+A model call can fail with an error the CLI does not retry, such as a used-up
+quota, an unsupported region or an unknown model. On 1.6.3 the CLI then answers
+`end_turn`, streams the error as reply text, and writes no transcript row for it.
+Only the conversation's steps hold the error. So when the latest request returns
+`end_turn`, the adapter reads the steps from the first one since the latest input
+that the transcript does not hold (`GetCascadeTrajectorySteps`), unless the
+transcript holds a final reply to that input. A reply can reach the transcript
+after later steps, so the last row is not a safe start. If the last of these steps is an error and none is a model reply,
+the turn fails with the CLI's own `shortError`. A model reply among them means
+that the CLI retried the error, or that the prompt was answered and a background
+run failed after it. An input of the failed turn that the transcript does not hold is reported
+lost after the fault, so the host offers it again. If the steps cannot be read,
+the stop is handled as a normal one.
+
 A write emits a weak receipt. ACP has no durable client input ID and the
 prompt carries nothing but the input's own text and images. The adapter keeps
 the binding outside the prompt, in `logs/meiva-inputs.jsonl` beside the

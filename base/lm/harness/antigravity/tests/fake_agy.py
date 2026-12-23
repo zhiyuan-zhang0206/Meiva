@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.tests.fake_idle import (
     delegate_prompt,
@@ -40,6 +40,18 @@ from base.lm.harness.antigravity.tests.fake_wire import (
     transcript_file,
     update,
 )
+
+
+def steps_after(request: object) -> bytes:
+    if (body := Path("steps-body")).exists():
+        return body.read_bytes()
+    Path("steps-read").touch()
+    offset = request.get("stepOffset") if is_object_dict(request) else None
+    file = Path("steps.json")
+    steps: object = object_of(json.loads, file.read_text()) if file.exists() else list[object]()
+    if type(offset) is not int or not is_object_list(steps):
+        raise ValueError("unexpected step request")
+    return json.dumps({"steps": steps[offset:]}).encode()
 
 
 class LocalRPC(BaseHTTPRequestHandler):
@@ -74,6 +86,9 @@ class LocalRPC(BaseHTTPRequestHandler):
                 if fixture.exists()
                 else b'{"status":"CASCADE_RUN_STATUS_IDLE","trajectory":{}}'
             )
+        elif self.path.endswith("/GetCascadeTrajectorySteps"):
+            request = object_of(json.loads, self.rfile.read(int(self.headers["Content-Length"])))
+            payload = steps_after(request)
         else:
             payload = b"{}"
         self.send_response(200)
@@ -616,9 +631,84 @@ def complete_steer(transcript: Path, request: int) -> None:
     after_release(Path(gate), lambda: finish(request, transcript))
 
 
+TASK_NOTICE = {
+    "type": "SYSTEM_MESSAGE",
+    "content": f"[Message] timestamp={STAMP} sender={SID}/task-1 priority=0 content=done",
+}
+
+
+def provider_error(transcript: Path, request: int, command: str) -> None:
+    """A model call that failed for good, as agy 1.6.3 reports it: an error step that only its own
+    interface shows, the error as reply text, and a normal stop."""
+    steps: list[dict[str, object]] = [{"type": "CORTEX_STEP_TYPE_USER_INPUT"}]
+    if command != "provider-error-unrecorded":
+        record(transcript, {"type": "SYSTEM_MESSAGE", "content": "context", "step_index": 0})
+    if command == "provider-error-after-tool":
+        call = {"name": "run_command", "args": {"CommandLine": "true"}}
+        record(transcript, {**planner_row(None), "step_index": 1, "tool_calls": [call]})
+        tool_result = {"type": "GENERIC", "source": "MODEL", "status": "DONE", "content": "done"}
+        record(transcript, {**tool_result, "step_index": 2})
+        steps.append({"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"})
+        steps.append({"type": "CORTEX_STEP_TYPE_MCP_TOOL"})
+    elif command in {"provider-error-list-index", "provider-error-true-index"}:
+        index: object = list[int]() if command == "provider-error-list-index" else True
+        record(transcript, {"type": "GENERIC", "status": "DONE", "step_index": index})
+    elif command == "provider-error-after-background-reply":
+        record(transcript, {**TASK_NOTICE, "step_index": 1})
+        record(transcript, {**planner_row("BACKGROUND DONE"), "step_index": 2})
+        steps.append({"type": "CORTEX_STEP_TYPE_SYSTEM_MESSAGE"})
+        steps.append({"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"})
+    error = {
+        "userErrorMessage": "Quota reached.",
+        "shortError": "EXHAUSTED (code 429): Quota reached.",
+    }
+    steps.append({"type": "CORTEX_STEP_TYPE_ERROR_MESSAGE", "errorMessage": {"error": error}})
+    if command == "provider-error-retried":
+        steps.append({"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"})
+    _ = Path("steps.json").write_text(json.dumps(steps))
+    if body := {"provider-error-truncated": b'{"steps":[', "provider-error-garbled": b"\xff"}.get(
+        command
+    ):
+        _ = Path("steps-body").write_bytes(body)
+    message("\n\u26a0 Quota reached.\n")
+    result(request, usage=False)
+
+
+def background_error_after_reply(transcript: Path, request: int, command: str) -> None:
+    """An answered prompt, and a background run that fails right after it. The reply reaches the
+    transcript before the stop, or only once the steps were read; then the background run's notice
+    can stand before it."""
+    record(transcript, {"type": "SYSTEM_MESSAGE", "content": "context", "step_index": 0})
+
+    reply = {**planner_row("OK"), "step_index": 1}
+    rows = [reply, {**TASK_NOTICE, "step_index": 2}]
+    if command == "background-error-notice-first":
+        record(transcript, rows.pop())
+
+    def write_rows() -> None:
+        for row in rows:
+            record(transcript, row)
+
+    if command == "background-error":
+        write_rows()
+    else:
+        after_release(Path("steps-read"), write_rows)
+    kinds = ("USER_INPUT", "PLANNER_RESPONSE", "SYSTEM_MESSAGE")
+    steps: list[dict[str, object]] = [{"type": f"CORTEX_STEP_TYPE_{kind}"} for kind in kinds]
+    error = {"shortError": "EXHAUSTED (code 429): Quota reached."}
+    steps.append({"type": "CORTEX_STEP_TYPE_ERROR_MESSAGE", "errorMessage": {"error": error}})
+    _ = Path("steps.json").write_text(json.dumps(steps))
+    message("OK")
+    result(request)
+
+
 def regular_prompt(transcript: Path, request: int, command: str) -> None:
     if command.startswith("fresh-"):
         fresh_prompt(transcript, request, command)
+    elif command.startswith("background-error"):
+        background_error_after_reply(transcript, request, command)
+    elif command.startswith("provider-error"):
+        provider_error(transcript, request, command)
     elif command == "transcript-error":
         record(transcript, {"type": "ERROR_MESSAGE", "error": "Individual quota reached."})
         result(request)
@@ -639,7 +729,8 @@ def handle_prompt(
     text = command = prompt_text(data)
     if "--test-force-reactive" in sys.argv:
         command = "reactive"
-    record_user_input(transcript, text, written=command != "unwritten")
+    written = command not in {"unwritten", "provider-error-unrecorded"}
+    record_user_input(transcript, text, written=written)
     if command == "steer":
         assert original is not None
         result(original)

@@ -9,9 +9,12 @@ from uuid import uuid4
 
 import pytest
 
+from base.api_contracts.harness.arp.commands import SteerCommand
 from base.api_contracts.harness.arp.events import (
     AssistantText,
     HarnessCause,
+    InputInContext,
+    InputLost,
     SessionFailed,
     ToolResult,
     ToolUse,
@@ -854,6 +857,87 @@ async def test_provider_transcript_error_is_reported_as_a_turn_fault(tmp_path: P
         await harness.session.deliver([HarnessInput.of("first", "transcript-error")])
         fault = await harness.wait_for_type(TurnFaulted)
         assert fault.error == "turn failed: Individual quota reached."
+    finally:
+        await harness.stop()
+
+
+@pytest.mark.parametrize("attributed", [False, True])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "provider-error",
+        "provider-error-after-tool",
+        "provider-error-after-background-reply",
+        "provider-error-list-index",
+        "provider-error-true-index",
+    ],
+)
+async def test_an_error_kept_out_of_the_transcript_fails_the_turn(
+    tmp_path: Path, command: str, attributed: bool
+) -> None:
+    if attributed:
+        seed_replay_history(tmp_path)
+    harness = await start(tmp_path, resume="conv-acp" if attributed else None)
+    try:
+        await harness.session.deliver([HarnessInput.of("first", command)])
+        fault = await harness.wait_for_type(TurnFaulted)
+        assert fault.error == "turn failed: EXHAUSTED (code 429): Quota reached."
+        await harness.session.deliver([HarnessInput.of("second", "next")])
+        assert (await harness.wait_for_type(TurnCompleted)).text == "OK"
+    finally:
+        await harness.stop()
+
+
+@pytest.mark.parametrize(
+    "command", ["background-error", "background-error-late-reply", "background-error-notice-first"]
+)
+async def test_a_background_error_does_not_fail_an_answered_turn(
+    tmp_path: Path, command: str
+) -> None:
+    seed_replay_history(tmp_path)
+    harness = await start(tmp_path, resume="conv-acp")
+    try:
+        await harness.session.deliver([HarnessInput.of("first", command)])
+        ended = await harness.wait_for(lambda e: isinstance(e, TurnCompleted | TurnFaulted))
+        assert isinstance(ended, TurnCompleted)
+    finally:
+        await harness.stop()
+
+
+@pytest.mark.parametrize("extra_args", [(), ("--test-terminal-before-steer",)])
+async def test_an_error_releases_a_steer_that_the_transcript_does_not_hold(
+    tmp_path: Path, extra_args: tuple[str, ...]
+) -> None:
+    harness = await start(tmp_path, extra_args=extra_args)
+    try:
+        await harness.session.deliver([HarnessInput.of("first", "hold")])
+        started = await harness.wait_for_type(TurnStarted)
+        _ = await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "first")
+        assert await harness.session.steer(
+            SteerCommand(
+                HarnessInput.of("steer", "provider-error-unrecorded"),
+                started.turn_id,
+                harness.session.generation,
+            )
+        )
+        lost = await harness.wait_for_type(InputLost)
+        fault = await harness.wait_for_type(TurnFaulted)
+        assert lost.key == "steer" and "Quota reached." in fault.error
+        assert harness.events.index(fault) < harness.events.index(lost)
+    finally:
+        await harness.stop()
+
+
+@pytest.mark.parametrize(
+    "command", ["provider-error-retried", "provider-error-truncated", "provider-error-garbled"]
+)
+async def test_a_stop_without_a_known_error_does_not_fail_the_turn(
+    tmp_path: Path, command: str
+) -> None:
+    harness = await start(tmp_path)
+    try:
+        await harness.session.deliver([HarnessInput.of("first", command)])
+        assert not (await harness.wait_for_type(TurnCompleted)).is_error
     finally:
         await harness.stop()
 
