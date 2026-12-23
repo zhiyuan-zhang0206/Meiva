@@ -146,6 +146,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.conversati
     LocalConversation,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.host_status import (
+    BalanceOffer,
     HostStatusService,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat import (
@@ -796,7 +797,7 @@ def _start_host_background(
 ) -> None:
     workers.start_active(provisioned.bridge_agents | provisioned.cloud_agents)
     _ = tasks.create_task(shells.sweep_loop(stop))
-    _ = tasks.create_task(live_status.sync_loop(stop))
+    _ = tasks.create_task(live_status.run(stop))
     _ = tasks.create_task(hub.run_webhook_worker(stop))
     _ = tasks.create_task(run_schedule_engine(engine, stop))
     _ = tasks.create_task(alias_sync.run(stop))
@@ -923,6 +924,12 @@ def _updating_browser(process: HostProcess, quiesce: QuiesceGate) -> BrowserList
     return browser and replace(browser, updating=quiesce.updating)
 
 
+def _balance_offers(balances: LocalSubscriptionBalances) -> tuple[BalanceOffer, ...]:
+    return tuple(
+        BalanceOffer(provider=provider, account=account) for provider, account in balances.offers()
+    )
+
+
 def _host_status(
     config: HostConfig,
     peer: HostStatusPeer | None,
@@ -937,6 +944,8 @@ def _host_status(
         else replace(
             peer,
             local_balances=balances.read,
+            local_offers=partial(_balance_offers, balances),
+            local_refresh=balances.refresh,
             harnesses=tuple(map(Harness, config.available_harnesses())),
             release=release,
         )
@@ -947,10 +956,7 @@ def _host_status(
         balances.clock,
         bound,
         balances.read,
-        partial(
-            balances.refresh_loop,
-            should_skip=None if bound is None else bound.should_skip_probe,
-            initial_delay_s=0.0 if bound is None else bound.initial_probe_delay_s(),
-        ),
+        partial(_balance_offers, balances),
+        balances.refresh,
         release,
     )

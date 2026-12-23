@@ -30,8 +30,6 @@ from meiva_meta_harness.fleet.config import PeerConfig
 from meiva_meta_harness.fleet.endpoint import peer_endpoint, resolve_peer_endpoint
 from meiva_meta_harness.fleet.host_status import (
     HostStatusPeer,
-    deterministic_probe_jitter_s,
-    probe_rank,
 )
 from meiva_meta_harness.fleet.listener import PeerRoute, StreamPeerRoute, serve_peer_listener
 from meiva_meta_harness.fleet.user.directory import PeerDirectory
@@ -90,19 +88,11 @@ async def start_peer_worker(
     delivery = AgentMessageDelivery(writes, directory, exchange)
     status = None
     if clock is not None:
-        rank = probe_rank(
-            writes.node.local_node,
-            writes.node.known_hosts,
-            peer.preferred_probe_hosts,
-        )
-        jitter_s = 0.0 if rank == 0 else deterministic_probe_jitter_s(writes.node.local_node)
         status = HostStatusPeer(
             writes.node.local_node,
             writes.node.known_hosts,
             exchange,
             clock,
-            preferred_probe_hosts=peer.preferred_probe_hosts,
-            cold_start_jitter_s=jitter_s,
         )
     return PeerWorker(
         delivery,

@@ -160,7 +160,7 @@ async def test_antigravity_auth_id_collapses_four_hosts_and_overrides_stale_alia
             _clock,
             antigravity=(cli, host_home),
         )
-        assert await store.refresh_antigravity_once()
+        assert await store.refresh("antigravity")
         assert not (host_home / "run" / "agy-usage.log").exists()
         [reading] = store.read()
         assert reading.account == expected
@@ -191,7 +191,7 @@ async def test_antigravity_auth_id_collapses_four_hosts_and_overrides_stale_alia
         lambda: later,
         antigravity=(air_home / "agy", air_home),
     )
-    assert await air_store.refresh_antigravity_once()
+    assert await air_store.refresh("antigravity")
     [switched] = air_store.read()
     assert switched.account == switched_key
     assert switched_key != expected
@@ -230,24 +230,13 @@ async def test_antigravity_deferral_reprobes_after_freshness_to_detect_local_swi
         lambda: now,
         antigravity=(cli, host_home),
     )
-    assert await store.refresh_antigravity_once()
+    assert await store.refresh("antigravity")
     assert store.read()[0].account == first_key
     assert len(calls.read_text(encoding="utf-8")) == 1
 
-    peer_seen: list[tuple[SubscriptionProvider, str]] = []
-
-    async def preferred_has_first(provider: SubscriptionProvider, account: str) -> bool:
-        peer_seen.append((provider, account))
-        return provider == "antigravity" and account == first_key
-
-    now += timedelta(minutes=10)
-    assert not await store.refresh_antigravity_once(preferred_has_first)
-    assert peer_seen == [("antigravity", first_key)]
-    assert len(calls.read_text(encoding="utf-8")) == 1
-
     _ = email_file.write_text(_agy_log_line(second_email), encoding="utf-8")
-    now += timedelta(minutes=20)
-    assert await store.refresh_antigravity_once(preferred_has_first)
+    now += timedelta(minutes=10)
+    assert await store.refresh("antigravity")
     assert len(calls.read_text(encoding="utf-8")) == 2
     assert store.read()[0].account == second_key
     assert (
@@ -266,12 +255,12 @@ async def test_antigravity_unreadable_or_missing_auth_log_fails_closed(tmp_path:
     _ = email_file.write_text(_agy_log_line("user@example.com"), encoding="utf-8")
     cli = _write_fake_antigravity_cli(host_home / "agy", email_file=email_file)
     store = _local_balances(host_home, "main-mini", {}, lambda: now, antigravity=(cli, host_home))
-    assert await store.refresh_antigravity_once()
+    assert await store.refresh("antigravity")
     assert store.read()[0].account == subscription_account_key("user@example.com", kind="email")
 
     _ = email_file.write_text("corrupt log without email\n", encoding="utf-8")
     now += timedelta(minutes=5)
-    assert await store.refresh_antigravity_once()
+    assert await store.refresh("antigravity")
     [fallback] = store.read()
     assert fallback.account == subscription_account_key("main-mini", kind="host")
 
@@ -284,6 +273,6 @@ async def test_antigravity_unreadable_or_missing_auth_log_fails_closed(tmp_path:
         lambda: now,
         antigravity=(cli, host_home),
     )
-    assert await aliased_store.refresh_antigravity_once()
+    assert await aliased_store.refresh("antigravity")
     assert aliased_store.read()[0].account == "fallback-alias"
     assert not (host_home / "run" / "agy-usage.log").exists()

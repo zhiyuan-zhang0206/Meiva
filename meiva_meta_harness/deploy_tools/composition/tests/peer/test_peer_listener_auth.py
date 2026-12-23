@@ -432,6 +432,7 @@ async def test_peer_listener_serves_host_local_routes_only(
     assert {r.path for r in status_peer.routes()} == {
         "/host-local/status-peer",
         "/host-local/balances-peer",
+        "/host-local/balances-refresh-peer",
     }
 
     stop = asyncio.Event()

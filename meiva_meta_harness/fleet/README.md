@@ -28,17 +28,11 @@ cluster bearer and checks peer admission and target scope.
    settles it only when every one has reserved it (`aliases.py`); a number never
    changes. Nothing is claimed while a Host is silent, or while two Hosts are
    configured with different members: the error names which Host lacks which.
-5. Shared-account probe scheduling for Codex and Antigravity. Before a
-   background usage probe for a recognized account, Fleet pulls balances from
-   the peers ranked before the local Host: those in `peer.preferred_probe_hosts`
-   first, in that order, then the rest by name. A recent reading for the exact
-   provider and account defers the local probe. It must be less than five
-   minutes old, within its expiry, and have windows with any advertised reset
-   still ahead. The shared read deadline is 4 seconds. Without qualifying
-   evidence, the Host proceeds with its probe. At a cold start each Host waits
-   15 seconds per rank plus a small fixed jitter. The policy permits duplicate
-   attempts when Hosts start together or peer reads fail. Local balance
-   collection remains Host-owned.
+5. Subscription balances are read when a page asks. The browser snapshot
+   answers from stored readings at once; for each account whose reading is five
+   minutes old it then asks one of the Hosts logged into that account, chosen at
+   random, to read it, and the next one if that fails. One probe per account is
+   in flight at a time. Nothing is probed while no page is read.
 6. A schedule belongs to the Host it is on. Hosts do not coordinate schedules:
    the same name may be enabled on any number of them.
 
@@ -56,8 +50,8 @@ the listed exceptions (`[single-owner.peer-request]` in `meizel.policy.toml`).
 | Kind | Function | A Host that does not answer | Operations |
 |---|---|---|---|
 | Owner: each Host runs its own | `find_owner`, then `ask_owner` | Matters only if it may be the owner | Messages, status, last message, interrupt, spawn and create on a named Host, the web's reads and writes of one Agent, conversation and file streams, one Host's schedule actions |
-| Gather: ask all, show what arrives | `ask_all` | Named in `unavailable_hosts` | Rosters, Agent directory and search, subtree activity, notifications, schedule list, create-Agent options, usage and attention, Host status, balances, copying settled aliases |
-| Any: whoever can | `ask_any` | The next one is asked | None yet |
+| Gather: ask all, show what arrives | `ask_all` | Named in `unavailable_hosts` | Rosters, Agent directory and search, subtree activity, notifications, schedule list, create-Agent options, usage and attention, Host status, stored balances and the accounts each Host is logged into, copying settled aliases |
+| Any: whoever can | `ask_any` | The next one is asked | Reading one subscription account's balance |
 | All required | `require_all` | The operation is refused and names it | Claiming an alias |
 
 `meiva update --all` also needs every Host while it stages; it calls each Host's

@@ -36,6 +36,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.provider_settings imp
     harness_config,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.host_status import (
+    BalanceOffer,
     HostStatusService,
     PeerBalances,
 )
@@ -138,17 +139,8 @@ async def test_antigravity_cli_probe_refreshes_and_replaces_expired_peer_placeho
         antigravity=(fake_agy, agy_home),
     )
     assert store.read() == ()
-    stop = asyncio.Event()
-    async with asyncio.TaskGroup() as group:
-        _ = group.create_task(store.refresh_loop(stop))
-        deadline = time.monotonic() + 3.0
-        rows: tuple[SubscriptionBalance, ...] = ()
-        while time.monotonic() < deadline:
-            rows = store.read()
-            if rows:
-                break
-            await asyncio.sleep(0.02)
-        stop.set()
+    assert await store.refresh("antigravity")
+    rows = store.read()
     assert len(rows) == 1
     live = rows[0]
     assert live.provider == "antigravity"
@@ -214,16 +206,25 @@ async def test_local_read_is_non_blocking_while_antigravity_probe_runs(
         lambda: now,
         antigravity=(fake_agy, agy_home),
     )
+    status = HostStatusService(
+        "main-mini",
+        frozenset({"main-mini"}),
+        lambda: now,
+        None,
+        store.read,
+        lambda: _offers(store),
+        store.refresh,
+    )
     stop = asyncio.Event()
     async with asyncio.TaskGroup() as group:
-        _ = group.create_task(store.refresh_loop(stop))
+        _ = group.create_task(status.run(stop))
+        # The read starts the probe and answers without waiting for it.
+        assert (await status.read_balances())[0] == 200
         await _wait_until(started.exists, timeout_s=2.0)
         assert started.exists()
 
         assert store.read() == ()
-        assert not release.exists()
-
-        assert store.read() == ()
+        assert (await status.read_balances())[0] == 200
         assert not release.exists()
         assert len(count_file.read_text(encoding="utf-8")) == 1
 
@@ -255,7 +256,7 @@ async def test_antigravity_launcher_parser_accepts_the_balance_probe_argv(tmp_pa
         lambda: now,
         antigravity=(executable, agy_home),
     )
-    assert await store.refresh_antigravity_once() is True
+    assert await store.refresh("antigravity") is True
     [reading] = store.read()
     assert [(window.group, window.name) for window in reading.windows] == [
         ("gemini", "session"),
@@ -263,6 +264,12 @@ async def test_antigravity_launcher_parser_accepts_the_balance_probe_argv(tmp_pa
         ("claude_gpt", "session"),
         ("claude_gpt", "weekly"),
     ]
+
+
+def _offers(store: LocalSubscriptionBalances) -> tuple[BalanceOffer, ...]:
+    return tuple(
+        BalanceOffer(provider=provider, account=account) for provider, account in store.offers()
+    )
 
 
 def _peers(
@@ -515,7 +522,7 @@ def _codex_replies(
     )
 
 
-async def test_codex_account_switch_clears_old_sample_before_deferring_probe(
+async def test_codex_account_switch_clears_the_old_sample(
     tmp_path: Path,
 ) -> None:
     executable, replies, calls = _fake_codex(tmp_path)
@@ -528,7 +535,7 @@ async def test_codex_account_switch_clears_old_sample_before_deferring_probe(
     assert store.read() == ()
 
     _codex_replies(replies, user_id="user-one", email="first@example.com")
-    assert await store.refresh_codex_once()
+    assert await store.refresh("codex")
     [sample] = store.read()
     assert sample.account == subscription_account_key("user-one", kind="user")
     assert (sample.windows[0].remaining_percent, sample.windows[0].resets_at) == (78.0, None)
@@ -541,19 +548,12 @@ async def test_codex_account_switch_clears_old_sample_before_deferring_probe(
     restarted = _local_balances(home, "mini", aliases, lambda: now, codex=launch)
     assert restarted.read() == (sample,)
 
-    async def peer_has_sample(provider: SubscriptionProvider, account: str) -> bool:
-        assert provider == "codex"
-        assert account == subscription_account_key("user-two", kind="user")
-        assert restarted.read() == ()
-        return True
-
     _codex_replies(replies, user_id="user-two", email="first@example.com")
-    assert not await restarted.refresh_codex_once(peer_has_sample)
-    assert "account/rateLimits/read" not in calls.read_text().splitlines()[4:]
-    assert prepare_host_balances(home, "mini", darwin=False).local_host_balances() == ()
-    assert await restarted.refresh_codex_once()
+    assert await restarted.refresh("codex")
+    [switched] = restarted.read()
+    assert switched.account == subscription_account_key("user-two", kind="user")
     _codex_replies(replies, signed_out=True)
-    assert not await restarted.refresh_codex_once()
+    assert not await restarted.refresh("codex")
     assert restarted.read() == ()
 
 
@@ -564,21 +564,21 @@ async def test_codex_rpc_error_retains_sample_and_cools_down_the_probe(tmp_path:
     now = datetime(2026, 12, 15, 18, 0, tzinfo=UTC)
     store = _local_balances(home, "mini", {}, lambda: now, codex=(executable, tmp_path))
     _codex_replies(replies, email=" First@Example.com ")
-    assert await store.refresh_codex_once()
+    assert await store.refresh("codex")
     [sample] = store.read()
     assert sample.account == subscription_account_key("first@example.com", kind="email")
 
     now += timedelta(minutes=5)
     _codex_replies(replies, email="first@example.com", rpc_error=True)
-    assert not await store.refresh_codex_once()
+    assert not await store.refresh("codex")
     assert store.read() == (sample,)
     first_failure = calls.read_text()
     now += timedelta(minutes=1)
-    assert not await store.refresh_codex_once()
+    assert not await store.refresh("codex")
     assert calls.read_text() == first_failure
     now += timedelta(minutes=4)
     _codex_replies(replies, email="first@example.com")
-    assert await store.refresh_codex_once()
+    assert await store.refresh("codex")
     assert store.read()[0].observed_at == now
 
 
@@ -652,7 +652,7 @@ async def test_antigravity_probe_logs_warnings_and_passes_launchd_env(
     messages: list[str] = []
     sink_id = logger.add(lambda msg: messages.append(str(msg)), level="WARNING")
     try:
-        assert await store.refresh_antigravity_once() is False
+        assert await store.refresh("antigravity") is False
     finally:
         logger.remove(sink_id)
     assert any("Antigravity balance probe exited with status 1" in entry for entry in messages)
@@ -693,7 +693,7 @@ async def test_antigravity_probe_logs_warnings_and_passes_launchd_env(
         lambda: now,
         antigravity=(fake_agy, agy_home),
     )
-    assert await store_after_cooldown.refresh_antigravity_once() is True
+    assert await store_after_cooldown.refresh("antigravity") is True
     [refreshed] = store_after_cooldown.read()
     assert refreshed.windows[0].remaining_percent == 95.0
 
@@ -707,7 +707,7 @@ async def test_unknown_provider_identities_are_scoped_to_the_host(tmp_path: Path
         home = tmp_path / node
         home.mkdir()
         store = _local_balances(home, node, {}, lambda: now, codex=(executable, tmp_path))
-        assert await store.refresh_codex_once()
+        assert await store.refresh("codex")
         rows = store.read()
         assert len(rows) == 1
         accounts.append(rows[0].account)
