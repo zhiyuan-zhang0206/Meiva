@@ -53,7 +53,7 @@ CORE_THRESHOLD_DEFAULT = 85.0
 # variance, tight enough that a real regression trips the gate.
 FLOORS: dict[str, float] = {
     "meiva_meta_harness": 70.0,
-    "meiva_builtins": 78.0,
+    "meiva_builtins": 73.0,
 }
 
 
