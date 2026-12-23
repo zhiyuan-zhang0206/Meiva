@@ -29,7 +29,6 @@ from meiva_meta_harness.cli.commands.extensions.parsers import mcp as _mcp
 from meiva_meta_harness.cli.commands.extensions.parsers import skill as _skill
 from meiva_meta_harness.cli.database.tests.command_inputs import command_runtime as command_runtime
 from meiva_meta_harness.cli.parsers import build_parser
-from meiva_meta_harness.cli.parsers import firewall as _firewall
 from meiva_meta_harness.cli.parsers import logs as _logs
 from meiva_meta_harness.cli.startup.entry_plan import LAUNCHER_PROFILE_ENV_KEY
 
@@ -124,8 +123,6 @@ def test_import_defers_cli_logging_until_dispatch(tmp_path: Path) -> None:
 # Each top-level (and nested) meiva sub-command maps to a _h_* handler defined
 # in its owning settings-free parser module.
 _HANDLERS: tuple[tuple[list[str], types.ModuleType, str], ...] = (
-    (["firewall", "status"], _firewall, "_h_firewall_status"),
-    (["firewall", "sync"], _firewall, "_h_firewall_sync"),
     (["skill", "scan", "x"], _skill, "_h_skill_scan"),
     (["agents", "--node-config", "connection.json", "ls"], _agents, "_h_node"),
     (["agents", "--node-config", "connection.json", "send", "1", "hi"], _agents, "_h_node"),

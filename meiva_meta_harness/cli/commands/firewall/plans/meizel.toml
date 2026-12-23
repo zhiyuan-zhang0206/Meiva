@@ -1,5 +1,0 @@
-exports = ["firewall_report.py"]
-
-[purity]
-"__init__.py" = "strict"
-"firewall_report.py" = "strict"

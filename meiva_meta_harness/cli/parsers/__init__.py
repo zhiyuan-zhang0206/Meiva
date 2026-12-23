@@ -12,7 +12,6 @@
 # One module per domain:
 #
 # - ``bridge`` — this machine's Bridge and a claimed session's Inbox
-# - ``firewall`` — the macOS Application Firewall allowlist of this host
 # - ``meiva_meta_harness.cli.commands.agents.parsers`` — agents + notices, beside their implementations
 # - ``meiva_meta_harness.cli.commands.agents.impersonation_parsers`` — external sessions and relays
 # - ``logs`` — local log rotation and retention
@@ -36,7 +35,6 @@ from meiva_meta_harness.cli.commands.extensions.parsers.mcp import (
 from meiva_meta_harness.cli.commands.extensions.parsers.skill import add_skill_parser
 from meiva_meta_harness.cli.parsers.bridge import add_bridge_parser
 from meiva_meta_harness.cli.parsers.computer import add_computer_parser
-from meiva_meta_harness.cli.parsers.firewall import add_firewall_parser
 from meiva_meta_harness.cli.parsers.fleet import add_fleet_parser
 from meiva_meta_harness.cli.parsers.harness import add_harness_parser
 from meiva_meta_harness.cli.parsers.host import add_host_lifecycle_parsers
@@ -64,7 +62,6 @@ def build_parser() -> argparse.ArgumentParser:
     add_fleet_parser(sub)
     add_harness_parser(sub)
     add_bridge_parser(sub)
-    add_firewall_parser(sub)
     add_permissions_parser(sub)
     add_computer_parser(sub)
     add_logs_parser(sub)

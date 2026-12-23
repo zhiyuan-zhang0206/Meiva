@@ -21,12 +21,11 @@ class _Unbound:
 # meiva:note
 # A handler that declares an option its parser never produced raises before it acts: the mismatch
 # is a programming error, not a usage error.
-@pytest.mark.parametrize("argv", [["logs", "rotate"], ["firewall", "status"]])
-def test_a_handler_the_namespace_does_not_fit_raises(argv: list[str], unit_home: Path) -> None:
+def test_a_handler_the_namespace_does_not_fit_raises(unit_home: Path) -> None:
     def _fake(args: argparse.Namespace) -> int:
         return options(args, _Unbound).absent.count("x")
 
-    args = _main.parse_command_args(argv)
+    args = _main.parse_command_args(["logs", "rotate"])
     args.func = _fake
 
     with pytest.raises(OptionsError, match="_Unbound: absent is missing"):
