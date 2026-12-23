@@ -146,6 +146,10 @@ _LOCAL_OUTPUT_PREFIXES = ("<local-command-stdout>", "<local-command-stderr>", "<
 
 def _turn_open(*, was: bool, raw: Mapping[str, object], entries: Sequence[AnyEntry]) -> bool:
     """Whether the main loop has a turn open after this row."""
+    # A row the CLI only writes down, such as the notice of a stopped task, is not sent to the
+    # model and opens no turn.
+    if raw.get("queueTranscriptOnly") is True:
+        return was
     message = raw.get("message")
     content = message.get("content") if is_object_dict(message) else None
     if isinstance(content, str) and content.startswith(_LOCAL_OUTPUT_PREFIXES):
