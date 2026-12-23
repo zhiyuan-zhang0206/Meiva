@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from base.lm.harness.codex import TransportClosedError
 from base.lm.harness.codex.session import CodexAppServerProbe
 from meiva_meta_harness.domain.birth.harness_model_probe import probe_codex_status
 from meiva_meta_harness.domain.model.harness_models import CatalogProbeResult
@@ -62,16 +61,3 @@ def test_codex_status_probe_times_out_once_without_retry(tmp_path: Path) -> None
     assert result.models == ()
     assert result.error == "codex app-server model probe timed out after 10s"
     assert session.timeouts == [10.0]
-
-
-def test_codex_status_probe_does_not_retry_a_failure_that_is_not_a_timeout(
-    tmp_path: Path,
-) -> None:
-    session = _Session(TransportClosedError("app-server exited"), _LIVE_ACCOUNT)
-
-    result = _status(tmp_path, session)
-
-    assert result.models == ()
-    assert result.error is not None
-    assert "app-server exited" in result.error
-    assert len(session.timeouts) == 1

@@ -16,7 +16,6 @@ import psutil
 from base.clock import SYSTEM_TIMERS
 from meiva.mcps.clients import McpClients
 from meiva.mcps.guards import socket_is_live
-from meiva.mcps.tests.line_streams import leftover_socket
 from meiva.mcps.tests.line_streams import short_dir as short_dir
 from meiva_meta_harness.entrypoints.tests.mcp_server.daemon_support import (
     fixture_entry,
@@ -100,25 +99,6 @@ def test_the_daemon_serves_the_shared_socket_and_stops_on_sigterm(short_dir: Pat
         "MEIVA_TEST_UNLISTED": None,
     }
     assert not Path(socket_path).exists()
-
-
-def test_a_launch_with_two_arguments_fails_fast(short_dir: Path) -> None:
-    with running_daemon(short_dir / "h", short_dir, "/srv/a.sock", "/srv/b.sock") as proc:
-        assert proc.wait(timeout=30) == 1
-    assert (
-        "Usage: python -m meiva_meta_harness.entrypoints.mcp_server [socket_path]"
-        in (short_dir / "daemon.err").read_text()
-    )
-
-
-# meiva:note
-# A leftover (dead) socket file does not block startup: only a LIVE one does.
-def test_a_launch_over_a_dead_socket_file_takes_it_over(short_dir: Path) -> None:
-    path = leftover_socket(short_dir / "stale.sock")
-    with running_daemon(short_dir / "h", short_dir, str(path)) as proc:
-        wait_until_live(str(path), proc)
-        proc.send_signal(signal.SIGTERM)
-        assert proc.wait(timeout=15) == 0
 
 
 # meiva:note

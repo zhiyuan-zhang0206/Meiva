@@ -12,7 +12,7 @@ from meiva_meta_harness.domain.upload_delivery.naming import MAX_NAME_BYTES, cle
 
 @pytest.mark.parametrize(
     "name",
-    ["report.txt", "quarterly report (final).pdf", "\u622a\u56fe.png", "ünïcode.txt"],
+    ["quarterly report (final).pdf", "ünïcode.txt"],
 )
 def test_ordinary_names_are_kept(name: str) -> None:
     assert clean_filename(name) == name

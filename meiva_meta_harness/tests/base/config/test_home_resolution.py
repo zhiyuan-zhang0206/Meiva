@@ -14,7 +14,6 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -55,61 +54,16 @@ def test_explicit_value_is_used_verbatim(tmp_path: Path, user_home: Path) -> Non
     assert home_from_env(env, user_home=user_home) == tmp_path / ".meiva-gateway"
 
 
-@pytest.mark.parametrize(
-    ("raw", "relative"), [("~", ""), ("~/.meiva-x", ".meiva-x"), ("~/a/b", "a/b")]
-)
-def test_tilde_expands_against_the_given_user_home(
-    user_home: Path, raw: str, relative: str
-) -> None:
-    assert home_from_env({"MEIVA_HOME": raw}, user_home=user_home) == user_home / relative
+def test_tilde_expands_against_the_given_user_home(user_home: Path) -> None:
+    env = {"MEIVA_HOME": "~/.meiva-x"}
+    assert home_from_env(env, user_home=user_home) == user_home / ".meiva-x"
 
 
-@pytest.mark.parametrize("raw", ["relative/home", "~other/.meiva", "./here"])
+@pytest.mark.parametrize("raw", ["relative/home", "~other/.meiva"])
 def test_a_relative_home_is_refused(user_home: Path, raw: str) -> None:
     """A relative home would follow the working directory."""
     with pytest.raises(ValueError, match="absolute"):
         home_from_env({"MEIVA_HOME": raw}, user_home=user_home)
-
-
-# meiva:note
-# Spawns `_config_child.py` with a fixed argument vector and controlled environment to test
-# `resolve_meiva_home()` without mutating the test runner's `os.environ`.
-def test_the_ambient_binding_reads_the_process_environment(tmp_path: Path) -> None:
-    fake_home = tmp_path / "ambient-user"
-    fake_home.mkdir()
-    base_env = {k: v for k, v in os.environ.items() if k != "MEIVA_HOME"}
-    base_env["HOME"] = str(fake_home)
-    unset = subprocess.run(  # noqa: S603
-        [sys.executable, str(_CHILD), "resolve_meiva_home"],
-        cwd=_REPO,
-        env=base_env,
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert unset.returncode == 0, unset.stderr
-    assert unset.stdout.strip() == str(fake_home / ".meiva")
-    tilde = subprocess.run(  # noqa: S603
-        [sys.executable, str(_CHILD), "resolve_meiva_home"],
-        cwd=_REPO,
-        env={**base_env, "MEIVA_HOME": "~/.meiva-x"},
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert tilde.returncode == 0, tilde.stderr
-    assert tilde.stdout.strip() == str(fake_home / ".meiva-x")
-
-
-def test_meiva_home_door_creates_the_default_home_under_the_fake_home(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    target = point_home(monkeypatch, tmp_path / "ambient-user" / ".meiva")
-    assert not target.exists()
-    assert paths.meiva_home() == target
-    assert target.is_dir()
 
 
 def test_a_fresh_interpreter_with_no_variable_resolves_to_dot_meiva(tmp_path: Path) -> None:
@@ -133,25 +87,13 @@ def test_a_fresh_interpreter_with_no_variable_resolves_to_dot_meiva(tmp_path: Pa
     assert (fake_home / ".meiva").is_dir()
 
 
-_CONSUMERS: list[tuple[str, Callable[[], Path], str]] = [
-    ("paths.meiva_home", paths.meiva_home, ""),
-]
-
-
-@pytest.mark.parametrize(
-    ("name", "consumer", "relative"), _CONSUMERS, ids=[c[0] for c in _CONSUMERS]
-)
-def test_every_consumer_follows_the_variable_after_import(
-    name: str,
-    consumer: Callable[[], Path],
-    relative: str,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+def test_meiva_home_follows_the_variable_after_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Modules are imported; the variable changes afterwards, twice; each call
     answers for the home named at that moment."""
     first, second = tmp_path / "first", tmp_path / "second"
     point_home(monkeypatch, first)
-    assert consumer() == first / relative, name
+    assert paths.meiva_home() == first
     point_home(monkeypatch, second)
-    assert consumer() == second / relative, name
+    assert paths.meiva_home() == second

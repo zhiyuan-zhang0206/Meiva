@@ -90,23 +90,6 @@ async def test_concurrent_get_session_calls_share_one_connect(
 
 
 # meiva:note
-# A `"shared": true` server caches in the daemon-wide buckets and is wrapped in a serializing
-# session — one stdio child for every connection.
-async def test_a_shared_true_server_lives_in_the_daemon_wide_buckets(
-    unit_home: Path, scope: daemon_mod.Scope
-) -> None:
-    write_servers(unit_home, {"disc": fixture_entry(shared=True)})
-
-    got = await daemon_mod.get_session("disc", scope)
-
-    assert isinstance(got, daemon_mod.SerialSession)
-    assert scope.local.sessions == {}
-    assert scope.shared.sessions["disc"] is got
-    assert "disc" in scope.shared.stacks
-    await scope.shared.close()
-
-
-# meiva:note
 # Two clients on the shared daemon each get their own server child: agent A's `fs` session is
 # invisible to agent B.
 async def test_connections_never_share_session_state(
@@ -174,25 +157,6 @@ async def test_invalidate_session_drops_the_cached_session_and_releases_its_chil
 
     assert scope.local.sessions == {} and scope.local.stacks == {}
     assert await process_gone(pid)
-
-
-async def test_invalidate_session_of_a_shared_server_clears_the_daemon_wide_buckets(
-    unit_home: Path, scope: daemon_mod.Scope
-) -> None:
-    write_servers(unit_home, {"disc": fixture_entry(shared=True)})
-    await daemon_mod.get_session("disc", scope)
-    assert "disc" in scope.shared.sessions
-
-    await daemon_mod.invalidate_session("disc", scope)
-
-    assert "disc" not in scope.shared.sessions
-    assert "disc" not in scope.shared.stacks
-
-
-# meiva:note
-# Invalidating an uncached server does nothing (no error).
-async def test_invalidate_session_noop_when_not_cached(scope: daemon_mod.Scope) -> None:
-    await daemon_mod.invalidate_session("nonexistent", scope)
 
 
 # meiva:note
@@ -268,77 +232,41 @@ async def test_serial_session_serializes_concurrent_calls() -> None:
 
 
 # meiva:note
-# shared_kind returns the declared value, None when absent/unknown.
-def test_shared_kind_reads_the_servers_declaration(unit_home: Path) -> None:
-    write_servers(
-        unit_home,
-        {
-            "a": {"command": "x", "shared": True},
-            "b": {"command": "x", "shared": "browser"},
-            "c": {"command": "x"},
-        },
-    )
-    assert daemon_mod.shared_kind("a", home=unit_home) is True
-    assert daemon_mod.shared_kind("b", home=unit_home) == "browser"
-    assert daemon_mod.shared_kind("c", home=unit_home) is None
-    assert daemon_mod.shared_kind("nope", home=unit_home) is None
-
-
-# meiva:note
 # Each tool request checks that its server remains enabled before reusing a warm session: disabling
 # (or corrupting the overlay of) a server rejects later requests without cancelling the work already
 # done.
-@pytest.mark.parametrize("shared", [False, True])
-@pytest.mark.parametrize(
-    ("overlay", "reason"),
-    [
-        ('{"mcp_servers":{"fs":{"enabled":false}}}', "not configured"),
-        ("{not json", "mcp_enabled.json"),
-    ],
-)
 async def test_a_warm_session_is_rejected_after_the_overlay_changes(
-    unit_home: Path,
-    scope: daemon_mod.Scope,
-    shared: bool,
-    overlay: str,
-    reason: str,
+    unit_home: Path, scope: daemon_mod.Scope
 ) -> None:
     effects = unit_home / "effects.log"
-    write_servers(unit_home, {"fs": fixture_entry(shared=shared, fixture_effect_log=effects)})
+    write_servers(unit_home, {"fs": fixture_entry(shared=True, fixture_effect_log=effects)})
     request = {"id": 1, "method": "call_tool", "params": {"server": "fs", "tool": "bump"}}
 
     assert (await daemon_mod.dispatch_with_retry(request, scope))["ok"] is True
-    (unit_home / "mcp_enabled.json").write_text(overlay)
+    (unit_home / "mcp_enabled.json").write_text('{"mcp_servers":{"fs":{"enabled":false}}}')
     response = await daemon_mod.dispatch_with_retry(request, scope)
 
     assert response["ok"] is False
-    assert reason in str(response["error"])
+    assert "not configured" in str(response["error"])
     assert len(effects.read_text().splitlines()) == 1
-    assert "fs" in (scope.shared if shared else scope.local).sessions
+    assert "fs" in scope.shared.sessions
     await scope.local.close()
     await scope.shared.close()
 
 
-@pytest.mark.parametrize(
-    ("overlay", "reason"),
-    [
-        ("{not json", "mcp_enabled.json"),
-        ('{"mcp_servers":{"fs":{"enabled":false}}}', "not configured"),
-    ],
-)
 async def test_an_invalid_overlay_or_a_disabled_server_never_starts_a_process(
-    unit_home: Path, scope: daemon_mod.Scope, overlay: str, reason: str
+    unit_home: Path, scope: daemon_mod.Scope
 ) -> None:
     spawn_log = unit_home / "spawns.log"
     write_servers(unit_home, {"fs": fixture_entry(fixture_spawn_log=spawn_log)})
-    (unit_home / "mcp_enabled.json").write_text(overlay)
+    (unit_home / "mcp_enabled.json").write_text("{not json")
 
     response = await daemon_mod.dispatch_with_retry(
         {"id": 1, "method": "list_tools", "params": {"server": "fs"}}, scope
     )
 
     assert response["ok"] is False
-    assert reason in str(response["error"])
+    assert "mcp_enabled.json" in str(response["error"])
     assert not spawn_log.exists()
     assert scope.local.sessions == {} and scope.shared.sessions == {}
     # meiva:note

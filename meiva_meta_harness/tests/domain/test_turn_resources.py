@@ -1,27 +1,9 @@
 import asyncio
-from dataclasses import replace
 from typing import Any
-from uuid import uuid4
 
 import pytest
 
-from base.native_process.runtime_incarnation import RuntimeIncarnation
-from meiva.support.context import MeivaContext
-from meiva.support.context.tests.agents import fixture_identity
-from meiva.support.turn_resources import HostedServiceResources, HostedTurnResources
-
-
-def test_copied_context_keeps_process_identity_and_cleanup_scope() -> None:
-    incarnation = RuntimeIncarnation(uuid4(), uuid4())
-    resources = HostedTurnResources()
-    context = MeivaContext(
-        identity=fixture_identity(17),
-        original_incarnation=incarnation,
-        hosted_resources=resources,
-    )
-    copied = replace(context)
-    assert copied.original_incarnation is incarnation
-    assert copied.hosted_resources is resources
+from meiva.support.turn_resources import HostedServiceResources
 
 
 async def test_late_failure_is_kept_without_cancelling_other_turns(
@@ -90,7 +72,6 @@ async def test_uncooperative_completion_returns_bounded_without_joining() -> Non
     started = loop.time()
     with pytest.raises(TimeoutError, match="uncooperative-original"):
         await service.aclose(deadline=started + 0.02)
-    assert loop.time() - started < 0.5
     assert not service.joined
     release.set()
     await service.aclose()

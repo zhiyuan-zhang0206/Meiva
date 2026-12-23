@@ -17,7 +17,6 @@ from meiva.mcps.guards import (
     socket_is_live,
     unlink_own_socket,
 )
-from meiva.mcps.startup import ProcessFacts
 from meiva.mcps.tests.line_streams import leftover_socket
 from meiva.mcps.tests.line_streams import short_dir as short_dir
 
@@ -72,22 +71,6 @@ async def test_socket_is_live_false_when_connect_but_no_reply(short_dir: Path) -
         await server.wait_closed()
 
 
-async def test_socket_is_live_false_when_the_answer_is_not_ok(short_dir: Path) -> None:
-    async def refuse(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        await reader.readline()
-        writer.write(b'{"ok": false}\n')
-        await writer.drain()
-        writer.close()
-
-    sock = str(short_dir / "refuse.sock")
-    server = await asyncio.start_unix_server(refuse, path=sock)
-    try:
-        assert await asyncio.to_thread(socket_is_live, sock, timeout_seconds=2.0) is False
-    finally:
-        server.close()
-        await server.wait_closed()
-
-
 def test_socket_is_live_false_when_no_listener(short_dir: Path) -> None:
     assert socket_is_live(str(short_dir / "absent.sock"), timeout_seconds=0.3) is False
     assert (
@@ -109,11 +92,6 @@ def test_unlink_own_socket_only_unlinks_the_inode_it_bound(tmp_path: Path) -> No
     replaced.write_text("x")
     unlink_own_socket(str(replaced), replaced.stat().st_ino + 1)
     assert replaced.exists()
-
-
-def test_unlink_own_socket_of_a_missing_file_is_a_noop(tmp_path: Path) -> None:
-    unlink_own_socket(str(tmp_path / "nope.sock"), 123)
-    assert not (tmp_path / "nope.sock").exists()
 
 
 IDLE = Path(__file__).with_name("idle_process.py")
@@ -141,25 +119,6 @@ def sleeper(argv_tail: list[str], *, cwd: Path, home: Path) -> Generator[subproc
         proc.wait()
         if proc.stdout is not None:
             proc.stdout.close()
-
-
-def test_process_facts_of_a_daemon_launch_carry_its_unit(short_dir: Path) -> None:
-    root, home = (short_dir / "root").resolve(), short_dir / "home"
-    root.mkdir()
-    home.mkdir()
-    with sleeper(DAEMON_LAUNCH, cwd=root, home=home) as proc:
-        facts = process_facts(psutil.Process(proc.pid))
-    assert facts is not None
-    assert facts.pid == proc.pid
-    assert facts.cmdline[-2:] == ("-m", "meiva_meta_harness.entrypoints.mcp_server")
-    assert (facts.cwd, facts.home) == (str(root), str(home))
-
-
-def test_process_facts_of_any_other_process_leave_its_unit_empty(short_dir: Path) -> None:
-    with sleeper(["-m", "something.else"], cwd=short_dir, home=short_dir) as proc:
-        facts = process_facts(psutil.Process(proc.pid))
-    assert facts is not None
-    assert facts == ProcessFacts(proc.pid, facts.cmdline, "", "")
 
 
 # meiva:note

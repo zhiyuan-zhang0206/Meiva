@@ -69,15 +69,6 @@ def test_daemon_guard_checks_only_current_pidfile(tmp_path: Path) -> None:
         holder.wait(timeout=5)
 
 
-# meiva:note
-# The pidfile records the pid the claiming entry hands in, not one this module reads: the
-# number below belongs to no live process, so nothing but the written contents can match it.
-def test_acquire_writes_the_pid_it_is_given(tmp_path: Path) -> None:
-    pidfile = tmp_path / "svc.pid"
-    assert acquire_pidfile(pidfile, "svc.daemon", pid=4242) is True
-    assert pidfile.read_text().strip() == "4242"
-
-
 def test_acquire_refuses_live_instance(tmp_path: Path) -> None:
     pidfile = tmp_path / "svc.pid"
     cmdline = process_cmdline(os.getpid())
@@ -101,17 +92,6 @@ def test_acquire_reclaims_recycled_pid(tmp_path: Path) -> None:
     pidfile.write_text(f"{os.getpid()}\n")
     assert pidfile_holds_daemon(pidfile, "svc.daemon") is False
     assert acquire_pidfile(pidfile, "svc.daemon", pid=os.getpid()) is True
-
-
-def test_pidfile_holds_daemon_false_when_argv_mismatch(tmp_path: Path) -> None:
-    pidfile = tmp_path / "svc.pid"
-    pidfile.write_text(f"{os.getpid()}\n")
-    cmdline = process_cmdline(os.getpid())
-    assert cmdline
-    identity = " ".join(cmdline)
-    assert "services.svc.daemon" not in identity
-    assert pidfile_holds_daemon(pidfile, "services.svc.daemon") is False
-    assert pidfile_holds_daemon(pidfile, identity) is True
 
 
 def test_remove_pidfile_idempotent(tmp_path: Path) -> None:

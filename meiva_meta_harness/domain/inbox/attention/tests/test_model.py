@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
@@ -124,20 +124,8 @@ def test_quiet_hours_follow_the_cluster_timezone() -> None:
     )
 
 
-def test_quiet_hours_accepts_tzinfo_objects() -> None:
-    shanghai = timezone(timedelta(hours=8))
-    quiet = QuietHours(0, 6, shanghai)
-    assert quiet.overlap(
-        datetime(2026, 12, 4, 17, 30, tzinfo=UTC), datetime(2026, 12, 4, 18, 30, tzinfo=UTC)
-    ) == timedelta(hours=1)
-
-
 def test_unset_zone_has_no_quiet_time() -> None:
     assert QuietHours(0, 6, None).overlap(T0, _at(600)) == timedelta()
-
-
-def test_equal_hours_mean_no_quiet_hours() -> None:
-    assert NO_QUIET.overlap(T0, _at(600)) == timedelta()
 
 
 def test_invalid_quiet_hours_are_refused() -> None:

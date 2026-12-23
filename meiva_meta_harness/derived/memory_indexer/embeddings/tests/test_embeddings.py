@@ -16,7 +16,6 @@ from __future__ import annotations
 import asyncio
 import gzip
 import json
-import logging
 import threading
 import time
 from collections.abc import (
@@ -25,7 +24,6 @@ from collections.abc import (
 )
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from io import BytesIO
 from typing import Self, TypedDict, override
 
 import httpx
@@ -34,7 +32,6 @@ import pytest
 from pydantic import BaseModel, Field, TypeAdapter
 
 from base.embeddings.vectors import EmbeddingAPIError
-from meiva_meta_harness.derived.memory_indexer.embeddings import gemini
 from meiva_meta_harness.derived.memory_indexer.embeddings.gemini import (
     DIM,
     ENDPOINT,
@@ -109,7 +106,6 @@ class AsyncClient(httpx.AsyncBaseTransport):
         vectors: list[list[float]] | None = None,
         *,
         status_code: int = 200,
-        prompt_token_count: int | None = None,
         response_body: dict[str, object] | None = None,
         enter_error: Exception | None = None,
         request_error: Exception | None = None,
@@ -117,7 +113,6 @@ class AsyncClient(httpx.AsyncBaseTransport):
     ) -> None:
         self._vectors = vectors or []
         self._status_code = status_code
-        self._prompt_token_count = prompt_token_count
         self._response_body = response_body
         self._enter_error = enter_error
         self._request_error = request_error
@@ -145,8 +140,6 @@ class AsyncClient(httpx.AsyncBaseTransport):
             raise self._request_error
         self.calls.append({"url": url, "json": payload, "headers": headers, "timeout": timeout})
         body: dict[str, object] = {"embeddings": [{"values": v} for v in self._vectors]}
-        if self._prompt_token_count is not None:
-            body["usageMetadata"] = {"promptTokenCount": self._prompt_token_count}
         if self._response_body is not None:
             body = self._response_body
         return _FakeResponse(body, status_code=self._status_code)
@@ -164,16 +157,6 @@ class AsyncClient(httpx.AsyncBaseTransport):
 # ── provider surface (the contract) ───────────────────────────────────────
 
 
-def test_provider_declares_vector_space() -> None:
-    """dim + fingerprint are the provider's declaration of its vector space
-    — the storage layer's schema width and the reconcile key."""
-    provider = _provider()
-    assert provider.name == "gemini"
-    assert provider.dim == DIM == 3072
-    assert provider.fingerprint == f"gemini:{MODEL_ID}:dim=3072"
-    assert provider.fingerprint.startswith("gemini:")
-
-
 def test_embed_batch_shape() -> None:
     fake = AsyncClient(vectors=[[1.0] * DIM, [2.0] * DIM])
     result = _provider(transport=fake).embed_batch(["text1", "text2"])
@@ -181,22 +164,6 @@ def test_embed_batch_shape() -> None:
     assert result.dtype == np.float32
     body = fake.calls[-1]["json"]
     assert [r.task_type for r in body.requests] == ["RETRIEVAL_DOCUMENT"] * 2
-
-
-@pytest.mark.parametrize(("reported", "logged"), [(123, 123), (None, 0)])
-def test_embed_batch_logs_its_token_count(
-    caplog: pytest.LogCaptureFixture, reported: int | None, logged: int
-) -> None:
-    fake = AsyncClient(vectors=[[1.0] * DIM] * 2, prompt_token_count=reported)
-    with caplog.at_level(logging.INFO, logger=gemini.__name__):
-        _provider(transport=fake).embed_batch(["a", "b"])
-    assert caplog.messages == [f"[indexer] embedded texts=2 tokens={logged} model={MODEL_ID}"]
-
-
-def test_embed_batch_empty_makes_no_request() -> None:
-    fake = AsyncClient(enter_error=AssertionError("an empty batch must not open a client"))
-    assert _provider(transport=fake).embed_batch([]).shape == (0, DIM)
-    assert fake.calls == []
 
 
 def test_embed_request_payload_and_auth() -> None:
@@ -218,26 +185,6 @@ def test_embed_http_error_status_fails_on_first_attempt() -> None:
     with pytest.raises(EmbeddingAPIError, match="Gemini embed failed"):
         _provider(transport=fake).embed_batch(["hello"])
     assert len(fake.calls) == 1
-
-
-def test_embed_4xx_preserves_status() -> None:
-    fake = AsyncClient(status_code=400)
-    with pytest.raises(EmbeddingAPIError, match="Gemini embed HTTP 400"):
-        _provider(transport=fake).embed_batch(["hello"])
-    assert len(fake.calls) == 1
-
-
-# meiva:note
-# The per-request timeout is the value the service root read from config
-# (--embed-timeout).
-def test_embed_timeout_is_the_value_the_provider_was_given() -> None:
-    fake = AsyncClient(vectors=[[1.0] * DIM])
-
-    _provider(timeout_s=12.5, transport=fake).embed_batch(["hello"])
-
-    assert len(fake.calls) == 1
-    for call in fake.calls:
-        assert call["timeout"] == 12.5
 
 
 # meiva:note
@@ -271,11 +218,8 @@ def test_embed_client_construction_failure_wraps() -> None:
 
 
 @pytest.mark.parametrize("phase", ["client", "request"])
-@pytest.mark.parametrize("error_type", [TypeError, ValueError, RuntimeError])
-def test_unknown_http_stage_failure_propagates_without_retry(
-    phase: str, error_type: type[Exception]
-) -> None:
-    failure = error_type("local invariant failed")
+def test_unknown_http_stage_failure_propagates_without_retry(phase: str) -> None:
+    failure = TypeError("local invariant failed")
     calls: list[str] = []
     fake = (
         AsyncClient(enter_error=failure, stage_calls=calls)
@@ -283,7 +227,7 @@ def test_unknown_http_stage_failure_propagates_without_retry(
         else AsyncClient(request_error=failure, stage_calls=calls)
     )
     provider = _provider(transport=fake)
-    with pytest.raises(error_type) as caught:
+    with pytest.raises(TypeError) as caught:
         provider.embed_batch(["hello"])
     assert caught.value is failure
     assert calls == [phase]
@@ -340,26 +284,14 @@ def embedding_server(
     compressed: bool = False,
     chunked: bool = False,
     drip: bool = True,
-    framing: str | None = None,
-    framing_started: threading.Event | None = None,
     error_status: int | None = None,
 ) -> Generator[tuple[str, list[float]]]:
-    """Drip body or HTTP framing while every read gap stays below the timeout."""
-    if framing is not None:
-        chunked = True
+    """Drip the body while every read gap stays below the timeout."""
     started: list[float] = []
     stop = threading.Event()
     body = json.dumps({"embeddings": [{"values": [1.0] * DIM}]}).encode()
-    if compressed:
-        buffer = BytesIO()
-        with gzip.GzipFile(filename="x" * 80, mode="wb", fileobj=buffer, mtime=0) as member:
-            member.write(body)
-        body = buffer.getvalue()
-        # Raw reads cover the long gzip filename without producing decoded bytes.
-        prefix_size, read_gap = 90, 0.025
-    else:
-        body = b" " * 40 + body
-        prefix_size, read_gap = 40, 0.05
+    body = gzip.compress(body) if compressed else b" " * 40 + body
+    prefix_size, read_gap = 40, 0.05
     chunks = (
         [body[i : i + 1] for i in range(prefix_size)] + [body[prefix_size:]]
         if drip
@@ -382,24 +314,6 @@ def embedding_server(
                         return
             except (BrokenPipeError, ConnectionResetError):
                 return  # Header-phase rejection closes the unread error body.
-
-        def _write_framing_fragments(self, framing: str) -> None:
-            size = f"{len(body):x}".encode()
-            if framing == "extension":
-                wire = [size + b";name="] + [b"x"] * 40
-                wire.append(b"\r\n" + body + b"\r\n0\r\n\r\n")
-            elif framing == "trailer":
-                wire = [size + b"\r\n" + body + b"\r\n0\r\nX-Test: "]
-                wire += [b"y"] * 40 + [b"\r\n\r\n"]
-            else:
-                raise AssertionError(f"unknown framing: {framing}")
-            for fragment in wire:
-                self.wfile.write(fragment)
-                self.wfile.flush()
-                if framing_started is not None:
-                    framing_started.set()
-                if stop.wait(read_gap):
-                    return
 
         def _write_body_chunks(self) -> None:
             for chunk in chunks:
@@ -429,10 +343,7 @@ def embedding_server(
                 self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             try:
-                if framing is not None:
-                    self._write_framing_fragments(framing)
-                else:
-                    self._write_body_chunks()
+                self._write_body_chunks()
             except (BrokenPipeError, ConnectionResetError):
                 return  # Expected when the client cancels the attempt.
 

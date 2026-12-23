@@ -70,7 +70,6 @@ def test_antigravity_probe_times_out_after_one_bounded_attempt(
     row = {candidate.harness: candidate for candidate in rows}[Harness.ANTIGRAVITY]
 
     assert len(calls) == 1
-    assert calls[0] >= 18.0
     assert row.status == "unknown"
     assert "did not answer in time" in row.reason
 

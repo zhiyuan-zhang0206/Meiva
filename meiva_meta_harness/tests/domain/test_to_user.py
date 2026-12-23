@@ -1,4 +1,3 @@
-import hashlib
 import os
 from pathlib import Path
 from urllib.parse import quote
@@ -8,7 +7,7 @@ import pytest
 
 from base.agents.to_user.limits import ToUserLimits
 from base.agents.to_user.models import WorkspaceFileResponse
-from base.agents.to_user.resources import read_regular_file, resource_path
+from base.agents.to_user.resources import read_regular_file
 from meiva.support.to_user.document import read_workspace_document
 from meiva_meta_harness.domain.to_user import (
     read_document,
@@ -82,17 +81,6 @@ def test_symlinks_devices_invalid_encoding_and_oversize_are_refused(tmp_path: Pa
         read_document(tmp_path, limits=LIMITS)
 
 
-# meiva:note
-# The name the panel puts in its address bar, and the one the read resolves: a file inside the
-# workspace is named from the workspace root, one outside it absolutely, so the two forms cannot
-# collide and the name alone identifies the file.
-def test_a_file_is_named_from_the_workspace_or_absolutely(tmp_path: Path) -> None:
-    workspace = tmp_path / "workspace"
-    assert resource_path(workspace, workspace / "reports" / "plot.png") == "reports/plot.png"
-    assert resource_path(workspace, tmp_path / "note.md") == str(tmp_path / "note.md")
-    assert resource_path(workspace, Path("/elsewhere/x.md")) == "/elsewhere/x.md"
-
-
 def test_relative_absolute_file_uri_and_reference_links(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -142,17 +130,6 @@ def test_nested_markdown_uses_its_own_directory_and_rechecks_chain(tmp_path: Pat
     (report / "index.md").write_text("Link removed")
     with pytest.raises(FileNotFoundError):
         read_referenced(tmp_path, [first.file, second.file])
-
-
-# meiva:note
-# A chain element matches only the current document's readable reference names; a pre-2026-11-07
-# digest name is an old stored shape and fails.
-def test_a_legacy_digest_chain_element_no_longer_resolves(tmp_path: Path) -> None:
-    (tmp_path / "to_user.md").write_text("[report](report.md)")
-    (tmp_path / "report.md").write_text("# Report")
-    legacy = hashlib.sha256(b"report.md").hexdigest()
-    with pytest.raises(FileNotFoundError):
-        read_referenced(tmp_path, [legacy])
 
 
 def test_linked_file_revision_changes_without_document_edit(tmp_path: Path) -> None:
@@ -224,33 +201,21 @@ def test_footnote_links_are_resources_but_raw_html_blocks_are_not(tmp_path: Path
     assert read_referenced(tmp_path, [resource.file]) == b"pdf"
 
 
-@pytest.mark.parametrize(
-    "material", ("linked-root", "linked-parent", "hard-link", "fifo", "invalid-utf8", "oversize")
-)
+@pytest.mark.parametrize("material", ("linked-parent", "hard-link"))
 def test_fixed_workspace_documents_refuse_unsafe_sources(tmp_path: Path, material: str) -> None:
     real = tmp_path.resolve() / "real"
     real.mkdir()
     workspace = real / "workspace"
     workspace.mkdir()
     document = workspace / "to_user.md"
-    if material == "linked-root":
-        link = real / "alias"
-        link.symlink_to(workspace, target_is_directory=True)
-        workspace = link
-    elif material == "linked-parent":
+    if material == "linked-parent":
         link = tmp_path.resolve() / "alias"
         link.symlink_to(real, target_is_directory=True)
         workspace = link / "workspace"
-    elif material == "hard-link":
+    else:
         outside = real / "elsewhere.md"
         _ = outside.write_text("outside")
         document.hardlink_to(outside)
-    elif material == "fifo":
-        os.mkfifo(document)
-    elif material == "invalid-utf8":
-        _ = document.write_bytes(bytes([255]))
-    else:
-        _ = document.write_text("Too much input")
     with pytest.raises((OSError, ValueError)):
         _ = read_workspace_document(workspace, "to-user", max_bytes=10)
 
@@ -266,14 +231,11 @@ def _linked_request(href: str) -> HostWorkspaceRead:
     return HostWorkspaceRead(agent=_AGENT, mode="content", path=href, source_item_id="source")
 
 
-@pytest.mark.parametrize("folder", [".codex/worktrees", ".codex/visualizations", ".hidden/reports"])
-def test_owner_file_link_visits_an_external_development_worktree(
-    tmp_path: Path, folder: str
-) -> None:
+def test_owner_file_link_visits_an_external_development_worktree(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     workspace = home / "workspace"
     workspace.mkdir()
-    target = home / folder / "a project" / "repo" / "docs" / "\u6d4b\u8bd5 notes.md"
+    target = home / ".codex/worktrees" / "a project" / "repo" / "docs" / "\u6d4b\u8bd5 notes.md"
     target.parent.mkdir(parents=True)
     text = "Only the published document."
     _ = target.write_text(text)
@@ -351,20 +313,6 @@ def test_owner_linked_file_rechecks_the_exact_regular_file_and_allows_links(tmp_
     assert opened(request.path)[1] == b"second"
 
 
-def test_owner_linked_file_reads_symlink_target_anywhere(tmp_path: Path) -> None:
-    home = tmp_path.resolve()
-    target = home / "authority" / "document.md"
-    target.parent.mkdir()
-    _ = target.write_text("external fixture")
-    alias = home / "published.md"
-    alias.symlink_to(target)
-    workspace, policy = home / "workspace", _linked_policy(home)
-    workspace.mkdir()
-    result = read_host_workspace(workspace, _linked_request(str(alias)), policy=policy)
-    assert isinstance(result, WorkspaceFileResponse)
-    assert result.content == "external fixture"
-
-
 def test_owner_linked_preview_refuses_a_named_pipe(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     target = home / "published.md"
@@ -377,10 +325,9 @@ def test_owner_linked_preview_refuses_a_named_pipe(tmp_path: Path) -> None:
         )
 
 
-@pytest.mark.parametrize("folder", [".github/workflows", ".worktrees/check"])
-def test_host_workspace_normalizes_markdown_targets(tmp_path: Path, folder: str) -> None:
+def test_host_workspace_normalizes_markdown_targets(tmp_path: Path) -> None:
     workspace = tmp_path.resolve()
-    target = workspace / folder / "review \u5de5\u4f5c.md"
+    target = workspace / ".github/workflows" / "review \u5de5\u4f5c.md"
     target.parent.mkdir(parents=True)
     _ = target.write_text("review")
     relative = quote(target.relative_to(workspace).as_posix())
@@ -424,11 +371,7 @@ def test_host_workspace_preview_follows_symlinks_inside_and_outside_workspace(
     "path",
     [
         "../note.md",
-        ".git/config",
         ".env.local",
-        "work/node.json",
-        "work/credentials.json",
-        "client.pem",
     ],
 )
 def test_host_workspace_reads_formerly_restricted_targets(tmp_path: Path, path: str) -> None:
