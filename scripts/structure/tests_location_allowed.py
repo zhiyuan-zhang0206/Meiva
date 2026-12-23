@@ -299,6 +299,10 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "integration",
         "real-process proof of scoped SSE work steps across agent_host, user relay, and browser_http",
     ),
+    "tests/integration/entry_access/test_entry_access.py": (
+        "integration",
+        "real-process proof of who the local and the public entry let in, across agent_host, browser_http and the built ui/web server",
+    ),
     "tests/scripts/structure/test_placement_contract.py": (
         "contract",
         "scans the tests of every tool under scripts/ for the home of their sample trees",

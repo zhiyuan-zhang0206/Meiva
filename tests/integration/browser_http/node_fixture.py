@@ -214,8 +214,10 @@ async def start_host(
     *,
     browser_port: int | None = None,
     public: tuple[int, str] | None = None,
+    options: tuple[str, ...] = (),
 ) -> asyncio.subprocess.Process:
-    """`public` is the public entry's port and the origin configured for it."""
+    """`public` is the public entry's port and the origin configured for it; `options` are more
+    arguments of the Host's command line."""
     browser = () if browser_port is None else ("--browser-port", str(browser_port))
     if public is not None:
         browser += ("--public-port", str(public[0]), "--browser-origin", public[1])
@@ -224,6 +226,7 @@ async def start_host(
         "--config",
         str(config),
         *browser,
+        *options,
         env=env,
         stdout=log,
         stderr=asyncio.subprocess.STDOUT,
