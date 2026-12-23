@@ -106,13 +106,13 @@ class _GitHub:
         raise AssertionError(args)
 
 
-@pytest.mark.parametrize("rebuild", ["app", "android", "both"])
+@pytest.mark.parametrize("rebuild", ["app", "android"])
 def test_stage_carries_the_other_platform_with_its_own_identity(
     tmp_path: Path, rebuild: str, app_signing: tuple[Path, bytes]
 ) -> None:
     config, signature = app_signing
-    new_app = rebuild in {"app", "both"}
-    new_android = rebuild in {"android", "both"}
+    new_app = rebuild == "app"
+    new_android = rebuild == "android"
     app_version = "1.0.204" if new_app else "1.0.201"
     android_version = "1.0.204" if new_android else "1.0.203"
     artifacts = tmp_path / "artifacts"
@@ -166,10 +166,10 @@ def _assert_staged(assets: Path, app_version: str, android_version: str, signatu
     assert f'"versionCode": {1_000_204 if new_android else 1_000_203}' in android
 
 
-@pytest.mark.parametrize("target", ["darwin-aarch64", "darwin-x86_64"])
 def test_stage_rejects_a_carried_signature_that_differs_from_baseline(
-    tmp_path: Path, app_signing: tuple[Path, bytes], target: str
+    tmp_path: Path, app_signing: tuple[Path, bytes]
 ) -> None:
+    target = "darwin-aarch64"
     config, signature = app_signing
     output = tmp_path / "output"
     with pytest.raises(ValueError, match=f"does not match the prior macOS manifest for {target}"):

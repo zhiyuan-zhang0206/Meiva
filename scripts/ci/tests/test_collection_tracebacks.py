@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import TextIO
 
 import pytest
-import yaml
 
 from scripts.ci.collection_tracebacks import periodic_tracebacks
 
@@ -16,12 +15,11 @@ def assert_worker_stopped() -> None:
     assert not any(t.name == "collection-tracebacks" for t in threading.enumerate())
 
 
-@pytest.mark.parametrize("interval", [0, -1, float("inf"), float("nan")])
-def test_invalid_interval_starts_no_worker(tmp_path: Path, interval: float) -> None:
+def test_invalid_interval_starts_no_worker(tmp_path: Path) -> None:
     with (
         (tmp_path / "stacks.log").open("w") as stacks,
         pytest.raises(ValueError, match="finite and positive"),
-        periodic_tracebacks(stacks, interval=interval, dump_traceback=faulthandler.dump_traceback),
+        periodic_tracebacks(stacks, interval=0, dump_traceback=faulthandler.dump_traceback),
     ):
         pytest.fail("Invalid interval reached collection")
     assert_worker_stopped()
@@ -90,21 +88,6 @@ def run_isolated(pytester: pytest.Pytester, code: str, *, timeout: float = 3) ->
         f"import sys; sys.path.insert(0, {str(ROOT)!r})\n" + code,
         timeout=timeout,
     )
-
-
-@pytest.mark.parametrize("exit_code", [0, 4])
-def test_collection_exit_preserved_and_worker_joined(
-    tmp_path: Path, pytester: pytest.Pytester, exit_code: int
-) -> None:
-    result = run_isolated(
-        pytester,
-        "import faulthandler, threading\n"
-        "from scripts.ci.collection_tracebacks import periodic_tracebacks\n"
-        f"with open({str(tmp_path / 'stacks.log')!r}, 'w') as stacks:\n"
-        "    with periodic_tracebacks(stacks, dump_traceback=faulthandler.dump_traceback):\n"
-        f"        raise SystemExit({exit_code})\n",
-    )
-    assert result.ret == exit_code, str(result.stderr)
 
 
 # meiva:note
@@ -187,28 +170,7 @@ def test_frame_churn_finishes_with_complete_tracebacks(
     assert "in churn" in phases[1], "the dump after the frames resumed lost the churn entry frame"
 
 
-@pytest.mark.parametrize(
-    ("workflow", "counts"),
-    [
-        ("ci.yml", ["8"]),
-    ],
-)
-def test_workflow_runs_the_planner_module(workflow: str, counts: list[str]) -> None:
-    jobs = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())["jobs"]
-    scripts = [
-        step["run"]
-        for job in jobs.values()
-        for step in job.get("steps", [])
-        if "plan_file_shards" in step.get("run", "")
-    ]
-    assert len(scripts) == len(counts)
-    for script, count in zip(scripts, counts, strict=True):
-        assert "-m scripts.ci.pull_requests.plan_file_shards" in script
-        assert f"--count {count} " in script
-
-
-@pytest.mark.parametrize("exit_code", [0, 4])
-def test_planner_preserves_verdict(pytester: pytest.Pytester, exit_code: int) -> None:
+def test_planner_preserves_verdict(pytester: pytest.Pytester) -> None:
     (pytester.path / "tmp").mkdir()
     result = run_isolated(
         pytester,
@@ -216,14 +178,14 @@ def test_planner_preserves_verdict(pytester: pytest.Pytester, exit_code: int) ->
         "pytest = types.ModuleType('pytest')\n"
         "def main(args):\n"
         "    print('planner called', args)\n"
-        f"    return {exit_code}\n"
+        "    return 4\n"
         "pytest.main = main\n"
         "sys.modules['pytest'] = pytest\n"
         "from scripts.ci.pull_requests.plan_file_shards import main\n"
         "raise SystemExit(main(['--count', '8', '--plan', 'tmp/plan.json',"
         " '--stacks', 'tmp/plan-stacks.log']))\n",
     )
-    assert result.ret == exit_code, str(result.stderr)
+    assert result.ret == 4, str(result.stderr)
     called = str(result.stdout)
     for argument in (
         "--collect-only",

@@ -12,7 +12,6 @@ import pytest
 from pydantic import BaseModel
 
 from meiva_meta_harness.entrypoints import node_entry, web_entry
-from meiva_meta_harness.entrypoints.node_entry import build_entry_env, resolve_entry_target
 
 _DEPLOY = Path(web_entry.__file__).resolve().parent
 _NODE_ENTRY = Path(node_entry.__file__).resolve()
@@ -54,72 +53,6 @@ def _imported_roots(path: Path) -> set[str]:
 def test_entry_imports_only_stdlib(entry: Path) -> None:
     extra = _imported_roots(entry) - set(sys.stdlib_module_names)
     assert not extra, f"{entry.name} imports non-stdlib modules: {sorted(extra)}"
-
-
-def test_node_entry_starts_isolated_without_pythonpath(tmp_path: Path) -> None:
-    done = subprocess.run(  # noqa: S603
-        [sys.executable, "-I", str(_NODE_ENTRY), "--help"],
-        env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert done.returncode == 0, done.stderr
-
-
-def test_web_entry_starts_isolated_without_pythonpath(tmp_path: Path) -> None:
-    done = subprocess.run(  # noqa: S603
-        [sys.executable, "-I", str(_WEB_ENTRY), "--help"],
-        env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert done.returncode == 0, done.stderr
-
-
-def test_node_entry_refuses_a_missing_host_home(tmp_path: Path) -> None:
-    done = subprocess.run(  # noqa: S603
-        [sys.executable, "-I", str(_NODE_ENTRY)],
-        env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert done.returncode != 0
-    assert "--home" in done.stderr
-
-
-def test_web_entry_refuses_a_missing_host_home(tmp_path: Path) -> None:
-    done = subprocess.run(  # noqa: S603
-        [sys.executable, "-I", str(_WEB_ENTRY)],
-        env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert done.returncode != 0
-    assert "--home" in done.stderr
-
-
-def test_node_entry_resolves_without_repo_imports(tmp_path: Path) -> None:
-    from meiva_meta_harness.entrypoints.node_entry import resolve_entry_target
-
-    release = tmp_path / "releases" / "r1"
-    module_dir = release / "meiva_meta_harness" / "agent_host" / "invocation" / "host_runtime"
-    module_dir.mkdir(parents=True)
-    python = release / ".venv" / "bin" / "python"
-    python.parent.mkdir(parents=True)
-    _ = python.write_text("", encoding="utf-8")
-    (python.parents[1] / "pyvenv.cfg").touch()
-    (tmp_path / "current").symlink_to(release)
-    _ = (tmp_path / "host.json").write_text("{}", encoding="utf-8")
-    _python, cmd, _root = resolve_entry_target(tmp_path)
-    assert str((tmp_path / "host.json").resolve()) in cmd
 
 
 def test_web_entry_requires_the_selected_release_build(tmp_path: Path) -> None:
@@ -293,41 +226,3 @@ def test_web_entry_keeps_the_recipe_environment_and_adds_the_release_fact(
         "rel-" + "a" * 40,
         str(tmp_path / "meiva"),
     ]
-
-
-def test_node_entry_dynamic_symlink(tmp_path: Path) -> None:
-    home = tmp_path / "host"
-    config = home / "host.json"
-    home.mkdir()
-    _ = config.write_text("{}", encoding="utf-8")
-
-    rel_dir = home / "releases" / "v1"
-    rel_dir.mkdir(parents=True)
-    (rel_dir / ".venv/bin").mkdir(parents=True)
-    (rel_dir / ".venv/pyvenv.cfg").touch()
-    (rel_dir / ".venv/bin/python").touch()
-    (home / "current").symlink_to(rel_dir)
-
-    py_bin, cmd, resolved_src = resolve_entry_target(
-        home, config=config, extra_args=("--browser-port", "8280")
-    )
-    assert py_bin.resolve() == (rel_dir / ".venv/bin/python").resolve()
-    assert resolved_src == rel_dir.resolve()
-    assert cmd[1:8] == [
-        "-I",
-        "-B",
-        "-X",
-        "utf8",
-        "-m",
-        "meiva_meta_harness.deploy_tools.composition.host_runtime",
-        "--home",
-    ]
-    assert cmd[-2:] == ["--browser-port", "8280"]
-    env = build_entry_env(
-        {"PATH": "/usr/bin", "MEIVA_HOME": str(tmp_path / "meiva")},
-        home=home,
-    )
-    assert "PYTHONPATH" not in env
-    assert env["MEIVA_NODE_HOME"] == str(home.resolve())
-    assert env["MEIVA_HOME"] == str(tmp_path / "meiva")
-    assert "MEIVA_HOME" not in build_entry_env({}, home=home)

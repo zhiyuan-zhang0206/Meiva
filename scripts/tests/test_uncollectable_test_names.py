@@ -15,9 +15,7 @@ REPO = Path(__file__).resolve().parents[2]
 # meiva:note
 # pytest only walks `testpaths` (pyproject.toml). A file that defines tests but sits outside every
 # one of those roots is never imported, never run, and never reported: pytest has nothing to say
-# about a file it does not visit. The repository already names two such files on purpose
-# (`base/db/test_db_guard.py`, `scripts/ci/test_selector.py` are production modules), so the
-# dangerous half is narrow and worth pinning: a real test in that position.
+# about a file it does not visit. A real test in that position is what this pins.
 def _testpath_roots() -> list[str]:
     raw = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
     tool = cast("dict[str, object]", raw["tool"])

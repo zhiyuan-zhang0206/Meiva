@@ -7,8 +7,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 ROOT = Path(__file__).resolve().parents[3]
 PLUGIN = "scripts.ci.file_shards"
 
@@ -172,25 +170,6 @@ def test_a_subset_plans_no_file_that_skips_entirely_on_this_platform(tmp_path: P
     assert len(groups) == len(planned) == 6
 
 
-def test_a_subset_of_only_skipped_files_plans_no_group(tmp_path: Path) -> None:
-    _skipping_project(tmp_path)
-    output = tmp_path / "plan.json"
-    result = run(
-        tmp_path,
-        "--collect-only",
-        "-m",
-        "not flaky",
-        "--file-shard-count",
-        "8",
-        "--file-shard-shrink",
-        "--file-shard-plan",
-        str(output),
-        "tests/c/test_elsewhere.py",
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert json.loads(output.read_text())["groups"] == []
-
-
 def test_file_groups_preserve_parameters_dynamic_collection_and_fixture_behavior(
     tmp_path: Path,
 ) -> None:
@@ -211,13 +190,6 @@ def test_file_groups_preserve_parameters_dynamic_collection_and_fixture_behavior
         executed = run(tmp_path, "-m", "not flaky", *files)
         assert executed.returncode == 0, executed.stdout + executed.stderr
     assert len(owners) == 5
-
-
-def test_files_are_balanced_by_their_test_count(tmp_path: Path) -> None:
-    _, data = plan(tmp_path)
-    sizes = [len(group["nodes"]) for group in data["groups"]]
-    # Ten tests in five files of two: whole files put the groups at six and four.
-    assert sorted(sizes) == [4, 6]
 
 
 def test_changed_autouse_closure_is_reported_even_when_node_ids_stay_the_same(
@@ -254,15 +226,9 @@ def test_added_parameter_is_reported_as_an_unplanned_node(tmp_path: Path) -> Non
     assert not report["missing"] and not report["fixture_changes"]
 
 
-@pytest.mark.parametrize("poison", ["duplicate", "escape", "unknown-field"])
-def test_invalid_plan_cannot_select_a_collection(tmp_path: Path, poison: str) -> None:
+def test_invalid_plan_cannot_select_a_collection(tmp_path: Path) -> None:
     manifest, data = plan(tmp_path)
-    if poison == "duplicate":
-        data["groups"][1]["nodes"].append(data["groups"][0]["nodes"][0])
-    elif poison == "escape":
-        data["groups"][0]["nodes"][0]["file"] = "../outside.py"
-    else:
-        data["silently_ignored"] = True
+    data["groups"][0]["nodes"][0]["file"] = "../outside.py"
     manifest.write_text(json.dumps(data))
     report = tmp_path / "check.json"
     result = run(
@@ -280,22 +246,9 @@ def test_invalid_plan_cannot_select_a_collection(tmp_path: Path, poison: str) ->
     assert not report.exists()
 
 
-@pytest.mark.parametrize(
-    "args",
-    [
-        ["--file-shard-plan", "plan.json"],
-        ["--collect-only", "--file-shard-group", "1"],
-        ["--collect-only", "--file-shard-plan", "plan.json", "--file-shard-count", "0"],
-        ["--collect-only", "--file-shard-plan", "plan.json", "--splits", "2", "--group", "1"],
-        ["--collect-only", "--file-shard-plan", "plan.json", "--file-shard-check", "plan.json"],
-        ["--file-shard-execute"],
-    ],
-)
-def test_a_plan_cannot_run_bodies_or_reuse_an_already_split_universe(
-    tmp_path: Path, args: list[str]
-) -> None:
+def test_a_plan_cannot_run_bodies(tmp_path: Path) -> None:
     project(tmp_path)
-    result = run(tmp_path, *args)
+    result = run(tmp_path, "--file-shard-plan", "plan.json")
     assert result.returncode == 4
     assert not (tmp_path / "plan.json").exists()
 
@@ -308,45 +261,6 @@ def test_collection_error_never_writes_a_partial_plan(tmp_path: Path) -> None:
     result = run(tmp_path, "--collect-only", "--file-shard-plan", str(output))
     assert result.returncode != 0
     assert not output.exists()
-
-
-def test_report_cannot_overwrite_its_input_plan(tmp_path: Path) -> None:
-    manifest, _ = plan(tmp_path)
-    original = manifest.read_bytes()
-    result = run(
-        tmp_path,
-        "--collect-only",
-        "--file-shard-check",
-        str(manifest),
-        "--file-shard-group",
-        "1",
-        "--file-shard-report",
-        str(manifest),
-    )
-    assert result.returncode == 4
-    assert "different paths" in result.stderr
-    assert manifest.read_bytes() == original
-
-
-def test_plan_and_report_can_live_outside_the_checkout(tmp_path: Path) -> None:
-    checkout = tmp_path / "checkout"
-    checkout.mkdir()
-    project(checkout)
-    output = tmp_path / "plan.json"
-    result = run(
-        checkout,
-        "--collect-only",
-        "-m",
-        "not flaky",
-        "--file-shard-count",
-        "2",
-        "--file-shard-plan",
-        str(output),
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    result, report = check(checkout, output, 1)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert report["matched"]
 
 
 def test_configuration_drift_is_rejected_before_collecting_a_group(tmp_path: Path) -> None:

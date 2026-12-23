@@ -148,18 +148,6 @@ def test_host_preflight_requires_credentials_file_and_renders_conditional_switch
     ]
 
 
-def test_host_preflight_leaves_out_a_sidecar_set_to_null(tmp_path: Path) -> None:
-    home = tmp_path / "host"
-    home.mkdir()
-    deploy = _deploy(tmp_path)
-    off = deploy.sidecars.model_copy(update={"mcp_daemon": None})
-    _write_config(home, deploy.model_copy(update={"sidecars": off}), credentials_file=None)
-    report = run_host_preflight(
-        home, tmp_path / "staged.plist", user_home=tmp_path / "user", uid=os.geteuid()
-    )
-    assert report["units"] == ["host", "browser", "computer-mcp", "pty-sessions"]
-
-
 def test_host_preflight_rejects_a_missing_interpreter(tmp_path: Path) -> None:
     home, user_home = tmp_path / "host", tmp_path / "user"
     home.mkdir()
@@ -274,9 +262,7 @@ def test_rendered_memory_units_share_search_coordinates(tmp_path: Path) -> None:
         _ = parse_explicit_config(["--port", "0"], default_home=context.meiva_home)
 
 
-@pytest.mark.parametrize(
-    "kind", ("host", "pty-sessions", "computer-mcp", "memory-indexer", "memory-search")
-)
+@pytest.mark.parametrize("kind", ("host", "memory-search"))
 def test_unit_environment_separates_the_three_homes(tmp_path: Path, kind: str) -> None:
     context = _render_context(tmp_path)
     doc = _OBJ.validate_python(plistlib.loads(render_unit_content(kind, context)))

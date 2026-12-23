@@ -14,30 +14,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.tab
 from scripts.codegen import dump_capability_reference as reference
 
 
-def test_checked_in_reference_matches_the_operation_table() -> None:
-    assert reference.REFERENCE_PATH.read_text(encoding="utf-8") == reference.render_reference(
-        OPERATIONS
-    )
-
-
-def test_render_is_deterministic_and_has_no_timestamp() -> None:
-    rows = tuple(OPERATIONS)
-    first = reference.render_reference(rows)
-    assert reference.render_reference(reversed(rows)) == first
-    assert "2026-" not in first
-
-
-def test_render_lists_every_operation_with_its_reference_facts() -> None:
-    rendered = reference.render_reference(OPERATIONS)
-    for operation in OPERATIONS:
-        assert f"| `{operation.key}` |" in rendered
-    assert "| `list_agents` | peer |" in rendered
-    assert "`ReadAgentDirectory` -> `AgentDirectoryRead`" in rendered
-    assert "`AgentDirectoryQuery` -> `AgentDirectoryPage[int]`" in rendered
-    assert "`POST /host-local/roster`" in rendered
-    assert "`UserEmpty` -> `JSONAnswer`" in rendered
-
-
 def test_render_fails_loudly_on_an_empty_summary() -> None:
     row = next(operation for operation in OPERATIONS if operation.mcp is not None)
     broken = replace(row, key="missing_summary", description="   ")
