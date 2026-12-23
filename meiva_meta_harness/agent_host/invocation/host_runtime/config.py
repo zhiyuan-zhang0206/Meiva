@@ -85,6 +85,16 @@ class ChatBirthConfig(StrictJSON):
         return self
 
 
+class Move(StrictJSON):
+    """A move of this Agent to another Host that is committed and not yet finished here."""
+
+    transfer_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+    target: HostName
+    workspace: Path
+    """The Agent's workspace on the target."""
+    message: str
+
+
 class AgentConfig(StrictJSON):
     """One Agent on this host. `parent` is the caller that created it, on any host; `label` and
     `display_to_user` are what it was born with, and the user's own label or view overrides them."""
@@ -102,6 +112,8 @@ class AgentConfig(StrictJSON):
     meiva_harness: MeivaHarnessProfile | None = None
     model: Annotated[str, Field(min_length=1)] | None = None
     reasoning_effort: str | None = None
+    moving: Move | None = None
+    """Set from the moment a move is committed: the Agent takes no writes and runs no turns here."""
 
     @field_validator("reasoning_effort")
     @classmethod

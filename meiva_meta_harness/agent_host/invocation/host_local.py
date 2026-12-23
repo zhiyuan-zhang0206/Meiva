@@ -4,7 +4,7 @@ import json
 import logging
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
@@ -304,6 +304,17 @@ class HostLocalWrites:
     waker: HostWake
     hint_client: Callable[[UUID], None] | None = None
     notify_delivery: Callable[[UUID, int], None] | None = None
+    paused: set[UUID] = field(default_factory=set[UUID])
+    """Agents being moved to another Host: they stay readable and take no writes."""
+
+    def pause(self, agent: UUID) -> None:
+        # Under the commit gate, so no write is still going when this returns.
+        with self.node.commit_gate:
+            self.paused.add(agent)
+
+    def require_not_moving(self, agent: UUID) -> None:
+        if agent in self.paused:
+            raise NotCurrentHostError(f"agent {agent} is moving to another host")
 
     def is_known_host(self, node: str) -> bool:
         return node in self.node.known_hosts
@@ -446,6 +457,8 @@ class HostLocalWrites:
             hosted = self.require_active(agent)
             if not database.is_file():
                 raise NotCurrentHostError(f"agent {agent} has no database on this host")
+            if write:
+                self.require_not_moving(agent)
             transaction = (
                 self._transaction(agent)
                 if write

@@ -1,0 +1,181 @@
+"""The Host an Agent moves to: take its files, then run it."""
+
+import asyncio
+import io
+import shutil
+import threading
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Self
+from uuid import UUID
+
+from meiva_meta_harness.agent_host.invocation.host_runtime.config import HostConfig
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.host_shells import (
+    HostShells,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
+    HostRegistry,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.birth_workers import BirthWorkers
+from meiva_meta_harness.agent_host.transfer.manifest import Root
+from meiva_meta_harness.agent_host.transfer.place import (
+    ForeignDestinationError,
+    MissingItemError,
+    place,
+)
+from meiva_meta_harness.agent_host.transfer.receive import receive
+from meiva_meta_harness.agent_host.transfer.staging import discard, read_manifest
+
+from .contracts import (
+    ActivateReply,
+    ActivateRequest,
+    Activation,
+    CheckReply,
+    CheckRequest,
+)
+from .decide import target_refusal
+from .host_task import run_to_end
+from .records import Roots
+
+
+class _Chunks(io.RawIOBase):
+    """The bundle's pieces, read as a file."""
+
+    def __init__(self, chunks: Iterator[bytes]) -> None:
+        super().__init__()
+        self._chunks = chunks
+        self._left = memoryview(b"")
+
+    def readable(self: Self) -> bool:
+        return True
+
+    def readinto(self, buffer: object) -> int:
+        view = memoryview(buffer).cast("B")  # pyright: ignore[reportArgumentType]
+        while not self._left:
+            chunk = next(self._chunks, None)
+            if chunk is None:
+                return 0
+            self._left = memoryview(chunk)
+        size = min(len(view), len(self._left))
+        view[:size] = self._left[:size]
+        self._left = self._left[size:]
+        return size
+
+
+def _until(given_up: threading.Event, chunks: Iterator[bytes]) -> Iterator[bytes]:
+    for chunk in chunks:
+        if given_up.is_set():
+            raise ConnectionAbortedError("the transfer was given up")
+        yield chunk
+
+
+@dataclass(frozen=True, slots=True)
+class TargetHost:
+    workers: BirthWorkers
+    registry: HostRegistry
+    shells: HostShells
+    roots: Roots
+    commit: str | None
+    config: HostConfig
+    _activating: dict[UUID, asyncio.Lock] = field(default_factory=dict[UUID, asyncio.Lock])
+
+    def _record(self, transfer_id: str) -> Path:
+        return self.roots[Root.HOST_HOME] / "state" / "transfer" / transfer_id
+
+    async def check(self, request: CheckRequest) -> CheckReply:
+        present = await asyncio.to_thread(self.registry.entry, request.agent) is not None
+        roots = {root: str(path) for root, path in self.roots.items()}
+        harness = request.harness
+        if harness is None:
+            return CheckReply(present=present, refusal=None, roots=roots)
+        refusal = target_refusal(
+            present=present,
+            commit=self.commit,
+            source_commit=request.commit,
+            harness=harness,
+            installed=self.config.executable_for(harness) is not None,
+            free_bytes=shutil.disk_usage(self.roots[Root.MEIVA_HOME]).free,
+            size_bytes=request.size_bytes,
+        )
+        check_model = self.workers.harness.check_model
+        if refusal is None and check_model is not None and request.model is not None:
+            try:
+                _ = await check_model(harness, request.model, request.reasoning_effort)
+            except ValueError as error:
+                refusal = f"the target cannot run its model: {error}"
+        return CheckReply(present=present, refusal=refusal, roots=roots)
+
+    async def receive(self, transfer_id: str, bundle: Iterator[bytes]) -> None:
+        record = self._record(transfer_id)
+        given_up = threading.Event()
+        reading = asyncio.ensure_future(
+            asyncio.to_thread(
+                receive,
+                io.BufferedReader(_Chunks(_until(given_up, bundle))),
+                transfer_id=transfer_id,
+                roots=self.roots,
+                record=record,
+            )
+        )
+        try:
+            _ = await asyncio.shield(reading)
+        except BaseException:
+            # The thread cannot be cancelled: it stops at its next chunk, and only then is
+            # what it wrote removed.
+            given_up.set()
+            _ = await asyncio.wait((reading,))
+            if not reading.cancelled():
+                _ = reading.exception()
+            await asyncio.to_thread(discard, record, self.roots)
+            raise
+
+    async def activate(self, request: ActivateRequest) -> ActivateReply:
+        """Safe to ask again, also while an earlier ask still runs: one at a time for an Agent,
+        to its end, and once the Agent is registered here no file is looked at."""
+        return await run_to_end(self.workers.tasks, self.workers.stop, self._activate(request))
+
+    async def _activate(self, request: ActivateRequest) -> ActivateReply:
+        agent = request.entry.agent
+        async with self._activating.setdefault(agent, asyncio.Lock()):
+            refusal = await self._take(request)
+            # The row decides: a Host that has it never answers that it does not.
+            if refusal is not None and await asyncio.to_thread(self.registry.entry, agent) is None:
+                return refusal
+            await self._run(agent)
+            await asyncio.to_thread(discard, self._record(request.transfer_id), self.roots)
+            return ActivateReply(outcome=Activation.ACTIVATED)
+
+    async def _take(self, request: ActivateRequest) -> ActivateReply | None:
+        """Place the files and register the Agent; the reply when that cannot be done."""
+        if await asyncio.to_thread(self.registry.entry, request.entry.agent) is not None:
+            return None
+        record = self._record(request.transfer_id)
+        manifest = await asyncio.to_thread(read_manifest, record)
+        if manifest is None:
+            if not record.exists():
+                return ActivateReply(outcome=Activation.UNKNOWN)
+            await asyncio.to_thread(discard, record, self.roots)
+            return ActivateReply(
+                outcome=Activation.REFUSED, reason="it was not completely received"
+            )
+        try:
+            await asyncio.to_thread(place, manifest, self.roots)
+        except (ForeignDestinationError, MissingItemError) as error:
+            await asyncio.to_thread(discard, record, self.roots)
+            return ActivateReply(outcome=Activation.REFUSED, reason=str(error))
+        await asyncio.to_thread(self._register, request)
+        return None
+
+    def _register(self, request: ActivateRequest) -> None:
+        # The registry row last: it is what says this Host has the Agent.
+        agent = request.entry.agent
+        self.workers.harness.store.adopt(agent, request.runtime)
+        self.shells.adopt_session_index(agent, request.next_shell)
+        self.registry.register(request.entry)
+
+    async def _run(self, agent: UUID) -> None:
+        entry = await asyncio.to_thread(self.registry.entry, agent)
+        # One that is already moving on from here runs no more.
+        if entry is not None and entry.moving is None and entry.activate:
+            await self.workers.register(entry)

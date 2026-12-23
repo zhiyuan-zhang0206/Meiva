@@ -12,7 +12,7 @@ from uuid import UUID
 
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
-from ..config import AgentConfig
+from ..config import AgentConfig, Move
 from ..host_db import ensure_host_db
 from ..registry_store import (
     RegistryConflictError,
@@ -20,6 +20,7 @@ from ..registry_store import (
     import_marker,
     mark_imported,
     registry_database,
+    stored_entries,
     stored_entry,
     upsert_rows,
 )
@@ -82,6 +83,30 @@ class HostRegistry:
         with self.write() as conn:
             body = stored_entry(conn, str(agent))
         return None if body is None else AgentConfig.model_validate_json(body)
+
+    def entries(self) -> tuple[AgentConfig, ...]:
+        """Every Agent this home has, in registration order."""
+        with self.write() as conn:
+            bodies = stored_entries(conn).values()
+        return tuple(AgentConfig.model_validate_json(body) for body in bodies)
+
+    def set_moving(self, agent: UUID, move: Move | None) -> None:
+        """Record, or take back, that `agent` is committed to move to another Host."""
+        with self.write() as conn:
+            body = stored_entry(conn, str(agent))
+            if body is None:
+                raise RegistryConflictError(f"agent {agent} is not on this host")
+            data = AgentConfig.model_validate_json(body).model_dump(
+                exclude_unset=True, exclude={"moving"}
+            )
+            if move is not None:
+                data["moving"] = move
+            _ = upsert_rows(conn, (agent_row(AgentConfig.model_validate(data)),))
+
+    def remove(self, agent: UUID) -> None:
+        """Forget an Agent that now lives on another Host."""
+        with self.write() as conn:
+            _ = conn.execute("DELETE FROM host_agent_registry WHERE agent_uuid = ?", (str(agent),))
 
     def register(self, entry: AgentConfig) -> None:
         with self.write() as conn:

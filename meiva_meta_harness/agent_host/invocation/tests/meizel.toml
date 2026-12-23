@@ -1,4 +1,4 @@
-exports = ["record_projection.py"]
+exports = ["delivery_fixture.py", "record_projection.py"]
 
 [uses]
 "test_delivery_text_writes.py" = ["delivery_fixture.py"]

@@ -117,7 +117,7 @@ def test_files_arrive_as_they_were(tmp_path: Path) -> None:
     assert (workspace / "tool.sh").stat().st_mtime == 1_700_000_000.5
     session = roots[Root.CLAUDE_HOME] / "projects" / "new" / "session.jsonl"
     assert session.read_bytes() == items[1].source.read_bytes()
-    assert measure(items) == Size(files=5, bytes=700_000 + 8 + 10 + 6 + 21)
+    assert measure(item.source for item in items) == Size(files=5, bytes=700_000 + 8 + 10 + 6 + 21)
 
 
 def test_a_socket_is_left_behind(tmp_path: Path) -> None:

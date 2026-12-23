@@ -877,6 +877,17 @@ class DeliveryService:
                 await self._stop_lane(agent, state)
                 state.tasks = None
 
+    def leave(self, agent: UUID) -> None:
+        """End this Agent's lane as a Host stop would; its `run_inbox` then returns."""
+        state = self._lane(agent)
+        state.leaving = True
+        state.wake.set()
+
+    def forget(self, agent: UUID) -> bool:
+        """Drop an ended lane; False if the session of its CLI could not be closed."""
+        state = self._agents.pop(agent, None)
+        return state is None or state.session is None
+
     def _recheck_after(self, agent: UUID, state: AgentLane) -> float | None:
         """Seconds until the lane looks again although nothing woke it; None to only wait.
 
@@ -899,16 +910,16 @@ class DeliveryService:
     async def _run_lane(self, agent: UUID, state: AgentLane, stop: asyncio.Event) -> None:
         wake = state.wake
         recheck: float | None = None
-        while not stop.is_set():
+        while not (stop.is_set() or state.leaving):
             with suppress(TimeoutError):
                 async with asyncio.timeout(recheck):
                     _ = await wake.wait()
             wake.clear()
-            if stop.is_set():
+            if stop.is_set() or state.leaving:
                 break
             try:
                 while await self._advance_locked(agent, state):
-                    if stop.is_set():
+                    if stop.is_set() or state.leaving:
                         break
                 recheck = self._recheck_after(agent, state)
             except Exception:

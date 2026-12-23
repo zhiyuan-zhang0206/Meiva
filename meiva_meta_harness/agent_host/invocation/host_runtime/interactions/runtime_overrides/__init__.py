@@ -81,6 +81,13 @@ _STORED_PIN: TypeAdapter[StoredRuntimePin | _QueuedRuntime] = TypeAdapter(
 class RuntimeConflictError(ValueError): ...
 
 
+def _decode(pin: str | None, *, switched: bool) -> _Saved:
+    stored = None if pin is None else _STORED_PIN.validate_json(pin)
+    if isinstance(stored, _QueuedRuntime):
+        return _Saved(stored.pin, switched, stored.restart)
+    return _Saved(stored, switched)
+
+
 def _entry(config: HostConfig, base: AgentConfig, harness: Harness) -> AgentConfig:
     if harness is base.harness:
         return base
@@ -123,22 +130,52 @@ class RuntimeStore:
                 object_of(cursor.fetchall), strict=True
             )
         for agent, pin, switched in rows:
-            stored = None if pin is None else _STORED_PIN.validate_json(pin)
-            self.saved[UUID(agent)] = (
-                _Saved(stored.pin, bool(switched), stored.restart)
-                if isinstance(stored, _QueuedRuntime)
-                else _Saved(stored, bool(switched))
-            )
+            self.saved[UUID(agent)] = _decode(pin, switched=bool(switched))
         return self.config.model_copy(
             update={
-                "agents": [self._resume_entry(entry) for entry in self.config.agents],
+                "agents": [self.resume_entry(entry) for entry in self.config.agents],
             }
         )
+
+    def row(self, agent: UUID) -> tuple[str | None, bool] | None:
+        """This Agent's saved runtime as stored, for the Host it moves to."""
+        node = self.writes.node
+        with (
+            node.commit_gate,
+            RUNTIME_OVERRIDES_DB.read(self.database, timeout_s=node.timeout_s) as conn,
+        ):
+            cursor = conn.execute(
+                "SELECT pin, switched FROM host_runtime_overrides WHERE agent = ?", (str(agent),)
+            )
+            rows = TypeAdapter(list[tuple[str | None, int]]).validate_python(
+                object_of(cursor.fetchall), strict=True
+            )
+        return None if not rows else (rows[0][0], bool(rows[0][1]))
+
+    def adopt(self, agent: UUID, row: tuple[str | None, bool] | None) -> None:
+        """Take over the saved runtime an Agent had on the Host it moved from."""
+        if row is None:
+            return
+        pin, switched = row
+        saved = _decode(pin, switched=switched)
+        with self.writes.node.commit_gate, self._write() as conn:
+            _ = conn.execute(
+                "INSERT OR REPLACE INTO host_runtime_overrides (agent, pin, switched) "
+                "VALUES (?, ?, ?)",
+                (str(agent), pin, int(switched)),
+            )
+        self.saved[agent] = saved
+
+    def forget(self, agent: UUID) -> None:
+        with self.writes.node.commit_gate, self._write() as conn:
+            _ = conn.execute("DELETE FROM host_runtime_overrides WHERE agent = ?", (str(agent),))
+        _ = self.saved.pop(agent, None)
+        _ = self.entries.pop(agent, None)
 
     def switched_agents(self) -> frozenset[UUID]:
         return frozenset(agent for agent, saved in self.saved.items() if saved.switched)
 
-    def _resume_entry(self, entry: AgentConfig) -> AgentConfig:
+    def resume_entry(self, entry: AgentConfig) -> AgentConfig:
         """The entry on the harness its next session opens on, which its last turn may not be."""
         saved = self.saved.get(entry.agent)
         if saved is None or not saved.switched or saved.pin is None or saved.pin.harness is None:
@@ -204,6 +241,7 @@ class RuntimeStore:
         switched: bool,
         restart: PendingHarnessRestart | None = None,
     ) -> None:
+        self.writes.require_not_moving(agent)
         previous = self.saved.get(agent)
         switched = switched or (previous is not None and previous.switched)
         payload = (
@@ -288,6 +326,19 @@ class RuntimeHarnesses:
             self.settings[agent] = settings
         if (model := _model(entry)) is not None:
             self.models[agent] = model
+        pin = self.store.pin(agent)
+        if pin is not None and is_built_in(pin.harness) and pin.model is not None:
+            self.models[agent] = LiveHostModel(
+                model=pin.model, reasoning_effort=pin.reasoning_effort
+            )
+
+    def forget(self, agent: UUID) -> None:
+        """Drop an Agent that now lives on another Host."""
+        self.initial.forget(agent)
+        _ = self.revisions.pop(agent, None)
+        _ = self.settings.pop(agent, None)
+        _ = self.models.pop(agent, None)
+        self.store.forget(agent)
 
     def active_harness(self, agent: UUID) -> Harness | None:
         pin = self.store.pin(agent)

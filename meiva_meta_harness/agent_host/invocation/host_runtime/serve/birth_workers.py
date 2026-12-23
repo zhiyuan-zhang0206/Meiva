@@ -1,6 +1,6 @@
 import asyncio
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from uuid import UUID
@@ -42,15 +42,42 @@ class BirthWorkers:
     workers: dict[UUID, WorkerIdentity]
     workspaces: dict[UUID, Path]
     bridge_agents: set[UUID]
+    lanes: dict[UUID, asyncio.Task[None]] = field(default_factory=dict[UUID, asyncio.Task[None]])
 
     def start_active(self, client_run: frozenset[UUID]) -> None:
         for agent in self.active - client_run:
             self.start_managed(agent)
 
     def start_managed(self, agent: UUID) -> None:
-        _ = self.tasks.create_task(
+        self.lanes[agent] = self.tasks.create_task(
             self.delivery_service.run_inbox(agent, self.inbox.register(agent), self.stop)
         )
+
+    async def release(self, agent: UUID) -> bool:
+        """Stop running this Agent here: no new schedules, then its lane and CLI are closed.
+        False if the CLI could not be closed."""
+        self.active.discard(agent)
+        task = self.lanes.pop(agent, None)
+        if task is None:
+            return True
+        self.delivery_service.leave(agent)
+        await asyncio.shield(task)
+        _ = self.inbox.pending.pop(agent, None)
+        return self.delivery_service.forget(agent)
+
+    def resume(self, agent: UUID) -> None:
+        """Run an Agent again after a move that did not happen."""
+        self.active.add(agent)
+        if agent not in self.lanes:
+            self.start_managed(agent)
+
+    def forget(self, agent: UUID) -> None:
+        """Drop an Agent that now lives on another Host."""
+        self.active.discard(agent)
+        _ = self.roster.pop(agent, None)
+        _ = self.workers.pop(agent, None)
+        _ = self.workspaces.pop(agent, None)
+        self.harness.forget(agent)
 
     async def register(self, entry: AgentConfig) -> None:
         if entry.agent in self.active:
@@ -61,13 +88,15 @@ class BirthWorkers:
         # no inbox worker here, exactly as when the Host loads it at boot.
         bridged = entry.runner is Runner.BRIDGE
         settings = None
+        # An Agent that switched harness, and then moved here, opens its next session on that one.
+        resumed = self.harness.store.resume_entry(entry)
         if not bridged:
-            settings = await asyncio.to_thread(self.harness.prepare_birth, entry)
+            settings = await asyncio.to_thread(self.harness.prepare_birth, resumed)
         _ = await asyncio.to_thread(ensure_placement_directory, self.writes, entry.agent)
         await asyncio.to_thread(self.writes.activate, entry.agent)
         self.harness.register_birth(entry, settings)
-        self.roster[entry.agent] = entry.harness
-        worker = worker_identity(entry)
+        self.roster[entry.agent] = resumed.harness
+        worker = worker_identity(resumed)
         if worker is not None:
             self.workers[entry.agent] = worker
         self.workspaces[entry.agent] = entry.workspace

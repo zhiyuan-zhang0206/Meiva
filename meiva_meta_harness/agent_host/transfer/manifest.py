@@ -20,7 +20,7 @@ class Root(StrEnum):
     """A directory both Hosts have, each at its own path."""
 
     HOST_HOME = "host_home"
-    HARNESS_HOME = "harness_home"
+    MEIVA_HOME = "meiva_home"
     CLAUDE_HOME = "claude_home"
     CODEX_HOME = "codex_home"
 

@@ -129,6 +129,8 @@ def _read(
             body = _document(bundle, member, DIGESTS_MEMBER)
             return staging.finish(Digests.model_validate_json(body))
         staging.add(bundle, member)
+        # tarfile keeps every header it has read, and a workspace can hold 100,000s of files.
+        bundle.members.clear()  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType]
     raise BundleError("the bundle ended early")
 
 
@@ -136,7 +138,9 @@ def receive(
     stream: IO[bytes], *, transfer_id: str, roots: Mapping[Root, Path], record: Path
 ) -> Manifest:
     """Stage the bundle `stream` holds. The manifest is written last, so its presence means every
-    file is here, on disk and verified. After a failure `staging.discard` removes the rest."""
+    file was received and matched its hash. It does not promise they survived a power loss
+    (`sync` may return before the disk has them): the source keeps its own copy for that.
+    After a failure `staging.discard` removes the rest."""
     try:
         with tarfile.open(fileobj=stream, mode="r|") as bundle:
             manifest = _read(bundle, transfer_id, roots, record)
