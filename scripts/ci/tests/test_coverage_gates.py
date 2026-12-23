@@ -71,37 +71,25 @@ def test_zero_line_floored_domain_fails(capsys: pytest.CaptureFixture[str]) -> N
     assert "ops has no measured lines" in out
 
 
-@pytest.mark.parametrize(
-    "payload, message",
-    [
-        ([], "report must be an object"),
-    ],
-)
-def test_main_rejects_malformed_report(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], payload: object, message: str
-) -> None:
+def test_main_rejects_malformed_report(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     report = tmp_path / "coverage.json"
-    report.write_text(json.dumps(payload))
-    with pytest.raises(TypeError, match=message):
+    report.write_text("[]")
+    with pytest.raises(TypeError, match="report must be an object"):
         gates.main([str(report)], floors={}, env={})
     assert "coverage gates passed" not in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("covered, total", [(11, 10)])
-def test_line_counts_reject_impossible_totals(covered: int, total: int) -> None:
+def test_line_counts_reject_impossible_totals() -> None:
     with pytest.raises(ValueError, match="0 <= covered <= total"):
-        gates.check(_files({"agent/x.py": (covered, total)}), threshold=0, floors={})
+        gates.check(_files({"agent/x.py": (11, 10)}), threshold=0, floors={})
 
 
-@pytest.mark.parametrize(("builtins_covered", "expected"), [(0, 1)])
-def test_bare_cli_composes_real_workflow_threshold_and_canonical_floors(
-    tmp_path: Path, builtins_covered: int, expected: int
-) -> None:
+def test_bare_cli_composes_real_workflow_threshold_and_canonical_floors(tmp_path: Path) -> None:
     report = tmp_path / "coverage.json"
     classes = {
         **_core_classes(covered=8),
         "meiva_meta_harness/agent_host/daemon.py": (10, 10),
-        "meiva_builtins": (builtins_covered, 10),
+        "meiva_builtins": (0, 10),
     }
     report.write_text(json.dumps({"files": _files(classes)}))
     env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"} | {
@@ -115,6 +103,6 @@ def test_bare_cli_composes_real_workflow_threshold_and_canonical_floors(
         capture_output=True,
         text=True,
     )
-    assert result.returncode == expected, result.stderr
+    assert result.returncode == 1, result.stderr
     assert "threshold 80.0%" in result.stdout
-    assert ("meiva_builtins coverage 0.0% below floor 78.0%" in result.stdout) is bool(expected)
+    assert "meiva_builtins coverage 0.0% below floor 78.0%" in result.stdout

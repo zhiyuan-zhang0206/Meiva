@@ -29,10 +29,9 @@ def test_version_code_stays_above_the_semver_derived_codes() -> None:
     assert release.build_version_code(1) > release.LEGACY_VERSION_CODE
 
 
-@pytest.mark.parametrize("build_number", [0])
-def test_version_code_rejects_a_missing_build_number(build_number: int) -> None:
+def test_version_code_rejects_a_missing_build_number() -> None:
     with pytest.raises(ValueError, match="build number must be positive"):
-        release.build_version_code(build_number)
+        release.build_version_code(0)
 
 
 def test_manifest_describes_the_staged_apk(tmp_path: Path) -> None:
@@ -134,20 +133,16 @@ def test_guard_accepts_a_newer_code(tmp_path: Path) -> None:
     )
 
 
-@pytest.mark.parametrize("previous", [1_000_017])
-def test_guard_refuses_a_code_that_does_not_advance(tmp_path: Path, previous: int) -> None:
+def test_guard_refuses_a_code_that_does_not_advance(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="already advertises"):
         release.assert_version_code_advances(
-            current=_previous_manifest(tmp_path, previous), version_code=1_000_017
+            current=_previous_manifest(tmp_path, 1_000_017), version_code=1_000_017
         )
 
 
-@pytest.mark.parametrize("body", [{}])
-def test_guard_rejects_a_manifest_without_an_integer_code(
-    tmp_path: Path, body: dict[str, object]
-) -> None:
+def test_guard_rejects_a_manifest_without_an_integer_code(tmp_path: Path) -> None:
     current = tmp_path / "android-latest.json"
-    current.write_text(json.dumps(body), encoding="utf-8")
+    current.write_text("{}", encoding="utf-8")
 
     with pytest.raises(TypeError, match="no integer versionCode"):
         release.assert_version_code_advances(current=current, version_code=1_000_017)

@@ -65,13 +65,12 @@ def _meizel_probe(repo: Path) -> Path:
     return repo / "calls.jsonl"
 
 
-@pytest.mark.parametrize("path", ["notes.md"])
-def test_meizel_push_skips_a_branch_without_rule_inputs(tmp_path: Path, path: str) -> None:
+def test_meizel_push_skips_a_branch_without_rule_inputs(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     _init_repo_with_origin_main(repo)
     log = _meizel_probe(repo)
-    (repo / path).write_text("changed\n")
+    (repo / "notes.md").write_text("changed\n")
     _commit_all(repo, "unrelated input")
     result = _run_meizel(repo)
     assert result.returncode == 0

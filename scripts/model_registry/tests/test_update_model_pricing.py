@@ -111,9 +111,8 @@ def test_deepseek_parser_rejects_a_missing_peak_hour_statement() -> None:
         pricing_updater.parse_deepseek_pricing(html)
 
 
-@pytest.mark.parametrize("bad_price", ["$Infinity"])
-def test_deepseek_parser_requires_finite_dollar_prices(bad_price: str) -> None:
-    html = _DEEPSEEK_TABLE.replace("<td>$0.003</td>", f"<td>{bad_price}</td>")
+def test_deepseek_parser_requires_finite_dollar_prices() -> None:
+    html = _DEEPSEEK_TABLE.replace("<td>$0.003</td>", "<td>$Infinity</td>")
 
     with pytest.raises(ValueError, match="invalid USD"):
         pricing_updater.parse_deepseek_pricing(html)
@@ -131,11 +130,10 @@ def test_deepseek_parser_rejects_duplicate_meter_rows() -> None:
         pricing_updater.parse_deepseek_pricing(html)
 
 
-@pytest.mark.parametrize("band", ["OFF-PEAK"])
-def test_deepseek_parser_rejects_an_unknown_pricing_meter(band: str) -> None:
+def test_deepseek_parser_rejects_an_unknown_pricing_meter() -> None:
     unknown = (
         '<tr><td rowspan="2">1M REASONING TOKENS</td>'
-        f"<td>{band}</td><td>$0.10</td><td>$0.10</td></tr>"
+        "<td>OFF-PEAK</td><td>$0.10</td><td>$0.10</td></tr>"
         "<tr><td>PEAK</td><td>$0.20</td><td>$0.20</td></tr>"
     )
     html = _DEEPSEEK_TABLE.replace("</table>", f"{unknown}</table>")

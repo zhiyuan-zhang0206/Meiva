@@ -60,8 +60,8 @@ def test_a_scan_problem_stops_the_run_before_meizel_starts(
     assert "working-tree bytes differ" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("exit_code", [3])
-def test_the_checker_exit_code_is_the_run_exit_code(tmp_path: Path, exit_code: int) -> None:
+def test_the_checker_exit_code_is_the_run_exit_code(tmp_path: Path) -> None:
+    exit_code = 3
     repo, _ = _committed_repo(tmp_path)
     stub = _stub_python(tmp_path, exit_code)
     assert main(repo, python=str(stub), environment={}) == exit_code

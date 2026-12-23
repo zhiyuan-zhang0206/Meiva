@@ -257,10 +257,8 @@ testpaths = [
     # meizel:roles END
 ]
 # A test module is a `test_*.py` file inside a `tests/` directory. Location, not
-# just the file name, makes it a test: `base/db/test_db_guard.py` is a
-# production module that a whole-repo
-# collection would otherwise import as test modules. (pytest matches a pattern
-# containing `/` against the whole path, where `*` also spans `/`.)
+# just the file name, makes it a test. (pytest matches a pattern containing `/`
+# against the whole path, where `*` also spans `/`.)
 python_files = ["*/tests/test_*.py", "*/tests/*/test_*.py"]
 pythonpath = ["."]
 # Tool caches unify under `.cache/<tool>/` (docs/conventions/dev-setup.md "Tool caches").

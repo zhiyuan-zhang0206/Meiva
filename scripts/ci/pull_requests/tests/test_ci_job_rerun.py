@@ -164,18 +164,14 @@ def test_list_failed_jobs_raises_on_unparseable_runs_output() -> None:
         rerun.list_failed_jobs(42, "owner/repo", host=host)
 
 
-@pytest.mark.parametrize(
-    ("job_name", "conclusion"),
-    [("e2e shard (3/4)", "failure")],
-)
-def test_rerun_failed_jobs_posts_only_the_unsuccessful_job(job_name: str, conclusion: str) -> None:
+def test_rerun_failed_jobs_posts_only_the_unsuccessful_job() -> None:
     host, calls = _fake_gh(
         [
             _sha_response(),
             _runs_response(_CI_RUN),
             _jobs_response(
                 _job("backend static tests (1)", 101, 11, "success"),
-                _job(job_name, 102, 11, conclusion),
+                _job("e2e shard (3/4)", 102, 11, "failure"),
             ),
             _R(stdout="{}"),
         ]
@@ -271,12 +267,11 @@ def test_rerun_failed_jobs_reports_rejected_run_level_call() -> None:
 
 
 @pytest.mark.parametrize("probe", ["workflow_runs", "jobs"])
-@pytest.mark.parametrize("payload", [None])
-def test_malformed_response_never_means_no_failed_jobs(probe: str, payload: object) -> None:
+def test_malformed_response_never_means_no_failed_jobs(probe: str) -> None:
     responses = [_sha_response()]
     if probe == "jobs":
         responses.append(_runs_response(_CI_RUN))
-    responses.append(_R(stdout=json.dumps(payload)))
+    responses.append(_R(stdout="null"))
     host, calls = _fake_gh(responses)
     with pytest.raises(rerun.CiJobRerunError, match="must be"):
         rerun.rerun_failed_jobs(42, "owner/repo", host=host)
@@ -284,12 +279,11 @@ def test_malformed_response_never_means_no_failed_jobs(probe: str, payload: obje
 
 
 @pytest.mark.parametrize("probe", ["workflow_runs", "jobs"])
-@pytest.mark.parametrize("rows", [[7]])
-def test_malformed_rows_never_reach_a_rerun(probe: str, rows: object) -> None:
+def test_malformed_rows_never_reach_a_rerun(probe: str) -> None:
     responses = [_sha_response()]
     if probe == "jobs":
         responses.append(_runs_response(_CI_RUN))
-    responses.append(_R(stdout=json.dumps({probe: rows})))
+    responses.append(_R(stdout=json.dumps({probe: [7]})))
     host, calls = _fake_gh(responses)
     with pytest.raises(rerun.CiJobRerunError, match="must be"):
         rerun.rerun_failed_jobs(42, "owner/repo", host=host)
@@ -336,11 +330,7 @@ def test_missing_job_run_id_retains_the_containing_run() -> None:
     assert rerun.list_failed_jobs(42, "owner/repo", host=host)[0]["run_id"] == 11
 
 
-@pytest.mark.parametrize("probe", ["runs"])
-def test_successful_empty_lists_have_no_rerun(probe: str) -> None:
-    responses = [_sha_response(), _runs_response(*([_CI_RUN] if probe == "jobs" else []))]
-    if probe == "jobs":
-        responses.append(_jobs_response())
-    host, calls = _fake_gh(responses)
+def test_a_successful_empty_run_list_has_no_rerun() -> None:
+    host, calls = _fake_gh([_sha_response(), _runs_response()])
     assert rerun.rerun_failed_jobs(42, "owner/repo", host=host) == ([], [], [])
     assert not any("POST" in call for call in calls)

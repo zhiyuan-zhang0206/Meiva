@@ -14,26 +14,23 @@ from meiva_meta_harness.host.system.tests.fake_commands import FakeCommands, Rep
 from scripts.ci import dependency_audit as audit
 
 
-@pytest.mark.parametrize("exit_code", [1])
-def test_audit_accepts_complete_findings(tmp_path: Path, exit_code: int) -> None:
+def test_audit_accepts_complete_findings(tmp_path: Path) -> None:
     commands = FakeCommands()
-    commands.on(["pnpm", "audit"], Reply(returncode=exit_code, stdout='{"advisories": {}}'))
+    commands.on(["pnpm", "audit"], Reply(returncode=1, stdout='{"advisories": {}}'))
     assert audit.run_json(["pnpm", "audit"], tmp_path, run=commands) == {"advisories": {}}
     assert commands.calls[0].timeout == 600
     assert commands.calls[0].kwargs["cwd"] == tmp_path
 
 
-@pytest.mark.parametrize(
-    ("exit_code", "stdout"),
-    [(1, '{"error": {"code": "ENOAUDIT"}}')],
-)
-def test_audit_rejects_registry_and_tool_errors(
-    tmp_path: Path, exit_code: int, stdout: str
-) -> None:
+def test_audit_rejects_a_registry_error(tmp_path: Path) -> None:
     commands = FakeCommands()
     commands.on(
         ["pnpm", "audit"],
-        Reply(returncode=exit_code, stdout=stdout, stderr="private registry details"),
+        Reply(
+            returncode=1,
+            stdout='{"error": {"code": "ENOAUDIT"}}',
+            stderr="private registry details",
+        ),
     )
     with pytest.raises(RuntimeError, match="pnpm reported an audit error") as error:
         audit.run_json(["pnpm", "audit"], tmp_path, run=commands)
@@ -147,11 +144,8 @@ def _dev_roots() -> frozenset[str]:
     )
 
 
-@pytest.mark.parametrize("patched", ["<0.0.0"], ids=["no-fix"])
-def test_a_dev_only_finding_without_a_forward_fix_is_listed_but_not_actionable(
-    patched: str,
-) -> None:
-    (found,) = audit.pnpm_vulnerabilities(_pnpm_findings(patched), _dev_roots())
+def test_a_dev_only_finding_without_a_forward_fix_is_listed_but_not_actionable() -> None:
+    (found,) = audit.pnpm_vulnerabilities(_pnpm_findings("<0.0.0"), _dev_roots())
     assert found.dev_only_no_fix
     assert not audit.is_actionable([found], [])
     report = audit.render([found], [])
@@ -399,18 +393,10 @@ def test_pnpm_vulnerabilities_handles_nullable_fields_and_escapes_table_pipes() 
     assert "Prototype \\| pollution in merge" in rendered
 
 
-@pytest.mark.parametrize(
-    ("advisory_override", "expected_exc"),
-    [
-        ({"module_name": None}, TypeError),
-    ],
-)
-def test_pnpm_vulnerabilities_rejects_corrupt_field_types(
-    advisory_override: dict[str, object], expected_exc: type[Exception]
-) -> None:
+def test_pnpm_vulnerabilities_rejects_a_corrupt_field_type() -> None:
     entry: dict[str, object] = {
         "id": 1001,
-        "module_name": "next",
+        "module_name": None,
         "severity": "high",
         "github_advisory_id": "GHSA-next",
         "title": "ok",
@@ -418,6 +404,5 @@ def test_pnpm_vulnerabilities_rejects_corrupt_field_types(
         "patched_versions": ">=1.0.0",
         "findings": [],
     }
-    entry.update(advisory_override)
-    with pytest.raises(expected_exc):
+    with pytest.raises(TypeError):
         _ = audit.pnpm_vulnerabilities({"advisories": {"1001": entry}})

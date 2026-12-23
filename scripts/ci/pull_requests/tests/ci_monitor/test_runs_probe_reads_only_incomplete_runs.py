@@ -27,11 +27,10 @@ from scripts.ci.pull_requests.tests.test_ci_monitor import no_sleep as no_sleep
 from scripts.ci.pull_requests.tests.test_ci_monitor import poll as poll
 
 
-@pytest.mark.parametrize("returncode, stdout", [(0, "not json")])
-def test_runs_probe_returns_none_on_bad_response(returncode: int, stdout: str) -> None:
+def test_runs_probe_returns_none_on_bad_response() -> None:
     """A failed query is None (unanswerable), not [] (nothing scheduled) — the
     distinction is what keeps an unanswerable probe from reading as green."""
-    response = subprocess.CompletedProcess([], returncode, stdout, "boom")
+    response = subprocess.CompletedProcess([], 0, "not json", "boom")
 
     def answer(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
         return response

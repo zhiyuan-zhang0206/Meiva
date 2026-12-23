@@ -166,10 +166,10 @@ def _assert_staged(assets: Path, app_version: str, android_version: str, signatu
     assert f'"versionCode": {1_000_204 if new_android else 1_000_203}' in android
 
 
-@pytest.mark.parametrize("target", ["darwin-aarch64"])
 def test_stage_rejects_a_carried_signature_that_differs_from_baseline(
-    tmp_path: Path, app_signing: tuple[Path, bytes], target: str
+    tmp_path: Path, app_signing: tuple[Path, bytes]
 ) -> None:
+    target = "darwin-aarch64"
     config, signature = app_signing
     output = tmp_path / "output"
     with pytest.raises(ValueError, match=f"does not match the prior macOS manifest for {target}"):

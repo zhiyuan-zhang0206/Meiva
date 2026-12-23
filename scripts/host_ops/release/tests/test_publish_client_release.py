@@ -194,11 +194,10 @@ def test_refuses_published_release_found_by_tag(staged_files: Path) -> None:
     assert gh.calls[-1][:3] == _LIST
 
 
-@pytest.mark.parametrize("change", ["publish"])
 @pytest.mark.parametrize("stage", ["starter cleanup", "publication"])
-def test_refuses_changed_draft_by_id(staged_files: Path, change: str, stage: str) -> None:
+def test_refuses_changed_draft_by_id(staged_files: Path, stage: str) -> None:
     gh = _GitHub(draft=True if stage == "starter cleanup" else None)
-    gh.change_on_asset_read = change
+    gh.change_on_asset_read = "publish"
     if stage == "starter cleanup":
         gh.assets["Meiva_1.0.204.app.tar.gz"] = (99, "starter", "")
 
@@ -211,14 +210,10 @@ def test_refuses_changed_draft_by_id(staged_files: Path, change: str, stage: str
     assert len(_uploads(gh)) == (6 if stage == "publication" else 0)
 
 
-@pytest.mark.parametrize("anomaly", ["digest"])
-def test_rejects_other_invalid_assets_before_mutating_the_draft(
-    staged_files: Path, anomaly: str
-) -> None:
+def test_rejects_a_corrupt_asset_before_mutating_the_draft(staged_files: Path) -> None:
     gh = _GitHub(draft=True)
     dmg = staged_files / "Meiva_1.0.204_universal.dmg"
     gh.assets["Meiva_1.0.204.app.tar.gz"] = (99, "starter", "")
-    assert anomaly == "digest"
     gh.assets[dmg.name] = (98, "uploaded", "corrupt")
 
     with pytest.raises(ValueError, match="unexpected assets or digests"):

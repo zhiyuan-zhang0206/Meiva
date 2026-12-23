@@ -7,8 +7,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 ROOT = Path(__file__).resolve().parents[3]
 PLUGIN = "scripts.ci.file_shards"
 
@@ -228,10 +226,8 @@ def test_added_parameter_is_reported_as_an_unplanned_node(tmp_path: Path) -> Non
     assert not report["missing"] and not report["fixture_changes"]
 
 
-@pytest.mark.parametrize("poison", ["escape"])
-def test_invalid_plan_cannot_select_a_collection(tmp_path: Path, poison: str) -> None:
+def test_invalid_plan_cannot_select_a_collection(tmp_path: Path) -> None:
     manifest, data = plan(tmp_path)
-    assert poison == "escape"
     data["groups"][0]["nodes"][0]["file"] = "../outside.py"
     manifest.write_text(json.dumps(data))
     report = tmp_path / "check.json"
@@ -250,17 +246,9 @@ def test_invalid_plan_cannot_select_a_collection(tmp_path: Path, poison: str) ->
     assert not report.exists()
 
 
-@pytest.mark.parametrize(
-    "args",
-    [
-        ["--file-shard-plan", "plan.json"],
-    ],
-)
-def test_a_plan_cannot_run_bodies_or_reuse_an_already_split_universe(
-    tmp_path: Path, args: list[str]
-) -> None:
+def test_a_plan_cannot_run_bodies(tmp_path: Path) -> None:
     project(tmp_path)
-    result = run(tmp_path, *args)
+    result = run(tmp_path, "--file-shard-plan", "plan.json")
     assert result.returncode == 4
     assert not (tmp_path / "plan.json").exists()
 

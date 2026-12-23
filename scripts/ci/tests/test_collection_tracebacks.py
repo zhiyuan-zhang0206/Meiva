@@ -15,12 +15,11 @@ def assert_worker_stopped() -> None:
     assert not any(t.name == "collection-tracebacks" for t in threading.enumerate())
 
 
-@pytest.mark.parametrize("interval", [0])
-def test_invalid_interval_starts_no_worker(tmp_path: Path, interval: float) -> None:
+def test_invalid_interval_starts_no_worker(tmp_path: Path) -> None:
     with (
         (tmp_path / "stacks.log").open("w") as stacks,
         pytest.raises(ValueError, match="finite and positive"),
-        periodic_tracebacks(stacks, interval=interval, dump_traceback=faulthandler.dump_traceback),
+        periodic_tracebacks(stacks, interval=0, dump_traceback=faulthandler.dump_traceback),
     ):
         pytest.fail("Invalid interval reached collection")
     assert_worker_stopped()
@@ -171,8 +170,7 @@ def test_frame_churn_finishes_with_complete_tracebacks(
     assert "in churn" in phases[1], "the dump after the frames resumed lost the churn entry frame"
 
 
-@pytest.mark.parametrize("exit_code", [4])
-def test_planner_preserves_verdict(pytester: pytest.Pytester, exit_code: int) -> None:
+def test_planner_preserves_verdict(pytester: pytest.Pytester) -> None:
     (pytester.path / "tmp").mkdir()
     result = run_isolated(
         pytester,
@@ -180,14 +178,14 @@ def test_planner_preserves_verdict(pytester: pytest.Pytester, exit_code: int) ->
         "pytest = types.ModuleType('pytest')\n"
         "def main(args):\n"
         "    print('planner called', args)\n"
-        f"    return {exit_code}\n"
+        "    return 4\n"
         "pytest.main = main\n"
         "sys.modules['pytest'] = pytest\n"
         "from scripts.ci.pull_requests.plan_file_shards import main\n"
         "raise SystemExit(main(['--count', '8', '--plan', 'tmp/plan.json',"
         " '--stacks', 'tmp/plan-stacks.log']))\n",
     )
-    assert result.ret == exit_code, str(result.stderr)
+    assert result.ret == 4, str(result.stderr)
     called = str(result.stdout)
     for argument in (
         "--collect-only",

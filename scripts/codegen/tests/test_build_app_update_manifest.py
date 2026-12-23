@@ -88,10 +88,9 @@ def test_unsigned_build_still_emits_an_honest_empty_feed(tmp_path: Path) -> None
     assert manifest == {"version": "0.4.1", "platforms": {}}
 
 
-@pytest.mark.parametrize("tag", ["v0.4.1"])
-def test_rejects_tags_outside_the_app_semver_namespace(tmp_path: Path, tag: str) -> None:
+def test_rejects_a_tag_outside_the_app_semver_namespace(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
-        manifest_builder.build_manifest(tag=tag, artifacts=tmp_path, repo="owner/Meiva")
+        manifest_builder.build_manifest(tag="v0.4.1", artifacts=tmp_path, repo="owner/Meiva")
 
 
 def test_rejects_ambiguous_archives(tmp_path: Path) -> None:

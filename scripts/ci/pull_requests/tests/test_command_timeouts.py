@@ -66,32 +66,25 @@ def test_status_timeout_never_claims_green_or_no_checks(probe: str) -> None:
     assert result.error_detail
 
 
-@pytest.mark.parametrize("probe", ["jobs"])
-def test_limbo_timeout_remains_missing_evidence(probe: str) -> None:
+def test_limbo_timeout_remains_missing_evidence() -> None:
     runner = FakeCommands()
     error = subprocess.TimeoutExpired("gh", 30)
     candidates = Reply(
         stdout=json.dumps([{"id": 91, "name": "CI", "created_at": "2026-09-01T00:00:00Z"}])
     )
-    runner.on(
-        ["gh", "api", "repos/o/r/actions/runs?head_sha=abc123"],
-        error if probe == "runs" else candidates,
-    )
+    runner.on(["gh", "api", "repos/o/r/actions/runs?head_sha=abc123"], candidates)
     runner.on(["gh", "api", "repos/o/r/actions/runs/91/jobs"], error)
     result = status.limbo_runs("abc123", "o/r", host=fake_host(runner), clock=_clock())
-    assert result is None if probe == "runs" else result == []
+    assert result == []
 
 
-@pytest.mark.parametrize("probe", ["head"])
-def test_rerun_query_timeout_retains_its_cause(probe: str) -> None:
+def test_rerun_query_timeout_retains_its_cause() -> None:
     runner = FakeCommands()
     error = subprocess.TimeoutExpired("gh", 30)
-    runner.on(["gh", "pr", "view"], error if probe == "head" else Reply(stdout="abc123"))
+    runner.on(["gh", "pr", "view"], error)
     runner.on(
         ["gh", "api", "repos/o/r/actions/runs?head_sha=abc123&per_page=100"],
-        error
-        if probe == "runs"
-        else Reply(
+        Reply(
             stdout=json.dumps(
                 {
                     "workflow_runs": [
