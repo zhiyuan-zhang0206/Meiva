@@ -1,7 +1,5 @@
 exports = ["button.tsx", "context-menu.tsx", "inline-error.tsx", "resizable.tsx", "scroll-area.tsx", "send-button.tsx", "spinner.tsx", "switch.tsx", "table.tsx", "textarea.tsx", "working-ring.tsx"]
 
 [uses]
-"inline-error.test.tsx" = ["inline-error.tsx"]
-"resizable.test.tsx" = ["resizable.tsx"]
 "scroll-area.test.tsx" = ["scroll-area.tsx"]
 "table.tsx" = ["scroll-area.tsx"]

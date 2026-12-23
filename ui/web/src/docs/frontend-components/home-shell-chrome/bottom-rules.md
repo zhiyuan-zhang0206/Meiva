@@ -23,7 +23,5 @@ nor tracks the composer's measured height.
 
 ## Verification
 
-The jsdom tests pin each band's own classes (`composer.test.tsx`,
-`footer.test.tsx`); the real-engine suite measures that the two rules are apart
-at rest and that a grown composer leaves the footer's rule still
-(Visual shell layout invariants).
+The real-engine suite measures that the two rules are apart at rest and that a
+grown composer leaves the footer's rule still (Visual shell layout invariants).

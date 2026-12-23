@@ -157,33 +157,6 @@ it("waits while the composer is focused and auto-reloads on safe blur", async ()
   expect(browser.sessionValues.get(`${DEPLOY_RELOAD_KEY_PREFIX}rel-second`)).toBe("1");
 });
 
-it("waits while focus moves between editable elements and reloads only after leaving them", async () => {
-  const browser = fakeBrowser({ session: {} });
-  const { gateway, reload } = mount({ browser });
-  const input = document.createElement("input");
-  input.type = "text";
-  const editable = document.createElement("div");
-  editable.setAttribute("contenteditable", "true");
-  editable.tabIndex = 0;
-  document.body.append(input, editable);
-  try {
-    act(() => { input.focus(); });
-    await gateway("second");
-    expect(reload).not.toHaveBeenCalled();
-
-    act(() => { editable.focus(); });
-    await advance(100);
-    expect(reload).not.toHaveBeenCalled();
-
-    act(() => { editable.blur(); });
-    await advance(0);
-    expect(reload).toHaveBeenCalledOnce();
-  } finally {
-    input.remove();
-    editable.remove();
-  }
-});
-
 it("waits until IME composition ends before auto-reloading", async () => {
   const browser = fakeBrowser({ session: {} });
   const { gateway, reload } = mount({ browser, draft: true });

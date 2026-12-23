@@ -36,14 +36,6 @@ const WIDE_MEDIA = {
 };
 
 // meiva:note
-// The page a phone reads: none of the desktop tiers match, so the drawer mounts.
-export const NARROW_MEDIA = {
-  [tierQuery(BREAKPOINT_MD_PX)]: false,
-  [tierQuery(BREAKPOINT_LG_PX)]: false,
-  [tierQuery(BREAKPOINT_WIDE_PX)]: false,
-};
-
-// meiva:note
 // The scenario a sidebar test sets up: first the props the page hands the rail, then the
 // values the environment answers with (the viewport).
 export const state = {

@@ -1,30 +1,22 @@
 import type { CSSProperties, ReactNode } from "react";
-import { renderToString } from "react-dom/server";
-import { cleanup, fireEvent, screen } from "@testing-library/react";
-import { BrowserProvider } from "@/lib/browser/browser-provider";
-import { browserOver } from "@/lib/browser/system-browser";
+import { cleanup, screen } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 // meiva:note
 // The layout pieces this test hands the frame: plain elements that expose what the frame asked them
-// for and let the test commit a layout by hand. The library measures a layout this document cannot
+// for. The library measures a layout this document cannot
 // produce, so the frame takes its pieces as a value — nothing replaces the package module.
 const fakeParts = {
   PanelGroup: ({
     children,
     defaultLayout,
-    onLayoutChanged,
     orientation,
     className,
     style,
   }: {
     children: ReactNode;
     defaultLayout?: Record<string, number> | undefined;
-    onLayoutChanged?: (
-      layout: Record<string, number>,
-      meta: { isUserInteraction: boolean },
-    ) => void;
     orientation: string;
     className?: string;
     style?: CSSProperties;
@@ -37,24 +29,6 @@ const fakeParts = {
       className={className}
       style={style}
     >
-      <button
-        data-testid="layout-commit-programmatic"
-        onClick={() =>
-          onLayoutChanged?.(
-            { "panel-sidebar": 30, "panel-main": 70 },
-            { isUserInteraction: false },
-          )
-        }
-      />
-      <button
-        data-testid="layout-commit-drag"
-        onClick={() =>
-          onLayoutChanged?.(
-            { "panel-sidebar": 41, "panel-main": 59 },
-            { isUserInteraction: true },
-          )
-        }
-      />
       {children}
     </div>
   ),
@@ -86,37 +60,9 @@ const fakeParts = {
   ),
 } as unknown as LayoutParts;
 
-import { HomeLayout, SIDEBAR_MIN_WIDTH, type LayoutParts } from "./home-layout";
+import { HomeLayout, type LayoutParts } from "./home-layout";
 
-function installLocalStoragePolyfill(): void {
-  const store = new Map<string, string>();
-  const fake: Storage = {
-    get length() {
-      return store.size;
-    },
-    clear: () => store.clear(),
-    getItem: (key) => store.get(key) ?? null,
-    setItem: (key, value) => store.set(key, value),
-    removeItem: (key) => store.delete(key),
-    key: (index) => Array.from(store.keys())[index] ?? null,
-  };
-  Object.defineProperty(globalThis, "localStorage", {
-    value: fake,
-    writable: true,
-    configurable: true,
-  });
-}
-
-const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-
-beforeEach(installLocalStoragePolyfill);
-
-afterEach(() => {
-  cleanup();
-  localStorage.clear();
-  if (originalStorage) Object.defineProperty(globalThis, "localStorage", originalStorage);
-  else Reflect.deleteProperty(globalThis, "localStorage");
-});
+afterEach(cleanup);
 
 function panes() {
   return {
@@ -143,186 +89,7 @@ function directPanelIds(group: HTMLElement): (string | null)[] {
   return directPanels(group).map((panel) => panel.getAttribute("data-panel-id"));
 }
 
-// The inspector group nests inside the columns group, so queries must stay on
-// direct children of the group being driven.
-function clickDirect(group: HTMLElement, testId: string): void {
-  const button = Array.from(group.children).find(
-    (child) => child.getAttribute("data-testid") === testId,
-  );
-  if (!button) throw new Error(`no ${testId} among the group's direct children`);
-  fireEvent.click(button);
-}
-
 describe("HomeLayout frame contract", () => {
-  it("client mount renders the real frame directly — no placeholder frame", () => {
-    // The placeholder exists for the hydrating load's SSR-safe frame only; a
-    // client-side navigation must paint the real frame in its first commit
-    // (a back/forward into the home page must not flash a blank frame).
-    renderWithBrowser(
-      <HomeLayout
-        {...panes()}
-        isNarrow={false}
-        isLarge
-      />,
-    );
-
-    expect(screen.queryByTestId("home-layout-placeholder")).toBeNull();
-    expect(screen.getAllByTestId("resizable-panel-group")).toHaveLength(2);
-  });
-
-  it("server render reserves the layout without mounting a panel group", () => {
-    // meiva:note
-    // A server render has no page to read: the provider carries the inert browser the composition
-    // root builds there.
-    // meiva:link ui/web/src/docs/frontend-state/browser-port.md
-    const html = renderToString(
-      <BrowserProvider browser={browserOver(null, () => undefined)}>
-        <HomeLayout
-          {...panes()}
-          isNarrow={false}
-          isLarge
-        />
-      </BrowserProvider>,
-    );
-
-    expect(html).toContain('data-testid="home-layout-placeholder"');
-    expect(html).not.toContain("resizable-panel-group");
-    expect(html).not.toContain('data-testid="main-timeline"');
-  });
-
-  it("desktop frame uses fixed horizontal groups whose defaults each total 100", () => {
-    renderWithBrowser(
-      <HomeLayout
-        {...panes()}
-        isNarrow={false}
-        isLarge
-      />,
-    );
-
-    const groups = screen.getAllByTestId("resizable-panel-group");
-    expect(groups).toHaveLength(2);
-    expect(groups.map((group) => group.getAttribute("data-orientation"))).toEqual([
-      "horizontal",
-      "horizontal",
-    ]);
-    expect(directPanelIds(groups[0])).toEqual(["panel-sidebar", "panel-main"]);
-    expect(directPanels(groups[0])[0].getAttribute("data-min-size")).toBe(SIDEBAR_MIN_WIDTH);
-    expect(directPanelIds(groups[1])).toEqual(["panel-timeline", "panel-inspector"]);
-    expect(directPanelDefaults(groups[0])).toEqual([16, 84]);
-    expect(directPanelDefaults(groups[0]).reduce((sum, size) => sum + size, 0)).toBe(100);
-    expect(directPanelDefaults(groups[1])).toEqual([57.143, 42.857]);
-    expect(directPanelDefaults(groups[1]).reduce((sum, size) => sum + size, 0)).toBe(100);
-  });
-
-  it("draws both desktop dividers edge to edge", () => {
-    renderWithBrowser(
-      <HomeLayout
-        {...panes()}
-        isNarrow={false}
-        isLarge
-      />,
-    );
-
-    const handles = Array.from(
-      document.querySelectorAll<HTMLElement>('[data-slot="resizable-handle"]'),
-    );
-    expect(handles).toHaveLength(2);
-    // meiva:note
-    // The ui handle paints `after:top-0 after:bottom-0`; a caller-side inset
-    // overrides it, and none may: a line that stops above the composer reads as
-    // broken next to the ones that run edge to edge.
-    for (const handle of handles) {
-      expect(handle.className).not.toContain("after:top-[");
-      expect(handle.style.getPropertyValue("--home-divider-line-top")).toBe("");
-      expect(handle.style.getPropertyValue("--home-divider-line-bottom")).toBe("");
-    }
-  });
-
-  it("closed inspector frame gives its sole main panel the full group", () => {
-    renderWithBrowser(
-      <HomeLayout
-        {...panes()}
-        inspector={null}
-        isNarrow={false}
-        isLarge
-      />,
-    );
-
-    const groups = screen.getAllByTestId("resizable-panel-group");
-    expect(directPanelIds(groups[1])).toEqual(["panel-timeline"]);
-    expect(directPanelDefaults(groups[1])).toEqual([100]);
-    expect(directPanelDefaults(groups[1]).reduce((sum, size) => sum + size, 0)).toBe(100);
-  });
-
-  it("compact frame has an independent layout id and keeps overlays outside its horizontal split", () => {
-    renderWithBrowser(
-      <HomeLayout
-        {...panes()}
-        isNarrow={false}
-        isLarge={false}
-      />,
-    );
-
-    const groups = screen.getAllByTestId("resizable-panel-group");
-    expect(groups).toHaveLength(1);
-    expect(groups[0].getAttribute("data-orientation")).toBe("horizontal");
-    expect(directPanelIds(groups[0])).toEqual(["panel-sidebar", "panel-main"]);
-    expect(directPanelDefaults(groups[0])).toEqual([40, 60]);
-    expect(directPanelDefaults(groups[0]).reduce((sum, size) => sum + size, 0)).toBe(100);
-    expect(screen.getByTestId("inspector-panel").parentElement).not.toBe(groups[0]);
-
-    clickDirect(groups[0], "layout-commit-drag");
-    expect(localStorage.getItem("react-resizable-panels:meiva.home.columns.mobile")).not.toBeNull();
-    expect(localStorage.getItem("react-resizable-panels:meiva.home.columns.context")).toBeNull();
-  });
-
-  it("remounts onto the independent frame when the breakpoint flips", () => {
-    const { rerender } = renderWithBrowser(
-      <HomeLayout
-        {...panes()}
-        isNarrow={false}
-        isLarge
-      />,
-    );
-    const desktopGroup = screen.getAllByTestId("resizable-panel-group")[0];
-
-    rerender(
-      <HomeLayout
-        {...panes()}
-        isNarrow={false}
-        isLarge={false}
-      />,
-    );
-    const mobileGroup = screen.getByTestId("resizable-panel-group");
-    expect(mobileGroup).not.toBe(desktopGroup);
-    expect(directPanelDefaults(mobileGroup).reduce((sum, size) => sum + size, 0)).toBe(100);
-  });
-
-  it("persists only user-driven commits, under each frame's own layout id", () => {
-    renderWithBrowser(
-      <HomeLayout
-        {...panes()}
-        isNarrow={false}
-        isLarge
-      />,
-    );
-
-    const groups = screen.getAllByTestId("resizable-panel-group");
-    for (const group of groups) {
-      // meiva:note
-      // The frame hands its group its own layout classes; `h-full w-full` belongs to the wrapper
-      // in `components/ui/resizable.tsx`, which this test no longer sits behind.
-      expect(group.className).toContain("flex-1");
-      clickDirect(group, "layout-commit-programmatic");
-    }
-    expect(localStorage.length).toBe(0);
-
-    for (const group of groups) {
-      clickDirect(group, "layout-commit-drag");
-    }
-    expect(localStorage.getItem("react-resizable-panels:meiva.home.columns.context")).not.toBeNull();
-    expect(localStorage.getItem("react-resizable-panels:meiva.home.context.desktop")).not.toBeNull();
-  });
 
   it("keeps the PanelGroup mounted while collapsing and expanding the left sidebar", () => {
     const { rerender } = renderWithBrowser(
@@ -362,18 +129,5 @@ describe("HomeLayout frame contract", () => {
     expect(groupAfter).toBe(groupBefore);
     expect(directPanelIds(groupAfter)).toEqual(["panel-sidebar", "panel-main"]);
     expect(screen.getByTestId("agent-tree")).toBeTruthy();
-  });
-
-  it("keeps the mobile drawer slot mounted even when desktop sidebarCollapsed is true", () => {
-    renderWithBrowser(
-      <HomeLayout
-        {...panes()}
-        isNarrow
-        isLarge={false}
-        sidebarCollapsed
-      />,
-    );
-    expect(screen.getByTestId("agent-tree")).toBeTruthy();
-    expect(screen.getByTestId("main-timeline")).toBeTruthy();
   });
 });

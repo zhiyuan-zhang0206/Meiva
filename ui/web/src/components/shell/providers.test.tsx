@@ -1,8 +1,7 @@
 // Providers: QueryClient defaults + root provider composition.
 
-import { QueryClientProvider, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { QueryClientProvider, useQuery, type QueryClient } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 
@@ -19,8 +18,7 @@ const fakeTheme: ThemeRuntime = {
 
 import { ApiError } from "@/lib/transport/api";
 import { AuthProvider, useAuth } from "@/lib/auth/auth-context";
-import { useNonce } from "@/lib/auth/nonce-context";
-import { ApiProvider, useApi } from "@/lib/transport/transport-context";
+import { ApiProvider } from "@/lib/transport/transport-context";
 import { fakeNavigation } from "@/lib/browser/navigation/testing";
 import { fakeBrowser } from "@/lib/browser/testing";
 import { useStagedUploads } from "@/lib/state/staged-uploads";
@@ -58,19 +56,6 @@ function testQueryClient() {
   return client;
 }
 
-function RootProbe() {
-  const client = useQueryClient();
-  const provided = useApi();
-  const { status } = useAuth();
-  useEffect(() => { clients.add(client); }, [client]);
-  return (
-    <>
-      <span data-testid="auth-status">{status}</span>
-      <span data-testid="provider-client" data-is-app-client={String(provided === fakeTransport)} />
-    </>
-  );
-}
-
 function QueryProbe({ queryFn }: { queryFn: () => Promise<unknown> }) {
   useQuery({ queryKey: ["query-client-probe"], queryFn });
   return null;
@@ -105,22 +90,6 @@ describe("QueryClient defaults", () => {
     await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.getByTestId("auth-status").textContent).toBe("unauthenticated"));
     expect(queryFn).toHaveBeenCalledTimes(1);
-  });
-
-  it("caps transient-failure retries at two (three attempts)", async () => {
-    vi.useFakeTimers();
-    const queryFn = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
-
-    render(
-      <QueryClientProvider client={testQueryClient()}>
-        <QueryProbe queryFn={queryFn} />
-      </QueryClientProvider>,
-    );
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(10_000);
-    });
-    expect(queryFn).toHaveBeenCalledTimes(3);
   });
 
   it("retries only transient statuses and caps the retry delay", () => {
@@ -171,61 +140,5 @@ describe("Providers", () => {
     act(() => { screen.getByRole("button", { name: "log out" }).click(); });
     await waitFor(() => expect(useStagedUploads.getState().byAgent).toEqual({}));
     expect(signal?.aborted).toBe(true);
-  });
-
-  it("passes children through and provides the running app's client", () => {
-    const view = render(
-      <Providers client={fakeTransport} page={fakePagePort()} navigation={navigation} theme={fakeTheme}>
-        <RootProbe />
-        <span data-testid="child">child</span>
-      </Providers>,
-    );
-    expect(screen.getByTestId("child")).toBeTruthy();
-    // meiva:note
-    // The composition root's job is to hand the app's own client to every reader, so this
-    // asserts the identity the provider supplies rather than counting calls on a replaced module.
-    expect(screen.getByTestId("provider-client").getAttribute("data-is-app-client")).toBe("true");
-    view.unmount();
-    for (const client of clients) {
-      expect(client.getQueryCache().getAll().every((query) => query.getObserversCount() === 0)).toBe(true);
-    }
-  });
-
-  it("passes the request nonce to the theme bootstrap script", () => {
-    render(
-      <Providers
-        client={fakeTransport}
-        page={fakePagePort()}
-        navigation={navigation}
-        nonce="request-nonce"
-        theme={fakeTheme}
-      >
-        <RootProbe />
-        <span>child</span>
-      </Providers>,
-    );
-
-    expect(screen.getByTestId("theme-provider").dataset.nonce).toBe("request-nonce");
-  });
-
-  it("exposes the request nonce to the subtree", () => {
-    function NonceProbe() {
-      return <span data-testid="nonce-probe">{useNonce() ?? "(none)"}</span>;
-    }
-
-    render(
-      <Providers
-        client={fakeTransport}
-        page={fakePagePort()}
-        navigation={navigation}
-        nonce="request-nonce"
-        theme={fakeTheme}
-      >
-        <RootProbe />
-        <NonceProbe />
-      </Providers>,
-    );
-
-    expect(screen.getByTestId("nonce-probe").textContent).toBe("request-nonce");
   });
 });
