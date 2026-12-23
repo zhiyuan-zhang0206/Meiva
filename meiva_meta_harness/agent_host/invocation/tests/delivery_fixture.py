@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, Callable, Sequence
+import base64
+import json
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
+from hashlib import sha256
 from pathlib import Path
 from threading import Lock
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
@@ -44,6 +47,13 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
+from meiva_meta_harness.domain.upload_delivery.host_attachments import (
+    AttachmentPart,
+    attachment_info,
+    claim_chat_attachments,
+    stage_attachment,
+    stored_file,
+)
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 
@@ -87,6 +97,38 @@ def accept(writes: HostLocalWrites, text: str, delivery: InboxDelivery) -> int:
             delivery=delivery,
         )
     ).receipt.inbox_id
+
+
+def accept_with_files(
+    writes: HostLocalWrites, files: Mapping[str, bytes], *, agent: UUID = AGENT
+) -> int:
+    """Accept a message with these files, each small enough for one upload window."""
+    ids = tuple(uuid4() for _ in files)
+    with writes.local_turn_transaction(agent, write=True) as (conn, _):
+        for file_id, (name, data) in zip(ids, files.items(), strict=True):
+            part = AttachmentPart(
+                agent=agent,
+                id=file_id,
+                mode="stage",
+                name=name,
+                sha256=sha256(data).hexdigest(),
+                size=len(data),
+                offset=0,
+                data=base64.b64encode(data).decode(),
+            )
+            assert stage_attachment(conn, part) == len(data)
+        stored = [stored_file(conn, file_id) for file_id in ids]
+        claim_chat_attachments(conn, stored)
+        infos = [attachment_info(file).model_dump(mode="json") for file in stored]
+    request = InboundRequest(
+        agent,
+        OriginPrincipal("user:fixture"),
+        OperationKey("files"),
+        InboxKind.USER,
+        "Look",
+        json.dumps({"attachments": infos}),
+    )
+    return writes.accept(request).receipt.inbox_id
 
 
 async def wait_for(predicate: Callable[[], bool], message: str) -> None:

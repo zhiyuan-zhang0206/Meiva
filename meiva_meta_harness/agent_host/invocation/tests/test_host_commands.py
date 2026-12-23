@@ -1,15 +1,13 @@
 from __future__ import annotations
 
 import base64
-import json
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
-from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from threading import Lock
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 from PIL import Image
@@ -41,21 +39,14 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
+from meiva_meta_harness.agent_host.invocation.tests.delivery_fixture import accept_with_files
 from meiva_meta_harness.domain.inbox.host_write import (
     DeliveryReceipt,
-    InboundRequest,
     OperationKey,
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact, read_inbound_fact
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
-from meiva_meta_harness.domain.upload_delivery.host_attachments import (
-    AttachmentPart,
-    attachment_info,
-    claim_chat_attachments,
-    stage_attachment,
-    stored_file,
-)
 
 _CODEX_AGENT = UUID("01967d00-0000-7000-8000-0000000000a2")
 
@@ -316,40 +307,6 @@ async def test_hosted_harness_receives_an_mmh_envelope(
         assert prompt.text == (f"<system_note>\n{heading} {stamp}:\n\nInbound body\n</system_note>")
 
 
-def _attach(writes: HostLocalWrites, files: Mapping[str, bytes]) -> HostInboundFact:
-    """A stored message with these files."""
-    ids = tuple(uuid4() for _ in files)
-    with writes.local_turn_transaction(_CODEX_AGENT, write=True) as (conn, _):
-        for file_id, (name, data) in zip(ids, files.items(), strict=True):
-            part = AttachmentPart(
-                agent=_CODEX_AGENT,
-                id=file_id,
-                mode="stage",
-                name=name,
-                sha256=sha256(data).hexdigest(),
-                size=len(data),
-                offset=0,
-                data=base64.b64encode(data).decode(),
-            )
-            assert stage_attachment(conn, part) == len(data)
-        stored = [stored_file(conn, file_id) for file_id in ids]
-        claim_chat_attachments(conn, stored)
-        infos = [attachment_info(file).model_dump(mode="json") for file in stored]
-    request = InboundRequest(
-        _CODEX_AGENT,
-        OriginPrincipal("user:fixture"),
-        OperationKey("images"),
-        InboxKind.USER,
-        "Look",
-        json.dumps({"attachments": infos}),
-    )
-    receipt = writes.accept(request).receipt
-    with writes.local_turn_transaction(_CODEX_AGENT, write=False) as (conn, _):
-        fact = read_inbound_fact(conn, _CODEX_AGENT, receipt.inbox_id)
-    assert fact is not None
-    return fact
-
-
 async def test_images_are_checked_while_other_database_reads_can_go_on(tmp_path: Path) -> None:
     writes, gate = _build_node(tmp_path / "node", _CODEX_AGENT), Lock()
     writes = replace(writes, node=replace(writes.node, commit_gate=gate))
@@ -358,7 +315,11 @@ async def test_images_are_checked_while_other_database_reads_can_go_on(tmp_path:
         stream = BytesIO()
         Image.new("RGB", (2, 2), color).save(stream, "PNG")
         images.append(stream.getvalue())
-    fact = _attach(writes, {"a.png": images[0], "broken.png": b"no image", "b.png": images[1]})
+    files = {"a.png": images[0], "broken.png": b"no image", "b.png": images[1]}
+    inbox_id = accept_with_files(writes, files, agent=_CODEX_AGENT)
+    with writes.local_turn_transaction(_CODEX_AGENT, write=False) as (conn, _):
+        fact = read_inbound_fact(conn, _CODEX_AGENT, inbox_id)
+    assert fact is not None
     gate_held: list[bool] = []
 
     def watched(data: bytes, *, expected_mime: str | None) -> tuple[int, int] | None:
