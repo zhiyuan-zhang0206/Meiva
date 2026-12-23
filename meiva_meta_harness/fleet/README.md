@@ -37,13 +37,8 @@ cluster bearer and checks peer admission and target scope.
    Without qualifying evidence, the Host proceeds with its probe. The policy
    permits duplicate attempts when Hosts start together or peer reads fail.
    Local balance collection remains Host-owned.
-6. Single-owner host schedules. Schedules absent from
-   `peer.single_owner_schedules` are per-host and may be enabled on any number
-   of Hosts independently. A host schedule listed in
-   `peer.single_owner_schedules` (`name -> owner_host`) is fleet single-owner:
-   enabling it on more than one Host or on a Host other than its designated
-   owner is reported in `unavailable_scopes` when aggregating Fleet schedules
-   and rejected by `assert_single_owner_schedules`.
+6. A schedule belongs to the Host it is on. Hosts do not coordinate schedules:
+   the same name may be enabled on any number of them.
 
 Release updates across Hosts are not a Fleet route: `meiva update --all` calls
 each Host's `meiva-root` (see the

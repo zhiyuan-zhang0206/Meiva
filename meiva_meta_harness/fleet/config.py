@@ -5,7 +5,7 @@ from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_add
 from pathlib import Path
 from typing import Self
 
-from pydantic import Field, ValidationError, model_validator
+from pydantic import ValidationError, model_validator
 
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     NodeConfig,
@@ -22,7 +22,6 @@ class PeerConfig(StrictJSON):
     endpoints: dict[str, str]
     protected_peer_network: IPv4Network | IPv6Network | None = None
     preferred_probe_hosts: tuple[str, ...] = ()
-    single_owner_schedules: dict[str, str] = Field(default_factory=dict)
 
     def admits_plaintext(self, address: IPv4Address | IPv6Address) -> bool:
         network = self.protected_peer_network
@@ -42,15 +41,6 @@ class PeerConfig(StrictJSON):
             raise ValueError("peer.preferred_probe_hosts must contain only non-empty host names")
         if len(set(self.preferred_probe_hosts)) != len(self.preferred_probe_hosts):
             raise ValueError("peer.preferred_probe_hosts must not contain duplicate host names")
-        for schedule_name, owner_host in self.single_owner_schedules.items():
-            if not schedule_name or schedule_name.strip() != schedule_name:
-                raise ValueError(
-                    "peer.single_owner_schedules keys must be non-empty trimmed schedule names"
-                )
-            if not owner_host or owner_host.strip() != owner_host:
-                raise ValueError(
-                    "peer.single_owner_schedules values must be non-empty trimmed host names"
-                )
         return self
 
 

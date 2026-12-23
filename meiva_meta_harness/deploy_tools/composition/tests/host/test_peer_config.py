@@ -63,23 +63,3 @@ def test_peer_config_rejects_cluster_token_file() -> None:
     }
     with pytest.raises(ValidationError, match="extra_forbidden"):
         _ = PeerConfig.model_validate_json(json.dumps(raw))
-
-
-def test_peer_config_accepts_and_validates_single_owner_schedules() -> None:
-    raw: dict[str, object] = {
-        "port": 6102,
-        "endpoints": {},
-        "single_owner_schedules": {"memory-arbiter": "main-mini"},
-    }
-    parsed = PeerConfig.model_validate_json(json.dumps(raw))
-    assert parsed.single_owner_schedules == {"memory-arbiter": "main-mini"}
-
-    for bad in (
-        {"": "main-mini"},
-        {" memory-arbiter": "main-mini"},
-        {"memory-arbiter": " main-mini"},
-    ):
-        with pytest.raises(ValidationError, match="single_owner_schedules"):
-            _ = PeerConfig.model_validate_json(
-                json.dumps({"port": 6102, "endpoints": {}, "single_owner_schedules": bad})
-            )
