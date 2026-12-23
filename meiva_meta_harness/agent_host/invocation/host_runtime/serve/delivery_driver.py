@@ -556,8 +556,8 @@ class HostDrivers:
             batches = read_delivery_batches(conn)
 
             def settled(inbox_ids: tuple[int, ...]) -> bool:
-                return explains_inputs(conn, inbox_ids) or any(
-                    read_projected_turn_for_inbox(conn, item) is not None for item in inbox_ids
+                return explains_inputs(conn, inbox_ids) or (
+                    bool(inbox_ids) and all(is_settled(conn, item) for item in inbox_ids)
                 )
 
             return tuple(

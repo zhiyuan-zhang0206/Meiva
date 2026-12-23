@@ -135,7 +135,8 @@ class AgentLane:
     controls: deque[Compact] = field(default_factory=deque)
     active: LiveTurn | None = None
     # The turn the Host is ending for its own cause. The harness can report its end, and start
-    # another turn, before the Agent is told to resume it; until then the user can still stop it.
+    # another turn, before the Agent is told to resume it; until then the user can still stop it,
+    # also after a close that failed.
     ending: LiveTurn | None = None
     session: HarnessSession | None = None
     reader: asyncio.Task[None] | None = None

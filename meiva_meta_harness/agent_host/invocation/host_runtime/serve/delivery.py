@@ -574,10 +574,14 @@ class DeliveryService:
         state.controls.append(Compact(operation_key, through))
         state.wake.set()
 
-    def _begin_stop(self, agent: UUID, selection: str) -> asyncio.Future[bool] | None:
+    def _begin_stop(
+        self, agent: UUID, selection: str, saved: asyncio.Future[bool] | None = None
+    ) -> asyncio.Future[bool] | None:
         """Stop this turn; None when it does not run. Asking again changes nothing.
 
-        The result is done once a crash can no longer resume the turn, or fails with the write."""
+        `saved` is the write that took the stop, when there is one already. A second write would
+        add the inputs that the turn has read since. The result is done once a crash can no longer
+        resume the turn, or fails with the write."""
         state = self._lane(agent)
         active, session = state.active, state.session
         turn = state.turn_to_stop(selection)
@@ -585,9 +589,11 @@ class DeliveryService:
             return None
         if state.interrupt_target != selection:
             state.interrupt_target = selection
-            active.stop_saved = asyncio.ensure_future(self._records.cancel_turn(agent, turn))
+            if saved is None:
+                saved = asyncio.ensure_future(self._records.cancel_turn(agent, turn))
+            active.stop_saved = saved
             state.interrupt = state.task_group.create_task(
-                self._stop_turn(agent, state, session, active, active.stop_saved)
+                self._stop_turn(agent, state, session, active, saved)
             )
         return active.stop_saved
 
@@ -648,7 +654,9 @@ class DeliveryService:
                 request, lambda: state.turn_to_stop(selected), authorize=authorize
             )
             if stopped is not None:
-                _ = self._begin_stop(agent, stopped)
+                saved: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+                saved.set_result(True)
+                _ = self._begin_stop(agent, stopped, saved)
             self.notify_timeline(agent)
             return stopped, member
 
@@ -724,11 +732,11 @@ class DeliveryService:
                 state.reread_inbox()
                 state.exited = state.tail_dirty = False
                 state.unreaped = False
+                state.ending = None
                 await self._finished(agent, state)
                 await self.close_left_open(agent)
             finally:
                 state.closing = False
-                state.ending = None
                 state.wake.set()
 
     async def _mark_stopped(self, agent: UUID, state: AgentLane, stop: TurnStop) -> None:

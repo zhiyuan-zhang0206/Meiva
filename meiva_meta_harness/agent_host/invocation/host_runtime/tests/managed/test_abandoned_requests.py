@@ -15,7 +15,7 @@ import pytest
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.harness.arp.events import TurnFaulted
+from base.api_contracts.harness.arp.events import InputInContext, TurnFaulted
 from base.clock.tests.fakes import system_clock
 from meiva.support.host_sdk import RestartSelf
 from meiva_meta_harness.agent_host.invocation.completion import to_its_end
@@ -47,6 +47,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.session
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
+from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import combined_input_key
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import OpenTurn, read_open_turn
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -182,6 +183,35 @@ async def test_a_stop_does_not_wait_for_an_input_the_provider_is_slow_to_take(
             assert await asyncio.wait_for(host.session.interrupted.get(), 5) == "input"
         finally:
             host.session.release_write.set()
+
+
+async def test_a_message_the_turn_read_after_the_stop_is_not_stopped_with_it(
+    tmp_path: Path,
+) -> None:
+    async with _running_turn(tmp_path) as host:
+        late = host.writes.accept(inbound_request("More", InboxDelivery.STEER)).receipt.inbox_id
+        try:
+            _ = await asyncio.wait_for(host.session.writing.wait(), 5)
+            host.gate.armed = True
+            asking = asyncio.create_task(
+                host.delivery.interrupt_with_reason(
+                    _STOP, selected="selection-0", authorize=lambda _state: None
+                )
+            )
+            assert await asyncio.to_thread(host.gate.reached.wait, 5)
+            # The stop is committed, and the lane has not heard of it.
+            key = combined_input_key(AGENT, [late])
+            host.session.stream.put_nowait(InputInContext(key, "input", 1))
+            async with asyncio.timeout(5):
+                while late not in host.delivery.running_inputs(AGENT):
+                    await asyncio.sleep(0.01)
+            host.gate.released.set()
+            assert await asking == (True, 1)
+            assert await asyncio.wait_for(host.session.interrupted.get(), 5) == "input"
+        finally:
+            host.session.release_write.set()
+        offered = await LaneRecords(host.writes, system_clock().now).new_inputs(AGENT, 0)
+        assert [fact.content for fact in offered.open] == ["More", "Do something else"]
 
 
 async def test_a_message_whose_sender_went_away_reaches_the_timeline(tmp_path: Path) -> None:

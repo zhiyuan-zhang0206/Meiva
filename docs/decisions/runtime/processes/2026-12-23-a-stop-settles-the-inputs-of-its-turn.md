@@ -16,12 +16,15 @@ and the Agent was told to resume it.
 
 1. **The stop records the inputs of its turn** in `host_stopped_input`, in the transaction that
    accepts the stop. It also ends their messages on the timeline, because no record may ever do it.
+   One stop fixes the inputs once: a message that the turn reads afterwards is not stopped with it and
+   is offered again when no record holds it.
 2. **An input is settled when a projected turn holds it or a stop recorded it.** The lane, the
    recovery of a new Host and the count of waiting inputs at a harness switch read this one rule
    (`invocation/settlement/settled_input.py`).
 3. **The record still counts when it arrives.** The projected turn takes the inputs as before and
    gives the timeline its status and steps.
-4. **The lane keeps the turn the Host is ending** until the session is closed. A stop finds the turn
+4. **The lane keeps the turn the Host is ending** until the session is closed and settled, also when
+   closing it fails first. A stop finds the turn
    there, and the row in the database decides whether it still comes in time.
 
 ## Rejected
