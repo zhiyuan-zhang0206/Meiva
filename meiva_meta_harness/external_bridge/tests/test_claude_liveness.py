@@ -6,6 +6,7 @@ import os
 import subprocess
 from collections.abc import Generator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -15,6 +16,7 @@ import pytest
 from base.api_contracts.external_bridge.wire import (
     BRIDGE_EVENTS,
     BRIDGE_PULL,
+    BridgeBackgroundItem,
     BridgeBinding,
     BridgeEvents,
     BridgeStatus,
@@ -176,6 +178,210 @@ def test_the_turn_is_open_until_the_main_loop_stops(tmp_path: Path) -> None:
     command = {"role": "user", "content": "<command-name>/model</command-name>"}
     output = {"role": "user", "content": "<local-command-stdout>ok</local-command-stdout>"}
     assert not after(_row("user", 8, message=command), _row("user", 9, message=output))
+
+
+def _epoch(hour: int, minute: int = 0, second: int = 0) -> float:
+    return datetime(2026, 12, 21, hour, minute, second, tzinfo=UTC).timestamp()
+
+
+def _tool(
+    second: int,
+    call: str,
+    name: str,
+    tool_input: dict[str, object],
+    *,
+    content: str = "",
+    result: dict[str, object],
+) -> list[dict[str, object]]:
+    use: dict[str, object] = {"type": "tool_use", "id": call, "name": name, "input": tool_input}
+    returned = {"type": "tool_result", "tool_use_id": call, "content": content}
+    message = {"role": "user", "content": [returned]}
+    return [
+        _assistant(second, "tool_use", [use]),
+        _row("user", second + 1, message=message, toolUseResult=result),
+    ]
+
+
+def _cron(
+    second: int, job: str, cron: str, *, recurring: bool, **result: object
+) -> list[dict[str, object]]:
+    tool_input: dict[str, object] = {"cron": cron, "prompt": f"check {job}"}
+    if not recurring:
+        tool_input["recurring"] = False
+    content = f"Scheduled recurring job {job}. Auto-expires after 30 days."
+    if not recurring:
+        content = f"Scheduled one-shot task {job}. It will fire once then auto-delete."
+    facts: dict[str, object] = {
+        "id": job,
+        "humanSchedule": cron,
+        "recurring": recurring,
+        "durable": False,
+    }
+    return _tool(
+        second, f"call-{job}", "CronCreate", tool_input, content=content, result=facts | result
+    )
+
+
+def _wakeup(second: int, call: str, due: float) -> list[dict[str, object]]:
+    return _tool(
+        second,
+        call,
+        "ScheduleWakeup",
+        {"delaySeconds": 600, "prompt": f"loop {call}", "reason": "wait"},
+        result={"scheduledFor": int(due * 1000), "clampedDelaySeconds": 600, "wasClamped": False},
+    )
+
+
+def _items(
+    path: Path, now: float, *, since: float | None = None
+) -> dict[str | None, BridgeBackgroundItem]:
+    reader = ClaudeRecord(path, session_id=_SESSION_ID, clock=lambda: now, cron_zone=UTC)
+    _read(reader)
+    items = reader.background_items(
+        session_active=True, running_commands=frozenset(), agents_since=since
+    )
+    return {item.item_id: item for item in items}
+
+
+def test_a_session_cron_is_reported_until_it_fires_is_deleted_or_expires(tmp_path: Path) -> None:
+    path = tmp_path / "record.jsonl"
+    _append(
+        path,
+        [
+            *_cron(1, "aaaa0001", "7 * * * *", recurring=True),
+            *_cron(3, "aaaa0002", "30 20 21 12 *", recurring=False),
+            # A newer CLI states the next fire itself.
+            *_cron(
+                5,
+                "aaaa0003",
+                "0 23 21 12 *",
+                recurring=False,
+                nextFireAt=int(_epoch(23) * 1000),
+            ),
+        ],
+    )
+
+    items = _items(path, _epoch(19, 30))
+    assert {item.kind for item in items.values()} == {"cron"}
+    assert all(item.has_live_schedule for item in items.values())
+    assert items["aaaa0001"].scheduled_at == _epoch(20, 7)
+    assert items["aaaa0001"].until == _epoch(19, 0, 2) + 30 * 86400
+    assert items["aaaa0002"].scheduled_at == _epoch(20, 30)
+    assert items["aaaa0003"].scheduled_at == _epoch(23)
+
+    # A fired one-shot is gone at once; the row is the one that opens its turn.
+    fired = _row(
+        "user",
+        0,
+        isMeta=True,
+        turnOrigin="scheduled",
+        message={"role": "user", "content": "check aaaa0002"},
+    ) | {"uuid": "fired", "timestamp": "2026-12-21T20:30:00Z"}
+    _append(path, [fired])
+    assert set(_items(path, _epoch(20, 30, 1))) == {"aaaa0001", "aaaa0003"}
+
+    _append(
+        path,
+        _tool(20, "drop", "CronDelete", {"id": "aaaa0003"}, result={"id": "aaaa0003"}),
+    )
+    assert set(_items(path, _epoch(20, 31))) == {"aaaa0001"}
+    assert _items(path, _epoch(19) + 31 * 86400) == {}
+
+
+def test_a_listed_one_shot_job_is_not_taken_for_a_recurring_one(tmp_path: Path) -> None:
+    path = tmp_path / "record.jsonl"
+    job: dict[str, object] = {
+        "id": "bbbb0001",
+        "cron": "30 20 21 12 *",
+        "humanSchedule": "once",
+        "prompt": "check",
+        "durable": False,
+    }
+    _append(path, _tool(1, "list", "CronList", {}, result={"jobs": [job]}))
+
+    item = _items(path, _epoch(19, 30))["bbbb0001"]
+
+    assert item.description.startswith("one-shot")
+    assert item.scheduled_at is None
+
+
+def test_a_wakeup_is_replaced_by_the_next_one_and_ended_by_stop(tmp_path: Path) -> None:
+    path = tmp_path / "record.jsonl"
+    _append(path, [*_wakeup(1, "first", _epoch(19, 20)), *_wakeup(3, "second", _epoch(19, 30))])
+
+    items = _items(path, _epoch(19, 5))
+
+    assert set(items) == {"wakeup:second"}
+    assert items["wakeup:second"].kind == "wakeup"
+    assert items["wakeup:second"].scheduled_at == _epoch(19, 30)
+
+    stopped: dict[str, object] = {"scheduledFor": 0, "stopped": True, "cancelledWakeups": 1}
+    _append(path, _tool(5, "stop", "ScheduleWakeup", {"stop": True}, result=stopped))
+    assert _items(path, _epoch(19, 5)) == {}
+
+
+def test_a_restarted_process_keeps_the_crons_only(tmp_path: Path) -> None:
+    path = tmp_path / "record.jsonl"
+    _append(
+        path,
+        [
+            *_cron(1, "aaaa0001", "7 * * * *", recurring=True),
+            *_wakeup(3, "loop", _epoch(19, 30)),
+            *_monitor(5, "mon-a", timeout_ms=3_600_000),
+        ],
+    )
+    assert set(_items(path, _epoch(19, 5))) == {"aaaa0001", "wakeup:loop", "mon-a"}
+
+    assert set(_items(path, _epoch(19, 5), since=_epoch(19, 1))) == {"aaaa0001"}
+
+
+def _monitor(
+    second: int, task: str, *, timeout_ms: int, persistent: bool = False
+) -> list[dict[str, object]]:
+    return _tool(
+        second,
+        f"call-{task}",
+        "Monitor",
+        {"command": "tail -f log", "description": f"watch {task}", "timeout_ms": timeout_ms},
+        result={"taskId": task, "timeoutMs": timeout_ms, "persistent": persistent},
+    )
+
+
+def test_a_monitor_is_a_background_command_until_it_ends(tmp_path: Path) -> None:
+    path = tmp_path / "record.jsonl"
+    _append(
+        path,
+        [
+            *_monitor(1, "mon-short", timeout_ms=60_000),
+            *_monitor(3, "mon-ended", timeout_ms=3_600_000),
+            *_monitor(5, "mon-stopped", timeout_ms=3_600_000),
+            *_monitor(7, "mon-forever", timeout_ms=60_000, persistent=True),
+            # An event is not an end.
+            _row(
+                "queue-operation",
+                20,
+                operation="enqueue",
+                content="<task-notification><task-id>mon-ended</task-id>"
+                "<event>line</event></task-notification>",
+            ),
+        ],
+    )
+
+    items = _items(path, _epoch(19, 0, 30))
+    assert set(items) == {"mon-short", "mon-ended", "mon-stopped", "mon-forever"}
+    assert {item.kind for item in items.values()} == {"command"}
+    assert items["mon-short"].description == "watch mon-short"
+
+    stopped: dict[str, object] = {"task_id": "mon-stopped", "task_type": "local_bash"}
+    _append(
+        path,
+        [
+            _row("queue-operation", 30, operation="enqueue", content=_notices("mon-ended")),
+            *_tool(40, "halt", "TaskStop", {"task_id": "mon-stopped"}, result=stopped),
+        ],
+    )
+
+    assert set(_items(path, _epoch(19, 30))) == {"mon-forever"}
 
 
 @contextmanager

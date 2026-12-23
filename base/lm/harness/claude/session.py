@@ -4,11 +4,8 @@ import asyncio
 import contextlib
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from datetime import datetime
 from functools import partial
 from typing import assert_never
-
-from croniter import croniter
 
 from base.api_contracts.harness.arp.commands import SteerCommand
 from base.api_contracts.harness.arp.events import (
@@ -28,6 +25,7 @@ from base.api_contracts.harness.arp.events import (
     UnsolicitedOutput,
     eof_reason,
 )
+from base.clock.recurring import cron_fire_after
 from base.host.boundary.json_values import is_object_dict
 from base.host.env.process_lifecycle import ProcessKind, stop_plan
 from base.host.env.processes import closed_cli_environment
@@ -620,11 +618,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             or not isinstance(cron, str)
         ):
             return None
-        try:
-            start = datetime.fromtimestamp(self._clock.now().timestamp(), tz=zone)
-            return croniter(cron, start).get_next(datetime).timestamp()
-        except (ValueError, KeyError):
-            return None
+        return cron_fire_after(cron, self._clock.now().timestamp(), zone)
 
     def background_work(self) -> BackgroundWork:
         if self._closed:

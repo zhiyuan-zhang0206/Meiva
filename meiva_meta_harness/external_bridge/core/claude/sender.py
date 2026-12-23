@@ -8,6 +8,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import dataclass, field
+from datetime import tzinfo
 from pathlib import Path
 
 import httpx
@@ -79,6 +80,7 @@ class ClaudeSender:
     bridge_pid: int  # a resumed CLI runs as its child
     pid_alive: Callable[[int], bool] | None = None
     clock: Callable[[], float] | None = None
+    cron_zone: tzinfo | None = None  # the zone the CLI evaluates cron expressions in
     run_turn: ResumeTurnFn = _default_run_turn
     post: PostFn = post_message
     _record: ClaudeRecord | None = field(default=None, init=False)
@@ -100,7 +102,12 @@ class ClaudeSender:
         if transcript is None:
             return None
         if self._record is None or self._record.path != transcript:
-            self._record = ClaudeRecord(transcript, session_id=self.session_id, clock=self.clock)
+            self._record = ClaudeRecord(
+                transcript,
+                session_id=self.session_id,
+                clock=self.clock,
+                cron_zone=self.cron_zone,
+            )
         return self._record
 
     def _resolve_cwd(

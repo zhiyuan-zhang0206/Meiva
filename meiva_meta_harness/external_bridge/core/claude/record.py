@@ -6,7 +6,7 @@ import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from hashlib import sha256
 from os import stat_result
 from pathlib import Path
@@ -224,6 +224,7 @@ class ClaudeRecord:
     path: Path
     session_id: str
     clock: Callable[[], float] | None = None
+    cron_zone: tzinfo | None = None
     offset: int = field(default=0, init=False)
     # The last read reached the end of the complete rows that the file then held.
     at_end: bool = field(default=False, init=False)
@@ -231,7 +232,7 @@ class ClaudeRecord:
     _anchor: str = field(default="", init=False)
     parse_state: ParseState = field(default_factory=ParseState, init=False)
     projector: Projector = field(default_factory=Projector, init=False)
-    liveness: ClaudeLivenessTracker = field(default_factory=ClaudeLivenessTracker, init=False)
+    liveness: ClaudeLivenessTracker = field(init=False)
     _held_inputs: ClaudeInputHoldBuffer = field(default_factory=ClaudeInputHoldBuffer, init=False)
     _call_started_at: dict[str, str] = field(default_factory=dict, init=False)
     _observed_wire_ids: set[str] = field(default_factory=set, init=False)
@@ -245,6 +246,7 @@ class ClaudeRecord:
     def __post_init__(self) -> None:
         if not self.session_id.strip():
             raise ValueError("ClaudeRecord requires a non-empty session_id")
+        self.liveness = ClaudeLivenessTracker(cron_zone=self.cron_zone)
 
     def subagents_dir(self) -> Path:
         return self.path.parent / self.session_id / "subagents"
@@ -281,6 +283,7 @@ class ClaudeRecord:
             session_active=session_active,
             running_commands=running_commands,
             agents_since=agents_since,
+            now=self.clock() if self.clock is not None else self._last_row_ts,
         )
 
     def _replaced(self, stat: stat_result) -> bool:

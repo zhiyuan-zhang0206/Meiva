@@ -55,6 +55,19 @@ def next_fire(
     return nxt.astimezone(_dt.UTC)
 
 
+def cron_fire_after(expr: str, after: float, zone: _dt.tzinfo) -> float | None:
+    """The first epoch second after `after` that matches `expr` in `zone`; None for a bad `expr`.
+
+    For a cron that another program holds: it evaluates it in its own process's zone, which may
+    have no IANA name, and its expression is not ours to reject.
+    """
+    try:
+        iterator = croniter(expr, _dt.datetime.fromtimestamp(after, tz=zone))
+    except (ValueError, KeyError):
+        return None
+    return iterator.get_next(_dt.datetime).timestamp()
+
+
 @dataclass(frozen=True)
 class RecurringTrigger:
     kind: RecurringTriggerKind
