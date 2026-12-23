@@ -749,7 +749,7 @@ def test_antigravity_record_recovers_background_items_during_warmup_and_live(
     # Live daemon keeps until=None even after >24h; started_at matches its launch row.
     assert items[2].until is None
     assert items[2].started_at == datetime(2026, 12, 19, 0, 0, 1, tzinfo=UTC).timestamp()
-    assert items[1].description == "Worker (sub-1)"
+    assert items[1].description == "Worker"
     assert items[1].started_at == datetime(2026, 12, 21, 8, 55, tzinfo=UTC).timestamp()
     assert items[2].description.startswith("[daemon] Live daemon:")
 

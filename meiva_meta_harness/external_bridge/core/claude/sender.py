@@ -145,9 +145,7 @@ class ClaudeSender:
         started = [owner.started_at_ms for owner in owners if owner.started_at_ms is not None]
         return record.background_items(
             session_active=bool(owners) or turn_running,
-            running_commands=held_task_outputs(pids)
-            if record.liveness.has_commands()
-            else frozenset(),
+            running_commands=held_task_outputs(pids) if record.has_commands() else frozenset(),
             agents_since=min(started) / 1000 if started else None,
         )
 

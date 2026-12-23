@@ -281,6 +281,55 @@ def test_codex_driver_takes_the_model_from_the_rollout_until_the_server_names_on
     assert _statuses(reading)[-1].model == "gpt-5.6-sol"
 
 
+def test_codex_driver_lists_nested_sub_agents_and_their_commands_under_their_starters(
+    tmp_path: Path,
+) -> None:
+    driver, transport, reading = _make_driver(tmp_path)
+    driver.status = "idle"
+
+    def item(method: str, thread: str, body: dict[str, object]) -> None:
+        transport.emit(method, {"threadId": thread, "turnId": f"{thread}-turn", "item": body})
+
+    def spawned(starter: str, child: str) -> None:
+        body: dict[str, object] = {
+            "type": "subAgentActivity",
+            "id": f"call-{child}",
+            "kind": "started",
+            "agentThreadId": child,
+            "agentPath": f"/root/{child}",
+        }
+        item("item/started", starter, body)
+
+    spawned("thread-1", "outer")
+    spawned("outer", "inner")
+    command: dict[str, object] = {
+        "type": "commandExecution",
+        "id": "exec-1",
+        "command": "sleep 40",
+        "source": "unifiedExecStartup",
+        "status": "inProgress",
+    }
+    item("item/started", "inner", command)
+    for thread in ("inner", "outer"):
+        turn: dict[str, object] = {"id": f"{thread}-turn", "status": "completed", "items": []}
+        transport.emit("turn/completed", {"threadId": thread, "turn": turn})
+    driver.drain()
+    driver.publish_status()
+
+    # Both sub-agents ended; they stay, idle, above the command that still runs.
+    listed = _statuses(reading)[-1].background_items or []
+    assert {(one.item_id, one.parent_id, one.working) for one in listed} == {
+        ("outer", None, False),
+        ("inner", "outer", False),
+        ("exec-1", "inner", False),
+    }
+
+    item("item/completed", "inner", command | {"status": "completed"})
+    driver.drain()
+    driver.publish_status()
+    assert _statuses(reading)[-1].background_items == []
+
+
 def test_codex_driver_tracks_subagent_threads_and_clears_on_activity_or_unavailable(
     tmp_path: Path,
 ) -> None:

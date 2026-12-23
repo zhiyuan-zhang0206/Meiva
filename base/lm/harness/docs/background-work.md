@@ -31,7 +31,7 @@ publication sequence as other Chat replies.
 | Adapter | Seen | Blind spot |
 |---|---|---|
 | Claude | sub-agents at every depth from their meta files; background commands (a `Monitor` is one: `task_type=local_bash`) and sub-agents (`TaskStarted` / `TaskUpdated` / `TaskNotification`); `CronCreate`, `CronDelete`, `CronList`, `ScheduleWakeup` calls and results; a turn the CLI began itself and is still running | no event or echo says a timer fired: one-shot timers end by clock (a cron's due time comes from the result, else from its own expression, read in the zone the CLI process runs in (its `TZ`, else the host's local zone, handed to the session as `cron_timezone`); an expression that cannot be read keeps the seven-day bound), or earlier when a turn begins with no echo and no task notification after they came due (that turn is classified `SCHEDULED_WAKE`); a recurring cron ends at `CronDelete` or the CLI's seven-day expiry |
-| Codex | `commandExecution` items (`agent`, `unifiedExecStartup`) started and not completed, only while the app-server has a descendant it did not start with; a `spawnAgent` child thread that is working, for at most `CHILD_SILENCE_SECONDS` (two hours) after its last frame ([Codex bridge](../codex/docs/codex.md#sub-agent-threads)); nothing once the app-server is gone; a turn the server began itself | the process-tree check guards against an item whose `item/completed` never arrives (the app-server does send it when a background command ends); no cron-like tool exists |
+| Codex | `commandExecution` items (`agent`, `unifiedExecStartup`) started and not completed, only while the app-server has a descendant it did not start with; a child thread (`subAgentActivity` or `spawnAgent`) that is working, for at most `CHILD_SILENCE_SECONDS` (two hours) after its last frame ([Codex bridge](../codex/docs/codex.md#sub-agent-threads)); nothing once the app-server is gone; a turn the server began itself | the process-tree check guards against an item whose `item/completed` never arrives (the app-server does send it when a background command ends); no cron-like tool exists |
 | Antigravity | successful cron-like `schedule` calls, held for one day, and detached timed `schedule` calls through their follow-up answer or the bounded reply deadline; active `invoke_subagent` descendants (with multi-depth rollup via `GetAllCascadeTrajectories` metadata) and background `run_command` tasks | a cron-like job's firing and cancellation are not visible; the timed reply boundary follows ACP tool, text and usage updates |
 
 ## Working vs. active and observability boundaries
@@ -61,8 +61,31 @@ lists (`get_status` and the lost-work notice) hold only what the session started
 |---|---|---|
 | Meiva harness | Every depth, with each Agent's own shells and schedules | None for hosted Meiva agents |
 | Antigravity | Every depth from the trajectory metadata (`GetAllCascadeTrajectories`), each with its parent, its commands and its schedules | A cron-like job's firing and cancellation |
-| Claude Code | Sub-agents at every depth, from the session's sub-agent meta files | Commands, monitors and timers started by a sub-agent are not visible yet: only the main session record is read for them. A sub-agent started in the foreground is not listed (the session shows as working while it waits). A nested background sub-agent whose meta never records `finished` shows as running until the session ends |
-| Codex | Direct `spawnAgent` child threads (bounded by `CHILD_SILENCE_SECONDS`) | Grandchildren, and the schedules and shells of a child thread |
+| Claude Code (Bridge) | Sub-agents at every depth, started in the foreground or the background, from their meta files and their own records; each one's background commands, monitors and timers | See below |
+| Codex | Child threads at every depth; over a Bridge also the background commands of a child thread | A child's timers (Codex has none). A child that sends no frame for `CHILD_SILENCE_SECONDS` is taken as finished. A Host-run Codex session lists child threads but not their commands |
+
+### How a Claude Code sub-agent ends
+
+A sub-agent of a Bridge's Claude Code session runs until one of these holds:
+
+- its meta file records `finished` or `stoppedByUser`;
+- its parent's record, or any other record of the session, reports it ended (a task notification,
+  `TaskStop`, or for a foreground one the result of the call that started it), and its own record
+  has no newer row;
+- its own record ends with a finished answer or an interrupt;
+- it was started in the foreground and its parent no longer runs, or got a new prompt;
+- its record has been silent since before the oldest owning process began.
+
+An ended sub-agent stays listed, not working, while something it started still runs.
+
+Known limits, from replaying real session records:
+
+- A background sub-agent whose process died without writing any end shows as working while another
+  process holds the session and its last row is newer than that process.
+- A notice or result written between two rows of a sub-agent that goes on shows it ended until its
+  next row.
+- A sub-agent record is first read in full, which takes seconds for a session with hundreds of MB
+  of them; later refreshes read only what was appended.
 
 ## Turns the CLI starts itself
 

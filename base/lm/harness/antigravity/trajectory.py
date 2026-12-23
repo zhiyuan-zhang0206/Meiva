@@ -297,7 +297,7 @@ def _items_below(
         items.append(
             BackgroundItem(
                 BackgroundKind.AGENT,
-                describe(label if isinstance(label, str) and label else f"sub-agent ({cid})"),
+                describe(label if isinstance(label, str) and label else "sub-agent"),
                 item_id=cid,
                 working=working,
                 parent_id=DescendantSnapshot.parent_of(summary),

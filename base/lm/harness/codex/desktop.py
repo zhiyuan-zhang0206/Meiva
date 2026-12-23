@@ -50,7 +50,17 @@ _NOTIFICATIONS = {
 _CHILD_NOTIFICATIONS = frozenset(
     {"thread/status/changed", "turn/started", "turn/completed", "error"}
 )
+# A child's items that start or end work of its own.
+_CHILD_ITEMS = frozenset({"commandExecution", "subAgentActivity"})
 _MAX_CHILD_FRAMES = 2048
+
+
+def _is_child_frame(method: str, params: JsonObject) -> bool:
+    if method in _CHILD_NOTIFICATIONS:
+        return True
+    if method not in ("item/started", "item/completed"):
+        return False
+    return as_object(params.get("item")).get("type") in _CHILD_ITEMS
 
 
 def validated_reasoning_effort(raw: object) -> str | None:
@@ -184,7 +194,7 @@ class DesktopSession:
     def _notification(self, method: str, params: JsonObject) -> None:
         target = params.get("threadId")
         if target != self.thread_id:
-            if isinstance(target, str) and target and method in _CHILD_NOTIFICATIONS:
+            if isinstance(target, str) and target and _is_child_frame(method, params):
                 self.child_frames.append((method, params))
                 self.wake.set()
             return

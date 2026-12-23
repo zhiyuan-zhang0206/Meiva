@@ -244,10 +244,10 @@ and only while a live owner or resumed turn process holds the session:
 - A background command (`backgroundTaskId`) runs while a process under the
   session process holds its `tasks/<id>.output` file. The record decides nothing
   here: it has no completion notice for some commands.
-- An async sub-agent (`isAsync`/`agentId`, or `resumedAgentId`) lives inside the
-  session process, so its `task-notification` ends it, in any of the three row
-  forms that Claude Code writes. Descendant counts come from
-  `subagents/agent-*.meta.json`.
+- A sub-agent, started in the foreground or the background, lives inside the session process.
+  `subagents/agent-*.meta.json` names each one and its parent, and each one's own record is read
+  incrementally like the session's, so its commands, monitors and timers are listed under it
+  ([how a sub-agent ends](../../base/lm/harness/docs/background-work.md#how-a-claude-code-sub-agent-ends)).
 - A monitor (`Monitor`, whose result carries `taskId` and `timeoutMs`) counts as a background
   command until its terminal notice, a `TaskStop`, its timeout (none when `persistent`), or the
   end of the process that started it.

@@ -456,4 +456,5 @@ def test_claude_liveness_tracks_bg_commands_recursive_subagents_and_completion(
     _ = child.write_text(json.dumps({"parentAgentId": "root1", "finished": True}), encoding="utf-8")
     for name in ("grand1", "cycle"):
         (subagents_dir / f"agent-{name}.meta.json").unlink()
+    _ = reader.read()
     assert _background(reader, running=frozenset()) == ()

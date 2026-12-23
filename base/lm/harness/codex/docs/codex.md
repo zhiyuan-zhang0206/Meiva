@@ -167,14 +167,17 @@ interrupted or failed drops its open items (its interrupt ended them,
 
 ## Sub-agent threads
 
-A `spawnAgent` child is a thread of the same app-server and an independent line of work: it outlives the
+A child is a thread of the same app-server and an independent line of work: it outlives the
 parent's turn, and the turn is not ours to end for it. A working child therefore holds the session.
-`subagents.py` follows each child from the spawn call (unless `agentsStates` already reports it finished, or
-its own end frame came before the call completed, which the session remembers for the last 64 such threads)
-until its `turn/completed`, a `thread/status/changed` that is not `active`, an `error` that will not be
-retried, or a `closeAgent` call of the parent; its `turn/started` or an `active` status reopens it. A working
-child is `BackgroundKind.AGENT` work, so the idle TTL does not close the app-server it lives in and the
-session record names it should the process go anyway.
+`subagents.py` learns a child from its starter's `subAgentActivity` item (`started`) or `spawnAgent`
+call (unless `agentsStates` already reports it finished, or its own end frame came first, which the
+session remembers for the last 64 such threads). A child names its own children the same way, so the
+list has every depth, each with its starter. It works until its `turn/completed`, a
+`thread/status/changed` that is not `active`, an `error` that will not be retried, a `completed` or
+`interrupted` activity item, or a `closeAgent` call; its `turn/started` or an `active` status reopens
+it. A working child is `BackgroundKind.AGENT` work, so the idle TTL does not close the app-server it
+lives in and the session record names it should the process go anyway. A Bridge also forwards a
+child's `commandExecution` items, so a command it left in the background is listed under it.
 
 The hold is bounded: every frame of a known child (including `item/completed`) restarts the
 clock, and a child that sent no frame for `CHILD_SILENCE_SECONDS` (7,200 s) is taken as finished. The constant

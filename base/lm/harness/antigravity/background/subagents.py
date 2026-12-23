@@ -255,7 +255,7 @@ class BackgroundSubagents:
             updated.append(
                 TrackedSubagent(
                     conversation_id=cid,
-                    label=_format_subagent_label(role, cid),
+                    label=_format_subagent_label(role),
                     active=True,
                     until=now + self.silence_seconds,
                     below_count=signals.desc_count,
@@ -333,10 +333,10 @@ class BackgroundSubagents:
             or child.label
             or (child_label(cid) if child_label is not None else None)
         )
-        label = _format_subagent_label(role, cid)
+        label = _format_subagent_label(role)
         existing = self._by_id(cid)
         if existing is not None:
-            if role and existing.label == _format_subagent_label(None, cid):
+            if role and existing.label == _format_subagent_label(None):
                 return self._upsert(replace(existing, label=label))
             return self
         return self._upsert(
@@ -374,7 +374,7 @@ class BackgroundSubagents:
         return self._upsert(
             TrackedSubagent(
                 conversation_id=recipient,
-                label=_format_subagent_label(role, recipient),
+                label=_format_subagent_label(role),
                 active=True,
                 until=now + self.silence_seconds,
                 working=True,
@@ -527,13 +527,13 @@ def _resolve_list_label(
         child_label(cid) if child_label is not None else None
     )
     if role:
-        return _format_subagent_label(role, cid)
-    return existing.label if existing is not None else _format_subagent_label(None, cid)
+        return _format_subagent_label(role)
+    return existing.label if existing is not None else _format_subagent_label(None)
 
 
-def _format_subagent_label(role: str | None, conversation_id: str) -> str:
+def _format_subagent_label(role: str | None) -> str:
     name = role.strip() if isinstance(role, str) and role.strip() else "sub-agent"
-    return describe(f"{name} ({conversation_id})", limit=_LABEL_LIMIT)
+    return describe(name, limit=_LABEL_LIMIT)
 
 
 def _param_str(params: Mapping[str, object], lower_name: str) -> str:

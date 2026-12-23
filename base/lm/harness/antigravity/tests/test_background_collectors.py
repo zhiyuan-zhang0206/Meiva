@@ -89,7 +89,7 @@ def test_subagent_spawn_callback_rewake_and_silence_expiry() -> None:
     assert item.item_id == CHILD_A
     assert not item.parent_id
     assert "Mechanistic Rule Parser" in item.description
-    assert CHILD_A in item.description
+    assert item.item_id == CHILD_A
     assert item.until == NOW + 120.0
 
     work = work.observe_notice(CHILD_A)
@@ -133,7 +133,7 @@ def test_subagent_failed_spawn_and_resumed_send_message_label_lookup() -> None:
     )
     [item] = work.pending_at(NOW)
     assert "Circuit Analyst" in item.description
-    assert CHILD_B in item.description
+    assert item.item_id == CHILD_B
 
     before = work
     work = work.observe_tool(
@@ -185,10 +185,8 @@ def test_manage_subagents_list_reconciles_authoritatively_and_kill_prevents_resu
     listed = work.pending_at(NOW + 10)
     active = tuple(item for item in listed if item.kind is BackgroundKind.AGENT)
     assert len(active) == 2
-    assert any(CHILD_A in item.description and "Rule Parser" in item.description for item in active)
-    assert any(
-        CHILD_B in item.description and "Sweep Worker" in item.description for item in active
-    )
+    assert any(item.item_id == CHILD_A and "Rule Parser" in item.description for item in active)
+    assert any(item.item_id == CHILD_B and "Sweep Worker" in item.description for item in active)
 
     unparsed = work.observe_tool(
         ToolUse("t2", "l-bad", "manage_subagents", {"Action": "list"}), now=NOW + 15
@@ -207,7 +205,7 @@ def test_manage_subagents_list_reconciles_authoritatively_and_kill_prevents_resu
         now=NOW + 20,
     )
     remaining, _waiting = work.pending_at(NOW + 20)
-    assert CHILD_B in remaining.description
+    assert remaining.item_id == CHILD_B
 
     late = work.observe_tool(
         ToolUse("t3", "s-late", "invoke_subagent", {"Role": "Rule Parser"}), now=NOW + 25
@@ -519,7 +517,7 @@ async def test_session_tracks_spawned_subagent_through_callback_without_opening_
             [active] = harness.session.background_work().items
             assert active.kind is BackgroundKind.AGENT
             assert "Task Runner" in active.description
-            assert "child-conv" in active.description
+            assert active.item_id == "child-conv"
 
             harness.release("return-to-parent")
             wake = cast(
