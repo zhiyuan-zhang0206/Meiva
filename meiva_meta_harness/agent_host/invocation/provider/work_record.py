@@ -99,8 +99,7 @@ def _call_starts(
 def _is_work(row: ProjectedItem, calls: set[str | None]) -> bool:
     kind = row.item.kind
     if kind == "assistant_message":
-        visibility = work_chat_visibility(row.text)
-        return visibility is not None and bool(visibility[0])
+        return bool(work_chat_visibility(row.text)[0].strip())
     if kind in {"tool_call", "tool_call_output"}:
         return row.call_id in calls
     return kind == "reasoning"

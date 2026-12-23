@@ -267,7 +267,7 @@ async def _assert_one_visibility_correction(client: httpx.AsyncClient) -> None:
     assert len(_visibility_corrections(response)) == 1
 
 
-def _assert_cold_prefix_items(items: list[dict[str, JsonValue]], raw_text: str) -> None:
+def _assert_cold_prefix_items(items: list[dict[str, JsonValue]]) -> None:
     public_replies = [
         (n, _item_visibility(n)[0])
         for n in items
@@ -284,7 +284,8 @@ def _assert_cold_prefix_items(items: list[dict[str, JsonValue]], raw_text: str) 
     assert notes
     assert all(_item_visibility(n)[1] is False for n in notes)
     assert all(text != _HIDDEN for _n, text in public_replies)
-    assert "unmarked fixture reply" not in raw_text
+    unmarked = [n for n in items if n.get("payload") == "unmarked fixture reply"]
+    assert [_item_visibility(n)[1] for n in unmarked] == [False]
 
 
 async def test_prefix_replies_keep_only_explicit_public_text_across_host_restart(
@@ -321,7 +322,7 @@ async def test_prefix_replies_keep_only_explicit_public_text_across_host_restart
             timeline = await web.get(f"{_AGENT_ROUTE}/timeline")
             assert len(_visibility_corrections(timeline)) == 1
             items = _ITEMS.validate_python(_RECEIPT.validate_json(timeline.content)["items"])
-            _assert_cold_prefix_items(items, timeline.text)
+            _assert_cold_prefix_items(items)
 
 
 async def _replay_and_continue(

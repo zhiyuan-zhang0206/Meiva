@@ -44,6 +44,7 @@ from meiva_meta_harness.agent_host.invocation.tests.delivery_fixture import (
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
+from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_visibility
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 _TURN = "agy:gap-1"
@@ -333,6 +334,11 @@ async def test_parallel_outputs_follow_their_calls_live_and_in_the_final_rows(
 
 _SHOWN = "MEIVA_DISPLAY_TO_USER\nI will look."
 _ANSWER = "MEIVA_DISPLAY_TO_USER\nDone."
+_FOLDED = {
+    "missing": "No marker.",
+    "invalid": "MEIVA_SHOW_TO_USER\nWrong marker.",
+    "hidden": "MEIVA_HIDE_FROM_USER\nHidden.",
+}
 _EVIDENCE: dict[Harness, Literal["codex_reply", "agy_foreground_record"] | None] = {
     Harness.MEIVA: None,
     Harness.CLAUDE_CODE: None,
@@ -360,7 +366,7 @@ def _call_record(name: str) -> list[TimelineItem]:
 
 
 @pytest.mark.parametrize("harness", list(Harness))
-async def test_a_marked_message_stands_before_the_next_call_live_and_in_the_final_rows(
+async def test_every_message_stands_before_the_next_call_live_and_in_the_final_rows(
     tmp_path: Path, harness: Harness
 ) -> None:
     viewer = _Viewer(tmp_path.resolve(), harness)
@@ -368,17 +374,21 @@ async def test_a_marked_message_stands_before_the_next_call_live_and_in_the_fina
     async with viewer.turn():
         await viewer.send(
             *_message(harness, "said", _SHOWN),
-            *_message(harness, "note", "Unmarked."),
+            *(event for note in _FOLDED.items() for event in _message(harness, *note)),
             _call("ls"),
         )
         await wait_for(lambda: "tool_call_output" in viewer.stored(), "The call was not saved")
-        assert viewer.rows(*kinds)[0] == _SHOWN and len(viewer.rows(*kinds)) == 2
+        said = [_SHOWN, *_FOLDED.values()]
+        assert viewer.rows(*kinds)[:-1] == said
+        shown = [evaluate_assistant_visibility(item).user_facing for item in viewer.page()]
+        assert shown.count(True) == 2  # The user's message and the marked one.
         await viewer.send(*_message(harness, "answer", _ANSWER))
         await wait_for(lambda: viewer.rows(*kinds)[-1] == _ANSWER, "The answer was not saved")
         live = viewer.places()
-        _project(viewer, "said", _said("said", _SHOWN), *_call_record("ls"), reply=_ANSWER)
+        notes = [_said(*note) for note in _FOLDED.items()]
+        _project(viewer, "said", _said("said", _SHOWN), *notes, *_call_record("ls"), reply=_ANSWER)
         assert viewer.places() == live
-        assert viewer.rows(*kinds) == [_SHOWN, "ls", _ANSWER]
+        assert viewer.rows(*kinds) == [*said, "ls", _ANSWER]
 
 
 async def test_steps_that_had_no_live_row_take_their_place_in_the_record(tmp_path: Path) -> None:

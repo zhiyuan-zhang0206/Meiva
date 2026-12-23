@@ -2,7 +2,7 @@ from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from base.agents.messages.reply_intent import DISPLAY_TO_USER, parse_reply_visibility
+from base.agents.messages.reply_intent import resolve_agent_reply
 from base.api_contracts.harness.arp.events import TimelineItemAdded
 from base.api_contracts.harness.values import TimelineItem, work_item_id
 from base.clock import utc_now
@@ -37,13 +37,12 @@ def bounded_work_item(item: TimelineItem) -> TimelineItem:
     return item.model_copy(update={"payload": payload})
 
 
-def work_chat_visibility(text: str) -> tuple[str, bool] | None:
-    visibility = parse_reply_visibility(text)
-    if visibility is not None and visibility[1]:
-        header, newline, _ = text.lstrip().partition("\n")
-        if not newline or header.rstrip() != DISPLAY_TO_USER:
-            return None
-    return visibility
+def work_chat_visibility(text: str) -> tuple[str, bool]:
+    """What the timeline shows of a text, and whether it is for the user.
+
+    A text without a valid marker is folded into Details. One that can still become a marker is
+    empty."""
+    return resolve_agent_reply(text, non_human_wake=False, explicit_visibility=True)
 
 
 @dataclass(slots=True)
@@ -59,7 +58,6 @@ class ProviderWorkSteps:
     _turn_seen: bool = field(default=False, init=False)
     _texts: dict[tuple[DraftKind, str], str] = field(default_factory=dict, init=False)
     _tool_keys: dict[str, str] = field(default_factory=dict, init=False)
-    _unkeyed: int = field(default=0, init=False)
     _proven: set[str] = field(default_factory=set, init=False)
     _confirmed: bool = field(default=False, init=False)
     _superseded: bool = field(default=False, init=False)
@@ -250,10 +248,7 @@ class ProviderWorkSteps:
         kind = DraftKind.REASONING if reasoning else DraftKind.ASSISTANT_MESSAGE
         block = event.block
         if not block:
-            if isinstance(event, (TextDelta, ReasoningDelta)) or event.already_streamed:
-                return
-            self._unkeyed += 1
-            block = f"unkeyed:{self._unkeyed}"
+            return  # Its row comes from the record, which names it.
         key = (kind, block)
         text = event.text
         if isinstance(event, (ReasoningDelta, TextDelta)):
@@ -278,8 +273,8 @@ class ProviderWorkSteps:
     async def _chat(
         self, block: str, text: str, *, public_complete: bool, pending: bool = False
     ) -> None:
-        visibility = work_chat_visibility(text)
-        if visibility is not None and visibility[0] and (not visibility[1] or public_complete):
+        body, visible = work_chat_visibility(text)
+        if body.strip() and (public_complete or not visible):
             await self._save(DraftKind.ASSISTANT_MESSAGE, block, text, pending=pending)
 
     def _timing(self, kind: DraftKind, item_id: str, *, pending: bool) -> dict[str, object]:

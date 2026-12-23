@@ -559,7 +559,9 @@ def test_codex_record_follow_read_api_and_failure(tmp_path: Path) -> None:
     )
     reader = ExternalRecordReader(conn, {"codex": source})
     assert read_projected_reply(conn, inbox_id, reader) == "answer"
-    assert read_projected_work(conn, inbox_id, reader) == ("answer", ())
+    projected = read_projected_work(conn, inbox_id, reader)
+    assert projected is not None
+    assert (projected[0], [item.payload for item in projected[1]]) == ("answer", ["answer"])
 
     failed_conn = _database()
     failed_id, failed_key = _fact(failed_conn, "codex-failed", "question")

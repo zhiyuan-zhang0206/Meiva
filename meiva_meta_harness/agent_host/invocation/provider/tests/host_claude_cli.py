@@ -362,6 +362,7 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
             uuid="stop-" + key,
             parentUuid=stop_parent,
             message=message,
+            apiBlockIndex=_ANSWER_BLOCK.get(prompt, 0),
         )
     _emit({"type": "assistant", "message": message, "session_id": session})
     _emit(_result(session, result=answer, stop_reason="end_turn"))
@@ -648,6 +649,7 @@ def _schedule_wakeup(record: Path, common: dict[str, object], session: str) -> N
 
 
 # A turn left open until an in-band interrupt: one the CLI ends on the request, one it never answers.
+_ANSWER_BLOCK = {"fixture stream reply": 2}
 _INTERRUPTIBLE = frozenset({"fixture interruptible wait", "fixture deaf wait"})
 _WAITING: list[tuple[str, str]] = []
 
