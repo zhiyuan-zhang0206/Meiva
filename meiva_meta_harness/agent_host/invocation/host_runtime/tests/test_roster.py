@@ -2,6 +2,7 @@ import json
 from dataclasses import replace
 from datetime import timedelta, timezone
 from pathlib import Path
+from sqlite3 import Connection
 from uuid import UUID
 
 import pytest
@@ -388,3 +389,33 @@ def test_a_cached_roster_opens_only_the_agent_databases_that_changed(tmp_path: P
         _ = conn.execute("CREATE TABLE roster_probe (x INTEGER)")
     assert read() == first
     assert opened == [agents[1]]
+
+
+def test_a_roster_leaves_out_an_agent_whose_database_is_still_being_created(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes = _seed_roster(home, 1, darwin=False)
+    ready, born = _agent(0), _agent(1)  # `born` is registered here and has no database yet
+    cache = RosterCache[UUID]()
+
+    def read() -> list[UUID]:
+        return list(
+            writes.read_roster_snapshots(
+                (ready, born), lambda agent, _conn, _state: agent, cache=cache
+            )
+        )
+
+    database = home / str(born) / "agent.db"
+    database.touch(mode=0o600)
+    assert read() == [ready]
+    during: list[list[UUID]] = []
+    authority = AgentAuthorityStore(CLUSTER, born, writes.node.local_node)
+
+    def initialize(conn: Connection) -> None:
+        authority.initialize(conn)
+        during.append(read())
+
+    ensure_database(database, AGENT_DB, darwin=False, timeout_s=0, initialize=initialize)
+    assert during == [[ready]]
+    assert read() == [ready, born]

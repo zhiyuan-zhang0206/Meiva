@@ -422,7 +422,9 @@ class HostLocalWrites:
         hosting: Hosting,
         project: Callable[[UUID, Connection, AuthorityState], Row | None],
     ) -> Row | None:
-        with AGENT_DB.read(database, timeout_s=self.node.timeout_s) as conn:
+        with AGENT_DB.read_if_installed(database, timeout_s=self.node.timeout_s) as conn:
+            if conn is None:
+                return None
             return project(
                 agent, conn, hosted_authority(self._authority(agent).read(conn), hosting)
             )

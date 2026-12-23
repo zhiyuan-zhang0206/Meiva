@@ -235,6 +235,26 @@ async def test_process_rejects_wrong_harness_schema_before_accepting(tmp_path: P
     assert database_path(spec.meiva_home, spec.agent).read_bytes() == before
 
 
+async def test_a_session_starts_on_the_empty_file_a_killed_one_left(tmp_path: Path) -> None:
+    spec = make_launch_spec(tmp_path)
+    database = database_path(spec.meiva_home, spec.agent)
+    database.parent.mkdir(parents=True)
+    database.touch(mode=0o600)
+    reader = _reader(dump_command(_input_frame("d" * 64)), eof=False)
+    output = _SessionOutput(reader)
+    code = await run_harness(
+        spec,
+        executable=Path(sys.executable),
+        clock=_clock(),
+        rng=seeded_rng(),
+        reader=reader,
+        output=output,
+        bind_model=_binder,
+    )
+    assert code == 0
+    assert isinstance(parse_event(output.getvalue().splitlines()[-1]), TurnCompleted)
+
+
 async def test_process_reports_unavailable_model_before_accepting(tmp_path: Path) -> None:
     reason = f"missing model credential ANTHROPIC_API_KEY for {MODEL}"
     spec = make_launch_spec(tmp_path, credentials={})

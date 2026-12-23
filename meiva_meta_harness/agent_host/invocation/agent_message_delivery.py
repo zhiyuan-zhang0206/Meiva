@@ -235,9 +235,9 @@ class AgentMessageDelivery:
     def local_home(self, agent: UUID) -> AgentHome | None:
         """This node when its registry names it the Agent's host; None for any other Agent."""
         database = self._database(agent)
-        if not database.is_file():
-            return None
-        with AGENT_DB.read(database, timeout_s=self.writes.node.timeout_s) as conn:
+        with AGENT_DB.read_if_installed(database, timeout_s=self.writes.node.timeout_s) as conn:
+            if conn is None:
+                return None
             state = self.writes.authority(conn, agent)
         local = self.writes.node.local_node
         if state.host_node != local or state.status is not AuthorityStatus.ACTIVE:

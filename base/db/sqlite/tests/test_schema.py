@@ -113,6 +113,53 @@ def test_mismatched_version_raises_without_modifying_the_file(
     assert not Path(f"{database}-shm").exists()
 
 
+def test_read_if_installed_has_nothing_to_read_until_the_install_commits(tmp_path: Path) -> None:
+    database = tmp_path / "owner.db"
+
+    def installed() -> bool:
+        with _SCHEMA.read_if_installed(database, timeout_s=0) as conn:
+            return conn is not None
+
+    assert not installed()
+    assert not database.exists()
+    database.touch()
+    assert not installed()
+    during: list[bool] = []
+    ensure_database(
+        database,
+        _SCHEMA,
+        darwin=False,
+        timeout_s=0,
+        initialize=lambda _conn: during.append(installed()),
+    )
+    assert during == [False]
+    assert installed()
+
+
+@pytest.mark.parametrize(("version", "table"), [(0, True), (7, True), (7, False)])
+def test_read_if_installed_refuses_a_mismatched_version(
+    tmp_path: Path, version: int, table: bool
+) -> None:
+    database = tmp_path / "legacy.db"
+    before = _seed_legacy(database, table=table, version=version)
+    with (
+        pytest.raises(SchemaVersionError),
+        _SCHEMA.read_if_installed(database, timeout_s=0),
+    ):
+        pytest.fail("read accepted a mismatched schema version")
+    assert database.read_bytes() == before
+
+
+def test_read_if_installed_refuses_a_damaged_file(tmp_path: Path) -> None:
+    database = tmp_path / "damaged.db"
+    _ = database.write_bytes(b"not a database" * 512)
+    with (
+        pytest.raises(sqlite3.DatabaseError, match="not a database"),
+        _SCHEMA.read_if_installed(database, timeout_s=0),
+    ):
+        pytest.fail("read accepted a damaged file")
+
+
 def test_schema_version_error_is_not_swallowed_by_broad_exception_handlers(
     tmp_path: Path,
 ) -> None:

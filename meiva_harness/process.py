@@ -451,8 +451,6 @@ async def run_harness(
 def _resumes_standing_context(spec: HarnessLaunchSpec) -> bool:
     """Whether the window in the last checkpoint still holds what MMH told the Agent."""
     database = database_path(spec.meiva_home, spec.agent)
-    if not database.is_file():
-        return False
     try:
         messages = checkpoint_messages(database, spec.thread_id)
     except Exception as error:

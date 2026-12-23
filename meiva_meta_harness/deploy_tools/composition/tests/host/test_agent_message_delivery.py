@@ -456,6 +456,8 @@ def test_an_agent_without_authority_tables_is_hosted_by_its_registry_row(
     target = _delivery(tmp_path / "air", "air")
     database = _database(target, AGENT)
     database.parent.mkdir()
+    database.touch(mode=0o600)
+    assert target.local_home(AGENT) is None
     target.writes.activate(AGENT)
     host_db = target.writes.node.host_db
     record_host(host_db, AGENT, "mini", local_node="air")

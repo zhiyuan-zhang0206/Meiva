@@ -201,19 +201,19 @@ def read_records(request: RecordRequest) -> RecordBatch:
     calls = journaled_calls(
         call_journal_path(request.meiva_home, request.agent), request.input_keys
     )
-    if not database.is_file():
-        return RecordBatch(
-            version=3,
-            type="record_batch",
-            agent=request.agent,
-            thread_id=request.thread_id,
-            turns=(),
-            calls=calls,
-            consumed_without_final=(),
-            missing_input_keys=request.input_keys,
-            missing_turn_refs=request.turn_refs,
-        )
-    with MEIVA_HARNESS_DB.read(database, timeout_s=5) as conn:
+    with MEIVA_HARNESS_DB.read_if_installed(database, timeout_s=5) as conn:
+        if conn is None:
+            return RecordBatch(
+                version=3,
+                type="record_batch",
+                agent=request.agent,
+                thread_id=request.thread_id,
+                turns=(),
+                calls=calls,
+                consumed_without_final=(),
+                missing_input_keys=request.input_keys,
+                missing_turn_refs=request.turn_refs,
+            )
         batch = _batch(conn, request, calls)
     batch.check_request(request)
     return batch

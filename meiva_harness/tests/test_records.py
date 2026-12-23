@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from sqlite3 import Connection
 
 import pytest
 
-from base.api_contracts.harness.arp.jsonl import input_uuid
+from base.api_contracts.harness.arp.jsonl import RecordBatch, RecordRequest, input_uuid
+from base.db.sqlite.schema import SchemaVersionError, SqliteSchema, ensure_database
 from meiva_harness.storage.record import ConsumedInput, consumed_input_keys, record_consumed_inputs
-from meiva_harness.storage.schema import MEIVA_HARNESS_DB
+from meiva_harness.storage.schema import CALL_JOURNAL_DB, MEIVA_HARNESS_DB
 
 
 def _record(key: str, inbox_id: int, *, checkpoint: str = "cp-1") -> ConsumedInput:
@@ -61,7 +64,6 @@ def test_a_consumed_input_requires_a_write_transaction(tmp_path: Path) -> None:
 
 
 def test_record_reader_distinguishes_unsealed_consumption_from_absence(tmp_path: Path) -> None:
-    from base.api_contracts.harness.arp.jsonl import RecordRequest
     from meiva_harness.record_wire import database_path, read_records
     from meiva_harness.tests.spec_fixture import AGENT, THREAD
 
@@ -85,3 +87,61 @@ def test_record_reader_distinguishes_unsealed_consumption_from_absence(tmp_path:
     assert batch.turns == ()
     assert batch.consumed_without_final == ("first",)
     assert batch.missing_input_keys == ("missing",)
+
+
+def _request(home: Path) -> RecordRequest:
+    from meiva_harness.tests.spec_fixture import AGENT, THREAD
+
+    return RecordRequest(
+        version=3,
+        type="read_records",
+        agent=AGENT,
+        thread_id=THREAD,
+        meiva_home=home,
+        input_keys=("first",),
+        turn_refs=(),
+    )
+
+
+def test_databases_still_being_created_read_as_no_records(tmp_path: Path) -> None:
+    from meiva_harness.record_wire import call_journal_path, database_path, read_records
+    from meiva_harness.tests.spec_fixture import AGENT
+
+    request = _request(tmp_path.resolve())
+    absent = read_records(request)
+    assert absent.missing_input_keys == ("first",)
+    database = database_path(request.meiva_home, AGENT)
+    journal = call_journal_path(request.meiva_home, AGENT)
+    database.parent.mkdir(parents=True)
+    seen: list[RecordBatch] = []
+
+    def read(_conn: Connection) -> None:
+        seen.append(read_records(request))
+
+    def install(
+        schema: SqliteSchema, path: Path, before_commit: Callable[[Connection], None]
+    ) -> None:
+        ensure_database(path, schema, darwin=False, timeout_s=1, initialize=before_commit)
+
+    for path in (database, journal):
+        path.touch(mode=0o600)
+        seen.append(read_records(request))
+    install(MEIVA_HARNESS_DB, database, lambda _: install(CALL_JOURNAL_DB, journal, read))
+    assert seen == [absent] * 3
+
+
+@pytest.mark.parametrize("schema", [MEIVA_HARNESS_DB, CALL_JOURNAL_DB], ids=["record", "journal"])
+def test_a_database_with_tables_but_no_version_is_refused(
+    tmp_path: Path, schema: SqliteSchema
+) -> None:
+    from meiva_harness.record_wire import call_journal_path, database_path, read_records
+    from meiva_harness.tests.spec_fixture import AGENT
+
+    home = tmp_path.resolve()
+    path = (database_path if schema is MEIVA_HARNESS_DB else call_journal_path)(home, AGENT)
+    path.parent.mkdir(parents=True)
+    schema.ensure(path, darwin=False, timeout_s=1)
+    with schema.write(path, darwin=False, timeout_s=1) as conn:
+        _ = conn.execute("PRAGMA user_version = 0")
+    with pytest.raises(SchemaVersionError, match="version 0, expected 1"):
+        _ = read_records(_request(home))

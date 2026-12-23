@@ -442,7 +442,9 @@ def checkpoint_messages(
     database: Path, thread_id: str, checkpoint_id: str | None = None
 ) -> list[BaseMessage]:
     """The conversation a checkpoint holds, the last one when none is named."""
-    with MEIVA_HARNESS_DB.read(database, timeout_s=_SQLITE_TIMEOUT_S) as conn:
+    with MEIVA_HARNESS_DB.read_if_installed(database, timeout_s=_SQLITE_TIMEOUT_S) as conn:
+        if conn is None:
+            return []
         checkpoint = read_meiva_harness_checkpoint(
             conn, thread_id=thread_id, checkpoint_id=checkpoint_id
         )

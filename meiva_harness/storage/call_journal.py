@@ -38,9 +38,9 @@ class CallJournal:
 
 def journaled_calls(database: Path, input_keys: Sequence[str]) -> tuple[CallUsage, ...]:
     """The calls made while `input_keys` were worked on, in the order they finished."""
-    if not database.is_file():
-        return ()
-    with CALL_JOURNAL_DB.read(database, timeout_s=_TIMEOUT_S) as conn:
+    with CALL_JOURNAL_DB.read_if_installed(database, timeout_s=_TIMEOUT_S) as conn:
+        if conn is None:
+            return ()
         rows = object_sequence(
             conn.execute(
                 "SELECT call FROM model_calls "

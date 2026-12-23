@@ -66,6 +66,24 @@ class SqliteSchema:
             yield conn
 
     @contextmanager
+    def read_if_installed(
+        self, database: Path, *, timeout_s: float
+    ) -> Generator[Connection | None]:
+        """Like `read`, but None while its owner has not created the database.
+
+        A creator killed or still busy between creating the file and committing the schema leaves
+        version 0 without tables: nothing was ever stored in it."""
+        if not database.is_file():
+            yield None
+            return
+        with _read_transaction(database, timeout_s=timeout_s) as conn:
+            if _is_empty(conn, database):
+                yield None
+                return
+            _verify_version(conn, database, self)
+            yield conn
+
+    @contextmanager
     def write(self, database: Path, *, darwin: bool, timeout_s: float) -> Generator[Connection]:
         if not database.exists():
             raise FileNotFoundError(f"SQLite database does not exist: {database}")
@@ -133,10 +151,7 @@ def _install_action(
     version = _user_version(conn, database)
     if version == schema.version:
         return "none", ()
-    has_objects = (
-        object_of(conn.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone) is not None
-    )
-    if version == 0 and not has_objects:
+    if _is_empty(conn, database):
         return "install", ()
     plan = _migration_plan(version, schema.version, schema.migrations)
     if plan is not None:
@@ -144,6 +159,13 @@ def _install_action(
     raise SchemaVersionError(
         f"{database}: SQLite schema version {version}, expected {schema.version}; "
         "run the one final migration"
+    )
+
+
+def _is_empty(conn: Connection, database: Path) -> bool:
+    return (
+        _user_version(conn, database) == 0
+        and object_of(conn.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone) is None
     )
 
 
