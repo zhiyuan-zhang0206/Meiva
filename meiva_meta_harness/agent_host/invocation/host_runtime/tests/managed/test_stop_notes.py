@@ -12,6 +12,7 @@ import pytest
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
 from base.api_contracts.harness.arp.events import TurnFaulted
 from base.clock.tests.fakes import system_clock
@@ -57,6 +58,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.stop_note import (
     MAX_STOP_NOTES_IN_A_ROW,
     settle_stop,
 )
+from meiva_meta_harness.domain.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
@@ -97,6 +99,7 @@ class _Session(ScriptedSession):
         self.harness = harness
         self.recorded_by: ProjectedHarness = harness
         self.end, self.over = end, False
+        self.on_close: Callable[[], Awaitable[None]] | None = None
 
     def _finish(self) -> None:
         self.over = True
@@ -114,6 +117,8 @@ class _Session(ScriptedSession):
 
     @override
     async def close(self, *, reason: str = "closed") -> None:
+        if self.on_close is not None:
+            await self.on_close()
         if self.end == "on close":
             self._finish()
         self.over = True
@@ -129,6 +134,7 @@ class _Driver(ScriptedDriver):
         super().__init__(session)
         self._writes, self._ended, self._completed = writes, session, completed
         self.batches: list[tuple[int, ...]] = []
+        self.on_settled: Callable[[], Awaitable[None]] | None = None
 
     @override
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
@@ -152,6 +158,13 @@ class _Driver(ScriptedDriver):
         with self._writes.local_turn_transaction(agent, write=True) as (conn, _):
             _close_turn(conn, self._ended.recorded_by, ids, completed=self._completed)
         return RecordDrain(frozenset(ids))
+
+    @override
+    async def record_unread(
+        self, agent: UUID, session: HarnessSession, keys: tuple[str, ...]
+    ) -> None:
+        if self.on_settled is not None:
+            await self.on_settled()
 
 
 async def _stop_during_a_turn(
@@ -243,6 +256,45 @@ async def test_a_turn_the_user_stopped_is_not_resumed(tmp_path: Path) -> None:
     # A Host killed right after the user's stop finds no input to resume either.
     [kept] = recorded
     assert kept is not None and kept.inbox_ids == ()
+
+
+@pytest.mark.parametrize("message", ["Do something else", None])
+@pytest.mark.parametrize("settled", [False, True])
+async def test_a_stop_while_the_session_closes_is_true_or_refused(
+    tmp_path: Path, message: str | None, settled: bool
+) -> None:
+    """The user's stop wins until the Agent is told to resume the turn, and never says otherwise."""
+    writes = fixture_host(tmp_path)
+    inbox_id = submit_chat(writes, "unwanted work")
+    session = _Session("meiva", "on close")
+    driver = _Driver(writes, session)
+    answers: list[bool] = []
+
+    async def closing_soon(service: DeliveryService) -> None:
+        selected = service.running_turn_id(AGENT)
+        assert selected is not None
+
+        async def user_stops() -> None:
+            if message is None:
+                answers.append(await service.request_cancel(AGENT, turn_id=selected))
+                return
+            request = InboundRequest(
+                AGENT, OriginPrincipal("agent:peer"), OperationKey("stop"), InboxKind.PEER, message
+            )
+            stopped, member = await service.interrupt_with_reason(
+                request, selected=selected, authorize=lambda _state: None
+            )
+            assert member == (inbox_id if stopped else None)
+            answers.append(stopped)
+
+        if settled:
+            driver.on_settled = user_stops
+        else:
+            session.on_close = user_stops
+
+    await _stop_during_a_turn(writes, driver, before_stop=closing_soon)
+    assert answers == [not settled]
+    assert len(_notes(writes)) == (1 if settled else 0)
 
 
 async def test_the_note_comes_first_in_one_batch_with_waiting_messages(tmp_path: Path) -> None:

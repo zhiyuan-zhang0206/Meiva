@@ -55,7 +55,8 @@ A turn cut short after it had read its input leaves the Agent one System Note
 (`invocation/settlement/stop_note.py`). The note gives the cause (restart, deploy, or an end without
 a clean stop), the time, the input, the last recorded tool call and the background work the stop
 ended. The input is not replayed. The next host delivers the note, first in one batch with the
-messages that arrived meanwhile. A turn that completed and a turn the user stopped leave no note.
+messages that arrived meanwhile. A turn that completed and a turn the user stopped leave no note,
+even when the stop came while the Host was already closing the session.
 After three such notes with no completed turn between them the Agent stays idle, and its timeline
 says so. See [the decision](../../decisions/runtime/processes/2026-12-23-every-stop-leaves-one-note.md).
 

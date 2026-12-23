@@ -73,11 +73,15 @@ class NewInputs:
 
 @dataclass(frozen=True, slots=True)
 class StoppedTurn:
-    """The turn a message stops, the first input it had taken, and its name in the open turn."""
+    """The turn a message stops, the first input it had taken, and its name in the open turn.
+
+    While its session closes, the turn ends anyway. The message then stops it only as long as the
+    Agent has not been told to resume it."""
 
     selection: str
     member: int | None
     provider_turn_id: str
+    closing: bool = False
 
 
 # meiva:note
@@ -171,8 +175,10 @@ class LaneRecords:
         stopped = self._stopped.get(agent) == turn.provider_turn_id
         record_open_turn(conn, replace(turn, inbox_ids=()) if stopped else turn)
 
-    async def cancel_turn(self, agent: UUID, provider_turn_id: str) -> None:
-        await self._write(agent, lambda conn: cancel_open_turn(conn, provider_turn_id))
+    async def cancel_turn(self, agent: UUID, provider_turn_id: str) -> bool:
+        return (
+            await self._write(agent, lambda conn: cancel_open_turn(conn, provider_turn_id)) or False
+        )
 
     async def end_turn(self, agent: UUID, provider_turn_id: str) -> None:
         def end(conn: Connection) -> None:
@@ -309,11 +315,11 @@ class LaneRecords:
                     _, stopped, member = read_delivery_interrupt(conn, inbox_id)
                     return stopped, member
                 turn = running()
-                if turn is None:
+                cancelled = turn is not None and cancel_open_turn(conn, turn.provider_turn_id)
+                if turn is None or (turn.closing and not cancelled):
                     record_delivery_interrupt(conn, inbox_id, None, None)
                     return None, None
                 record_delivery_interrupt(conn, inbox_id, turn.selection, turn.member)
-                cancel_open_turn(conn, turn.provider_turn_id)
             self._stopped[agent] = turn.provider_turn_id
             return turn.selection, turn.member
 
