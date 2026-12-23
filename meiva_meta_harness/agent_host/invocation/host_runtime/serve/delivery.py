@@ -171,7 +171,7 @@ class DeliveryService:
         it offers nothing, and its next wake tries again."""
         if state.settled:
             return
-        state.parked.update(await self._driver.startup(agent))
+        await self._driver.startup(agent)
         await self.close_left_open(agent)
         state.settled = True
 
@@ -203,8 +203,6 @@ class DeliveryService:
 
     def _stage(self, agent: UUID, state: AgentLane, fact: HostInboundFact) -> None:
         inbox_id = fact.receipt.inbox_id
-        if inbox_id in state.parked:
-            return
         if fact.kind is InboxKind.HARNESS_HANDOFF:
             handoff = (None, False) if self._active_handoff is None else self._active_handoff(agent)
             if handoff[0] == inbox_id:
@@ -522,21 +520,18 @@ class DeliveryService:
                     terminal=terminal,
                     submitted=tuple(state.offered.values()),
                 )
-                state.apply_record(record)
+                state.drop_settled(record.consumed)
                 if terminal is not None:
                     await self.close_left_open(agent)
-                if record.ambiguous:
-                    affected = set(lost)
-                    if terminal is not None:
-                        affected.update(terminal.keys)
-                    for key in affected:
-                        if (batch := state.offered.get(key)) is not None:
-                            state.parked.update(fact.receipt.inbox_id for fact in batch.members)
-                else:
-                    for key in lost:
-                        state.release(key)
-                    # A failed turn owns its lost inputs; they are not offered again.
-                    state.apply_record(record)
+                # The session may still be working on the other inputs it holds.
+                over = lost if terminal is None else lost | terminal.keys
+                uncertain = record.uncertain & state.members_of(over)
+                if uncertain:
+                    await self._records.settle_uncertain(agent, uncertain)
+                for key in lost:
+                    state.release(key)
+                # A failed turn owns its lost inputs; they are not offered again.
+                state.drop_settled(record.consumed | uncertain)
                 state.wake.set()
                 self.notify_timeline(agent)
         except Exception:
@@ -690,7 +685,7 @@ class DeliveryService:
             if not close.recorded:
                 await self._end_session(agent, state, session, close)
             await self._records.settle_stop(
-                agent, close.stop, parked=frozenset(state.parked), lost=close.lost or ()
+                agent, close.stop, uncertain=close.uncertain, lost=close.lost or ()
             )
             close.lost = ()
             await self._driver.record_unread(agent, session, close.unread)
@@ -731,13 +726,10 @@ class DeliveryService:
             submitted=tuple(state.offered.values()),
         )
         close.recorded = True
-        state.apply_record(record)
-        if record.ambiguous:
-            state.parked.update(
-                fact.receipt.inbox_id for batch in state.offered.values() for fact in batch.members
-            )
+        close.uncertain = record.uncertain
+        state.drop_settled(record.consumed)
         if close.failed:
-            close.unread = state.count_unread()
+            close.unread = state.count_unread(close.uncertain)
 
     async def _close_or_leave(
         self,
@@ -800,7 +792,7 @@ class DeliveryService:
             return False
         through = state.controls[0].through
         return not any(
-            fact.receipt.inbox_id <= through and fact.receipt.inbox_id not in state.parked
+            fact.receipt.inbox_id <= through
             for batch in state.offered.values()
             for fact in batch.members
         )

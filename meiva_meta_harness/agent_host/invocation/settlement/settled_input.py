@@ -1,29 +1,43 @@
 """Which inputs are settled: no turn takes them again.
 
 A closed turn settles the inputs it took. A turn the user stopped may leave no record that closes
-it, so the stop settles its inputs itself.
+it, so the stop settles its inputs itself. An input whose outcome the record does not tell may have
+been worked on, so it is settled too, and the timeline names it.
 """
 
 from collections.abc import Collection
+from datetime import datetime
 from sqlite3 import Connection
+from uuid import UUID
 
+from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
 from base.host.boundary.untyped import object_of
+from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
+from meiva_meta_harness.domain.timeline.mapping import normalize_utc_iso
+from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
 
 # Whether the `host_inbox` row of the surrounding query is settled.
 INPUT_IS_SETTLED = (
     "(EXISTS (SELECT 1 FROM host_projected_turn_inputs WHERE inbox_id = host_inbox.id) "
     "OR EXISTS (SELECT 1 FROM host_stopped_input WHERE inbox_id = host_inbox.id))"
 )
+# Enough of a message for its reader to recognize it.
+_EXCERPT_CHARS = 80
 
 
-def settle_stopped_inputs(conn: Connection, inbox_ids: Collection[int]) -> None:
-    """The user stopped the turn that took these inputs."""
+def settle_without_record(conn: Connection, inbox_ids: Collection[int], at: str | None) -> None:
+    """Settle inputs that the harness's record may never close, also on the timeline."""
     if not conn.in_transaction:
-        raise ValueError("Stopped inputs require the current transaction")
+        raise ValueError("Settled inputs require the current transaction")
     _ = conn.executemany(
         "INSERT INTO host_stopped_input (inbox_id) VALUES (?) ON CONFLICT DO NOTHING",
         [(inbox_id,) for inbox_id in inbox_ids],
     )
+    for inbox_id in inbox_ids:
+        _ = TimelineStoreV4().mark_inbox_completed(
+            conn, inbox_id, ended_at=at, promote_to_tail=True
+        )
 
 
 def is_settled(conn: Connection, inbox_id: int) -> bool:
@@ -34,3 +48,54 @@ def is_settled(conn: Connection, inbox_id: int) -> bool:
         ).fetchone
     )
     return row is not None
+
+
+def named_inputs(inbox_ids: Collection[int]) -> str:
+    return "inbox " + ", ".join(f"#{inbox_id}" for inbox_id in inbox_ids)
+
+
+def _shown_input(conn: Connection, agent: UUID, inbox_id: int) -> str:
+    fact = read_inbound_fact(conn, agent, inbox_id)
+    name = named_inputs((inbox_id,))
+    if fact is None or fact.kind not in (InboxKind.USER, InboxKind.PEER):
+        return name
+    text = " ".join(fact.content.split())
+    shown = text if len(text) <= _EXCERPT_CHARS else f"{text[:_EXCERPT_CHARS]}…"
+    return f"{name}: {shown}" if shown else name
+
+
+def settle_uncertain_inputs(
+    conn: Connection,
+    agent: UUID,
+    inbox_ids: Collection[int],
+    at: datetime,
+    *,
+    told: Collection[int] = (),
+) -> None:
+    """Settle the inputs whose outcome the record does not tell, and name them on the timeline.
+
+    `told` are the ones that a stop note names already."""
+    uncertain = tuple(item for item in sorted(inbox_ids) if not is_settled(conn, item))
+    shown = normalize_utc_iso(at.isoformat())
+    settle_without_record(conn, uncertain, shown)
+    untold = tuple(item for item in uncertain if item not in told)
+    if not untold:
+        return
+    listed = "\n".join(f"- {_shown_input(conn, agent, item)}" for item in untold)
+    _ = TimelineStoreV4().upsert_item(
+        conn,
+        TimelineItemWrite(
+            item_id=f"input-not-rerun:{untold[0]}",
+            kind=TimelineItemKind.SYSTEM_NOTE,
+            status=TimelineItemStatus.FAILED,
+            note_type="platform_notice",
+            source="status:failed",
+            show_timestamp=True,
+            payload=(
+                "The harness record does not tell how far the Agent got with the messages below, "
+                f"so they were not run again:\n\n{listed}\n\nCheck what was done, and send again "
+                "what is still needed."
+            ),
+            created_at=shown,
+        ),
+    )

@@ -181,7 +181,12 @@ def _scan_batch(
             "codex": f"codex:record:{session_id}",
         }[source.harness]
         gap = projection_gap(
-            source.harness, session_id, record, f"{type(error).__name__}: {error}", now
+            source.harness,
+            session_id,
+            record,
+            f"{type(error).__name__}: {error}",
+            now,
+            input_keys=None,
         )
         return RecordScan(gaps=(gap,))
     match context:

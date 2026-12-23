@@ -11,8 +11,15 @@ Antigravity transcript and its input-link ledger, or a sealed Meiva Harness
 checkpoint. Terminal and compaction events wake the projector. The projector
 validates the record identity and writes `host_projected_turns`. When a writer has
 exited, startup and close also project interrupted spans whose input attribution
-survived. A record gap leaves the affected offered inbox members pending for
-inspection and allows unrelated inputs to continue.
+survived.
+
+A record gap names the inputs whose turn it covers, or covers the whole record when that cannot be
+read. An offered input that a gap covers may have been worked on. Once its turn or its session is
+over, it is settled without a turn (`host_stopped_input`), and the timeline names it: in the stop
+note of its turn, or in one item that lists such inputs. It is not offered again. Other inputs
+continue: those that the record does not hold are offered to the next session. At startup, a whole
+record counts only for the session that the previous Host had bound, because it handed its last
+inputs to no other.
 
 ## Attached sessions
 

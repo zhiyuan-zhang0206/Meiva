@@ -112,7 +112,7 @@ _STOP = TurnStop(StopCause.SESSION, fixed_now().isoformat())
 
 async def _stop_a_session(writes: HostLocalWrites) -> None:
     await LaneRecords(writes, fixed_now).settle_stop(
-        AGENT, _STOP, parked=frozenset(), lost=("a background command",)
+        AGENT, _STOP, uncertain=frozenset(), lost=("a background command",)
     )
 
 

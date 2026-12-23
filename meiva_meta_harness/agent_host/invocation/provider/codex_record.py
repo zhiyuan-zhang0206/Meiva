@@ -548,6 +548,7 @@ def scan_codex_context(
                     f"codex:turn:{turn.turn}",
                     f"{type(error).__name__}: {error}",
                     now,
+                    input_keys=tuple(turn.inputs),
                 )
             )
     return RecordScan(tuple(turns), tuple(gaps))
@@ -565,6 +566,7 @@ def scan_codex_record(
             f"codex:record:{session_id}",
             f"{type(error).__name__}: {error}",
             now,
+            input_keys=None,
         )
         return None, RecordScan((), (gap,))
     if analysis is None:

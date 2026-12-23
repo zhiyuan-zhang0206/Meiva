@@ -18,7 +18,9 @@ and the Agent was told to resume it.
    accepts the stop. It also ends their messages on the timeline, because no record may ever do it.
    One stop fixes the inputs once: a message that the turn reads afterwards is not stopped with it and
    is offered again when no record holds it.
-2. **An input is settled when a projected turn holds it or a stop recorded it.** The lane, the
+2. **An input is settled when a projected turn holds it or a stop recorded it.** (Since
+   [a gap holds only the inputs it names](2026-12-23-a-gap-holds-only-the-inputs-it-names.md), an
+   input whose outcome is uncertain is recorded in the same table.) The lane, the
    recovery of a new Host and the count of waiting inputs at a harness switch read this one rule
    (`invocation/settlement/settled_input.py`).
 3. **The record still counts when it arrives.** The projected turn takes the inputs as before and

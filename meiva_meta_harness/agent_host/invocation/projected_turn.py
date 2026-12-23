@@ -35,8 +35,6 @@ class ProjectedTurnFailure(StrEnum):
     PROVIDER_FAILED = "provider_failed"
 
 
-_INPUT_REF = "input:"
-
 type ProjectedHarness = RecordHarness | Literal["meiva"]
 type HostProviderStatus = Literal["refused", "permission_denied", "limit_reached"]
 
@@ -153,24 +151,23 @@ class ProjectedTurn:
 
 @dataclass(frozen=True, slots=True)
 class ProjectionGap:
-    """A record range the projector could not read, recorded without blocking."""
+    """A record range the projector could not read, recorded without blocking.
+
+    `input_keys` are the inputs whose turn is in that range. None says that the range is the whole
+    record, so that any input handed to the session can be in it.
+    """
 
     harness: ProjectedHarness
     session_id: str | None
     source_ref: str
     detail: str
     observed_at: str
+    input_keys: tuple[str, ...] | None
 
     def __post_init__(self) -> None:
         if not self.source_ref or not self.detail:
             raise ValueError("A projection gap needs its raw-record reference and detail")
         _ = normalize_projected_timestamp(self.observed_at, "observed_at")
-
-    @property
-    def unfinished_input(self) -> str | None:
-        """The key of the read input whose turn has no recorded end."""
-        ref = self.source_ref
-        return ref.removeprefix(_INPUT_REF) if ref.startswith(_INPUT_REF) else None
 
     @property
     def gap_key(self) -> str:
@@ -186,23 +183,17 @@ def projection_gap(
     source_ref: str,
     detail: str,
     now: datetime,
+    *,
+    input_keys: tuple[str, ...] | None,
 ) -> ProjectionGap:
     observed = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
     return ProjectionGap(
-        harness, session_id, source_ref, detail or "unreadable record", observed.isoformat()
-    )
-
-
-def unfinished_input_gap(
-    harness: ProjectedHarness, session_id: str | None, key: str, now: datetime
-) -> ProjectionGap:
-    return projection_gap(
         harness,
         session_id,
-        f"{_INPUT_REF}{key}",
-        "The host ended while the Agent was working on a message, so that turn has no final reply. "
-        "The message was not run again.",
-        now,
+        source_ref,
+        detail or "unreadable record",
+        observed.isoformat(),
+        input_keys,
     )
 
 
@@ -241,6 +232,8 @@ class RecordScan:
     gaps: tuple[ProjectionGap, ...] = ()
     calls: tuple[CallUsage, ...] = ()
     """Model calls the record holds beside its turns; an external harness's turns carry their own."""
+    unfinished: tuple[str, ...] = ()
+    """The keys of read inputs whose turn has no recorded end, in a record without a writer."""
 
 
 def normalize_projected_timestamp(value: str | None, name: str) -> str | None:

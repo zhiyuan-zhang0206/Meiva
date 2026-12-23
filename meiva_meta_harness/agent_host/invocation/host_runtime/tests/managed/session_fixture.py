@@ -85,9 +85,8 @@ class FixtureSessionDriver:
     def __init__(self, session: FixtureSession) -> None:
         self.session = session
 
-    async def startup(self, agent: UUID) -> tuple[int, ...]:
+    async def startup(self, agent: UUID) -> None:
         del agent
-        return ()
 
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
         del agent, first
@@ -182,9 +181,8 @@ class ScriptedDriver:
     def __init__(self, session: ScriptedSession) -> None:
         self.session = session
 
-    async def startup(self, agent: UUID) -> tuple[int, ...]:
+    async def startup(self, agent: UUID) -> None:
         del agent
-        return ()
 
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
         await self.session.start()

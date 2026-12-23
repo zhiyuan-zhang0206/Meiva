@@ -26,6 +26,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_for_inbox,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.settled_input import named_inputs
 from meiva_meta_harness.domain.inbox import sqlite_store
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -123,16 +124,17 @@ def _last_tool_call(conn: Connection, turn: OpenTurn) -> str | None:
 def _note_text(
     stop: TurnStop,
     *,
-    interrupted: int | None,
+    interrupted: tuple[int, ...],
     earlier: int,
     tool_call: str | None,
     lost: tuple[str, ...],
 ) -> str:
     parts = [_CAUSES[stop.cause].format(at=_shown_time(stop.at))]
-    if interrupted is not None:
+    if interrupted:
+        inputs = "input" if len(interrupted) == 1 else "inputs"
         parts.append(
-            f"You were working on inbox #{interrupted}. That turn was interrupted and its input "
-            "will not be replayed."
+            f"You were working on {named_inputs(interrupted)}. That turn was interrupted and its "
+            f"{inputs} will not be replayed."
         )
         if earlier:
             parts.append(
@@ -159,15 +161,18 @@ def _note_text(
     return wrap_system_note("\n\n".join(parts))
 
 
-def _interrupted_input(conn: Connection, turn: OpenTurn, parked: Collection[int]) -> int | None:
-    """The first input of `turn` that was read, is not answered, and will not be offered again."""
-    for inbox_id in sorted(turn.inbox_ids):
+def _interrupted_inputs(
+    conn: Connection, turn: OpenTurn, uncertain: Collection[int]
+) -> tuple[int, ...]:
+    """The inputs of `turn` that were read, are not answered, and will not be offered again."""
+
+    def interrupted(inbox_id: int) -> bool:
         closed = read_projected_turn_for_inbox(conn, inbox_id)
-        if closed is None and inbox_id in parked:
-            return inbox_id
-        if closed is not None and closed.status is ProjectedTurnStatus.INTERRUPTED:
-            return inbox_id
-    return None
+        if closed is None:
+            return inbox_id in uncertain
+        return closed.status is ProjectedTurnStatus.INTERRUPTED
+
+    return tuple(inbox_id for inbox_id in sorted(turn.inbox_ids) if interrupted(inbox_id))
 
 
 def _notes_since_a_completed_turn(conn: Connection) -> int:
@@ -191,35 +196,11 @@ def _notes_since_a_completed_turn(conn: Connection) -> int:
             raise ValueError("Malformed stop note count")
 
 
-def explains_inputs(conn: Connection, inbox_ids: Collection[int]) -> bool:
-    """Whether a stop note, or the end of the notes, already tells what became of these inputs.
-
-    A note names the first input of its turn. The turn's other inputs lie between that input and
-    the note itself.
-    """
-    if not inbox_ids:
-        return False
-    row = object_of(
-        conn.execute(
-            """
-            SELECT EXISTS (
-                SELECT 1 FROM host_inbox WHERE principal = ?1 AND operation_key GLOB ?2 || '*'
-                    AND CAST(substr(operation_key, length(?2) + 1) AS INTEGER) <= ?3 AND id > ?3
-            ) OR EXISTS (
-                SELECT 1 FROM timeline_items WHERE item_id = ?4 || ?3
-            )
-            """,
-            (_PRINCIPAL.value, _TURN_KEY, min(inbox_ids), _ENDED_ITEM),
-        ).fetchone
-    )
-    return row == (1,)
-
-
-def _say_the_agent_stays_idle(conn: Connection, inbox_id: int, at: str) -> None:
+def _say_the_agent_stays_idle(conn: Connection, inputs: tuple[int, ...], at: str) -> None:
     _ = TimelineStoreV4().upsert_item(
         conn,
         TimelineItemWrite(
-            item_id=f"{_ENDED_ITEM}{inbox_id}",
+            item_id=f"{_ENDED_ITEM}{inputs[0]}",
             kind=TimelineItemKind.SYSTEM_NOTE,
             status=TimelineItemStatus.FAILED,
             note_type="platform_notice",
@@ -227,7 +208,8 @@ def _say_the_agent_stays_idle(conn: Connection, inbox_id: int, at: str) -> None:
             show_timestamp=True,
             payload=(
                 f"This Agent's work was interrupted {MAX_STOP_NOTES_IN_A_ROW + 1} times in a row "
-                "without a completed turn, so it was not started again. Send a message to continue."
+                f"without a completed turn, the last time on {named_inputs(inputs)}, so it was not "
+                "started again. Send a message to continue."
             ),
             created_at=at,
         ),
@@ -239,26 +221,26 @@ def settle_stop(
     agent: UUID,
     stop: TurnStop,
     *,
-    parked: Collection[int],
+    uncertain: Collection[int],
     lost: tuple[str, ...] = (),
-) -> None:
+) -> tuple[int, ...]:
     """Queue the note a stop owes the Agent, and drop the stopped turn it was owed for.
 
-    `parked` are the read inputs that have no readable record and are not offered again. `lost` is
-    the background work the stop ended.
+    `uncertain` are the inputs whose outcome the record does not tell. `lost` is the background work
+    the stop ended. Returns the inputs that the note, or the end of the notes, names.
     """
     turn = read_open_turn(conn)
     stopped = turn if turn is not None and turn.stop is not None else None
     stop = stop if stopped is None or stopped.stop is None else stopped.stop
-    interrupted = None if stopped is None else _interrupted_input(conn, stopped, parked)
+    interrupted = () if stopped is None else _interrupted_inputs(conn, stopped, uncertain)
     drop_stopped_turn(conn)
-    if interrupted is None and not lost:
-        return
+    if not interrupted and not lost:
+        return ()
     earlier = _notes_since_a_completed_turn(conn)
-    if interrupted is not None and earlier >= MAX_STOP_NOTES_IN_A_ROW:
+    if interrupted and earlier >= MAX_STOP_NOTES_IN_A_ROW:
         _say_the_agent_stays_idle(conn, interrupted, stop.at)
-        return
-    operation = f"{_WORK_KEY}{stop.at}" if interrupted is None else f"{_TURN_KEY}{interrupted}"
+        return interrupted
+    operation = f"{_TURN_KEY}{interrupted[0]}" if interrupted else f"{_WORK_KEY}{stop.at}"
     request = InboundRequest(
         agent=agent,
         principal=_PRINCIPAL,
@@ -276,3 +258,4 @@ def settle_stop(
     decision = _decide_inbound(receipt, request)
     if isinstance(decision, Insert):
         _ = sqlite_store.insert_inbound(conn, request, digest=decision.digest)
+    return interrupted

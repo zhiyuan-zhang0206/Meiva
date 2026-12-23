@@ -54,7 +54,6 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     TurnObservation,
     observe_meiva_turn,
     projection_gap,
-    unfinished_input_gap,
 )
 from meiva_meta_harness.agent_host.invocation.provider.context_window import (
     ContextWindow,
@@ -118,6 +117,7 @@ class MeivaHarnessSessions:
         observations: dict[str, TurnObservation] = {}
         gaps: list[ProjectionGap] = []
         calls: list[CallUsage] = []
+        unfinished: list[str] = []
         now = self._clock.now()
         for start in range(0, len(keys), RECORD_BATCH_LIMIT):
             batch_keys = tuple(keys[start : start + RECORD_BATCH_LIMIT])
@@ -136,19 +136,20 @@ class MeivaHarnessSessions:
                     ),
                 )
             except (OSError, SubprocessError, ValueError) as error:
-                gaps.append(projection_gap("meiva", session_id, "records", str(error), now))
+                gaps.append(
+                    projection_gap(
+                        "meiva", session_id, "records", str(error), now, input_keys=batch_keys
+                    )
+                )
                 continue
             calls.extend(batch.calls)
             for committed in batch.turns:
                 observation = observe_meiva_turn(committed)
                 observations[observation.turn_key] = observation
             if not writer_alive:
-                gaps.extend(
-                    unfinished_input_gap("meiva", session_id, key, now)
-                    for key in batch.consumed_without_final
-                )
+                unfinished.extend(batch.consumed_without_final)
         turns = sorted(observations.values(), key=lambda item: item.result.checkpoint_id or "")
-        return RecordScan(tuple(turns), tuple(gaps), tuple(calls))
+        return RecordScan(tuple(turns), tuple(gaps), tuple(calls), tuple(unfinished))
 
     async def open_session(self, agent: UUID) -> HarnessSession:
         config = self._configs(agent)

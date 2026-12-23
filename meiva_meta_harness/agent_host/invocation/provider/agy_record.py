@@ -476,6 +476,7 @@ def scan_agy_context(
                     f"agy:turn:{_provider_turn_id(turn)}",
                     f"{type(error).__name__}: {error}",
                     now,
+                    input_keys=tuple(turn.turn.inputs),
                 )
             )
     return RecordScan(tuple(turns), tuple(gaps))
@@ -501,6 +502,7 @@ def scan_agy_record(
             f"agy:record:{session_id}",
             f"{type(error).__name__}: {error}",
             now,
+            input_keys=None,
         )
         return None, RecordScan((), (gap,))
     if analysis is None:

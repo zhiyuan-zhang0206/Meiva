@@ -176,7 +176,8 @@ def test_codex_conflicting_native_receipt_is_an_observable_gap(tmp_path: Path, f
     _write(tmp_path, _SESSION, (header, start, user, extra, reply, terminal))
     _, scan = scan_codex_record(tmp_path, _SESSION, (_KEY,), now=_NOW, writer_alive=True)
     assert scan.turns == ()
-    assert scan.gaps
+    [gap] = scan.gaps
+    assert gap.input_keys in ((_KEY,), None)
 
 
 def test_a_rollout_may_grow_but_not_shrink_while_it_is_read(tmp_path: Path) -> None:
