@@ -83,7 +83,7 @@ class LiveTurn:
     work: dict[str, TimelineItem] = field(default_factory=dict)
     finished: asyncio.Event = field(default_factory=asyncio.Event)
     # Set once the user stops the turn; done when a crash can no longer resume it.
-    stop_saved: asyncio.Future[None] | None = None
+    stop_saved: asyncio.Future[bool] | None = None
     steps: ProviderWorkSteps | None = None
     drafts: ProviderReplyDrafts | None = None
     stream_revs: dict[str, str] = field(default_factory=dict)

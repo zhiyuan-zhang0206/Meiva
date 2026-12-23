@@ -574,7 +574,7 @@ class DeliveryService:
         state.controls.append(Compact(operation_key, through))
         state.wake.set()
 
-    def _begin_stop(self, agent: UUID, selection: str) -> asyncio.Future[None] | None:
+    def _begin_stop(self, agent: UUID, selection: str) -> asyncio.Future[bool] | None:
         """Stop this turn; None when it does not run. Asking again changes nothing.
 
         The result is done once a crash can no longer resume the turn, or fails with the write."""
@@ -598,10 +598,10 @@ class DeliveryService:
         state: AgentLane,
         session: HarnessSession,
         active: LiveTurn,
-        saved: asyncio.Future[None],
+        saved: asyncio.Future[bool],
     ) -> None:
         try:
-            await asyncio.shield(saved)
+            _ = await asyncio.shield(saved)
         except Exception:
             # Whoever asked hears of it too. The turn stops all the same.
             logger.opt(exception=True).warning("Could not record a stop for agent {}", agent)
@@ -627,10 +627,14 @@ class DeliveryService:
         self, agent: UUID, *, turn_id: str, authorize: HostScopeCheck | None = None
     ) -> bool:
         await self._records.check_managed(agent, authorize)
+        state = self._lane(agent)
+        if state.closing and state.active is not None and state.active.selection == turn_id:
+            # The turn ends anyway. The stop still decides that the Agent is not told to resume it.
+            return await self._records.cancel_turn(agent, state.active.provider_turn_id)
         saved = self._begin_stop(agent, turn_id)
         if saved is None:
             return False
-        await asyncio.shield(saved)
+        _ = await asyncio.shield(saved)
         return True
 
     async def interrupt_with_reason(
@@ -639,11 +643,14 @@ class DeliveryService:
         agent = request.agent
 
         def running() -> StoppedTurn | None:
-            active = self._active(agent)
+            state = self._lane(agent)
+            active = state.active
             if active is None or active.selection != selected:
                 return None
             member = min(active.members, default=None)
-            return StoppedTurn(active.selection, member, active.provider_turn_id)
+            return StoppedTurn(
+                active.selection, member, active.provider_turn_id, closing=state.closing
+            )
 
         async def accept() -> tuple[str | None, int | None]:
             stopped, member = await self._records.accept_interrupt(

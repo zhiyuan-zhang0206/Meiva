@@ -141,14 +141,15 @@ def stop_open_turn(conn: Connection, stop: TurnStop) -> None:
     )
 
 
-def cancel_open_turn(conn: Connection, provider_turn_id: str) -> None:
-    """The user stopped `provider_turn_id`, so its inputs are not resumed. A turn that ended
-    meanwhile stays closed."""
-    _ = conn.execute(
-        "UPDATE host_open_turn SET inbox_ids = '[]' "
-        "WHERE provider_turn_id = ? AND stop_cause IS NULL",
+def cancel_open_turn(conn: Connection, provider_turn_id: str) -> bool:
+    """The user stopped `provider_turn_id`, so its inputs are not resumed, also when the Host is
+    already ending the turn for its own cause. False when the turn has no row any more: it ended,
+    or the Agent has been told to resume it."""
+    cancelled = conn.execute(
+        "UPDATE host_open_turn SET inbox_ids = '[]' WHERE provider_turn_id = ?",
         (provider_turn_id,),
     )
+    return cancelled.rowcount > 0
 
 
 def drop_stopped_turn(conn: Connection) -> None:
