@@ -118,10 +118,6 @@ def _peer_refused() -> JSONAnswer:
     return 403, reply.model_dump_json(exclude_none=True).encode(), _JSON_CONTENT
 
 
-def _placement_changed() -> JSONAnswer:
-    return _error_answer(409, "user placement has changed")
-
-
 class UserReplyVerificationError(PeerContractError):
     pass
 

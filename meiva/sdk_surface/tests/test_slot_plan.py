@@ -19,7 +19,6 @@ from meiva.sdk_surface.installation import (
     SkillProvider,
 )
 from meiva.sdk_surface.pure.plans.installation.attempt_plan import (
-    attempt_cleared,
     attempt_marked,
     load_failure,
 )
@@ -147,14 +146,3 @@ def test_marking_an_attempt_on_an_empty_slot_wraps_nothing() -> None:
 
 def test_an_attempt_already_marked_is_not_marked_again() -> None:
     assert attempt_marked(Loading()) is None
-
-
-def test_clearing_an_attempt_gives_the_slot_back_to_the_installation_it_wrapped() -> None:
-    installation = _installation()
-    assert attempt_cleared(Loading(installation)) == SlotWrite(installation)
-    assert attempt_cleared(Loading()) == SlotWrite(None)
-
-
-def test_clearing_where_no_attempt_is_marked_writes_nothing() -> None:
-    assert attempt_cleared(None) is None
-    assert attempt_cleared(_installation()) is None

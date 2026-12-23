@@ -373,7 +373,6 @@
     "meiva_meta_harness/cli/commands/extensions/parsers/mcp.py": 8,
     "meiva_meta_harness/cli/commands/extensions/plans/mcp_server_spec.py": 1,
     "meiva_meta_harness/cli/commands/host_lifecycle.py": 1,
-    "meiva_meta_harness/cli/commands/host_render/spec.py": 11,
     "meiva_meta_harness/cli/commands/observability/logs.py": 2,
     "meiva_meta_harness/cli/database/host_node.py": 13,
     "meiva_meta_harness/cli/database/runtime.py": 9,

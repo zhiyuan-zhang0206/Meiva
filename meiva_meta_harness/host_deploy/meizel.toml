@@ -3,7 +3,6 @@ exports = ["__init__.py", "config.py", "contracts.py", "fs_ops.py", "launchd.py"
 [uses]
 "__init__.py" = ["config.py", "contracts.py", "deploy_prune.py", "fs_ops.py", "launchd.py", "meiva_entry.py", "node_deploy.py", "plist.py", "release_build.py", "shared_pools.py", "staging.py", "updater.py"]
 "contracts.py" = ["config.py"]
-"deploy_inputs.py" = ["fs_ops.py"]
 "deploy_prune.py" = ["contracts.py", "fs_ops.py", "shared_pools.py"]
 "fs_ops.py" = ["contracts.py"]
 "launchd.py" = ["contracts.py"]

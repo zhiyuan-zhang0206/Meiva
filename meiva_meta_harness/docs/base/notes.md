@@ -17,9 +17,6 @@ file into a typed `Note`, the model behind the memory indexer. The delimiter sca
 - `normalize_tags(raw)` — tags are a string list and nothing else: a bare
   string is wrapped, a list keeps only its string elements, anything else is
   `()`.
-- `meiva/support/packages/note_files.py:walk_notes(root, skip_names=..., warnings=...)` — the shell: yields
-  `(path, note)` in sorted order, reading each file whole; unreadable files surface as warnings,
-  reserved names and non-notes are skipped silently.
 
 ## Notes
 

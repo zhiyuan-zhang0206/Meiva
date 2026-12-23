@@ -10,7 +10,6 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.host.permissions_helper.grants.catalog import (
     CATALOG,
-    ITEMS_BY_ID,
     Grant,
     PermissionItem,
     RequestMode,
@@ -246,7 +245,3 @@ def remember(report: GateReport, *, deferred: bool, path: Path) -> OnboardingRec
     record = OnboardingRecord.from_report(report, deferred=deferred and not report.complete)
     write_record(record, path)
     return record
-
-
-def item_for(item_id: str) -> PermissionItem:
-    return ITEMS_BY_ID[item_id]

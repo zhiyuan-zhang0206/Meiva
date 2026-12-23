@@ -8,8 +8,7 @@ unchanged.
 `registry.media_types_for_model()` resolves one answer in order: a registered
 core or provider model's `ModelSpec.media_types`; an unregistered provider's
 `ProviderBinding.vision` (image-only); then the core `_VISION_MODEL_PREFIXES`
-fallback (image-only). No match is text-only. `model_supports_vision()` is the
-message-endpoint image gate derived from that result. The resolution lives on
+fallback (image-only). No match is text-only. The resolution lives on
 the `base.api_contracts.harness.model.model_catalog` data leaf (factory re-exports it), so importing it
 does not pull the LangChain-backed factory — the exec child's boot-path media
 gate relies on that.

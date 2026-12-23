@@ -3,13 +3,12 @@ from __future__ import annotations
 from typing import Any, cast
 
 from meiva_meta_harness.host.permissions_helper.client import (
-    HelperAtSocket,
     HelperFactory,
     PermissionsHelperClient,
     PingResult,
 )
 
-__all__ = ["ScriptedHelper", "scripted_at", "serve"]
+__all__ = ["ScriptedHelper", "serve"]
 
 
 class ScriptedHelper:
@@ -35,8 +34,3 @@ class ScriptedHelper:
 def serve(helper: ScriptedHelper | PermissionsHelperClient) -> HelperFactory:
     client = cast(PermissionsHelperClient, helper)
     return lambda: client
-
-
-def scripted_at(helper: ScriptedHelper | PermissionsHelperClient) -> HelperAtSocket:
-    client = cast(PermissionsHelperClient, helper)
-    return lambda _socket_path: client

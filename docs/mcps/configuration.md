@@ -13,10 +13,9 @@ key is `display`, and its value must be a JSON boolean.
 Unknown keys, non-object maps and non-boolean values raise `MCPError` through
 the shared `meiva/mcps/config.py:validate_requirements` boundary before host probes.
 
-`assert_requirements()` blocks connection when a requested host capability is
-unavailable. The inventory panel's `server_capability()` returns a false verdict
-for that expected absence, but propagates invalid declarations as operation
-failures. Enabling an invalid declaration cannot write either inventory overlay.
+The MCP daemon refuses to connect a server whose requirement the host cannot meet
+(`meiva/mcps/plan.py:unmet_requirement`); invalid declarations fail as operation errors.
+Enabling an invalid declaration cannot write either inventory overlay.
 `meiva mcp list` validates all declarations before printing inventory, and
 `meiva mcp enable` validates the named declaration before writing its overlay.
 These CLI checks do not probe host capabilities, and an override for a not-yet

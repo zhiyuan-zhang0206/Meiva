@@ -7,9 +7,8 @@ write transaction (`AGENT_DB.write(path, ...)`); it opens no connection and chec
 - `preview.py` owns the unread-notification preview: Markdown markers and link targets go,
   whitespace collapses, and the result is cut to `PREVIEW_LIMIT` with an ellipsis. The caller
   first strips the visibility prefix with `base.agents.messages.reply_intent`.
-- `latest_publication_id` and `latest_publication_seq` read the sequence of the newest
-  user-facing assistant message; the latter is the host chat view's unread mark (a publication
-  past the seen sequence). `timeline_head_seq` is the newest timeline item's sequence of any kind
+- `latest_publication_seq` reads the sequence of the newest user-facing assistant message; it is
+  the host chat view's unread mark (a publication past the seen sequence). `timeline_head_seq` is the newest timeline item's sequence of any kind
   and bounds AdvanceSeen. Read state stores `seen_seq`, not a publication id.
 - An append raises `PublicationIdExhaustedError` before any write when the newest item sequence
   reaches `MAX_PUBLICATION_ID`.

@@ -74,22 +74,9 @@ def agy_provider_status(stop_reason: AgyTerminalReason | None) -> HostProviderSt
             return None
 
 
-def agy_input_ledger(path: Path) -> Ledger:
-    ledger_path = inputs_path(path)
-    _require_local_journal(ledger_path)
-    return load_ledger(ledger_path, max_bytes=MAX_BLOCK_BYTES)
-
-
 def _require_local_journal(path: Path) -> None:
     if path.resolve(strict=True) != path or path.stat().st_size > MAX_BLOCK_BYTES:
         raise AgyHostRecordError("Antigravity input journal is not locally verifiable")
-
-
-def agy_sent_input(ledger: Ledger, input_key: str) -> SentInput:
-    matches = [entry for entry in ledger.sent if entry.key == input_key]
-    if len(matches) != 1 or input_key in ledger.dropped:
-        raise AgyHostRecordError("Antigravity has no unique current input journal entry")
-    return matches[0]
 
 
 def _foreground_rows(
@@ -188,23 +175,6 @@ def _planner_blocks(planners: Sequence[RecordRow]) -> tuple[str, ...]:
         text.strip()
         for row in planners
         if isinstance(text := row.fields.get("content"), str) and text.strip()
-    )
-
-
-def has_agy_current_bound_input(path: Path, start: int, prompt: RecordRow, key: str) -> bool:
-    try:
-        ledger = agy_input_ledger(path)
-        sent = agy_sent_input(ledger, key)
-    except (OSError, ValueError, AgyHostRecordError):
-        return False
-    refs = [bound for bound in ledger.bound_entries() if bound.key == key]
-    return (
-        len(refs) == 1
-        and refs[0].offset == start
-        and ledger.bound.get(start) == key
-        and refs[0].row_digest == input_row_digest(prompt.fields)
-        and sent.min_offset <= start
-        and answers(prompt.fields, sent)
     )
 
 

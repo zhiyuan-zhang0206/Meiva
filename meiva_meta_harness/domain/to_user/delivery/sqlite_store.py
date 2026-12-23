@@ -43,21 +43,12 @@ class StoredPublication:
     replayed: bool = False
 
 
-def latest_publication_id(conn: sqlite3.Connection) -> int:
-    return _STORE.latest_assistant_message_seq(conn, user_facing_only=True)
-
-
 def latest_publication_seq(conn: sqlite3.Connection) -> int:
     return _STORE.latest_assistant_message_seq(conn, user_facing_only=True)
 
 
 def timeline_head_seq(conn: sqlite3.Connection) -> int:
     return _STORE.latest_item_seq(conn)
-
-
-def has_publication_reference(conn: sqlite3.Connection, reference: str) -> bool:
-    """Check an assistant message publication key, item_id, or seq for a quotable body."""
-    return _STORE.has_publication_reference(conn, reference)
 
 
 def append_inline_publication(

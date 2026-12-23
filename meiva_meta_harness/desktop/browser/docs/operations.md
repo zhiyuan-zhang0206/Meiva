@@ -11,25 +11,9 @@ the operating choices below do not redefine either component.
   keeper loop, stops with it (SIGTERM, then kill after the shutdown ceiling), and a dead child
   makes the unit exit non-zero so launchd respawns both; an adopted Chrome is untouched.
   A machine installs one `browser` launchd unit and no separate `browser-mcp` sidecar.
-- **Profile source — fresh vs. seeded from your daily Chrome**: the dedicated
-  profile is normally created empty, so the agent signs in to every site itself.
-  `meiva_meta_harness/desktop/browser/profile.py:ensure_browser_profile` can instead seed it by
-  **copying your daily Chrome profile** (macOS `~/Library/Application Support/Google/Chrome`,
-  Linux `~/.config/google-chrome`) into `$MEIVA_HOME/chrome-profile/` when the profile is
-  still absent **and** a human is at the TTY. Copying
-  hands the agent your full logged-in identity (cookies, sessions, saved
-  passwords, signed-in accounts) so it acts as you without a re-login — a security
-  trade-off, so it is opt-in behind an explicit confirmation and the default is a
-  fresh profile. The copy excludes lock/socket files (`Singleton*`) and
-  regenerable caches, reports its size first, and refuses while Chrome is still
-  running (copying live SQLite risks a corrupt import — quit Chrome and retry).
-  **Guardrails**: any existing profile directory is never touched, including an
-  empty or partial first copy (idempotent across restarts; a large logged-in
-  profile survives every restart); non-interactive
-  paths never prompt and
-  always take the fresh default; a host with no daily Chrome degrades silently to
-  fresh. Its caller was the retired legacy cluster lifecycle CLI's first start;
-  nothing in the tree calls it now.
+- **Profile**: the dedicated profile at `$MEIVA_HOME/chrome-profile/` starts empty and
+  is separate from the daily Chrome profile; the user signs it in once. An existing profile
+  directory is never overwritten or cleared.
 - **Capability and readiness:** consult the [browser gating owner](../../../docs/services/agent_runner_side/browser/browser/gating.md).
   On macOS, a waiting session
   needs the service account's active GUI login and readable login Keychain;

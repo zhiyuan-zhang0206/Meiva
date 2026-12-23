@@ -7,8 +7,6 @@ import pytest
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import (
     PublicationKeyConflictError,
     append_inline_publication,
-    has_publication_reference,
-    latest_publication_id,
     latest_publication_seq,
 )
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
@@ -37,12 +35,7 @@ def test_inline_publication_writes_assistant_message_and_replays() -> None:
         suggestions=("Continue",),
     )
     assert replay == replace(first, replayed=True)
-    assert latest_publication_id(conn) == first.id == 1
-    assert latest_publication_seq(conn) == 1
-    assert has_publication_reference(conn, "display:1")
-    assert has_publication_reference(conn, "pub:display:1")
-    assert has_publication_reference(conn, "1")
-    assert not has_publication_reference(conn, "01")
+    assert latest_publication_seq(conn) == first.id == 1
     assert first.content == "Hello user"
 
 

@@ -43,15 +43,6 @@ def _wrapped(fn: object) -> Callable[..., object] | None:
     return inner
 
 
-def strip_recorders(current: Callable[..., object]) -> Callable[..., object]:
-    while is_recorder(current):
-        inner = _wrapped(current)
-        if inner is None:
-            raise TypeError(f"the recorder {current!r} carries no __wrapped__ to strip")
-        current = inner
-    return current
-
-
 # meiva:note
 # What an uninstall puts back at a target: the callable the recorder wraps, or None when the
 # target holds no recorder any more (replaced or removed since), which is then left alone.

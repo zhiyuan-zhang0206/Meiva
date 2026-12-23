@@ -50,18 +50,6 @@ def _row_tuple(row: object) -> tuple[object, ...]:
     return row
 
 
-def _cell_int(value: object) -> int:
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(f"expected integer SQLite cell, got {type(value).__name__}")
-    return value
-
-
-def _cell_float(value: object) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise TypeError(f"expected float SQLite cell, got {type(value).__name__}")
-    return float(value)
-
-
 def _cell_str(value: object) -> str:
     if not isinstance(value, str):
         raise TypeError(f"expected string SQLite cell, got {type(value).__name__}")

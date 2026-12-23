@@ -112,15 +112,6 @@ def peer_headers(bearer_token: str | None) -> dict[str, str]:
     return headers
 
 
-def _read_error_body(response: httpx.Response, limit: int) -> bytes:
-    raw = bytearray()
-    for part in response.iter_bytes(chunk_size=65536):
-        if len(raw) + len(part) > limit:
-            break
-        raw.extend(part)
-    return bytes(raw)
-
-
 async def read_peer_error_body(response: httpx.Response, limit: int) -> bytes:
     raw = bytearray()
     async for part in response.aiter_bytes(chunk_size=65536):

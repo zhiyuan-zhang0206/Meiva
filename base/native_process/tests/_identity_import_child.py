@@ -44,7 +44,6 @@ sys.stdout.write(
                 name
                 for name, present in (
                     ("pid_starttime_ticks", hasattr(package, "pid_starttime_ticks")),
-                    ("native_boot_id", hasattr(package, "native_boot_id")),
                     ("process_birth_key", hasattr(package, "process_birth_key")),
                 )
                 if present

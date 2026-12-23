@@ -58,9 +58,6 @@ type LiveScheduleWork = Callable[[UUID], Awaitable[tuple[BackgroundItem, ...]]]
 type _WorkerStamp = tuple[int, int, int, int]
 type _CachedWorker = LiveSubagent | None
 type _WorkerCacheEntry = tuple[_WorkerStamp, _CachedWorker, AttachedRunStatus | None]
-type _LocalGraphKey = (
-    UUID | tuple[str, UUID, str] | tuple[str, UUID, int] | tuple[str, UUID, str, int]
-)
 
 
 def _worker_db_stamp(agent_state_dir: Path, agent: UUID) -> _WorkerStamp | None:

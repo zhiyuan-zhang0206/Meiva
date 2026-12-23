@@ -14,7 +14,7 @@ from base.paths import meiva_home
 from meiva_harness.lm import provider_api
 from meiva_harness.lm.catalog import CatalogBuilder, ModelCatalog
 from meiva_harness.lm.compat import stop
-from meiva_harness.lm.factory import build_chat_model, model_supports_vision, provider_key_of_model
+from meiva_harness.lm.factory import build_chat_model, provider_key_of_model
 from meiva_harness.lm.provider_api import ProviderBinding, ProviderContribution
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.lm.providers.fake_provider import (
@@ -380,23 +380,6 @@ def test_bound_build_preserves_fallback_identity_and_effort(
     assert contexts[0].media_resolution == "high"
     assert contexts[0].media_thinking_level == "low"
     assert contexts[0].base_url == "https://example.com/v1"
-
-
-def test_vision_flag_drives_image_gate() -> None:
-    catalog = catalog_of(fake_provider(prefix="testv-", model="testv-1", vision=True))
-
-    assert model_supports_vision("testv-unregistered", catalog=catalog)
-    assert not model_supports_vision("testp-9", catalog=catalog)
-
-
-def test_registered_plugin_model_vision_overrides_binding() -> None:
-    catalog = catalog_of(
-        fake_provider(prefix="testvtrue-", model="testvtrue-1", vision=False, model_vision=True),
-        fake_provider(prefix="testvfalse-", model="testvfalse-1", vision=True, model_vision=False),
-    )
-
-    assert model_supports_vision("testvtrue-1", catalog=catalog)
-    assert not model_supports_vision("testvfalse-1", catalog=catalog)
 
 
 def test_duplicate_prefix_rejected() -> None:

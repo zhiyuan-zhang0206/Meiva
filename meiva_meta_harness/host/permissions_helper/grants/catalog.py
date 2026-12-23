@@ -226,7 +226,6 @@ CATALOG: tuple[PermissionItem, ...] = (
     *REPORT_ONLY_ITEMS,
 )
 
-REQUIRED_ITEMS: tuple[PermissionItem, ...] = tuple(item for item in CATALOG if item.required)
 
 PREFLIGHT_SERVICES: tuple[str, ...] = tuple(
     dict.fromkeys(service for item in CATALOG for service in item.services)
@@ -235,5 +234,3 @@ PREFLIGHT_SERVICES: tuple[str, ...] = tuple(
 PING_KEYS: tuple[str, ...] = tuple(
     dict.fromkeys(item.ping_key for item in CATALOG if item.ping_key)
 )
-
-ITEMS_BY_ID: dict[str, PermissionItem] = {item.id: item for item in CATALOG}

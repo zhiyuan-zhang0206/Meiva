@@ -1,4 +1,4 @@
-exports = ["agents", "bridge.py", "extensions", "fleet.py", "harness.py", "host_lifecycle.py", "host_render", "management", "observability", "permissions.py", "root.py", "tests"]
+exports = ["agents", "bridge.py", "extensions", "fleet.py", "harness.py", "host_lifecycle.py", "management", "observability", "permissions.py", "root.py", "tests"]
 
 [uses]
 "bridge.py" = ["root.py"]

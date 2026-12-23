@@ -16,7 +16,6 @@ from meiva_meta_harness.host.system.process_supervisor import (
 )
 from meiva_meta_harness.host_deploy.launchd import (
     LaunchdSupervisor,
-    parse_launchctl_arguments,
     parse_launchctl_pid,
 )
 
@@ -65,12 +64,6 @@ def test_parse_launchctl_outputs() -> None:
     assert parse_launchctl_pid("\tstate = waiting\n") is None
     assert parse_launchctl_pid("\tpid = 0\n") is None
     assert parse_launchctl_pid("") is None
-    printed = (
-        "gui/501/meiva.host.mini = {\n\tstate = running\n\n"
-        "\targuments = {\n\t\t/py\n\t\t/h/bin/node_entry.py\n\t}\n}\n"
-    )
-    assert parse_launchctl_arguments(printed) == ("/py", "/h/bin/node_entry.py")
-    assert parse_launchctl_arguments("gui/501/x = {\n\tstate = waiting\n}\n") is None
 
 
 def test_launchd_supervisor_install_and_status_command_lines(tmp_path: Path) -> None:

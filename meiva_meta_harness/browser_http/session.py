@@ -2,7 +2,6 @@ import sqlite3
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from hashlib import sha256
-from ipaddress import ip_address
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
@@ -25,15 +24,6 @@ _IDLE_TTL = 2 * 60 * 60
 _MAX_SESSIONS = 512
 _NO_CACHE = {"Cache-Control": "no-store"}
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-
-
-def _loopback(host: str) -> bool:
-    if host == "localhost":
-        return True
-    try:
-        return ip_address(host).is_loopback
-    except ValueError:
-        return False
 
 
 @dataclass(frozen=True, slots=True)

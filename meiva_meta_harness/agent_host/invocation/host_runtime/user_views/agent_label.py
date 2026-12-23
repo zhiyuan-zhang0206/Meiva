@@ -126,27 +126,6 @@ def roster_facts(
     return project
 
 
-def labelled_agent(
-    birth: Callable[[UUID], str | None],
-) -> Callable[[UUID, Connection, Hosted], tuple[UUID, str | None]]:
-    """A roster projection that reads only the label, for an entry that shows nothing else."""
-
-    def project(agent: UUID, conn: Connection, _hosted: Hosted) -> tuple[UUID, str | None]:
-        return agent, effective_label(conn, birth(agent))
-
-    return project
-
-
-def shown_labels(
-    writes: HostLocalWrites, agents: Sequence[UUID], birth: Callable[[UUID], str | None]
-) -> dict[UUID, str | None]:
-    """The label each Agent shows now. An Agent this host does not hold (or cannot read) shows
-    its birth label."""
-
-    shown = dict(writes.read_roster_snapshots(agents, labelled_agent(birth)))
-    return {agent: shown[agent] if agent in shown else birth(agent) for agent in agents}
-
-
 @dataclass(frozen=True, slots=True)
 class ShownLabels:
     """`RosterFacts` of one host's Agents behind a shared cache: every surface that names a local

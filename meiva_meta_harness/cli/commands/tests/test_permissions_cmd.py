@@ -24,6 +24,7 @@ from meiva_meta_harness.desktop.permissions_helper.tests.scripted_helper import 
 from meiva_meta_harness.host.permissions_helper.client import PermissionsHelperClient
 from meiva_meta_harness.host.permissions_helper.grants import checklist, gate
 from meiva_meta_harness.host.permissions_helper.grants.catalog import (
+    CATALOG,
     PING_KEYS,
     PREFLIGHT_SERVICES,
     Grant,
@@ -42,7 +43,7 @@ def _report(**overrides: Grant) -> gate.GateReport:
     grants = dict.fromkeys(PREFLIGHT_SERVICES, Grant.GRANTED)
     booleans = dict.fromkeys(PING_KEYS, True)
     for item_id, grant in overrides.items():
-        item = gate.item_for(item_id)
+        item = next(row for row in CATALOG if row.id == item_id)
         if item.ping_key:
             booleans[item.ping_key] = grant is Grant.GRANTED
         for service in item.services:
@@ -64,7 +65,7 @@ class FakeHelper:
         self._codes = dict.fromkeys(PREFLIGHT_SERVICES, 0)
         self._booleans = dict.fromkeys(PING_KEYS, True)
         for item_id, grant in overrides.items():
-            item = gate.item_for(item_id)
+            item = next(row for row in CATALOG if row.id == item_id)
             if item.ping_key:
                 self._booleans[item.ping_key] = grant is Grant.GRANTED
             code = {Grant.GRANTED: 0, Grant.DENIED: 1, Grant.NOT_DETERMINED: 2}[grant]

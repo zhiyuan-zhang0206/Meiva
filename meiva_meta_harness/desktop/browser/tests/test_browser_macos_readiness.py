@@ -15,27 +15,29 @@ def _evaluate_macos(
     managername_code: int = 0,
     keychain_code: int = 0,
 ) -> readiness.StartupReadiness:
-    return readiness.evaluate_startup_readiness(
+    pre = readiness.evaluate_console_and_gui(
         macos=True,
         uid=501,
         account="meiva",
         console=readiness.ProbeResult(console_code, console_out, ""),
         gui=readiness.ProbeResult(gui_code, "", ""),
         domain=readiness.ProbeResult(managername_code, managername, ""),
-        keychain=readiness.ProbeResult(keychain_code, "", "errSecInteractionNotAllowed"),
+    )
+    return pre or readiness.evaluate_keychain(
+        readiness.ProbeResult(keychain_code, "", "errSecInteractionNotAllowed")
     )
 
 
 def test_non_macos_needs_no_macos_readiness_probe() -> None:
-    result = readiness.evaluate_startup_readiness(
+    result = readiness.evaluate_console_and_gui(
         macos=False,
         uid=501,
         account="meiva",
         console=readiness.ProbeResult(1, "", ""),
         gui=readiness.ProbeResult(1, "", ""),
         domain=readiness.ProbeResult(1, "", ""),
-        keychain=readiness.ProbeResult(1, "", ""),
     )
+    assert result is not None
     assert result.ready is True
 
 
@@ -123,28 +125,3 @@ def test_wait_loop_returns_when_ready_and_records_no_state(tmp_path: Path) -> No
 
     assert sleeps == [readiness.READINESS_RETRY_S]
     assert sorted(tmp_path.rglob("*")) == []
-
-
-def test_degraded_wait_reason_probes_directly() -> None:
-    reason = readiness.degraded_reason_from_outcome(
-        readiness.StartupReadiness(ready=False, reason="login Keychain is not ready"),
-        macos=True,
-    )
-    assert reason == "login Keychain is not ready"
-
-
-def test_degraded_wait_reason_is_none_when_ready() -> None:
-    reason = readiness.degraded_reason_from_outcome(
-        readiness.StartupReadiness(ready=True),
-        macos=True,
-    )
-    assert reason is None
-
-
-def test_degraded_wait_reason_fails_safe_when_the_probe_raises_on_macos() -> None:
-    err = OSError("probe exploded")
-    assert (
-        readiness.degraded_reason_from_outcome(err, macos=True)
-        == "macOS startup readiness could not be probed"
-    )
-    assert readiness.degraded_reason_from_outcome(err, macos=False) is None

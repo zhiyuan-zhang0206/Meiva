@@ -26,66 +26,6 @@ _PID_RE: Final[re.Pattern[str]] = re.compile(r"^\s*pid\s*=\s*(\d+)\b", re.MULTIL
 _NOT_RUNNING_RE: Final[re.Pattern[str]] = re.compile(
     r"^\s*state\s*=\s*not running(?:\s|$)", re.MULTILINE
 )
-_ARGUMENTS_RE: Final[re.Pattern[str]] = re.compile(
-    r"^\targuments = \{\n(.*?)^\t\}$", re.MULTILINE | re.DOTALL
-)
-
-LAUNCHD_SIGTERM_RESTART_SH: Final[str] = """\
-_launchctl_pid() {
-  local svc="$1" out=""
-  if ! out="$(launchctl print "$svc" 2>/dev/null)"; then
-    return 0
-  fi
-  printf '%s\\n' "$out" | awk '
-    /^[[:space:]]*state[[:space:]]*=[[:space:]]*not running([[:space:]]|$)/ { not_running = 1 }
-    !found && /^[[:space:]]*pid[[:space:]]*=[[:space:]]*[0-9]+/ {
-      val = $0
-      sub(/^[[:space:]]*pid[[:space:]]*=[[:space:]]*/, "", val)
-      sub(/[^0-9].*/, "", val)
-      if (val + 0 > 0) { pid = val; found = 1 }
-    }
-    END { if (!not_running && found) print pid }
-  '
-}
-graceful_restart_service() {
-  local svc="$1" graceful_timeout_s="${2:-30}"
-  local old_pid="" cur_pid="" restart_deadline=0
-  old_pid="$(_launchctl_pid "$svc")"
-  if [ -z "$old_pid" ]; then
-    launchctl kickstart "$svc"
-    return $?
-  fi
-  launchctl kill SIGTERM "$svc" || true
-  restart_deadline=$(( $(date +%s) + graceful_timeout_s ))
-  while :; do
-    cur_pid="$(_launchctl_pid "$svc")"
-    if [ -z "$cur_pid" ]; then
-      launchctl kickstart "$svc"
-      return $?
-    fi
-    if [ "$cur_pid" != "$old_pid" ]; then
-      return 0
-    fi
-    if [ "$(date +%s)" -ge "$restart_deadline" ]; then
-      echo "WARNING: $svc (pid=$old_pid) did not exit within ${graceful_timeout_s}s after SIGTERM; falling back to launchctl kickstart -k" >&2
-      launchctl kickstart -k "$svc"
-      return $?
-    fi
-    sleep 0.25
-  done
-}"""
-
-
-def parse_launchctl_arguments(output: str) -> tuple[str, ...] | None:
-    """The arguments launchd loaded for a job, read from `launchctl print`; None without them.
-
-    launchd keeps these from the moment it loaded the job, so they differ from its plist file when
-    the file changed without a `bootout` and `bootstrap`.
-    """
-    match = _ARGUMENTS_RE.search(output)
-    if match is None:
-        return None
-    return tuple(line.removeprefix("\t\t") for line in match.group(1).splitlines())
 
 
 def parse_launchctl_pid(output: str) -> int | None:

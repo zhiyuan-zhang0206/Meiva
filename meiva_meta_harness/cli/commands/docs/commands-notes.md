@@ -6,6 +6,5 @@
   routes) and `configure` (local Agent Host route).
 - `agents/node_questions.py` holds `meiva agents questions` and `meiva agents answer`.
 
-- Rendered copies and their drift policy: [Rendered files](../host_render/docs/rendered-files.md).
 - Explicit editable-install inspection and write-window primitives are described
   in [Editable Install Guard](editable-install-guard.md).

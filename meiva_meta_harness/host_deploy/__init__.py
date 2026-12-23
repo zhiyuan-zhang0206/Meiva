@@ -44,7 +44,6 @@ from .fs_ops import (
     write_text_atomic,
 )
 from .launchd import (
-    LAUNCHD_SIGTERM_RESTART_SH,
     LaunchdSupervisor,
     web_serves_release,
 )
@@ -65,7 +64,6 @@ from .plist import (
     UnitSpecContext,
     UnitSpecRecipe,
     discover_installed_services,
-    host_plist_label,
     installed_sidecar_kinds,
     make_unit_context,
     render_unit_content,
@@ -92,7 +90,6 @@ __all__ = [
     "DEFAULT_BROWSER_PORT",
     "DEFAULT_EXTRA_PATH",
     "DEFAULT_WEB_PORT",
-    "LAUNCHD_SIGTERM_RESTART_SH",
     "SIDECAR_MODULES",
     "UNIT_SPECS",
     "ActivateSpec",
@@ -128,7 +125,6 @@ __all__ = [
     "ensure_disk_headroom",
     "ensure_shared_node_modules",
     "ensure_web_build",
-    "host_plist_label",
     "host_plist_path",
     "install_unit_venv",
     "install_web_output",

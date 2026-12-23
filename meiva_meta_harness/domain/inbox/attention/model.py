@@ -10,15 +10,11 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 __all__ = [
-    "BASELINE_DAYS",
-    "FIVE_HOURS",
     "GLANCE",
     "HEARTBEAT_SECONDS",
     "LOOKBACK",
-    "REPORT_WINDOW",
     "STALE_AFTER",
     "SWITCH_GAP",
-    "WEEK",
     "AttentionSummary",
     "FocusEvent",
     "QuietHours",
@@ -29,10 +25,6 @@ __all__ = [
     "summarize",
 ]
 
-FIVE_HOURS = timedelta(hours=5)
-WEEK = timedelta(days=7)
-REPORT_WINDOW = timedelta(hours=1)
-BASELINE_DAYS = 7
 
 HEARTBEAT_SECONDS = 300
 STALE_AFTER = timedelta(seconds=HEARTBEAT_SECONDS + 60)
