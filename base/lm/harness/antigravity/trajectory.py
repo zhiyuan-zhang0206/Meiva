@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 from base.api_contracts.agent_liveness import (
@@ -11,6 +11,7 @@ from base.api_contracts.agent_liveness import (
     derive_liveness_graph,
 )
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.native_process.background_work import BackgroundItem, BackgroundKind, describe
 
 
 # meiva:note
@@ -88,6 +89,28 @@ class DescendantSnapshot:
     working_direct: frozenset[str] = frozenset()
     schedule_direct: frozenset[str] = frozenset()
     background_direct: frozenset[str] = frozenset()
+    # The items of everything below each direct child.
+    below: Mapping[str, tuple[BackgroundItem, ...]] = field(
+        default_factory=dict[str, tuple[BackgroundItem, ...]]
+    )
+
+    @staticmethod
+    def parent_of(summary: object) -> str | None:
+        if not is_object_dict(summary) or summary.get("killed") is not False:
+            return None
+        metadata = summary.get("trajectoryMetadata")
+        owner = metadata.get("parentConversationId") if is_object_dict(metadata) else None
+        return owner if isinstance(owner, str) and owner else None
+
+    @staticmethod
+    def waiting_item(cascade_id: str) -> BackgroundItem:
+        """A sub-agent that waits on work the CLI does not itemise."""
+        return BackgroundItem(
+            BackgroundKind.TURN,
+            "waiting for dependent work",
+            item_id=f"waiting:{cascade_id}",
+            parent_id=cascade_id,
+        )
 
     @staticmethod
     def liveness_graph(
@@ -141,14 +164,6 @@ def trajectory_summaries(payload: Mapping[str, object]) -> dict[str, object]:
     return summaries
 
 
-def _parent_id(summary: object) -> str | None:
-    if not is_object_dict(summary) or summary.get("killed") is not False:
-        return None
-    metadata = summary.get("trajectoryMetadata")
-    owner = metadata.get("parentConversationId") if is_object_dict(metadata) else None
-    return owner if isinstance(owner, str) and owner else None
-
-
 def _normalized_summary_status(summary: object) -> str:
     if not is_object_dict(summary):
         return ""
@@ -159,7 +174,7 @@ def _normalized_summary_status(summary: object) -> str:
 def _children_index(summaries: Mapping[str, object]) -> dict[str, list[str]]:
     children: dict[str, list[str]] = defaultdict(list)
     for candidate, summary in summaries.items():
-        if candidate and (owner := _parent_id(summary)) is not None:
+        if candidate and (owner := DescendantSnapshot.parent_of(summary)) is not None:
             children[owner].append(candidate)
     return children
 
@@ -209,8 +224,8 @@ def _solve_descendant_liveness(
             agent_id=cid,
             reachable=True,
             working=RunStatus.summary_is_running(summaries.get(cid)) or cid in working_set,
-            has_live_schedule=cid in schedule_set,
-            has_live_background=cid in background_set,
+            schedules=int(cid in schedule_set),
+            shells=int(cid in background_set),
             visible_to_user=False,
             children=tuple(child for child in children.get(cid, ()) if child in descendant_set),
         )
@@ -219,7 +234,7 @@ def _solve_descendant_liveness(
     derived = derive_liveness_graph(nodes)
     # WAITING_FOR_DEPENDENTS denotes live dependent work even when no child, schedule, or
     # background command was observed separately; mark only otherwise-inactive waiting nodes
-    # so ancestors never inherit a spurious has_live_background flag alongside real descendants.
+    # so ancestors never inherit a spurious background flag alongside real descendants.
     waiting_fallback = [
         cid
         for cid in descendants
@@ -228,7 +243,7 @@ def _solve_descendant_liveness(
     ]
     if waiting_fallback:
         for cid in waiting_fallback:
-            nodes[cid] = replace(nodes[cid], has_live_background=True)
+            nodes[cid] = replace(nodes[cid], background=True)
         derived = derive_liveness_graph(nodes)
     return direct, nodes, derived
 
@@ -250,8 +265,10 @@ def direct_child_descendants(
     )
     counts = {cid: derived[cid].active_descendants_count for cid in direct}
     working_direct = frozenset(cid for cid in direct if derived[cid].working)
-    schedule_direct = frozenset(cid for cid in direct if nodes[cid].has_live_schedule)
-    background_direct = frozenset(cid for cid in direct if nodes[cid].has_live_background)
+    schedule_direct = frozenset(cid for cid in direct if nodes[cid].schedules)
+    background_direct = frozenset(
+        cid for cid in direct if nodes[cid].shells or nodes[cid].background
+    )
     active_direct = working_direct | schedule_direct | background_direct
     return DescendantSnapshot(
         active_descendants=counts,
@@ -259,7 +276,37 @@ def direct_child_descendants(
         working_direct=working_direct,
         schedule_direct=schedule_direct,
         background_direct=background_direct,
+        below={cid: _items_below(summaries, cid, nodes, derived) for cid in direct},
     )
+
+
+def _items_below(
+    summaries: Mapping[str, object],
+    root: str,
+    nodes: Mapping[str, NodeActivityFacts[str]],
+    derived: Mapping[str, DerivedLiveness],
+) -> tuple[BackgroundItem, ...]:
+    """The active sub-agents below `root`, parents first, with what each is waiting on."""
+    items: list[BackgroundItem] = []
+    for cid in descendant_cascade_ids(summaries, root):
+        if not derived[cid].active:
+            continue
+        summary = summaries.get(cid)
+        label = summary.get("summary") if is_object_dict(summary) else None
+        working = derived[cid].working
+        items.append(
+            BackgroundItem(
+                BackgroundKind.AGENT,
+                describe(label if isinstance(label, str) and label else f"sub-agent ({cid})"),
+                item_id=cid,
+                working=working,
+                parent_id=DescendantSnapshot.parent_of(summary),
+            )
+        )
+        node = nodes[cid]
+        if not working and (node.shells or node.schedules or node.background):
+            items.append(DescendantSnapshot.waiting_item(cid))
+    return tuple(items)
 
 
 def live_step_status(status: object) -> bool:

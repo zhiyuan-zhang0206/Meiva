@@ -1,12 +1,6 @@
 import {
-  agentLivenessState,
-  isAgentActive,
-  isAgentUuid,
-  isAgentWorking,
-  type AgentLivenessState,
   type AgentUuid,
   type LiveConversationLink,
-  type LiveSubagent,
 } from "../contracts/types";
 
 export interface LiveNode {
@@ -86,93 +80,5 @@ export function nestTargets(
   return [...nodes.values()].map((node) => node.link).filter((link) => !below.has(link.agent));
 }
 
-export function isSubagentActive(worker: LiveSubagent): boolean {
-  if (worker.active != null) return worker.active;
-  if (worker.liveness != null) return worker.liveness === "working" || worker.liveness === "active";
-  return (
-    isAgentWorking(worker) ||
-    Boolean(worker.has_live_schedule) ||
-    Boolean(worker.has_live_background) ||
-    worker.active_shells_count > 0 ||
-    worker.active_schedules_count > 0 ||
-    (worker.active_descendants_count ?? 0) > 0 ||
-    worker.active_workers_count > 0
-  );
-}
-
-export function activeLiveSubagents(workers: readonly LiveSubagent[] | undefined): LiveSubagent[] {
-  if (!workers) return [];
-  return workers.filter((worker) => !worker.display_to_user && isSubagentActive(worker));
-}
-
-export interface DockDescendant {
-  readonly key: string;
-  readonly agent?: AgentUuid;
-  readonly alias?: string | null;
-  readonly label: string;
-  readonly working: boolean;
-  readonly liveness?: AgentLivenessState;
-  readonly node?: string;
-  readonly harness?: string;
-}
-
-function collectActiveTreeLinks(nodes: readonly LiveNode[], out: LiveConversationLink[]): void {
-  for (const node of nodes) {
-    if (isAgentActive(node.link)) {
-      out.push(node.link);
-      collectActiveTreeLinks(node.children, out);
-    }
-  }
-}
-
-export function collectActiveDescendants(
-  agent: AgentUuid,
-  roster: readonly LiveConversationLink[],
-  liveWorkers: readonly LiveSubagent[] | undefined,
-): DockDescendant[] {
-  const tree = visibleAgentTree(roster);
-  const treeLinks: LiveConversationLink[] = [];
-  collectActiveTreeLinks(tree.nodes.get(agent)?.children ?? [], treeLinks);
-  const seen = new Set<AgentUuid>(treeLinks.map((link) => link.agent));
-  const rosterByAgent = new Map(roster.map((entry) => [entry.agent, entry]));
-  const items: DockDescendant[] = treeLinks.map((link) => ({
-    key: link.agent,
-    agent: link.agent,
-    alias: link.alias,
-    label: link.label ?? (link.alias == null ? link.agent : ""),
-    working: isAgentWorking(link),
-    liveness: agentLivenessState(link),
-    node: link.node,
-    harness: link.harness,
-  }));
-  const workers = activeLiveSubagents(liveWorkers)
-    .filter((worker) => !isAgentUuid(worker.agent) || !seen.has(worker.agent))
-    .toSorted((a, b) => Number(isAgentWorking(b)) - Number(isAgentWorking(a)));
-  for (const [index, worker] of workers.entries()) {
-    if (!isAgentUuid(worker.agent)) {
-      items.push({
-        key: worker.external_id ?? `harness:${index}:${worker.label ?? ""}`,
-        label: worker.label ?? "(unnamed)",
-        working: isAgentWorking(worker),
-        liveness: agentLivenessState(worker),
-        node: worker.node,
-        harness: worker.harness,
-      });
-      continue;
-    }
-    const known = rosterByAgent.get(worker.agent);
-    const alias = known?.alias ?? worker.alias;
-    const label = known?.label ?? worker.label ?? (alias == null ? worker.agent : "");
-    items.push({
-      key: worker.agent,
-      agent: worker.agent,
-      alias,
-      label,
-      working: isAgentWorking(worker) || Boolean(known?.working),
-      liveness: worker.liveness ?? known?.liveness,
-      node: worker.node,
-      harness: worker.harness,
-    });
-  }
-  return items;
-}
+/** One row of the tree below an Agent: another Meiva Agent, or a harness's own sub-agent,
+ *  which has no conversation to open. */

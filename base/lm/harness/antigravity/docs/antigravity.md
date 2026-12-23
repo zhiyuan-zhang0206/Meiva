@@ -266,16 +266,13 @@ and [observability boundaries](../../docs/background-work.md#observability-bound
   active non-killed descendants), and bounded by
   `subagent_silence_seconds` (two hours without observed activity, matching
   Codex's `CHILD_SILENCE_SECONDS`). Both ACP and Bridge observe multi-depth
-  descendants (covering live steps plus descendant schedules and background commands,
-  unlike Claude Code and Codex which expose only direct 1st-level tasks/threads).
+  descendants (covering live steps plus descendant schedules and background commands).
   While tracked direct descendants are active (or
   immediately after a tracked direct descendant sends a callback), a single-flight
   throttled `GetAllCascadeTrajectories` metadata refresh (at most once per
   `subagent_descendant_refresh_seconds`, reusing summaries from earlier
-  refreshes) transitively rolls up each direct descendant's active non-killed
-  descendant count into `BackgroundItem.active_workers_count` (with
-  `item_id=conversation_id`) without flattening grandchildren into the parent
-  list or opening child transcripts.
+  refreshes) lists each active non-killed descendant below as its own background
+  item with its `parent_id`, without opening child transcripts.
 - **Background commands (`BackgroundKind.COMMAND`)**: tracked only when a
   `run_command` tool result starts (after optional `Created At:`/`Completed At:`
   headers) with `Tool is running as a background task with task id: …` (never

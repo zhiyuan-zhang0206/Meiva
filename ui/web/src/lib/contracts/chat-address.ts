@@ -54,15 +54,15 @@ export interface LiveInspectorMetadata {
   readonly context_usage?: LiveContextUsage;
   readonly spawned_at?: string;
   readonly active_schedules?: readonly LiveSchedule[];
-  readonly active_workers_count?: number;
   readonly active_descendants_count?: number;
   readonly active_hidden_descendants_count?: number;
-  readonly subagents?: readonly LiveSubagent[];
+  readonly descendants?: readonly LiveDescendant[];
   readonly active_shells_count?: number;
+  readonly active_schedules_count?: number;
   readonly shells?: readonly LiveShell[];
 }
 
-export type LiveSubagent = Schemas["LiveSubagent"];
+export type LiveDescendant = Schemas["LiveDescendant"];
 export type LiveShell = Schemas["LiveShell"];
 export type LiveSchedule = Schemas["ActiveSchedule"];
 

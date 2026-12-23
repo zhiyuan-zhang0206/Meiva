@@ -8,16 +8,16 @@ from pydantic import ValidationError
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.live_chat import (
+    LiveDescendant,
     LiveShell,
-    LiveSubagent,
 )
 
 _AGENT = UUID("0190a000-0000-7000-8000-000000000001")
 _NOW = datetime(2026, 12, 16, tzinfo=UTC)
 
 
-def test_live_subagent_validates_platform_and_harness_identities() -> None:
-    platform = LiveSubagent(
+def test_live_descendant_validates_platform_and_harness_identities() -> None:
+    platform = LiveDescendant(
         agent=_AGENT,
         alias="305",
         label="Worker",
@@ -31,7 +31,7 @@ def test_live_subagent_validates_platform_and_harness_identities() -> None:
     assert platform.source == "platform"
     assert platform.external_id is None
 
-    harness = LiveSubagent(
+    harness = LiveDescendant(
         source="harness",
         external_id="conv-abc",
         label="Codebase Researcher",
@@ -40,7 +40,6 @@ def test_live_subagent_validates_platform_and_harness_identities() -> None:
         node="mini",
         started_at=_NOW,
         last_active_at=_NOW,
-        active_workers_count=2,
     )
     assert harness.agent is None
     assert harness.display_to_user is False
@@ -71,7 +70,7 @@ def test_live_subagent_validates_platform_and_harness_identities() -> None:
         },
     ):
         with pytest.raises(ValidationError):
-            _ = LiveSubagent.model_validate(bad)
+            _ = LiveDescendant.model_validate(bad)
 
 
 def test_live_shell_validates_platform_and_harness_identities() -> None:

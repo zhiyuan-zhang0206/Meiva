@@ -32,6 +32,7 @@ from base.lm.harness.antigravity.subagents import parse_child
 from base.lm.harness.antigravity.trajectory import (
     AgyInterfaceError,
     DescendantSnapshot,
+    RunStatus,
     Trajectory,
     TrajectoryStep,
     direct_child_descendants,
@@ -550,7 +551,7 @@ def extract_subagents_from_summaries(
     extra_schedules: Collection[str] = (),
     extra_backgrounds: Collection[str] = (),
 ) -> tuple[AgySubagentInfo, ...]:
-    snapshot = direct_child_descendants(
+    derived = DescendantSnapshot.liveness_graph(
         summaries,
         session_id,
         extra_working=extra_working,
@@ -558,19 +559,17 @@ def extract_subagents_from_summaries(
         extra_backgrounds=extra_backgrounds,
     )
     results: list[AgySubagentInfo] = []
-    for child_id, active_descendants in snapshot.active_descendants.items():
-        is_working = child_id in snapshot.working_direct
-        has_schedule = child_id in snapshot.schedule_direct
-        has_background = child_id in snapshot.background_direct
-        is_direct_active = child_id in snapshot.active_direct
-        if not (is_direct_active or active_descendants > 0):
+    for child_id, node in derived.items():
+        if not node.active:
             continue
         raw_summary = summaries.get(child_id)
         summary_map = raw_summary if is_object_dict(raw_summary) else {}
+        owner = DescendantSnapshot.parent_of(raw_summary)
         results.append(
             AgySubagentInfo(
                 external_id=child_id,
-                running=is_direct_active,
+                parent_id=None if owner == session_id else owner,
+                running=node.working,
                 label=_resolve_subagent_label(
                     summary_map,
                     child_id,
@@ -579,11 +578,10 @@ def extract_subagents_from_summaries(
                 ),
                 started_at=non_empty_str(summary_map.get("createdTime")),
                 last_active_at=non_empty_str(summary_map.get("lastModifiedTime")),
-                active_workers_count=active_descendants,
-                working=is_working,
-                has_live_schedule=has_schedule,
-                has_live_background=has_background,
-                active_descendants_count=active_descendants,
+                working=node.working,
+                has_live_schedule=child_id in extra_schedules,
+                has_live_background=child_id in extra_backgrounds
+                or RunStatus.summary_is_waiting_for_dependents(raw_summary),
             )
         )
     return tuple(results)

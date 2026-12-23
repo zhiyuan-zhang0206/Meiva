@@ -17,11 +17,11 @@ from base.api_contracts.conversation.live_chat import (
     AgentRoster,
     ChatViewState,
     ChatViewWrite,
+    LiveDescendant,
     LiveHostModel,
     LiveOperations,
     LiveRosterAgent,
     LiveShell,
-    LiveSubagent,
 )
 from base.api_contracts.conversation.open_question import (
     OpenQuestionsFeed,
@@ -149,7 +149,7 @@ _RESPONSE_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     LiveOperations,
     LiveRosterAgent,
     LiveShell,
-    LiveSubagent,
+    LiveDescendant,
     LiveSubscriptionBalances,
     NodeStatusObservation,
     NodeStatusService,

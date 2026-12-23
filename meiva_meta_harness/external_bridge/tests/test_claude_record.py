@@ -408,14 +408,19 @@ def test_claude_liveness_tracks_bg_commands_recursive_subagents_and_completion(
 
     active = _background(reader)
     by_id = {item.item_id: item for item in active}
-    assert set(by_id) == {"bg-1", "root1"}
+    assert {(key, item.parent_id) for key, item in by_id.items()} == {
+        ("bg-1", None),
+        ("root1", None),
+        ("child1", "root1"),
+        ("grand1", "child1"),
+        ("cycle", "grand1"),
+    }
     assert by_id["bg-1"].kind == "command"
     assert by_id["root1"].kind == "agent"
     assert by_id["root1"].working is True
-    assert by_id["root1"].active_descendants_count == 3
 
     remaining = _background(reader, running=frozenset())
-    assert [item.item_id for item in remaining] == ["root1"]
+    assert [item.item_id for item in remaining] == ["root1", "child1", "grand1", "cycle"]
 
     _append_jsonl(
         record_path,
@@ -439,4 +444,16 @@ def test_claude_liveness_tracks_bg_commands_recursive_subagents_and_completion(
         ],
     )
     _ = reader.read()
+    # The ended sub-agent stays listed, idle, above those still running below it.
+    ended = _background(reader, running=frozenset())
+    assert [(item.item_id, item.working) for item in ended] == [
+        ("root1", False),
+        ("child1", True),
+        ("grand1", True),
+        ("cycle", True),
+    ]
+    child = subagents_dir / "agent-child1.meta.json"
+    _ = child.write_text(json.dumps({"parentAgentId": "root1", "finished": True}), encoding="utf-8")
+    for name in ("grand1", "cycle"):
+        (subagents_dir / f"agent-{name}.meta.json").unlink()
     assert _background(reader, running=frozenset()) == ()

@@ -2068,6 +2068,252 @@
         "title": "LiveContextUsage",
         "type": "object"
       },
+      "LiveDescendant": {
+        "additionalProperties": false,
+        "description": "Anything working below an Agent: another Agent, or a harness's own sub-agent.",
+        "properties": {
+          "source": {
+            "default": "platform",
+            "enum": [
+              "platform",
+              "harness"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "agent": {
+            "anyOf": [
+              {
+                "format": "uuid7",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          },
+          "alias": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "idling"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "harness": {
+            "$ref": "#/components/schemas/_RosterHarness"
+          },
+          "node": {
+            "minLength": 1,
+            "title": "Node",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "last_active_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Active At"
+          },
+          "display_to_user": {
+            "default": false,
+            "title": "Display To User",
+            "type": "boolean"
+          },
+          "shells": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LiveShell"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shells"
+          },
+          "active_schedules": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ActiveSchedule"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Schedules"
+          },
+          "active_shells_count": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Active Shells Count",
+            "type": "integer"
+          },
+          "active_schedules_count": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Active Schedules Count",
+            "type": "integer"
+          },
+          "working": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Working"
+          },
+          "active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active"
+          },
+          "liveness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentLivenessState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "has_live_background": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Live Background"
+          },
+          "active_descendants_count": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Descendants Count"
+          },
+          "active_hidden_descendants_count": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Hidden Descendants Count"
+          }
+        },
+        "required": [
+          "status",
+          "harness",
+          "node"
+        ],
+        "title": "LiveDescendant",
+        "type": "object"
+      },
       "LiveHostModel": {
         "additionalProperties": false,
         "properties": {
@@ -2370,11 +2616,11 @@
               }
             ]
           },
-          "subagents": {
+          "descendants": {
             "anyOf": [
               {
                 "items": {
-                  "$ref": "#/components/schemas/LiveSubagent"
+                  "$ref": "#/components/schemas/LiveDescendant"
                 },
                 "type": "array"
               },
@@ -2382,7 +2628,7 @@
                 "type": "null"
               }
             ],
-            "title": "Subagents"
+            "title": "Descendants"
           },
           "shells": {
             "anyOf": [
@@ -2404,17 +2650,11 @@
             "title": "Active Shells Count",
             "type": "integer"
           },
-          "active_workers_count": {
-            "anyOf": [
-              {
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Active Workers Count"
+          "active_schedules_count": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Active Schedules Count",
+            "type": "integer"
           },
           "working": {
             "anyOf": [
@@ -2683,227 +2923,6 @@
           "task_id"
         ],
         "title": "LiveShell",
-        "type": "object"
-      },
-      "LiveSubagent": {
-        "additionalProperties": false,
-        "properties": {
-          "source": {
-            "default": "platform",
-            "enum": [
-              "platform",
-              "harness"
-            ],
-            "title": "Source",
-            "type": "string"
-          },
-          "agent": {
-            "anyOf": [
-              {
-                "format": "uuid7",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Agent"
-          },
-          "external_id": {
-            "anyOf": [
-              {
-                "maxLength": 128,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "External Id"
-          },
-          "alias": {
-            "anyOf": [
-              {
-                "pattern": "^[1-9][0-9]{0,18}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Alias"
-          },
-          "label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Label"
-          },
-          "status": {
-            "enum": [
-              "running",
-              "idling"
-            ],
-            "title": "Status",
-            "type": "string"
-          },
-          "harness": {
-            "$ref": "#/components/schemas/_RosterHarness"
-          },
-          "node": {
-            "minLength": 1,
-            "title": "Node",
-            "type": "string"
-          },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model"
-          },
-          "started_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Started At"
-          },
-          "last_active_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Active At"
-          },
-          "display_to_user": {
-            "default": false,
-            "title": "Display To User",
-            "type": "boolean"
-          },
-          "active_shells_count": {
-            "default": 0,
-            "minimum": 0,
-            "title": "Active Shells Count",
-            "type": "integer"
-          },
-          "active_schedules_count": {
-            "default": 0,
-            "minimum": 0,
-            "title": "Active Schedules Count",
-            "type": "integer"
-          },
-          "active_workers_count": {
-            "default": 0,
-            "minimum": 0,
-            "title": "Active Workers Count",
-            "type": "integer"
-          },
-          "working": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Working"
-          },
-          "active": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Active"
-          },
-          "liveness": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AgentLivenessState"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "has_live_schedule": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Has Live Schedule"
-          },
-          "has_live_background": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Has Live Background"
-          },
-          "active_descendants_count": {
-            "anyOf": [
-              {
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Active Descendants Count"
-          },
-          "active_hidden_descendants_count": {
-            "anyOf": [
-              {
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Active Hidden Descendants Count"
-          }
-        },
-        "required": [
-          "status",
-          "harness",
-          "node"
-        ],
-        "title": "LiveSubagent",
         "type": "object"
       },
       "LiveSubscriptionBalances": {

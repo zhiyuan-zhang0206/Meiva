@@ -77,6 +77,7 @@ class SubagentThreads:
                     description,
                     item_id=thread,
                     started_at=now,
+                    working=True,
                 ),
                 seen_at=now,
                 working=thread not in self.ended_early

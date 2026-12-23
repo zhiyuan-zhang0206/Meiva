@@ -47,7 +47,7 @@ function acyclicLineage(agents: readonly LiveChatAgent[]): boolean {
 }
 
 function validRosterIdentity(row: LiveRosterAgentWire): boolean {
-  const { alias, parent, active_schedules, shells, subagents, chat_view } = row;
+  const { alias, parent, active_schedules, shells, descendants, chat_view } = row;
   return (alias === null || positiveInt64(alias)) &&
     (parent?.alias == null || positiveInt64(parent.alias)) &&
     (!chat_view || ((chat_view.seen_seq === "0" || positiveInt64(chat_view.seen_seq)) &&
@@ -58,7 +58,7 @@ function validRosterIdentity(row: LiveRosterAgentWire): boolean {
     (shells?.every((item) => item.source === "platform"
       ? item.task_id.startsWith("shell:") && item.shell_session_id != null && item.harness == null
       : item.task_id.startsWith("harness:") && item.shell_session_id == null && !item.inspectable) ?? true) &&
-    (subagents?.every((item) => item.source === "harness"
+    (descendants?.every((item) => item.source === "harness"
       ? item.agent == null && item.external_id != null && item.alias == null && !item.display_to_user
       : item.agent != null && item.external_id == null && (item.alias === null || positiveInt64(item.alias))) ?? true);
 }
@@ -79,15 +79,13 @@ function liveAgent(row: LiveRosterAgentWire): LiveChatAgent {
     reasoning_effort: row.host_model ? row.host_model.reasoning_effort ?? undefined : row.reasoning_effort ?? undefined,
     active_schedules: row.active_schedules ?? undefined,
     shells: row.shells ?? undefined,
-    active_workers_count: row.active_workers_count ?? undefined,
     active_descendants_count: row.active_descendants_count ?? undefined,
     active_hidden_descendants_count: row.active_hidden_descendants_count ?? undefined,
-    subagents: row.subagents?.map((worker) => ({
+    descendants: row.descendants?.map((worker) => ({
       ...worker,
       source: worker.source ?? "platform",
       active_shells_count: worker.active_shells_count ?? 0,
       active_schedules_count: worker.active_schedules_count ?? 0,
-      active_workers_count: worker.active_workers_count ?? 0,
     })),
     last_seen_at: row.last_seen_at ?? undefined,
     label: row.label ?? undefined,

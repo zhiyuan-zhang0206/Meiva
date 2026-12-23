@@ -2,7 +2,7 @@ import asyncio
 import re
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -20,10 +20,10 @@ from base.api_contracts.conversation.live_chat import (
     ChatViewState,
     LiveAgentParent,
     LiveContextUsage,
+    LiveDescendant,
     LiveHostModel,
     LiveOperations,
     LiveShell,
-    LiveSubagent,
     LiveUserAgent,
     WorkerObservation,
 )
@@ -56,7 +56,7 @@ _MAX_TOKEN_LEN = 112
 
 type LiveScheduleWork = Callable[[UUID], Awaitable[tuple[BackgroundItem, ...]]]
 type _WorkerStamp = tuple[int, int, int, int]
-type _CachedWorker = LiveSubagent | None
+type _CachedWorker = LiveDescendant | None
 type _WorkerCacheEntry = tuple[_WorkerStamp, _CachedWorker, AttachedRunStatus | None]
 
 
@@ -147,25 +147,19 @@ class UserActivity:
         )
         if include_schedules:
             schedules = _combine_schedules(row.active_schedules, harness_items)
-            row = row.model_copy(
-                update={
-                    "active_schedules": schedules,
-                    "has_live_schedule": bool(schedules),
-                }
-            )
+            row = row.model_copy(update={"active_schedules": schedules})
         if include_workers:
             harness_shells = _harness_shells(harness_items, harness=row.harness)
             combined_shells = (*(row.shells or ()), *harness_shells)
-            harness_workers = _harness_subagents(harness_items, harness=row.harness, node=row.node)
-            has_bg = bool(combined_shells) or any(
-                item.kind is BackgroundKind.TURN for item in harness_items
+            own_descendants = _harness_descendants(
+                harness_items, harness=row.harness, node=row.node
             )
             row = row.model_copy(
                 update={
                     "shells": combined_shells or None,
                     "active_shells_count": row.active_shells_count + len(harness_shells),
-                    "has_live_background": has_bg,
-                    "subagents": harness_workers or None,
+                    "has_live_background": _has_turn(harness_items),
+                    "descendants": own_descendants or None,
                 }
             )
             return await self._with_workers(row)
@@ -176,11 +170,13 @@ class UserActivity:
         own_identity = self.workers.get(row.agent)
         if own_identity is not None:
             identities[row.agent] = own_identity
-        workers = await self._read_workers(identities)
+        workers, harness = await self._read_workers(identities)
         own_worker = workers.pop(row.agent, None)
+        # The row carries its own harness's descendants itself.
+        _ = harness.pop(row.agent, None)
         return row.model_copy(
             update={
-                "worker_observations": _observations(workers, identities) or None,
+                "worker_observations": _observations(workers, harness, identities) or None,
                 "worker": own_worker,
             }
         )
@@ -189,7 +185,8 @@ class UserActivity:
         self, *roots: UUID, include_visible: bool = False
     ) -> tuple[WorkerObservation, ...]:
         identities = self._descendant_identities(roots, include_visible=include_visible)
-        return _observations(await self._read_workers(identities), identities)
+        workers, harness = await self._read_workers(identities)
+        return _observations(workers, harness, identities)
 
     def _descendant_identities(
         self, roots: tuple[UUID, ...], *, include_visible: bool = False
@@ -214,18 +211,30 @@ class UserActivity:
     async def _read_workers(
         self,
         identities: Mapping[UUID, WorkerIdentity],
-    ) -> dict[UUID, LiveSubagent]:
+    ) -> tuple[dict[UUID, LiveDescendant], dict[UUID, tuple[LiveDescendant, ...]]]:
+        """The worker Agents, and what each one's own harness runs below it."""
         snapshots = await asyncio.to_thread(self._snapshot_workers, identities)
-        return {
-            worker.agent: _with_harness_activity(worker, await self.schedule_work(worker.agent))
-            for worker in snapshots
-            if worker.agent is not None
-        }
+        workers: dict[UUID, LiveDescendant] = {}
+        harness: dict[UUID, tuple[LiveDescendant, ...]] = {}
+        for worker in snapshots:
+            if worker.agent is None:
+                continue
+            items = await self.schedule_work(worker.agent)
+            listed = worker
+            if worker.active_shells_count and self.shell_rows is not None:
+                shells = tuple(_platform_shell(row) for row in self.shell_rows(worker.agent))
+                listed = worker.model_copy(update={"shells": shells})
+            provenance = self.agents[worker.agent]
+            workers[worker.agent] = _with_harness_activity(listed, items, harness=provenance)
+            harness[worker.agent] = _harness_descendants(
+                items, harness=provenance, node=worker.node
+            )
+        return workers, harness
 
     def _snapshot_workers(
         self,
         identities: Mapping[UUID, WorkerIdentity],
-    ) -> tuple[LiveSubagent, ...]:
+    ) -> tuple[LiveDescendant, ...]:
         agents = [agent for agent in identities if agent in self.agents]
         if not agents:
             return ()
@@ -276,8 +285,8 @@ class UserActivity:
         hits: Mapping[UUID, tuple[_CachedWorker, AttachedRunStatus | None]],
         identities: Mapping[UUID, WorkerIdentity],
         shells: Mapping[UUID, int],
-    ) -> tuple[LiveSubagent, ...]:
-        results: list[LiveSubagent] = []
+    ) -> tuple[LiveDescendant, ...]:
+        results: list[LiveDescendant] = []
         for agent in agents:
             worker, attached = hits.get(agent, (None, None))
             if worker is not None:
@@ -330,12 +339,12 @@ class UserActivity:
 
     def _refresh_worker_identity(
         self,
-        worker: LiveSubagent,
+        worker: LiveDescendant,
         identity: WorkerIdentity,
         attached: AttachedRunStatus | None,
         *,
         shells: int,
-    ) -> LiveSubagent:
+    ) -> LiveDescendant:
         if worker.agent is None:
             return worker
         reachable, working = self._foreground_state(worker.agent, attached)
@@ -359,8 +368,6 @@ class UserActivity:
                 "working": working,
                 "active": is_active,
                 "liveness": liveness,
-                "has_live_schedule": worker.active_schedules_count > 0,
-                "has_live_background": shells > 0,
             }
         )
 
@@ -372,7 +379,7 @@ class UserActivity:
         runner: Runner,
         *,
         shells: int,
-    ) -> tuple[LiveSubagent, AttachedRunStatus | None]:
+    ) -> tuple[LiveDescendant, AttachedRunStatus | None]:
         alias = self.alias_for(agent)
         node = self.writes.node.local_node
         platform = None if alias is None else _read_agent_schedules(conn)
@@ -385,7 +392,7 @@ class UserActivity:
         schedules = len(platform or ())
         is_active = working or shells > 0 or schedules > 0
         return (
-            LiveSubagent(
+            LiveDescendant(
                 agent=agent,
                 alias=None if alias is None else str(alias),
                 label=effective_label(conn, identity.label),
@@ -397,13 +404,12 @@ class UserActivity:
                 display_to_user=on_user_roster(
                     born_displayed=identity.born_displayed, choice=read_user_choice(conn)
                 ),
+                active_schedules=platform or None,
                 active_shells_count=shells,
                 active_schedules_count=schedules,
                 working=working,
                 active=is_active,
                 liveness=derive_state(reachable=reachable, working=working, active=is_active),
-                has_live_schedule=schedules > 0,
-                has_live_background=shells > 0,
             ),
             attached,
         )
@@ -501,10 +507,8 @@ class UserActivity:
             host_model=self.models.get(agent),
             context_usage=self._context_reading(agent),
             active_schedules=schedules,
-            has_live_schedule=bool(schedules) if include_schedules else None,
             shells=platform_shells or None,
             active_shells_count=shell_count,
-            has_live_background=shell_count > 0 if include_shells else None,
             moving_to=hosted.moving_to,
             nested_under=self._nested_under(agent),
         )
@@ -540,56 +544,55 @@ class UserActivity:
 
 
 def _observations(
-    workers: Mapping[UUID, LiveSubagent], identities: Mapping[UUID, WorkerIdentity]
+    workers: Mapping[UUID, LiveDescendant],
+    harness: Mapping[UUID, tuple[LiveDescendant, ...]],
+    identities: Mapping[UUID, WorkerIdentity],
 ) -> tuple[WorkerObservation, ...]:
-    # The birth parent; a nesting replaces it where the Hosts' answers are merged. A root that
-    # was nested has only the other link to name here.
-    return tuple(
-        WorkerObservation(parent=identities[agent].above[0], worker=worker)
-        for agent, worker in workers.items()
+    # A worker hangs below its birth parent; a nesting replaces it where the Hosts' answers are
+    # merged, and a root that was nested has only the other link to name here. A harness's
+    # descendant hangs below the Agent that runs it.
+    return (
+        *(
+            WorkerObservation(parent=identities[agent].above[0], worker=worker)
+            for agent, worker in workers.items()
+        ),
+        *(
+            WorkerObservation(parent=agent, worker=below)
+            for agent, listed in harness.items()
+            for below in listed
+        ),
     )
 
 
 def _with_harness_activity(
-    worker: LiveSubagent, harness_items: tuple[BackgroundItem, ...]
-) -> LiveSubagent:
+    worker: LiveDescendant, harness_items: tuple[BackgroundItem, ...], *, harness: Harness
+) -> LiveDescendant:
+    shells = (*(worker.shells or ()), *_harness_shells(harness_items, harness=harness))
+    schedules = _combine_schedules(worker.active_schedules, harness_items)
     active_shells = worker.active_shells_count + sum(
-        item.kind is BackgroundKind.COMMAND for item in harness_items
+        item.kind is BackgroundKind.COMMAND and item.parent_id is None for item in harness_items
     )
-    active_schedules = worker.active_schedules_count + len(
-        _combine_schedules(None, harness_items) or ()
-    )
-    nested = _harness_active_descendants(harness_items)
-    has_live_schedule = active_schedules > 0
-    has_live_background = active_shells > 0 or any(
-        item.kind is BackgroundKind.TURN for item in harness_items
-    )
+    turn = _has_turn(harness_items)
     working = worker.working if worker.working is not None else worker.status == "running"
     reachable = worker.liveness != "unavailable"
-    is_active = working or has_live_schedule or has_live_background or nested > 0
+    is_active = working or bool(schedules) or active_shells > 0 or turn
     return worker.model_copy(
         update={
             "status": "running" if working else "idling",
             "working": working,
             "active": is_active,
             "liveness": derive_state(reachable=reachable, working=working, active=is_active),
-            "has_live_schedule": has_live_schedule,
-            "has_live_background": has_live_background,
+            "has_live_background": turn,
+            "shells": shells or None,
+            "active_schedules": schedules,
             "active_shells_count": active_shells,
-            "active_schedules_count": active_schedules,
-            "active_descendants_count": nested,
-            "active_hidden_descendants_count": nested,
-            "active_workers_count": nested,
+            "active_schedules_count": len(schedules or ()),
         }
     )
 
 
-def _harness_active_descendants(harness_items: tuple[BackgroundItem, ...]) -> int:
-    return sum(
-        1 + item.active_descendants_count
-        for item in harness_items
-        if item.kind is BackgroundKind.AGENT
-    )
+def _has_turn(items: tuple[BackgroundItem, ...]) -> bool:
+    return any(item.kind is BackgroundKind.TURN and item.parent_id is None for item in items)
 
 
 def _unique_harness_token(item: BackgroundItem, *, prefix: str, index: int, used: set[str]) -> str:
@@ -633,12 +636,13 @@ def _platform_shell(row: ShellSessionRow) -> LiveShell:
 
 
 def _harness_shells(
-    harness_items: tuple[BackgroundItem, ...], *, harness: Harness
+    harness_items: tuple[BackgroundItem, ...], *, harness: Harness, owner: str | None = None
 ) -> tuple[LiveShell, ...]:
+    """The commands that `owner`, a sub-agent's item id (None: the session), started."""
     used: set[str] = set()
     items: list[LiveShell] = []
     for index, item in enumerate(harness_items):
-        if item.kind is not BackgroundKind.COMMAND:
+        if item.kind is not BackgroundKind.COMMAND or item.parent_id != owner:
             continue
         token = _unique_harness_token(item, prefix="cmd", index=index, used=used)
         items.append(
@@ -659,44 +663,65 @@ def _harness_shells(
     return tuple(items)
 
 
-def _harness_subagents(
+def _harness_descendants(
     harness_items: tuple[BackgroundItem, ...], *, harness: Harness, node: str
-) -> tuple[LiveSubagent, ...]:
+) -> tuple[LiveDescendant, ...]:
     used: set[str] = set()
-    workers: list[LiveSubagent] = []
-    for index, item in enumerate(harness_items):
-        if item.kind is not BackgroundKind.AGENT:
-            continue
-        token = _unique_harness_token(item, prefix="agent", index=index, used=used)
-        started_at = _epoch_to_utc(item.started_at)
-        nested = item.active_descendants_count
-        workers.append(
-            LiveSubagent(
-                source="harness",
-                agent=None,
-                external_id=token,
-                alias=None,
-                label=item.description,
-                status="running" if item.working else "idling",
-                harness=harness,
-                node=node,
-                model=None,
-                started_at=started_at,
-                last_active_at=started_at,
-                display_to_user=False,
-                active_shells_count=0,
-                active_schedules_count=0,
-                active_workers_count=nested,
-                working=item.working,
-                active=True,
-                liveness=derive_state(reachable=True, working=item.working, active=True),
-                has_live_schedule=item.has_live_schedule,
-                has_live_background=item.has_live_background,
-                active_descendants_count=nested,
-                active_hidden_descendants_count=nested,
-            )
+    agents = [
+        (item, _unique_harness_token(item, prefix="agent", index=index, used=used))
+        for index, item in enumerate(harness_items)
+        if item.kind is BackgroundKind.AGENT
+    ]
+    tokens = {item.item_id: token for item, token in agents if item.item_id is not None}
+    return tuple(
+        _harness_descendant(
+            item,
+            token,
+            parent_token=None if item.parent_id is None else tokens.get(item.parent_id),
+            own=()
+            if item.item_id is None
+            else tuple(one for one in harness_items if one.parent_id == item.item_id),
+            harness=harness,
+            node=node,
         )
-    return tuple(workers)
+        for item, token in agents
+    )
+
+
+def _harness_descendant(
+    item: BackgroundItem,
+    token: str,
+    *,
+    parent_token: str | None,
+    own: tuple[BackgroundItem, ...],
+    harness: Harness,
+    node: str,
+) -> LiveDescendant:
+    """The row of one harness sub-agent; `own` is what it started itself."""
+    shells = _harness_shells(own, harness=harness, owner=item.item_id)
+    schedules = _combine_schedules(None, tuple(replace(one, parent_id=None) for one in own))
+    started_at = _epoch_to_utc(item.started_at)
+    return LiveDescendant(
+        source="harness",
+        agent=None,
+        external_id=token,
+        alias=None,
+        parent_id=parent_token,
+        label=item.description,
+        status="running" if item.working else "idling",
+        harness=harness,
+        node=node,
+        model=None,
+        started_at=started_at,
+        last_active_at=started_at,
+        display_to_user=False,
+        shells=shells or None,
+        active_schedules=schedules,
+        active_shells_count=len(shells),
+        active_schedules_count=len(schedules or ()),
+        working=item.working,
+        has_live_background=any(one.kind is BackgroundKind.TURN for one in own),
+    )
 
 
 def _read_agent_schedules(conn: Connection) -> tuple[ActiveSchedule, ...] | None:
@@ -730,7 +755,7 @@ def _combine_schedules(
 ) -> tuple[ActiveSchedule, ...] | None:
     harness_rows: dict[str, ActiveSchedule] = {}
     for index, item in enumerate(harness_items):
-        if item.kind in _SCHEDULE_KINDS:
+        if item.kind in _SCHEDULE_KINDS and item.parent_id is None:
             row = _harness_schedule(index, item)
             harness_rows[row.external_id or ""] = row
     if platform is None and not harness_rows:

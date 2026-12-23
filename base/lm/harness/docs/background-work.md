@@ -29,7 +29,7 @@ publication sequence as other Chat replies.
 
 | Adapter | Seen | Blind spot |
 |---|---|---|
-| Claude | background commands (a `Monitor` is one: `task_type=local_bash`) and sub-agents (`TaskStarted` / `TaskUpdated` / `TaskNotification`); `CronCreate`, `CronDelete`, `CronList`, `ScheduleWakeup` calls and results; a turn the CLI began itself and is still running | no event or echo says a timer fired: one-shot timers end by clock (a cron's due time comes from the result, else from its own expression, read in the zone the CLI process runs in (its `TZ`, else the host's local zone, handed to the session as `cron_timezone`); an expression that cannot be read keeps the seven-day bound), or earlier when a turn begins with no echo and no task notification after they came due (that turn is classified `SCHEDULED_WAKE`); a recurring cron ends at `CronDelete` or the CLI's seven-day expiry |
+| Claude | sub-agents at every depth from their meta files; background commands (a `Monitor` is one: `task_type=local_bash`) and sub-agents (`TaskStarted` / `TaskUpdated` / `TaskNotification`); `CronCreate`, `CronDelete`, `CronList`, `ScheduleWakeup` calls and results; a turn the CLI began itself and is still running | no event or echo says a timer fired: one-shot timers end by clock (a cron's due time comes from the result, else from its own expression, read in the zone the CLI process runs in (its `TZ`, else the host's local zone, handed to the session as `cron_timezone`); an expression that cannot be read keeps the seven-day bound), or earlier when a turn begins with no echo and no task notification after they came due (that turn is classified `SCHEDULED_WAKE`); a recurring cron ends at `CronDelete` or the CLI's seven-day expiry |
 | Codex | `commandExecution` items (`agent`, `unifiedExecStartup`) started and not completed, only while the app-server has a descendant it did not start with; a `spawnAgent` child thread that is working, for at most `CHILD_SILENCE_SECONDS` (two hours) after its last frame ([Codex bridge](../codex/docs/codex.md#sub-agent-threads)); nothing once the app-server is gone; a turn the server began itself | the process-tree check guards against an item whose `item/completed` never arrives (the app-server does send it when a background command ends); no cron-like tool exists |
 | Antigravity | successful cron-like `schedule` calls, held for one day, and detached timed `schedule` calls through their follow-up answer or the bounded reply deadline; active `invoke_subagent` descendants (with multi-depth rollup via `GetAllCascadeTrajectories` metadata) and background `run_command` tasks | a cron-like job's firing and cancellation are not visible; the timed reply boundary follows ACP tool, text and usage updates |
 
@@ -44,7 +44,7 @@ Meiva's **`descendant`** concept.
   streaming a tool call, or executing a foreground tool call). Held schedules, background
   commands/tasks, and active descendants never make a node `working`.
 - **`active`** is the transitive fixed-point across all owned work and all descendants at
-  any depth (`working(a) OR has_live_schedule(a) OR has_live_background(a) OR exists d in
+  any depth (`working(a) OR schedules(a) > 0 OR shells(a) > 0 OR background(a) OR exists d in
   descendants(a): active(d)`). Holding any background item listed above keeps a node
   `active` (and out of idle TTL eviction) even when it is not `working`.
 - **`idle`** requires `reachable(a) AND NOT active(a)`. Unreachable sessions report
@@ -52,12 +52,16 @@ Meiva's **`descendant`** concept.
 
 ### Observability boundaries
 
-| Harness / Runtime | Descendant depth & coverage | Blind spot |
+Every entry of the background work names its starter in `parent_id` (none: the session
+itself). An entry whose starter the CLI does not record hangs at the session. The Agent-facing
+lists (`get_status` and the lost-work notice) hold only what the session started itself.
+
+| Harness / Runtime | Descendant depth and coverage | Not seen |
 |---|---|---|
-| Meiva Harness (MH) | Full multi-depth descendant tree via MMH roster (`active_descendants`), including schedules and background tasks at every depth | None for hosted Meiva agents |
-| Antigravity (ACP + Bridge) | Multi-depth descendants via trajectory metadata (`GetAllCascadeTrajectories`), covering live steps plus descendant schedules and background commands | Child transcripts remain unopened; cron-like firing/cancellation is not directly signaled |
-| Claude Code | Direct 1st-level async tasks / `Agent` tool runs (`TaskStarted` / `TaskUpdated` / `TaskNotification`) | Cannot observe grandchildren+, child schedules, or child background shells |
-| Codex | Direct 1st-level `spawnAgent` child threads (bounded by `CHILD_SILENCE_SECONDS`) | Cannot observe grandchildren+, child schedules, or child background shells |
+| Meiva harness | Every depth, with each Agent's own shells and schedules | None for hosted Meiva agents |
+| Antigravity | Every depth from the trajectory metadata (`GetAllCascadeTrajectories`), each with its parent, its commands and its schedules | A cron-like job's firing and cancellation |
+| Claude Code | Sub-agents at every depth, from the session's sub-agent meta files | Commands, monitors and timers started by a sub-agent are not visible yet: only the main session record is read for them. A sub-agent started in the foreground is not listed (the session shows as working while it waits). A nested background sub-agent whose meta never records `finished` shows as running until the session ends |
+| Codex | Direct `spawnAgent` child threads (bounded by `CHILD_SILENCE_SECONDS`) | Grandchildren, and the schedules and shells of a child thread |
 
 ## Turns the CLI starts itself
 

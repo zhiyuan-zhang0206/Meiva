@@ -6,7 +6,7 @@ import { useEffect, useRef } from "react";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useBrowser } from "@/lib/browser/browser-provider";
-import type { AgentUuid, LiveInspectorMetadata } from "@/lib/contracts/types";
+import type { AgentUuid, LiveInspectorMetadata, LiveSchedule } from "@/lib/contracts/types";
 import type { LiveContextUsage } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { formatTokens } from "@/lib/format/format-number";
@@ -19,21 +19,28 @@ import {
   ConfigurationSection,
   SchedulesSection,
 } from "./inspector-live-sections";
-import { ShellsSection, SubagentsSection } from "./background-tasks-section";
+import { DescendantsSection, ShellsSection, useDescendants } from "./background-tasks-section";
 import { Metric, Section } from "./inspector-section";
 import { Gauge } from "lucide-react";
+import { descendantName, ownedBy } from "@/lib/agents/descendants";
 
 export interface CurrentInspectorProps {
   metadata: LiveInspectorMetadata;
   focusSection?: InspectorActivitySection;
   onSectionFocused?: () => void;
-  onInspectSubagentActivity?: (agent: AgentUuid, section: InspectorActivitySection) => void;
+  onInspectDescendantActivity?: (agent: AgentUuid, section: InspectorActivitySection) => void;
 }
 
-export function CurrentInspector({ metadata, focusSection, onSectionFocused, onInspectSubagentActivity }: CurrentInspectorProps) {
+export function CurrentInspector({ metadata, focusSection, onSectionFocused, onInspectDescendantActivity }: CurrentInspectorProps) {
   const harness = HARNESSES.find((value) => value === metadata.harness);
-  const schedules = metadata.active_schedules?.map((schedule) => ({
-    ...schedule, enabled: true, harness, machine: metadata.node,
+  const descendants = useDescendants(metadata.descendants);
+  const asInspected = (schedule: LiveSchedule, machine: string, by: string | undefined) => ({
+    ...schedule, enabled: true, harness: HARNESSES.find((value) => value === by), machine,
+  });
+  const schedules = metadata.active_schedules?.map((schedule) => asInspected(schedule, metadata.node, harness));
+  const descendantSchedules = ownedBy(descendants, (node) => node.schedules).map(({ owner, items }) => ({
+    owner: { key: owner.key, name: descendantName(owner) },
+    schedules: items.map((schedule) => asInspected(schedule, owner.node ?? metadata.node, owner.harness)),
   }));
   const { view } = useBrowser();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -49,9 +56,13 @@ export function CurrentInspector({ metadata, focusSection, onSectionFocused, onI
   return (
     <ScrollArea viewportRef={scrollRef} data-testid="shared-inspector" className={cn("text-[11.5px]", MIN_H_0, FLEX_1)}>
       <div className="space-y-3.5 px-4 py-3">
-        <ShellsSection shells={metadata.shells} />
-        <SubagentsSection workers={metadata.subagents} onInspectActivity={onInspectSubagentActivity} />
-        <SchedulesSection schedules={schedules} />
+        <ShellsSection shells={metadata.shells} descendants={descendants} />
+        <DescendantsSection
+          descendants={descendants}
+          total={metadata.active_descendants_count ?? 0}
+          onInspectActivity={onInspectDescendantActivity}
+        />
+        <SchedulesSection schedules={schedules} below={descendantSchedules} />
         <ConfigurationSection
           machine={metadata.node}
           harness={metadata.harness}

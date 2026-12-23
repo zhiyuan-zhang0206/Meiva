@@ -93,7 +93,7 @@ class _Host:
 
 
 def _hidden_workers(row: Mapping[str, JsonValue]) -> tuple[object, list[str]]:
-    workers = _ROWS.validate_python(row.get("subagents", []))
+    workers = _ROWS.validate_python(row.get("descendants", []))
     return row["active_hidden_descendants_count"], [str(worker["agent"]) for worker in workers]
 
 

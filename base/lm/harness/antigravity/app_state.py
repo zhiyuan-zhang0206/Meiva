@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from base.host.boundary.json_values import is_object_dict
+from base.native_process.background_work import BackgroundItem
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,11 +31,11 @@ class AgySubagentInfo:
     label: str | None = None
     started_at: str | None = None
     last_active_at: str | None = None
-    active_workers_count: int = 0
     working: bool = False
     has_live_schedule: bool = False
     has_live_background: bool = False
-    active_descendants_count: int = 0
+    parent_id: str | None = None
+    work: tuple[BackgroundItem, ...] = ()  # what this sub-agent itself started
 
 
 @dataclass(frozen=True, slots=True)

@@ -740,7 +740,10 @@ class DeliveryService:
     ) -> None:
         """End the harness and read its record for the last time."""
         if close.lost is None:
-            close.lost = tuple(item.description for item in self.schedule_work(agent))
+            # The agent is told of what it started itself, not of what its sub-agents did.
+            close.lost = tuple(
+                item.description for item in self.schedule_work(agent) if item.parent_id is None
+            )
         await self._driver.close_session(agent, session, reason=close.reason)
         if state.reader is not None:
             await state.reader

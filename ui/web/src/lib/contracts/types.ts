@@ -33,13 +33,13 @@ export type LabelResultWire = Schemas["LabelResult"];
 export type AgentRosterWire = Schemas["AgentRoster"];
 export type LiveHostModelWire = Schemas["LiveHostModel"];
 // Ajv leaves omitted worker fields absent. The view fills the Pydantic defaults.
-type RosterWorker = Schemas["LiveSubagent"];
-type WorkerDefaults = "source" | "active_shells_count" | "active_schedules_count" | "active_workers_count";
+type RosterWorker = Schemas["LiveDescendant"];
+type WorkerDefaults = "source" | "active_shells_count" | "active_schedules_count";
 type RosterWorkerWire = Omit<RosterWorker, WorkerDefaults> & Partial<Pick<RosterWorker, WorkerDefaults>>;
-export type LiveRosterAgentWire = Omit<Schemas["LiveRosterAgent"], "agent" | "parent" | "subagents"> & {
+export type LiveRosterAgentWire = Omit<Schemas["LiveRosterAgent"], "agent" | "parent" | "descendants"> & {
   agent: AgentUuid;
   parent?: LiveConversationLink["parent"] | null;
-  subagents?: RosterWorkerWire[] | null;
+  descendants?: RosterWorkerWire[] | null;
 };
 export type TimelinePageV4Wire = Schemas["TimelinePageV4"];
 export type TimelineItemV4Wire = Schemas["TimelineItemV4"];
@@ -177,4 +177,4 @@ export { type ChatQuote, type HostQuote, type HostQuoteInput, type Quote, type Q
 
 export { MAX_LABEL_LENGTH, validateLabelDraft } from "./label";
 export { agentLivenessState, isAgentActive, isAgentWorking, withRunState, type AgentLivenessState, type AgentRunState } from "./liveness";
-export { isAgentUuid, isExternalAgent, liveConversationAddress, liveConversationLabel, type AgentUuid, type ConversationAddress, type LiveAgentStatus, type LiveChatViewChange, type LiveChatViewState, type LiveContextUsage, type LiveConversationLink, type LiveInspectorMetadata, type LiveSchedule, type LiveShell, type LiveSubagent, type LiveWorkspaceDocument, type LiveWorkspaceDocumentKind } from "./chat-address";
+export { isAgentUuid, isExternalAgent, liveConversationAddress, liveConversationLabel, type AgentUuid, type ConversationAddress, type LiveAgentStatus, type LiveChatViewChange, type LiveChatViewState, type LiveContextUsage, type LiveConversationLink, type LiveInspectorMetadata, type LiveSchedule, type LiveShell, type LiveDescendant, type LiveWorkspaceDocument, type LiveWorkspaceDocumentKind } from "./chat-address";

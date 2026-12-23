@@ -1,8 +1,10 @@
-exports = ["live-tree.ts", "sidebar-stats.ts", "use-conversation-selection.ts", "use-pending-messages.ts"]
+exports = ["descendants.ts", "live-tree.ts", "sidebar-stats.ts", "use-conversation-selection.ts", "use-pending-messages.ts"]
 
 [uses]
+"descendants.ts" = ["live-tree.ts"]
 "live-tree.test.ts" = ["live-tree.ts"]
 "use-pending-messages.test.ts" = ["use-pending-messages.ts"]
 
 [purity]
+"descendants.ts" = "strict"
 "live-tree.ts" = "strict"

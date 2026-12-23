@@ -19,7 +19,7 @@ import { HomeLayout } from "@/components/shell/home-layout";
 import type { ReloadRestoreConfig, TimelineView as TimelineViewComponent } from "@/components/timeline";
 import { InlineError } from "@/components/ui/inline-error";
 import { useBrowser } from "@/lib/browser/browser-provider";
-import { collectActiveDescendants } from "@/lib/agents/live-tree";
+import { descendantTree } from "@/lib/agents/descendants";
 import { withoutTimelineDuplicates } from "@/lib/agents/use-pending-messages";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { isAgentUuid, type AgentUuid, type ConversationAddress, type LiveConversationLink, type QuestionDisplay } from "@/lib/contracts/types";
@@ -219,7 +219,7 @@ export function HomePageView(props: HomePageProps) {
         inspecting={currentInspecting}
         focusSection={activityFocus?.agent === current.agent ? activityFocus.section : undefined}
         onSectionFocused={() => setActivityFocus(null)}
-        onInspectSubagentActivity={inspectLiveActivity}
+        onInspectDescendantActivity={inspectLiveActivity}
         onDocument={() => setCurrentChoice(false)}
         onInspect={() => setCurrentChoice(!currentInspecting)}
       />
@@ -332,10 +332,10 @@ function HomeContent({
 
   const activeDescendants = useMemo(() => {
     if (!resumed) return [];
-    return collectActiveDescendants(
+    return descendantTree(
       resumed.agent,
       liveAgents ?? NO_LIVE_AGENTS,
-      resumed.inspector?.subagents,
+      resumed.inspector?.descendants,
     );
   }, [liveAgents, resumed]);
   const dockSlotRef = useRef<HTMLDivElement>(null);
@@ -455,6 +455,7 @@ function HomeContent({
                   steps={resumed.steps}
                   shells={resumed.inspector?.shells}
                   descendants={activeDescendants}
+                  descendantCount={resumed.inspector?.active_descendants_count ?? 0}
                   pendingMessages={visiblePendingMessages}
                   pendingReady={resumed.available}
                   host={resumed}

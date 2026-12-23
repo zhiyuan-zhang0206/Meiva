@@ -16,36 +16,32 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("focuses current Subagents and renders background activity on idling hidden agents", () => {
+it("focuses current Descendants and renders background activity on idling hidden agents", () => {
   const common = {
     source: "platform",
     harness: "codex", node: "mini", model: "worker-model", last_active_at: null,
-    active_shells_count: 0, active_schedules_count: 0, active_workers_count: 0,
+    active_shells_count: 0, active_schedules_count: 0, active_descendants_count: 0,
     status: "idling", display_to_user: false,
   } as const;
   const focused = vi.fn();
   const inspect = vi.fn();
   const { container } = render(<WallClockProvider wallNow={() => 0}><CurrentInspector
-    focusSection="subagents"
+    focusSection="descendants"
     onSectionFocused={focused}
-    onInspectSubagentActivity={inspect}
-    metadata={{ node: "mini", harness: "codex", subagents: [
+    onInspectDescendantActivity={inspect}
+    metadata={{ node: "mini", harness: "codex", active_descendants_count: 2, descendants: [
       { ...common, agent: "0190a000-0000-7000-8000-000000000010", alias: "9101", status: "running", label: "Running checks" },
-      { ...common, agent: "0190a000-0000-7000-8000-000000000011", alias: "9122", status: "running", label: "Visible checks", display_to_user: true },
-      { ...common, agent: "0190a000-0000-7000-8000-000000000012", alias: "9123", label: "Finished checks" },
       { ...common, agent: "0190a000-0000-7000-8000-000000000013", alias: "9102", label: "Background checks",
-        active_shells_count: 1, active_schedules_count: 1, active_workers_count: 1 },
+        active_shells_count: 1, active_schedules_count: 1, active_descendants_count: 1 },
     ] }}
   /></WallClockProvider>);
-  const section = container.querySelector('[data-inspector-section="subagents"]');
+  const section = container.querySelector('[data-inspector-section="descendants"]');
   expect(section).toBe(document.activeElement);
   expect(focused).toHaveBeenCalledOnce();
   const running = screen.getByRole("button", { name: "#9101 · Running checks Working" });
   expect(within(running.closest("li")!).getByTestId("working-slot")).toBeTruthy();
   fireEvent.click(running);
   expect(useStore.getState().activeId).toBe("0190a000-0000-7000-8000-000000000010");
-  expect(running.getAttribute("aria-current")).toBe("true");
-  expect(screen.queryByText(/Visible checks|Finished checks/)).toBeNull();
   expect(screen.getByText("#9102 · Background checks")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "1 running shell" }));
   expect(useStore.getState().activeId).toBe("0190a000-0000-7000-8000-000000000013");
@@ -78,7 +74,7 @@ it("shows the same visible descendants and nesting as the sidebar", () => {
       <ul aria-label="Sidebar roster">
         <LiveAgentTree rows={visibleAgentTree(agents).roots} active={10} onSelect={vi.fn()} />
       </ul>
-      <CurrentInspector metadata={{ node: "mini", harness: "codex" }} />
+      <CurrentInspector metadata={{ node: "mini", harness: "codex", active_descendants_count: 2 }} />
     </LiveChatViewProvider>,
     { wallNow: () => 0 },
   );
@@ -87,7 +83,7 @@ it("shows the same visible descendants and nesting as the sidebar", () => {
   const inspector = within(screen.getByRole("region", { name: "Descendants" }));
   expect(sidebar.getByRole("button", { name: "#50" })).toBeTruthy();
   expect(inspector.queryByRole("button", { name: "#50" })).toBeNull();
-  expect(inspector.getByText("1")).toBeTruthy();
+  expect(inspector.getByText("2")).toBeTruthy();
   for (const view of [sidebar, inspector]) {
     expect(view.queryByText("#20")).toBeNull();
     const branch = view.getByRole("button", { name: "#30" }).closest("li")!;

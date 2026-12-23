@@ -338,27 +338,25 @@ def test_subagent_descendants_prevent_premature_clear_and_reconcile_lifecycle() 
     )
 
     work = work.reconcile_descendants({CHILD: 2}, (), now=now + 5)
-    [item] = work.pending_at(now + 5)
+    item = work.pending_at(now + 5)[0]
     assert item.kind is BackgroundKind.AGENT
     assert item.item_id == CHILD
-    assert item.active_workers_count == 2
+    assert work.entries[0].below_count == 2
 
     work = work.observe_notice(CHILD, now=now + 10)
-    [still_active] = work.pending_at(now + 10)
-    assert still_active.item_id == CHILD
-    assert still_active.active_workers_count == 2
+    assert [one.parent_id for one in work.pending_at(now + 10)] == [None, CHILD]
+    assert work.entries[0].below_count == 2
 
     work = work.reconcile_descendants({CHILD: 0}, {CHILD}, now=now + 20)
-    [summarizing] = work.pending_at(now + 20)
-    assert summarizing.active_workers_count == 0
+    assert work.pending_at(now + 20)
+    assert work.entries[0].below_count == 0
 
     work = work.reconcile_descendants({CHILD: 0}, (), now=now + 25)
     assert not work.pending_at(now + 25)
 
     work = work.reconcile_descendants({CHILD: 1}, (), now=now + 30)
-    [recovered] = work.pending_at(now + 30)
-    assert recovered.item_id == CHILD
-    assert recovered.active_workers_count == 1
+    assert work.pending_at(now + 30)[0].item_id == CHILD
+    assert work.entries[0].below_count == 1
 
     work = work.observe_tool(
         ToolUse("t2", "k1", "manage_subagents", {"Action": "kill", "ConversationIds": [CHILD]}),
@@ -409,12 +407,13 @@ async def test_session_rolls_up_grandchildren_without_flattening_or_opening_tran
             await harness.session.deliver([HarnessInput.of("delegate", "delegate-now")])
             _ = await harness.wait_for_type(TurnCompleted)
 
-            [direct] = await _wait_for_background(
-                harness, lambda items: len(items) == 1 and items[0].active_workers_count == 2
-            )
+            direct, *below = await _wait_for_background(harness, lambda items: len(items) == 3)
             assert direct.kind is BackgroundKind.AGENT
             assert direct.item_id == CHILD
-            assert direct.active_workers_count == 2
+            assert {(one.item_id, one.parent_id) for one in below} == {
+                ("gc-1", CHILD),
+                ("gc-2", CHILD),
+            }
 
             write_summaries(
                 tmp_path,
@@ -438,9 +437,8 @@ async def test_session_rolls_up_grandchildren_without_flattening_or_opening_tran
             _ = await harness.wait_for(
                 lambda e: isinstance(e, TurnCompleted) and e.turn_id == wake.turn_id
             )
-            [held] = harness.session.background_work().items
-            assert held.item_id == CHILD
-            assert held.active_workers_count == 2
+            held = harness.session.background_work().items
+            assert [one.item_id for one in held] == [CHILD, "gc-1", "gc-2"]
 
             write_summaries(
                 tmp_path,
@@ -506,21 +504,16 @@ def test_extract_subagents_distinguishes_direct_axes() -> None:
     }
     # Active grandchild explains c-wait-parent; no spurious has_live_background flag.
     expected = {
-        "c-run": (True, False, False, 0, 0),
-        "c-step": (True, False, False, 0, 0),
-        "c-sched": (False, True, False, 0, 0),
-        "c-bg": (False, False, True, 0, 0),
-        "c-wait-empty": (False, False, True, 0, 0),
-        "c-wait-parent": (False, False, False, 1, 1),
+        "c-run": (None, True, False, False),
+        "c-step": (None, True, False, False),
+        "c-sched": (None, False, True, False),
+        "c-bg": (None, False, False, True),
+        "c-wait-empty": (None, False, False, True),
+        "c-wait-parent": (None, False, False, True),
+        "gc-under-wait": ("c-wait-parent", False, True, False),
     }
     assert {
-        cid: (
-            sub.working,
-            sub.has_live_schedule,
-            sub.has_live_background,
-            sub.active_descendants_count,
-            sub.active_workers_count,
-        )
+        cid: (sub.parent_id, sub.working, sub.has_live_schedule, sub.has_live_background)
         for cid, sub in subs.items()
     } == expected
 
@@ -542,13 +535,15 @@ def test_background_subagents_reconcile_snapshot_flags() -> None:
     )
     work = BackgroundSubagents(silence_seconds=300.0).reconcile_descendants(snap, now=now)
     by_id = {item.item_id: item for item in work.pending_at(now)}
-    assert set(by_id) == {"c-run", "c-sched", "c-bg", "c-parent"}
-    assert by_id["c-run"].working is True
-    assert by_id["c-sched"].working is False and by_id["c-sched"].has_live_schedule is True
-    assert by_id["c-bg"].working is False and by_id["c-bg"].has_live_background is True
-    assert by_id["c-parent"].working is False
-    assert by_id["c-parent"].active_descendants_count == 1
-    assert by_id["c-parent"].active_workers_count == 1
+    assert {(key, item.parent_id, item.working) for key, item in by_id.items()} == {
+        ("c-run", None, True),
+        ("c-sched", None, False),
+        ("waiting:c-sched", "c-sched", False),
+        ("c-bg", None, False),
+        ("waiting:c-bg", "c-bg", False),
+        ("c-parent", None, False),
+        ("gc-live", "c-parent", True),
+    }
 
 
 async def test_tracker_keeps_refreshing_after_children_clear_and_catches_spontaneous_wake() -> None:
@@ -592,11 +587,10 @@ async def test_tracker_keeps_refreshing_after_children_clear_and_catches_spontan
     _ = await asyncio.gather(*tasks)
     tasks.clear()
     assert fetches == 2
-    [item] = tracker.pending()
+    item, waiting = tracker.pending()
     assert item.item_id == "woken"
     assert item.working is False
-    assert item.has_live_schedule is True
-    assert item.active_descendants_count == 0
+    assert waiting.parent_id == "woken"
 
 
 def test_schedules_kill_removes_detached_timer_and_reply_finished_clears_armed_timer() -> None:

@@ -411,26 +411,20 @@ async def test_session_observe_tracks_active_subagents_and_degrades_gracefully()
         )
 
         # Idle main trajectory with idle/active/descendant subagents keeps parent status idle.
-        for case, expected_ids, expected_desc in (
-            ((AgySubagentInfo(external_id="c1", running=False),), [], []),
-            ((AgySubagentInfo(external_id="c1", running=True, working=True),), ["c1"], [0]),
+        for case, expected_ids in (
+            ((AgySubagentInfo(external_id="c1", running=False),), []),
+            ((AgySubagentInfo(external_id="c1", running=True, working=True),), ["c1"]),
             (
                 (
-                    AgySubagentInfo(
-                        external_id="c1",
-                        running=False,
-                        active_workers_count=2,
-                        active_descendants_count=2,
-                    ),
+                    AgySubagentInfo(external_id="c1", running=False),
+                    AgySubagentInfo(external_id="c2", running=True, working=True, parent_id="c1"),
                 ),
-                ["c1"],
-                [2],
+                ["c1", "c2"],
             ),
         ):
             subagents = case
             assert await session.observe() == ("idle", {0: "msg-1"})
             assert [s.external_id for s in session.last_subagents] == expected_ids
-            assert [s.active_descendants_count for s in session.last_subagents] == expected_desc
         assert list_calls == 3
 
         # Subagent query error degrades cleanly to idle while keeping server handle
@@ -741,21 +735,17 @@ def test_antigravity_record_recovers_background_items_during_warmup_and_live(
         running=True,
         label="Worker",
         started_at="2026-12-21T08:55:00Z",
-        active_workers_count=2,
+        parent_id="sub-0",
     )
-    idle_sub = AgySubagentInfo(external_id="sub-2", running=False, label="Done")
 
     restarted = AntigravityRecord(record, session_id=_BINDING.native_session_id)
     _ = read_record(restarted)
-    items = restarted.background_items(now=now, active_subagents=(active_sub, idle_sub))
-    assert [(item.kind, item.item_id, item.active_workers_count) for item in items] == [
-        ("schedule", "cascade-example/task-10", 0),
-        ("agent", "sub-1", 2),
-        ("command", "cascade-example/task-2", 0),
+    items = restarted.background_items(now=now, active_subagents=(active_sub,))
+    assert [(item.kind, item.item_id, item.parent_id) for item in items] == [
+        ("schedule", "cascade-example/task-10", None),
+        ("agent", "sub-1", "sub-0"),
+        ("command", "cascade-example/task-2", None),
     ]
-    assert items[0].has_live_schedule is True and items[0].working is False
-    assert items[1].active_descendants_count == 2
-    assert items[2].has_live_background is True and items[2].working is False
     # Live daemon keeps until=None even after >24h; started_at matches its launch row.
     assert items[2].until is None
     assert items[2].started_at == datetime(2026, 12, 19, 0, 0, 1, tzinfo=UTC).timestamp()

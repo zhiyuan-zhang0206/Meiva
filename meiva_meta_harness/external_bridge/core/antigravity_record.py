@@ -27,8 +27,9 @@ from base.lm.harness.antigravity import BackgroundState
 from base.lm.harness.antigravity.config import split_antigravity_model_effort
 from base.lm.harness.antigravity.mapping import BackgroundNotice
 from base.lm.harness.antigravity.rpc import AgySubagentInfo
+from base.lm.harness.antigravity.trajectory import DescendantSnapshot
 from base.lm.harness.antigravity.transcript.window import EntryParser
-from base.lm.harness.session import describe
+from base.lm.harness.session import BackgroundItem, describe
 from base.lm.harness.session.transcript import stamp_of
 from base.lm.harness.session.transcript.drafts import DraftKind, TimelineDraft
 from base.lm.harness.session.transcript.entries import (
@@ -77,6 +78,19 @@ def _row_epoch(value: object, fallback: float) -> float:
 
 def _finite_epoch(value: float | None) -> float | None:
     return value if value is not None and math.isfinite(value) else None
+
+
+def _bridge_item(item: BackgroundItem, *, started_at: float | None = None) -> BridgeBackgroundItem:
+    return BridgeBackgroundItem(
+        kind=item.kind.value,
+        description=describe(item.description, limit=_BACKGROUND_LABEL_LIMIT),
+        until=_finite_epoch(item.until),
+        item_id=item.item_id,
+        parent_id=item.parent_id,
+        started_at=started_at if started_at is not None else _finite_epoch(item.started_at),
+        scheduled_at=_finite_epoch(item.scheduled_at),
+        working=item.working,
+    )
 
 
 def _subagent_label(sub: AgySubagentInfo, transcript_state: BackgroundState) -> str:
@@ -424,12 +438,15 @@ class DescendantTranscriptTracker:
         for cid in stale:
             del self._entries[cid]
 
-    def probe(self, cascade_id: str, path: Path, *, now: float | None = None) -> tuple[bool, bool]:
+    def probe(
+        self, cascade_id: str, path: Path, *, now: float | None = None
+    ) -> tuple[bool, bool, tuple[BackgroundItem, ...]]:
+        """Whether it waits on a schedule or a command, and what it itself started."""
         try:
             info = path.stat()
         except OSError:
             _ = self._entries.pop(cascade_id, None)
-            return False, False
+            return False, False, ()
         file_id = _file_id(info)
         cached = self._entries.get(cascade_id)
         if (
@@ -438,12 +455,14 @@ class DescendantTranscriptTracker:
             and cached.size == info.st_size
             and cached.mtime_ns == info.st_mtime_ns
         ):
-            return self._flags(cached, now=now)
+            return self._probed(cascade_id, cached, now=now)
         state = self._sync(cascade_id, path, info, file_id, cached, now=now)
         if state is None:
-            return self._flags(cached, now=now) if cached is not None else (False, False)
+            return (
+                (False, False, ()) if cached is None else self._probed(cascade_id, cached, now=now)
+            )
         self._entries[cascade_id] = state
-        return self._flags(state, now=now)
+        return self._probed(cascade_id, state, now=now)
 
     def _sync(
         self,
@@ -501,15 +520,22 @@ class DescendantTranscriptTracker:
         )
 
     @staticmethod
-    def _flags(state: _DescendantTranscriptState, *, now: float | None) -> tuple[bool, bool]:
+    def _probed(
+        cascade_id: str, state: _DescendantTranscriptState, *, now: float | None
+    ) -> tuple[bool, bool, tuple[BackgroundItem, ...]]:
         eval_now = now if now is not None else state.last_row_ts
         schedules = state.background.schedules
         has_schedule = bool(schedules.pending_at(eval_now)) or any(
             timer.armed and timer.due_monotonic + schedules.reply_wait_seconds > eval_now
             for timer in schedules.timers
         )
-        has_background = bool(state.background.commands.pending_at(eval_now))
-        return has_schedule, has_background
+        commands = state.background.commands.pending_at(eval_now)
+        # Ids are only unique within one transcript.
+        items = tuple(
+            replace(item, parent_id=cascade_id, item_id=f"{cascade_id}:{item.item_id}")
+            for item in (*schedules.pending_at(eval_now), *commands)
+        )
+        return has_schedule, bool(commands), items
 
 
 @dataclass(frozen=True, slots=True)
@@ -615,61 +641,26 @@ class AntigravityRecord:
         now: float,
         active_subagents: Sequence[AgySubagentInfo] = (),
     ) -> tuple[BridgeBackgroundItem, ...]:
-        items: list[BridgeBackgroundItem] = []
-        for sched in self.background.schedules.pending_at(now):
-            items.append(
-                BridgeBackgroundItem(
-                    kind=sched.kind.value,
-                    description=describe(sched.description, limit=_BACKGROUND_LABEL_LIMIT),
-                    until=_finite_epoch(sched.until),
-                    item_id=sched.item_id,
-                    started_at=_finite_epoch(sched.started_at),
-                    scheduled_at=_finite_epoch(sched.scheduled_at),
-                    working=sched.working,
-                    has_live_schedule=sched.has_live_schedule,
-                    has_live_background=sched.has_live_background,
-                    active_descendants_count=max(0, sched.active_descendants_count),
-                )
-            )
+        items = [_bridge_item(item) for item in self.background.schedules.pending_at(now)]
         for sub in active_subagents:
-            desc_count = max(0, sub.active_descendants_count, sub.active_workers_count)
-            if not (
-                sub.running
-                or sub.working
-                or sub.has_live_schedule
-                or sub.has_live_background
-                or desc_count > 0
-            ):
-                continue
             started = stamp_of(sub.started_at) if sub.started_at else None
             items.append(
                 BridgeBackgroundItem(
                     kind="agent",
                     description=_subagent_label(sub, self.background),
-                    until=None,
                     item_id=sub.external_id,
+                    parent_id=sub.parent_id,
                     started_at=started.timestamp() if started is not None else None,
-                    active_workers_count=desc_count,
                     working=sub.working,
-                    has_live_schedule=sub.has_live_schedule,
-                    has_live_background=sub.has_live_background,
-                    active_descendants_count=desc_count,
                 )
             )
-        for cmd in self.background.commands.pending_at(now):
-            items.append(
-                BridgeBackgroundItem(
-                    kind=cmd.kind.value,
-                    description=describe(cmd.description, limit=_BACKGROUND_LABEL_LIMIT),
-                    until=_finite_epoch(cmd.until),
-                    item_id=cmd.item_id,
-                    started_at=self._command_starts.get(cmd.item_id) if cmd.item_id else None,
-                    working=cmd.working,
-                    has_live_schedule=cmd.has_live_schedule,
-                    has_live_background=cmd.has_live_background,
-                    active_descendants_count=max(0, cmd.active_descendants_count),
-                )
-            )
+            items.extend(_bridge_item(item) for item in sub.work)
+            if not (sub.working or sub.work) and (sub.has_live_schedule or sub.has_live_background):
+                items.append(_bridge_item(DescendantSnapshot.waiting_item(sub.external_id)))
+        items.extend(
+            _bridge_item(cmd, started_at=self._command_starts.get(cmd.item_id or ""))
+            for cmd in self.background.commands.pending_at(now)
+        )
         return tuple(items[:MAX_BRIDGE_BACKGROUND_ITEMS])
 
     def _replaced(self, stat: stat_result) -> bool:

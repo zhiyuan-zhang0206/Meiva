@@ -266,20 +266,20 @@ async def _assert_initial_liveness(
     assert status == "idle"
     actual = {
         sub.external_id: (
+            sub.parent_id,
             sub.working,
             sub.has_live_schedule,
             sub.has_live_background,
-            sub.active_descendants_count,
-            sub.active_workers_count,
         )
         for sub in session.last_subagents
     }
     assert actual == {
-        "c1-run": (True, False, False, 0, 0),
-        "c2-run": (True, False, False, 0, 0),
-        "c3-step": (True, False, False, 0, 0),
-        "c4-sched": (False, True, False, 0, 0),
-        "c5-holder": (False, False, False, 1, 1),
+        "c1-run": (None, True, False, False),
+        "c2-run": (None, True, False, False),
+        "c3-step": (None, True, False, False),
+        "c4-sched": (None, False, True, False),
+        "c5-holder": (None, False, False, False),
+        "gc5-bg": ("c5-holder", False, False, True),
     }
     await _assert_sender_emits_five_items(session, tmp_path, status, now_ts)
 
@@ -316,17 +316,18 @@ async def _assert_sender_emits_five_items(
         await sender.publish_projection(status)
     [emitted] = [ev for batch in host.events for ev in batch.events if isinstance(ev, BridgeStatus)]
     assert (emitted.status, emitted.working) == ("idle", False)
-    items = {
-        item.item_id: (item.working, item.has_live_schedule, item.active_descendants_count)
-        for item in (emitted.background_items or ())
+    items = emitted.background_items or ()
+    agents = {(item.item_id, item.parent_id) for item in items if item.kind == "agent"}
+    assert agents == {
+        ("c1-run", None),
+        ("c2-run", None),
+        ("c3-step", None),
+        ("c4-sched", None),
+        ("c5-holder", None),
+        ("gc5-bg", "c5-holder"),
     }
-    assert items == {
-        "c1-run": (True, False, 0),
-        "c2-run": (True, False, 0),
-        "c3-step": (True, False, 0),
-        "c4-sched": (False, True, 0),
-        "c5-holder": (False, False, 1),
-    }
+    # What a sub-agent's transcript shows it started is its own.
+    assert {item.parent_id for item in items if item.kind != "agent"} == {"c4-sched", "gc5-bg"}
 
 
 async def _assert_transient_probe_retry(

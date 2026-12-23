@@ -136,7 +136,6 @@ class CodexDriver:
                 description=label or "command",
                 item_id=item_id,
                 started_at=self._command_started_at(item, params),
-                has_live_background=True,
             ),
             False,
         )

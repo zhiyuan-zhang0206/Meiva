@@ -68,6 +68,7 @@ class _SubagentMeta:
     description: str
     finished: bool
     stopped_by_user: bool
+    foreground: bool  # its parent waits for it, so it cannot outlive the parent's run
 
 
 def _read_subagent_metas(subagents_dir: Path | None) -> dict[str, _SubagentMeta]:
@@ -102,34 +103,63 @@ def _read_subagent_metas(subagents_dir: Path | None) -> dict[str, _SubagentMeta]
             description=describe(desc, limit=_LABEL_LIMIT),
             finished=raw.get("finished") is True,
             stopped_by_user=raw.get("stoppedByUser") is True,
+            foreground=raw.get("requestShape") == "foreground",
         )
     return metas
 
 
-def _count_active_descendants(
-    root_id: str,
-    children_by_parent: Mapping[str, list[str]],
-    metas: Mapping[str, _SubagentMeta],
-    completed: frozenset[str],
-) -> int:
-    visited: set[str] = {root_id}
-    stack = list(children_by_parent.get(root_id, ()))
-    active = 0
-    while stack:
-        child_id = stack.pop()
-        if child_id in visited:
-            continue
-        visited.add(child_id)
-        meta = metas.get(child_id)
-        if meta is None or meta.finished or meta.stopped_by_user:
-            continue
-        if child_id in completed or (
-            meta.tool_use_id is not None and meta.tool_use_id in completed
-        ):
-            continue
-        active += 1
-        stack.extend(children_by_parent.get(child_id, ()))
-    return active
+def _meta_running(meta: _SubagentMeta, completed: frozenset[str], *, parent_running: bool) -> bool:
+    if meta.finished or meta.stopped_by_user or (meta.foreground and not parent_running):
+        return False
+    return meta.agent_id not in completed and meta.tool_use_id not in completed
+
+
+@dataclass(frozen=True, slots=True)
+class _SubagentForest:
+    """The sub-agents below the session's own, as their meta files link them."""
+
+    metas: Mapping[str, _SubagentMeta]
+    children: Mapping[str, list[str]]
+    completed: frozenset[str]
+
+    def items(
+        self,
+        agent_id: str,
+        task: _TrackedTask | None,
+        *,
+        parent_id: str | None,
+        running: bool,
+        visited: set[str],
+    ) -> list[BridgeBackgroundItem]:
+        """This sub-agent's item and those below it, parents first. Empty when none of them runs:
+        an ended sub-agent stays listed only to hold the ones still running below it."""
+        visited.add(agent_id)
+        below: list[BridgeBackgroundItem] = []
+        for child_id in self.children.get(agent_id, ()):
+            meta = self.metas[child_id]
+            if child_id not in visited:
+                below += self.items(
+                    child_id,
+                    None,
+                    parent_id=agent_id,
+                    running=_meta_running(meta, self.completed, parent_running=running),
+                    visited=visited,
+                )
+        if not running and not below:
+            return []
+        meta = self.metas.get(agent_id)
+        description = meta.description if meta is not None else None
+        if description is None:
+            description = task.description if task is not None else f"sub-agent ({agent_id})"
+        own = BridgeBackgroundItem(
+            kind="agent",
+            item_id=agent_id,
+            parent_id=parent_id,
+            description=description,
+            started_at=None if task is None else task.started_at,
+            working=running,
+        )
+        return [own, *below]
 
 
 def _content_text(content: object) -> str:
@@ -198,6 +228,8 @@ class ClaudeLivenessTracker:
     _bg_commands: dict[str, _TrackedTask] = field(default_factory=dict, init=False)
     _bg_agents: dict[str, _TrackedTask] = field(default_factory=dict, init=False)
     _completed_tasks: dict[str, None] = field(default_factory=dict, init=False)
+    # Ended direct sub-agents: one of their own may still run.
+    _finished_agents: dict[str, _TrackedTask] = field(default_factory=dict, init=False)
     _monitors: dict[str, _Monitor] = field(default_factory=dict, init=False)
     _schedules: ScheduledWork = field(default_factory=ScheduledWork, init=False)
 
@@ -206,6 +238,7 @@ class ClaudeLivenessTracker:
         self._bg_commands.clear()
         self._bg_agents.clear()
         self._completed_tasks.clear()
+        self._finished_agents.clear()
         self._monitors.clear()
         self._schedules = ScheduledWork()
 
@@ -246,7 +279,9 @@ class ClaudeLivenessTracker:
             self._mark_completed(ident)
         for agent_id, task in list(self._bg_agents.items()):
             if agent_id in finished or task.call_id in finished:
-                del self._bg_agents[agent_id]
+                self._finished_agents[agent_id] = self._bg_agents.pop(agent_id)
+                while len(self._finished_agents) > _MAX_COMPLETED_TASKS:
+                    del self._finished_agents[next(iter(self._finished_agents))]
         for task_id, monitor in list(self._monitors.items()):
             if task_id in finished or monitor.task.call_id in finished:
                 del self._monitors[task_id]
@@ -308,6 +343,7 @@ class ClaudeLivenessTracker:
             return
         if resumed is not None:
             _ = self._completed_tasks.pop(resumed, None)
+            _ = self._finished_agents.pop(resumed, None)
         if agent_id not in self._completed_tasks and call not in self._completed_tasks:
             self._bg_agents[agent_id] = self._task(
                 agent_id, call, fallback_label=f"sub-agent ({agent_id})", ts=ts
@@ -365,7 +401,6 @@ class ClaudeLivenessTracker:
                 description=task.description,
                 started_at=task.started_at,
                 until=monitor.until,
-                has_live_background=True,
             )
             for monitor in self._monitors.values()
             if not _before((task := monitor.task).started_at, since)
@@ -384,7 +419,6 @@ class ClaudeLivenessTracker:
                 started_at=item.started_at,
                 until=item.until,
                 scheduled_at=item.scheduled_at,
-                has_live_schedule=True,
             )
             for item in self._schedules.reported_at(now, self._next_fire)
             if not (item.kind is BackgroundKind.WAKEUP and _before(item.started_at, since))
@@ -397,7 +431,6 @@ class ClaudeLivenessTracker:
                 item_id=task.item_id,
                 description=task.description,
                 started_at=task.started_at,
-                has_live_background=True,
             )
             for task in self._bg_commands.values()
             if task.item_id in running
@@ -406,29 +439,21 @@ class ClaudeLivenessTracker:
     def _agent_items(
         self, subagents_dir: Path | None, since: float | None
     ) -> list[BridgeBackgroundItem]:
-        metas = _read_subagent_metas(subagents_dir) if self._bg_agents else {}
-        children_by_parent: dict[str, list[str]] = defaultdict(list)
+        tracked = self._finished_agents | self._bg_agents
+        metas = _read_subagent_metas(subagents_dir) if tracked else {}
+        children: dict[str, list[str]] = defaultdict(list)
         for meta in metas.values():
             if meta.parent_agent_id is not None:
-                children_by_parent[meta.parent_agent_id].append(meta.agent_id)
-        completed = frozenset(self._completed_tasks)
+                children[meta.parent_agent_id].append(meta.agent_id)
+        forest = _SubagentForest(metas, children, frozenset(self._completed_tasks))
+        visited: set[str] = set()
         items: list[BridgeBackgroundItem] = []
-        for agent_id, task in self._bg_agents.items():
-            meta = metas.get(agent_id)
-            if _before(task.started_at, since) or (
-                meta is not None and (meta.finished or meta.stopped_by_user)
-            ):
+        for agent_id, task in tracked.items():
+            if _before(task.started_at, since):
                 continue
-            descendants = _count_active_descendants(agent_id, children_by_parent, metas, completed)
-            items.append(
-                BridgeBackgroundItem(
-                    kind="agent",
-                    item_id=agent_id,
-                    description=meta.description if meta is not None else task.description,
-                    started_at=task.started_at,
-                    working=True,
-                    has_live_background=True,
-                    active_descendants_count=descendants,
-                )
+            meta = metas.get(agent_id)
+            running = agent_id in self._bg_agents and not (
+                meta is not None and (meta.finished or meta.stopped_by_user)
             )
+            items += forest.items(agent_id, task, parent_id=None, running=running, visited=visited)
         return items

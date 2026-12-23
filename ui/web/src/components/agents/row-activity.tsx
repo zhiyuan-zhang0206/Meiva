@@ -26,9 +26,9 @@ export const AGENT_ACTIVITIES = {
     Icon: SquareTerminal,
     showCount: false,
   },
-  subagents: {
-    section: "subagents",
-    field: "active_workers_count",
+  descendants: {
+    section: "descendants",
+    field: "active_descendants_count",
     label: (count: number) => count === 1 ? "1 active descendant" : `${count} active descendants`,
     flagLabel: null,
     title: "Descendants",
@@ -49,9 +49,8 @@ export const AGENT_ACTIVITIES = {
 export interface ActivityCounts {
   readonly active_schedules_count?: number | null;
   readonly active_shells_count?: number | null;
-  readonly active_workers_count?: number | null;
+  readonly active_descendants_count?: number | null;
   readonly has_live_background?: boolean | null;
-  readonly has_live_schedule?: boolean | null;
 }
 
 // meiva:note
@@ -81,7 +80,6 @@ function ActivityIcon({ Icon, count, showCount }: { Icon: typeof Clock; count: n
 
 function activityFlag(agent: Partial<ActivityCounts>, section: InspectorActivitySection): boolean {
   if (section === "shells") return Boolean(agent.has_live_background);
-  if (section === "schedules") return Boolean(agent.has_live_schedule);
   return false;
 }
 

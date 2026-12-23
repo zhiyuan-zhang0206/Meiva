@@ -9,7 +9,7 @@ import {
   useQuestionBatch,
   type QuestionBatchAnswer,
 } from "@/components/notifications/questions-form";
-import type { DockDescendant } from "@/lib/agents/live-tree";
+import { ownedBy, type DescendantNode } from "@/lib/agents/descendants";
 import type {
   AgentStepsSnapshot,
   AgentUuid,
@@ -34,7 +34,7 @@ type DockTabId = "questions" | "steps" | "running" | "pending";
 
 const EMPTY_STEPS: AgentStepsSnapshot = { goal: null, steps: [], updated_at: null, max_visible_items: 6 };
 const NO_SHELLS: readonly LiveShell[] = [];
-const NO_DESCENDANTS: readonly DockDescendant[] = [];
+const NO_DESCENDANTS: readonly DescendantNode[] = [];
 const NO_PENDING: readonly PendingChatMessage[] = [];
 const NO_QUESTIONS: readonly never[] = [];
 const NO_ANSWER = () => Promise.resolve({ kind: "settled" as const });
@@ -67,7 +67,9 @@ export interface UnifiedComposerDockProps<T extends QuestionDisplay = QuestionDi
   readonly preservedDraftIds?: readonly number[];
   readonly steps?: AgentStepsSnapshot;
   readonly shells?: readonly LiveShell[];
-  readonly descendants?: readonly DockDescendant[];
+  readonly descendants?: readonly DescendantNode[];
+  /** Every active descendant, as the Host counts them; `descendants` may list fewer. */
+  readonly descendantCount?: number;
   readonly pendingMessages?: readonly PendingChatMessage[];
   /** False until the conversation has loaded; its queued messages are not new arrivals. */
   readonly pendingReady?: boolean;
@@ -89,6 +91,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
   steps,
   shells = NO_SHELLS,
   descendants = NO_DESCENDANTS,
+  descendantCount = 0,
   pendingMessages = NO_PENDING,
   pendingReady = true,
   host,
@@ -107,7 +110,12 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
     [steps],
   );
   const hasStepsTab = stepCount > 0;
-  const hasRunningTab = shells.length > 0 || descendants.length > 0;
+  const shellCount = useMemo(
+    () => ownedBy(descendants, (node) => node.shells)
+      .reduce((sum, group) => sum + group.items.length, shells.length),
+    [shells, descendants],
+  );
+  const hasRunningTab = shellCount > 0 || descendantCount > 0;
   const hasPendingTab = queuedPending.length > 0;
 
   const visibleTabs: DockTabId[] = [];
@@ -269,7 +277,12 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
             <StepsDockPanel snapshot={steps ?? EMPTY_STEPS} expanded={expanded} />
           )}
           {expanded && activeTab === "running" && (
-            <RunningDockPanel shells={shells} descendants={descendants} onSelectAgent={onSelectAgent} />
+            <RunningDockPanel
+              shells={shells}
+              descendants={descendants}
+              descendantCount={descendantCount}
+              onSelectAgent={onSelectAgent}
+            />
           )}
           {expanded && activeTab === "pending" && (
             <PendingDockPanel items={queuedPending} host={host} />
@@ -331,23 +344,23 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
                   role="tab"
                   data-testid="dock-tab-running"
                   aria-selected={isSelected("running")}
-                  aria-label={runningAriaLabel(shells.length, descendants.length)}
+                  aria-label={runningAriaLabel(shellCount, descendantCount)}
                   onClick={() => handleSelectTab("running")}
                   className={tabClass(isSelected("running"))}
                 >
-                  {shells.length > 0 && (
+                  {shellCount > 0 && (
                     <span className={cn("items-center gap-1", FLEX)}>
                       <SquareTerminal aria-hidden className="size-3.5 shrink-0" />
-                      <span className="tabular-nums">{shells.length}</span>
+                      <span className="tabular-nums">{shellCount}</span>
                     </span>
                   )}
-                  {shells.length > 0 && descendants.length > 0 && (
+                  {shellCount > 0 && descendantCount > 0 && (
                     <span aria-hidden className="text-muted-foreground/60">·</span>
                   )}
-                  {descendants.length > 0 && (
+                  {descendantCount > 0 && (
                     <span className={cn("items-center gap-1", FLEX)}>
                       <Bot aria-hidden className="size-3.5 shrink-0" />
-                      <span className="tabular-nums">{descendants.length}</span>
+                      <span className="tabular-nums">{descendantCount}</span>
                     </span>
                   )}
                 </button>
