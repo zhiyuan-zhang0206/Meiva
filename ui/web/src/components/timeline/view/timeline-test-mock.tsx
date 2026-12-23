@@ -10,7 +10,6 @@ import { RIDE_MAX_MS, rideClock } from "../anchor/ride";
 import { createLazyChunk } from "@/components/content/lazy-chunk";
 import { PythonCodeHighlighterProvider } from "@/components/content/python-code";
 import type { BackendTimelineItem } from "@/lib/contracts/types";
-import { clearCachedImageDimensions } from "@/lib/timeline/image-dimensions-cache";
 import { TIMELINE_WINDOW_LIMITS, TimelineWindowLimitsProvider, type TimelineWindowLimits } from "../model/use-timeline-window";
 import { ApiProvider, WallClockProvider } from "@/lib/transport/transport-context";
 import { transport } from "@/lib/transport/tests/fake-api";
@@ -140,7 +139,6 @@ export function ScrollAreaMock({
 
 export function cleanupTimelineTest() {
   cleanup();
-  clearCachedImageDimensions();
   windowLimits.clear();
   vi.unstubAllGlobals();
 }

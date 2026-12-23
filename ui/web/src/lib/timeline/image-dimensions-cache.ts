@@ -42,7 +42,3 @@ export function setCachedImageDimensions(src: string, width: number, height: num
     if (oldest !== undefined) dimensionsCache.delete(oldest);
   }
 }
-
-export function clearCachedImageDimensions(): void {
-  dimensionsCache.clear();
-}

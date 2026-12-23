@@ -1,6 +1,5 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { agentSource } from "@/lib/format/inbound-source";
 
 import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, makeItem, render, revealCollapsedCards, timelineLayout } from "./timeline-test-mock";
 vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock }));
@@ -910,7 +909,7 @@ it("keeps the running Agent card in the merged work block and settles the comple
   };
   const sender = "agent:0190a000-0000-7000-8000-00000000f00f";
   const running = {
-    ...makeItem({ kind: "system_note", note_type: "peer_message", source: agentSource(sender, "Gateway Sessions", "9103"), input_sender_label: "Gateway Sessions", input_sender_alias: "9103", item_id: "h11.0", payload: "Message", created_at: null }),
+    ...makeItem({ kind: "system_note", note_type: "peer_message", source: `${sender}?label=Gateway+Sessions&alias=9103`, input_sender_label: "Gateway Sessions", input_sender_alias: "9103", item_id: "h11.0", payload: "Message", created_at: null }),
     hostWorkTurn: { id: "host-2", active: true, startedAt: new Date(now - 60_000).toISOString(), endedAt: null },
   };
   const queued = {

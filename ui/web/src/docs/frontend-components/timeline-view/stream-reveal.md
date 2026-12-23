@@ -96,14 +96,4 @@ surface falls back to `var(--foreground)`, which is legible in both themes. The 
 A browser without the API, and a user with `prefers-reduced-motion`, get the same
 smooth reveal without the gradient.
 
-## Evidence
-
-`reveal/recordings/arrivals.json` holds written traces, not recordings: invented
-texts whose deltas arrive in the pattern each provider CLI shows (one chunk, a few
-words, or a burst of reasoning). They are short, so the tests use them for shape and lag, and add
-SYNTHETIC traces (`synthesizeArrivals`) that replay the same burst sizes and gaps
-with long invented text for the variability metrics. `reveal/recordings/metrics.ts`
-measures the coefficient of variation of the display speed against the arrival
-speed and the worst display lag.
-
 See [Streaming rows](streaming-rows.md).

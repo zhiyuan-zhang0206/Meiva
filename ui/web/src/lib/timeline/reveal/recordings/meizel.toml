@@ -1,5 +1,0 @@
-exports = ["metrics.ts", "traces.ts"]
-
-[uses]
-"metrics.ts" = ["traces.ts"]
-"traces.ts" = ["arrivals.json"]

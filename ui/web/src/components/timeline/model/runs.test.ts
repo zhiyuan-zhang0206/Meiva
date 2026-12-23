@@ -8,6 +8,7 @@ import {
   classifyItem,
   formatTurnSummary,
   inboundKind,
+  isSilentTimelineItem,
   summarizeTurn,
   turnSummaryEqual,
 } from "./runs";
@@ -278,5 +279,27 @@ describe("summarizeTurn — server-timestamp definition A", () => {
     const b = summarizeTurn([item("reasoning", null, "1.0", { started_at: iso(0), ended_at: iso(3_000) })]);
     expect(turnSummaryEqual(a, a)).toBe(true);
     expect(turnSummaryEqual(a, b)).toBe(false);
+  });
+});
+
+describe("summarizeTurn — system markers", () => {
+  it("counts compact summaries, memories and other notes apart", () => {
+    const summary = summarizeTurn([
+      item("system_note", null, undefined, { note_type: "platform_notice", show_timestamp: false }),
+      item("system_note", "compact", undefined, { note_type: "compact_summary", note_harness: "meiva" }),
+      item("system_note", "compact", undefined, { note_type: "compact_request", note_harness: "meiva" }),
+      item("system_note", "memory"),
+      item("system_note", "harness_switch", "e1.sw"),
+    ]);
+    expect(formatTurnSummary(summary)).toBe("2 compact summaries · 1 memory · 2 system notes");
+  });
+});
+
+describe("isSilentTimelineItem", () => {
+  it("gives an item of a kind this build does not know no place in a turn", () => {
+    const unknown = item("assistant_message", null, "9.0", {
+      kind: "from_a_newer_backend" as BackendTimelineItem["kind"],
+    });
+    expect(isSilentTimelineItem(unknown)).toBe(true);
   });
 });

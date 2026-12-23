@@ -16,14 +16,6 @@ interface AgentSenderDisplay {
   readonly alias?: string | null;
 }
 
-export function agentSource(source: string | null, label?: string, alias?: string): string | null {
-  if (!source?.startsWith(AGENT_PREFIX) || (!label && !alias)) return source;
-  const params = new URLSearchParams();
-  if (label) params.set("label", label);
-  if (alias) params.set("alias", alias);
-  return `${source}?${params}`;
-}
-
 export function inboundAgentSender(source: string, roster?: ReadonlyMap<string, AgentSenderDisplay>) {
   const [id, metadata] = source.slice(AGENT_PREFIX.length).split("?", 2);
   const params = new URLSearchParams(metadata);

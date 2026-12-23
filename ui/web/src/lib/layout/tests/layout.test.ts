@@ -8,9 +8,6 @@ import {
   BAR_STICKY_TOP_CLASS,
   BAR_STICKY_TOP_GAP_PX,
   BAR_STICKY_TOP_MASK_CLASS,
-  LAYOUT_INVARIANTS,
-  LAYOUT_INVARIANT_IDS,
-  LAYOUT_VIEWPORT_TIERS,
 } from "../layout";
 
 describe("home title bars", () => {
@@ -37,26 +34,4 @@ describe("home title bars", () => {
       expect(dividerClasses).not.toContain(positionClass);
     }
   });
-});
-
-describe("LAYOUT_INVARIANTS", () => {
-  it("ids are the canonical timeline invariant sequence, unique", () => {
-    expect(LAYOUT_INVARIANT_IDS).toEqual(["I1", "I2", "I3", "I6"]);
-    expect(new Set(LAYOUT_INVARIANT_IDS).size).toBe(LAYOUT_INVARIANT_IDS.length);
-  });
-
-  it("every invariant names a valid page set", () => {
-    const pages = new Set(["timeline"]);
-    for (const inv of LAYOUT_INVARIANTS) {
-      expect(inv.name.length).toBeGreaterThan(0);
-      expect(inv.assertion.length).toBeGreaterThan(0);
-      expect(inv.pages.length).toBeGreaterThan(0);
-      for (const p of inv.pages) expect(pages.has(p)).toBe(true);
-    }
-  });
-
-  it("the three viewport tiers are exactly 320 / 390 / 768", () => {
-    expect([...LAYOUT_VIEWPORT_TIERS]).toEqual([320, 390, 768]);
-  });
-
 });

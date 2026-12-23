@@ -260,59 +260,6 @@ export function QuestionBatchActions<T extends QuestionDisplay>({
   );
 }
 
-export function QuestionBatchForm<T extends QuestionDisplay>({
-  agentId, questions, answer, expanded = true, onSettled, onChanged, className, answerable = true,
-  feedback, preservedDraftIds,
-}: {
-  agentId: string | number;
-  questions: readonly T[];
-  answer: QuestionBatchAnswer<T>;
-  answerable?: boolean;
-  expanded?: boolean;
-  onSettled: (ids: number[]) => void | Promise<void>;
-  onChanged: (open: T[]) => void;
-  className?: string;
-  feedback?: QuestionSubmitFeedback;
-  preservedDraftIds?: readonly number[];
-}) {
-  const { formatShort } = useTimeFormat();
-  const rootRef = useRef<HTMLDivElement>(null);
-  const batch = useQuestionBatch({
-    agentId,
-    questions,
-    answer,
-    answerable,
-    onSettled,
-    onChanged,
-    feedback,
-    preservedDraftIds,
-    rootRef,
-  });
-  const { question, askedAt } = batch;
-  if (!question) return null;
-
-  return (
-    <div ref={rootRef} className={cn("text-[13px]", className)}>
-      <div hidden={!expanded}>
-        <QuestionBatchBody batch={batch} />
-      </div>
-      <div className={cn("min-h-11 items-center gap-2 py-1.5", expanded ? "pl-11 pr-1.5" : "pl-11 pr-4 justify-end", FLEX)}>
-        <time
-          dateTime={question.created_at}
-          title={askedAt}
-          className="whitespace-nowrap text-xs tabular-nums text-muted-foreground"
-        >
-          <span className="sr-only">{askedAt}</span>
-          <span aria-hidden="true">{formatShort(question.created_at)}</span>
-        </time>
-        <div hidden={!expanded} className={cn("ml-auto items-center gap-1", expanded && FLEX)}>
-          <QuestionBatchActions batch={batch} />
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function QuestionRow({
   question,
   draft,

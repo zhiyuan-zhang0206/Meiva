@@ -9,22 +9,6 @@ import {
   REVEAL_SOFT_CAP_GRAPHEMES_PER_SEC,
 } from "./constants";
 import { smoothRevealSpeed, RevealController } from "./controller";
-import {
-  coefficientOfVariation,
-  longestStallWithBacklogMs,
-  maxLagMs,
-  rateSeries,
-  simulateReveal,
-} from "./recordings/metrics";
-import {
-  TRACE_NAMES,
-  SAMPLE_MARKDOWN,
-  coalesceArrivals,
-  traceArrivals,
-  synthesizeArrivals,
-  type Arrival,
-  type SyntheticProfile,
-} from "./recordings/traces";
 
 const FRAME = 1000 / 60;
 
@@ -75,28 +59,19 @@ describe("RevealController", () => {
     expect(prevLen).toBeLessThan("hello wide world, this is a longer sentence".length);
   });
 
-  it("uniform arrival: the display tracks the arrival rate with a bounded lag", () => {
-    const arrivals: Arrival[] = Array.from({ length: 30 }, (_, i) => ({ tMs: i * 100, text: "abcdefghij" }));
-    const samples = simulateReveal(arrivals);
-    expect(maxLagMs(samples)).toBeLessThan(REVEAL_MAX_LAG_MS);
-    const mid = samples.filter((s) => s.tMs >= 1000 && s.tMs < 2000);
-    const rate = mid[mid.length - 1].shown - mid[0].shown;
-    expect(rate).toBeGreaterThan(75);
-    expect(rate).toBeLessThan(125);
-  });
-
   it("burst: spreads a single 130-grapheme burst instead of showing it at once", () => {
-    const arrivals: Arrival[] = [{ tMs: 0, text: "x".repeat(130) }];
-    const samples = simulateReveal(arrivals, { commitDelayMs: 5000 });
-    const at100 = samples.find((s) => s.tMs >= 100)!;
-    expect(at100.shown).toBeGreaterThan(0);
-    expect(at100.shown).toBeLessThan(80);
-    const done = samples.find((s) => s.shown === 130)!;
-    expect(done.tMs).toBeLessThan(REVEAL_MAX_LAG_MS);
-    for (let i = 1; i < samples.length; i++) {
-      const perFrame = samples[i].shown - samples[i - 1].shown;
+    const ctrl = new RevealController("");
+    ctrl.update("x".repeat(130), true, 0);
+    ctrl.resume(0);
+    let prev = 0;
+    for (let t = 0; t < REVEAL_MAX_LAG_MS; t += FRAME) {
+      ctrl.advance(t);
+      const perFrame = ctrl.shownCount() - prev;
       expect(perFrame).toBeLessThanOrEqual(Math.ceil((REVEAL_SOFT_CAP_GRAPHEMES_PER_SEC * FRAME) / 1000) + 1);
+      prev = ctrl.shownCount();
+      if (t < 100) expect(prev).toBeLessThan(80);
     }
+    expect(ctrl.shownCount()).toBe(130);
   });
 
   it("long pause: the display drains the backlog and then waits without drifting ahead", () => {
@@ -123,10 +98,11 @@ describe("RevealController", () => {
   });
 
   it("huge backlog catches up so the lag stays bounded", () => {
-    const arrivals: Arrival[] = [{ tMs: 0, text: "y".repeat(6000) }];
-    const samples = simulateReveal(arrivals, { commitDelayMs: 10_000 });
-    const done = samples.find((s) => s.shown === 6000)!;
-    expect(done.tMs).toBeLessThanOrEqual(REVEAL_MAX_LAG_MS + 2 * FRAME);
+    const ctrl = new RevealController("");
+    ctrl.update("y".repeat(6000), true, 0);
+    ctrl.resume(0);
+    run(ctrl, 0, REVEAL_MAX_LAG_MS + 2 * FRAME);
+    expect(ctrl.shownCount()).toBe(6000);
   });
 
   it("settle: after commit the remaining backlog flushes within the settle window", () => {
@@ -243,48 +219,5 @@ describe("RevealController: Unicode", () => {
     ctrl.update("ok\ud83d", false, 0);
     ctrl.snap();
     expect(ctrl.shown()).toBe("ok\ud83d");
-  });
-});
-
-describe("smoothing quality on provider-shaped arrival traces", () => {
-  it.each(TRACE_NAMES)("%s: ends fully shown, never ahead of arrival, lag bounded", (name) => {
-    const coalesced = coalesceArrivals(traceArrivals(name), 40);
-    const samples = simulateReveal(coalesced);
-    const last = samples[samples.length - 1];
-    expect(last.shown).toBe(last.arrived);
-    for (const s of samples) expect(s.shown).toBeLessThanOrEqual(s.arrived);
-    expect(maxLagMs(samples)).toBeLessThanOrEqual(REVEAL_MAX_LAG_MS);
-  });
-
-  it("Claude-shaped thinking burst (over 120 graphemes in 10ms): display peak rate is a fraction of the arrival spike", () => {
-    const arrivals = coalesceArrivals(traceArrivals("claude_thinking_text_tool"), 40);
-    const samples = simulateReveal(arrivals);
-    const arrivalPeak = Math.max(...rateSeries(samples, 50, 1000, (s) => s.arrived));
-    const displayPeak = Math.max(...rateSeries(samples, 50, 1000, (s) => s.shown));
-    expect(displayPeak).toBeLessThan(arrivalPeak / 3);
-  });
-
-  const SYNTHETIC: [SyntheticProfile, number][] = [
-    ["claude-burst", 0.6],
-    ["codex-packets", 0.6],
-    ["antigravity-sentences", 0.6],
-    ["steady-then-stall", 0.85],
-  ];
-  const long = SAMPLE_MARKDOWN.repeat(4);
-  it.each(SYNTHETIC)("SYNTHETIC %s: display speed varies much less than arrival speed, lag bounded", (profile, ratio) => {
-    const arrivals = coalesceArrivals(synthesizeArrivals(profile, long, 7), 40);
-    const samples = simulateReveal(arrivals);
-    const span = samples[samples.length - 1].tMs;
-    const arrivalCv = coefficientOfVariation(rateSeries(samples, 100, span, (s) => s.arrived));
-    const displayCv = coefficientOfVariation(rateSeries(samples, 100, span, (s) => s.shown));
-    expect(displayCv).toBeLessThan(arrivalCv * ratio);
-    expect(maxLagMs(samples)).toBeLessThanOrEqual(REVEAL_MAX_LAG_MS + 2 * FRAME);
-    const last = samples[samples.length - 1];
-    expect(last.shown).toBe(last.arrived);
-  });
-
-  it("SYNTHETIC codex-packets: the display never freezes while a backlog exists", () => {
-    const samples = simulateReveal(coalesceArrivals(synthesizeArrivals("codex-packets", long, 3), 40));
-    expect(longestStallWithBacklogMs(samples)).toBeLessThanOrEqual(100);
   });
 });

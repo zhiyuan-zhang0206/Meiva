@@ -62,7 +62,6 @@ export type AnswerQuestions = Schemas["AnswerQuestions"];
 // meiva:note
 // What one submission came to: every open question settled, or the open set changed meanwhile and
 // nothing was settled (the latest set comes back).
-export type AnswerQuestionsResult = { kind: "settled" } | { kind: "changed"; open: PendingQuestion[] };
 export type QuestionSpec = PendingQuestion["question"];
 export type QuestionAnswer = Schemas["QuestionAnswer"];
 export type QuestionAnswerReceiptWire = Schemas["QuestionAnswerReceipt"];

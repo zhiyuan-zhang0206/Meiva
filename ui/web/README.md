@@ -30,8 +30,7 @@ pnpm run dev        # http://localhost:3000
 ```
 
 Repo rules (AGENTS.md, repo root) apply — layout-contract classes must go
-through `src/lib/layout/layout.ts` primitives (eslint-enforced), and the jsdom +
-Playwright layout-invariant layers share `LAYOUT_INVARIANTS`.
+through `src/lib/layout/layout.ts` primitives (eslint-enforced).
 
 ## Checks
 

@@ -2,18 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   clampTimelineWidthPx,
-  TIMELINE_NARROW_BREAKPOINT_PX,
   TIMELINE_WIDTH_PX_DEFAULT,
   TIMELINE_WIDTH_PX_MAX,
   TIMELINE_WIDTH_PX_MIN,
   timelineMaxWidthCss,
 } from "./timeline-width";
-
-describe("TIMELINE_NARROW_BREAKPOINT_PX", () => {
-  it("is the md breakpoint (768px)", () => {
-    expect(TIMELINE_NARROW_BREAKPOINT_PX).toBe(768);
-  });
-});
 
 describe("clampTimelineWidthPx", () => {
   it("keeps in-range pixel values", () => {

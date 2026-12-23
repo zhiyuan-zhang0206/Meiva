@@ -55,7 +55,7 @@ viewport. The question timestamp renders beside the question heading inside the
 expanded body.
 The question area, footer controls, and disclosure icon update in the same
 frame when the panel is toggled.
-`useQuestionBatch` (`QuestionBatchForm` / `QuestionBatchBody` /
+`useQuestionBatch` (`QuestionBatchBody` /
 `QuestionBatchActions`) owns the single submission, its operation key and
 retries.
 Submit is available on the last question. Blank drafts become skipped results

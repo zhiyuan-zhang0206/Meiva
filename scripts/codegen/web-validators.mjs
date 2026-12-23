@@ -27,7 +27,6 @@ export const VALIDATORS = {
   validateItemDeltaFrame: { schema: 'ItemDeltaFrame', rows: [] },
   validateResyncFrame: { schema: 'ResyncFrame', rows: [] },
   validateTimelineStreamFrame: { schema: 'TimelineStreamFrame', rows: [] },
-  validateNotification: { schema: 'Notification', rows: [] },
   validateNotificationSnapshot: { schema: 'NotificationSnapshot', rows: [], orderedTags: true },
   validatePendingQuestion: { schema: 'PendingQuestion', rows: [] },
   validateOpenQuestionsFeed: { schema: 'OpenQuestionsFeed', rows: [] },

@@ -10,8 +10,6 @@ export const TIMELINE_WIDTH_PX_DEFAULT = 800;
 export const TIMELINE_WIDTH_PX_MIN = 480;
 export const TIMELINE_WIDTH_PX_MAX = 1280;
 
-export const TIMELINE_NARROW_BREAKPOINT_PX = 768;
-
 export function clampTimelineWidthPx(value: unknown): number {
   const n =
     typeof value === "number" && Number.isFinite(value)
