@@ -18,6 +18,7 @@ from base.agents.to_user.models import WorkspaceDirListing, WorkspaceFileRespons
 from base.api_contracts.conversation.quote import HostChatQuote
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
+from meiva_meta_harness.domain.upload_delivery.host_attachments import CHUNK_BYTES
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
@@ -94,7 +95,7 @@ async def _upload(
 ) -> None:
     offset = 0
     while offset < len(data):
-        end = min(len(data), offset + 24 * 1024)
+        end = min(len(data), offset + CHUNK_BYTES)
         payload = {
             "name": name,
             "sha256": sha256(data).hexdigest(),
@@ -522,7 +523,7 @@ async def _refusals(client: httpx.AsyncClient, workspace: Path) -> None:
 async def _attach(client: httpx.AsyncClient) -> str:
     data = os.urandom(3 << 20)
     blob = f"{_AGENT}/attachments/{UUID('0190a000-0000-4000-9000-00000000f00a')}"
-    for offset in range(0, len(data), 24 << 10):
+    for offset in range(0, len(data), CHUNK_BYTES):
         reply = await client.post(
             f"{blob}/parts",
             json={
@@ -530,7 +531,7 @@ async def _attach(client: httpx.AsyncClient) -> str:
                 "sha256": sha256(data).hexdigest(),
                 "size": len(data),
                 "offset": offset,
-                "data": base64.b64encode(data[offset : offset + (24 << 10)]).decode(),
+                "data": base64.b64encode(data[offset : offset + CHUNK_BYTES]).decode(),
             },
         )
         assert reply.status_code == 200, reply.text

@@ -111,6 +111,29 @@ class _WatchedGate:
         self.lock.release()
 
 
+def test_a_resumed_upload_continues_although_it_cuts_the_file_elsewhere(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+
+    def stage(data: bytes) -> int:
+        part = AttachmentPart(
+            agent=AGENT,
+            id=_FILE,
+            mode="stage",
+            name="notes.txt",
+            sha256=sha256(_DATA).hexdigest(),
+            size=len(_DATA),
+            offset=0,
+            data=base64.b64encode(data).decode(),
+        )
+        with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+            return stage_attachment(conn, part)
+
+    assert stage(_DATA[:1000]) == 1000
+    with pytest.raises(AttachmentConflictError, match="differs"):
+        _ = stage(b"x" * CHUNK_BYTES)
+    assert stage(_DATA[:CHUNK_BYTES]) == CHUNK_BYTES
+
+
 async def test_no_file_is_written_while_other_database_reads_wait(tmp_path: Path) -> None:
     writes, workspace, directory = _host(tmp_path)
     gate = _WatchedGate(workspace)

@@ -49,6 +49,7 @@ from meiva_meta_harness.domain.peer_contract.trust import (
     PeerContractError,
     canonical_json,
 )
+from meiva_meta_harness.domain.upload_delivery.host_attachments import CHUNK_BASE64_CHARS
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
 from meiva_meta_harness.fleet.ask import PULL_TIMEOUT_S, ask_all, ask_owner
 from meiva_meta_harness.fleet.listener import PeerRoute
@@ -88,6 +89,8 @@ _EXCHANGE_TIMEOUT = 5.0
 # It fails when no byte arrives for this long.
 _FILE_IDLE_TIMEOUT = 30.0
 _FILE_ACTIONS = frozenset({"workspace_files", "attachment"})
+# One upload part in base64, and room for the fields that name it.
+_ATTACHMENT_REQUEST_LIMIT = CHUNK_BASE64_CHARS + (8 << 10)
 
 
 def _error_answer(status: int, message: str) -> JSONAnswer:
@@ -613,4 +616,6 @@ def _action_timeout_s(action: UserAction) -> float:
 
 
 def _action_request_limit(action: UserAction) -> int:
-    return RESTART_REQUEST_LIMIT if action == "configure" else MAX_USER_REQUEST
+    if action == "configure":
+        return RESTART_REQUEST_LIMIT
+    return _ATTACHMENT_REQUEST_LIMIT if action == "attachment" else MAX_USER_REQUEST

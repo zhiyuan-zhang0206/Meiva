@@ -49,6 +49,15 @@ If any file fails to upload, nothing is posted: the message goes back to the com
 `didn't upload` error naming the file. Files that did upload stay uploaded, and the failed one has
 its retry button.
 
+A file goes up in parts of 256 KiB (`CHUNK_BYTES`, generated for the browser as
+`ATTACHMENT_PART_BYTES`), one after another, and a part is some 350 KB on the wire. The bounds that
+follow from it:
+
+- One part has to arrive within the 60 second stall limit: about 6 KB/s of upload for one file.
+  Files upload at the same time and share the link, so `n` of them need `n` times that.
+- When another Host has the agent, it has 10 seconds to receive the whole call: about 35 KB/s
+  between the two Hosts.
+
 ## Order and failure
 
 Messages of one agent are posted one after another, so the host takes them in the order sent: a

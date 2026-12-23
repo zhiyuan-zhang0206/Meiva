@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ATTACHMENT_PART_BYTES } from "@/lib/contracts/constants-generated";
 import { useStagedUploads } from "@/lib/state/staged-uploads";
 import { useStore } from "@/lib/state/store";
 import { createHostApi } from "@/lib/transport/host/api";
@@ -26,7 +27,7 @@ const LOCAL: LiveChatAgent = {
   agent: "0190a000-0000-7000-8000-000000000305", alias: "305", node: "main-mini",
   harness: "claude_code", capabilities: { stop: true, attachments: true },
 };
-const CHUNK = 24 * 1024;
+const CHUNK = ATTACHMENT_PART_BYTES;
 
 type Roster = "healthy" | "failing" | "unanswered" | "removed" | "refused";
 
