@@ -2,7 +2,8 @@ exports = ["birth_workers.py", "create_agent.py", "delivery.py", "delivery_build
 
 [uses]
 "birth_workers.py" = ["delivery.py", "host_process.py", "queue_workers.py"]
-"delivery.py" = ["delivery_session.py", "host_stop.py", "lane_records.py"]
+"delivery.py" = ["delivery_events.py", "delivery_session.py", "host_stop.py"]
+"delivery_events.py" = ["delivery_session.py", "lane_records.py"]
 "delivery_build.py" = ["delivery.py", "delivery_driver.py", "host_process.py"]
 "delivery_driver.py" = ["delivery_session.py", "startup.py"]
 "delivery_session.py" = ["lane_records.py"]
