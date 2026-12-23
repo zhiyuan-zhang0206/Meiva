@@ -4,8 +4,9 @@
 
 - `meiva agents ls/timeline/send`: `ls [--query Q] [--limit N]` prints every agent in the
   cluster, whatever its harness and including agents hidden from the user's chat list, as
-  `alias / uuid / node / harness / visible / label` columns (`-` for no label; `visible` is whether the user sees the Agent now), filtered by a
-  case-insensitive substring of those columns. The host it asks adds each peer's own rows; a peer
+  `alias / uuid / node / harness / visible / label / last_active_at` columns (`-` for no label or no
+  recorded activity; `visible` is whether the user sees the Agent now), filtered by a
+  case-insensitive substring of every column but the last. The host it asks adds each peer's own rows; a peer
   that does not answer within the roster deadline is named on stderr as `incomplete: <node>`.
   Malformed rows are reported on stderr and the valid rows still appear.
   It prints every match unless `--limit N` is given; a truncated listing says on stderr how many

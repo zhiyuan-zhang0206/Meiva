@@ -13,23 +13,17 @@ optional safe replay to `references/evaluation-loop.md`, and method explanation
 to `references/method-context.md`. Replay remains optional, with the existing
 read/compute safety and evidence constraints; schedules retain their own
 authorization scope.
-Output data lands in `$MEIVA_HOME/self_evolution/` (per-deployment private), not in the repo. Run on demand; the skill directory name contains hyphens, so `scripts/` itself cannot be a package — all of it (the CLI entry point `mine.py`, plus the modules it imports as flat siblings, `record.py` / `record_shape.py` / `record_inputs.py` / `label.py`) runs only via `.venv/bin/python`, importing each other through a one-line `__file__`-derived `sys.path` guard (structure Rule 6's endorsed within-skill exception).
+Output data lands in `$MEIVA_HOME/self_evolution/` (per-deployment private), not in the repo. Run on demand; the skill directory name contains hyphens, so `scripts/` itself cannot be a package — all of it (the CLI entry points `collect.py` and `mine.py`, plus the modules it imports as flat siblings, `record.py` / `record_shape.py` / `label.py`) runs only via `.venv/bin/python`, importing each other through a one-line `__file__`-derived `sys.path` guard (structure Rule 6's endorsed within-skill exception).
 
 ## Record assembly
 
-`record.py`
-assembles the record from those values; what counts as a run's task, and which
-inbounds may be read for it, is the [collection contract](collection.md).
+`collect.py` reads the roster and the timelines; what goes into a record, how it
+is labelled and how missing data is reported is the
+[collection contract](collection.md).
 
 The decisions are `strict` modules over values: `record_shape.py` (the record's
-shape, one owner for the producer and every reader of it), `record.py` (one record
-and its evidence grade) and `label.py`.
-
-## evidence block and grading
-
-Each record's `evidence` block, its fields and the coverage grade derived from
-them are specified in
-[the evidence-block node](evidence-block-and-grading.md).
+shape, one owner for the producer and every reader of it), `record.py` (one
+record from one timeline) and `label.py`.
 
 ## Key dependencies
 - [Skills index](../../../README.md) — full skills catalog

@@ -77,10 +77,10 @@ def test_ls_prints_every_harness_and_hidden_workers_without_a_cap(
     print_agents(_client([]), ListOptions(query="", limit=None))
     out, err = capsys.readouterr()
     assert out.splitlines() == [
-        "alias\tuuid\tnode\tharness\tvisible\tlabel",
-        f"7\t{_NATIVE}\tair\tmeiva\tyes\tReviewer",
-        f"9126\t{_CODEX_WORKER}\tair\tcodex\tno\t-",
-        f"-\t{_UNNUMBERED}\tair\tclaude_code\tyes\t-",
+        "alias\tuuid\tnode\tharness\tvisible\tlabel\tlast_active_at",
+        f"7\t{_NATIVE}\tair\tmeiva\tyes\tReviewer\t-",
+        f"9126\t{_CODEX_WORKER}\tair\tcodex\tno\t-\t-",
+        f"-\t{_UNNUMBERED}\tair\tclaude_code\tyes\t-\t-",
     ]
     assert err == ""
 
@@ -88,7 +88,7 @@ def test_ls_prints_every_harness_and_hidden_workers_without_a_cap(
 def test_ls_says_how_many_agents_a_limit_left_out(capsys: pytest.CaptureFixture[str]) -> None:
     print_agents(_client([]), ListOptions(query="", limit=1))
     out, err = capsys.readouterr()
-    assert out.splitlines()[1:] == [f"7\t{_NATIVE}\tair\tmeiva\tyes\tReviewer"]
+    assert out.splitlines()[1:] == [f"7\t{_NATIVE}\tair\tmeiva\tyes\tReviewer\t-"]
     assert err == "2 more agent(s); raise --limit or narrow --query\n"
 
 
@@ -220,8 +220,8 @@ def test_ls_reports_and_skips_a_bad_row_between_valid_rows(
     print_agents(client, ListOptions(query="", limit=None))
     out, err = capsys.readouterr()
     assert out.splitlines()[1:] == [
-        f"7\t{_NATIVE}\tair\tmeiva\tyes\tReviewer",
-        f"-\t{_UNNUMBERED}\tair\tclaude_code\tyes\t-",
+        f"7\t{_NATIVE}\tair\tmeiva\tyes\tReviewer\t-",
+        f"-\t{_UNNUMBERED}\tair\tclaude_code\tyes\t-\t-",
     ]
     assert "skipped roster row 2" in err and "display_to_user" in err
 
@@ -233,3 +233,23 @@ def test_ls_rejects_a_malformed_envelope() -> None:
     client = httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
     with pytest.raises(ValidationError, match="agents"):
         print_agents(client, ListOptions(query="", limit=None))
+
+
+def test_ls_prints_the_last_activity_and_a_query_does_not_match_it(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    first, second, _ = _ROSTER["agents"]
+    roster = {
+        "unavailable_hosts": [],
+        "agents": [{**first, "last_active_at": "2026-12-16T09:00:00Z"}, second],
+    }
+
+    def handle(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=roster)
+
+    client = httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
+    print_agents(client, ListOptions(query="", limit=None))
+    assert capsys.readouterr().out.splitlines()[1].endswith("\t2026-12-16T09:00:00+00:00")
+
+    print_agents(client, ListOptions(query="2026-12-16", limit=None))
+    assert len(capsys.readouterr().out.splitlines()) == 1

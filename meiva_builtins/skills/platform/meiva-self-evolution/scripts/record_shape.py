@@ -1,87 +1,47 @@
 # meiva:note
-# The shape of one self-evolution dataset record, in one owner: `record.build_record` fills the
-# body, and every reader of a record holds this type instead of `dict[str, Any]` (`label`,
-# `mine`). It is pure data: these types say what a record carries and nothing
-# else. The one check of a record read from a file happens where that file is read
-# (`mine._read_record`), so the modules that decide over an already-built record import the shape
-# alone and pay nothing for it.
+# The shape of one self-evolution dataset record: `record.build_record` writes it, `label` and
+# `mine` read it. The one check of a record read from a file happens where that file is read
+# (`mine.load_records`).
 # meiva:link meiva_builtins/skills/platform/meiva-self-evolution/docs/collection.md
 from __future__ import annotations
 
 from typing import NotRequired, TypedDict
 
-from record_inputs import TranscriptLine
 
-
-# meiva:note
-# One peer message the label counted as corrective, and the agent that sent it.
 class PeerFeedback(TypedDict):
-    from_agent: int
+    source: str
     content: str
 
 
-# meiva:note
-# What the record is based on (`record._evidence_block`). Absent from datasets collected before
-# `schema_version` 2, which is why `evidence_grade` is optional on the record.
-class Evidence(TypedDict):
-    telemetry_events: int
-    audit_events: int
-    tokens_in: int
-    tokens_out: int
-    turns: int
-    task_prompt_chars: int
-    prompt_source: str
-    final_output_chars: int
-    terminal_status: str | None
-    episode_closed: NotRequired[bool]
-    inbound_total: int
-    inbound_claimed: int
-    exec_ok: int
-    exec_failed: int
+class Line(TypedDict):
+    kind: str
+    at: str | None
+    text: str
+    tool_is_error: NotRequired[bool]
 
 
 # meiva:note
-# A record before its outcome tier is known: everything `record.build_record` writes except
-# `label`, which is decided from these fields.
+# A record before its outcome tier is known: everything `label.label` decides from.
 class RecordBody(TypedDict):
-    agent_id: int
-    week: str
-    spawner: str
-    model: str
+    agent: str
+    alias: int | None
+    harness: str
+    label_text: str | None
     task_prompt: str
-    task_prompt_source: NotRequired[str]
     followup_prompts: list[str]
     corrections: list[str]
     peer_feedback: list[PeerFeedback]
-    transcript: list[TranscriptLine]
+    transcript: list[Line]
     final_output: str
-    turns: int
-    tokens_in: int
-    tokens_out: int
-    tools_called: dict[str, int]
     skills_touched: list[str]
-    plugins_activated: dict[str, int]
-    plugins_activated_skipped: int
-    exec_ok: int
-    exec_failed: int
-    last_exec_failed: bool
+    turns: int
+    failed_turns: int
+    interrupted_turns: int
+    tool_failures: int
+    ended_in_failure: bool
     compactions: int
-    terminated: bool
-    duration_s: float
-    evidence: NotRequired[Evidence]
-    evidence_grade: NotRequired[str]
-    unknown_reason: NotRequired[str | None]
-    schema_version: NotRequired[int]
-    # meiva:note
-    # Fields a dataset from before `schema_version` 2 carries and no current reader uses. They stay
-    # named here so that reading such a file keeps every field it read (`exec_duration_s` is also
-    # the duration column `mine.exec_duration_stats` still offers).
-    exec_duration_s: NotRequired[float]
-    breached: NotRequired[bool]
-    builtin_help_on_ava: NotRequired[int]
+    unknown_reason: str | None
 
 
-# meiva:note
-# A record as a dataset file carries it: the body plus the outcome tier `label.label` decided.
 class Record(RecordBody):
     label: str

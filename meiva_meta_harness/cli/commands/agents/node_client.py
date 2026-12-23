@@ -155,7 +155,7 @@ def print_agents(client: httpx.Client, opts: ListOptions) -> None:
     if opts.limit is not None and opts.limit < 1:
         raise ValueError("Node agent list --limit must be at least 1")
     response = client.get(_AGENTS).raise_for_status()
-    print("alias\tuuid\tnode\tharness\tvisible\tlabel")
+    print("alias\tuuid\tnode\tharness\tvisible\tlabel\tlast_active_at")
     roster = AgentRosterEnvelope[object].model_validate_json(response.content)
     rows = [
         (
@@ -165,11 +165,12 @@ def print_agents(client: httpx.Client, opts: ListOptions) -> None:
             row.harness,
             "yes" if row.display_to_user else "no",
             row.label or "-",
+            "-" if row.last_active_at is None else row.last_active_at.isoformat(),
         )
         for _, row in read_roster_rows(roster.agents, lambda issue: print(issue, file=sys.stderr))
     ]
     query = opts.query.casefold()
-    selected = [row for row in rows if query in "\t".join(map(str, row)).casefold()]
+    selected = [row for row in rows if query in "\t".join(row[:-1]).casefold()]
     shown = selected if opts.limit is None else selected[: opts.limit]
     for row in shown:
         print(*row, sep="\t")

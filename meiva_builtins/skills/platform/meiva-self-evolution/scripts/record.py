@@ -1,38 +1,33 @@
 # meiva:note
-# `record.py` shapes one self-evolution dataset record from telemetry events, log events, inbound messages, and checkpoint transcripts while staying separate from `collect.py`'s database and HTTP transport. `count_tool_calls` parses executed code with `SyntaxWarning` suppressed so agent regex escapes do not leak into schedule stderr. `_is_exec_fail` matches only terminal failure event names (`exec_envelope` is a wrapper, not a failure). Broadcast inbound instructions are excluded from per-agent `corrections` and `followup_prompts`.
-# meiva:link meiva_builtins/skills/platform/meiva-self-evolution/docs/meiva-self-evolution.md
-# meiva:note
-# `record._evidence_block` reports what a record is based on; `record._grade` grades that block in priority order — no telemetry events, or no tokens: `none` / `no_telemetry`; no task prompt: `partial` / `no_task`; no episode boundary: `partial` / `no_terminal`; all three present: `complete` with no reason. `prompt_source` names the `_task_prompt` branch that supplied the prompt. The inbounds `collect` already fetches carry `claimed`, so the block adds no per-agent query.
-# meiva:link meiva_builtins/skills/platform/meiva-self-evolution/docs/evidence-block-and-grading.md
+# One dataset record from one Agent's whole timeline and a time window, as values only. The task is
+# the first message that reached the Agent, however long ago; everything else is read from the items
+# inside the window. A window with no reply and no tool call in it makes no record.
+# meiva:link meiva_builtins/skills/platform/meiva-self-evolution/docs/collection.md
 from __future__ import annotations
 
-import ast
-import contextlib
+import json
+import re
 import sys
-import warnings
 from collections import Counter
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
-from typing import NamedTuple, TypedDict
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).parent))
 
 from label import label
-from record_inputs import AgentMeta as AgentMeta
-from record_inputs import (
-    EventFact,
-    InboundFact,
-    RunInputs,
-    TranscriptRow,
-)
-from record_inputs import event_facts as event_facts
-from record_inputs import inbound_facts as inbound_facts
-from record_inputs import transcript_facts as transcript_facts
-from record_shape import Evidence, PeerFeedback, Record, RecordBody
+from record_shape import Line, PeerFeedback, Record, RecordBody
 
-from base.lm.system_note import SYSTEM_NOTE_OPEN
+from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemV4
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 
-CN_CORRECTION_KEYWORDS = (
+# One transcript line is cut here; the timeline still holds the whole text.
+LINE_CHARS = 4000
+
+_HUMAN_SOURCES = frozenset({"user", "native"})
+_CORRECTION_KEYWORDS = (
     "\u4e0d\u5bf9",
     "\u9519\u4e86",
     "\u91cd\u65b0",
@@ -40,7 +35,6 @@ CN_CORRECTION_KEYWORDS = (
     "\u6539\u6210",
     "\u5e94\u8be5\u662f",
     "\u4e0d\u662f\u8fd9\u6837",
-    "\u4f60\u641e\u9519\u4e86",
     "\u641e\u9519\u4e86",
     "\u7ea0\u6b63",
     "\u4fee\u6b63\u4e00\u4e0b",
@@ -52,9 +46,6 @@ CN_CORRECTION_KEYWORDS = (
     "\u9519\u8bef",
     "\u6709\u8bef",
     "\u8bef\u5bfc",
-)
-
-EN_CORRECTION_KEYWORDS = (
     "wrong",
     "incorrect",
     "don't",
@@ -73,322 +64,192 @@ EN_CORRECTION_KEYWORDS = (
     "re-do",
     "try again",
 )
-
-PEER_FEEDBACK_KEYWORDS = (
+_PEER_KEYWORDS = (
     "\u4f60\u90a3\u4e2a",
     "\u4f60\u6ca1",
-    "\u4e0d\u8981\u7528",
     "\u522b\u7528",
-    "\u6539\u6210",
     "\u4fee\u4e00\u4e0b",
     "\u8fd8\u6ca1\u4fee",
     "\u6ca1\u4fee\u597d",
-    "\u4e0d\u5bf9",
-    "\u9519\u4e86",
     "\u5e94\u8be5\u7528",
     "\u4e0d\u80fd\u8fd9\u6837",
     "\u6ce8\u610f",
     "\u522b\u5fd8\u4e86",
     "\u63d0\u9192",
-    "\u7ea0\u6b63",
+    *_CORRECTION_KEYWORDS,
+)
+
+_SKILL_READS = (
+    re.compile(r"meiva\.help\(\s*meiva\.skills\.([\w.]+)"),
+    re.compile(r"([\w-]+)/SKILL\.md"),
 )
 
 
-HUMAN_SOURCES = frozenset({"user", "ui:web"})
+class Subject(NamedTuple):
+    agent: str
+    alias: int | None
+    harness: str
+    label_text: str | None
 
 
-def _detect_correction(content: str) -> bool:
-    if not content:
-        return False
-    if any(keyword in content for keyword in CN_CORRECTION_KEYWORDS):
-        return True
-    content_lower = content.lower()
-    return any(keyword in content_lower for keyword in EN_CORRECTION_KEYWORDS)
+def _says(content: str, keywords: Sequence[str]) -> bool:
+    lowered = content.lower()
+    return any(keyword in lowered for keyword in keywords)
 
 
-def _detect_peer_feedback(content: str) -> bool:
-    if not content:
-        return False
-    if any(keyword in content for keyword in PEER_FEEDBACK_KEYWORDS):
-        return True
-    return _detect_correction(content)
+def _is_human(item: TimelineItemV4) -> bool:
+    return item.kind is TimelineItemKind.USER_MESSAGE and item.source in _HUMAN_SOURCES
 
 
-def _dotted(node: ast.AST) -> str | None:
-    parts: list[str] = []
-    while isinstance(node, ast.Attribute):
-        parts.append(node.attr)
-        node = node.value
-    if isinstance(node, ast.Name):
-        parts.append(node.id)
-        return ".".join(reversed(parts))
-    return None
+def _is_inbound(item: TimelineItemV4) -> bool:
+    return _is_human(item) or item.note_type in ("peer_message", "scheduled_wake")
 
 
-def count_tool_calls(codes: list[str]) -> dict[str, int]:
-    counts: Counter[str] = Counter()
-    for code in codes:
-        try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", SyntaxWarning)
-                tree = ast.parse(code)
-        except SyntaxError:
-            continue
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call):
-                name = _dotted(node.func)
-                if name and name.split(".", 1)[0] == "meiva":
-                    counts[name] += 1
-    return dict(counts)
-
-
-def _is_exec_ok(event: str) -> bool:
-    return event == "exec"
-
-
-_EXEC_FAIL_EVENTS = frozenset(
-    {
-        "exec_failed",
-        "exec_timeout",
-        "exec_node_timeout",
-        "exec_cancelled",
-        "exec_subprocess_aborted",
-        "exec_subprocess_killed",
-        "exec_result_envelope_invalid",
-    }
-)
-
-
-def _is_exec_fail(event: str) -> bool:
-    return event in _EXEC_FAIL_EVENTS
-
-
-def _plugins_activated(events: Sequence[EventFact]) -> tuple[dict[str, int], int]:
-    fired: Counter[str] = Counter()
-    skipped = 0
-    for event in events:
-        if event.activation_skipped:
-            skipped += 1
-        elif event.activation is not None:
-            fired[event.activation] += 1
-    return dict(sorted(fired.items())), skipped
-
-
-def _mode(values: list[str]) -> str:
-    return Counter(value for value in values if value).most_common(1)[0][0] if any(values) else ""
-
-
-# meiva:link meiva_builtins/skills/platform/meiva-self-evolution/docs/collection.md
-def _task_source(source: str, spawner: str) -> str:
-    if source in HUMAN_SOURCES:
-        return "human"
-    if spawner and source == spawner:
-        return "spawner"
-    if source.startswith("schedule:"):
-        return "schedule"
-    return ""
-
-
-# meiva:link meiva_builtins/skills/platform/meiva-self-evolution/docs/collection.md
-def _first_human_message(transcript: Sequence[TranscriptRow]) -> str:
-    for message in transcript:
-        content = message.content or ""
-        if message.type != "human" or not content.strip():
-            continue
-        if content.lstrip().startswith(SYSTEM_NOTE_OPEN):
-            continue
-        return content
-    return ""
-
-
-# meiva:link meiva_builtins/skills/platform/meiva-self-evolution/docs/collection.md
-def _task_prompt(
-    spawner: str, messages: Sequence[InboundFact], transcript: Sequence[TranscriptRow]
-) -> tuple[str, str]:
-    for wanted in ("human", "spawner", "schedule"):
-        for message in messages:
-            if _task_source(message.source, spawner) != wanted:
-                continue
-            if message.content.strip():
-                return message.content, wanted
-    inherited = _first_human_message(transcript)
-    return (inherited, "transcript") if inherited else ("", "none")
-
-
-# meiva:link meiva_builtins/skills/platform/meiva-self-evolution/docs/collection.md
-def task_prompt_of(record: RecordBody) -> str:
-    raw_prompt = record["task_prompt"]
-    if raw_prompt.strip():
-        return raw_prompt
-    return _first_human_message(transcript_facts(record["transcript"]))
-
-
-def _peer_feedback(spawner: str, agent_messages: Sequence[InboundFact]) -> list[PeerFeedback]:
-    spawner_id: int | None = None
-    if spawner.startswith("agent:"):
-        with contextlib.suppress(IndexError, ValueError):
-            spawner_id = int(spawner.split(":", 1)[1])
-    peer_feedback: list[PeerFeedback] = []
-    for message in agent_messages:
-        try:
-            from_agent = int(message.source.split(":", 1)[1])
-        except (IndexError, ValueError):
-            from_agent = 0
-        if from_agent == spawner_id:
-            continue
-        if _detect_peer_feedback(message.content):
-            peer_feedback.append({"from_agent": from_agent, "content": message.content})
-    return peer_feedback
-
-
-class _EventStats(NamedTuple):
-    turns: int
-    models: list[str]
-    tokens_in: int
-    tokens_out: int
-    code_bodies: list[str]
-    exec_ok: int
-    exec_failed: int
-    last_exec_failed: bool
-    duration_s: float
-
-
-def _event_stats(events: Sequence[EventFact]) -> _EventStats:
-    turns = exec_ok = exec_failed = tokens_in = tokens_out = 0
-    models: list[str] = []
-    code_bodies: list[str] = []
-    exec_outcomes: list[str] = []
-    duration = 0.0
-    for fact in events:
-        event = fact.name
-        if event == "turn_end":
-            turns += 1
-            duration += fact.duration_s
-        elif event == "llm_usage":
-            models.append(fact.model)
-            tokens_in += fact.tokens_in
-            tokens_out += fact.tokens_out
-        elif event == "code":
-            code_bodies.append(fact.body)
-        if _is_exec_ok(event):
-            exec_ok += 1
-            exec_outcomes.append(event)
-        elif _is_exec_fail(event):
-            exec_failed += 1
-            exec_outcomes.append(event)
-    return _EventStats(
-        turns=turns,
-        models=models,
-        tokens_in=tokens_in,
-        tokens_out=tokens_out,
-        code_bodies=code_bodies,
-        exec_ok=exec_ok,
-        exec_failed=exec_failed,
-        last_exec_failed=bool(exec_outcomes) and _is_exec_fail(exec_outcomes[-1]),
-        duration_s=round(duration, 1),
+def _is_compaction(item: TimelineItemV4) -> bool:
+    return item.note_type == "compact_summary" or item.payload.startswith(
+        "status:Context compacted"
     )
 
 
-# meiva:note
-# The task prompt and its source, the follow-ups and corrections the user sent, and the peer
-# messages the label counts as corrective. `RecordBody` carries them as record fields.
-class PromptFields(TypedDict):
-    task_prompt: str
-    task_prompt_source: str
-    followup_prompts: list[str]
+def _in_window(
+    items: Sequence[TimelineItemV4], start: datetime, end: datetime
+) -> list[TimelineItemV4]:
+    """An item without its own time happened with the one before it."""
+    at: datetime | None = None
+    kept: list[TimelineItemV4] = []
+    for item in items:
+        if item.created_at is not None:
+            at = datetime.fromisoformat(item.created_at)
+        if at is not None and start <= at < end:
+            kept.append(item)
+    return kept
+
+
+def skills_read(item: TimelineItemV4) -> list[str]:
+    """The skills one tool call read, by name: a suspicion, not proof the agent followed them."""
+    if item.meta.tool_name == "Skill":
+        try:
+            arguments = object_of(json.loads, item.payload)
+        except json.JSONDecodeError:
+            return []
+        name = arguments.get("skill") if is_object_dict(arguments) else None
+        return [name.rsplit(":", 1)[-1]] if isinstance(name, str) else []
+    return [
+        match.group(1).rsplit(".", 1)[-1].replace("_", "-")
+        for pattern in _SKILL_READS
+        for match in pattern.finditer(item.payload)
+    ]
+
+
+def _ended_in_failure(window: Sequence[TimelineItemV4]) -> bool:
+    """Whether the last thing the agent did failed, with no reply after it."""
+    for item in reversed(window):
+        if item.source == "status:failed":
+            return True
+        if item.kind is TimelineItemKind.ASSISTANT_MESSAGE:
+            return False
+        if item.kind is TimelineItemKind.TOOL_CALL_OUTPUT and item.meta.tool_is_error is not None:
+            return item.meta.tool_is_error
+    return False
+
+
+def _line(item: TimelineItemV4) -> Line:
+    line = Line(
+        kind=item.note_type or item.kind, at=item.created_at, text=item.payload[:LINE_CHARS]
+    )
+    if item.meta.tool_is_error is not None:
+        line["tool_is_error"] = item.meta.tool_is_error
+    return line
+
+
+class _Said(NamedTuple):
+    """What reached the agent after its task."""
+
+    followups: list[str]
     corrections: list[str]
-    peer_feedback: list[PeerFeedback]
+    peers: list[PeerFeedback]
 
 
-def _prompt_fields(
-    spawner: str, inbounds: Sequence[InboundFact], transcript: Sequence[TranscriptRow]
-) -> PromptFields:
-    per_agent = [message for message in inbounds if not message.is_broadcast]
-    human_messages = [message.content for message in per_agent if message.source in HUMAN_SOURCES]
-    agent_messages = [message for message in per_agent if message.source.startswith("agent:")]
-    task_prompt, task_prompt_source = _task_prompt(spawner, per_agent, transcript)
-    followups = human_messages[1:] if task_prompt_source == "human" else human_messages
-    return {
-        "task_prompt": task_prompt,
-        "task_prompt_source": task_prompt_source,
-        "followup_prompts": [m for m in followups if not _detect_correction(m)],
-        "corrections": [m for m in followups if _detect_correction(m)],
-        "peer_feedback": _peer_feedback(spawner, agent_messages),
-    }
+def _peer_feedback(
+    later: Sequence[TimelineItemV4], task: TimelineItemV4 | None
+) -> list[PeerFeedback]:
+    """Corrective messages from a peer other than the one that gave the task."""
+    task_source = None if task is None else task.source
+    return [
+        PeerFeedback(source=item.source or "", content=item.payload)
+        for item in later
+        if item.note_type == "peer_message"
+        and item.source != task_source
+        and _says(item.payload, _PEER_KEYWORDS)
+    ]
 
 
-def _grade(ev: Evidence, *, terminated: bool) -> tuple[str, str | None]:
-    if ev["telemetry_events"] == 0:
-        return "none", "no_telemetry"
-    if ev["tokens_in"] + ev["tokens_out"] == 0:
-        return "none", "no_telemetry"
-    if ev["task_prompt_chars"] == 0:
-        return "partial", "no_task"
-    if not terminated and not ev.get("episode_closed", False):
-        return "partial", "no_terminal"
-    return "complete", None
-
-
-def _evidence_block(
-    run: RunInputs, stats: _EventStats, prompts: PromptFields, final_output: str
-) -> Evidence:
-    return {
-        "episode_closed": (
-            run.meta.status == "idling" and stats.turns > 0 and bool(final_output.strip())
-        ),
-        "telemetry_events": len(run.events),
-        "audit_events": len(run.log_events),
-        "tokens_in": stats.tokens_in,
-        "tokens_out": stats.tokens_out,
-        "turns": stats.turns,
-        "task_prompt_chars": len(prompts["task_prompt"].strip()),
-        "prompt_source": prompts["task_prompt_source"],
-        "final_output_chars": len(final_output.strip()),
-        "terminal_status": run.meta.status,
-        "inbound_total": len(run.inbounds),
-        "inbound_claimed": sum(1 for message in run.inbounds if message.claimed),
-        "exec_ok": stats.exec_ok,
-        "exec_failed": stats.exec_failed,
-    }
-
-
-def build_record(run: RunInputs) -> Record:
-    agent_id = run.agent_id
-    spawner = run.meta.spawner
-    last_message_text = run.meta.last_message_text
-    prompts = _prompt_fields(spawner, run.inbounds, run.transcript)
-
-    stats = _event_stats(run.events)
-    compactions = sum(1 for name in run.log_events if name == "compact")
-
-    plugins_activated, plugins_activated_skipped = _plugins_activated(run.events)
-
-    record: RecordBody = {
-        "agent_id": agent_id,
-        "week": run.week,
-        "spawner": spawner,
-        "model": _mode(stats.models),
-        **prompts,
-        "transcript": [{"type": row.type, "content": row.content} for row in run.transcript],
-        "final_output": last_message_text or "",
-        "turns": stats.turns,
-        "tokens_in": stats.tokens_in,
-        "tokens_out": stats.tokens_out,
-        "tools_called": count_tool_calls(stats.code_bodies),
-        "skills_touched": list(run.skills_touched),
-        "plugins_activated": plugins_activated,
-        "plugins_activated_skipped": plugins_activated_skipped,
-        "exec_ok": stats.exec_ok,
-        "exec_failed": stats.exec_failed,
-        "last_exec_failed": stats.last_exec_failed,
-        "compactions": compactions,
-        "terminated": run.meta.status == "terminated",
-        "duration_s": stats.duration_s,
-    }
-    evidence = _evidence_block(run, stats, prompts, record["final_output"])
-    record["evidence"] = evidence
-    record["evidence_grade"], record["unknown_reason"] = _grade(
-        evidence, terminated=record["terminated"]
+def _said(window: Sequence[TimelineItemV4], task: TimelineItemV4 | None) -> _Said:
+    later = [item for item in window if task is None or item.seq != task.seq]
+    human = [item.payload for item in later if _is_human(item)]
+    return _Said(
+        followups=[text for text in human if not _says(text, _CORRECTION_KEYWORDS)],
+        corrections=[text for text in human if _says(text, _CORRECTION_KEYWORDS)],
+        peers=_peer_feedback(later, task),
     )
-    record["schema_version"] = 3
-    return Record(**record, label=label(record))
+
+
+class _Counts(NamedTuple):
+    turns: int
+    failed_turns: int
+    interrupted_turns: int
+    tool_failures: int
+    compactions: int
+
+
+def _counts(window: Sequence[TimelineItemV4]) -> _Counts:
+    sources = Counter(item.source for item in window)
+    return _Counts(
+        turns=len({item.turn_id for item in window if item.turn_id}),
+        failed_turns=sources["status:failed"],
+        interrupted_turns=sources["status:interrupted"],
+        tool_failures=sum(1 for item in window if item.meta.tool_is_error),
+        compactions=sum(1 for item in window if _is_compaction(item)),
+    )
+
+
+def _skills_touched(window: Sequence[TimelineItemV4]) -> list[str]:
+    calls = (item for item in window if item.kind is TimelineItemKind.TOOL_CALL)
+    return sorted({name for item in calls for name in skills_read(item)})
+
+
+def _worked(window: Sequence[TimelineItemV4]) -> bool:
+    kinds = (TimelineItemKind.ASSISTANT_MESSAGE, TimelineItemKind.TOOL_CALL)
+    return any(item.kind in kinds for item in window)
+
+
+def build_record(
+    subject: Subject, items: Sequence[TimelineItemV4], start: datetime, end: datetime
+) -> Record | None:
+    window = _in_window(items, start, end)
+    if not _worked(window):
+        return None
+    task = next((item for item in items if _is_inbound(item) and item.payload.strip()), None)
+    said, counts = _said(window, task), _counts(window)
+    replies = [item.payload for item in window if item.kind is TimelineItemKind.ASSISTANT_MESSAGE]
+    body = RecordBody(
+        agent=subject.agent,
+        alias=subject.alias,
+        harness=subject.harness,
+        label_text=subject.label_text,
+        task_prompt=task.payload if task else "",
+        followup_prompts=said.followups,
+        corrections=said.corrections,
+        peer_feedback=said.peers,
+        transcript=[_line(item) for item in window if item.kind is not TimelineItemKind.REASONING],
+        final_output=replies[-1] if replies else "",
+        skills_touched=_skills_touched(window),
+        turns=counts.turns,
+        failed_turns=counts.failed_turns,
+        interrupted_turns=counts.interrupted_turns,
+        tool_failures=counts.tool_failures,
+        ended_in_failure=_ended_in_failure(window),
+        compactions=counts.compactions,
+        unknown_reason=None if task else "no_task",
+    )
+    return Record(**body, label=label(body))

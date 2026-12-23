@@ -16,23 +16,25 @@ lands under `$MEIVA_HOME/self_evolution/` (private per deployment), not in the r
 
 ### 1. Collect the dataset
 
-No script here collects the dataset. The dataset is one JSON record per run in `$MEIVA_HOME/self_evolution/dataset/<this-monday>.jsonl`.
-Each record holds the task prompt, complete transcript, tools called, objective
-signals (turns, exec failures, compactions, user re-prompts,
-user corrections, peer agent feedback), skills it touched, and a rule-based
-`label` of **ok / fumbled / failed** (see `meiva_builtins/skills/platform/meiva-self-evolution/scripts/label.py`).
+```
+python <meiva-self-evolution folder>/scripts/collect.py --days 7
+```
 
-**Correction signals** (two new data sources since 2026-07):
+It reads every host through `meiva agents ls` and `meiva agents timeline`, and
+writes `$MEIVA_HOME/self_evolution/dataset/<stamp>.jsonl` with
+`<stamp>.coverage.json` beside it. `--from`/`--to`, `--agent` and `--skill`
+narrow it. Each record holds one Agent's task prompt, transcript, the skills it
+read, the objective signals (turns, tool failures, compactions, follow-ups,
+corrections, peer feedback) and a rule-based `label` of
+**ok / fumbled / failed / unknown**. The fields and label rules are in
+`docs/collection.md`.
 
-- `corrections` — user messages classified as redirection/criticism via
-  keyword detection (\u4e0d\u5bf9, \u9519\u4e86, \u91cd\u65b0, wrong, incorrect, etc.); split from
-  `followup_prompts` because a correction is a stronger failure signal than a
-  neutral follow-up.
-- `peer_feedback` — agent-to-agent messages (`source LIKE 'agent:%'`)
-  classified as corrective feedback; another agent stepping in to correct is
-  an objective signal that something went wrong.
+Exit 1 with `INCOMPLETE` means some of the cluster was not read. Say so in the
+report, with the hosts and Agents named; do not read the dataset as complete.
 
-Both feed `label.py`: any non-empty `corrections` or `peer_feedback` → fumbled at minimum.
+The dataset holds real conversations. Keep it in `$MEIVA_HOME/self_evolution/`;
+never copy it into a repository, issue or PR, and quote no more of it than a
+finding needs.
 
 Collecting is the point on its own — grow the dataset on every batch, even in a quiet one.
 
@@ -75,21 +77,16 @@ If nothing changed, write a short report noting the dataset grew and stop early.
 python <meiva-self-evolution folder>/scripts/mine.py   # the folder meiva.help(meiva.skills.meiva_self_evolution) prints
 ```
 
-Clusters the active window's `failed`/`fumbled` runs and prints a markdown digest —
-which run ids, what went wrong — in two passes: by the skill they touched, and
-by the feature contribution (`<feature>/<surface>/<identifier>`) that fired in
-them. The feature pass reads `plugins_activated` — each time a feature hook,
-wrap, or prompt section actually acted in the run — so a silently-firing
-hook's regression is attributable to the exact contribution rather than
-invisible.
+Clusters the newest dataset's `failed`/`fumbled` runs by the skill they read and
+prints a markdown digest: which agents, what went wrong.
 
 For each cluster that (a) has several bad runs AND (b) overlaps a skill/feature
 that changed in the active window, ask the original agents directly (80% of
 signal), then spawn one deep-dive worker with `meiva.agents.spawn` for the
 remaining 20%:
 
-- Give it the skill name, the run ids, the dataset path
-  (`$MEIVA_HOME/self_evolution/dataset/<week>.jsonl`), and that skill's `git diff`
+- Give it the skill name, the agents, the dataset path
+  (`$MEIVA_HOME/self_evolution/dataset/<stamp>.jsonl`), and that skill's `git diff`
   for the active window.
 - Task it: read the runs' `transcript` in the dataset file and the skill's
   SKILL.md + diff. Did this skill's change cause the failures? Name the root
@@ -97,11 +94,11 @@ remaining 20%:
 - The worker reads the dataset file directly — the full transcript is in it, no DB access.
 
 Collect each worker's output from `meiva.agents.get_last_message(worker).text`. Attribution
-combines a logged `skill_invoked` signal with a content scan of the trace — a
-strong suspicion, confirmed by the worker reading the real trace.
+comes from what the run's tool calls read — a strong suspicion, confirmed by the
+worker reading the real trace.
 
 Write findings to `$MEIVA_HOME/self_evolution/proposals/<window>-<skill>.md`:
-phenomenon, real run ids, root cause, concrete fix. For recurring corrections
+phenomenon, real agents, root cause, concrete fix. For recurring corrections
 or persistent-system friction, apply the
 [RL bias diagnosis and mitigation ladder](rl-bias-heuristics.md) before choosing
 the fix; include the suspected bias, selected level, and evidence that earlier
@@ -133,9 +130,9 @@ mean.
 
 Write `$MEIVA_HOME/self_evolution/reports/<window>.md`:
 
-1. **Dataset** — runs collected in the batch or Monday summary (ok / fumbled / failed), batches accrued.
+1. **Dataset** — runs collected in the batch or Monday summary (ok / fumbled / failed / unknown), coverage gaps, batches accrued.
 2. **Changes** — skills/features that changed in the active window.
-3. **Findings** — per confirmed regression: skill, real run ids, root cause,
+3. **Findings** — per confirmed regression: skill, real agents, root cause,
    the fix, and (if run) the before/after comparison. Mark fixes you are opening as PRs.
 4. **No-signal changes** — changes with no related regression, so the next
    batch or Monday summary knows they were checked.
