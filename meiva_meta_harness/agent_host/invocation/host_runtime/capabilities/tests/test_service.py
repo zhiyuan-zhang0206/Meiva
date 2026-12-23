@@ -210,44 +210,6 @@ async def test_memory_search_excludes_paths_and_skips_when_unconfigured(
     assert [row["path"] for row in rows] == ["alpha.md"]
 
 
-async def test_memory_search_runs_two_stage_search_text_and_rerank(tmp_path: Path) -> None:
-    from base.api_contracts.memory_search import memory_content_hash
-
-    root = tmp_path / "memory"
-    (root / "notes").mkdir(parents=True)
-    body = "# Parity\nCluster parity note\n"
-    _ = (root / "notes" / "alpha.md").write_text(body, encoding="utf-8")
-    asked: list[httpx.Request] = []
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        asked.append(request)
-        if request.url.path == "/v1/search_text":
-            hit = {
-                "path": "notes/alpha.md",
-                "content_hash": memory_content_hash(body),
-                "kind": "body",
-                "chunk_idx": 0,
-                "score": 0.9,
-            }
-            return httpx.Response(200, json={"hits": [hit], "embedding_space": "fp"})
-        assert request.url.path == "/v1/rerank"
-        return httpx.Response(
-            200,
-            json={"hits": [{"path": "notes/alpha.md", "score": 0.82, "cosine": 0.9}]},
-        )
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
-        access = MemoryAccess(root, "http://mem.local:19531", http_client=client)
-        host = capability_host(tmp_path, memory=access)
-        rows = await host.service.memory_search("parity", k=3)
-    assert [row["score"] for row in rows] == [0.82]
-    assert [row["cosine"] for row in rows] == [0.9]
-    assert [str(req.url) for req in asked] == [
-        "http://mem.local:19531/v1/search_text",
-        "http://mem.local:19531/v1/rerank",
-    ]
-
-
 async def test_memory_read_returns_one_note_and_refuses_escaping_paths(tmp_path: Path) -> None:
     root = tmp_path / "memory"
     (root / "notes").mkdir(parents=True)

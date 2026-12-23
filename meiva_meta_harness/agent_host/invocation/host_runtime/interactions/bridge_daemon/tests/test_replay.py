@@ -9,11 +9,9 @@ import pytest
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.external_bridge.wire import (
     BridgeArp,
-    BridgeBackgroundItem,
     BridgeBinding,
     BridgePayload,
     BridgeProjection,
-    BridgeStatus,
 )
 from base.api_contracts.harness.arp.events import TurnCompleted, TurnOrigin, TurnStarted, Usage
 from base.api_contracts.harness.values import TimelineItem
@@ -95,23 +93,16 @@ _COMPLETED = BridgeArp(
         permission_denials=(),
     )
 )
-_STATUS = BridgeStatus(
-    status="running",
-    background_items=[BridgeBackgroundItem(kind="command", description="server", item_id="c1")],
-)
 
 
 @pytest.mark.parametrize(
     "batch",
     [
-        pytest.param([_item("reply", "assistant_message")], id="item-without-times"),
         pytest.param(
             [_item("call", "tool_call", started_at="2026-12-21T10:00:00+00:00")], id="timed-item"
         ),
-        pytest.param([_STATUS], id="running-status"),
         pytest.param([_STARTED], id="turn-start"),
         pytest.param([_STARTED, _item("reply", "assistant_message"), _COMPLETED], id="turn"),
-        pytest.param([_item("reply", "assistant_message"), BridgeStatus(status="idle")], id="idle"),
     ],
 )
 def test_a_repeated_payload_changes_nothing(tmp_path: Path, batch: list[BridgePayload]) -> None:

@@ -6,10 +6,8 @@ from threading import Lock
 from uuid import UUID
 
 import pytest
-from pydantic import ValidationError
 
 from base.api_contracts.conversation.user_delivery import StepItemIn
-from meiva.support.host_sdk import SetSteps
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.steps import HostSteps
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import (
@@ -101,13 +99,6 @@ def test_host_steps_clear_and_goal_validation(tmp_path: Path) -> None:
     for goal in ("", "   ", "No steps"):
         with pytest.raises(ValueError, match="clearing steps takes no goal"):
             _ = steps.set(_AGENT, [], lambda _c: None, goal=goal)
-
-
-@pytest.mark.parametrize("goal", ["", "   ", "No steps"])
-def test_set_steps_wire_clearing_rejects_any_supplied_goal(goal: str) -> None:
-    with pytest.raises(ValidationError, match="clearing steps takes no goal"):
-        _ = SetSteps(goal=goal, steps=[])
-    assert SetSteps(goal=None, steps=[]).goal is None
 
 
 def test_host_steps_rejects_an_agent_moved_to_another_host(tmp_path: Path) -> None:

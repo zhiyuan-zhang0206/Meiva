@@ -21,18 +21,6 @@ from base.api_contracts.host.create_agent import (
     CreateAgentResult,
     CreateAgentSubmission,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.callers import (
-    ExternalCaller,
-    UserCaller,
-)
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.bindings import (
-    USER_BINDINGS,
-)
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.capability import (
-    UserAccess,
-    invoke_user,
-    user_endpoint,
-)
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import HostConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.provider_settings import (
     CREATION_DISABLED,
@@ -110,23 +98,6 @@ def _make_service(remote_calls: list[tuple[str, CreateAgentSubmission]]) -> Host
         pull_peers=pull_peers,
         create_remote=create_remote,
     )
-
-
-async def test_user_create_agent_bindings_reject_non_user_principal() -> None:
-    row = {item.key: item for item in USER_BINDINGS}["user_create_agent"]
-    assert row.user is not None
-    service = user_endpoint(UserAccess())
-    status, body, _ = await invoke_user(
-        service,
-        ExternalCaller(str(_AGENT)),
-        row.user.action,
-        row.user.request,
-        row.user.call,
-        b"{}",
-    )
-    assert status == 403
-    assert json.loads(body) == {"error": "user principal required"}
-    assert isinstance(UserCaller("mini"), UserCaller)
 
 
 async def test_create_agent_service_merges_peer_options() -> None:

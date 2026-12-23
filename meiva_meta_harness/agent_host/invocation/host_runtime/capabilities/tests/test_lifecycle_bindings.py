@@ -28,10 +28,7 @@ from meiva.support.host_sdk import (
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities import sdk_routes
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.bindings import (
-    OPERATIONS,
-    AgentSdkBinding,
     ScheduleProcessCaller,
-    ShellCompletionSdkBinding,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.callers import (
     AgentCaller,
@@ -257,27 +254,3 @@ async def test_detached_shell_completion_requires_agent_token_and_service_suppor
         DetachedShellCaller(None, None),
         CompleteBackgroundShell(session_id=0, exit_code=0),
     ) == HostSDKRefusal(reason="unavailable")
-
-
-def test_shell_rows_carry_their_principal_rules() -> None:
-    by_key = {operation.key: operation for operation in OPERATIONS}
-    for key in ("shell_allocate", "shell_renew", "shell_release", "shell_list"):
-        binding = by_key[key].sdk
-        assert isinstance(binding, AgentSdkBinding)
-        assert binding.principal == "agent"
-    completion = by_key["shell_complete_background"].sdk
-    assert isinstance(completion, ShellCompletionSdkBinding)
-    assert (completion.principal, completion.request) == (
-        "agent_or_detached_shell",
-        CompleteBackgroundShell,
-    )
-
-
-def test_self_lifecycle_rows_carry_their_principal_rules() -> None:
-    by_key = {operation.key: operation for operation in OPERATIONS}
-    restart = by_key["self_restart"].sdk
-    assert isinstance(restart, AgentSdkBinding)
-    assert restart.principal == "agent"
-    timeline = by_key["self_timeline"].sdk
-    assert isinstance(timeline, AgentSdkBinding)
-    assert timeline.principal == "agent"

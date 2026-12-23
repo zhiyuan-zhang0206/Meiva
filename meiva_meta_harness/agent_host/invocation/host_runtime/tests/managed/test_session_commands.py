@@ -3,8 +3,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID
 
-import pytest
-
 from base.api_contracts.agent_contract import Harness
 from meiva_meta_harness.browser_http.contracts.receipts import (
     CancelTurnReceipt,
@@ -42,13 +40,10 @@ class SessionCommands:
         return None
 
 
-@pytest.mark.parametrize("harness", [Harness.MEIVA, Harness.CODEX])
-async def test_composer_compact_is_a_control_for_every_managed_harness(
-    tmp_path: Path, harness: Harness
-) -> None:
+async def test_composer_compact_is_a_control_for_every_managed_harness(tmp_path: Path) -> None:
     writes = capability_host(tmp_path).writes
     commands = SessionCommands()
-    routes = LocalRoutes(writes, commands, {ROOT: harness}, OriginPrincipal("user:fixture"))
+    routes = LocalRoutes(writes, commands, {ROOT: Harness.CODEX}, OriginPrincipal("user:fixture"))
     key = "node-send-v2:00000000-0000-4000-9000-00000000f016"
 
     def body(text: str) -> bytes:

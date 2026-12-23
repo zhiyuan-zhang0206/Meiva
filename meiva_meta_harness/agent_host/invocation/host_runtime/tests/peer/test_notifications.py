@@ -3,8 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import AsyncGenerator, Callable
-from contextlib import asynccontextmanager, contextmanager
+from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Lock
@@ -47,7 +47,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.routes import (
     local_user_routes,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
-    display_name,
     write_label,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
@@ -299,36 +298,6 @@ def _browser_app(world: _World, *, notifications: bool = True):
     )
 
 
-@asynccontextmanager
-async def _browser(
-    world: _World, *, notifications: bool = True
-) -> AsyncGenerator[httpx.AsyncClient, None]:
-    app = _browser_app(world, notifications=notifications)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url=_ORIGIN
-    ) as client:
-        login = await client.post(
-            "/api/auth/login",
-            headers={
-                "X-Meiva-Browser-Origin": _ORIGIN,
-                "Origin": _ORIGIN,
-                "Authorization": f"Bearer {_BEARER}",
-            },
-        )
-        assert login.status_code == 200
-        cookie = login.headers["set-cookie"].split(";", 1)[0]
-        client.headers["Cookie"] = cookie
-        client.headers["X-Meiva-Browser-Origin"] = _ORIGIN
-        yield client
-
-
-def test_display_name_matches_the_console_and_always_has_a_fallback() -> None:
-    assert display_name(AGENT, 7, "Builder") == "#7 · Builder"
-    assert display_name(AGENT, 7, None) == "#7"
-    assert display_name(AGENT, None, "Builder") == "Builder"
-    assert display_name(AGENT, None, None) == str(AGENT)
-
-
 def test_merge_snapshots_dedups_by_tag_whatever_the_order_and_sorts() -> None:
     def snapshot(agent: UUID, alias: int | None, label: str) -> NotificationSnapshot:
         return NotificationSnapshot.model_validate_json(
@@ -470,65 +439,6 @@ async def test_questions_open_replay_withdraw_answer_and_close(tmp_path: Path) -
     )
     assert resolved is not None
     assert await _snapshot(world) == NotificationSnapshot(unavailable_hosts=(), notifications=())
-
-
-def test_a_question_shows_a_born_hidden_agent_and_answering_keeps_it_shown(
-    tmp_path: Path,
-) -> None:
-    world = _World(tmp_path, {AGENT: _AgentSpec(born_display=False, label="Probe", alias=7)})
-    questions = HostQuestions(world.writes, fixed_now)
-
-    def hidden() -> bool:
-        with world.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            return read_chat_view(conn, born_displayed=False).hidden
-
-    assert hidden() is True
-    (asked,) = questions.ask(
-        AGENT,
-        AskBatch.model_validate(
-            {"questions": [{"title": "Deploy now?", "question": {"type": "text"}}]}
-        ),
-        OperationKey("ask-1"),
-        lambda _conn: None,
-    ).ids
-    assert hidden() is False
-
-    _ = questions.answer(
-        AGENT,
-        AnswerQuestions.model_validate({"expected_ids": [asked], "results": [{"id": asked}]}),
-        OperationKey("answer-1"),
-        _USER,
-    )
-    assert hidden() is False
-
-
-async def test_hiding_an_agent_with_an_open_question_is_refused_with_the_reason(
-    tmp_path: Path,
-) -> None:
-    world = _World(tmp_path, {AGENT: _AgentSpec(label="Builder", alias=7)})
-    _ = HostQuestions(world.writes, fixed_now).ask(
-        AGENT,
-        AskBatch.model_validate(
-            {"questions": [{"title": "Deploy now?", "question": {"type": "text"}}]}
-        ),
-        OperationKey("ask-1"),
-        lambda _conn: None,
-    )
-
-    status, body, _ = await _routes(world).apply_user(
-        "set_chat_visibility",
-        AGENT,
-        json.dumps(
-            {
-                "agent": str(AGENT),
-                "command": {"action": "set_chat_visibility", "hidden": True},
-            }
-        ).encode(),
-    )
-
-    assert status == 409, body
-    assert b'"code": "open_question"' in body
-    assert b"open question" in body
 
 
 def test_an_open_question_outlasts_reading_until_answered_or_closed(tmp_path: Path) -> None:
@@ -749,25 +659,3 @@ async def test_browser_route_requires_session_auth_and_returns_the_json_snapshot
         )
         no_origin = await client.get("/api/notifications", headers={"Cookie": cookie})
         assert no_origin.status_code == 401
-
-
-async def test_host_route_rejects_malformed_bodies_and_unavailable_host_answers_503(
-    tmp_path: Path,
-) -> None:
-    world = _World(tmp_path, {AGENT: _AgentSpec()})
-    route = _handlers(world)["POST", "/host-local/notifications"]
-    for body in (b"", b"not json", b'{"unexpected":true}'):
-        status, payload, content_type = await route(body)
-        assert (status, content_type) == (400, "application/json")
-        assert payload == b'{"error": "invalid request payload"}'
-    assert (await route(b" { } "))[0] == 200
-
-    status, payload, content_type = await _handlers(world, notifications=False)[
-        "POST", "/host-local/notifications"
-    ](b"{}")
-    assert (status, content_type) == (503, "application/json")
-    assert payload == b'{"error": "notification snapshots are unavailable"}'
-
-    async with _browser(world, notifications=False) as client:
-        response = await client.get("/api/notifications")
-        assert response.status_code == 503

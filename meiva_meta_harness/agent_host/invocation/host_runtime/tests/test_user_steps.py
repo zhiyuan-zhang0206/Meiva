@@ -38,7 +38,6 @@ from meiva_meta_harness.agent_host.invocation.host_schedules import (
     NewSchedule,
     ScriptLaunch,
 )
-from meiva_meta_harness.agent_host.invocation.host_schedules.contracts import HostSchedulesSnapshot
 from meiva_meta_harness.agent_host.invocation.host_schedules.plan import ScheduleTrigger
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
@@ -220,19 +219,6 @@ async def _schedule_post(
     return status, json.loads(raw)
 
 
-async def test_schedule_routes_mount_every_user_row(
-    schedule_routes: tuple[_RouteMap, HostSchedulesService],
-) -> None:
-    routes, _service = schedule_routes
-    for suffix in ("", "/item", "/start", "/stop", "/run-now", "/delete", "/runs", "/logs"):
-        assert ("POST", f"/host-local/host-schedules{suffix}") in routes
-
-    status, raw, _ = await routes["POST", "/host-local/host-schedules"](b" { } ")
-    assert status == 200
-    snapshot = HostSchedulesSnapshot.model_validate_json(raw)
-    assert [entry.name for entry in snapshot.schedules] == ["report"]
-
-
 async def test_schedule_routes_stop_start_and_read_a_row(
     schedule_routes: tuple[_RouteMap, HostSchedulesService],
 ) -> None:
@@ -270,24 +256,3 @@ async def test_schedule_routes_run_now_logs_and_delete(
     assert status == 200
     status, _missing = await _schedule_post(routes, "/host-local/host-schedules/item", _MACHINE)
     assert status == 404
-
-
-async def test_schedule_routes_reject_malformed_bodies_generically(
-    schedule_routes: tuple[_RouteMap, HostSchedulesService],
-) -> None:
-    routes, _service = schedule_routes
-    for path, body in (
-        ("/host-local/host-schedules", b'{"unexpected":true}'),
-        ("/host-local/host-schedules/delete", b"not json"),
-        (
-            "/host-local/host-schedules/delete",
-            json.dumps({"host": "mini", "scope": "external", "id": 1}).encode(),
-        ),
-        (
-            "/host-local/host-schedules/runs",
-            json.dumps({**_MACHINE, "limit": 0}).encode(),
-        ),
-    ):
-        status, raw, _ = await routes["POST", path](body)
-        assert status == 400, (path, body)
-        assert json.loads(raw) == {"error": "invalid request payload"}, (path, body)

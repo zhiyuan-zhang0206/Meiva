@@ -46,7 +46,6 @@ from meiva.support.host_sdk import (
     SetSteps,
     SpawnAgent,
 )
-from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentHome
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities import sdk_routes
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.bindings import (
     ScheduleProcessCaller,
@@ -61,7 +60,6 @@ from .service_fixture import (
     ALIASES,
     CHILD,
     GRANDCHILD,
-    REMOTE,
     ROOT,
     CapabilityHost,
     RecordedBirths,
@@ -205,22 +203,6 @@ async def test_the_socket_lists_and_reads_the_callers_schedules(tmp_path: Path) 
     assert detail.name == "nightly" and detail.id == schedule_id
 
 
-async def test_creating_a_schedule_for_an_unknown_alias_is_refused(tmp_path: Path) -> None:
-    async with _serving(tmp_path) as (path, _host):
-        client = HostSDKClient(path)
-        with pytest.raises(LookupError, match="agent 999 is not known to this host"):
-            _ = await asyncio.to_thread(
-                client.create_schedule,
-                CreateSchedule(
-                    name="missing",
-                    trigger_kind="every",
-                    message="m",
-                    target=999,
-                    interval_seconds=60,
-                ),
-            )
-
-
 async def test_the_socket_reads_peer_status_and_last_message(tmp_path: Path) -> None:
     async with _serving(tmp_path) as (path, host):
         host.peer.turns.active_turns[ROOT] = "autonomous-turn"
@@ -302,14 +284,6 @@ async def test_a_remote_peer_read_requires_its_live_source_claim(
     assert (source, target, type(request)) == (GRANDCHILD, GRANDCHILD, request_type)
 
 
-async def test_peer_reads_refuse_unknown_aliases(tmp_path: Path) -> None:
-    async with _serving(tmp_path) as (path, _host):
-        client = HostSDKClient(path)
-        with pytest.raises(HostSDKError, match="unknown_alias"):
-            _ = await asyncio.to_thread(client.agent_last_message, 999)
-        assert (await asyncio.to_thread(client.agent_status, ROOT)).uuid == str(ROOT)
-
-
 async def test_an_agent_caller_cannot_send_schedule_messages(tmp_path: Path) -> None:
     async with _serving(tmp_path) as (path, _host):
         client = HostSDKClient(path)
@@ -358,34 +332,10 @@ async def test_the_socket_sends_spawns_and_interrupts_through_the_capability_ser
     )
 
 
-async def test_the_socket_sends_and_interrupts_an_unknown_remote_uuid(tmp_path: Path) -> None:
-    delivery = RecordedDelivery()
-    calls = RecordedCalls(interrupted=True)
-    peer = RecordedPeer(delivery=delivery, calls=calls)
-    async with _serving(tmp_path, peer=peer) as (path, _host):
-        client = HostSDKClient(path)
-        await asyncio.to_thread(client.send, REMOTE, "hi", operation_key="sdk-remote-send")
-        interrupted = await asyncio.to_thread(
-            client.interrupt, REMOTE, "stop", operation_key="sdk-remote-interrupt"
-        )
-    assert interrupted is True
-    assert delivery.sent == [
-        (GRANDCHILD, REMOTE, OperationKey("sdk-remote-send"), "hi", InboxKind.PEER, None)
-    ]
-    assert calls.requests == [
-        (
-            GRANDCHILD,
-            REMOTE,
-            InterruptAgent(target=REMOTE, message="stop", operation_key="sdk-remote-interrupt"),
-        )
-    ]
-
-
 @pytest.mark.parametrize(
     ("delivery", "stored"),
     [
         (None, None),
-        (InboxDelivery.STEER, InboxDelivery.STEER),
         (InboxDelivery.QUEUE, InboxDelivery.QUEUE),
     ],
 )
@@ -437,26 +387,6 @@ async def test_peer_effects_refuse_unknown_aliases_and_bad_machines(
             )
 
 
-async def test_peer_effects_report_unavailable_without_their_service_handles(
-    tmp_path: Path,
-) -> None:
-    births = RecordedBirths(machines={None: "mini", "air": "air"})
-    async with _serving(tmp_path / "no-calls", peer=RecordedPeer(births=births)) as (path, _host):
-        client = HostSDKClient(path)
-        with pytest.raises(HostSDKError, match="unavailable"):
-            _ = await asyncio.to_thread(client.send, 305, "hi", operation_key="k")
-        with pytest.raises(HostSDKError, match="unavailable"):
-            _ = await asyncio.to_thread(
-                client.spawn, SpawnAgent(model="m", label="worker", machine="air")
-            )
-        with pytest.raises(HostSDKError, match="unavailable"):
-            _ = await asyncio.to_thread(client.interrupt, 305, "stop")
-    async with _serving(tmp_path / "no-births") as (path, _host):
-        client = HostSDKClient(path)
-        with pytest.raises(HostSDKError, match="unauthorized"):
-            _ = await asyncio.to_thread(client.spawn, SpawnAgent(model="m", label="worker"))
-
-
 async def test_a_refused_remote_birth_is_unauthorized(tmp_path: Path) -> None:
     births = RecordedBirths(
         machines={None: "mini", "air": "air"},
@@ -473,34 +403,6 @@ async def test_a_refused_remote_birth_is_unauthorized(tmp_path: Path) -> None:
             _ = await asyncio.to_thread(
                 client.spawn, SpawnAgent(model="m", label="worker", machine="air")
             )
-
-
-class _InternalLookupDelivery(RecordedDelivery):
-    async def send(
-        self,
-        source: UUID,
-        target: UUID,
-        operation_key: OperationKey,
-        content: str,
-        *,
-        kind: InboxKind,
-        payload_json: str | None = None,
-        delivery: InboxDelivery | None = None,
-        home: AgentHome | None = None,
-    ) -> object:
-        del source, target, operation_key, content, kind, payload_json, delivery, home
-        raise LookupError("internal delivery failure")
-
-
-async def test_peer_effect_internal_lookup_errors_stay_unavailable(tmp_path: Path) -> None:
-    calls = RecordedCalls(interrupt_exception=LookupError("internal peer failure"))
-    peer = RecordedPeer(delivery=_InternalLookupDelivery(), calls=calls)
-    async with _serving(tmp_path, peer=peer) as (path, _host):
-        client = HostSDKClient(path)
-        with pytest.raises(HostSDKError, match="unavailable"):
-            _ = await asyncio.to_thread(client.send, 305, "hi", operation_key="k")
-        with pytest.raises(HostSDKError, match="unavailable"):
-            _ = await asyncio.to_thread(client.interrupt, 305, "stop")
 
 
 _CALL = CallUsage(

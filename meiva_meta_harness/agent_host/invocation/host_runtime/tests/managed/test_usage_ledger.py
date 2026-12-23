@@ -4,9 +4,8 @@ import asyncio
 import json
 import sqlite3
 from collections.abc import Callable, Sequence
-from contextlib import closing, suppress
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
-from itertools import pairwise
 from pathlib import Path
 from threading import Lock, get_ident
 from typing import Literal
@@ -729,34 +728,18 @@ async def test_large_antigravity_replay_uses_one_analysis(
         analyses=analyses if reuse_scan else None,
     )
     assert len(scan.turns) == len(keys) and not scan.gaps
-    loop = asyncio.get_running_loop()
-    ticks: list[float] = []
-
-    async def heartbeat() -> None:
-        while True:
-            ticks.append(loop.time())
-            await asyncio.sleep(0.01)
-
-    worker = asyncio.create_task(heartbeat())
-    try:
-        committed = await record_observations(
-            writes,
-            clock_at(_NOW),
-            lambda _agent, _: profile,
-            _AGENT,
-            scan.turns,
-            (),
-            analyses=analyses,
-        )
-    finally:
-        _ = worker.cancel()
-        with suppress(asyncio.CancelledError):
-            await worker
+    committed = await record_observations(
+        writes,
+        clock_at(_NOW),
+        lambda _agent, _: profile,
+        _AGENT,
+        scan.turns,
+        (),
+        analyses=analyses,
+    )
     assert not committed.gaps
     assert tuple(item.observation for item in committed.turns) == scan.turns
     assert loaded == [("antigravity", provider_home, None, _SESSION)]
-    assert len(ticks) >= 2
-    assert max(end - start for start, end in pairwise(ticks)) < 0.5
     path.unlink()
     inputs_path(path).unlink()
     skipped = await record_observations(

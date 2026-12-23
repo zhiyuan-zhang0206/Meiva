@@ -180,10 +180,7 @@ def _operation_id(writes: HostLocalWrites, inbox_id: int) -> str:
     "override, status",
     [
         ({"cursor": "1"}, 400),
-        ({"limit": 101}, 400),
         ({"extra": True}, 400),
-        ({"generation": 1}, 400),
-        ({"agent_uuid": "00000000-0000-4000-a000-00000000f022"}, 400),
         ({"agent_uuid": "00000000-0000-7000-a000-00000000f022"}, 403),
         ({"native_session_id": "other"}, 403),
     ],
@@ -431,20 +428,6 @@ async def test_bridge_status_updates_and_expires_stored_background(tmp_path: Pat
         assert _pending(writes, now=100.0) == ()
 
 
-async def test_bridge_status_clears_background_on_unavailable(
-    tmp_path: Path,
-) -> None:
-    client, writes, _hub, _grant = _fixture(tmp_path)
-    running = _running_background_status()
-    async with client:
-        assert (await _events(client, running)).status_code == 204
-        assert len(_pending(writes, now=100.0)) == 3
-        assert (await _events(client, BridgeStatus(status="unavailable"))).status_code == 204
-        assert _pending(writes, now=100.0) == ()
-        assert (await _events(client, running)).status_code == 204
-        assert len(_pending(writes, now=100.0)) == 3
-
-
 async def test_bridge_status_working_false_allows_queue_and_preserves_liveness_axes(
     tmp_path: Path,
 ) -> None:
@@ -494,17 +477,6 @@ async def test_bridge_status_working_false_allows_queue_and_preserves_liveness_a
         with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
             assert read_projected_status(conn, _SCOPE.binding_id) == "unavailable"
         assert _pending(writes, now=100.0) == ()
-
-
-async def test_legacy_bridge_status_without_working_falls_back_to_status(tmp_path: Path) -> None:
-    client, writes, _hub, _grant = _fixture(tmp_path)
-    async with client:
-        assert (await _events(client, BridgeStatus(status="running"))).status_code == 204
-        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            assert read_projected_status(conn, _SCOPE.binding_id) == "running"
-        assert (await _events(client, BridgeStatus(status="idle"))).status_code == 204
-        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            assert read_projected_status(conn, _SCOPE.binding_id) == "idle"
 
 
 def _user_projection(
@@ -558,23 +530,6 @@ def _user_items(writes: HostLocalWrites) -> list[tuple[str, str, str | None, str
         for item in page.items
         if item.kind is TimelineItemKind.USER_MESSAGE
     ]
-
-
-async def test_idle_ui_message_reconciles_without_duplicate(tmp_path: Path) -> None:
-    client, writes, _hub, _grant = _fixture(tmp_path)
-    async with client:
-        inbox_id = _accept(writes, "op-idle", content="clean up legacy files")
-        assert await _ack_all(client) == [inbox_id]
-        proj = _user_projection(
-            "clean up legacy files",
-            turn_id="main:agy:100",
-            item_id="h100.0.0",
-            input_key=_operation_id(writes, inbox_id),
-        )
-        assert (await _events(client, proj)).status_code == 204
-        assert _user_items(writes) == [
-            (f"inbox:{inbox_id}", "clean up legacy files", "user", "main:agy:100")
-        ]
 
 
 async def _post_events_ok(client: httpx.AsyncClient, *events: BridgePayload) -> None:

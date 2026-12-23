@@ -6,7 +6,7 @@ exports = ["activity.py", "activity_contracts.py", "bridge_daemon", "external_mc
 "file_routes.py" = ["quote_admission.py"]
 "mcp_ops" = ["bridge_daemon"]
 "runtime_overrides" = ["questions.py"]
-"tests" = ["activity_turns.py", "bridge_daemon", "file_routes.py", "mcp_ops", "steps.py", "usage_ledger.py", "user_routing"]
+"tests" = ["bridge_daemon", "file_routes.py", "mcp_ops", "steps.py", "usage_ledger.py", "user_routing"]
 "user_routing" = ["file_routes.py", "questions.py", "steps.py", "usage_ledger.py"]
 
 [purity]

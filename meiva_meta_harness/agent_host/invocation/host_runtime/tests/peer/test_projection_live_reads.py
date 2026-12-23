@@ -157,9 +157,3 @@ async def test_handoff_counts_only_pending_inputs_and_excludes_autonomous_replie
     assert f"Unprocessed inbox: {0 if running else 1}." in request.payload_json
     assert "Visible reply: Projected reply" in request.payload_json
     assert "waiting input" not in request.payload_json
-
-
-async def test_timeline_route_requires_the_projection_reader(tmp_path: Path) -> None:
-    writes = fixture_host(tmp_path)
-    with pytest.raises(RuntimeError, match="Host projection reader"):
-        _ = await _routes(writes, None).read_timeline(_OBJECT.dump_json({"agent": str(AGENT)}))

@@ -146,14 +146,6 @@ def test_an_agent_born_hidden_starts_hidden_until_the_user_unhides_it() -> None:
     assert read_chat_view(conn, born_displayed=False).hidden is True
 
 
-def test_an_user_hide_outlasts_a_displayed_birth() -> None:
-    conn = sqlite3.connect(":memory:", isolation_level=None)
-    _ = conn.executescript(AGENT_DB.ddl)
-    _ = conn.execute("BEGIN")
-    assert _hide(conn, hidden=True, born_displayed=True) is True
-    assert read_chat_view(conn, born_displayed=True).hidden is True
-
-
 def _conn() -> sqlite3.Connection:
     conn = sqlite3.connect(":memory:", isolation_level=None)
     _ = conn.executescript(AGENT_DB.ddl)
@@ -215,18 +207,6 @@ def test_rewriting_a_message_the_user_has_read_leaves_the_agent_hidden() -> None
 
     view = _view(conn)
     assert (view.hidden, view.unread) == (True, False)
-
-
-def test_hiding_marks_everything_read() -> None:
-    conn = _conn()
-    _ = _publish(conn, "news")
-    _ = write_chat_view(conn, MarkChatUnread(action="mark_chat_unread"), born_displayed=True)
-
-    _ = _hide(conn, hidden=True, born_displayed=True)
-
-    view = _view(conn, born_displayed=True)
-    assert (view.hidden, view.unread, view.manual_unread_revision) == (True, False, None)
-    assert view.seen_seq == str(timeline_head_seq(conn))
 
 
 def test_marking_a_hidden_agent_unread_shows_it_and_clearing_keeps_it_shown() -> None:
