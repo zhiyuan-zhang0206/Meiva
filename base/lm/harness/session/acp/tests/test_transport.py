@@ -10,7 +10,7 @@ import psutil
 import pytest
 
 from base.api_contracts.harness.arp.events import StreamEndReason
-from base.lm.harness.process import READ_CHUNK_BYTES
+from base.lm.harness.process import READ_CHUNK_BYTES, PsutilChildProbe
 from base.lm.harness.session.acp.frames import session_update
 from base.lm.harness.session.acp.transport import AcpTransport, close_after_exit
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL, ProcessControl
@@ -97,13 +97,18 @@ async def _with_a_child(
     return transport, root, children
 
 
+def _executing(child: psutil.Process) -> bool:
+    # A stopped orphan stays a zombie until init collects it, and `is_running()` counts a zombie.
+    return PsutilChildProbe().is_alive(child.pid)
+
+
 async def test_the_first_close_stops_what_a_crashed_process_left(tmp_path: Path) -> None:
     transport, root, children = await _with_a_child(tmp_path, SYSTEM_PROCESS_CONTROL)
     root.kill()
     _ = await asyncio.to_thread(psutil.wait_procs, [root], timeout=5)
     assert all(child.is_running() for child in children)
     await transport.close()
-    assert not any(child.is_running() for child in children)
+    assert not any(map(_executing, children))
 
 
 async def test_the_next_close_stops_the_processes_that_the_last_one_left(tmp_path: Path) -> None:
@@ -115,5 +120,5 @@ async def test_the_next_close_stops_the_processes_that_the_last_one_left(tmp_pat
     assert all(child.is_running() for child in children)
     control.session_error = None
     await transport.close(broken=True)
-    assert not any(child.is_running() for child in children)
+    assert not any(map(_executing, children))
     assert transport.close_isolated

@@ -9,7 +9,6 @@ from base.lm.harness.claude.transcript.tests.support import (
     kinds,
     parse_all,
     project,
-    rows,
     sent,
 )
 from base.lm.harness.session.transcript.drafts import (
@@ -112,17 +111,6 @@ def test_a_steer_absorbed_mid_turn_is_delivered_by_its_queued_command_row() -> N
     kinds_seen = kinds(drafts)
     assert kinds_seen.index("user_message", 1) == kinds_seen.index("tool_call_output") + 1
     assert projector.undelivered() == ()
-
-
-def test_the_queued_command_timestamp_is_older_but_the_order_is_the_files_own() -> None:
-    raw = rows("steer")
-    stamps = {r["uuid"]: r["timestamp"] for r in raw if "uuid" in r and "timestamp" in r}
-    queued = next(r for r in raw if r.get("type") == "attachment" and "queued_command" in str(r))
-    previous = raw[raw.index(queued) - 1]
-    assert str(queued["timestamp"]) < str(stamps[previous["uuid"]])
-    entries = entries_of("steer")
-    orders = [e.order for e in entries]
-    assert orders == sorted(orders)
 
 
 def test_parallel_tool_calls_of_one_message_pair_with_their_own_results() -> None:

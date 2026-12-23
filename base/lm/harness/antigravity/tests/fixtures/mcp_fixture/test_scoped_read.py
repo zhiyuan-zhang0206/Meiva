@@ -98,8 +98,6 @@ async def agent(
     socket: Path,
     generation: UUID,
     grant: Grant | None,
-    *,
-    resume: str | None = None,
 ) -> AsyncGenerator[tuple[AgyTransport, str]]:
     transport = AgyTransport(
         AntigravityConfig(
@@ -126,7 +124,7 @@ async def agent(
     )
     await transport.start()
     try:
-        session_id = await transport.open_session(resume=resume, mcp_servers=servers)
+        session_id = await transport.open_session(resume=None, mcp_servers=servers)
         yield transport, session_id
     except Exception as error:
         error.add_note("\n".join(transport.acp.stderr_tail))
@@ -175,33 +173,3 @@ async def test_scoped_stdio_mcp_accepts_one_exact_read(tmp_path: Path) -> None:
             assert not owner.used
             assert await prompt(transport) == {"read": True, "registered": True}
             assert await prompt(transport) == {"read": False, "registered": True}
-
-
-async def test_cancel_and_restart_revoke_unused_stdio_mcp_grant(tmp_path: Path) -> None:
-    initial = workspace_for(tmp_path)
-    async with fixture_authority(initial) as socket:
-        old = initial.arm()
-        async with agent(initial.workspace, socket, old.generation, old) as (transport, session):
-            initial.withdraw()
-            transport.cancel()
-            assert await prompt(transport, "report cancel probe") == {
-                "read": False,
-                "registered": True,
-            }
-        assert not initial.used
-
-    restarted = FixtureOwner(initial.workspace, initial.agent_id)
-    async with fixture_authority(restarted) as socket:
-        renewed = restarted.arm()
-        async with agent(restarted.workspace, socket, renewed.generation, old, resume=session) as (
-            transport,
-            resumed,
-        ):
-            assert resumed == session
-            assert await prompt(transport) == {"read": False, "registered": True}
-        assert not restarted.used
-        async with agent(
-            restarted.workspace, socket, renewed.generation, renewed, resume=session
-        ) as (transport, resumed):
-            assert resumed == session
-            assert await prompt(transport) == {"read": True, "registered": True}

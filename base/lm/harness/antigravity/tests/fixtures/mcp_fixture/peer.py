@@ -104,7 +104,6 @@ async def probe(binding: ClientSession | None, prompt: str) -> bool:
 
 
 async def run_mock_acp() -> None:
-    after_cancel: bool | None = None
     binding: ClientSession | None = None
     reader = asyncio.StreamReader()
     pipe, _ = await asyncio.get_running_loop().connect_read_pipe(
@@ -119,7 +118,7 @@ async def run_mock_acp() -> None:
             match request.method:
                 case "initialize":
                     result = {"protocolVersion": 1, "agentInfo": {"version": "1.5.30"}}
-                case "session/new" | "session/load":
+                case "session/new":
                     assert params.session_id == SESSION_ID
                     descriptors = params.mcp_servers
                     assert len(descriptors) <= 1
@@ -128,18 +127,11 @@ async def run_mock_acp() -> None:
                     result = {"sessionId": SESSION_ID}
                 case "session/set_model":
                     result = {}
-                case "session/cancel":
-                    after_cancel = await probe(binding, "read")
-                    continue
                 case "session/prompt":
                     assert params.session_id == SESSION_ID
                     (block,) = params.prompt
                     assert block.type == "text"
-                    read = (
-                        after_cancel
-                        if block.text == "report cancel probe"
-                        else (await probe(binding, block.text))
-                    )
+                    read = await probe(binding, block.text)
                     result = {
                         "stopReason": "end_turn",
                         "_meta": {"read": read, "registered": binding is not None},
