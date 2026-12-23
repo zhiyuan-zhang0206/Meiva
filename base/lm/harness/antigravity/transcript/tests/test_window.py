@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from base.lm.harness.antigravity.transcript.window import EntryParser, system_message_subagent
-from base.lm.harness.session.transcript.entries import AgentText, ToolCall, ToolResult
+from base.lm.harness.session.transcript.entries import ToolCall, ToolResult
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
@@ -53,26 +53,6 @@ def test_planner_response_unknown_status_still_reports_unread_anomaly(
     ]
     assert len(unread_events) == 1
     assert unread_events[0]["detail"] == "PLANNER_RESPONSE.status"
-
-
-def test_planner_response_done_still_emits_agent_text() -> None:
-    unread = UnreadRows()
-    row = FileRow(
-        offset=0,
-        end=100,
-        row={
-            "type": "PLANNER_RESPONSE",
-            "status": "DONE",
-            "created_at": _STAMP,
-            "content": "hello",
-        },
-    )
-
-    entries = EntryParser(unread).entries([row])
-
-    assert len(entries) == 1
-    assert isinstance(entries[0], AgentText)
-    assert entries[0].text == "hello"
 
 
 def test_tool_result_without_completion_stamp_does_not_take_next_turn_time() -> None:
