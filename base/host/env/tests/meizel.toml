@@ -2,7 +2,6 @@ exports = ["configuration.py", "port_lease.py"]
 
 
 [uses]
-"test_fixed_ports.py" = ["port_lease.py"]
 "test_port_lease.py" = ["_lease_child.py", "_lease_root_child.py", "port_lease.py"]
 "_lease_child.py" = ["port_lease.py"]
 "_lease_root_child.py" = ["port_lease.py"]

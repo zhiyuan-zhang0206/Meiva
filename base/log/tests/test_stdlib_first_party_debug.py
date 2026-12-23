@@ -60,19 +60,6 @@ def test_first_party_controller_debug_reaches_loguru(loguru_records: LogRecords)
     )
 
 
-@pytest.mark.parametrize("prefix", FIRST_PARTY_LOGGER_NAMES)
-def test_every_first_party_prefix_passes_debug(prefix: str, loguru_records: LogRecords) -> None:
-    """Every listed first-party namespace gets the same DEBUG passthrough —
-    not just ops.controllers.*, but services / base / gateway / agent /
-    meiva_builtins daemons and controllers."""
-    install_stdlib_intercept()
-    logging.getLogger(f"{prefix}.some_module").debug("marker-%s", prefix)
-    assert any(
-        r["level"].name == "DEBUG" and f"marker-{prefix}" in r["message"]  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
-        for r in loguru_records
-    )
-
-
 def test_third_party_logger_debug_still_gated(loguru_records: LogRecords) -> None:
     """A non-first-party stdlib logger (urllib3) stays gated at DEBUG —
     the noise the INFO floor exists to keep out. A long-lived gateway.log

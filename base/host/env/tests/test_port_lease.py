@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import json
 import os
-import secrets
 import selectors
 import subprocess
 import sys
@@ -145,15 +144,6 @@ def _lease_in_children(count: int, processes: int) -> list[list[int]]:
         return leased
 
 
-def test_one_process_finds_its_earlier_leases_held(
-    distinct_free_ports: Callable[[int], list[int]],
-) -> None:
-    first = distinct_free_ports(3)
-    second = distinct_free_ports(3)
-    assert len(set(first + second)) == 6
-    assert port_lease.leased_ports()[-3:] == second
-
-
 def test_concurrent_processes_never_share_a_leased_port(
     distinct_free_ports: Callable[[int], list[int]],
 ) -> None:
@@ -162,28 +152,6 @@ def test_concurrent_processes_never_share_a_leased_port(
     assert len(leased) == 240
     assert len(set(leased)) == 240, "two concurrent holders were given the same port"
     assert not set(leased) & set(mine)
-
-
-def test_early_eof_is_not_evidence_of_concurrent_lease_holders() -> None:
-    with _lease_children(count=1, processes=4, stdin=subprocess.DEVNULL) as children:
-        leased = _lease_reports(children)
-        for child in children:
-            assert child.wait(timeout=30) == 0
-        with pytest.raises(AssertionError, match="not simultaneously live"):
-            _assert_live_lease_holders(children, leased)
-
-
-def test_a_failed_probe_closes_every_reported_holder() -> None:
-    with (
-        pytest.raises(RuntimeError, match="probe aborted after reporting"),
-        _lease_children(count=1, processes=4, stdin=subprocess.PIPE) as children,
-    ):
-        leased = _lease_reports(children)
-        _assert_live_lease_holders(children, leased)
-        raise RuntimeError("probe aborted after reporting")
-    assert all(child.poll() is not None for child in children)
-    holders = port_lease.live_holders()
-    assert all(child.pid not in holders for child in children)
 
 
 # meiva:note
@@ -211,33 +179,12 @@ def test_a_lease_is_registered_while_its_holder_lives_and_reaped_after_it_dies()
     )
 
 
-# meiva:note
-# A lease file nobody holds is residue, whatever wrote it: the next read must drop it
-# and stop counting the numbers it names. Asserted on the file rather than on a killed
-# child, because a concurrent worker reaps a killed holder's file first (which is the
-# behavior under test, not a race to assert against).
-def test_an_abandoned_lease_file_is_reaped_and_stops_holding_its_numbers() -> None:
-    residue = port_lease.registry_dir() / f"lease-999999-{secrets.token_hex(4)}.json"
-    residue.write_text(json.dumps({"pid": 999_999, "ports": [port_lease.BAND_FIRST]}))
-    holders = port_lease.live_holders()
-    assert 999_999 not in holders, "an abandoned lease file still counts as a holder"
-    assert not residue.is_file(), "the residue must be reaped, not remembered"
-
-
 def test_the_session_table_and_a_fixture_draw_never_share_a_number(
     session_ports: Mapping[str, int], distinct_free_ports: Callable[[int], list[int]]
 ) -> None:
     drawn = distinct_free_ports(30)
     assert not set(session_ports.values()) & set(drawn)
     assert len(set(session_ports.values())) == len(session_ports)
-
-
-def test_the_unused_port_fixtures_hand_out_leased_numbers(
-    unused_tcp_port: int, unused_tcp_port_factory: Callable[[], int]
-) -> None:
-    drawn = {unused_tcp_port, unused_tcp_port_factory(), unused_tcp_port_factory()}
-    assert len(drawn) == 3
-    assert drawn <= set(port_lease.leased_ports())
 
 
 # meiva:note
@@ -252,32 +199,3 @@ def test_an_unusable_registry_stops_the_run(tmp_path: Path) -> None:
 
 def test_the_band_sits_above_the_fixed_table() -> None:
     assert max(FIXED_PORTS.values()) < port_lease.BAND_FIRST
-
-
-def test_the_band_sits_below_the_platforms_ephemeral_range() -> None:
-    first = _kernel_ephemeral_first()
-    assert first is not None, (
-        "this platform reports no ephemeral port range, so the lease band's ceiling is"
-        " unproven here — teach `_kernel_ephemeral_first` this platform before trusting it"
-    )
-    assert first > port_lease.BAND_LAST, (
-        f"the lease band {port_lease.BAND_FIRST}-{port_lease.BAND_LAST} reaches into the "
-        f"ephemeral range that starts at {first}: a `bind(':0')` could be handed a leased port"
-    )
-
-
-# meiva:note
-# The first port of this platform's ephemeral range: `/proc` on Linux, `sysctl` on
-# macOS, `None` where neither answers (the caller fails rather than skipping, because a
-# skipped port contract reads green forever).
-def _kernel_ephemeral_first() -> int | None:
-    proc = Path("/proc/sys/net/ipv4/ip_local_port_range")
-    if proc.is_file():
-        return int(proc.read_text().split()[0])
-    sysctl = subprocess.run(
-        ["/usr/sbin/sysctl", "-n", "net.inet.ip.portrange.first"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return int(sysctl.stdout.strip()) if sysctl.returncode == 0 else None

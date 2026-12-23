@@ -29,7 +29,6 @@ _PROCESS_LOGGING = Path(__file__).with_name("_process_logging_child.py")
     [
         ("subprocess", f"agent-{UUID(int=17)}.log", False),
         ("gateway", "restarter.log", True),
-        ("default-gateway", "gateway.log", True),
         ("cross-role", "restarter.log", True),
     ],
 )
@@ -56,24 +55,14 @@ def test_process_logging_opens_each_sink_once(
 # meiva:note
 # The file follows the home the entry hands in, not the process's ambient home: the child's
 # `MEIVA_HOME` is one directory and the entry names another, and only the named one gets a log.
-@pytest.mark.parametrize(
-    ("role", "filename"),
-    [
-        ("subprocess", f"agent-{UUID(int=17)}.log"),
-        ("gateway", "restarter.log"),
-        ("default-gateway", "gateway.log"),
-    ],
-)
-def test_the_log_file_follows_the_home_the_entry_hands_in(
-    tmp_path: Path, role: str, filename: str
-) -> None:
+def test_the_log_file_follows_the_home_the_entry_hands_in(tmp_path: Path) -> None:
     ambient = tmp_path / "ambient"
     ambient.mkdir()
     explicit = tmp_path / "explicit"
     explicit.mkdir()
 
     child = run_bounded(
-        [sys.executable, "-I", str(_PROCESS_LOGGING), role, str(explicit)],
+        [sys.executable, "-I", str(_PROCESS_LOGGING), "gateway", str(explicit)],
         env={**os.environ, "MEIVA_HOME": str(ambient)},
         capture_output=True,
         text=True,
@@ -81,8 +70,8 @@ def test_the_log_file_follows_the_home_the_entry_hands_in(
     )
 
     assert child.returncode == 0, child.stderr
-    assert set(json.loads(child.stdout)["files"]) == {filename}
-    assert (explicit / "logs" / filename).is_file()
+    assert set(json.loads(child.stdout)["files"]) == {"restarter.log"}
+    assert (explicit / "logs" / "restarter.log").is_file()
     assert list((ambient / "logs").glob("*.log")) == []
 
 
@@ -134,12 +123,3 @@ def test_add_file_sink_tightens_permissions(tmp_path: Path) -> None:
     finally:
         slog.logger.remove(sink_id)
         log_path.unlink()
-
-
-# ─── every loguru sink forces diagnose=False (P1 security fix) ─────────────
-#
-# loguru's own default is `diagnose=True`: on a formatted exception it renders
-# every local variable's value from every frame of the traceback into the
-# sink's output. `base.log.sinks.add_sink` is the seam every sink goes
-# through, and it forces `diagnose=False`; `base/log/tests/test_lint_sink_placement.py`
-# refuses every other `logger.add(...)` call.

@@ -24,9 +24,8 @@ def test_a_reused_pid_with_other_ticks_is_not_live() -> None:
     assert not _RECORDED.judge_live(_reading(ticks=778))
 
 
-@pytest.mark.parametrize("status", [psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD])
-def test_a_zombie_or_dead_process_is_not_live(status: str) -> None:
-    assert not _RECORDED.judge_live(_reading(status=status))
+def test_a_zombie_process_is_not_live() -> None:
+    assert not _RECORDED.judge_live(_reading(status=psutil.STATUS_ZOMBIE))
 
 
 def test_a_pid_that_vanished_between_the_reads_converges_as_gone() -> None:

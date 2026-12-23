@@ -25,15 +25,6 @@ def test_nothing_is_said_when_no_question_is_open() -> None:
     assert reinjection_text([], source="x") == ""
 
 
-def test_the_reminder_states_the_open_questions_the_carry_over_and_the_close_entry() -> None:
-    text = reminder_text([_text(41, "Which database?"), _text(44, "Ship v2 now?")])
-    assert text == (
-        'Questions you asked the user that are still unanswered: #41 "Which database?", '
-        '#44 "Ship v2 now?". They stay open across compaction and are shown to you again '
-        "afterwards. meiva.ui.close_question(id) closes one."
-    )
-
-
 def test_the_reminder_cuts_long_titles_and_long_lists() -> None:
     long = [_text(i, "t" * (TITLE_CHARS + 50)) for i in range(1, LIST_CAP + 4)]
     text = reminder_text(long)

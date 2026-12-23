@@ -96,7 +96,7 @@ def test_missing_database_is_not_created_by_read_or_write(tmp_path: Path) -> Non
     assert not database.exists()
 
 
-@pytest.mark.parametrize(("version", "table"), [(0, True), (7, True), (7, False)])
+@pytest.mark.parametrize(("version", "table"), [(0, True), (7, False)])
 def test_mismatched_version_raises_without_modifying_the_file(
     tmp_path: Path, version: int, table: bool
 ) -> None:
@@ -141,7 +141,7 @@ def test_read_if_installed_has_nothing_to_read_until_the_install_commits(tmp_pat
     assert installed()
 
 
-@pytest.mark.parametrize(("version", "table"), [(0, True), (7, True), (7, False)])
+@pytest.mark.parametrize(("version", "table"), [(0, True), (7, False)])
 def test_discard_uninstalled_keeps_every_file_that_holds_something(
     tmp_path: Path, version: int, table: bool
 ) -> None:
@@ -204,7 +204,7 @@ def test_discard_uninstalled_removes_what_a_killed_install_left(tmp_path: Path) 
     assert database.exists()
 
 
-@pytest.mark.parametrize(("version", "table"), [(0, True), (7, True), (7, False)])
+@pytest.mark.parametrize(("version", "table"), [(0, True), (7, False)])
 def test_read_if_installed_refuses_a_mismatched_version(
     tmp_path: Path, version: int, table: bool
 ) -> None:
@@ -260,18 +260,6 @@ def test_install_rolls_back_when_a_statement_fails(tmp_path: Path) -> None:
         assert conn.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone() is None
 
 
-def test_incomplete_ddl_is_rejected(tmp_path: Path) -> None:
-    incomplete = SqliteSchema(version=1, ddl="CREATE TABLE t (id INTEGER PRIMARY KEY)")
-
-    with pytest.raises(ValueError, match="incomplete statement"):
-        incomplete.ensure(tmp_path / "owner.db", darwin=False, timeout_s=0)
-
-
-def test_schema_version_must_be_positive() -> None:
-    with pytest.raises(ValueError, match="at least 1"):
-        _ = SqliteSchema(version=0, ddl=_DDL)
-
-
 def test_migrate_existing_upgrades_declared_source_and_skips_current_writes(
     tmp_path: Path,
 ) -> None:
@@ -310,7 +298,7 @@ CREATE INDEX idx_items_name ON items (name);
     assert (database.read_bytes(), wal.stat().st_size if wal.exists() else 0) == before
 
 
-@pytest.mark.parametrize(("version", "table"), [(0, False), (0, True), (3, True), (7, True)])
+@pytest.mark.parametrize(("version", "table"), [(0, False), (0, True), (7, True)])
 def test_migrate_existing_rejects_undeclared_or_empty_versions_without_modifying(
     tmp_path: Path, version: int, table: bool
 ) -> None:

@@ -2,7 +2,7 @@ exports = ["fields.py", "image_probe.py", "json_values.py", "options.py", "proce
 
 [uses]
 "fields.py" = ["json_values.py"]
-"tests" = ["fields.py", "image_probe.py", "json_values.py", "options.py", "process.py", "untyped.py"]
+"tests" = ["fields.py", "image_probe.py", "options.py", "process.py"]
 
 [purity]
 "json_values.py" = "strict"

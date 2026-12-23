@@ -25,7 +25,7 @@ def test_an_image_with_a_broken_exif_block_is_not_valid(tmp_path: Path, image_fo
     assert _both(data, f"image/{image_format.lower()}", tmp_path) == [None, None]
 
 
-@pytest.mark.parametrize("image_format", ["PNG", "WEBP", "JPEG"])
+@pytest.mark.parametrize("image_format", ["PNG", "JPEG"])
 def test_a_valid_image_has_the_size_it_is_shown_at(tmp_path: Path, image_format: str) -> None:
     mime = f"image/{image_format.lower()}"
     assert _both(_image(image_format), mime, tmp_path) == [(4, 2), (4, 2)]

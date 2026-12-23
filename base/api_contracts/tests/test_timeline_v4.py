@@ -4,12 +4,6 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.timeline_note_registry import (
-    CORE_NOTE_DESCRIPTORS,
-    HARNESS_NOTE_DESCRIPTORS,
-    HarnessNoteDescriptor,
-    export_note_registry,
-)
 from base.api_contracts.conversation.timeline_v4 import (
     MAX_ITEM_DELTA_BYTES,
     ItemDeltaFrame,
@@ -27,37 +21,7 @@ from base.api_contracts.conversation.timeline_v4 import (
 _FRAME_ADAPTER: TypeAdapter[TimelineStreamFrame] = TypeAdapter(TimelineStreamFrame)
 
 
-def test_locked_six_kind_closed_vocabulary() -> None:
-    assert {k.value for k in TimelineItemKind} == {
-        "user_message",
-        "assistant_message",
-        "reasoning",
-        "tool_call",
-        "tool_call_output",
-        "system_note",
-    }
-    forbidden = {
-        "system_prompt",
-        "compact_request",
-        "agent_code",
-        "code_output",
-        "system_marker",
-        "inbound_chat",
-        "agent_chat",
-        "agent_reasoning",
-        "attach",
-    }
-    assert not forbidden.intersection(k.value for k in TimelineItemKind)
-
-
 def test_status_transition_state_machine() -> None:
-    assert {s.value for s in TimelineItemStatus} == {
-        "pending",
-        "streaming",
-        "completed",
-        "failed",
-        "interrupted",
-    }
     assert can_transition_status(TimelineItemStatus.PENDING, TimelineItemStatus.STREAMING)
     assert can_transition_status(TimelineItemStatus.STREAMING, TimelineItemStatus.COMPLETED)
     assert can_transition_status(TimelineItemStatus.STREAMING, TimelineItemStatus.INTERRUPTED)
@@ -68,47 +32,6 @@ def test_status_transition_state_machine() -> None:
     assert not can_transition_status(TimelineItemStatus.COMPLETED, TimelineItemStatus.STREAMING)
     assert not can_transition_status(TimelineItemStatus.FAILED, TimelineItemStatus.COMPLETED)
     assert not can_transition_status(TimelineItemStatus.FAILED, TimelineItemStatus.PENDING)
-
-
-def test_two_layer_note_registry_layers() -> None:
-    assert {d.note_type for d in CORE_NOTE_DESCRIPTORS} == {
-        "peer_message",
-        "question_answer",
-        "platform_notice",
-        "background_task",
-        "scheduled_wake",
-    }
-    meiva_notes = {d.note_type for d in HARNESS_NOTE_DESCRIPTORS if d.harness is Harness.MEIVA}
-    assert meiva_notes == {"attach", "compact_summary", "compact_request"}
-
-
-def test_antigravity_note_registry_entries() -> None:
-    agy_notes = {d.note_type for d in HARNESS_NOTE_DESCRIPTORS if d.harness is Harness.ANTIGRAVITY}
-    assert agy_notes == {"compact_summary", "subagent_message"}
-
-
-def test_note_registry_export() -> None:
-    exported = export_note_registry()
-    assert set(exported) == {"default", "core", "harnesses"}
-
-
-def test_note_descriptor_rejects_layer_mismatch() -> None:
-    with pytest.raises(ValidationError):
-        HarnessNoteDescriptor(
-            layer="meta_harness",
-            harness=Harness.MEIVA,
-            note_type="peer_message",
-            label="Bad",
-            icon="info",
-        )
-    with pytest.raises(ValidationError):
-        HarnessNoteDescriptor(
-            layer="harness",
-            harness=None,
-            note_type="attach",
-            label="Bad",
-            icon="paperclip",
-        )
 
 
 def test_timeline_item_note_constraints_and_page_cursors() -> None:

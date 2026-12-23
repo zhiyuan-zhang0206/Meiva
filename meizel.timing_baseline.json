@@ -12,26 +12,6 @@
       "comparison": "loop.time() - started < N"
     },
     {
-      "path": "base/clock/tests/test_timers.py",
-      "function": "test_manual_sleep_records_the_request_and_moves_the_virtual_clock",
-      "comparison": "time.monotonic() - real_start < N"
-    },
-    {
-      "path": "base/clock/tests/test_timers.py",
-      "function": "test_manual_sleep_records_the_request_and_moves_the_virtual_clock",
-      "comparison": "timers.monotonic() == N"
-    },
-    {
-      "path": "base/clock/tests/test_timers.py",
-      "function": "test_system_timers_wait_for_real",
-      "comparison": "time.monotonic() - before >= N"
-    },
-    {
-      "path": "base/clock/tests/test_timers.py",
-      "function": "test_the_clock_awaits_through_its_timers_without_waiting",
-      "comparison": "time.monotonic() - real_start < N"
-    },
-    {
       "path": "base/host/env/tests/test_port_lease.py",
       "function": "_lease_reports",
       "comparison": "remaining > N"

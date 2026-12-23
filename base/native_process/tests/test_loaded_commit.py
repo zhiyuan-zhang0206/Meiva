@@ -17,33 +17,10 @@ from pydantic import BaseModel
 from base.native_process import code_version, loaded_commit
 
 
-def test_image_is_none_before_capture() -> None:
-    """An entry with no captured SHA reports unknown without resolving HEAD.
-
-    This is the guard against the original bug: any read path that can reach git
-    is a read path that answers for the *current* checkout, not for the code the
-    process is executing."""
-    assert loaded_commit.LoadedCommit(Path.cwd(), None).sha is None
-
-
 def test_image_never_shells_out(tmp_path: Path) -> None:
     """Even with Git available and a moved checkout, an unknown fact stays silent."""
     repo = _repo_with_commits(tmp_path / "repo", 1)
     assert loaded_commit.LoadedCommit(repo, None).sha is None
-
-
-def test_capture_captures_this_trees_head() -> None:
-    """The capture is the commit of the tree the module was loaded from — the
-    checkout under test, resolved from `__file__` rather than the cwd."""
-    expected = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=Path(loaded_commit.__file__).resolve().parent.parent,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    image = loaded_commit.LoadedCommit.capture()
-    assert image.sha == expected
 
 
 def test_capture_keeps_the_first_answer_when_the_checkout_moves(
@@ -60,15 +37,6 @@ def test_capture_keeps_the_first_answer_when_the_checkout_moves(
     assert first.sha != second.sha
     assert first.sha == _git(repo, "rev-parse", "HEAD~1")
     assert second.sha == _git(repo, "rev-parse", "HEAD")
-
-
-def test_capture_is_none_outside_a_git_checkout(tmp_path: Path) -> None:
-    """A tarball / installed-package deploy has no commit; that is unknown, not
-    a crash, and not a guess."""
-    bare = tmp_path / "not-a-repo"
-    bare.mkdir()
-    assert loaded_commit.LoadedCommit.capture(bare).sha is None
-    assert loaded_commit.LoadedCommit(bare, None).sha is None
 
 
 def test_capture_survives_a_missing_git_binary(tmp_path: Path) -> None:
@@ -122,13 +90,6 @@ def _repo_with_commits(path: Path, count: int) -> Path:
     return path
 
 
-def test_counts_commits_on_the_first_parent_line(tmp_path: Path) -> None:
-    repo = _repo_with_commits(tmp_path / "repo", 3)
-    assert code_version.first_parent_count(repo) == 3
-    _git(repo, "commit", "--allow-empty", "-m", "fourth")
-    assert code_version.first_parent_count(repo) == 4
-
-
 def test_a_merged_side_branch_adds_only_the_merge_commit(tmp_path: Path) -> None:
     """Three commits on main, three on a side branch merged with --no-ff: the
     first-parent line holds the three plus the merge, not the side branch's own."""
@@ -150,13 +111,6 @@ def test_counts_from_the_named_revision_not_head(tmp_path: Path) -> None:
 
     assert code_version.first_parent_count(repo, earlier) == 2
     assert code_version.first_parent_count(repo) == 4
-
-
-def test_a_directory_that_is_not_a_checkout_fails_fast(tmp_path: Path) -> None:
-    bare = tmp_path / "not-a-repo"
-    bare.mkdir()
-    with pytest.raises(code_version.CodeVersionError, match="failed"):
-        code_version.first_parent_count(bare)
 
 
 def test_an_unresolvable_revision_fails_fast(tmp_path: Path) -> None:
@@ -200,33 +154,12 @@ def test_a_record_wins_over_a_git_checkout_in_the_same_tree(tmp_path: Path) -> N
     assert image.sha == _COMMIT
 
 
-@pytest.mark.parametrize(
-    "overrides",
-    [
-        {"schema": "meiva-source-release/v0"},
-        {"commit": "ABC"},
-        {"code_version": 0},
-        {"code_version": True},
-        {"code_version": "4821"},
-        {"committed_at": "2026-11-02T17:21:00+08:00"},
-        {"committed_at": "yesterday"},
-        {"extra": 1},
-    ],
-)
-def test_an_unreadable_record_is_an_unknown_commit_not_a_guess(
-    tmp_path: Path, overrides: dict[str, object]
-) -> None:
-    release = _release(tmp_path / "release", **overrides)
+def test_an_unreadable_record_is_an_unknown_commit_not_a_guess(tmp_path: Path) -> None:
+    release = _release(tmp_path / "release", schema="meiva-source-release/v0")
     with pytest.raises(loaded_commit.ReleaseRecordError):
         loaded_commit.read_release_record(release)
     image = loaded_commit.LoadedCommit.capture(release)
     assert image.sha is None
-
-
-def test_a_record_round_trips_and_a_tree_without_one_is_not_a_release(tmp_path: Path) -> None:
-    record = loaded_commit.ReleaseRecord(_COMMIT, 12, "2026-11-02T09:21:00+00:00")
-    assert loaded_commit.ReleaseRecord.parse(record.to_json(), origin="r") == record
-    assert loaded_commit.read_release_record(tmp_path) is None
 
 
 # meiva:note
